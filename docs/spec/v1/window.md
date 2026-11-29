@@ -1362,7 +1362,7 @@ Sources: [#20](https://github.com/HaroldasKogstas/Harness/issues/20) (with the c
 
 ## Agents page
 
-The `agents` Extension gives the Agents page. It shows what all agents do now: the main agent of each live Session and its Subagents. It takes the function of [agent-flow](https://github.com/patoles/agent-flow) in the look of the Harness, with no code of it, and it adds no hook.
+The `agents` Extension gives the Agents page. It shows what all agents do now: the main agent of each live Session and its Subagents. It takes the function of [agent-flow](https://github.com/patoles/agent-flow) in the look of the Harness, with no code of it, and it adds no hook. The boxes and the connectors of the Flow view follow the flow graph of [zoetrope](https://github.com/furkankly/zoetrope).
 
 ### Live Sessions
 

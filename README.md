@@ -29,6 +29,8 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 
 The Map shows where a Session works: the model in the middle, and a station for each kind of work, such as Files, Shell, Network, and Agents. Each call lights its station, and the feed below lists the calls with their times.
 
+The Map is a port of [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin.
+
 ### The Pulse
 
 ![The Pulse rail part and the Pulse line Modules of the status line](docs/media/pulse.gif)
@@ -40,6 +42,8 @@ The Pulse draws the output of a Session as tokens per second, while Claude think
 ![The Agents page with a live Session and its three Subagents](docs/media/agents.gif)
 
 The Agents page shows each live Session with its tree of Subagents, and what each one does now. In the chat and on the Timeline, each Subagent has its own row.
+
+The Agents page takes its function from [agent-flow](https://github.com/patoles/agent-flow) by patoles, and the look of its flow graph from [zoetrope](https://github.com/furkankly/zoetrope) by furkankly.
 
 ## Run it
 
@@ -65,8 +69,30 @@ The Harness is made to be changed from a Session that runs inside it.
 - `npm run check` runs TypeScript, the import rules, and the unit tests. `npm run smoke` runs the Playwright tests on a fake Engine.
 - [`CLAUDE.md`](CLAUDE.md) has the code layout and the commands, [`GLOSSARY.md`](GLOSSARY.md) has the terms, and [`docs/spec/v1.md`](docs/spec/v1.md) is the spec.
 
+## Credits
+
+The Harness takes ideas from these projects, and code from two of them.
+
+| Part of the Harness | Comes from |
+|---|---|
+| The Map | A port of [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin, with its MIT license. |
+| The Agents page | The function of [agent-flow](https://github.com/patoles/agent-flow) by patoles, and the look of the flow graph of [zoetrope](https://github.com/furkankly/zoetrope) by furkankly. It uses no code of them. |
+| The Glyph water | It imitates the digital water animation that the Claude Code desktop app had on its home screen. Its WebGL layout comes from [claude-code-water](https://github.com/traddmccorkle/claude-code-water) by Tradd McCorkle, with its MIT license. |
+| The Git page | The features and the behavior of the [Fork](https://git-fork.com) Git client. |
+| The status line | The widgets of [ccstatusline](https://github.com/sirmalloc/ccstatusline) by sirmalloc. |
+| Split views of Tabs | The editor splits of JetBrains Rider. |
+| The chat view, the Sidebar, the Session rail, and the Prompt box | The Claude Code desktop app and the Claude Code CLI of Anthropic. |
+| The Thinking video | A short clip of the film Whiplash (2014). |
+
+A survey of other tools gave more ideas:
+
+- The Inbox: the agent view of Claude Code, and Warp.
+- The diff review with line comments: Claude Desktop, the Codex app, Vibe Kanban, and Paradev.
+- The Limits with a forecast: ccstatusline and Claude-Code-Usage-Monitor.
+- A Fork into a new worktree: Agent Deck, and the checkpoints of Gemini CLI.
+
 ## Notes
 
 - This is a personal project, and it changes often. It supports Windows only.
 - The Harness is not a product of Anthropic. You use your Claude plan through it on your own responsibility, so read the terms of Anthropic first.
-- The license is [MIT](LICENSE). The Map is a port of [lot-map](https://github.com/alexeyw/lot-map), and the Glyph water takes its layout from [claude-code-water](https://github.com/traddmccorkle/claude-code-water). Both have the MIT license.
+- The license is [MIT](LICENSE).
