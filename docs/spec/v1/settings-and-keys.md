@@ -1,0 +1,359 @@
+# Settings and keys
+
+This file holds every setting of the Harness, with its section, its default, and its store, and the full v1 key map. It is the one table of record: other spec files name a setting or a key in context, and the values here apply. The Harness has one Settings page, which a Tab shows, and one fixed key map.
+
+## Settings stores
+
+A Setting is a choice for the whole Harness. A choice for one Session, Tab, or Project, such as a Mark, is not a setting. Each setting lives in one of 5 stores, by this rule:
+
+| Store | What it holds |
+|---|---|
+| `settings.json` in `%LOCALAPPDATA%\Harness` | Every choice for the whole Harness. This includes the choices that you make in place, such as the Sidebar view menu or a Module move in the status line. The Settings page shows them all, except the 3 [hand-edit settings](#hand-edit-settings). |
+| The side store (`side-store.db`) | The state of one Session, Tab, or Project, and the layout state of the window |
+| The window file (`window-state.json`) | The size, the position, and the maximized state of the window, and two first-start flags ([Startup and tray](architecture.md#startup-and-tray)) |
+| The Windows startup entry | Autostart only, because Task Manager can also change it. The Settings page reads and writes that entry, so the two always agree. |
+| Claude Code's own files (`~/.claude/settings.json`) | The Engine settings. The Harness reads them and never writes them in v1. |
+
+The paths of the data folder are in [The data folder](architecture.md#the-data-folder).
+
+### `settings.json`
+
+- The file holds only the values that you change. The defaults are in the code. So a new build can change a default, and the file stays short for hand edits.
+- A build only adds settings. Each part ignores the settings that it does not know ([Builds and apply](architecture.md#builds-and-apply)).
+- You or a Session can edit the file by hand. The Settings page writes the same file.
+- The engine server watches the file and checks it against the settings schema. After a bad edit, it keeps the last good values and shows a notice. The bad edit is also a Harness event in the Inbox ([Inbox events](inbox.md#inbox-events)).
+
+### State in the side store
+
+The side store keeps the data of the other areas, such as the Marks, Tabs, Drafts, the Queue, and the launch options and grants ([Side store](architecture.md#side-store)). It also keeps this state of the window and the pages:
+
+| State | Owner |
+|---|---|
+| The Transcript view of each Session that you switched, with the header switch or Ctrl+O | [Chat view](session-view.md#chat-view) |
+| Whether the Session rail shows, the collapsed rail Modules, the rail parts that show, the widths of the rail columns, and the heights of the rail parts | [Session rail](window.md#session-rail) |
+| The Diff pane state of each Session | [Diff pane](session-view.md#diff-pane) |
+| The terminal pane height (one for all Sessions) and its fill state | [Terminal pane](session-view.md#terminal-pane) |
+| The collapsed Projects and folds of the Sidebar, and the drag order of the Projects | [Sidebar](window.md#sidebar) |
+| Mute. It survives a restart. | [Alerts](inbox.md#alerts) |
+| The last filters of the Inbox, Fork tree, Storage, and Stats pages | [Inbox page](inbox.md#inbox-page), [Fork tree](sessions.md#fork-tree), [Delete and the Storage page](sessions.md#delete-and-the-storage-page), [Stats page](search-and-stats.md#stats-page) |
+| The last scope, filters, and sort of the Search page | [Search page](search-and-stats.md#search-page) |
+| The last export folder | [Export and import](sessions.md#export-and-import) |
+| The Keep going switch of each Session | [Keep going](session-view.md#keep-going) |
+
+The audio player keeps no speed or volume. Each play starts at 1x ([Prompt box](session-view.md#prompt-box)).
+
+Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 1, 2, 8, and 9, [ADR 0003](../../adr/0003-harness-stack.md) (Settings), [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (What outlives a build only adds), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Autostart, Window restore), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) point 6, [GLOSSARY.md](../../../GLOSSARY.md) (Setting, Engine setting).
+
+## Settings page
+
+- **Place:** a page in a Tab, in place of its Session ([Tabs](window.md#tabs)). The Settings page, its Builds list, and its Extension switches are part of the core ([Core](architecture.md#core)).
+- **Layout:** a list of sections is on the left, and the settings of one section are on the right. A filter box at the top finds a setting by name in all sections, as in Rider.
+  - In a narrow page (below 640 px), a Section menu above the settings takes the place of the list of sections.
+  - **Rows:** each row has the name, the control, and, when the value is changed, Reset. The three parts never overlap, at each width down to the smallest Tab group and at each zoom. One rule of the shared row part gives this, so a new row follows it too: the control shrinks first, and a gallery of option tiles uses fewer columns. In a row below 544 px, the control goes under the name, and Reset stays next to the name.
+- **Changes:** each change writes `settings.json`. There is no Save or Apply button. A change that needs a restart says so and offers the restart.
+  - An Extension switch reloads the window. It also restarts the engine server when the Extension has a server half.
+  - A hand-edit setting applies at the next start of the part that uses it: the port and the Claude folder at an engine server restart, and the pipe name at a Full restart ([Hand-edit settings](#hand-edit-settings)). The window shell reads the port from `settings.json` again before each reconnect, so a new port applies to the window at that engine server restart too.
+  - Every other setting applies at once.
+- **Changed values:** the page marks each changed value and gives it a Reset.
+- **Extension settings:** an Extension declares its settings in its `shared.ts`. `settings.json` keeps their changed values under one key, `extensionSettings.<extension>.<name>`. A bad value reads as its default and shows the same notice as a bad core value. The off switches stay in `extensions`.
+- **Open it:** type `/config` in the Prompt box, click the gear next to the other page buttons in the top Module of the Sidebar, or press Ctrl+Alt+S. `/status` opens the page at the Engine section. The tray menu has no Settings item. Claude Code's own `/config` is a button in the Engine section, so `/config` has one target.
+- **From the Inbox:** a click on the Harness event of a bad `settings.json` edit opens the page ([Inbox page](inbox.md#inbox-page)).
+- **Keys:** Esc goes Back, and Ctrl+F focuses the filter box ([Key map](#key-map)).
+- **List sort:** the Builds list sorts by Build, Branch, Commit, Time, State, and Mark. The key tables of the Keys section sort by Key, Action, and In a Terminal, with one sort for all key tables. The other sections are lists of settings, so they keep their order ([Lists](window.md#lists)).
+
+### Sections
+
+The core sections come first, then one section for each Extension, then the system sections. Only the `inbox` and `stats` Extensions add a settings section through the contract ([Contract kinds](architecture.md#contract-kinds)). The other sections are core. So the Status line and rail section and the Search section show also while the Modules or the Search page are off, because the frames of the status line and the rail, and the search index, are core. The section of an Extension that is off is hidden.
+
+| Order | Section | Kind |
+|---|---|---|
+| 1 | General | Core |
+| 2 | Sidebar | Core |
+| 3 | Chat | Core |
+| 4 | Animations | Core |
+| 5 | New Session | Core |
+| 6 | Keep going | Core |
+| 7 | Session names | Core |
+| 8 | Terminal | Core |
+| 9 | Status line and rail | Core: the frames of the status line and the rail |
+| 10 | Search | Core: the search index |
+| 11 | Inbox and sounds | Extension `inbox` |
+| 12 | Stats | Extension `stats` |
+| 13 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
+| 14 | Keys | System |
+| 15 | Extensions | System |
+| 16 | Builds | System |
+| 17 | Engine | System |
+
+Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to 5, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) point 5, [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Core, Extensions, What an Extension adds).
+
+## Settings
+
+### Sections and settings
+
+| Section | Setting | Choices | Default | Store |
+|---|---|---|---|---|
+| General | Autostart | On, Off | On | The Windows startup entry |
+| General | Rider path | The `rider64.exe` for "Open in Rider" and "Open in editor" | The newest `rider64.exe` in the JetBrains folders (Program Files and Toolbox) | `settings.json` |
+| General | Zoom | The Chromium zoom steps, from 25% to 500%. The zoom keys move one step ([Zoom](window.md#zoom)). | 100% | `settings.json` |
+| General | Panel zooms | One zoom for each panel, in the same steps: the Sidebar, the main area, the Diff pane, the terminal pane, the Session rail, and the status line. Ctrl+mouse wheel moves one step. The "Reset panel zooms" button sets all to 100%. | 100% each | `settings.json` (`panelZoom`, only the panels that are not at 100%) |
+| General | Merge the top bar into the Tab row | On, Off. On: while more than one Tab group shows, the logo, the Sidebar button, the rail button, and the window buttons share the row of the Tab strips, and the top bar has no row of its own ([Window layout](window.md#window-layout)). Off: the top bar is a full-width row. | On | `settings.json` (`mergeTopBar`) |
+| General | Tab design | 1 · Classic, 2 · Top row, 3 · Icons in a row, 4 · One line, 5 · Marks first, 6 · State edge. Six tiles, each with the real Tab part in the expanded and the squished form ([The Tab label](window.md#the-tab-label)). | 1 · Classic | `settings.json` (`tabDesign`) |
+| General | List sorts | The sort of each list with a sortable column header: one column and one direction for each list ([Lists](window.md#lists)). The "Reset list sorts" button brings each list back to its own order. | No sort: each list shows its own order | `settings.json` (`listSorts`, by list ID, only the lists that you sorted) |
+| Sidebar | Grouping | By Project, None | By Project | `settings.json` |
+| Sidebar | Session sort | Last activity, Created, Last viewed, Length, Name. Each one goes up or down. When you pick a sort, it starts newest first, longest first, or A to Z. | Last activity, newest first | `settings.json` |
+| Sidebar | Project sort | Name, Last activity, your own drag order. Only with the By Project grouping. | Name, A to Z | `settings.json`. The drag order is in the side store. |
+| Sidebar | Flairs | One switch each: Origin, Last activity, Project, Worktree, Created, Device, Imported | On: Origin, Last activity, Worktree, Imported. Project: on only with no grouping. Off: Created, Device. | `settings.json` |
+| Sidebar | Sessions per Project | 1 to 50, or All | 5 | `settings.json` |
+| Sidebar | Show archived | On, Off | Off | `settings.json` |
+| Sidebar | Filter mode | Projects and Sessions, Only Projects, Only Sessions. The filter mode button next to the Sidebar filter sets it too. | Projects and Sessions | `settings.json` |
+| Sidebar | Only active Sessions | On, Off. On: the Sidebar lists only Sessions that run or need you. The filter mode button sets it too ([Sidebar filter](window.md#sidebar-filter)). | Off | `settings.json` (`filterActive`) |
+| Sidebar | Only unread Sessions | On, Off. On: the Sidebar lists only unread Sessions. The filter mode button sets it too. | Off | `settings.json` (`filterUnread`) |
+| Chat | Default Transcript view | Normal, Thinking, Verbose | Normal | `settings.json` |
+| Chat | Prose width | 800 px of text, Full | 800 px of text | `settings.json` |
+| Chat | Wrap text in a narrow chat | On, Off. Off: the rows of the chat keep at least the width of 800 px of text, and a narrower chat scrolls sideways ([Chat view](session-view.md#chat-view)). "Wrap text" in the Tab menu sets it too. | On | `settings.json` (`chatWrap`) |
+| Chat | Image preview height | 100, 150, 200, 300, 400, 500, 600, 800, or 1000 px. Ctrl+mouse wheel over a preview also changes it ([Turn files](session-view.md#turn-files)). | 400 px | `settings.json` |
+| Chat | Wrap long lines in snippets | On, Off. The Wrap button in the head line of each snippet sets it too, for all snippets at once ([Chat view](session-view.md#chat-view)). | Off | `settings.json` (`snippetWrap`) |
+| Chat | Line numbers in snippets | On, Off. The Line numbers button in the head line of each snippet sets it too, for all snippets at once. | Off | `settings.json` (`snippetLineNumbers`) |
+| Chat | Spell check | On, Off. The language is US English only. | On | `settings.json` |
+| Chat | Activity phrases | A text area with one phrase per line, and Reset to default. An empty list turns the phrases off ([Activity line](session-view.md#activity-line)). | The list in `protocol/src/activity-phrases.ts`, a tracked file of the repo. `npm run phrases` reads `activityPhrases` of `settings.json` in the data folder, writes it to that file, and commits only that file, so the list of this PC becomes the default list. It exists only in the source, so the app has no button for it. | `settings.json` (`activityPhrases`, a list of strings) |
+| Animations | Spinner animation | A gallery of the 12 animations of the [animation library](window.md#motion): Breathing dot, Ripple, Orbit, Wave, Equalizer, Arc, Morph, Heartbeat, Scan line, Radar, Ember, Icon frame. Each cell shows the live animation at 8, 12, 14, and 20 px, its name, and a radio mark on the chosen one. A click chooses it, and the arrow keys move the choice in the grid of up to 4 columns (Home and End go to the first and the last). Each spinner of the app and of the Extensions changes at once. | Breathing dot | `settings.json` (`spinnerAnimation`) |
+| Animations | Running dot animation | The same gallery, with only the 7 animations that read at the 8 px dot: Breathing dot, Ripple, Orbit, Morph, Heartbeat, Ember, Icon frame. Each cell shows the Running dot at its real size. The Tabs, the Tab list, the Sidebar, the Inbox, and each other state dot change at once. The tray icon and the taskbar icon keep their own pulse. | Breathing dot | `settings.json` (`runningDotAnimation`) |
+| Animations | Taskbar animation | The same gallery, with the animations that read at the size of a taskbar icon: Breathing dot, Ripple, Morph, Heartbeat, and None. Each cell shows the true taskbar icon: the frames of the window shell painter, at the size of a taskbar button (24 px at 100%) and at two times that size with sharp pixels, at the same frame rate. A cell animates only while it shows on the screen. With reduced motion, it shows the still icon, as the taskbar does. It sets the running dot of the taskbar icon, of the tray icon, and of the logo ([Tray icon](architecture.md#tray-icon)). None shows a still dot. They change at once. | Breathing dot | `settings.json` (`taskbarAnimation`) |
+| Animations | Glyph water | On, Off. The field of code characters with currents and click ripples behind the New Session page, the Starting page, a Session that opens, and an empty search result ([Glyph water](window.md#glyph-water)). The row shows a large live preview of the chosen look. A click in it drops a ring. | On | `settings.json` (`glyphWater`) |
+| Animations | Glyph water look | Waves 2 · reveal, Waves 1 · late glow, Whiplash reveal, Rain, Ripples, Fire, Life, Warp, Drift, Magnet, Storm, Lava ([Glyph water](window.md#glyph-water)). A row of radio chips. A hover shows what a click does. Each place of the Glyph water changes at once. | Waves 2 · reveal | `settings.json` (`glyphWaterLook`) |
+| Animations | Thinking video | Off, Behind the chat, Above the Activity line ([Activity line](session-view.md#activity-line)). The row shows a small live preview while it is not Off. | Behind the chat | `settings.json` (`thinkingVideo`) |
+| New Session | Default model | Claude Code setting, Last used, or one model of the model picker of the Prompt row. A model that the picker no longer lists says "Not available now" ([New Session defaults](window.md#new-session-defaults)). | Claude Code setting | `settings.json` (`defaultModel`) |
+| New Session | Default effort | Claude Code setting, Last used, low, medium, high, xhigh, max | Claude Code setting | `settings.json` (`defaultEffort`) |
+| New Session | Default permission mode | Claude Code setting, Last used, default, acceptEdits, bypassPermissions, plan, dontAsk, auto | Claude Code setting | `settings.json` (`defaultPermissionMode`) |
+| Keep going | Idle time before a keep-going Prompt | 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, or 240 minutes ([Keep going](session-view.md#keep-going)) | 10 minutes | `settings.json` (`keepGoingMinutes`) |
+| Keep going | Keep-going Prompt | A text area. An empty text brings back the default. | "Keep going. Continue the work that is left. If you wait for something, start the wait again. If all work is done, or if you need the user, say so in one line and turn Keep going off with: npm run keep-going -- off" | `settings.json` (`keepGoingPrompt`) |
+| Session names | Name a Session that has no name | On, Off. While it is on, the Harness makes a name with a short Claude call for a Session that has no usable name ([Session names](sessions.md#session-names)). Off makes no new names. The names that it made stay. | On | `settings.json` (`sessionNames`) |
+| Session names | Model for Session names | Haiku, Sonnet, Opus. A hand edit can give a full model ID. | Haiku | `settings.json` (`sessionNameModel`) |
+| Terminal | Default shell | Windows PowerShell, Git Bash, Command Prompt | Windows PowerShell | `settings.json` |
+| Status line and rail | Status line layout | You change it in place. The page has a Reset. | The 10 Modules of the [Status line](window.md#status-line) | `settings.json` |
+| Status line and rail | Module options | You change them in the Module menu of each status line Module. The page has one Reset for all. | The first value of each option. For an option with toggles, all values on, such as Count: Mine, Claude's, and Total | `settings.json` (`moduleOptions`, only the changed values of each Module) |
+| Status line and rail | Module sizes | You change them in the Module menu of each status line Module: 1×1, 2×1 (wide), 1×2 (tall), or 2×2. The page has one Reset for all. | 1×1 | `settings.json` (`moduleSizes`, only the sizes that differ from the default) |
+| Status line and rail | Rail layout | You change it in place. The page has a Reset. A flat list of Modules from an older build becomes the right column, with the Map in a new left column. | Two columns: the Map, then Context, Environment, MCP servers, Background tasks, Outputs ([Columns](window.md#columns)) | `settings.json` (`railLayout`, a list of columns) |
+| Search | Rebuild index | An action ([Search index](search-and-stats.md#search-index)) | - | - |
+| Inbox and sounds | Sound folder | A folder | `~/.claude/sounds` | `settings.json` |
+| Inbox and sounds | Volume | One volume for all sounds | 100% | `settings.json` |
+| Inbox and sounds | Sound, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
+| Inbox and sounds | Windows notification, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
+| Inbox and sounds | For each kind: the file count, Play, and Open folder | Display and actions | - | - |
+| Stats | Monthly plan fee | An amount in USD | Empty. The "plan value" stat asks you to set it. | `settings.json` |
+| Stats | Model colors | A color for each model rank 1 to 8 and for "Other", by all-time use. Each has a Reset. Only hex colors. | Empty: the colors of the theme ([Usage and Cost graph](search-and-stats.md#usage-and-cost-graph)) | `settings.json` |
+| Keys | The [key map](#key-map), read-only. `/help` links here. | - | - | The code |
+| Extensions | One switch for each Extension | On, Off | All on | `settings.json` |
+| Builds | The Builds list, with Apply and Roll back | Actions | - | `builds\<n>\` and `builds\current.json` |
+| Engine | The Engine section, read-only, with 3 buttons ([Engine section](#engine-section)) | - | - | Claude Code's files, read only |
+
+The 6 Alert kinds are Permission, Question, Plan, Finished, Error, and Limit reached ([Inbox events](inbox.md#inbox-events)). The Builds list shows each build (number, branch, commit, time, good or failed) ([Builds and apply](architecture.md#builds-and-apply)).
+
+### Engine section
+
+- **Account:** the first row shows the sign-in state from `claude auth status --json`: "Signed in" with the email, the organization, and the plan, or "Not signed in". If the CLI gives no answer, the row says "Not known" and why. The Harness reads it when the section opens, after a sign-in that works, and when you click "Check again". It reads it on no timer. The row has Sign in, which starts the [sign-in flow](session-view.md#sign-in).
+- **Read-only:** the Engine version, the New Session defaults from your Claude Code settings (now `opus`, `xhigh`, `auto`), and the shell of `!` commands (`defaultShell`, now Git Bash).
+- **Buttons:** Sign in (`/login`) in the Account row, Sign out (`/logout`), and Claude Code's own `/config`.
+  - Sign in and Sign out run `claude auth login` and `claude auth logout` in a Terminal of the terminal pane. They make no Session, and the Terminal closes by itself on success.
+  - Claude Code's `/config` runs as a dialog run ([Dialogs](session-view.md#dialogs)).
+  - A typed `/login` and `/logout` run in the same way. A typed `/config` opens the Settings page.
+- **`/status`** opens the Settings page at this section.
+- **Engine settings that the Harness reads:**
+  - `cleanupPeriodDays`: Claude Code keeps transcripts for this many days. The Harness relies on it (36500 on this PC) and never writes it ([Session store](sessions.md#session-store)).
+  - The model, effort, and permission mode defaults: the New Session page uses them when no Project default and no global default applies ([New Session defaults](window.md#new-session-defaults)).
+  - `defaultShell`: the shell of `!` commands ([Prompt box](session-view.md#prompt-box)).
+  - `respondToBashCommands`: `false` stops Claude's reply after a `!` command ([Prompt box](session-view.md#prompt-box)).
+- **No writes:** the Harness never writes an Engine setting in v1. So the model, effort, and mode pickers and `/model <name>` change only the Session, and they save no default ([Prompt row](session-view.md#prompt-row)). `/update-config` still works.
+
+### Hand-edit settings
+
+- Three settings are in `settings.json`, but the Settings page does not show them. You edit them by hand:
+  - **Port:** 47800, outside the port ranges that Windows reserves on this PC. The engine server listens on it on 127.0.0.1 ([Engine server](architecture.md#engine-server)).
+  - **Pipe name:** the named pipe of the Session host. The default is `\\.\pipe\harness-<user SID>`, so two Windows accounts never share a name ([Pipe](architecture.md#pipe)).
+  - **Claude folder:** `~/.claude`. When it is not `~/.claude`, every Claude Code process that the Harness starts gets `CLAUDE_CONFIG_DIR` set to it, `claude agents --json` too ([Clean environment](architecture.md#clean-environment)).
+- **Restart:** a hand edit applies at the next start of the part that uses it ([Settings page](#settings-page)).
+- **Test instance:** the variable `HARNESS_DATA_DIR` moves the Harness data folder. Then the `settings.json` in that folder must give the port, the pipe name, and the Claude folder. If one is missing, the Harness stops with an error. So a test instance never touches the real Sessions or the real Session host. This is the "one config" of [ADR 0006](../../adr/0006-core-extensions-and-builds.md) ([Tests](architecture.md#tests)).
+
+### Defaults with no setting
+
+- **Transcript view:** the header switch and Ctrl+O change the view of that Session only, and the side store keeps it. The default of the Chat section applies to every Session that you did not switch.
+- **Reduced motion:** it follows the Windows animation setting. The Harness has no setting for it.
+- **Stats graph:** the first time, it starts at 30 days, per day, stacked by model, in tokens. Then it starts with your last choices, from the side store.
+- **Ctrl+R list:** it starts at "all Projects" each time.
+- **Search page:** a new Search page starts with an empty query, and with the last scope, filters, and sort, from the side store.
+
+### Fixed in v1
+
+These values are not settings. A Session can change them in the code.
+
+| Value | Fixed at | Owner |
+|---|---|---|
+| Idle Engine and idle Terminal | 15 min | [Idle Engines](architecture.md#idle-engines), [Terminal pane](session-view.md#terminal-pane) |
+| Cut-off auto-continue | 1 h | [Cut-off turns](architecture.md#cut-off-turns) |
+| Paste chip | More than 800 characters or 3 lines | [Prompt box](session-view.md#prompt-box) |
+| Closed Tabs | The last 20 | [Tabs](window.md#tabs) |
+| Tab history | 50 steps for each Tab | [Tabs](window.md#tabs) |
+| Unsent drafts | The last 20 of each Project | [Prompt box](session-view.md#prompt-box) |
+| Inbox | 30 days | [Inbox page](inbox.md#inbox-page) |
+| Tray list | 5 Sessions that need you | [Startup and tray](architecture.md#startup-and-tray) |
+| `/usage` | Every 5 min | [Limits](search-and-stats.md#limits) |
+| Away time | 5 min | [Alerts](inbox.md#alerts) |
+| Reminder | 10 min | [Alerts](inbox.md#alerts) |
+
+Other fixed values, such as the daily version check and the crash limit, are in their owner sections.
+
+Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5 to 8 and 10, [settings-keys-facts.md](https://github.com/HaroldasKogstas/Harness/blob/research/settings-keys/docs/research/settings-keys-facts.md) (the setting of each earlier ticket), [#16](https://github.com/HaroldasKogstas/Harness/issues/16) points 8 to 10, 16, and 20, [#17](https://github.com/HaroldasKogstas/Harness/issues/17) points 14 and 23, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) point 34, [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 14, [#26](https://github.com/HaroldasKogstas/Harness/issues/26) point 28, [#27](https://github.com/HaroldasKogstas/Harness/issues/27) points 7 and 14, [#28](https://github.com/HaroldasKogstas/Harness/issues/28) point 1, [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Off switch, No fixed paths, Builds list), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Autostart).
+
+## Key map
+
+### Key rules
+
+- **One fixed table:** the key map is one table in the code. Each row has an action, its keys, and a context. Extensions add their rows through the contract. In v1 you cannot rebind a key.
+- **No global hotkey:** the tray icon, a click on a Windows notification, and a second start of `Harness.exe` show the window.
+- **Window keys copy Rider:** the keys of Tabs, pages, panes, and the Diff pane copy your Rider keymap. A Harness action that Rider does not have gets a key that is free in Rider, or a key that does a similar thing there.
+- **Prompt box, chat, and card keys copy the Claude Code CLI.** Text edit keys stay standard everywhere.
+- **The Prompt box comes first:** a window key never takes a key of the Prompt box. The CLI keys that the Harness does not copy (the readline keys, the Ctrl+T task list, Ctrl+D exit, the Ctrl+G editor) are free, and Rider's meaning applies to them.
+- **No Electron default menu:** the window has none. So Ctrl+R, Ctrl+Shift+I, Ctrl+W, Ctrl+-, Ctrl+0, and F11 lose their Electron actions. There is no reload key (the tray has Restart) and no full screen.
+- **Physical keys:** a key matches the physical key (`KeyboardEvent.code`, named as on the US layout). So each key works the same with the US and the Lithuanian layouts. On the Lithuanian layout, AltGr (that is, Ctrl+Alt) types € on E and brackets on 7, 8, 9, and 0. So the map has no Ctrl+Alt key on them. One exception: a digit key with no modifier picks a card answer only when it types that digit. On the Lithuanian layout, the number row types ą, č, ę, and the other letters, so these keys type into the Prompt box.
+- **In a Terminal:** every key goes to the program, except the keys that the map marks "Kept" and the keys that have a Terminal action in the map.
+- **Key hints:** a key hint in the UI shows only a key of this map. So the search box of the Sidebar shows Ctrl+T, and New Session shows none ([Top Module](window.md#top-module)).
+- **Not in v1:** a reload key, full screen, a global hotkey, keys for the Inbox, Stats, Storage, and Fork tree pages (the Sidebar buttons and the slash commands open them), and rebinding. `` Ctrl+Shift+` `` opens the Git page, as Rider opens Git branches with it, and Alt+3 opens its Local Changes view, as Rider opens the Commit window with it ([Git page](git.md#keys)). Reopen closed Tab has no key: it is in the ▾ Tab list and the Tab menu ([Tabs](window.md#tabs)).
+- **Rider check:** a script checked each key against your effective Rider keymap (826 bindings from `$default`, Visual Studio, Visual Studio 2022, and your copy) and your Rider use counts in `actionSummary.xml`. Each window key does the same thing as in Rider, or its Rider action has 0 uses, or it is free in Rider. The other overlaps are keys that copy the CLI, and you accepted them: Ctrl+S (Rider Save), Ctrl+R, Ctrl+G (plan cards only), Ctrl+Shift+C (Terminals only), Ctrl+Enter, Shift+Enter, and Ctrl+Shift+M.
+
+### The key map
+
+- **Context:** "Whole window" keys work wherever the focus is. "Session view" keys work with the focus in the chat view or in the Prompt box. The keys of another context work while that part has the focus. The "Git page" keys work while the focus is in the Git page, and the [Keys](git.md#keys) table of the Git page lists them. Mouse rows name the place that you click. A Session link is a Sidebar row, a search result, an Inbox row, or a Fork tree row.
+- **In a Terminal:** for a whole-window key, what the key does while a Terminal has the focus. "Kept" means that the key keeps its action. While a Terminal has the focus, the keys of the other contexts go to the program.
+
+| Context | Key or click | Action | In a Terminal |
+|---|---|---|---|
+| Whole window | Ctrl+Shift+T, the + button | New Tab, with the New Session page | New Terminal with the default shell |
+| Whole window | Ctrl+W, Ctrl+F4 | Close the Tab | Ctrl+W: to the program. Ctrl+F4: close that Terminal. |
+| Whole window | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous Tab, in row order, in the Tab group in focus | Kept |
+| Whole window | Ctrl+Alt+Right, Ctrl+Alt+Left | Next and previous Tab | Kept |
+| Whole window | Ctrl+1 to Ctrl+8, Ctrl+9 | Go to that Tab, go to the last Tab, in the Tab group in focus | Kept |
+| Whole window | No default key | Lock or unlock the active Tab ([Locked Tab](window.md#locked-tab)) | Kept |
+| Whole window | No default key | New Terminal Tab: a new Tab with the New Session page in Terminal mode, with the Project of the active Tab ([Terminal mode](window.md#terminal-mode)) | Kept |
+| Whole window | No default key | New window: an extra window with one Tab with the New Session page ([Windows](window.md#windows)) | Kept |
+| Whole window | No default key | Save the window as a shortcut: a window preset and a `.lnk` file ([Window presets](window.md#window-presets)) | Kept |
+| Whole window | Ctrl+-, Ctrl+Shift+- | Back, Forward | To the program |
+| Whole window | Alt+Shift+Left, Alt+Shift+Right | Back, Forward | To the program |
+| Whole window | Mouse buttons 4 and 5 | Back, Forward | Kept |
+| Whole window | Ctrl+T, Ctrl+, | The Search page with "Names", to go to a Session by name | To the program |
+| Whole window | Ctrl+Shift+F | The Search page with All | To the program |
+| Whole window | Ctrl+Alt+S | The Settings page | Kept |
+| Whole window | Ctrl+Shift+F12, Alt+Shift+PageDown | Open the next Session that needs you, longest wait first, at its card: in the Tab that holds it, else in the active Tab | Kept |
+| Whole window | F2 | Rename the Session of the active Tab, in place in its Tab label. In the Sidebar: the selected row, in place. | To the program |
+| Whole window | Alt+Enter | The Session menu of the active Session. In the Sidebar: of the selected row. | To the program |
+| Whole window | Alt+Shift+R | Mark as read: the Session of the active Tab. In the Sidebar: the selected row. An error or a cut-off stops to need you ([Menu actions](sessions.md#menu-actions)). | To the program |
+| Whole window | Shift+F10, the Menu key | The menu of the part that has the focus | The Terminal menu |
+| Whole window | Alt+1 | Focus the Sidebar | To the program |
+| Whole window | `` Ctrl+Shift+` `` | The Git page at the Repo of the active Session. With no Session: the Repo that the page showed last. Only while the `git` Extension is on. | Kept |
+| Whole window | Alt+3 | The Git page in the Local Changes view. Only while the `git` Extension is on. | To the program |
+| Whole window | Ctrl+Shift+D | Open or close the Diff pane, as `/diff` does. When the pane opens, the focus moves into it. | Kept |
+| Whole window | Ctrl+Shift+] | Show or hide the Session rail. In a window too narrow for the rail: open or close the rail overlay. | Kept |
+| Whole window | Ctrl+Shift+[ | Show or hide the Sidebar. In a window too narrow for the Sidebar: open or close the Sidebar overlay. | Kept |
+| Whole window | Ctrl+Shift+\ | Show or hide the status line | Kept |
+| Whole window | `` Ctrl+` `` | Open the terminal pane and focus the last Terminal | Hide the pane, and focus the Prompt box |
+| Whole window | Ctrl+Shift+. (in), Ctrl+Shift+, (out) | Zoom the window in and out | Kept |
+| Whole window | Ctrl+mouse wheel | Zoom the panel under the pointer in and out. Over no panel (the Tab strip, the gaps): zoom the window. The wheel adds up its distance: one step for each 100 units, at most one step in 50 ms. | Kept |
+| Whole window | Alt+Shift+0 | Zoom reset: the window and each panel go back to 100% | Kept |
+| Whole window | Ctrl+Alt+I | DevTools | Kept |
+| Whole window | Alt+F4, the window × | Hide the main window in the tray. Close an extra window ([Windows](window.md#windows)). | Kept |
+| Whole window | Ctrl+Q | No action. It stays free for the Later command palette. | To the program |
+| Prompt box | Enter | Send. While Claude works: put the Prompt in the Queue. At a Limit: queue it, with "waits for 14:05". After a hidden-character clean-up: a second Enter sends. | - |
+| Prompt box | Shift+Enter, `\` then Enter | New line | - |
+| Prompt box | Ctrl+Enter | Send now: the Draft and the Queue at once. With Claude idle: the same as Enter. | - |
+| Prompt box | Up, Down | Move between lines, then through the Prompt history. Down past the newest Prompt brings the Draft back. | - |
+| Prompt box | Up on the first line, with a Queue | Take back the queued Prompts first. The next Up goes into the history. | - |
+| Prompt box | Up on an empty box, right after Esc | Bring back the Prompt that you just sent, and rewind to before it ("Up to edit") | - |
+| Prompt box | Ctrl+R | The history search list. In the list: type to filter, Up and Down move, Enter puts the Prompt in the box, Esc closes, Ctrl+S cycles the scope. | - |
+| Prompt box | Ctrl+S | Stash the Draft. On an empty box: bring the stash back. | - |
+| Prompt box | Ctrl+C | With a selection: copy. Else: clear the box (Up brings it back). It never stops a turn. | - |
+| Prompt box | Esc | Close an open menu or list. Else, while Claude works: ask "Stop Claude?" and stop the turn on Stop or Enter (the Queue goes out at once), or stop the `!` command at once. It never clears the box. | - |
+| Prompt box | Esc Esc, on an empty box | The rewind menu, only if Claude was idle at the first Esc | - |
+| Prompt box | Tab | In a menu: put the selected item in the box. Else nothing. | - |
+| Prompt box | Shift+Tab | Next permission mode | - |
+| Prompt box | Ctrl+Shift+M, Ctrl+Shift+I, Ctrl+Shift+E | The mode, model, and effort menus | - |
+| Prompt box | Alt+P | The model menu | - |
+| Prompt box | Ctrl+V, Alt+V | Paste text, images, or files. Ctrl+V again with the same text expands the paste chip. | - |
+| Prompt box | Ctrl+Z; Ctrl+Y, Ctrl+Shift+Z | Undo; redo | - |
+| Prompt box | PageUp, PageDown | Scroll the chat | - |
+| Prompt box | `/` at the start; `/` after a space | The slash menu; skill names | - |
+| Prompt box | `@` | Project files and folders | - |
+| Prompt box | `!` at the start of an empty box | Shell mode. Backspace on an empty box ends it. | - |
+| Prompt box | Backspace on a paste chip | Delete the whole chip | - |
+| Card | Up, Down, Enter, 1 to 9, Esc | While a permission, question, or plan card waits and the Prompt box is empty: move between the options, pick one, pick by number (only when the key types that digit), or say No and stop the turn (Deny on a permission card). The focus stays in the Prompt box. The answers and their numbers are in [Docked cards](session-view.md#docked-cards). | - |
+| Card | Esc, on an MCP form | Decline the form | - |
+| Card | Enter, with text in the box | Send that text as your answer | - |
+| Card | Ctrl+G, on a plan card | Make the plan text editable in the card. There is no outside editor. | - |
+| Session view | Ctrl+O | Switch the Transcript view of this Session: Normal, Thinking, Verbose | - |
+| Session view | Ctrl+F | The Find bar of the chat | - |
+| Session view | F3, Shift+F3 | Next, previous hit, while the Find bar is open | - |
+| Session view | Alt+PageDown, Alt+PageUp | Go to the next, previous Final reply ([Final replies](session-view.md#final-replies)) | - |
+| Chat view | Typing, Ctrl+V | The keys go to the Prompt box. Ctrl+V pastes into it. | - |
+| Chat view | Up, Down, PageUp, PageDown | Scroll | - |
+| Chat view | Esc | Ask to stop the running Turn, as Esc in the Prompt box does. Not in a text field. | - |
+| Chat view | Ctrl+A | Select the text of the chat view only | - |
+| Find bar | Enter, Shift+Enter, Esc | Next, previous, close | - |
+| Diff pane | F7 or F8; Shift+F7 or Shift+F8 | Next change; previous change. They go on into the next or previous file. | - |
+| Diff pane | Ctrl+Enter | Send all Diff comments as one Prompt. While Claude works, it goes to the Queue. | - |
+| Diff pane | Ctrl+F | Find in the diff | - |
+| Diff pane | Esc | Move the focus back to the Prompt box | - |
+| Diff comment | Enter; Shift+Enter; Esc | Add the comment; new line; close the field | - |
+| Terminal | Any key with no Terminal action in this table | Goes to the program | - |
+| Terminal | Ctrl+F; F3, Shift+F3 in its bar | Find in the output; next, previous | - |
+| Terminal | Ctrl+C | With a selection: copy. Else: to the program. | - |
+| Terminal | Ctrl+V; Alt+V | Paste text; to the program (the CLI pastes images with it) | - |
+| Terminal | Ctrl+Shift+C, Ctrl+Shift+V | Always copy, always paste | - |
+| Terminal | Shift+Enter, Ctrl+Enter | They reach the CLI as in Windows Terminal ([Check before coding](#check-before-coding)) | - |
+| Sidebar | Up, Down, Enter, Ctrl+Enter | Move, open, open in a new Tab | - |
+| Sidebar | Home, End, Page Up, Page Down | Select the first row, the last row; move by one screen | - |
+| Sidebar | F2; Alt+Enter, Shift+F10, the Menu key | Rename; the Session menu of the selected row | - |
+| Sidebar | Esc | Move the focus back to the Prompt box | - |
+| Sidebar | Typing in the search box | Open the Search page as you type | - |
+| Sidebar filter | Esc | Clear the filter | - |
+| Menu | Esc | Close the open menu, list, or dialog, the last one first, and do nothing else. It works wherever the focus is, so Esc never stops a turn while a popup is open. It applies to each popup: the mode, model, and effort menus of the Prompt row, the slash menu, the @ list, the history search, the ▾ Tab list, the Session menu, the Tab menu, the Project menu, the Path menu, the Module menu, the shell menu of the terminal pane, the view menu, the Project filter, the rewind menu, Delete, Info, the large view of an image, the Limit menu of the Inbox, the MCP server menu, and the Find bar. An Extension adds its popup through `usePopup` of the contract. | - |
+| Menu | Up, Down, Home, End; a letter; Enter, Space | Move the focus over the items; go to the next item that starts with the letter; run the item | - |
+| Menu | Right, Enter; Left, Esc | Open the submenu of the focused item and focus its first item; close the submenu and focus its item again. A submenu also opens on hover, at the side of its item. It opens to the left when the window has no room at the right, and it stays inside the window. Esc closes only the last submenu. | - |
+| Menu | Ctrl+W, Ctrl+Tab, and the other window keys | No action while a dialog is open | - |
+| Pages | Esc | Back | - |
+| Pages | Ctrl+F | Focus the search or filter box of the page. On the Inbox, Storage, and Fork tree pages, which have no text box: the Project filter. On the Stats page: no action. | - |
+| Search page | Up, Down, Enter, Ctrl+Enter | Move in the results; open the selected result (the first one by default); open it in a new Tab | - |
+| Image preview | Ctrl+mouse wheel | Make all image previews bigger or smaller. It comes before the window zoom. | - |
+| Mouse: a Tab | Middle-click | Close the Tab | - |
+| Mouse: a Tab | Double-click | Rename the Session | - |
+| Mouse: a Tab | Right-click | The Tab menu: the Session menu, with Close, Close other Tabs, Lock Tab or Unlock Tab, and Reopen closed Tab ([Tab menu](window.md#tab-menu)) | - |
+| Mouse: a Session link | Click; Ctrl+click or middle-click | Open it in the active Tab; open it in a new Tab | - |
+| Mouse: a Session link | Right-click | The Session menu | - |
+| Mouse: a page button of the Sidebar | Click; Ctrl+click or middle-click | Open the page in the active Tab; open it in a new Tab | - |
+| Mouse: a rail Module title | Alt+click | Collapse all Modules | - |
+| Mouse: a status line Module | Right-click | The Module menu: the options of the Module, the sizes, and Remove ([Module options](window.md#module-options), [Module sizes](window.md#module-sizes)) | - |
+
+The Pages are the Search, Inbox, Stats, Storage, Settings, and Fork tree pages.
+
+Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 11 to 13 and its changes to other tickets, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) comment 3, [#27](https://github.com/HaroldasKogstas/Harness/issues/27) comment 2, [#17](https://github.com/HaroldasKogstas/Harness/issues/17) point 30, [#26](https://github.com/HaroldasKogstas/Harness/issues/26) point 34, [#28](https://github.com/HaroldasKogstas/Harness/issues/28) point 4, [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Close, One copy), [rider-keymap-effective.md](https://github.com/HaroldasKogstas/Harness/blob/research/settings-keys/docs/research/rider-keymap-effective.md).
+
+## Later seams
+
+- **Rebinding, a keys file, and a key editor** (with the command palette, and the Keybindings file and `/keybindings` of the v1 cut): v1 keeps the key map as one table of actions, keys, and contexts in the code, and Extensions add rows through the contract. So a keys file can change rows of that table.
+- **Command palette:** Ctrl+Q stays free for it. Each row of the key map names its action, so the palette can list the actions. It finds Sessions through the one search call ([Search index](search-and-stats.md#search-index)).
+- **Editors for Engine settings** (the v1 cut's editors for settings, MCP, CLAUDE.md, and hooks): v1 reads the Engine settings and writes none. The store rule already names Claude Code's own files as their store, so an editor adds writes, not a new store. Until then, the Engine section runs Claude Code's `/config` in the terminal pane.
+- **Output styles** (`/output-style`): the output style is an Engine setting, and the Engine applies it in v1. A Later picker joins the Engine section and writes that Engine setting, under the same store rule.
+- **Auto-compact window** (`/autocompact`): v1 reads the auto-compaction point that the Engine reports (`autoCompactThreshold` of `getContextUsage()`), and the Context Module follows it ([Context](window.md#context)). So a Later control only changes the Engine setting.
+- **Instruction-file choice:** it is an Engine setting ("Project instructions" in Claude Code's `/config`). In v1, the `/config` button of the Engine section sets it in a dialog run. A Later control writes the same Engine setting.
+- **Environment variables editor** (the encrypted variables of each PC for local Sessions): the Session host builds the environment of each child in one step: the fresh Windows environment, minus the removed variables, plus the variables that the engine server names ([Environment](architecture.md#environment)). A Later editor adds its variables in that step.
+- **Marketplaces:** they are Engine settings of Claude Code's plugins. In v1, `/plugin` runs as a dialog run and `claude plugin` runs in a Terminal ([Dialogs](session-view.md#dialogs)). A Later manager writes the same Engine settings.
+- **Plugin suggestions:** a suggestion card can join as a chat renderer of an Extension ([Contract kinds](architecture.md#contract-kinds)). Until then, `/plugin` covers the install.
+- **A manager of user Extensions** (the Later plugin API): it builds on the Extensions section of the Settings page ([Code layout](architecture.md#code-layout)). Claude Code's `/plugin` manager is another thing ([Later seams](session-view.md#later-seams)).
+- **Theme picker** ([Style](window.md#style)): the theme colors are CSS variables, so a theme is one more setting in `settings.json`.
+
+Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) point 11, [`docs/v1-cut.md`](../../v1-cut.md) (Survey additions; groups 4, 11, 12, 13, 14, 19, 31), [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Off switch, Later plugin API), [ADR 0003](../../adr/0003-harness-stack.md) (UI), [claude-code-parity.md](https://github.com/HaroldasKogstas/Harness/blob/research/claude-code-parity/docs/research/claude-code-parity.md) (the Later rows).
+
+## Check before coding
+
+- **Shift+Enter and Ctrl+Enter in a Terminal:** check that they reach the CLI as in Windows Terminal. Fallback: the CLI's own keys, `\` then Enter for a new line, and Ctrl+X Ctrl+S to send now.
+- **Autostart and Task Manager:** Task Manager can turn the startup entry off. Check how it marks the entry, so that the Settings page shows the same state as Task Manager. Fallback: the switch reads the Run key only, and the hover says that Task Manager can also turn it off.
+
+Sources: [#27](https://github.com/HaroldasKogstas/Harness/issues/27) Check before coding, [#17](https://github.com/HaroldasKogstas/Harness/issues/17) point 11, [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Autostart).

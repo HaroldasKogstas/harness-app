@@ -1,0 +1,128 @@
+import { defineServer, type LinesEvent } from '@harness/extension-api';
+import { applyEvent, buildFlame, notePrompt, noteWork, turnCount, turnView, type FlameState } from './flame.ts';
+import { parseKey, shared, turnKey } from './shared.ts';
+
+const keptSessions = 8;
+const pause = 400;
+
+export const tables = ['CREATE TABLE ext_flame_chart_first_tokens (session_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (session_id, at))'];
+
+type Kept = { ready: Promise<FlameState>; state: FlameState | null; firsts: number[]; waiting: LinesEvent[]; touched: Set<number>; timer: ReturnType<typeof setTimeout> | null };
+
+export default defineServer(shared, (api) => {
+  const { core } = api;
+  const kept = new Map<string, Kept>();
+  const missing = new Set<string>();
+  const streams = new Set<string>();
+  const asking = new Set<string>();
+  const idles = new Map<string, boolean>();
+
+  const flush = (sessionId: string, entry: Kept): void => {
+    entry.timer = null;
+    const last = entry.state?.turns.length ?? 0;
+    api.changed('turn', turnKey(sessionId, null));
+    for (const index of new Set([...entry.touched, last])) if (index > 0) api.changed('turn', turnKey(sessionId, index));
+    entry.touched.clear();
+  };
+
+  const soon = (sessionId: string): void => {
+    const entry = kept.get(sessionId);
+    if (entry === undefined || entry.timer !== null) return;
+    entry.timer = setTimeout(() => flush(sessionId, entry), pause);
+  };
+
+  const addFirst = (firsts: number[], at: number): void => {
+    if (firsts.includes(at)) return;
+    firsts.push(at);
+    firsts.sort((a, b) => a - b);
+  };
+
+  const load = (sessionId: string, file: string): Kept => {
+    const known = kept.get(sessionId);
+    kept.delete(sessionId);
+    if (known !== undefined) {
+      kept.set(sessionId, known);
+      return known;
+    }
+    const entry = { state: null, firsts: [], waiting: [], touched: new Set(), timer: null } as Omit<Kept, 'ready'> as Kept;
+    const stored = api.store.all<{ at: number }>('SELECT at FROM ext_flame_chart_first_tokens WHERE session_id = ?', [sessionId]);
+    entry.ready = Promise.all([core.transcripts.readSession(file), stored]).then(
+      ([model, rows]) => {
+        const state = buildFlame(model);
+        const seen = new Set([...model.lines, ...model.subagents.flatMap((sub) => sub.lines)].map((line) => line.uuid));
+        for (const event of entry.waiting) applyEvent(state, { file: event.file, lines: event.lines.filter((line) => !seen.has(line.uuid)), queue: event.queue });
+        for (const row of rows) addFirst(entry.firsts, Number(row.at));
+        entry.waiting = [];
+        entry.state = state;
+        return state;
+      },
+      (error: unknown) => {
+        if (kept.get(sessionId) === entry) kept.delete(sessionId);
+        throw error;
+      },
+    );
+    kept.set(sessionId, entry);
+    for (const [oldest, old] of kept) {
+      if (kept.size <= keptSessions) break;
+      if (old.timer !== null) clearTimeout(old.timer);
+      kept.delete(oldest);
+    }
+    return entry;
+  };
+
+  core.transcripts.subscribe((event) => {
+    if (event.type !== 'lines' || (event.file.kind !== 'transcript' && event.file.kind !== 'subagent')) return;
+    const entry = kept.get(event.file.sessionId);
+    if (entry === undefined) return;
+    if (entry.state === null) entry.waiting.push(event);
+    else for (const index of applyEvent(entry.state, event)) entry.touched.add(index);
+    soon(event.file.sessionId);
+  });
+  core.output.subscribe((event) => {
+    streams.add(event.sessionId);
+    const first = noteWork(asking, event);
+    if (first === null) return;
+    void api.store.run('INSERT INTO ext_flame_chart_first_tokens (session_id, at) VALUES (?, ?) ON CONFLICT (session_id, at) DO NOTHING', [event.sessionId, first]);
+    const entry = kept.get(event.sessionId);
+    if (entry === undefined) return;
+    addFirst(entry.firsts, first);
+    soon(event.sessionId);
+  });
+  core.liveEvents.subscribe((event) => {
+    if (event.type !== 'prompt') return;
+    streams.add(event.sessionId);
+    const state = kept.get(event.sessionId)?.state;
+    if (state != null && !event.text.trimStart().startsWith('/') && notePrompt(state, event.at)) soon(event.sessionId);
+  });
+  core.sessions.subscribe((event) => {
+    if (event.type === 'session-added' && missing.delete(event.session.sessionId)) api.changed('turn', turnKey(event.session.sessionId, null));
+  });
+  core.states.subscribe((event) => {
+    if (event.type !== 'session-state') return;
+    const idle = event.state.state === 'idle';
+    if (idles.get(event.sessionId) === idle) return;
+    idles.set(event.sessionId, idle);
+    const state = kept.get(event.sessionId)?.state;
+    if (idle && state != null) state.early = null;
+    soon(event.sessionId);
+  });
+
+  return {
+    data: {
+      async turn(key) {
+        const { sessionId, index } = parseKey(key);
+        const listed = core.sessions.get(sessionId);
+        if (listed === undefined) {
+          missing.add(sessionId);
+          if (missing.size > keptSessions) missing.delete(missing.values().next().value ?? sessionId);
+          return null;
+        }
+        const entry = load(sessionId, listed.file);
+        const state = await entry.ready;
+        const live = core.states.state(sessionId).state !== 'idle';
+        return { count: turnCount(state, live), turn: turnView(state, index, live, entry.firsts, streams.has(sessionId)) };
+      },
+    },
+    actions: {},
+  };
+}, { tables, sessionTables: [{ table: 'ext_flame_chart_first_tokens', column: 'session_id' }] });

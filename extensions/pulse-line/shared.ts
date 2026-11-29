@@ -1,0 +1,33 @@
+import { defineShared, z } from '@harness/extension-api';
+
+const Series = z.object({
+  step: z.number(),
+  end: z.number(),
+  rates: z.array(z.number()),
+  spans: z.array(z.object({ from: z.number(), to: z.number().nullable(), label: z.string() })),
+  busy: z.number(),
+});
+
+const Overlap = z.enum(['both', 'session', 'all']);
+const Legend = z.enum(['line', 'wrap', 'lines']);
+const Color = z.string().regex(/^(--[a-z0-9-]+|#[0-9a-f]{6})$/);
+
+export const shared = defineShared({
+  data: {
+    pulse: { scope: 'session', schema: Series.nullable() },
+    all: { scope: 'all', schema: Series },
+  },
+  settings: {
+    lines: z.enum(['both', 'session', 'all']).optional(),
+    overlap: Overlap.optional(),
+    legend: Legend.optional(),
+    sessionColor: Color.optional(),
+    allColor: Color.optional(),
+    sessionScale: z.boolean().optional(),
+    allScale: z.boolean().optional(),
+  },
+});
+
+export type PulseView = z.output<typeof Series>;
+export type Overlap = z.output<typeof Overlap>;
+export type Legend = z.output<typeof Legend>;

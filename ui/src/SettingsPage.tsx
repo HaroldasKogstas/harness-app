@@ -1,0 +1,886 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { BuildsView } from '@harness/protocol/builds';
+import { sortRows, type SortValue } from '@harness/protocol/list-sort';
+import { claudeCodeChoice, lastUsedChoice, noModels, type AccountStatus, type DefaultKey, type EngineFacts, type ModelList } from '@harness/protocol/launch';
+import type { DialogKind } from '@harness/protocol/terminals';
+import type { AutostartState } from '@harness/protocol';
+import { mouseRows, type KeyContext, type KeyRow, type TerminalRule } from '@harness/protocol/keys';
+import { defaultSettings, dotLooks, flairNames, flairOn, isDefault, keepGoingMinuteChoices, liveLooks, previewHeights, tabDesigns, taskbarLooks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type WaterLook, type Zoom } from '@harness/protocol/settings';
+import { Spinner } from './Spinner.tsx';
+import { GlyphWater, ThinkingVideo } from './GlyphWater.tsx';
+import { RunningDot, TasksIcon } from './StateDot.tsx';
+import { KeepGoingMark } from './KeepGoingMark.tsx';
+import { TabFace, tabFrame, type TabForm, type TabLabel, type TabMarks } from './TabStrip.tsx';
+import { TaskbarPreview } from './TaskbarPreview.tsx';
+import { DefaultChoice } from './DefaultChoice.tsx';
+import { ExtensionSection, type Extensions } from './extensions.tsx';
+import { useSearchBox } from './keys.tsx';
+import { BusyButton, Wait } from './Wait.tsx';
+import { SortHeader, useListSort } from './sortable.tsx';
+import { Select as Choice, Switch as Toggle } from './controls.tsx';
+
+export type Change = (key: PageKey, value?: unknown) => void;
+
+export type Row = { name: string; changed: boolean; reset(): void; control: ReactNode };
+
+export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider(): void; onRebuildIndex?(): void; models?: ModelList };
+
+const noGeneral: GeneralFacts = { autostart: null, onAutostart: () => {}, riderFound: null, onPickRider: () => {} };
+
+type Section = { id: string; name: string; rows?(settings: PageSettings, change: Change, general: GeneralFacts): Row[]; extension?: Extensions['settingsSections'][number] };
+
+const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session view', 'Chat view', 'Find bar', 'Diff pane', 'Diff comment', 'Terminal', 'Sidebar', 'Sidebar filter', 'Menu', 'Pages', 'Search page', 'Git page', 'Image preview'];
+
+const flairLabels: Record<Flair, string> = { origin: 'Origin', activity: 'Last activity', project: 'Project', worktree: 'Worktree', created: 'Created', device: 'Device', imported: 'Imported' };
+
+const sortLabels: Record<SessionSort['by'], string> = { activity: 'Last activity', created: 'Created', viewed: 'Last viewed', length: 'Length', name: 'Name' };
+
+function directions(by: SessionSort['by']): [SessionSort['direction'], string][] {
+  if (by === 'name') return [['asc', 'A to Z'], ['desc', 'Z to A']];
+  if (by === 'length') return [['desc', 'Longest first'], ['asc', 'Shortest first']];
+  return [['desc', 'Newest first'], ['asc', 'Oldest first']];
+}
+
+function Select<T extends string | number>({ name, value, choices, disabled, onChange }: { name: string; value: T; choices: [T, string][]; disabled?: boolean; onChange(value: T): void }) {
+  return <Choice label={name} value={value} options={choices.map(([choice, label]) => ({ value: choice, label }))} disabled={disabled} onChange={onChange} />;
+}
+
+function Switch({ name, on, onChange }: { name: string; on: boolean; onChange(on: boolean): void }) {
+  return <Toggle label={name} checked={on} onChange={onChange} />;
+}
+
+const phrasesOf = (text: string): string[] => text.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+
+function useTypedText(stored: string, matches: (text: string) => boolean) {
+  const [text, setText] = useState(stored);
+  const [typing, setTyping] = useState(false);
+  const value = typing || matches(text) ? text : stored;
+  return {
+    value,
+    onFocus: () => {
+      setText(value);
+      setTyping(true);
+    },
+    onBlur: () => setTyping(false),
+    setText,
+  };
+}
+
+function PhraseList({ value, onChange }: { value: readonly string[]; onChange(value: string[]): void }) {
+  const { setText, ...typed } = useTypedText(value.join('\n'), (text) => JSON.stringify(phrasesOf(text)) === JSON.stringify(value));
+  return (
+    <span className="flex items-start gap-2">
+      <textarea
+        aria-label="Activity phrases"
+        spellCheck={false}
+        className="h-48 w-72 resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 font-mono text-[12px] leading-[18px] text-text outline-none focus:border-acc-line"
+        {...typed}
+        onChange={(event) => {
+          setText(event.target.value);
+          onChange(phrasesOf(event.target.value));
+        }}
+      />
+      <button type="button" className="btn btn-secondary" disabled={isDefault('activityPhrases', value)} onClick={() => onChange([...defaultSettings.activityPhrases])}>
+        Reset to default
+      </button>
+    </span>
+  );
+}
+
+function KeepGoingPrompt({ value, onChange }: { value: string; onChange(value: string | undefined): void }) {
+  const { setText, ...typed } = useTypedText(value, (text) => (text.trim() === '' ? defaultSettings.keepGoingPrompt : text.trim()) === value);
+  return (
+    <textarea
+      aria-label="Keep-going Prompt"
+      className="h-28 w-[520px] resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 text-[12.5px] leading-[18px] text-text outline-none focus:border-acc-line"
+      {...typed}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(event.target.value.trim() === '' ? undefined : event.target.value.trim());
+      }}
+    />
+  );
+}
+
+const lookNames: Record<LiveLook | 'none', string> = {
+  breath: 'Breathing dot',
+  ripple: 'Ripple',
+  orbit: 'Orbit',
+  wave: 'Wave',
+  bars: 'Equalizer',
+  arc: 'Arc',
+  morph: 'Morph',
+  heartbeat: 'Heartbeat',
+  scan: 'Scan line',
+  radar: 'Radar',
+  ember: 'Ember',
+  frame: 'Icon frame',
+  none: 'None',
+};
+
+function LookGallery<T extends LiveLook | 'none'>({ name, looks, value, kind, onChange }: { name: string; looks: readonly T[]; value: T; kind: 'spinner' | 'dot' | 'taskbar'; onChange(look: T): void }) {
+  const cells = useRef<Array<HTMLButtonElement | null>>([]);
+  useEffect(() => {
+    if (kind === 'taskbar' || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) entry.target.toggleAttribute('data-still', !entry.isIntersecting);
+    });
+    for (const cell of cells.current) if (cell !== null) observer.observe(cell);
+    return () => observer.disconnect();
+  }, [kind, looks]);
+  const pick = (index: number): void => {
+    const look = looks[Math.max(0, Math.min(looks.length - 1, index))];
+    if (look === undefined) return;
+    onChange(look);
+    cells.current[looks.indexOf(look)]?.focus();
+  };
+  const key = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const at = looks.indexOf(value);
+    const columns = Math.max(1, cells.current.filter((cell) => cell !== null && cell.offsetTop === cells.current[0]?.offsetTop).length);
+    const moves: Record<string, number> = { ArrowLeft: at - 1, ArrowRight: at + 1, ArrowUp: at - columns, ArrowDown: at + columns, Home: 0, End: looks.length - 1 };
+    const next = moves[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    if (next >= 0 && next < looks.length) pick(next);
+  };
+  return (
+    <div role="radiogroup" aria-label={name} onKeyDown={key} className="flex max-w-[37.5rem] flex-wrap gap-2">
+      {looks.map((look, index) => (
+        <button
+          key={look}
+          ref={(element) => {
+            cells.current[index] = element;
+          }}
+          type="button"
+          role="radio"
+          aria-checked={look === value}
+          aria-label={lookNames[look]}
+          tabIndex={look === value ? 0 : -1}
+          data-on={look === value || undefined}
+          onClick={() => pick(index)}
+          className="answer w-36 flex-col items-stretch gap-2.5"
+        >
+          <span className={`flex items-center justify-center gap-4 ${kind === 'taskbar' ? 'h-12' : 'h-6'}`}>
+            {kind === 'taskbar' ? (
+              <TaskbarPreview look={look as TaskbarLook} />
+            ) : kind === 'dot' ? (
+              <RunningDot look={look as DotLook} />
+            ) : (
+              ['size-2', 'size-3', 'size-3.5', 'size-5'].map((size) => <Spinner key={size} look={look as LiveLook} className={size} />)
+            )}
+          </span>
+          <span className="flex items-center gap-2 text-[12.5px]">
+            <span className="radio-mark" data-on={look === value || undefined} />
+            {lookNames[look]}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const designNames: Record<TabDesign, string> = {
+  classic: '1 · Classic',
+  'top-row': '2 · Top row',
+  'icon-row': '3 · Icons in a row',
+  'one-line': '4 · One line',
+  'marks-first': '5 · Marks first',
+  edge: '6 · State edge',
+};
+
+const sampleLabel: TabLabel = { project: 'harness-experiments', name: 'Six designs of the Tab strip' };
+
+const sampleMarks: TabMarks = {
+  dot: <RunningDot />,
+  icons: (
+    <>
+      <TasksIcon />
+      <KeepGoingMark view={{ next: null, limit: null, blocked: null }} />
+    </>
+  ),
+};
+
+function TabSample({ design, form }: { design: TabDesign; form: TabForm }) {
+  return (
+    <span data-tab-design={design} data-tab-form={form} className={`flex min-w-0 ${form === 'squished' ? 'w-[168px]' : ''}`}>
+      <span {...tabFrame({ active: true, focused: true, locked: true, label: sampleLabel })}>
+        <TabFace label={sampleLabel} marks={sampleMarks} locked still />
+      </span>
+    </span>
+  );
+}
+
+function TabDesignGallery({ value, onChange }: { value: TabDesign; onChange(design: TabDesign): void }) {
+  const cells = useRef<Array<HTMLButtonElement | null>>([]);
+  const pick = (index: number): void => {
+    const design = tabDesigns[index];
+    if (design === undefined) return;
+    onChange(design);
+    cells.current[index]?.focus();
+  };
+  const key = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const at = tabDesigns.indexOf(value);
+    const moves: Record<string, number> = { ArrowLeft: at - 1, ArrowUp: at - 1, ArrowRight: at + 1, ArrowDown: at + 1, Home: 0, End: tabDesigns.length - 1 };
+    const next = moves[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    pick(next);
+  };
+  return (
+    <div role="radiogroup" aria-label="Tab design" onKeyDown={key} className="flex min-w-0 flex-wrap gap-2">
+      {tabDesigns.map((design, index) => (
+        <button
+          key={design}
+          ref={(element) => {
+            cells.current[index] = element;
+          }}
+          type="button"
+          role="radio"
+          aria-checked={design === value}
+          aria-label={designNames[design]}
+          tabIndex={design === value ? 0 : -1}
+          data-on={design === value || undefined}
+          onClick={() => pick(index)}
+          className="answer w-[440px] max-w-full flex-col items-stretch gap-2.5"
+        >
+          <span aria-hidden="true" className="flex flex-col gap-2 overflow-hidden">
+            <TabSample design={design} form="expanded" />
+            <TabSample design={design} form="squished" />
+          </span>
+          <span className="flex items-center gap-2 text-[12.5px]">
+            <span className="radio-mark" data-on={design === value || undefined} />
+            {designNames[design]}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const waterNames: Record<WaterLook, string> = {
+  'waves-2': 'Waves 2 · reveal',
+  'waves-1': 'Waves 1 · late glow',
+  whiplash: 'Whiplash reveal',
+  rain: 'Rain',
+  ripples: 'Ripples',
+  fire: 'Fire',
+  life: 'Life',
+  warp: 'Warp',
+  drift: 'Drift',
+  magnet: 'Magnet',
+  storm: 'Storm',
+  lava: 'Lava',
+};
+
+const waterHints: Record<WaterLook, string> = {
+  'waves-2': 'A click drops a ring that lights the wave peaks as it passes',
+  'waves-1': 'The first look: the wave peaks light up a moment after the ring',
+  whiplash: 'A click drops a ring that shows the Whiplash clip for a few seconds',
+  rain: 'Falling code. A click sends a pulse and a burst of fast streams',
+  ripples: 'A pond of real waves. A click drops a stone',
+  fire: 'Flames along the bottom edge. A click throws embers',
+  life: "Conway's Game of Life. A click plants a seed that grows",
+  warp: 'A star field. A click jumps to warp toward the pointer',
+  drift: 'Particles on slow currents. The pointer stirs them, and a click blows them apart',
+  magnet: 'Iron filings around moving poles. The pointer is a pole, and a click drops one',
+  storm: 'Slanted rain. A click calls lightning to the pointer',
+  lava: 'A lava lamp. A click adds a hot blob',
+};
+
+function WaterPicker({ value, onChange }: { value: WaterLook; onChange(look: WaterLook): void }) {
+  const cells = useRef<Array<HTMLButtonElement | null>>([]);
+  const pick = (index: number): void => {
+    const look = waterLooks[index];
+    if (look === undefined) return;
+    onChange(look);
+    cells.current[index]?.focus();
+  };
+  const key = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const at = waterLooks.indexOf(value);
+    const moves: Record<string, number> = { ArrowLeft: at - 1, ArrowUp: at - 1, ArrowRight: at + 1, ArrowDown: at + 1, Home: 0, End: waterLooks.length - 1 };
+    const next = moves[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    pick(next);
+  };
+  return (
+    <div role="radiogroup" aria-label="Glyph water look" onKeyDown={key} className="flex max-w-[37.5rem] flex-wrap gap-2">
+      {waterLooks.map((look, index) => (
+        <button
+          key={look}
+          ref={(element) => {
+            cells.current[index] = element;
+          }}
+          type="button"
+          role="radio"
+          aria-checked={look === value}
+          aria-label={waterNames[look]}
+          title={waterHints[look]}
+          tabIndex={look === value ? 0 : -1}
+          data-on={look === value || undefined}
+          onClick={() => pick(index)}
+          className="answer gap-2 text-[12.5px]"
+        >
+          <span className="radio-mark" data-on={look === value || undefined} />
+          {waterNames[look]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function simple<K extends PageKey>(settings: PageSettings, change: Change, key: K, name: string, control: (value: PageSettings[K], set: (value: PageSettings[K]) => void) => ReactNode): Row {
+  return { name, changed: !isDefault(key, settings[key]), reset: () => change(key, undefined), control: control(settings[key], (value) => change(key, value)) };
+}
+
+function flairRows(settings: PageSettings, change: Change): Row[] {
+  const full = { ...defaultSettings, ...settings };
+  const without = (flair: Flair) => Object.fromEntries(Object.entries(settings.flairs).filter(([name]) => name !== flair));
+  return flairNames.map((flair) => {
+    const name = `${flairLabels[flair]} flair`;
+    const set = (on: boolean): void => {
+      const rest = without(flair);
+      change('flairs', on === flairOn({ ...full, flairs: rest }, flair) ? rest : { ...rest, [flair]: on });
+    };
+    return { name, changed: settings.flairs[flair] !== undefined, reset: () => change('flairs', without(flair)), control: <Switch name={name} on={flairOn(full, flair)} onChange={set} /> };
+  });
+}
+
+const generalRows = (settings: PageSettings, change: Change, general: GeneralFacts): Row[] => [
+  {
+    name: 'Autostart',
+    changed: general.autostart != null && general.autostart !== 'on',
+    reset: () => general.onAutostart(true),
+    control: (
+      <>
+        {general.autostart === undefined ? <Wait text="Reading the autostart entry…" /> : <Switch name="Autostart" on={general.autostart === 'on'} onChange={general.onAutostart} />}
+        {general.autostart === 'off-in-task-manager' && <span className="text-muted">Turned off in Task Manager</span>}
+        {general.autostart === null && <span className="text-muted">Not known</span>}
+      </>
+    ),
+  },
+  simple(settings, change, 'riderPath', 'Rider path', (value) => (
+    <>
+      <span className="max-w-[520px] truncate" title={value ?? general.riderFound ?? undefined}>
+        {value ?? general.riderFound ?? 'No rider64.exe found'}
+      </span>
+      <button type="button" aria-label="Pick rider64.exe" className="btn btn-secondary h-7" onClick={general.onPickRider}>
+        Pick…
+      </button>
+    </>
+  )),
+  simple(settings, change, 'zoom', 'Zoom', (value, set) => <Select name="Zoom" value={value} choices={zoomSteps.map((step): [Zoom, string] => [step, `${step}%`])} onChange={set} />),
+  simple(settings, change, 'panelZoom', 'Panel zooms', (value, set) => (
+    <button type="button" className="btn btn-secondary" disabled={Object.keys(value).length === 0} onClick={() => set({})}>
+      Reset panel zooms
+    </button>
+  )),
+  simple(settings, change, 'mergeTopBar', 'Merge the top bar into the Tab row', (value, set) => <Switch name="Merge the top bar into the Tab row" on={value} onChange={set} />),
+  simple(settings, change, 'tabDesign', 'Tab design', (value, set) => <TabDesignGallery value={value} onChange={set} />),
+  simple(settings, change, 'listSorts', 'List sorts', (value, set) => (
+    <button type="button" className="btn btn-secondary" disabled={Object.keys(value).length === 0} onClick={() => set({})}>
+      Reset list sorts
+    </button>
+  )),
+];
+
+export const sidebarRows = (settings: PageSettings, change: Change): Row[] => [
+  simple(settings, change, 'grouping', 'Grouping', (value, set) => (
+    <Select name="Grouping" value={value} choices={[['project', 'By Project'], ['none', 'None']]} onChange={set} />
+  )),
+  simple(settings, change, 'sessionSort', 'Session sort', (value, set) => (
+    <>
+      <Select name="Session sort" value={value.by} choices={Object.entries(sortLabels) as [SessionSort['by'], string][]} onChange={(by) => set({ by, direction: by === 'name' ? 'asc' : 'desc' })} />
+      <Select name="Session sort direction" value={value.direction} choices={directions(value.by)} onChange={(direction) => set({ ...value, direction })} />
+    </>
+  )),
+  simple(settings, change, 'projectSort', 'Project sort', (value, set) => (
+    <Select
+      name="Project sort"
+      value={value}
+      disabled={settings.grouping !== 'project'}
+      choices={[['name', 'Name, A to Z'], ['activity', 'Last activity'], ['drag', 'Your own drag order']]}
+      onChange={set}
+    />
+  )),
+  ...flairRows(settings, change),
+  simple(settings, change, 'sessionsPerProject', 'Sessions per Project', (value, set) => (
+    <Select name="Sessions per Project" value={value} choices={[...Array.from({ length: 50 }, (_, index): [number, string] => [index + 1, String(index + 1)]), ['all', 'All']]} onChange={set} />
+  )),
+  simple(settings, change, 'showArchived', 'Show archived', (value, set) => <Switch name="Show archived" on={value} onChange={set} />),
+  simple(settings, change, 'filterMode', 'Filter mode', (value, set) => (
+    <Select name="Filter mode" value={value} choices={[['both', 'Projects and Sessions'], ['projects', 'Only Projects'], ['sessions', 'Only Sessions']]} onChange={set} />
+  )),
+  simple(settings, change, 'filterActive', 'Only active Sessions', (value, set) => <Switch name="Only active Sessions" on={value} onChange={set} />),
+  simple(settings, change, 'filterUnread', 'Only unread Sessions', (value, set) => <Switch name="Only unread Sessions" on={value} onChange={set} />),
+];
+
+const globalChoices = [
+  { value: claudeCodeChoice, name: 'Claude Code setting' },
+  { value: lastUsedChoice, name: 'Last used' },
+];
+
+const defaultRow = (settings: PageSettings, change: Change, general: GeneralFacts, key: 'defaultModel' | 'defaultEffort' | 'defaultPermissionMode', which: DefaultKey, name: string): Row =>
+  simple(settings, change, key, name, (value, set) => <DefaultChoice label={name} which={which} value={value} specials={globalChoices} models={general.models ?? noModels} onPick={(next) => set(next as typeof value)} />);
+
+const sections: Section[] = [
+  { id: 'general', name: 'General', rows: generalRows },
+  {
+    id: 'sidebar',
+    name: 'Sidebar',
+    rows: sidebarRows,
+  },
+  {
+    id: 'chat',
+    name: 'Chat',
+    rows: (settings, change) => [
+      simple(settings, change, 'defaultTranscriptView', 'Default Transcript view', (value, set) => (
+        <Select name="Default Transcript view" value={value} choices={[['normal', 'Normal'], ['thinking', 'Thinking'], ['verbose', 'Verbose']]} onChange={set} />
+      )),
+      simple(settings, change, 'proseWidth', 'Prose width', (value, set) => <Select name="Prose width" value={value} choices={[['text', '800 px of text'], ['full', 'Full']]} onChange={set} />),
+      simple(settings, change, 'chatWrap', 'Wrap text in a narrow chat', (value, set) => <Switch name="Wrap text in a narrow chat" on={value} onChange={set} />),
+      simple(settings, change, 'imagePreviewHeight', 'Image preview height', (value, set) => (
+        <Select name="Image preview height" value={value} choices={previewHeights.map((height): [PreviewHeight, string] => [height, `${height} px`])} onChange={set} />
+      )),
+      simple(settings, change, 'snippetWrap', 'Wrap long lines in snippets', (value, set) => <Switch name="Wrap long lines in snippets" on={value} onChange={set} />),
+      simple(settings, change, 'snippetLineNumbers', 'Line numbers in snippets', (value, set) => <Switch name="Line numbers in snippets" on={value} onChange={set} />),
+      simple(settings, change, 'spellCheck', 'Spell check', (value, set) => <Switch name="Spell check" on={value} onChange={set} />),
+      simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} />),
+    ],
+  },
+  {
+    id: 'animations',
+    name: 'Animations',
+    rows: (settings, change) => [
+      simple(settings, change, 'spinnerAnimation', 'Spinner animation', (value, set) => <LookGallery name="Spinner animation" looks={liveLooks} value={value} kind="spinner" onChange={set} />),
+      simple(settings, change, 'runningDotAnimation', 'Running dot animation', (value, set) => <LookGallery name="Running dot animation" looks={dotLooks} value={value} kind="dot" onChange={set} />),
+      simple(settings, change, 'taskbarAnimation', 'Taskbar animation', (value, set) => <LookGallery name="Taskbar animation" looks={taskbarLooks} value={value} kind="taskbar" onChange={set} />),
+      simple(settings, change, 'glyphWater', 'Glyph water', (value, set) => (
+        <>
+          <span data-testid="water-preview" className={`relative block h-[200px] w-[600px] max-w-full overflow-hidden rounded-[3px] border border-line ${value ? '' : 'opacity-40'}`}>
+            <GlyphWater look={settings.glyphWaterLook} still={!value} />
+          </span>
+          <Switch name="Glyph water" on={value} onChange={set} />
+        </>
+      )),
+      simple(settings, change, 'glyphWaterLook', 'Glyph water look', (value, set) => <WaterPicker value={value} onChange={set} />),
+      simple(settings, change, 'thinkingVideo', 'Thinking video', (value, set) => (
+        <>
+          <Select name="Thinking video" value={value} choices={[['off', 'Off'], ['background', 'Behind the chat'], ['block', 'Above the Activity line']]} onChange={set} />
+          {value !== 'off' && (
+            <span data-testid="thinking-video-preview" className="relative block h-[100px] w-[240px] overflow-hidden rounded-[3px] border border-line">
+              <ThinkingVideo block />
+            </span>
+          )}
+        </>
+      )),
+    ],
+  },
+  {
+    id: 'new-session',
+    name: 'New Session',
+    rows: (settings, change, general) => [
+      defaultRow(settings, change, general, 'defaultModel', 'model', 'Default model'),
+      defaultRow(settings, change, general, 'defaultEffort', 'effort', 'Default effort'),
+      defaultRow(settings, change, general, 'defaultPermissionMode', 'permissionMode', 'Default permission mode'),
+    ],
+  },
+  {
+    id: 'keep-going',
+    name: 'Keep going',
+    rows: (settings, change) => [
+      simple(settings, change, 'keepGoingMinutes', 'Idle time before a keep-going Prompt', (value, set) => (
+        <Select name="Idle time before a keep-going Prompt" value={value} choices={keepGoingMinuteChoices.map((minutes): [number, string] => [minutes, minutes === 1 ? '1 minute' : `${minutes} minutes`])} onChange={set} />
+      )),
+      simple(settings, change, 'keepGoingPrompt', 'Keep-going Prompt', (value) => <KeepGoingPrompt value={value} onChange={(next) => change('keepGoingPrompt', next)} />),
+    ],
+  },
+  {
+    id: 'session-names',
+    name: 'Session names',
+    rows: (settings, change) => [
+      simple(settings, change, 'sessionNames', 'Name a Session that has no name', (value, set) => <Switch name="Name a Session that has no name" on={value} onChange={set} />),
+      simple(settings, change, 'sessionNameModel', 'Model for Session names', (value, set) => (
+        <Select name="Model for Session names" value={value} disabled={!settings.sessionNames} choices={[['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']]} onChange={set} />
+      )),
+    ],
+  },
+  {
+    id: 'terminal',
+    name: 'Terminal',
+    rows: (settings, change) => [
+      simple(settings, change, 'defaultShell', 'Default shell', (value, set) => (
+        <Select name="Default shell" value={value} choices={[['powershell', 'Windows PowerShell'], ['git-bash', 'Git Bash'], ['cmd', 'Command Prompt']]} onChange={set} />
+      )),
+    ],
+  },
+  {
+    id: 'status-rail',
+    name: 'Status line and rail',
+    rows: (settings, change) => [
+      simple(settings, change, 'statusLine', 'Status line layout', () => <span className="text-muted">You change it in place.</span>),
+      simple(settings, change, 'moduleOptions', 'Module options', () => <span className="text-muted">Right-click a Module of the status line.</span>),
+      simple(settings, change, 'moduleSizes', 'Module sizes', () => <span className="text-muted">Right-click a Module of the status line and pick a size.</span>),
+      simple(settings, change, 'railLayout', 'Rail layout', () => <span className="text-muted">You change it in place.</span>),
+    ],
+  },
+  { id: 'search', name: 'Search', rows: (_settings, _change, general) => [{ name: 'Rebuild index', changed: false, reset: () => {}, control: <RebuildIndex onRebuild={general.onRebuildIndex} /> }] },
+  { id: 'windows', name: 'Windows' },
+  { id: 'keys', name: 'Keys' },
+  { id: 'extensions', name: 'Extensions' },
+  { id: 'builds', name: 'Builds' },
+  { id: 'engine', name: 'Engine' },
+];
+
+function RebuildIndex({ onRebuild }: { onRebuild: (() => void) | undefined }) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-secondary"
+        onClick={() => {
+          setAsked(true);
+          onRebuild?.();
+        }}
+      >
+        Rebuild index
+      </button>
+      {asked && <span className="text-muted">The index rebuilds. The Search page shows its progress.</span>}
+    </>
+  );
+}
+
+function accountText(account: AccountStatus): string {
+  if (account.signedIn === null) return `Not known: ${account.error ?? 'claude auth status gave no answer.'}`;
+  if (!account.signedIn) return 'Not signed in';
+  return ['Signed in', account.email, account.organization, account.plan].filter((part) => part !== null).join(' · ');
+}
+
+function Engine({ facts, account, accountRound, onAccountRead, onDialog }: { facts: EngineFacts | null; account: AccountStatus | null; accountRound: number; onAccountRead(): void; onDialog(kind: DialogKind): void }) {
+  useEffect(onAccountRead, [accountRound]);
+  const rows: Array<[string, string]> = [
+    ['Engine version', facts?.version ?? 'Not known'],
+    ['Default model', facts?.model ?? 'Claude Code default'],
+    ['Default effort', facts?.effort ?? 'Claude Code default'],
+    ['Default permission mode', facts?.permissionMode ?? 'Claude Code default'],
+    ['Shell of ! commands', facts?.defaultShell ?? 'Claude Code default'],
+  ];
+  return (
+    <div className="flex flex-col gap-3">
+      <table aria-label="Engine" className="w-full max-w-2xl text-left">
+        <tbody>
+          <tr aria-label="Account">
+            <th className="w-[min(14rem,40%)] py-1 font-normal text-muted">Account</th>
+            <td className="py-1">
+              <span className="flex items-center gap-2">
+                {account === null ? <Wait text="Checking the account…" /> : <span className={`${account.signedIn === false ? 'text-red' : ''}`}>{accountText(account)}</span>}
+                <button type="button" className="btn btn-secondary h-7" onClick={() => onDialog('login')}>
+                  Sign in
+                </button>
+                <button type="button" className="btn btn-plain h-7 text-muted" onClick={onAccountRead}>
+                  Check again
+                </button>
+              </span>
+            </td>
+          </tr>
+          {rows.map(([name, text]) => (
+            <tr key={name} aria-label={name}>
+              <th className="w-[min(14rem,40%)] py-1 font-normal text-muted">{name}</th>
+              <td className="py-1">{text}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="flex gap-2">
+        <button type="button" className="btn btn-secondary" onClick={() => onDialog('logout')}>
+          Sign out
+        </button>
+        <button type="button" aria-label="Claude Code /config" className="btn btn-secondary" onClick={() => onDialog('config')}>
+          /config
+        </button>
+      </div>
+      <p className="text-[12.5px] text-muted">The Harness reads these Claude Code settings and writes none. Account comes from claude auth status. Sign in, Sign out, and /config run in the terminal pane.</p>
+    </div>
+  );
+}
+
+function SettingRow({ row }: { row: Row }) {
+  return (
+    <div role="group" aria-label={row.name} data-changed={String(row.changed)} className={`@container border-l-2 py-1.5 pl-3 ${row.changed ? 'border-acc' : 'border-transparent'}`}>
+      <div className="setting-row">
+        <span className="setting-label">{row.name}</span>
+        <span className="setting-control">{row.control}</span>
+        {row.changed && (
+          <button type="button" aria-label={`Reset ${row.name}`} className="setting-reset btn btn-plain text-muted" onClick={row.reset}>
+            Reset
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const terminalText = (rule: TerminalRule | undefined): string => (rule === undefined ? '' : rule === 'kept' ? 'Kept' : rule === 'program' ? 'To the program' : rule.title);
+
+const keyColumns = ['key', 'action', 'terminal'];
+
+function KeyTable({ name, head, rows }: { name: string; head: string[]; rows: string[][] }) {
+  const sorted = sortRows(rows, useListSort('settings.keys'), Object.fromEntries(keyColumns.map((id, column) => [id, (row: string[]) => row[column] ?? null])));
+  return (
+    <table aria-label={name} className="w-full table-fixed text-left">
+      <caption className="type-module-title py-2 text-left">{name}</caption>
+      <thead className="text-muted">
+        <tr>
+          {head.map((cell, column) => (
+            <SortHeader key={cell} list="settings.keys" column={keyColumns[column] ?? cell} className={`font-normal ${column === 0 ? 'w-[min(16rem,32%)]' : column === 2 ? 'w-[min(18rem,32%)]' : ''}`}>
+              {cell}
+            </SortHeader>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map((row, index) => (
+          <tr key={index}>
+            {row.map((cell, column) => (
+              <td key={column} className="pr-4">
+                {cell}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Keys({ rows }: { rows: readonly KeyRow[] }) {
+  const places = [...new Set(mouseRows.map((row) => row.place))];
+  return (
+    <div className="flex flex-col gap-4">
+      {contexts.flatMap((context) => {
+        const inContext = rows.filter((row) => row.context === context);
+        if (inContext.length === 0) return [];
+        const whole = context === 'Whole window';
+        return [
+          <KeyTable
+            key={context}
+            name={context}
+            head={whole ? ['Key', 'Action', 'In a Terminal'] : ['Key', 'Action']}
+            rows={inContext.map((row) => [`${row.keys.join(', ')}${row.alone === true ? ' (a window with only this page)' : ''}`, row.title, ...(whole ? [terminalText(row.terminal)] : [])])}
+          />,
+        ];
+      })}
+      {places.map((place) => (
+        <KeyTable key={place} name={`Mouse: ${place}`} head={['Click', 'Action']} rows={mouseRows.filter((row) => row.place === place).map((row) => [row.click, row.action])} />
+      ))}
+    </div>
+  );
+}
+
+const markOf = (build: BuildsView['builds'][number]): string => [build.current && 'Current', build.lastGood && !build.current && 'Last good'].filter(Boolean).join(', ');
+
+const buildColumns: Array<[string, string, 'asc' | 'desc', (build: BuildsView['builds'][number]) => SortValue]> = [
+  ['build', 'Build', 'desc', (build) => build.number],
+  ['branch', 'Branch', 'asc', (build) => build.branch],
+  ['commit', 'Commit', 'asc', (build) => build.commit],
+  ['time', 'Time', 'desc', (build) => Date.parse(build.time)],
+  ['state', 'State', 'asc', (build) => (build.state === 'failed' ? 'Failed' : 'Good')],
+  ['mark', 'Mark', 'asc', (build) => markOf(build) || null],
+];
+
+function Builds({ view, onApply, onRollBack, onUpdate }: { view: BuildsView; onApply(build: number): void; onRollBack(): void; onUpdate(): void }) {
+  const { builds, last, running, update } = view;
+  const lastGood = builds.find((build) => build.lastGood);
+  const sorted = sortRows(builds, useListSort('settings.builds'), Object.fromEntries(buildColumns.map(([id, , , value]) => [id, value])));
+  return (
+    <div className="flex flex-col gap-3">
+      {running !== null && <Wait text={running === 'roll-back' ? 'Roll back runs.' : `Build ${running} is being applied.`} delay={0} className="text-acc" />}
+      {last !== null && (
+        <section aria-label="Last apply" className="flex flex-col gap-1">
+          <h3 className="text-muted">Last apply</h3>
+          <p>{last.ok ? `Build ${last.build} runs.` : `Build ${last.build} failed: ${last.error ?? 'no error text'} Build ${last.running} runs again.`}</p>
+          {!last.ok && last.log !== '' && <pre className="max-h-48 overflow-auto rounded border border-line2 p-2 text-xs text-muted">{last.log}</pre>}
+        </section>
+      )}
+      {update !== undefined && (
+        <section aria-label="Update" className="flex flex-col gap-1">
+          <h3 className="text-muted">Update</h3>
+          <p>
+            {update.running ? 'The update runs.' : update.available ? 'origin/master has a newer version.' : 'No newer version on origin/master.'} {update.checkedAt === null ? 'No check yet.' : `Last check: ${new Date(update.checkedAt).toLocaleString()}.`}
+          </p>
+          {update.last !== null && <pre className={`max-h-48 overflow-auto rounded border border-line2 p-2 text-xs ${update.last.ok ? 'text-muted' : 'text-acc'}`}>{update.last.text}</pre>}
+          <BusyButton busy={update.running} busyText="Updating…" className="btn btn-secondary self-start" disabled={!update.available || running !== null} onClick={onUpdate}>
+            Update Harness
+          </BusyButton>
+        </section>
+      )}
+      {lastGood !== undefined && (
+        <BusyButton busy={running === 'roll-back'} busyText="Rolling back…" className="btn btn-secondary self-start" disabled={running !== null} onClick={onRollBack}>
+          Roll back to build {lastGood.number}
+        </BusyButton>
+      )}
+      <table aria-label="Builds" className="w-full text-left">
+        <thead className="text-muted">
+          <tr>
+            {buildColumns.map(([id, name, first]) => (
+              <SortHeader key={id} list="settings.builds" column={id} first={first} className="pr-4 font-normal">
+                {name}
+              </SortHeader>
+            ))}
+            <th className="font-normal" />
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((build) => (
+            <tr key={build.number}>
+              <td className="pr-4">{build.number}</td>
+              <td className="pr-4">{build.branch}</td>
+              <td className="pr-4">{build.uncommitted ? `${build.commit.slice(0, 7)} + changes` : build.commit.slice(0, 7)}</td>
+              <td className="pr-4">{new Date(build.time).toLocaleString()}</td>
+              <td className={`pr-4 ${build.state === 'failed' ? 'text-acc' : ''}`}>{build.state === 'failed' ? 'Failed' : 'Good'}</td>
+              <td className="pr-4 text-muted">{markOf(build)}</td>
+              <td>
+                {!build.current && (
+                  <BusyButton aria-label={`Apply build ${build.number}`} busy={running === build.number} busyText="Applying…" className="btn btn-plain" disabled={running !== null} onClick={() => onApply(build.number)}>
+                    Apply
+                  </BusyButton>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+type PageProps = {
+  settings: PageSettings;
+  rows: readonly KeyRow[];
+  builds: BuildsView;
+  extensionSections: Extensions['settingsSections'];
+  section: string | null;
+  onSection(section: string): void;
+  onChange: Change;
+  onApply(build: number): void;
+  onRollBack(): void;
+  onUpdate?(): void;
+  engine?: EngineFacts | null;
+  account?: AccountStatus | null;
+  accountRound?: number;
+  onAccountRead?(): void;
+  onDialog?(kind: DialogKind): void;
+  general?: GeneralFacts;
+  builtIn?: ReadonlyArray<{ name: string; server: boolean }>;
+  onRestart?(parts: Array<'window' | 'server'>): void;
+  onRebuildIndex?(): void;
+  windows?: ReactNode;
+};
+
+function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { settings: PageSettings; builtIn: ReadonlyArray<{ name: string; server: boolean }>; onChange: Change; onRestart(parts: Array<'window' | 'server'>): void }) {
+  const [needs, setNeeds] = useState<'window' | 'server' | null>(null);
+  const set = (name: string, on: boolean, server: boolean): void => {
+    const rest = Object.fromEntries(Object.entries(settings.extensions).filter(([other]) => other !== name));
+    const next = on ? rest : { ...rest, [name]: false };
+    onChange('extensions', Object.keys(next).length === 0 ? undefined : next);
+    setNeeds(server || needs === 'server' ? 'server' : 'window');
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      {needs !== null && (
+        <div role="status" className="flex items-center gap-3 pb-2">
+          <span>{needs === 'server' ? 'Restart the engine server and reload the window to apply the change.' : 'Reload the window to apply the change.'}</span>
+          <button type="button" className="btn btn-secondary" onClick={() => onRestart(needs === 'server' ? ['window', 'server'] : ['window'])}>
+            {needs === 'server' ? 'Restart now' : 'Reload window'}
+          </button>
+        </div>
+      )}
+      {builtIn.map((extension) => (
+        <div key={extension.name} role="group" aria-label={extension.name} className="flex items-center gap-3 py-1.5 pl-3">
+          <span className="min-w-48">{extension.name}</span>
+          <Switch name={extension.name} on={settings.extensions[extension.name] !== false} onChange={(on) => set(extension.name, on, extension.server)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function SettingsPage({ settings, rows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null }: PageProps) {
+  const general = { ...generalFacts, onRebuildIndex };
+  const [filter, setFilter] = useState('');
+  const searchBox = useSearchBox();
+  const all: Section[] = [...sections.filter((item) => item.rows !== undefined), ...extensionSections.map((extension) => ({ id: extension.id, name: extension.title, extension })), ...sections.filter((item) => item.rows === undefined)];
+  const open = all.find((item) => item.id === section) ?? all[0];
+  const query = filter.trim().toLowerCase();
+  const shown =
+    query === ''
+      ? [{ section: open, rows: open?.rows?.(settings, onChange, general) ?? [] }]
+      : all.flatMap((item) => {
+          if (item.extension !== undefined) return item.extension.names.some((name) => name.toLowerCase().includes(query)) ? [{ section: item, rows: [] }] : [];
+          const found = (item.rows?.(settings, onChange, general) ?? []).filter((row) => row.name.toLowerCase().includes(query));
+          return found.length === 0 ? [] : [{ section: item, rows: found }];
+        });
+  return (
+    <div className="@container/settings flex min-h-0 flex-1 flex-col">
+      <h1 className="p-6 pb-3 text-[15px] font-semibold">Settings</h1>
+      <div className="px-6 pb-3">
+        <input ref={searchBox} type="search" aria-label="Filter settings" placeholder="Filter settings" className="chip w-72" value={filter} onChange={(event) => setFilter(event.target.value)} />
+      </div>
+      <div className="flex min-h-0 flex-1 gap-6 px-6 pb-6 @max-[40rem]/settings:flex-col @max-[40rem]/settings:gap-3">
+        <span className="hidden @max-[40rem]/settings:block">
+          <Choice
+            label="Section"
+            value={query === '' ? (open?.id ?? '') : ''}
+            options={all.map((item) => ({ value: item.id, label: item.name }))}
+            onChange={(id) => {
+              setFilter('');
+              onSection(id);
+            }}
+          />
+        </span>
+        <nav aria-label="Sections" className="flex w-44 flex-none flex-col gap-1 @max-[40rem]/settings:hidden">
+          {all.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={query === '' && item === open ? 'page' : undefined}
+              className={`btn justify-start ${query === '' && item === open ? 'edge' : 'btn-plain'}`}
+              onClick={() => {
+                setFilter('');
+                onSection(item.id);
+              }}
+            >
+              {item.name}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-body flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
+          {shown.length === 0 && <p className="text-muted">No setting matches the filter.</p>}
+          {shown.map(({ section: item, rows: found }) =>
+            item === undefined ? null : (
+              <section key={item.id} className="flex flex-col gap-1">
+                <h2 className="pb-2 text-[13px] font-semibold">{item.name}</h2>
+                {item.extension !== undefined ? (
+                  <ExtensionSection section={item.extension} />
+                ) : item.id === 'engine' && query === '' ? (
+                  <Engine facts={engine} account={account} accountRound={accountRound} onAccountRead={onAccountRead} onDialog={onDialog} />
+                ) : item.id === 'windows' && query === '' ? (
+                  windows
+                ) : item.id === 'keys' && query === '' ? (
+                  <Keys rows={rows} />
+                ) : item.id === 'extensions' && query === '' ? (
+                  <ExtensionSwitches settings={settings} builtIn={builtIn} onChange={onChange} onRestart={onRestart} />
+                ) : item.id === 'builds' && query === '' ? (
+                  <Builds view={builds} onApply={onApply} onRollBack={onRollBack} onUpdate={onUpdate} />
+                ) : (
+                  found.map((row) => <SettingRow key={row.name} row={row} />)
+                )}
+              </section>
+            ),
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

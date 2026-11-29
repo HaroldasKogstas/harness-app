@@ -1,0 +1,352 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { RenameField } from './RenameField.tsx';
+import type { Tab, TabsState } from '@harness/protocol/tabs';
+import type { TabDesign } from '@harness/protocol/settings';
+import { isSlot, sameTarget, type GroupTarget } from '@harness/protocol/tab-groups';
+import { bridge } from './bridge.ts';
+import { Icon } from './icons.tsx';
+import { menuKeys, typeAhead, useDismiss } from './SessionMenu.tsx';
+import { useCloseOnLeave, useInside } from './float.ts';
+
+export type TabLabel = { project: string | null; name: string; longName?: string };
+
+export type TabMarks = { dot?: ReactNode; icons?: ReactNode };
+
+export type TabForm = 'expanded' | 'squished';
+
+export function tabForm(tabs: readonly { left: number; right: number }[], room: number): TabForm {
+  const first = tabs[0];
+  const last = tabs.at(-1);
+  return first === undefined || last === undefined || last.right - first.left <= room + 1 ? 'expanded' : 'squished';
+}
+
+function measureForm(row: HTMLElement): TabForm {
+  row.setAttribute('data-measure', '');
+  const tabs = [...row.querySelectorAll(':scope > .tab')].map((tab) => tab.getBoundingClientRect());
+  const room = row.getBoundingClientRect().width;
+  row.removeAttribute('data-measure');
+  return tabForm(tabs, room);
+}
+
+function hueOf(project: string): string {
+  let hash = 0;
+  for (const char of project) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return `var(--lane-${(hash % 8) + 1})`;
+}
+
+export function tabFrame({ active, focused, locked, label }: { active: boolean; focused: boolean; locked: boolean; label: TabLabel }) {
+  const fill = active ? (focused ? 'var(--active)' : 'var(--raised)') : 'var(--hover)';
+  return {
+    'data-active': active || undefined,
+    'data-locked': locked || undefined,
+    'data-lines': label.project === null ? 1 : 2,
+    style: { '--tab-fill': fill } as CSSProperties,
+    className: `tab group relative h-[38px] max-w-max min-w-[120px] flex-[1_1_0px] cursor-default rounded-[3px] border text-left text-[13px] ${active ? (focused ? 'edge text-text' : 'border-line2 bg-raised text-text') : 'border-line bg-glass text-muted'}`,
+  };
+}
+
+export function TabFace({ label, marks, locked, editing = false, still = false, onRename = () => {}, onLock = () => {}, onClose = () => {} }: { label: TabLabel; marks: TabMarks; locked: boolean; editing?: boolean; still?: boolean; onRename?(name: string | null): void; onLock?(): void; onClose?(): void }) {
+  const Control = still ? 'span' : 'button';
+  return (
+    <>
+      {label.project !== null && <span aria-hidden="true" className="tab-hue" style={{ background: hueOf(label.project) }} />}
+      {marks.dot !== undefined && (
+        <>
+          <span aria-hidden="true" className="tab-edge" />
+          <span className="tab-dot" data-idle={marks.dot === null || undefined}>
+            {marks.dot ?? <span className="dot" />}
+          </span>
+        </>
+      )}
+      {marks.icons != null && (
+        <span data-testid="tab-icons" className="tab-marks">
+          {marks.icons}
+        </span>
+      )}
+      {label.project !== null && (
+        <small title={label.project} className="tab-project truncate font-mono text-[10px] leading-[1.4] text-faint">
+          {label.project}
+        </small>
+      )}
+      {editing ? (
+        <span className="tab-name flex items-center">
+          <RenameField name={label.name} onDone={onRename} />
+        </span>
+      ) : (
+        <span title={label.longName ?? label.name} className="tab-name truncate text-left text-[12.5px] leading-[1.4]">
+          {label.name}
+        </span>
+      )}
+      {(!editing || locked) && (
+        <Control
+          {...(still ? {} : { type: 'button' as const, onClick: onLock, onMouseDown: (event: { stopPropagation(): void }) => event.stopPropagation() })}
+          aria-label={locked ? 'Unlock Tab' : 'Lock Tab'}
+          aria-pressed={locked}
+          title={locked ? 'Unlock Tab: a Session or page opens in this Tab again' : 'Lock Tab: each Session or page opens in a new Tab'}
+          data-testid="tab-lock-button"
+          className="tab-lock"
+        >
+          <Icon name={locked ? 'lock' : 'unlock'} className="size-3" />
+        </Control>
+      )}
+      {!editing && (
+        <Control {...(still ? {} : { type: 'button' as const, onClick: onClose, onMouseDown: (event: { stopPropagation(): void }) => event.stopPropagation() })} aria-label="Close Tab" className="tab-close">
+          <Icon name="x" className="size-3" />
+        </Control>
+      )}
+    </>
+  );
+}
+
+type Props = {
+  state: TabsState;
+  labelOf(tab: Tab): TabLabel;
+  stateOf?(tab: Tab): TabMarks;
+  onActivate(tabId: string): void;
+  onClose(tabId: string): void;
+  onNew(): void;
+  onReopen(closedId: string): void;
+  onMenu?(tabId: string, at: { x: number; y: number }): void;
+  editing?: string | null;
+  onEdit?(tabId: string): void;
+  onRename?(tabId: string, name: string | null): void;
+  onLock?(tabId: string, locked: boolean): void;
+  onDragOut?(tabId: string): void;
+  onSaveWindow?(): void;
+  group?: string;
+  focused?: boolean;
+  design?: TabDesign;
+};
+
+export const tabDragType = 'application/x-harness-tab';
+
+const dragType = tabDragType;
+
+export const tabDrag: { id: string | null; foreign?: boolean; width?: number; dropped?: boolean } = { id: null };
+
+export const draggedTab = (event: { dataTransfer: DataTransfer | null }): string | null => (tabDrag.foreign === true ? event.dataTransfer?.getData(dragType) || null : tabDrag.id);
+
+export type TabDrop = { tab: string; width: number; target: GroupTarget | null; landing?: boolean };
+
+const landingMs = 1500;
+
+let dropNow: TabDrop | null = null;
+
+let landed: ReturnType<typeof setTimeout> | undefined;
+
+const dropListeners = new Set<() => void>();
+
+export const tabDrop = {
+  get: (): TabDrop | null => dropNow,
+  set(next: TabDrop | null): void {
+    clearTimeout(landed);
+    if (next?.landing === true) landed = setTimeout(() => tabDrop.set(null), landingMs);
+    if (next === dropNow || (next !== null && dropNow !== null && next.tab === dropNow.tab && next.width === dropNow.width && next.landing === dropNow.landing && sameTarget(next.target, dropNow.target))) return;
+    dropNow = next;
+    for (const listener of dropListeners) listener();
+  },
+  subscribe(listener: () => void): () => void {
+    dropListeners.add(listener);
+    return () => dropListeners.delete(listener);
+  },
+};
+
+export const useTabDrop = (): TabDrop | null => useSyncExternalStore(tabDrop.subscribe, tabDrop.get);
+
+export function dragRegions(off: boolean): void {
+  if (off) document.documentElement.dataset.tabDrag = '';
+  else delete document.documentElement.dataset.tabDrag;
+}
+
+function tabDragStarted(): void {
+  tabDrag.dropped = false;
+  dragRegions(true);
+  bridge()?.tabDrag?.(true);
+}
+
+function tabDragEnded(leaving: string | null): void {
+  const width = tabDrag.width ?? 0;
+  tabDrag.id = null;
+  dragRegions(false);
+  bridge()?.tabDrag?.(false);
+  if (leaving !== null) tabDrop.set({ tab: leaving, width, target: null, landing: true });
+  else if (tabDrop.get()?.landing !== true) tabDrop.set(null);
+}
+
+const hiddenTab: CSSProperties = { position: 'absolute', top: 0, left: 0, visibility: 'hidden', pointerEvents: 'none' };
+
+const insideWindow = (event: { clientX: number; clientY: number }): boolean => event.clientX >= 0 && event.clientY >= 0 && event.clientX < window.innerWidth && event.clientY < window.innerHeight;
+
+function Label({ label }: { label: TabLabel }) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col text-left text-[12.5px] leading-[1.4]">
+      {label.project !== null && (
+        <small title={label.project} className="truncate font-mono text-[10px] text-faint">
+          {label.project}
+        </small>
+      )}
+      <span title={label.longName ?? label.name} className="truncate">
+        {label.name}
+      </span>
+    </span>
+  );
+}
+
+function TabListMenu({ state, labelOf, onActivate, onReopen, onSaveWindow, opener, onClose }: Pick<Props, 'state' | 'labelOf' | 'onActivate' | 'onReopen' | 'onSaveWindow'> & { opener: RefObject<HTMLElement | null>; onClose(): void }) {
+  const { box, ref } = useDismiss(onClose, { opener, keys: menuKeys });
+  useInside(box);
+  useCloseOnLeave(box, onClose);
+  const item = (tab: Tab, onPick: () => void) => (
+    <button
+      key={tab.id}
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        onClose();
+        onPick();
+      }}
+      className="flex w-full items-center rounded-[3px] px-2 py-1 text-muted outline-none hover:bg-hover hover:text-text focus:bg-hover"
+    >
+      <Label label={labelOf(tab)} />
+    </button>
+  );
+  return (
+    <div ref={ref} role="menu" aria-label="Tab list" onKeyDown={typeAhead} className="absolute top-[40px] right-0 z-50 flex max-h-[70vh] w-[280px] flex-col gap-0.5 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-1 shadow-[var(--shadow-float)]">
+      {state.tabs.map((tab) => item(tab, () => onActivate(tab.id)))}
+      {state.closed.length > 0 && <p className="type-module-title px-2 pt-2 pb-1 text-faint">Closed Tabs</p>}
+      {state.closed.map((tab) => item(tab, () => onReopen(tab.id)))}
+      {onSaveWindow !== undefined && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            onSaveWindow();
+          }}
+          className="sticky bottom-0 mt-1 flex w-full items-center rounded-[3px] border-t border-line bg-raised px-2 py-1.5 text-left text-muted outline-none hover:bg-hover hover:text-text focus:bg-hover"
+        >
+          Save window as shortcut…
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TabList(props: Pick<Props, 'state' | 'labelOf' | 'onActivate' | 'onReopen' | 'onSaveWindow'>) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  return (
+    <div className="relative flex-none">
+      <button ref={opener} type="button" aria-label="Tab list" aria-expanded={open} onClick={() => setOpen(!open)} className="no-drag strip-button">
+        <Icon name="down" />
+      </button>
+      {open && <TabListMenu {...props} opener={opener} onClose={close} />}
+    </div>
+  );
+}
+
+export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onClose, onNew, onReopen, onMenu = () => {}, editing = null, onEdit = () => {}, onRename = () => {}, onLock = () => {}, onDragOut = () => {}, onSaveWindow, group, focused = true, design = 'classic' }: Props) {
+  const row = useRef<HTMLDivElement>(null);
+  const slot = useRef<HTMLSpanElement>(null);
+  const [form, setForm] = useState<TabForm>('expanded');
+  const drop = useTabDrop();
+  useLayoutEffect(() => {
+    if (row.current !== null && tabDrop.get() === null) setForm(measureForm(row.current));
+  });
+  useEffect(() => {
+    const element = row.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => tabDrop.get() === null && setForm(measureForm(element)));
+    observer.observe(element);
+    const room = element.parentElement?.parentElement;
+    if (room != null) observer.observe(room);
+    return () => observer.disconnect();
+  }, []);
+  const activeTab = state.tabs.find((tab) => tab.id === state.active);
+  const activeLabel = activeTab === undefined ? '' : JSON.stringify(labelOf(activeTab));
+  useEffect(() => {
+    row.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [state.active, state.tabs.length, activeLabel]);
+  const target = drop?.target ?? null;
+  const slotAt = target !== null && isSlot(target) && (group === undefined || target.group === group) ? target.index : null;
+  useLayoutEffect(() => {
+    if (slotAt !== null) slot.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [slotAt]);
+  const dropSlot = slotAt !== null && drop !== null && <span ref={slot} data-testid="tab-drop-slot" aria-hidden="true" className="h-[38px] min-w-12 flex-[0_1_auto] rounded-[3px] border border-acc bg-acc/15" style={{ width: drop.width }} />;
+  let others = 0;
+  return (
+    <>
+      <div className="relative flex min-w-0">
+      <div
+        ref={row}
+        role="tablist"
+        aria-label="Tabs"
+        onWheel={(event) => {
+          if (row.current !== null && event.deltaX === 0) row.current.scrollLeft += event.deltaY;
+        }}
+        data-tab-strip={group ?? ''}
+        data-tab-design={design}
+        data-tab-form={form}
+        className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto"
+      >
+        {state.tabs.map((tab) => {
+          const active = tab.id === state.active;
+          const locked = tab.locked === true;
+          const label = labelOf(tab);
+          const moving = drop?.tab === tab.id;
+          const before = !moving && others++ === slotAt;
+          const frame = tabFrame({ active, focused, locked, label });
+          return (
+            <Fragment key={tab.id}>
+              {before && dropSlot}
+              <div
+                role="tab"
+                aria-selected={active}
+                data-testid="tab"
+                data-tab={tab.id}
+                {...frame}
+                style={moving ? { ...frame.style, ...hiddenTab } : frame.style}
+                draggable
+                onMouseDown={(event) => {
+                  if (event.button === 0) onActivate(tab.id);
+                }}
+                onAuxClick={(event) => {
+                  if (event.button === 1) onClose(tab.id);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  onMenu(tab.id, { x: event.clientX, y: event.clientY });
+                }}
+                onDoubleClick={() => onEdit(tab.id)}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(dragType, tab.id);
+                  event.dataTransfer.effectAllowed = 'move';
+                  tabDrag.id = tab.id;
+                  tabDrag.foreign = false;
+                  tabDrag.width = event.currentTarget.getBoundingClientRect().width;
+                  tabDragStarted();
+                }}
+                onDragEnd={(event) => {
+                  const out = event.dataTransfer.dropEffect === 'none' && !insideWindow(event);
+                  const elsewhere = event.dataTransfer.dropEffect !== 'none' && tabDrag.dropped !== true;
+                  tabDragEnded(elsewhere || out ? tab.id : null);
+                  if (out) onDragOut(tab.id);
+                }}
+              >
+                <TabFace label={label} marks={stateOf(tab)} locked={locked} editing={editing === tab.id} onRename={(name) => onRename(tab.id, name)} onLock={() => onLock(tab.id, !locked)} onClose={() => onClose(tab.id)} />
+              </div>
+            </Fragment>
+          );
+        })}
+        {slotAt !== null && slotAt >= others && dropSlot}
+      </div>
+      <div aria-hidden="true" data-testid="tab-row-shield" className="no-drag pointer-events-none absolute inset-0" />
+      </div>
+      <button type="button" aria-label="New Tab" onClick={onNew} className="no-drag strip-button ml-1.5">
+        <Icon name="plus" />
+      </button>
+      <TabList state={state} labelOf={labelOf} onActivate={onActivate} onReopen={onReopen} {...(onSaveWindow === undefined ? {} : { onSaveWindow })} />
+    </>
+  );
+}

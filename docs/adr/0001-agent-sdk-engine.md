@@ -1,0 +1,23 @@
+# Harness Sessions run on the TypeScript Agent SDK
+
+The engine server runs each Harness Session through the TypeScript Agent SDK, with one Engine process per Session, as the Claude app does. The SDK gives the structured messages that the custom chat UI needs. It runs on the subscription login, and Anthropic updates it when the stream-json protocol changes. Features that work only in a terminal run in the terminal pane.
+
+## Considered Options
+
+- **Own stream-json client:** the same Engine, but it needs undocumented flags (`--permission-prompt-tool=stdio`, `--resume-session-at`), and we must follow every protocol change (about 100 changelog lines in 32 releases).
+- **Python Agent SDK:** it has fewer control calls (no `applyFlagSettings`, `reinitialize`, or `backgroundTasks`).
+- **Interactive CLI in a PTY as the main engine:** it gives terminal bytes, not messages, so no custom chat UI. It stays only as the terminal fallback.
+
+## Consequences
+
+- The engine server is TypeScript. [#14](https://github.com/HaroldasKogstas/Harness/issues/14) picks the runtime.
+- No SDK Session survives the end of the process that drives it. [#25](https://github.com/HaroldasKogstas/Harness/issues/25) decides how Sessions survive a Harness restart.
+- **Binary:** the Engine is the `claude.exe` that the SDK bundles, not the installed `claude`. The SDK version fixes the Engine version, so each pair is a tested pair. An Engine update is an SDK version bump. The Harness shows the Engine version. The CLI runs that the Harness starts in the terminal pane (the Terminal fallback and dialog runs) use the same `claude.exe`. A `claude` that the user types in a shell comes from the user's PATH ([How does the terminal pane work?](https://github.com/HaroldasKogstas/Harness/issues/27)).
+- **Credential:** the saved `claude auth login`. The Harness never reads, stores, or passes a token. It never uses `claude setup-token` or `--bare`. The monthly API credits of Max are not a fallback, because the Harness must then hold an API key.
+- **Login guard:** before the first prompt of each Session, the engine server calls `accountInfo()`. If the result does not show the plan login with no API key source, the engine server stops the Session and shows why.
+- **Clean environment:** each child process (an Engine or a terminal pane) gets the user's own environment, as a new terminal gets it. The engine server removes the variables of a parent Claude Code process (`CLAUDE_CODE_ENTRYPOINT`, `CLAUDECODE`, the Session ID, the messaging socket), and `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and `CLAUDE_CODE_OAUTH_TOKEN`. Reason: a Claude app Session passes `CLAUDE_CODE_ENTRYPOINT=claude-desktop` to the processes that it starts. The SDK keeps an inherited value, and the Engine sends it to Anthropic in its User-Agent. Without this rule, a Harness that starts from a Session (self-editing) tells Anthropic that its Sessions are the Claude app.
+- **Entrypoint:** it stays `sdk-ts`, because `cli` fakes the client. So Harness Sessions are not in the CLI `/resume` picker, but `claude --resume <id>` opens them. The side store marks the Sessions that the Harness started.
+- **Transcripts:** the Harness reads the JSONL itself, in one module that skips unknown lines. The SDK readers give only the main message chain, and they cannot read only the new bytes of a growing file. The search index, the live tail, the stats, and the Fork tree need more. Writes to a transcript (Fork, rename) go through `forkSession` and `renameSession` of the SDK. An import writes new transcript files itself, because the SDK has no import function ([ADR 0009](./0009-session-bundles.md)).
+- **Terminal fallback:** any Session can move to the terminal pane and back. It must be idle (no turn, no pending permission prompt or question, no background task) and not open elsewhere. The engine server first closes the Engine process. Then a Terminal runs `claude.exe --resume <id>` with the stored launch options and grants, and the chat view shows the Session live and read-only. Move back types `/exit` when the CLI is idle, and the next Prompt starts an Engine. A CLI that the user starts in a shell of the pane counts as open elsewhere ([ADR 0005](./0005-open-elsewhere-read-only.md)). This one path covers the paused SDK credit plan, the full Rider link (`/ide`), and Remote Control until the Later map. [How does the terminal pane work?](https://github.com/HaroldasKogstas/Harness/issues/27) has the details.
+- **Rider:** v1 needs no Harness work. After an upgrade to Rider 2025.2 or later, the MCP Server of Rider joins as plain config.
+- **Not tested:** whether an SDK Session can use the Rider IDE link or turn on Remote Control. Test it when the Later map plans the IDE link and item 16.

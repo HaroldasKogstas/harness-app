@@ -1,0 +1,24 @@
+import { expect, test } from 'vitest';
+import { sortRows } from './list-sort.ts';
+
+const rows = [
+  { name: 'beta', tokens: 10, last: null },
+  { name: 'Alpha', tokens: 30, last: 5 },
+  { name: 'gamma 10', tokens: 20, last: 9 },
+  { name: 'gamma 9', tokens: 20, last: 1 },
+];
+const columns = { name: (row: (typeof rows)[number]) => row.name, tokens: (row: (typeof rows)[number]) => row.tokens, last: (row: (typeof rows)[number]) => row.last };
+const names = (sorted: typeof rows): string[] => sorted.map((row) => row.name);
+
+test('with no sort or an unknown column, the rows keep their order', () => {
+  expect(names(sortRows(rows, null, columns))).toEqual(['beta', 'Alpha', 'gamma 10', 'gamma 9']);
+  expect(names(sortRows(rows, { by: 'gone', direction: 'asc' }, columns))).toEqual(['beta', 'Alpha', 'gamma 10', 'gamma 9']);
+});
+
+test('text sorts by name with no regard to case and with numbers in order, numbers by value, ties keep their order, and an empty value goes last in both directions', () => {
+  expect(names(sortRows(rows, { by: 'name', direction: 'asc' }, columns))).toEqual(['Alpha', 'beta', 'gamma 9', 'gamma 10']);
+  expect(names(sortRows(rows, { by: 'name', direction: 'desc' }, columns))).toEqual(['gamma 10', 'gamma 9', 'beta', 'Alpha']);
+  expect(names(sortRows(rows, { by: 'tokens', direction: 'desc' }, columns))).toEqual(['Alpha', 'gamma 10', 'gamma 9', 'beta']);
+  expect(names(sortRows(rows, { by: 'last', direction: 'desc' }, columns))).toEqual(['gamma 10', 'Alpha', 'gamma 9', 'beta']);
+  expect(names(sortRows(rows, { by: 'last', direction: 'asc' }, columns))).toEqual(['gamma 9', 'Alpha', 'gamma 10', 'beta']);
+});

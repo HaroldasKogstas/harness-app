@@ -1,0 +1,728 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { commands, userEvent } from 'vitest/browser';
+import { keyMap } from '@harness/protocol/keys';
+import { draftText, type Draft } from '@harness/protocol/draft';
+import './index.css';
+import { KeyMap } from './keys.tsx';
+import { PromptBox, type PromptBoxProps } from './PromptBox.tsx';
+
+afterEach(cleanup);
+
+const longPaste = Array.from({ length: 42 }, (_, index) => `line ${index + 1}`).join('\n');
+
+function renderBox(draft: Draft = { parts: [], cursor: 0 }) {
+  const props: PromptBoxProps = { draft, onSend: vi.fn(), onSave: vi.fn() };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  return { box: screen.getByRole('textbox', { name: 'Prompt' }), props };
+}
+
+function paste(box: HTMLElement, text: string, html?: string): void {
+  const data = new DataTransfer();
+  data.setData('text/plain', text);
+  if (html !== undefined) data.setData('text/html', html);
+  box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+}
+
+const sent = (props: PromptBoxProps): Draft[] => vi.mocked(props.onSend).mock.calls.map(([draft]) => draft);
+
+test('a long paste becomes a chip, Backspace deletes the whole chip, and the sent Draft has the full text as a paste part', async () => {
+  const { box, props } = renderBox();
+
+  await userEvent.keyboard('Look: ');
+  paste(box, longPaste);
+  await userEvent.keyboard(' and fix it.');
+
+  expect(box.textContent).toBe('Look: Pasted text #1 · 42 lines and fix it.');
+
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props)).toEqual([
+    {
+      parts: [
+        { kind: 'text', text: 'Look: ' },
+        { kind: 'paste', id: 1, text: longPaste },
+        { kind: 'text', text: ' and fix it.' },
+      ],
+      cursor: 0,
+    },
+  ]);
+
+  paste(box, longPaste);
+  expect(box.textContent).toBe('Pasted text #1 · 42 lines');
+  await userEvent.keyboard('{Backspace}');
+  expect(box.textContent).toBe('');
+});
+
+test('Ctrl+V again with the same text, or a click, expands the chip in place', async () => {
+  const { box } = renderBox();
+
+  paste(box, longPaste);
+  paste(box, longPaste);
+  expect(box.textContent).toBe(longPaste);
+
+  paste(box, `${longPaste}\nmore`);
+  await userEvent.click(screen.getByText('Pasted text #1 · 43 lines'));
+  expect(box.textContent).toBe(`${longPaste}${longPaste}\nmore`);
+});
+
+test('a paste of rich text puts plain text in the box, and a short paste stays text', () => {
+  const { box } = renderBox();
+
+  paste(box, 'Bold words', '<b>Bold</b> words');
+
+  expect(box.textContent).toBe('Bold words');
+  expect(box.querySelector('b')).toBeNull();
+});
+
+test('Shift+Enter, and \\ then Enter, add a line, and Enter sends', async () => {
+  const { box, props } = renderBox();
+
+  await userEvent.keyboard('one{Shift>}{Enter}{/Shift}two\\{Enter}three');
+  expect(sent(props)).toEqual([]);
+  expect(box.textContent).toBe('one\ntwo\nthree');
+
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props).map((draft) => draft.parts)).toEqual([[{ kind: 'text', text: 'one\ntwo\nthree' }]]);
+});
+
+test('on Enter the box removes hidden characters and puts the clean Prompt back with a note, and a second Enter sends it', async () => {
+  const { box, props } = renderBox({ parts: [{ kind: 'text', text: 'Fi\u200Bx th\uFEFFis' }], cursor: 9 });
+
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props)).toEqual([]);
+  expect(box.textContent).toBe('Fix this');
+  expect(screen.getByText('Removed 2 hidden characters')).toBeDefined();
+
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props).map((draft) => draft.parts)).toEqual([[{ kind: 'text', text: 'Fix this' }]]);
+  expect(screen.queryByText('Removed 2 hidden characters')).toBeNull();
+});
+
+test('Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo, and Ctrl+C with no selection clears the box', async () => {
+  const { box } = renderBox();
+
+  await userEvent.keyboard('Hello');
+  paste(box, longPaste);
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(box.textContent).toBe('Hello');
+  await userEvent.keyboard('{Control>}y{/Control}');
+  expect(box.textContent).toBe('HelloPasted text #1 · 42 lines');
+  await userEvent.keyboard('{Control>}z{/Control}{Control>}{Shift>}z{/Shift}{/Control}');
+  expect(box.textContent).toBe('HelloPasted text #1 · 42 lines');
+
+  await userEvent.keyboard('{Control>}c{/Control}');
+  expect(box.textContent).toBe('');
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(box.textContent).toBe('HelloPasted text #1 · 42 lines');
+});
+
+test('a saved Draft comes back with its chip and its cursor', async () => {
+  renderBox({ parts: [{ kind: 'text', text: 'ab' }, { kind: 'paste', id: 1, text: longPaste }, { kind: 'text', text: 'cd' }], cursor: 1 });
+
+  await userEvent.keyboard('X');
+
+  expect(screen.getByRole('textbox', { name: 'Prompt' }).textContent).toBe('aXbPasted text #1 · 42 linescd');
+});
+
+const menuCommands = [
+  { name: 'model', description: 'Open the model menu', argumentHint: '[name]', skill: false },
+  { name: 'rate-limit-options', description: 'Show the Limit options', argumentHint: '', skill: false },
+  { name: 'review-code', description: 'Review the code', argumentHint: '[file]', skill: true },
+];
+
+function renderMenuBox() {
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), commands: menuCommands };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  return { box: screen.getByRole('textbox', { name: 'Prompt' }), props };
+}
+
+const options = (): string[] => screen.queryAllByRole('option').map((option) => option.textContent ?? '');
+
+test('/ at the start opens the slash menu, a command matches from the start of its name or of a word in it, Tab puts it in the box, and Enter runs it', async () => {
+  const { box, props } = renderMenuBox();
+
+  await userEvent.keyboard('/');
+  expect(options()).toEqual(['/model[name]Open the model menu', '/rate-limit-optionsShow the Limit options', '/review-code[file]Review the code']);
+  await userEvent.keyboard('lim');
+  expect(options()).toEqual(['/rate-limit-optionsShow the Limit options']);
+  await userEvent.keyboard('{Tab}');
+  expect(box.textContent).toBe('/rate-limit-options ');
+  expect(options()).toEqual([]);
+
+  await userEvent.keyboard('{Control>}c{/Control}/mo{Enter}');
+  expect(vi.mocked(props.onSend).mock.calls.map(([draft]) => draft.parts)).toEqual([[{ kind: 'text', text: '/model ' }]]);
+});
+
+test('in the middle of the text, / after a space completes skill names only, and Esc closes the menu', async () => {
+  const { box, props } = renderMenuBox();
+
+  await userEvent.keyboard('Use /');
+  expect(options()).toEqual(['/review-code[file]Review the code']);
+  await userEvent.keyboard('{Enter}');
+  expect(box.textContent).toBe('Use /review-code ');
+  expect(props.onSend).not.toHaveBeenCalled();
+
+  await userEvent.keyboard('/rev');
+  expect(options()).toEqual(['/review-code[file]Review the code']);
+  await userEvent.keyboard('{Escape}');
+  expect(options()).toEqual([]);
+});
+
+const commandColored = (): string[] => [...(CSS.highlights.get('prompt-command') ?? [])].map((range) => range.toString());
+
+test('a real command at the start and a real skill later in the Prompt get the command color, the color follows each edit, and an unknown name keeps the text color', async () => {
+  const { box } = renderMenuBox();
+
+  await userEvent.keyboard('/review-code{Escape} then /review-code');
+  expect(commandColored()).toEqual(['/review-code', '/review-code']);
+  await userEvent.keyboard('s');
+  expect(commandColored()).toEqual(['/review-code']);
+  await userEvent.keyboard('{Backspace}{Home}x');
+  expect(box.textContent).toBe('x/review-code then /review-code');
+  expect(commandColored()).toEqual(['/review-code']);
+  await userEvent.keyboard('{Control>}a{/Control}/model{Escape}, /made-up and /model');
+  expect(commandColored()).toEqual([]);
+  cleanup();
+  expect(CSS.highlights.has('prompt-command')).toBe(false);
+});
+
+const recalls = [
+  { parts: [{ kind: 'text' as const, text: 'Third' }], sessionId: 's1', time: 3, unsent: false },
+  { parts: [{ kind: 'text' as const, text: 'Two\nlines' }], sessionId: 's1', time: 2, unsent: true },
+  { parts: [{ kind: 'text' as const, text: 'First' }], sessionId: 's1', time: 1, unsent: false },
+];
+
+function renderHistoryBox(draft: Draft) {
+  const props: PromptBoxProps = { draft, onSend: vi.fn(), onSave: vi.fn(), onUnsent: vi.fn(), history: recalls };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  return { box: screen.getByRole('textbox', { name: 'Prompt' }), props };
+}
+
+test('Up on the first line loads the older Prompt with the cursor at its end, lines move first, Down reverses each Up, and the Draft waits below the newest Prompt and comes back exactly', async () => {
+  const { box } = renderHistoryBox({ parts: [{ kind: 'text', text: 'My draft' }], cursor: 2 });
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Third');
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Two\nlines');
+  expect(screen.getByTestId('unsent-mark').textContent).toBe('unsent');
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Two\nlines');
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('First');
+  await userEvent.keyboard('{ArrowDown}');
+  expect(box.textContent).toBe('Two\nlines');
+  await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+  expect(box.textContent).toBe('Third');
+  await userEvent.keyboard('{ArrowDown}X');
+  expect(box.textContent).toBe('MyX draft');
+});
+
+test('edits to a recalled Prompt stay until a send, a send of a recalled Prompt brings the Draft back, an edited Prompt that was not sent goes to the unsent drafts, and Ctrl+C on an edit keeps it as unsent', async () => {
+  const { box, props } = renderHistoryBox({ parts: [{ kind: 'text', text: 'Waiting' }], cursor: 7 });
+
+  await userEvent.keyboard('{ArrowUp}!{ArrowUp}{ArrowDown}');
+  expect(box.textContent).toBe('Third!');
+  await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{End} again{Enter}');
+  expect(vi.mocked(props.onSend).mock.calls.map(([draft]) => draftText(draft.parts))).toEqual(['First again']);
+  expect(box.textContent).toBe('Waiting');
+  expect(vi.mocked(props.onUnsent as (draft: Draft) => void).mock.calls.map(([draft]) => draftText(draft.parts))).toEqual(['Third!']);
+
+  await userEvent.keyboard('{ArrowUp} edited{Control>}c{/Control}');
+  expect(vi.mocked(props.onUnsent as (draft: Draft) => void).mock.calls.map(([draft]) => draftText(draft.parts)).at(-1)).toBe('Third! edited');
+  expect(box.textContent).toBe('Waiting');
+  await userEvent.keyboard('{Home}{ArrowUp}');
+  expect(box.textContent).toBe('Third! edited');
+  expect(screen.getByTestId('unsent-mark').textContent).toBe('unsent');
+});
+
+test('in a Prompt that wraps, Up below its first visual line and Down above its last visual line move the cursor, and only the first and the last visual line go through the history', async () => {
+  const long = Array.from({ length: 16 }, (_, index) => `word${index}`).join(' ');
+  const props: PromptBoxProps = { draft: { parts: [{ kind: 'text', text: long }], cursor: long.length }, onSend: vi.fn(), onSave: vi.fn(), history: [{ parts: [{ kind: 'text', text: `${long} old` }], sessionId: 's1', time: 2, unsent: false }, ...recalls.slice(2)] };
+  render(
+    <div style={{ width: 260 }}>
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PromptBox {...props} />
+      </KeyMap>
+    </div>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  expect(box.getBoundingClientRect().height).toBeGreaterThan(60);
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe(long);
+  await userEvent.keyboard('{Control>}{Home}{/Control}{ArrowRight}{ArrowRight}{ArrowUp}');
+  expect(box.textContent).toBe(`${long} old`);
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe(`${long} old`);
+  await userEvent.keyboard('{Control>}{Home}{/Control}{ArrowDown}');
+  expect(box.textContent).toBe(`${long} old`);
+  await userEvent.keyboard('{Control>}{End}{/Control}{ArrowLeft}{ArrowLeft}{ArrowDown}');
+  expect(box.textContent).toBe(long);
+});
+
+test('Up with the cursor at the start of the second visual line moves the cursor to the first line, and Down at the end of the first visual line moves it to the second line', async () => {
+  const long = Array.from({ length: 16 }, (_, index) => `word${index}`).join(' ');
+  const props: PromptBoxProps = { draft: { parts: [{ kind: 'text', text: long }], cursor: long.length }, onSend: vi.fn(), onSave: vi.fn(), history: recalls };
+  render(
+    <div style={{ width: 260 }}>
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PromptBox {...props} />
+      </KeyMap>
+    </div>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  const cursor = (): number => {
+    const range = document.getSelection()!.getRangeAt(0).cloneRange();
+    range.setStart(box, 0);
+    return range.toString().length;
+  };
+
+  await userEvent.keyboard('{Control>}{Home}{/Control}{ArrowDown}{Home}');
+  const lineStart = cursor();
+  expect(lineStart).toBeGreaterThan(0);
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe(long);
+  expect(cursor()).toBe(0);
+
+  await userEvent.keyboard('{End}{ArrowDown}');
+  expect(box.textContent).toBe(long);
+  expect(cursor()).toBeGreaterThan(lineStart);
+});
+
+const blankLines =
+  "Here is the plan.\n\nThe report needs TWO SMALL CHANGES FROM YOU:\n1. Keep each table as close to the first draft of the report as possible (that is, before you added the new columns)\n2. Make sure that the totals row works like a real totals row. So each column that holds numbers gets a sum at the end of it\n\nThat's it, two changes. The first draft took more than 10 rounds (if we count the other reports), and the next draft must not take as long as that one did, so keep it small.";
+
+test.each(['a Draft', 'a Draft with Windows line ends', 'a paste with Windows line ends'])('Up walks the cursor through each visual line of %s, empty lines and wrapped lines too, and Down walks it back, before the history takes the key', async (how) => {
+  const given = how === 'a Draft' ? blankLines : blankLines.replaceAll('\n', '\r\n');
+  const pasted = how.startsWith('a paste');
+  const props: PromptBoxProps = { draft: pasted ? { parts: [], cursor: 0 } : { parts: [{ kind: 'text', text: given }], cursor: given.length }, onSend: vi.fn(), onSave: vi.fn(), history: recalls };
+  render(
+    <div style={{ width: 711, zoom: 0.9 }}>
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PromptBox {...props} />
+      </KeyMap>
+    </div>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  const cursor = (): number => {
+    const range = document.getSelection()!.getRangeAt(0).cloneRange();
+    range.setStart(box, 0);
+    return range.toString().length;
+  };
+  if (pasted) {
+    box.focus();
+    paste(box, given);
+    await userEvent.click(box.querySelector('[data-paste]')!);
+  }
+  const all = document.createRange();
+  all.selectNodeContents(box);
+  const lines = Math.round(all.getBoundingClientRect().height / 0.9 / Number.parseFloat(getComputedStyle(box).lineHeight));
+  expect(lines).toBeGreaterThanOrEqual(9);
+  const that = blankLines.indexOf("That's it");
+
+  await userEvent.keyboard('{Control>}{End}{/Control}');
+  const seen: number[] = [cursor()];
+  for (let step = 1; step < lines; step += 1) {
+    await userEvent.keyboard('{ArrowUp}');
+    expect(box.textContent).toBe(blankLines);
+    expect(cursor()).toBeLessThan(seen.at(-1)!);
+    seen.push(cursor());
+  }
+  expect(seen.at(-1)).toBeLessThanOrEqual(blankLines.indexOf('\n'));
+  expect(seen).toContain(that - 1);
+
+  const down: number[] = [cursor()];
+  for (let step = 1; step < lines; step += 1) {
+    await userEvent.keyboard('{ArrowDown}');
+    expect(box.textContent).toBe(blankLines);
+    expect(cursor()).toBeGreaterThan(down.at(-1)!);
+    down.push(cursor());
+  }
+  expect(down.at(-1)).toBeGreaterThan(blankLines.lastIndexOf('\n'));
+
+  const at = (offset: number): void => {
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let left = offset;
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const length = node.textContent?.length ?? 0;
+      if (left <= length) return document.getSelection()!.collapse(node, left);
+      left -= length;
+    }
+  };
+  at(that);
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe(blankLines);
+  expect(cursor()).toBe(that - 1);
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe(blankLines);
+  expect(cursor()).toBeLessThan(that - 1);
+
+  at(that - 2);
+  await userEvent.keyboard('{ArrowDown}');
+  expect(cursor()).toBe(that - 1);
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe(blankLines);
+  expect(cursor()).toBeLessThan(that - 1);
+});
+
+const searched = [
+  { parts: [{ kind: 'text' as const, text: 'fix the build' }], sessionId: 's9', time: 6, unsent: false, scope: 'all' as const },
+  { parts: [{ kind: 'text' as const, text: 'fix the tests' }], sessionId: 's2', time: 5, unsent: true, scope: 'project' as const },
+  { parts: [{ kind: 'text' as const, text: 'write the docs' }], sessionId: 's1', time: 4, unsent: false, scope: 'session' as const },
+  { parts: [{ kind: 'text' as const, text: 'fix the bug' }], sessionId: 's1', time: 3, unsent: false, scope: 'session' as const },
+];
+
+function renderSearchBox(draft: Draft, stash: PromptBoxProps['stash'] = null) {
+  const props: PromptBoxProps = { draft, onSend: vi.fn(), onSave: vi.fn(), onUnsent: vi.fn(), onSearch: vi.fn(), onStash: vi.fn(), searchEntries: searched, stash };
+  const view = render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const rerender = (next: Partial<PromptBoxProps>) =>
+    view.rerender(
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PromptBox {...props} {...next} />
+      </KeyMap>,
+    );
+  return { box: screen.getByRole('textbox', { name: 'Prompt' }), props, rerender };
+}
+
+const searchRows = (): string[] => screen.getAllByRole('option').map((option) => option.textContent ?? '');
+const chosen = (): string => screen.getAllByRole('option').find((option) => option.getAttribute('aria-selected') === 'true')?.textContent ?? '';
+const pressed = (): string => screen.getAllByRole('button').find((button) => button.getAttribute('aria-pressed') === 'true')?.textContent ?? '';
+
+test('Ctrl+R opens the search list at all Projects with the Draft at the bottom, typing filters, Ctrl+S cycles the scope, Up and Down move, Esc closes, and Enter puts the Prompt in the box without a send', async () => {
+  const { box, props } = renderSearchBox({ parts: [{ kind: 'text', text: 'My draft' }], cursor: 8 });
+
+  await userEvent.keyboard('{Control>}r{/Control}');
+  expect(props.onSearch).toHaveBeenCalled();
+  expect(pressed()).toBe('All Projects');
+  expect(searchRows()).toEqual(['fix the bug', 'write the docs', 'fix the testsunsent', 'fix the build', 'DraftMy draft']);
+  expect(chosen()).toBe('fix the build');
+
+  await userEvent.keyboard('fix');
+  expect(searchRows()).toEqual(['fix the bug', 'fix the testsunsent', 'fix the build', 'DraftMy draft']);
+  await userEvent.keyboard('{Control>}s{/Control}');
+  expect(pressed()).toBe('This Session');
+  expect(searchRows()).toEqual(['fix the bug', 'DraftMy draft']);
+  await userEvent.keyboard('{Control>}s{/Control}');
+  expect(pressed()).toBe('This Project');
+  expect(searchRows()).toEqual(['fix the bug', 'fix the testsunsent', 'DraftMy draft']);
+  await userEvent.keyboard('{ArrowUp}');
+  expect(chosen()).toBe('fix the bug');
+  await userEvent.keyboard('{Escape}');
+  expect(screen.queryAllByRole('option')).toEqual([]);
+  expect(box.textContent).toBe('My draft');
+
+  await userEvent.keyboard('{Control>}r{/Control}');
+  expect(pressed()).toBe('All Projects');
+  await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowDown}{Enter}');
+  expect(box.textContent).toBe('fix the tests');
+  expect(screen.getByTestId('unsent-mark').textContent).toBe('unsent');
+  expect(props.onSend).not.toHaveBeenCalled();
+  await userEvent.keyboard('{ArrowDown}');
+  expect(box.textContent).toBe('fix the build');
+  await userEvent.keyboard('{ArrowDown}');
+  expect(box.textContent).toBe('My draft');
+});
+
+test('Ctrl+S puts the Draft aside, an empty box takes it back with Ctrl+S or the Stashed chip, and a send that leaves the box empty brings the stash back', async () => {
+  const { box, props, rerender } = renderSearchBox({ parts: [{ kind: 'text', text: 'Set aside' }], cursor: 9 });
+
+  await userEvent.keyboard('{Control>}s{/Control}');
+  expect(vi.mocked(props.onStash as (parts: unknown) => void).mock.calls).toEqual([[[{ kind: 'text', text: 'Set aside' }]]]);
+  expect(box.textContent).toBe('');
+
+  rerender({ stash: [{ kind: 'text', text: 'Set aside' }] });
+  expect(screen.getByRole('button', { name: 'Stashed' })).toBeTruthy();
+  await userEvent.keyboard('{Control>}s{/Control}');
+  expect(box.textContent).toBe('Set aside');
+  expect(vi.mocked(props.onStash as (parts: unknown) => void).mock.calls.at(-1)).toEqual([null]);
+
+  rerender({ stash: null });
+  await userEvent.keyboard('{Control>}s{/Control}');
+  rerender({ stash: [{ kind: 'text', text: 'Set aside' }] });
+  await userEvent.click(screen.getByRole('button', { name: 'Stashed' }));
+  expect(box.textContent).toBe('Set aside');
+
+  await userEvent.keyboard('{Control>}a{/Control}Quick one{Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['Quick one']);
+  expect(box.textContent).toBe('Set aside');
+});
+
+
+const mentionItems = [
+  { kind: 'folder', label: 'src/', insert: '@src/' },
+  { kind: 'file', label: 'src/main.ts', insert: '@src/main.ts' },
+  { kind: 'file', label: 'docs/my notes.md', insert: '@"docs/my notes.md"' },
+  { kind: 'file', label: 'tools/build.ts', insert: '@tools/build.ts' },
+];
+
+function renderMentionBox(draft: Draft = { parts: [], cursor: 0 }) {
+  const props: PromptBoxProps = { draft, onSend: vi.fn(), onSave: vi.fn(), mentions: mentionItems, onMentions: vi.fn() };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  return { box: screen.getByRole('textbox', { name: 'Prompt' }), props };
+}
+
+const mentionOptions = (): string[] => screen.queryAllByRole('option').map((option) => option.textContent ?? '');
+
+test('@ opens a fuzzy list of files and folders, Tab puts the mention in the box as a pill, a line range stays on it, and the Prompt goes out with @path', async () => {
+  const { box, props } = renderMentionBox();
+
+  await userEvent.keyboard('Read @');
+  expect(props.onMentions).toHaveBeenCalled();
+  expect(mentionOptions()).toEqual(['dirsrc/', 'filesrc/main.ts', 'filetools/build.ts', 'filedocs/my notes.md']);
+  await userEvent.keyboard('mn');
+  expect(mentionOptions()).toEqual(['filesrc/main.ts', 'filedocs/my notes.md']);
+  await userEvent.keyboard('{ArrowDown}{Tab}');
+  expect(mentionOptions()).toEqual([]);
+  expect(box.querySelector('[data-mention]')?.textContent).toBe('@"docs/my notes.md"');
+
+  await userEvent.keyboard('and @main#L10-20');
+  expect(mentionOptions()).toEqual(['filesrc/main.ts']);
+  await userEvent.keyboard('{Enter}');
+  expect([...box.querySelectorAll('[data-mention]')].map((pill) => pill.textContent)).toEqual(['@"docs/my notes.md"', '@src/main.ts#L10-20']);
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['Read @"docs/my notes.md" and @src/main.ts#L10-20 ']);
+});
+
+test('Down in a long slash menu or @ list keeps the selected row in sight', async () => {
+  const commands = Array.from({ length: 30 }, (_, index) => ({ name: `cmd${index}`, description: 'A command', argumentHint: '', skill: false }));
+  const items = Array.from({ length: 30 }, (_, index) => ({ kind: 'file' as const, label: `file${index}.ts`, insert: `@file${index}.ts` }));
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox draft={{ parts: [], cursor: 0 }} onSend={vi.fn()} onSave={vi.fn()} commands={commands} mentions={items} onMentions={vi.fn()} />
+    </KeyMap>,
+  );
+  const inSight = (name: string): boolean => {
+    const list = screen.getByRole('listbox', { name }).getBoundingClientRect();
+    const row = screen.getByRole('listbox', { name }).querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+    return row !== undefined && row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
+  };
+
+  await userEvent.keyboard('/');
+  for (let index = 0; index < 25; index++) await userEvent.keyboard('{ArrowDown}');
+  expect(inSight('Commands')).toBe(true);
+
+  await userEvent.keyboard('{Control>}c{/Control}@file');
+  for (let index = 0; index < 25; index++) await userEvent.keyboard('{ArrowDown}');
+  expect(inSight('Files and folders')).toBe(true);
+});
+
+test('a recalled Prompt brings its pills back', async () => {
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), history: [{ parts: [{ kind: 'text', text: 'Look at @src/main.ts#L3 now' }], sessionId: 's1', time: 1, unsent: false }] };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Look at @src/main.ts#L3 now');
+  expect(box.querySelector('[data-mention]')?.textContent).toBe('@src/main.ts#L3');
+});
+
+test('an @ mention after a paste chip keeps the chip, Esc closes the list, and the list asks for its items again at each new @', async () => {
+  const { box, props } = renderMentionBox();
+
+  await userEvent.keyboard('Look: ');
+  paste(box, longPaste);
+  await userEvent.keyboard(' see @tool');
+  expect(mentionOptions()).toEqual(['filetools/build.ts']);
+  await userEvent.keyboard('{Escape}');
+  expect(mentionOptions()).toEqual([]);
+  await userEvent.keyboard(' @tool');
+  expect(props.onMentions).toHaveBeenCalledTimes(2);
+  await userEvent.keyboard('{Tab}{Enter}');
+  expect(sent(props)).toEqual([{ parts: [{ kind: 'text', text: 'Look: ' }, { kind: 'paste', id: 1, text: longPaste }, { kind: 'text', text: ' see @tool @tools/build.ts ' }], cursor: 0 }]);
+});
+
+test('! in an empty box sets shell mode with the ! label, Enter sends the command with its !, Backspace on the empty box ends shell mode, and a recalled ! command comes back in shell mode', async () => {
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), history: [{ parts: [{ kind: 'text', text: '!ls -la' }], sessionId: 's1', time: 1, unsent: false }] };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+
+  await userEvent.keyboard('!');
+  expect(screen.getByTestId('shell-label').textContent).toBe('!');
+  expect(box.textContent).toBe('');
+  await userEvent.keyboard('{Backspace}');
+  expect(screen.queryByTestId('shell-label')).toBeNull();
+
+  await userEvent.keyboard('!echo hi{Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['!echo hi']);
+  expect(screen.queryByTestId('shell-label')).toBeNull();
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('ls -la');
+  expect(screen.getByTestId('shell-label')).toBeDefined();
+});
+
+test('a pasted image and a dropped file show above the text as a numbered thumbnail and a chip, × takes a file out, the Draft sends them as file parts, and a recalled Prompt brings them back', async () => {
+  const image = { kind: 'file' as const, text: '' as const, name: 'shot.png', path: 'C:\data\attachments\s1\ab-shot.png', size: 2048, mime: 'image/png' };
+  const pdf = { kind: 'file' as const, text: '' as const, name: 'spec.pdf', path: 'C:\data\attachments\s1\cd-spec.pdf', size: 3, mime: 'application/pdf' };
+  const onAttach = vi.fn(async (files: File[]) => files.map((file) => (file.type === 'image/png' ? image : pdf)));
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), onAttach, history: [{ parts: [{ kind: 'text', text: 'Old' }, image], sessionId: 's1', time: 1, unsent: false }] };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+
+  const pasted = new DataTransfer();
+  pasted.items.add(new File(['png'], 'shot.png', { type: 'image/png' }));
+  box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+  const dropped = new DataTransfer();
+  dropped.items.add(new File(['pdf'], 'spec.pdf', { type: 'application/pdf' }));
+  box.dispatchEvent(new DragEvent('drop', { dataTransfer: dropped, bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(screen.getAllByTestId('file-chip')).toHaveLength(1));
+  expect(screen.getByTestId('file-thumb').textContent).toBe('1');
+  expect(screen.getByTestId('file-chip').textContent).toContain('spec.pdf');
+  expect(box.textContent).toBe('');
+
+  await userEvent.keyboard('Read these');
+  screen.getByRole('button', { name: 'Take out spec.pdf' }).click();
+  await vi.waitFor(() => expect(screen.queryByTestId('file-chip')).toBeNull());
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props)).toEqual([{ parts: [{ kind: 'text', text: 'Read these' }, image], cursor: 0 }]);
+  expect(screen.queryByTestId('file-strip')).toBeNull();
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Old');
+  expect(screen.getAllByTestId('file-thumb')).toHaveLength(1);
+});
+
+test('a paste from Word with text, HTML, and a picture inserts the text and attaches nothing, and a copied image alone attaches', async () => {
+  const image = { kind: 'file' as const, text: '' as const, name: 'image.png', path: 'C:\data\attachments\s1\ab-image.png', size: 3, mime: 'image/png' };
+  const onAttach = vi.fn(async () => [image]);
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), onAttach };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+
+  const word = new DataTransfer();
+  word.setData('text/plain', 'Plain words');
+  word.setData('text/html', '<p>Plain <b>words</b></p>');
+  word.items.add(new File(['png'], 'image.png', { type: 'image/png' }));
+  box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: word, bubbles: true, cancelable: true }));
+  expect(box.textContent).toBe('Plain words');
+  expect(onAttach).not.toHaveBeenCalled();
+
+  const alone = new DataTransfer();
+  alone.items.add(new File(['png'], 'image.png', { type: 'image/png' }));
+  box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: alone, bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(screen.getAllByTestId('file-thumb')).toHaveLength(1));
+  expect(onAttach).toHaveBeenCalledTimes(1);
+});
+
+test('Alt+V pastes the images of the clipboard as files', async () => {
+  const image = { kind: 'file' as const, text: '' as const, name: 'pasted.png', path: 'C:\data\attachments\s1\ab-pasted.png', size: 3, mime: 'image/png' };
+  const onAttach = vi.fn(async () => [image]);
+  const read = vi.fn(async () => [{ types: ['text/plain', 'image/png'], getType: async () => new Blob(['png'], { type: 'image/png' }) }]);
+  vi.spyOn(navigator.clipboard, 'read').mockImplementation(read as never);
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox draft={{ parts: [], cursor: 0 }} onSend={vi.fn()} onSave={vi.fn()} onAttach={onAttach} />
+    </KeyMap>,
+  );
+
+  await userEvent.keyboard('{Alt>}v{/Alt}');
+
+  await vi.waitFor(() => expect(screen.getAllByTestId('file-thumb')).toHaveLength(1));
+  expect((onAttach.mock.calls[0] as unknown as [File[]])[0].map((file) => [file.name, file.type])).toEqual([['pasted.png', 'image/png']]);
+  vi.restoreAllMocks();
+});
+
+declare module 'vitest/browser' {
+  interface BrowserCommands {
+    reduceMotion: (reduce: boolean) => Promise<void>;
+  }
+}
+
+test('the Prompt box has the neutral border and no glow with no caret in it, a brighter gray border while the caret is in it and it is empty, and with the caret and text in it the accent edge with a glow that gives one impulse and then breathes and a light that runs along the edge, and with reduced motion a static glow', async () => {
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn() };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <button type="button">Elsewhere</button>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const frame = screen.getByTestId('prompt-box');
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  const look = () => ({
+    border: getComputedStyle(frame).borderTopColor,
+    edge: getComputedStyle(frame).backgroundImage.includes('linear-gradient(90deg'),
+    glow: getComputedStyle(frame.querySelector('.prompt-glow') as Element).opacity,
+    moving: document.getAnimations().flatMap((animation) => (animation instanceof CSSAnimation ? [animation.animationName] : [])).sort(),
+  });
+  const width = frame.getBoundingClientRect().width;
+
+  screen.getByRole('button', { name: 'Elsewhere' }).focus();
+  expect(look()).toEqual({ border: 'rgb(35, 35, 35)', edge: false, glow: '0', moving: [] });
+
+  box.focus();
+  await vi.waitFor(() => expect(look()).toEqual({ border: 'rgb(58, 58, 56)', edge: false, glow: '0', moving: [] }));
+  await userEvent.keyboard('Hi');
+  expect(look().moving).toContain('impulse');
+  expect(document.getAnimations().filter((animation) => animation instanceof CSSAnimation).every((animation) => (animation.effect as KeyframeEffect).getKeyframes().every((frame) => Object.keys(frame).every((key) => ['offset', 'computedOffset', 'easing', 'composite', 'opacity', '--prompt-sweep'].includes(key))))).toBe(true);
+  await vi.waitFor(() => expect(look()).toMatchObject({ border: 'rgba(0, 0, 0, 0)', edge: true, moving: ['prompt-breathe', 'prompt-sweep'] }), { timeout: 3000 });
+  expect(frame.getBoundingClientRect().width).toBe(width);
+
+  await commands.reduceMotion(true);
+  try {
+    expect(look()).toEqual({ border: 'rgba(0, 0, 0, 0)', edge: true, glow: '1', moving: [] });
+  } finally {
+    await commands.reduceMotion(false);
+  }
+});
+
+test('shell mode keeps its accent border with no focus, and a read-only box shows no edge and no glow with the caret in it', async () => {
+  const { rerender } = render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <button type="button">Elsewhere</button>
+      <PromptBox draft={{ parts: [{ kind: 'text', text: '!ls' }], cursor: 3 }} onSend={vi.fn()} onSave={vi.fn()} />
+    </KeyMap>,
+  );
+  const frame = screen.getByTestId('prompt-box');
+  screen.getByRole('button', { name: 'Elsewhere' }).focus();
+  expect(getComputedStyle(frame).borderTopColor).toBe('rgb(245, 115, 59)');
+  expect(document.getAnimations()).toEqual([]);
+  screen.getByRole('textbox', { name: 'Prompt' }).focus();
+  expect(getComputedStyle(frame).borderTopColor).toBe('rgb(245, 115, 59)');
+  expect(document.getAnimations().flatMap((animation) => (animation instanceof CSSAnimation ? [animation.animationName] : [])).sort()).toEqual(['impulse', 'prompt-breathe', 'prompt-sweep']);
+
+  rerender(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <button type="button">Elsewhere</button>
+      <PromptBox draft={{ parts: [{ kind: 'text', text: 'Hi' }], cursor: 2 }} readOnly="Reconnecting" onSend={vi.fn()} onSave={vi.fn()} />
+    </KeyMap>,
+  );
+  screen.getByRole('textbox', { name: 'Prompt' }).focus();
+  expect(getComputedStyle(screen.getByTestId('prompt-box')).borderTopColor).toBe('rgb(44, 44, 44)');
+  expect(document.getAnimations()).toEqual([]);
+});

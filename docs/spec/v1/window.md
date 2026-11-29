@@ -1,0 +1,1447 @@
+# Window, Tabs, and Sidebar
+
+This file gives the look of the Harness and the parts of its window: the window regions, the Tabs, the New Session page, the Sidebar, the Session menu, the Path menu, the status line, and the Session rail. The chat column with its Prompt box, the Diff pane, and the terminal pane are in [session-view.md](session-view.md). The data that the Sidebar rows show (Session states, Session names, Origin, Marks, open elsewhere) is in [sessions.md](sessions.md). Each key and each setting value here matches the table of record in [settings-and-keys.md](settings-and-keys.md).
+
+## Style
+
+The Harness uses the style variant H12 "Graphite". The prototype is on the `prototype/visual-style` branch, which is never merged: [`variants/h12.js`](https://github.com/HaroldasKogstas/Harness/blob/prototype/visual-style/prototypes/visual-style/variants/h12.js) and [h12.png](https://github.com/HaroldasKogstas/Harness/blob/prototype/visual-style/prototypes/visual-style/h12.png). The chat view prototype ([`prototype/chat-view`](https://github.com/HaroldasKogstas/Harness/tree/prototype/chat-view/prototypes/chat-view), variant D) uses the same style, and it shows the two-line Tab label. v1 has one dark theme. The theme colors are CSS variables of the React UI ([ADR 0003](../../adr/0003-harness-stack.md)).
+
+### Colors
+
+| Role | CSS variable | Value |
+|---|---|---|
+| Window background | - | `#0f0f0f`, with a faint dot grid: 1 px dots of `rgba(255,255,255,.045)` every 22 px |
+| Panes and Modules | `--glass` | `#151515` |
+| Raised parts (the New Session button, the icon square of a collapsed Module) | `--raised` | `#1b1b1b` |
+| Hover | `--hover` | `#1e1e1e` |
+| Fill of an active item | - | `#1c1c1c` |
+| Lines | `--line` | `#232323` |
+| Strong lines (the borders of buttons, chips, and Flairs; dashed spots) | `--line2` | `#2c2c2c` |
+| Text | `--text` | `#ebebe8` |
+| Muted text | `--muted` | `#a3a39e` |
+| Faint text | `--faint` | `#6d6d68` |
+| Accent | `--acc` | `#f5733b` |
+| Light accent (the Harness Origin Flair, code spans, links) | `--acc2` | `#f4a683` |
+| Live core: the core of each animation that says that a Session or a task runs. A saturated red-orange near the red end of the gradient. | `--live` | `#ff5a36` |
+| Live halo: the halo, the ring, or the track of each live animation | `--live-halo` | `#f2392b` |
+| Live gradient (the Icon frame animation) | `--live-grad` | `linear-gradient(135deg, #f2392b, #ff5a36)` |
+| Glow of the Running dot | `--glow-live` | `0 0 10px rgba(242,57,43,.44)` |
+| Gradient | `--grad` | `linear-gradient(90deg, #e6554f, #f5733b)` |
+| Text on the gradient | - | `#1d130c` |
+| Accent tint (icon squares) | - | `rgba(245,115,59,.12)` |
+| Additions | `--green` | `#78c18f` |
+| Deletions and errors | `--red` | `#e6554f` |
+| Unread dot | - | `#f2f2f5` |
+| Meter track | - | `#282828` |
+| Ring track | - | `#262626` |
+| Dark field (the search box, the frame of tool rows, MCP chips) | - | `rgba(0,0,0,.28)` |
+| Keyboard focus ring | `--focus-ring` | `rgba(235,235,232,.38)`, 1 px, 2 px outside the part. It replaces the focus outline of the browser on each part. |
+| Selected text | `--selection` | `rgba(245,115,59,.32)` |
+| Scrollbar thumb | `--scroll-thumb` | `#3a3a38` on a clear track, in each pane, popup, list, and text area |
+| Placeholder text | `--faint` | `#6d6d68` |
+
+The native parts of Chromium take the theme: `color-scheme: dark`, and `accent-color` is the accent. The app shows no native select, radio button, checkbox, range, or date field. It uses the [form controls](#form-controls) in their place. These colors keep their own meaning and do not follow the accent: the red and green of a diff, the tones of a notice, the series colors of a chart, the model colors, and the colors of a Terminal.
+
+### Edges, glow, and shape
+
+- The gradient fills the meters, the context ring, the primary buttons, the send button, the logo, and the Inbox count. Text and icons on the gradient are `#1d130c`.
+- The gradient also edges each active item: the active Tab, the Sidebar row of the active Tab's Session, the Prompt box while the caret is in it, and the Find bar. The docked cards have a neutral border. The edge is a 1 px border: the gradient fills the border box, and the fill of the item covers the padding box.
+- A soft glow goes with each gradient edge. It is a static `box-shadow` in the accent color, such as `0 0 22px -8px rgba(245,115,59,.41)` on the active Tab. The glow of the Prompt box is the one that moves ([Motion](#motion)).
+- Corners are 3 px on panes, Modules, Tabs, rows, chips, and buttons. They are 2 px on Flairs, key hints, and the send button.
+- Only dots and the context ring are round: the state dots, the status dots, the live dots, the legend dots, and the radio marks of the Question card.
+
+### Type
+
+| Use | Font | Size |
+|---|---|---|
+| UI text | `"Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif` | 13.5 px, line height 1.5, letter spacing −0.01em |
+| Labels, numbers, paths, code, Flairs, key hints | `"Cascadia Code", "Cascadia Mono", Consolas, monospace` | Per part, below |
+| Module titles | Mono, uppercase | Weight 600, 10.5 px, letter spacing 0.07em |
+| Status line labels | Mono, uppercase, faint | Weight 600, 9.5 px, line height 12 px, letter spacing 0.08em |
+| Status line values | Mono | Weight 500, 12.5 px, line height 16 px |
+| Replies and the text of the Prompt box | UI font | 14 px |
+
+### Motion
+
+- Nothing moves all the time. Glows are static. The default spinner does not turn. One exception: the faint currents of the [Glyph water](#glyph-water).
+- An animation runs only when a state changes. It uses only `transform` and `opacity`. One exception: a clickable part (a button, a link, a Tab, a menu row, a list row, a field, a status line slot) also fades its color, fill, border, and glow.
+- **Hover response:** each clickable part responds to the pointer. It fades in at `--hover-in` (120 ms) and out at `--hover-out` (200 ms), and a press takes `--press-in` (60 ms). Three shared looks exist:
+  - Lift: the fill goes to `--hover`, the border to `--lift-line` or `--line2`, and the text to the text color. Secondary, plain, and page buttons, the + and ▾ buttons of the Tab strip, chips, the Prompt row chips, a Tab that is not active, the parts of a segmented switch, and the search and filter fields use it. A status line Module that opens something gets a raised fill, a `--line2` border, and a stronger icon tint. A Module header brightens its title, its count, its chevron, and its icon square, and the border of its Module goes to `--line2`.
+  - Glow: a primary button (Send, the primary button of a card or a dialog) gets the stronger glow `--glow-button-hover`. The New Session button gets an accent border and a soft glow. Both rise 1 px.
+  - Row: a Session row, a menu row, and the folded Work line get a row fill. A fold of the chat view brightens its text and its chevron.
+  - An active item with the gradient edge (the active Tab, the current page button, the current Settings section) gets a stronger glow.
+  - A press gives a short dip: a button sinks 1 px, a raised primary button goes back to its place, and a row gets the darker fill `--press`.
+  - A part that is off shows no response. The focus ring does not change. With reduced motion, only the colors change, at once, with no move.
+- One exception: the live look shows that something runs. It is always in the live colors: the core in `--live` and the halo in `--live-halo`. Its default animation is the breathing dot, the look of the core of the [Map](#map): a halo disc behind a core. The halo grows and gets brighter, then shrinks and fades, in 1.6 s, as a half sine: it starts fast, slows at its peak, and falls back fast. It never stops while the thing runs. On the Map core, the halo grows from 1.075 to 1.325 times the core radius, with opacity from 5% to 24%. A small part has a larger halo, so that the motion shows: from 1.1 to 2.25 times its core, with opacity from 12% to 40%. These parts have the live look: the Running dot ([State dots](#state-dots)), the spinner, and the running dot of the tray icon and of the taskbar icon ([Tray icon](architecture.md#tray-icon)). Each dot is one CSS animation of a pseudo-element, with no JavaScript timer, so ten running Sessions stay cheap. The live parts of the Map (the core halo and the core edge while something runs, a running station, and the subagent dots) use the live colors too. The Needs-you dot keeps its steady orange `--acc` and its ring, so it stays easy to tell apart from the red-orange Running dot.
+- The spinner is one component of the UI, with a 14 px box: a `--live` core of 6 px in the breathing halo. The core and the halo have the same box, and each gets its size from a `transform: scale()`, so they always share one center. A core with a plain inset box got a different pixel snap than the animated halo at a zoom that is not 100%, so it sat up to 0.4 px off the center of the halo. The box of the spinner is centered on the text line by its flex row. The Activity line, the task in progress, the start card of a Start command, Searching on the Search page, each wait, and each busy button use it ([Waits](#waits)). An Extension gets it from the contract (`api.Spinner`), and it follows the setting too. No other busy animation exists.
+- **Animation library:** the Animations section of the Settings page offers 12 animations for the spinner and 7 for the Running dot ([Settings](settings-and-keys.md#sections-and-settings)). Each is CSS only, on `transform` and `opacity`, with no JavaScript timer, in the live colors, and readable from 8 px to 20 px. Each has a static form for reduced motion. The one spinner component and the one Running dot read the setting, so each place of the app changes at once.
+
+| Animation | Look | Static form | Running dot |
+|---|---|---|---|
+| Breathing dot (default) | A core in a halo that grows and fades in 1.6 s | The core | Yes |
+| Ripple | A ring leaves the core, grows, and fades, in 2 s | The core | Yes |
+| Orbit | A small dot circles a smaller core in 2.4 s | The dot at the top right | Yes |
+| Wave | Three dots rise and fall one after the other | Three dots in a row | No: too small at 8 px |
+| Equalizer | Three bars grow and shrink | Three bars of different heights | No: too small at 8 px |
+| Arc | A thin arc turns on a faint track in 1.4 s | The arc at the top | No: an arc around no core |
+| Morph | A square turns and becomes a dot, then a square again, in 2.6 s | The square | Yes |
+| Heartbeat | The core beats twice, with a short halo, then rests, in 1.6 s | The core | Yes |
+| Scan line | A line moves up and down a faint disc | The line in the middle | No: the line blurs at 8 px |
+| Radar | A wedge sweeps a faint disc in 2.4 s | The wedge | No: it blurs at 8 px |
+| Ember | The core and its glow flicker softly | The core in its glow | Yes |
+| Icon frame | A square frame in the live gradient, like the Harness icon, breathes around a small square | The frame | Yes |
+
+- The tray icon and the taskbar icon do not follow the Running dot animation: they are pixel frames that the window shell paints. The Taskbar animation setting chooses their pulse, with the shape, the period, and the easing of the Running dot look of the same name ([Tray icon](architecture.md#tray-icon)).
+- One exception: while the caret is in the Prompt box and the box holds text, its glow breathes slowly (opacity from 45% to 100% and back in 6 s), and a faint red light runs once around its edge in 8 s (a registered angle property turns a conic gradient in a 1 px ring). When the glow turns on, it gives one impulse first, as the headlights of a car: in about 120 ms it rises to a wider and brighter red glow (`--glow-prompt-ignite`, `0 0 40px -4px rgba(255,54,34,.8)`), and in about 500 ms it settles to the normal glow. Then it breathes. While the glow stays on, the impulse does not play again. When the glow turns off, it fades out in 450 ms. The box keeps its size, and no JavaScript timer runs.
+- **Impulse:** the same impulse, smaller (`--glow-impulse`, `0 0 18px -3px rgba(255,54,34,.5)`), plays one time on the part that becomes active: the Session row of the Sidebar that becomes the chosen one, the page button that becomes current, and the active Tab of the group in focus. It plays for a click and for a key, and fades to nothing: the resting look of the part does not change. It does not play at the start of the app, for a part that only shows again, or while nothing changes. One shared CSS rule (`[data-impulse]` and `@keyframes impulse`) gives it, on a pseudo-element, by `opacity`; the variable `--glow-impulse` sets its strength. The Prompt box uses the same rule with `--glow-prompt-ignite`. On a Tab the impulse also glows inside the edge of the Tab (`--glow-tab-impulse`, `inset 0 0 12px -1px rgba(255,54,34,.6)`), because the scroll box of the Tab strip cuts the glow outside the Tab.
+- **Session change of the panels:** the status line and the Session rail show the Session of the active Tab of the group in focus. When that Session changes (a click into another Tab group, another Tab, Ctrl+Tab, a Session row of the Sidebar, a new Session, Back and Forward), both panels change in one move of 220 ms:
+  - No empty moment: each Module and each rail part keeps the values of the old Session until the data of the new Session is there, and then all of them change at once. The UI keeps the data of the Session of each Tab group ready, so a click into another group needs no wait. For another Session the wait is at most 1 s; after that, a part that still has no data shows its wait.
+  - A number counts from the old value to the new value. A bar or a meter slides to its new length. A text fades from the old text to the new text. A line, a chart, or the Map fades to its new look. When a rail part gets another height, the parts under it slide to their new place.
+  - Only what changes moves: a value that is the same in both Sessions stays still, and a Module whose data does not belong to one Session (Pulse line · all, the limits, Memory) does not move and keeps its state.
+  - A new change during the move starts from what shows at that moment, with no flicker and no queue.
+  - The frame of the Modules and the rail parts gives this move, so each Module and each rail part of an Extension gets it with no code of its own. It uses only `opacity` and `transform`, and a short animation frame loop for a number.
+- Reduced motion follows the Windows animation setting. The Harness has no setting for it. With reduced motion, nothing animates. The Prompt box then shows a static glow and no light. The Running dot and the spinner show the static form of their animation: for the breathing dot, the core with no halo. The status line and the Session rail change to a new Session at once, still with no empty moment.
+
+### Zoom
+
+- The General section of the Settings page has Zoom, 100% by default, in `settings.json`. It is the window zoom.
+- Ctrl+Shift+. zooms the window in. Ctrl+Shift+, zooms the window out.
+- Each panel has its own zoom too: the Sidebar, the main area (the chat or a page), the Diff pane, the terminal pane, the Session rail (its Info part and its Map part are one panel), and the status line. The Tab strip has only the window zoom.
+- Ctrl with the mouse wheel zooms the panel under the pointer, one step at a time, in the steps of the window zoom. Over no panel, such as the Tab strip, it zooms the window.
+- A panel zoom comes on top of the window zoom. Text, icons, gaps, and scroll scale inside the panel. The panel keeps its place and its width. The status line gets taller.
+- The Diff pane and the terminal pane have each their own zoom.
+- The xterm of the terminal pane gets a bigger font, and it fits again to its pane.
+- A menu at the pointer (the Session menu, the Path menu, the Module menu, the Terminal menu) shows at the window zoom. A list that opens from a control in a panel (the View menu, the Shells menu, the slash list) zooms with its panel.
+- The panel zooms are in `settings.json` (`panelZoom`). The UI writes them 400 ms after the last step, so a wheel burst writes once.
+- Alt+Shift+0 resets the window zoom and all panel zooms to 100%. The "Reset panel zooms" button next to Zoom resets only the panel zooms.
+- While a zoom changes, a small badge shows the percent, such as "110%". For a panel, it is in the top right corner of the panel, and it shows the panel zoom alone, not the product with the window zoom. For the window, it is in the top right corner under the Tab strip. The badge shows at once, stays 1.2 s after the last step, and then fades. It takes no focus and no clicks. At 25% or 500%, a further step shows the badge with no change.
+- Ctrl+- is Back, so it never zooms.
+
+### Window parts
+
+| Part | Look |
+|---|---|
+| Window | Padding 0 8 8 px. Three rows: the Tab strip (50 px), the main row, and the status line. 8 px between rows, 10 px between columns. |
+| Logo | A 28 px square at the left end of the Tab strip. 3 px corners, gradient fill, "H" in 13 px weight 800, glow `0 0 18px -4px rgba(245,115,59,.33)`. Margin 0 8 0 4 px. While a Session shows as running ([Busy](sessions.md#busy)), the Running dot shows at its bottom right corner, with a 2 px ring in the window background, in the animation of the Taskbar animation setting. The dot shows also when the logo is in the row of the Tab strips. |
+| Tab | 38 px high, padding 0 12 px, 9 px gaps. A narrow Tab gives up its empty space before its text: the padding goes down to 4 px and the gaps to 2 to 4 px, and only then the label is cut. A 1 px `--line` border, `#151515` fill, 13 px muted text. The active Tab: `#1c1c1c` fill, the gradient edge, text color, and the glow. The label: the Project line in mono 10 px faint, and the Session name in 12.5 px, line height 1.2. The icons are 12 px, in one column at the right edge: the lock in the accent color, the others faint. The × is faint, on a 20 px square in the fill of the Tab. |
+| + button and ▾ button | 34 px squares with a 1 px dashed `--line2` border and a faint icon. |
+| Window buttons | 44 px wide each, the full height of the strip, with 14 px muted icons. |
+| Sidebar Module | A 1 px `--line` border, glass fill, padding 2 6 6 px, 8 px between Modules. The header is 34 px: a 22 px icon square (accent tint, 12 px accent icon), the title, the count (mono 11 px, faint), and a 13 px faint chevron. A collapsed Module has a raised icon square with a faint icon, and a muted title. |
+| Top Module of the Sidebar | Padding 10 px, 8 px gaps. The New Session button: 36 px, raised fill, a `--line2` border, weight 600, an accent plus icon. The search box: 34 px, dark field fill, a `--line` border, faint text. The page buttons: buttons of equal width, each with an icon over an 11.5 px muted label, padding 8 0 6 px, and a `--line` border. |
+| Session row | 30 px, padding 0 9 px, 10 px gaps, a 1 px transparent border, muted text, the name cut with an ellipsis. The row of the active Tab's Session: `#1c1c1c` fill, the gradient edge, glow `0 0 18px -10px rgba(245,115,59,.49)`. A nested row: 22 px more indent, with an 11 px faint nest arrow. |
+| Flair | Padding 0 5 px, a 1 px `--line2` border, mono weight 500, 9.5 px, line height 15 px, letter spacing 0.03em, faint. The Harness Origin Flair: border `rgba(245,115,59,.24)`, text `#f4a683`. Last activity: mono 11 px, faint, right-aligned in 28 px. |
+| "Show N more" | Mono 11 px, faint, padding 2 9 0 27 px. |
+| Session rail Module | A 40 px header with a bottom line, padding 0 10 px, and the header value on the right (mono 11 px, faint). Body padding 12 14 14 px. The "Add module" spot: 40 px, a dashed `--line2` border, no fill, faint 12 px text with a 13 px plus icon. |
+| Status line slot | 46 px high, padding 0 10 px, 10 px gaps, a 1 px `--line` border, glass fill, 6 px between slots. A 28 px icon square (accent tint, 14 px accent icon), then the label line and the value line. A second value in the value line is 11.5 px muted. The Session Module: a raised square with a faint pen, and the name in the UI font, weight 600, 13 px. An empty slot: a dashed `--line2` border, no fill, a dashed icon square, and faint text. |
+| Meter | Segmented: the gradient shows through a mask of 3 px bars with 2 px gaps. The unused part is `#282828`. 56 × 8 px in the status line. |
+| Context ring | 104 px. A conic gradient from `#e6554f` to `#f5733b` over the used part, and `#262626` over the rest. The hole is 86 px in `#151515`, with the percent in mono weight 600 24 px and "used" in 11 px muted. Glow: `drop-shadow(0 0 10px rgba(245,115,59,.3))`. |
+| Buttons | Primary: gradient fill, `#1d130c` text, weight 650, glow `0 0 18px -6px rgba(245,115,59,.46)`. Secondary: a 1 px `--line2` border. Plain: muted text. A button that is off has 45% opacity. |
+| Chip | 28 px high, padding 0 10 px, a 1 px `--line2` border, 12.5 px muted text. |
+| Key hint | Mono weight 500, 10.5 px, padding 3 5 px, a 1 px `--line2` border, faint. It shows only a key of the key map. |
+| Count | 16 px high, at least 16 px wide, gradient fill, mono weight 700 10 px in `#1d130c`, with a glow. |
+
+### Form controls
+
+One set of form controls is in the core UI (`ui/src/controls.tsx`), and `UiApi` gives the same parts to Extensions. The style check fails on a native select, radio button, checkbox, range, or date field outside this file. Each control has a hover state, the keyboard focus ring, and an off state at 45% opacity, at each zoom step.
+
+| Control | Look and keys |
+|---|---|
+| Select | A button: at least 28 px high, padding 0 8 0 10 px, a 1 px `--line2` border, dark field fill, 12.5 px text, the chosen value, its detail in mono 11.5 px faint, and a faint chevron. Hover: `#1e1e1e` fill. Open: a `rgba(245,115,59,.28)` border. The list is the popup of the Prompt row menus: raised fill, a `--line2` border, the float shadow, and rows of padding 4 12 px in muted text. The row under the pointer or the keyboard has the accent tint and text color. The chosen row has `#1e1e1e` fill and text color, so a typed jump shows clearly. An off row has 45% opacity and its reason on the right. The list opens under the button, and over it when the room under it is short. It is at most 288 px high and scrolls. Keys: Up, Down, Enter, and Space open it. In the list, Up and Down move, Home and End go to the ends, letters typed less than 1 second apart build a text, as in a native select: the keyboard moves to the first row that starts with the text, with no regard to case, else to the first row that contains it, and scrolls into view. A repeated letter steps through the rows that start with it, and Shift does not end the text. Enter and Space pick, Tab picks and moves on, and Esc closes with no change. A press outside closes it. The New Session page, the Settings page, the Stats page, the Storage page, the Diff pane, the date filter, and the MCP form use it. |
+| Check mark, radio mark, and switch | The marks of the Question card ([Chat parts](#chat-parts)). The switch is 26 × 14 px with a 1 px faint border and an 8 px faint knob. On: accent fill, and a `#1d130c` knob at the right. Hover on the control or its label: a muted border, or `--acc2` when it is on. A native input lies over the mark, invisible, so it keeps its role and its keys. |
+| Range | A 4 px track: accent up to the value, `--line2` after it. A 12 px accent knob with a 2 px glass ring. Hover: an `--acc2` knob. |
+| Date field | A button in the look of the Select that shows the day. It opens a month in a popup of the same look: 28 × 26 px days in mono 12 px, the days of other months faint, today with a `--line2` border, and the chosen day in the accent tint with `--acc2` text. The week starts on Monday. Keys: the arrows move by a day or a week, Home and End go to the ends of the week, Page Up and Page Down go a month (with Shift, a year), and Enter or Space picks. Today and Clear are at the bottom. |
+| Text field and text area | The `field` class: 34 px, padding 0 10 px, a 1 px `--line` border, dark field fill, and text color. Hover: a `--line2` border. With the caret: a `rgba(245,115,59,.28)` border. |
+
+### Chat parts
+
+The chat view itself is in [Chat view](session-view.md#chat-view). These are its style values.
+
+| Part | Look |
+|---|---|
+| Chat pane | A 1 px `--line` border and glass fill. The chat header is 48 px, padding 0 12 0 18 px, with a bottom line. |
+| Transcript view switch | A segmented chip, 28 px high. The picked part: raised fill, text color, and a 2 px accent line at its bottom. |
+| Your Prompt | A box on the right, at most 76% wide, padding 10 14 px, a 1 px `--line2` border, fill `#1a1a1a`. |
+| Tool rows | Calls in a row share one frame: a 1 px `--line` border and dark field fill. Each row is 32 px. |
+| Inline diff | Fill `#0c0c0c`, mono 12 px. A removed line: fill `rgba(226,103,93,.12)`, text `#d98880`. An added line: fill `rgba(120,193,143,.10)`, text `#8bc99d`. |
+| Code span | Mono 12.5 px, a 1 px `--line2` border, fill `#1c1c1c`, text `#f4a683`. |
+| Prompt box | Padding 10 10 8 12 px, fill `#1c1c1c`. With no caret in it, or with no text in it: a 1 px `--line` border and no glow. So an empty box that waits has no accent. The gray border responds: `--line2` under the pointer, and `--lift-line` while the caret is in the empty box. It fades in the time of the hover responses ([Motion](#motion)). With the caret in it and text in it: the gradient edge, a red-orange glow `0 0 28px -8px rgba(242,98,58,.5)` that breathes, and a faint light that runs around the edge ([Motion](#motion)). In `!` shell mode: fill `#151515` and an accent border in both states, with the same glow while the caret is in it and a command follows the `!`. The send button: 34 px, gradient fill, with a glow. While Send is off: fill `#151515`, edge `#2c2c2c`, no glow, also with the caret in it, a `#262626` send button, and a note in mono 11.5 px faint. |
+| Prompt row chips | 28 px, a `--line2` border, 12.5 px muted. The mode dot is 7 px with the gradient. |
+| Docked card | Padding 14 16 px, fill `#1c1c1c`, a 1 px `--line2` border, and no glow. The same frame holds the permission card, the Question card, the plan card, the MCP form, the goal proposal, the Folder trust question, the Start command card, the Continue banner, and the Limit notice. The title is 14 px, weight 600, with the step count on its right (mono 11 px, faint). A command block: mono 12 px, fill `#0c0c0c`. The accent marks only the chosen answer, the current step, and the primary button. The answers themselves are in [Chat view](session-view.md#chat-view). |
+| Answer row | At least 34 px high, padding 7 10 7 12 px, 10 px gaps, a 1 px `--line` border, 13 px text, 6 px between rows. The label, then the description in 12.5 px muted, then the key hint at the right (`1` to `9`, or `Esc`). Hover: a `--line2` border and fill `rgba(255,255,255,.035)`. Chosen: an accent mark, fill `rgba(245,115,59,.06)`, a `rgba(245,115,59,.28)` border, and a 2 px accent bar at the left. Keyboard focus: a 1 px ring `rgba(235,235,232,.38)`. The "Recommended" tag is a Flair after the label. |
+| Radio mark and check mark | 14 px, a 1 px faint border. The radio mark is round, and when chosen it has an accent border and a 6 px accent dot. The check mark has 2 px corners, and when checked it has an accent fill with a `#1d130c` check. The checkboxes and radio buttons of the whole app use these marks ([Form controls](#form-controls)). |
+| Step chip | 22 px high, padding 0 7 px, a 1 px `--line2` border, mono weight 500 11 px, faint. A step with an answer: muted, with a 12 px check. The current step: a `rgba(245,115,59,.28)` border, fill `rgba(245,115,59,.12)`, and `#f4a683` text. The chips wrap onto more lines. |
+| Card buttons | At the bottom right of the card. Back is a secondary button. Next and "Send answers" are primary buttons, and on a multi-select question they show the Enter key hint in the button color at 60% opacity. A primary button that is off: fill `#262626`, faint text, and no glow. The button that has the keyboard focus has a 1 px ring `rgba(235,235,232,.38)` 2 px outside it. |
+| Read-only banner | Padding 9 18 px, a bottom line, fill `rgba(245,115,59,.07)`, 12.5 px muted text, a lock in the accent color, and 28 px buttons. |
+| Find bar | 36 px high, the gradient edge over `#1a1a1a`, shadow `0 10px 30px rgba(0,0,0,.5)`. A 220 px query field, the count in mono 11.5 px faint, and 26 px buttons. |
+| Final reply | A bar 14 px left of the reply text, inset 2 px top and bottom. A Final reply: 3 px, `--acc`, glow `0 0 10px rgba(245,115,59,.44)`, and after Interim replies "Final reply" in `--acc2` in the footer. An Interim reply: 2 px, `--acc-line`, `--text` text, and "Interim reply" in the footer ([Final replies](session-view.md#final-replies)). |
+| Find hit | Fill `rgba(245,115,59,.28)` with a 1 px ring `rgba(245,115,59,.35)`. The current hit: fill `#f5733b`, text `#1d130c`. |
+
+Sources: [#13](https://github.com/HaroldasKogstas/Harness/issues/13), [#12](https://github.com/HaroldasKogstas/Harness/issues/12) (the two-line label), [#20](https://github.com/HaroldasKogstas/Harness/issues/20), [#28](https://github.com/HaroldasKogstas/Harness/issues/28), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (Zoom, Reduced motion), [ADR 0003](../../adr/0003-harness-stack.md), [v1 cut](../../v1-cut.md) (one dark theme, animate only on a state change).
+
+## Window layout
+
+The Harness has one main window and can have extra windows ([Windows](#windows)). The window shell is Electron with no default menu, so the window has no menu bar, no reload key, and no full screen. The Tab strip is the title bar: the window buttons Minimize, Maximize, and Close sit at its right end, and its empty space drags the window. Each empty spot of the top 52 px of the window drags the window, and a double-click on it maximizes or restores the window, as on a title bar: the space around the logo and the window buttons, between the Tab strips, after the Tabs and the buttons of a Tab strip, and above the Session rail. Only a control that you can see takes the click; its box is not larger than the control. A Tab, a button, a toggle, and a menu there keep their clicks, their hover response, and their right-click menu. The edge between two Tab groups and the width edges of the Sidebar and the Session rail drag the window in this band, and resize below it. Close and Alt+F4 hide the main window in the tray and close an extra window, and Minimize goes to the taskbar ([Startup and tray](architecture.md#startup-and-tray)). The window shell keeps the size, the position, and the maximized state of the main window in `window-state.json`, and of each extra window in `windows.json` ([Stores and files](architecture.md#stores-and-files)). It saves them half a second after each move or resize, and again before each close and window restart. The smallest window size is 1024 × 640 px.
+
+**Merged top bar:** while more than one Tab group shows, the top bar has no row of its own (setting "Merge the top bar into the Tab row", on by default). The window then starts with the row of the Tab strips of the groups. The logo and the Sidebar button go to its left end: while the Sidebar shows, they stand left of New Session, in a row above the top Module of the Sidebar; while the Sidebar is hidden, they stand left of the Tabs of the top-left group. The logo, the Sidebar button, New Session, the status line button, the rail button, and the window buttons have the center line of the Tabs, at each zoom. The status line button, the rail button, and the window buttons go to its right end, at the top-right corner of the window: above the Session rail, or, while no rail shows, right of the Tabs of the top-right group. So the Session rail starts level with the content of the Tab groups. The empty space of this row drags the window, also the space above the Session rail. The bars, such as "Reconnecting", then show above the status line. With one Tab group, or with the setting off, the top bar is the full-width row of the Tab strip.
+
+**Panel buttons:** three buttons show and hide the panels of the window: the Sidebar button at the left end of the top row, and the status line button and the rail button at the right end, left of the window buttons. The Mute button stands left of the status line button ([Mute](inbox.md#mute)). No control of the Harness is under the window buttons: an overlay that covers the whole window, such as the large view of an image, keeps its controls below the zone of the window buttons. The large view of an image has its "Close" button, with an X and the text, in the row under the image, next to the file name. Each window keeps its own states ([Windows](#windows)); the rail has one state for a page and one for a Session ([Session rail](#session-rail)). The buttons show in each window and with each kind of Tab.
+
+**Narrow window:** when the window is too narrow for the Sidebar, the Tab groups, and the Session rail at their widths, the panels give way in this order:
+
+1. The Session rail gets narrower, down to 240 px. While it is too narrow for its columns side by side (160 px for each column), the columns stack into one column that scrolls.
+2. The Session rail leaves its place. The rail button and Ctrl+Shift+] then open it as an overlay at the right side of the main area ([Frame](#frame)).
+3. The Sidebar gets narrower, down to 200 px.
+4. The Sidebar leaves its place. The Sidebar button and Ctrl+Shift+[ then open it as an overlay at the left side of the main area. Esc and the Sidebar button close it, and it closes when the window has room again. The overlay does not change the stored show state of the Sidebar.
+
+The main area keeps its least width: 360 px with one Tab group, and with more Tab groups the least width of the groups side by side (360 px for each group in a row, with 10 px between groups). Only when the window is narrower than that, the Tab groups share the width that there is. With the merged top bar, the logo and the Sidebar button stand left of the Tabs of the top-left group while the Sidebar is not in its place, and an overlay starts under the row of the Tab strips, so it does not cover a button of that row. No part of the top row lies over another part, at each window width from the smallest window size up.
+
+### Regions
+
+| Region | Place | What it holds | Section |
+|---|---|---|---|
+| Tab strip | The top row, full width, 50 px high | The logo, the Sidebar button, the Tabs, the + button, the ▾ Tab list button, the Mute button, the status line button, the rail button, and the window buttons. While more than one Tab group shows, each group has its own Tabs, + button, and ▾ button, and the title bar has none. | [Tabs](#tabs) |
+| Sidebar | The left column under the Tab strip, 292 px wide by default. You drag its edge. The Sidebar button and Ctrl+Shift+[ hide or show it. | The top Module with New Session, the search box, and the page buttons. Under it, the Session Modules, which scroll. | [Sidebar](#sidebar) |
+| Main area | Right of the Sidebar, above the status line | The Session view of the active Tab, or a page in its place. After a split, one Tab group for each part of the split ([Tab groups](#tab-groups)). | [Pages](#pages) |
+| Chat column | The left part of the Session view. It takes the width that is left. | From the top: the chat header, a banner, the strip items of Extensions, the chat with the Queue at its end, the Task list card, the Activity line, the docked area, the Prompt box, and the terminal pane | [In the chat column](#in-the-chat-column) |
+| Diff pane | Right of the chat column, left of the Session rail. You drag its edge, and a button makes it fill the Tab. | The diffs of the Session | [Diff pane](session-view.md#diff-pane) |
+| Session rail | The right panel, 304 px wide for each of its columns by default. You drag its edge. | The Modules and the Map about the Session, in 1 to 6 columns | [Session rail](#session-rail) |
+| Status line | The bottom row, full width, two rows of 46 px. The status line button and Ctrl+Shift+\ hide or show it. | The 8 × 2 grid of Modules | [Status line](#status-line) |
+
+**Resize:** drag the inner edge of the Sidebar, the Session rail, or the Diff pane, or the top edge of the terminal pane. The pointer shows the resize cursor on the edge. A double-click on an edge sets the default size again. The edge shows an accent line on hover, while you drag it, and while it has the focus. Tab focuses an edge, and Left and Right (Up and Down for the terminal pane) change the size in steps of 10 px. A drag ends when the window loses the focus. The limits: Sidebar at least 200 px (default 292), Session rail at least 240 px and 160 px for each column (default 304 px for each column), Diff pane 280 to 1200 px (default 480), terminal pane at least 120 px high (default 260). The Sidebar grows until the main area keeps its least width ([Narrow window](#window-layout)), and the Session rail grows until the chat column and the Diff pane keep 360 px, or, with more than one Tab group, until the Tab groups keep their least width. A drag of the Diff pane stops where the chat column would become narrower than 640 px. A drag of the terminal pane stops where the chat above it would become lower than 200 px. When the window gets narrower, the side store keeps the widths, and the Sidebar and the rail show at the widest size that the rule allows. They come back to their width when the window is wide again. The keys on a focused edge keep the same limits. The side store keeps the sizes: the Sidebar and the rail with the show state of the rail, the Diff pane width for each Session, and one terminal pane height for all Sessions.
+
+### The Session view and pages
+
+- The Tab strip, the Sidebar, and the status line show in every Tab and on every page.
+- When a Tab shows its Session, the main area shows the Session view: the chat column, the Diff pane while it is open, and the Session rail while it shows.
+- A page fills the main area in place of the Session view, left of the Session rail while the rail shows. The Diff pane does not show on a page.
+- The terminal pane shows with the Session view and on the New Session page. On every other page it hides, and its Terminals keep running. One exception: while a run from the Engine section of the Settings page is open, the pane shows on the Settings page with that run ([Terminal pane](session-view.md#terminal-pane)).
+- The Session rail hides itself when the chat column or the page would be narrower than 640 px, and, with more than one Tab group, when the Tab groups would be narrower than their least width. Then the rail button opens it as an overlay ([Session rail](#session-rail)).
+
+### In the chat column
+
+| Part | Place | Section |
+|---|---|---|
+| Chat header | The top of the chat column, 48 px. Left: the Project, "/", and the branch. Right: the Transcript view switch, the Find button, the diff chip, the Terminal button, the rail button, and the ⋯ button. The ⋯ button opens the [Session menu](#session-menu). | [Chat view](session-view.md#chat-view) |
+| Banner | Under the chat header: the open-elsewhere banner, or the "Runs in the terminal" banner | [Read-only Tab](#read-only-tab), [Terminal pane](session-view.md#terminal-pane) |
+| Strip items of Extensions | Under the chat header and the banner | [Chat view](session-view.md#chat-view) |
+| Find bar (Ctrl+F) | It floats at the top right of the chat pane, 18 px from the right edge, under the chat header and the banner | [Chat view](session-view.md#chat-view) |
+| Chat | The Turns, with the Queue at the end. The text width follows the Prose width setting. | [Chat view](session-view.md#chat-view) |
+| Task list card | Under the chat, above the Activity line | [Chat view](session-view.md#chat-view) |
+| Activity line | Under the Task list card, above the docked area and the Prompt box. It shows only while the Session does something, and it never scrolls away. | [Activity line](session-view.md#activity-line) |
+| Docked area | Above the Prompt box: the open card (a permission prompt, a question, or a plan), the Folder trust question, the Continue banner of a cut-off turn, and the notes above the Prompt box. It never scrolls away. | [Chat view](session-view.md#chat-view), [Engine](architecture.md#engine), [Cut-off turns](architecture.md#cut-off-turns) |
+| Prompt box | Under the chat, with the Prompt row | [Prompt box](session-view.md#prompt-box) |
+| Terminal pane | At the bottom of the chat column, under the Prompt box. You drag its top edge, and a button makes it fill the chat column. | [Terminal pane](session-view.md#terminal-pane) |
+
+### Pages
+
+A page shows in a Tab in place of its Session. The Tab keeps its Session, and Back returns to it ([Tabs](#tabs)). A page button, a slash command, or a key opens the page in the active Tab. Ctrl+click and a middle-click on a page button open the page in a new Tab. Esc on a page other than the New Session page goes Back ([Key map](settings-and-keys.md#key-map)). On the Git page, Esc does not go Back, as in the Fork app ([Git page](git.md#place)).
+
+| Page | It opens from | Tab label | Section |
+|---|---|---|---|
+| New Session | Each new Tab: the + button and Ctrl+Shift+T. The New Session button of the Sidebar, and "New Session here" in the Project menu, in the active Tab. "Fork from here" on the first Prompt of a Session (the page opens in the same folder, with that Prompt in the box). A Tab whose Session is gone and that has no history. | The picked Project, and "New Session" under it | [New Session page](#new-session-page) |
+| Search | Typing in the search box of the Sidebar. Ctrl+T and Ctrl+, (the scope "Names"). Ctrl+Shift+F (the scope All). | "Search", and the query under it | [Search page](search-and-stats.md#search-page) |
+| Fork tree | The Fork tree button next to the search box. "Show in Fork tree" in the Session menu, at the family of that Session. | "Fork tree" | [Fork tree](sessions.md#fork-tree) |
+| Agents | The Agents button of the Sidebar. | "Agents", and the view (Flow or Radar) under it | [Agents page](#agents-page) |
+| Git | The Git button of the Sidebar. A click on the Git Module of the status line or on the branch in the chat header. "Open in Git" in the Project menu and in the Session menu. `` Ctrl+Shift+` `` and Alt+3. `/git` ([Place](git.md#place)). | "Git", and the name of the Repo under it | [Git page](git.md) |
+| Inbox | The Inbox button of the Sidebar. It shows the number of Sessions with unread Alert events. | "Inbox", and the active filter chip under it | [Inbox page](inbox.md#inbox-page) |
+| Stats | The Stats button of the Sidebar. `/stats`. A click on the 5-hour or the Weekly Module. A click on a Limit event in the Inbox. | "Stats" | [Stats page](search-and-stats.md#stats-page) |
+| Storage | The Storage button of the Sidebar. `/storage`. The link on the Stats page. | "Storage" | [Delete and the Storage page](sessions.md#delete-and-the-storage-page) |
+| Settings | The gear next to the page buttons of the Sidebar. `/config`. `/status`, at the Engine section. Ctrl+Alt+S. A Harness event in the Inbox. The tray menu has no Settings item. | "Settings" | [Settings page](settings-and-keys.md#settings-page) |
+
+- The Inbox, Stats, Storage, and Fork tree pages have no key. The Git page has two: `` Ctrl+Shift+` `` opens it at the Repo of the active Session, and Alt+3 opens it in the Local Changes view.
+- The New Session page and the Settings page are core. The other pages come from Extensions. While an Extension is off, its page button hides, and its slash command and its keys do nothing ([Code layout](architecture.md#code-layout)).
+
+### Desktop behavior
+
+- **Text selection:** a drag over the Tab strip, the Sidebar, the status line, or a rail Module title selects no text. The chat view, the panes, the pages, and the input fields keep their text selection.
+- **Context menu:** a right-click where the UI has no menu of its own opens the native menu of the window shell. Selected text gives Copy. A web link gives Open link and Copy link address. An image gives Copy image and Save image as. An input field gives Undo, Redo, Cut, Copy, Paste, and Select all, and a misspelled word adds its suggestions and Add to dictionary. A right-click with none of these shows no menu. Where the UI opens its own menu (a Sidebar row, a Tab, an image preview, a file link), the native menu does not open.
+- **Menus and popups** open at the pointer or under their button. Near an edge of the window, they flip up or left, and they always stay inside the window. A menu that is taller than the window scrolls. Menus, dialogs, and their overlays take clicks over the title bar. A press on the title bar outside them, on its empty drag area or on a window button, closes each open menu and popup: the window shell tells the UI about each press there, because the page gets no pointer event from the drag area.
+- **Menu keys:** a menu focuses its first item. Up, Down, Home, and End move the focus, a letter moves it to the next item that starts with that letter, and Enter or Space runs the item. Esc, a click outside, a click on the button that opened it, a mouse wheel outside, a window resize, and a switch to another window close the menu. The focus then goes back to where it was.
+- **Dialogs** (Delete, Info) take the focus and keep Tab inside. The window keys, such as Ctrl+W and Ctrl+Tab, do nothing while a dialog is open. Delete is off after the first click.
+- **Errors:** an error in the Tab strip, the Sidebar, the main area, or the status line replaces only that region with the error text, "Try again", and "Reload window". "Try again" shows the region again. An error outside these regions shows the same in place of the window. A Module with an error shows "Try again", and it comes back by itself at the next good read of its data. Each Module starts fresh for each Session.
+
+### Windows
+
+The Harness shows one or more windows. All windows belong to one window shell, one Session host, and one engine server, so they show the same Sessions, settings, and data ([ADR 0013](../../adr/0013-windows.md)).
+
+1. **Main window:** the window that the Harness always has. Its × and Alt+F4 hide it in the tray, as before. When its last Tab closes or leaves, a new Tab opens with the New Session page.
+2. **Extra window:** each other window. It is a whole Harness window: the Sidebar, its own Tab groups with its own Tabs, the status line, and the Session rail. It has its own size and position, its own Tab group in focus, and its own show state of the Sidebar, the Session rail (one state for a page and one for a Session), and the status line. The widths of the panels, the Module layouts, and the zoom are one for all windows.
+3. **Close an extra window:** its ×, Alt+F4, and the end of its last Tab close it. Its Tabs go to the closed Tabs, so "Reopen closed Tab" brings one back, and their Sessions keep running, as when a Tab closes. When a Terminal Tab of the window runs a program, the Harness asks one time for the window, as "Close other Tabs" does.
+4. **One Session, one Tab:** a Tab is in one window only, and the rule holds over all windows. When you open a Session that a Tab of another window holds, that window comes to the front and shows the Tab.
+5. **Title:** the title of each window is the name of its active Tab and "Harness", for example "Fix the motor - Harness". A page Tab with a page line puts it first, for example "Git: the-motor - Harness". So the taskbar and Alt+Tab tell the windows apart.
+6. **Move to new window:** in the Tab menu ([Tab menu](#tab-menu)). The Tab moves into a new extra window with its Session, its page, its history, and its lock. The new window opens at the pointer, as wide as the Tab group that the Tab left and as high as the window, at least at the smallest window size, and inside the work area of the display. The Sidebar and the Session rail start hidden, so the window is the Tab. Their buttons show them. It is off for the only Tab of a window.
+7. **Drag to the outside:** drag a Tab out of the window and release it where no Harness window is: it does what "Move to new window" does, at the place of the release. While the pointer is outside each Harness window, the copy of the Tab follows it, the Tab leaves its strip, and a small hint near the bottom edge of the window says: "Release outside the Harness to open the Tab in a new window. Esc stops the drag." The hint takes no pointer events. For the only Tab of a window, the hint says that the Tab stays, the slot shows it at its place, and the release does nothing. Esc stops the drag, and no window opens. A release inside the window never opens a new window.
+8. **Drag into another window:** release a Tab over another Harness window: it moves into that window, with the same drop places as in its own window ([Tab groups](#tab-groups)): a place in a Tab strip, a split, or a whole group, also from the edges of the window. The Tab strip of the other window makes room for it.
+9. **New window:** the tray menu item "New window" and the key map row "New window" (no default key) open an extra window with one Tab with the New Session page. It shows the Sidebar and the Session rail, and it opens a little right of and below the window in focus, 1600 px wide and 1000 px high, or as large as the work area of the display allows. So a wide Sidebar leaves room for the Tab groups.
+10. **Restore:** after an apply, a restart of the window, a Full restart, and a start after Quit, each window comes back with its Tabs, its Tab groups, its size and position, and its panels. At a hidden start, no window shows, and the extra windows show when you open the Harness.
+11. **One of each:** the Alert sounds and the Windows notifications come from the UI of the main window only. The tray state comes from the UI of the main window, and the taskbar icon, the count bubble, and the running dot show on each window. A Session counts as seen while it shows in the active Tab of a Tab group of a window that has the focus, while you are not away ([The seen rule](sessions.md#the-seen-rule)). The keys act on the window that has the focus.
+12. **Older build:** an older build reads the Tabs of all windows, and shows them in its one window.
+
+### Window presets
+
+A window preset is a saved window with a name: its Tab groups with their sizes, its Tabs in order, the active Tab of each group, and which panels show (with both show states of the rail). For each Tab it keeps what a restart keeps, without the history: the Session, the page with its page state, the folder and the command line of a Terminal Tab, and the lock. The side store keeps the presets, and an older build ignores them.
+
+1. **Save window as shortcut…:** in the ▾ Tab list, in the Tab menu, and in the key map with no default key. A dialog asks for the name ("Harness - " and the name of the active Tab at first), names the Tabs that it saves, and shows the place of the shortcut: the Desktop, or a folder that you pick with Browse. Save stores the preset and writes `<name>.lnk` there. When a preset with that name exists, the button says Replace, and the save replaces that preset. Then the dialog shows where the shortcut is, with "Show in Explorer". An extra window that you save becomes the window of its preset.
+2. **The shortcut:** a normal `.lnk` file with the target `Harness.exe` and the argument `--window=<preset ID>`. You can move it, copy it, or pin it to the taskbar. No preset shortcut goes into the Start menu. Each preset has its own AppUserModelID, in its shortcut and on its window, so a pinned preset shortcut is the taskbar button of its window. The Windows notifications keep the AppUserModelID of the Start menu shortcut "Harness".
+3. **Open:** the shortcut, and Open in the Settings page, open the window of the preset. One window for each preset: when its window is open, it comes to the front. Else a new window opens in the saved state, with the size and the position of its last time. A Session of the preset that a Tab of another window holds moves into the preset window. A Session that is gone is left out, and a preset with no Tab left opens the New Session page. A Terminal Tab opens with a new shell in its folder, and its command line does not run by itself ("Run again"). A shortcut whose preset is gone shows the main window with a notice. When the active Tab of the main window is a page, a new Tab with the New Session page opens to show the notice.
+4. **Harness - Git:** a preset that comes with the app: one Tab with the Git page, with the Sidebar, the status line, and the Session rail of a page hidden, and with the Git icon. The Harness makes it one time, and writes "Harness - Git.lnk" to the Desktop one time. A preset or a shortcut that you delete does not come back. A preset "Harness - Git" from an older build gets the hidden status line one time, and so does an open or saved window of it. Its rail of a page is hidden, as in each window from an older build, so the window keeps its look. The side store marks the change with the icon of the preset, so it never runs again, also when an older build saves the preset or its window again after a roll back. After that, the buttons of that window keep your choice.
+5. **Icon:** each preset has an App icon from the set ([Tray icon](architecture.md#tray-icon)). The default is the Harness icon. Save window as shortcut…, Create shortcut…, and the Windows section of the Settings page pick it. The shortcut of the preset uses the `.ico` file of its icon, and the window of the preset shows it in the taskbar, in Alt+Tab, and in its logo, while its focused Tab shows no page with its own icon. The window shell records each shortcut that it writes, in `windows.json`. When the icon of a preset changes, the window shell gives the new icon to each recorded shortcut that is still at its place and still opens that preset. It never writes a shortcut again that you deleted or moved. A build before App icons wrote "Harness - Git.lnk" with the Harness icon: the first start of a build with App icons gives that shortcut the Git icon in the same way.
+6. **Settings:** the Windows section of the Settings page lists the presets, each with its icon, its Tabs, the icon choice, and Open, Create shortcut… (one more shortcut, at a place that you pick), Rename, and Delete ([Settings page](settings-and-keys.md#settings-page)).
+7. **Test instance:** while `HARNESS_DATA_DIR` is set, the shortcuts go to the folder `shortcuts` of the data folder, never to the Desktop, and the window shell refuses a folder outside the data folder.
+
+### Lists
+
+- **Sortable column headers:** a list with more than one column has one sortable column header for each column. The core UI and the Extensions use the same header. A click on a header sorts the list by that column. A second click inverts the order. An arrow next to the name shows the sorted column and its direction: ↑ for A to Z and smallest first, ↓ for Z to A and largest or newest first. The header is a button, so Enter and Space sort too.
+- **First direction:** a text column starts from A. A number or date column starts from the largest or the newest value.
+- **Order:** text sorts with no regard to case, and with the numbers in it in number order. Rows with the same value keep their own order. A row with no value goes last in both directions.
+- **Own order:** a list that you did not sort shows its own order, with no arrow.
+- **Kept:** the sort of each list stays across restarts, in `settings.json` (`listSorts`, by list ID). The "Reset list sorts" button in the General section of the Settings page brings each list back to its own order ([Settings](settings-and-keys.md#settings)).
+- **Sort menu:** a list with no header row, where a header row does not fit its look, has a sort menu: "Sort: <column>" with the columns of the list, and an arrow button that inverts the order. With no sort chosen, the menu shows the own order of the list. It keeps its sort in `listSorts` too.
+- **Sort in the engine server:** a list that loads its rows in parts sends its sort with the query, and the engine server sorts all rows before it sends a part: the Inbox and the Search results.
+- **Where:** the user asked on 2026-11-12 that each list with more than one column in the app gets it.
+
+| List | Sorts by | Kind |
+|---|---|---|
+| Stats page lists | Their columns ([Stats page](search-and-stats.md#stats-page)) | Header |
+| Storage: Session list | Name, Project, Origin, Last activity, Created, Size, Marks ([The Session list](sessions.md#the-session-list)) | Header |
+| Storage: Disk use | Project, Project folder, Session files ([Disk use](sessions.md#disk-use)) | Header |
+| Storage: Harness data | Part, Size ([Harness data](sessions.md#harness-data)) | Header |
+| Inbox | Time, Session, Project, Kind ([Inbox page](inbox.md#list)) | Menu, engine server |
+| Search results | Origin, Name, Project, Last activity, Created, Messages, Size, Hits ([Results](search-and-stats.md#results)) | Own header, engine server |
+| Fork tree | Last activity, Name, Sessions of a family ([Fork tree](sessions.md#fork-tree)) | Menu |
+| Settings: Builds | Build, Branch, Commit, Time, State, Mark ([Settings page](settings-and-keys.md#settings-page)) | Header |
+| Settings: Keys | Key, Action, In a Terminal: one sort for all key tables ([Settings page](settings-and-keys.md#settings-page)) | Header |
+| Session rail: Context | Category, Tokens, Share; each list that opens out by Name and Tokens ([Context](#context)) | Header |
+
+- **Fixed order:** these lists keep one order, for the reason in the table.
+
+| List | Order | Reason |
+|---|---|---|
+| Sidebar | Its own view menu and the Session sort setting: Last activity, Created, Last viewed, Length, Name | It has its own sort, and Projects can have your drag order |
+| Inbox "Waiting for you" | Oldest first | A queue of what waits for you |
+| Chat view, queued Prompts, task list | Time, or your drag order | A conversation reads in time order |
+| Rewind menu | Prompt order | A point in the conversation |
+| Tab list (▾) | The order of the Tab strip | It mirrors the strip, which you drag |
+| Background tasks, Outputs, Map feed | Start order or newest first | Short live logs |
+| MCP servers | The order of the Engine | A row of buttons, not a table |
+| Diff pane file list | The order of the diffs | A click jumps to the diff below |
+| Info dialog, Engine section | Fixed rows | Facts with a label, not rows of data |
+| Settings sections, Extension switches, sound list | Fixed rows | Settings, not data |
+| Model list, worktree list, shell menu, slash, mention, and history menus, recent command chips | The order of the Engine, git, recency, or the match | Menus of choices |
+| Delete confirm | The order of the selected Sessions | A plan to confirm |
+| Stats: Words, Other stats | Fixed rows with a Total | A summary |
+
+### Waits
+
+The user asked on 2026-11-13 that each place where something loads or works shows that it works.
+
+- **Wait:** a place whose data comes later than the first frame shows a wait in place of the result: the spinner and a short sentence that says what happens, such as "Reading the Session files…". The wait has `role="status"`.
+- **Delay:** a wait shows only 300 ms after the load starts. A load that ends sooner shows nothing, so a fast load does not flash. The place keeps its room from the first frame, so the layout does not jump when the wait shows. A wait that tells the progress of a long job, such as "Counting: 120 of 560 Sessions", shows at once.
+- **Empty state:** a text such as "No events." or "No changes" shows only when the load is done, never while it runs. While the Extensions load, the free slots of the status line show their frame with no text, not "Empty slot".
+- **Start of the Harness:** the Session list fills for some seconds after the start (longer on the first start after a boot of the PC). While it is not complete, the engine server does not answer the chat of a Session that the list does not hold yet. So the chat view shows "Opening the Session…" with the glyph water, and it shows the Session when the list adds it, with no flash of a notice. "The Harness has no Session with the ID …" shows only when the list is complete and does not hold the Session. The same applies after a restart of the engine server. While the list does not hold the Session yet, the Prompt box keeps the Draft, and Send is off with "Send is off while the Session opens".
+- **Busy button:** a button that starts work is off while the work runs, shows the spinner, and its label says what runs when the work can take more than a moment, such as "Importing…". A menu item whose action takes time shows the spinner until the result. A notice of work that runs, such as the write of an export, shows the spinner until the work ends.
+- **Failure:** a wait and a busy state always end. When the load or the action fails, the place shows the error in red in place of the result, never an endless spinner. A busy button whose work fails shows the error next to it. Work with no answer of its own ends at the answer of the engine server (a notice, a new card, a change of the Session state) or after a time limit, and then says what went wrong: Continue after 30 s ("The turn did not continue. Try again, or send a new Prompt."), a yes on a card after 15 s ("The Harness did not answer. Try again."), the start of a Terminal after 15 s ("The Terminal did not start. Click + to try again."), and a jump after 10 s ("The message did not come. Try again."). When the link to the engine server breaks, the Delete confirm, Info, and Project settings close, the Rewind menu shows the error, and the Reconnecting bar shows.
+- **Old data:** while a new range or filter loads, the Stats chart dims and shows the wait over it, and the Inbox and the Search page show the wait in place of the empty state.
+- **Contract:** the core UI uses `Wait` and `BusyButton` of `ui/src/Wait.tsx`. An Extension gets them as `api.Wait` and `api.BusyButton`.
+- **Test seam:** `HARNESS_TEST_SLOW_MS` holds back each Extension answer and each chat update of the engine server for that time. Only a test instance (`HARNESS_DATA_DIR` set) uses it. The smoke tests use it to find each wait.
+
+| Place | Wait text |
+|---|---|
+| Main area at the start, before the Tabs come | Restoring the Tabs… |
+| Sidebar while the Session list fills, at the foot of the Sidebar, so it shows below the rows that came. The list is complete when the read of the Session files, the first check of the transcripts, and the reads that they start are done. | Reading the Session list… |
+| Chat view of a Session that opens | Opening the Session… |
+| Chat view, a jump to a message or a find hit | Going to the message… |
+| Chat view, a placeholder row that reads its part | Reading 12 Prompts and 30 replies… (the counts of the row) |
+| Tool row, the output of a tool call | Reading the output… |
+| Tool row, the details for a card of an Extension | Reading the details of the tool call… |
+| Find bar | Finding… |
+| Prompt row while the launch options of the Session load | Reading the model and the mode… |
+| Prompt box, an attach (drop, paste, or the + button) | Attaching the files… |
+| Prompt box, the @ list | Reading the files and folders… |
+| Prompt box, the history search | Reading the Prompt history… |
+| Large view of an image | Loading the image… |
+| Audio player until it knows the length | The spinner next to "–:––" |
+| Rename field after Enter | The spinner next to the field until the rename result |
+| Session menu, Tab menu, Project menu, Path menu: an item that runs a program or waits for the engine server | The spinner in the item |
+| Info dialog | Counting the words… · Reading the size… |
+| Delete confirm | Reading the Session files… · Delete: "Moving to the Recycle Bin…" |
+| Move dialog | Checking the move… · Move: "Moving…" |
+| Rewind menu | Reading the Prompts of the Session… · a restore option: "Restoring…" |
+| Project settings | Reading the settings… |
+| Start command card and Folder trust card, a yes answer | Starting the Session… |
+| Fork, when it takes more than 300 ms | Making the Fork… (a card in the docked area) |
+| Fork into a new worktree | Making the worktree for the Fork… (a card in the docked area) |
+| Continue banner | Continuing… |
+| Reconnecting bar and Quit bar | The spinner in the bar |
+| New Session page, Worktree row and its list | Reading the worktrees… |
+| New Session page, the defaults line and the Prompt row while the facts of the Folder load | Reading the defaults of the Project… · Reading the model and the mode… |
+| Settings page, Engine section, the Account row (also after "Check again") | Checking the account… |
+| A notice that needs a sign-in, while the sign-in runs | The sign-in runs in the terminal pane… |
+| Terminal pane, the start of a Terminal | Starting the Terminal… |
+| Terminal Tab, the start of its shell (also after Run again) | Starting the shell… · Starting the shell and the command… · after 15 s: "The shell did not start. Click Run again to try again." |
+| New Session page in Terminal mode, Run and a recent command chip | Run: "Starting…" · after 15 s: "The Terminal Tab did not open. Try again." |
+| Settings page, Autostart | Reading the autostart entry… |
+| Settings page, Builds | Build 4 is being applied. · Roll back runs. · the buttons: "Applying…", "Rolling back…", "Updating…" |
+| Settings page, Inbox and sounds, the file count of each Alert kind | Reading the files… |
+| Storage page, Session list | Reading the Session files… · Delete: "Moving to the Recycle Bin…" |
+| Storage page, Disk use | Reading the Project folders… · Measuring the Project folders… · Reading the Session files… · Refresh: "Measuring…" · a size cell: the spinner · an open Project row: Measuring the folders of the Project… |
+| Storage page, Harness data | Reading the sizes of the Harness data… |
+| Stats page and the Stats summary, Limits | Reading the Limit readings… |
+| Stats page and the Stats summary, Activity | Reading the activity… |
+| Stats page, Usage and Cost (also a change of the range) | Reading the usage… |
+| Stats page, Totals | Reading the totals… |
+| Stats page, Words | Counting the words… · Counting: 120 of 560 Sessions |
+| Stats page, Other stats | Reading the stats… |
+| Stats page, Plan value | Reading the cost of this month… |
+| Stats page, the fill of the usage record | The usage record fills: 120 of 560 Sessions |
+| `/usage` and `/cost`, when the read takes more than 300 ms | Reading the usage of this Session… (a notice) |
+| Search page | Searching · Reading more results… · Building the index: 120 of 560 transcripts. Search works on the built part. |
+| Inbox | Reading the events… · Reading more events… · Mark all as read: "Marking…" |
+| Fork tree | Reading the Fork links… |
+| Agents page, Flow | Reading the live Sessions… |
+| Agents page, Radar | Reading the Session states… |
+| Import Session page | Reading the file… · Import: "Importing…" |
+| Export | Writing the Markdown export… (a notice with the spinner) |
+| Diff pane | Reading the diffs… · Reading the git diff… · Reading the rewind preview… · Send: "Sending…" |
+| Diff chip of the chat header | Reading the changes… |
+| Session rail, Map | Reading the map… |
+| Session rail, Timeline | Reading the Turns… |
+| Session rail, Context | Reading the context… · Reading the context breakdown… |
+| Session rail, Environment | Reading the environment… |
+| Session rail, MCP servers | Reading the MCP servers… · Reconnect and Turn on or off: the spinner in the chip |
+| Session rail, Background tasks | Reading the background tasks… · Reading the output… · Stop: "Stopping…" |
+| Session rail, Outputs | Reading the outputs… |
+| Status line, each Module | Reading… |
+
+These places need no wait:
+
+| Place | Why |
+|---|---|
+| Sidebar, "Show N more", the nested rows, and the folds | The rows are in the Session list already. They show in the same frame. |
+| Slash menu | The commands come with the snapshot. Skills that come later add rows. |
+| Model menu | The model list comes with the snapshot, and it always has the known models. |
+| New Session section of the Settings page, and the default rows of Project settings | The choices and the model list come with the snapshot. |
+| Engine section of the Settings page | The Engine facts come with the snapshot. Sign in, Sign out, and /config open the terminal pane, which shows "Starting the Terminal…". |
+| Builds list | It comes with the snapshot and with each change. |
+| Thumbnails of attachments and inline image previews | Each has its box from the first frame, and the file comes from this PC. |
+| A large diff | A large file starts folded, and an open file shows in the same frame. The read of the diff has its own wait. |
+| The AI title of a new Session | The short form of the first Prompt shows at once. The AI title replaces it when it comes. |
+| Limit notice and the Queue that waits for a Limit | They tell the reset time. They wait for the time, not for a load. |
+| Play of an Alert sound | The sound is the result. |
+| Open, Show in Explorer, and Rider buttons of a file card and of the Diff pane | They start another program, and its window is the result. An error shows as a notice. |
+| Project settings Save, Marks, and the switches of the Settings page | The change shows in the same frame, and the engine server writes it after. |
+
+### Other surfaces
+
+- The Starting page and the rescue page belong to the window shell, not to the UI ([Startup and tray](architecture.md#startup-and-tray), [Crashes](architecture.md#crashes)).
+- While the engine server restarts, the window shows "Reconnecting" and keeps the last state read-only ([Restarts and reattach](architecture.md#restarts-and-reattach)). A call that waits for the engine server, such as a Session menu item, shows "The engine server is not connected. Try again." The window stays as it is across the reconnect: the Sidebar scroll and selection, the active Terminal, and the filter of the Settings page stay. After the reconnect, the open views read their data again.
+- The Quit bar lists the busy Sessions, with "Quit now" and "Cancel" ([Quit and shutdown](architecture.md#quit-and-shutdown)). It and other window-wide bars span the window under the Tab strip.
+- The Continue banner of a cut-off turn shows in the docked area above the Prompt box ([Cut-off turns](architecture.md#cut-off-turns)).
+
+Sources: [#12](https://github.com/HaroldasKogstas/Harness/issues/12), [#13](https://github.com/HaroldasKogstas/Harness/issues/13), [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#19](https://github.com/HaroldasKogstas/Harness/issues/19), [#20](https://github.com/HaroldasKogstas/Harness/issues/20), [#21](https://github.com/HaroldasKogstas/Harness/issues/21), [#22](https://github.com/HaroldasKogstas/Harness/issues/22), [#26](https://github.com/HaroldasKogstas/Harness/issues/26), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#28](https://github.com/HaroldasKogstas/Harness/issues/28), [#30](https://github.com/HaroldasKogstas/Harness/issues/30), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [ADR 0008](../../adr/0008-tray-and-lifecycle.md).
+
+## Tabs
+
+Tabs work like browser tabs, and each Session is in one Tab at most, over all windows. Each window has at least one Tab ([Windows](#windows)). The active Tab is the Tab that the window shows.
+
+### What a Tab holds
+
+1. A Tab holds at most one Session: the last Session that it showed. It shows that Session, or a page in its place: New Session, Search, Fork tree, Inbox, Stats, Storage, Settings, or a Terminal ([Terminal Tab](#terminal-tab)).
+2. While a page shows in front, the Tab keeps its Session. The status line shows that Session, Back returns to it, and its Engine counts as shown for the 15-minute idle rule ([Idle Engines](architecture.md#idle-engines)).
+3. A new Tab holds no Session until you send its first Prompt.
+4. Each Tab keeps a history of its pages, as a browser does, up to 50 steps. A switch to another Session counts as a step. Back and Forward bring a page back with its state, such as the query and the scroll position of the Search page. A step whose Session is gone is skipped.
+5. **One Session, one Tab:** when you open a Session that another Tab holds, the Harness moves you to that Tab, also in another window, which then comes to the front. This applies to every way to open a Session: the Sidebar, the Search page, the Inbox, the Fork tree, Back and Forward, a Windows notification, and the tray menu ([Startup and tray](architecture.md#startup-and-tray)).
+
+### The Tab label
+
+1. The label has two lines, as the Modules of the status line do: a small Project line on top, and the Session name under it. Item 18's "environment" is the Project. The worktree and the branch show in the status line, not on the Tab.
+2. The state dot shows the Session state, with the Sidebar dots ([State dots](#state-dots)). An idle Session has no dot.
+3. The icons of a Tab: the tasks icon while background tasks run (the turn ended, but a background command or agent of the Session still runs), a lock while the Session is read-only ([Read-only Tab](#read-only-tab)), the Keep going mark (a repeat icon) while Keep going is on, and the terminal icon of a Terminal Tab. The Tab design sets their place (item 8). The Sidebar row keeps its icons in the row.
+4. Each Tab shows × on hover. A middle-click, Ctrl+W, and Close in the Tab menu also close the Tab.
+5. The lock button of the Tab shows on hover, as an open lock. While the Tab is locked, the button always shows, as a closed lock in the accent color. A click on it locks or unlocks the Tab ([Locked Tab](#locked-tab)). In the expanded form, the button keeps its place while it is not visible, so the label does not move on hover.
+6. The name on the Tab is the Session name itself. There is no separate Tab name. While the Session list fills at the start, a Tab whose Session the list does not hold yet shows the Project and the name that it had at the end of the last run (the window keeps them for the open Tabs), else "…". It never shows a piece of the Session ID while the Harness loads.
+7. **Forms.** Each Tab has two forms: expanded and squished. The Tabs of a strip are in the expanded form while they all fit in the strip at their full expanded width. When they do not fit, all Tabs of that strip go to the squished form together. So a strip with a few Tabs and much room never shows a squished Tab. The squished form gives up the margins and the parts that the design names (item 8). In the squished form, × and the lock button of an unlocked Tab show on hover over the end of the label, so they take no width. Then the Tabs share the width: the widest shrink first, down to 120 px, and a label that is cut ends with an ellipsis. When the Tabs do not fit at 120 px each, the strip scrolls. A change of form fades the Tabs in for a short moment. The line height of the label leaves room for letters such as g, p, and y.
+8. **Tab design.** The setting "Tab design" (General) picks one of six designs for the Tabs of all strips. A change shows at once. The default is 1.
+   1. **Classic:** the look before the icon column. The state dot and the icons stand left of the two-line label, and the lock button and × stand right of it, with wide margins. An idle Session keeps an empty dot place, so the label does not move when the state changes. The active Tab always shows ×. Squished: narrow margins and gaps, no empty dot place, and × and the lock button show on hover over the label.
+   2. **Top row:** the top row holds the state dot, the Project, the icons, the lock button, and ×. The bottom row holds only the Session name, over the full width of the Tab. Squished: narrow margins, the Project is cut first, and × and the lock button show on hover over the end of the Project.
+   3. **Icons in a row:** the state dot left of the two-line label, and the lock button and the icons in one row right of it. × shows on hover over the end of the label. Squished: narrow margins and gaps, and no empty dot place.
+   4. **One line:** the state dot, the Project in small type, the Session name, and the icons on one line. A thin line in a color of the Project runs along the top edge of the Tab. Squished: the Project text goes, and the color line and the hover text of the Project stay.
+   5. **Marks first:** the top row starts with the state dot and the icons in a small capsule, then the Project. The bottom row holds only the Session name. Squished: the Project text goes, so the top row holds only the marks.
+   6. **State edge:** no dot. A line along the bottom edge of the Tab shows the state in the color of the dot: it pulses while the Session runs. The top row holds the Project and the icons, and the bottom row holds the Session name. Squished: the icons become small pips in their own colors, and the hover text of each pip names it. A locked Tab keeps its full lock.
+   The Settings row shows the six designs as tiles. Each tile draws the real Tab part in both forms, the expanded form over the squished form, with sample data: a locked Tab with the Running dot, background tasks, Keep going, and a long Project and Session name.
+6. A double-click on the Tab, or F2, edits the Session name in place in the label (`renameSession`, [ADR 0001](../../adr/0001-agent-sdk-engine.md)). So the Sidebar, search, and `claude --resume` show the same name. The Session Module of the status line renames it too. Rename is off while the Tab is read-only.
+7. A page shows its own label: "Search" with the query under it, "Inbox" with the active filter chip under it, and the picked Project with "New Session" under it. The Stats, Storage, Settings, and Fork tree pages show the page name. A Terminal Tab shows its Project on the small line and its command line under it, or "Terminal" for a plain shell. A terminal icon shows with the icons.
+
+### Open a Session
+
+1. A click on a Session opens it in the active Tab, or in a new Tab while the active Tab is locked ([Locked Tab](#locked-tab)). The rule of one Session, one Tab comes first. This applies to a Sidebar row, a search result, an Inbox row, a Fork tree row, and a Session link in the chat view. Back returns to the page before.
+2. Ctrl+click and a middle-click open the Session in a new Tab. Ctrl+Enter in the Sidebar and on the Search page, and "Open in new Tab" in the Session menu, do the same.
+3. New Tabs go at the end of the row, as in Rider.
+4. Ctrl+Shift+F12 and Alt+Shift+PageDown open the next Session that needs you, the longest wait first, as a click does.
+5. Opening a Session starts no Engine. An Engine starts when you send a Prompt.
+6. When you open a Session or change Tabs, the Prompt box gets the focus ([Prompt box](session-view.md#prompt-box)).
+7. An imported Session opens in the active Tab ([Export and import](sessions.md#export-and-import)).
+
+### A new Session from the held Session
+
+1. "Fork from here", `/branch`, and `/clear` make a new Session. The Tab then holds the new Session, and Back returns to the old one. `/clear` shows the New Session page in the Tab, with the folder of the old Session and the New Session defaults of that folder ([New Session defaults](#new-session-defaults)).
+2. Ctrl+click on "Fork from here" opens the Fork in a new Tab.
+3. `/fork` makes a Fork that runs with no Tab.
+4. A rewind keeps the same Session, so the Tab keeps it ([Forks and rewinds](sessions.md#forks-and-rewinds)).
+5. When the Claude app rewinds a Session that a Tab holds, the Tab follows the new transcript, because the old transcript folds into the Session.
+
+### Locked Tab
+
+A Locked Tab keeps what it shows. Lock a Tab with its lock button, with "Lock Tab" in the Tab menu, or with the key map row "Lock or unlock the active Tab", which has no default key ([Key map](settings-and-keys.md#key-map)).
+
+1. While the active Tab is locked, each action that would show another Session or page in the active Tab opens its target in a new Tab. This applies to a click on a Session in the Sidebar, an Inbox row, a search result, a Fork tree row, a Session link, the page buttons, the slash commands that open a page, New Session, New Session here, a Fork, `/branch`, `/clear`, `/resume`, and the next Session that needs you.
+2. The rule of one Session, one Tab still comes first: when another Tab holds the Session, the Harness moves you to that Tab.
+3. When the locked Tab already shows the page that an action opens, the page stays in the locked Tab and gets its new state, for example another section of the Settings page.
+4. "Approve, clear context" on a plan card in a locked Tab opens the new Session in a new Tab.
+5. Back and Forward do nothing while the Tab is locked.
+6. A locked Tab still sends Prompts, and its new Session page still becomes its new Session after the first Prompt.
+7. You can close, move, and rename a locked Tab. The lock is part of the Tab state in the side store, so it stays after a reload, an apply, and a restart. A closed Tab that you reopen keeps its lock.
+
+### Swap out and close
+
+1. **Swap out:** when a Tab opens another Session, the old Session continues in the background. It keeps its Draft, its scroll position, and its panes, and its terminal pane continues to run. Its Engine stops after 15 idle minutes with no Tab. Nothing asks.
+2. **Close:** the × of the Tab, a middle-click, Ctrl+W, or Ctrl+F4. Closing stops nothing and never asks, also when the Session is busy.
+3. **Last Tab:** when you close the last Tab, a new Tab opens with the New Session page.
+4. **`/exit`:** it closes the Tab and stops the Engine at once. If a turn runs, it asks first.
+5. **`/background` and `/stop`:** `/background` closes the Tab, and the Session keeps running. `/stop` stops the Engine at once, and the Tab stays. The slash command table is in [Prompt box](session-view.md#prompt-box).
+6. **Gone Session:** when the Session that a Tab holds is deleted, or its transcript disappears, the Tab goes Back. With no history, the Tab shows the New Session page. When the Session list is complete at the start, the same applies to each Tab whose Session the list does not hold, such as a Session that was deleted while the Harness did not run.
+7. **Archived Session:** it stays in its Tab.
+8. **Reopen closed Tab:** it is in the ▾ Tab list and in the Tab menu, with no key. The Harness keeps the last 20 closed Tabs, each with its Session, its page, and its history. A reopened Tab goes at the end of the row. If another Tab now holds its Session, the Harness moves you to that Tab.
+
+### Terminal Tab
+
+A Terminal Tab shows one Terminal at the full size of the Tab content, in place of a Session. "Run" in Terminal mode of the New Session page makes it ([Terminal mode](#terminal-mode)).
+
+1. **Run:** the Tab changes to the Terminal Tab, and the New Session page leaves the Tab history, as at a first send. In a [Locked Tab](#locked-tab), Run opens the Terminal Tab in a new Tab, by the one rule of the Tab store. The Terminal starts in the picked folder: the main folder or the picked worktree.
+2. **One Terminal part:** the Terminal Tab uses the Terminal part and the Session host rules of the terminal pane ([Terminal pane](session-view.md#terminal-pane)). It has no terminal pane, no Session rail, and no Prompt box.
+3. **Shell and command line:** the Default shell starts with the command line as an argument, in the form of each shell that loads your profile, runs the line, and then stays open as an interactive shell: `powershell.exe -NoLogo -NoExit -EncodedCommand <line>`, `cmd.exe /s /k "<line>"` (it runs the AutoRun command first), and `bash.exe --login -i -c "<line>; exec bash --login -i"`. So a function of your PowerShell profile, such as `worktree-01`, runs, and the shell stays open after the command ends. The Harness types nothing into the shell. With an empty command line, the Tab shows a plain shell.
+4. **Keys:** the Terminal gets the keys, with the kept window keys of the pane ([Terminal keys](session-view.md#terminal-keys)). So Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Alt+Left, Ctrl+Alt+Right, and Ctrl+1 to Ctrl+9 switch Tabs. Ctrl+F4 closes the Tab, and Ctrl+Shift+T opens a new Tab. Ctrl+W goes to the program, as in the pane. Ctrl+` does nothing, because the Tab has no pane.
+5. **Terminal menu:** Copy and Paste, as in the pane. It has no "Add to Prompt", because the Tab has no Prompt box. Links, Find (Ctrl+F), and the zoom of the terminal panel (Ctrl+mouse wheel) work as in the pane.
+6. **Close:** the × of the Tab, a middle-click, Ctrl+F4, and Close in the Tab menu close the Tab and end its Terminal, as Windows Terminal does: the pseudo console closes, and the shell and the console programs that run in it end, such as the `claude` CLI or a dev server. A program that the shell started with its own window, such as a Unity editor from `Start-Process`, keeps running ([Terminals](session-view.md#terminals)). When a program runs in the shell (the shell has a child process), the Harness asks first: "A program runs in this Terminal. Close the Tab? This ends the shell and the programs that run in it. Programs with their own window keep running.", with "Close the Tab" and "Cancel". "Close other Tabs" asks one time for all of them.
+7. **End of the shell:** when the shell ends with code 0 (for example, you type `exit`), the Tab closes, as a Terminal of the pane closes. For any other code, the Tab keeps the output and shows the code with "Run again".
+8. **Swap out:** when the Tab shows another Session or page, its Terminal continues to run, and Back returns to it. The Terminal ends when no open Tab has the Terminal Tab in front or in its history. "Reopen closed Tab" brings the Tab back with a new shell in the same folder and "Run again".
+9. **Reload, apply, and engine server restart:** the Terminal and its output stay, as in the pane.
+10. **Full restart and Quit:** the Tab shows the old output under the "Harness restarted" line, and a new shell starts in the same folder when the Tab shows. The command line does not run again by itself. A bar at the top shows "Run again" with the command line. A click ends that shell and starts a new shell with the command line, under the same output.
+11. **Idle rule:** a Terminal Tab in front of its Tab counts as shown, in the active Tab or in any other Tab. So its shell never ends by the 15-minute rule of idle Terminals. A Terminal Tab that is only in the history of a Tab follows that rule: a shell that runs no command ends after 15 minutes, keeps its output, and starts again with "Run again" when the Tab shows it. A shell that runs a program, such as the `claude` CLI that waits for input, never ends by itself ([Restarts and idle Terminals](session-view.md#restarts-and-idle-terminals)).
+12. **Restore:** the page state of the Tab keeps the folder, the Project, the command line, and the shell. So the Tab comes back after a restart of the Harness with its folder and its command line.
+13. **Sessions that the command starts:** a `claude` CLI that the command starts is a CLI Session. The Sidebar lists it, and it counts as open elsewhere, as a CLI in a shell of the terminal pane does, because the Session host owns only Engines and Terminal fallback CLIs ([Open elsewhere](sessions.md#open-elsewhere)). Its Tab is read-only.
+14. **Old Session host:** an apply that changes the Session host waits for the next Full restart. A Session host from before this rule ends the whole process tree of a Terminal, also the programs with their own window. With such a host, the Terminal Tab still works, and a note under its top edge says: "Programs that this Terminal starts end with it until the next Full restart of the Harness." The close question then says that the shell and all programs that it started end. The engine server asks the Session host one time at its start (`keptWindows` in its status answer).
+15. **Status line:** it shows the Session that the Tab holds, if the Terminal Tab is in front of one, else a dash, as the New Session page does.
+
+### Tab menu
+
+A right-click on a Tab opens the Session menu of its Session, plus Close, Close other Tabs, Lock Tab (Unlock Tab while the Tab is locked), Reopen closed Tab, and the check item Wrap text ([Chat view](session-view.md#chat-view)), and then Split right, Split down, while more than one Tab group shows, Move to the next group ([Tab groups](#tab-groups)), Move to new window, and Save window as shortcut… ([Windows](#windows)). A Tab that holds no Session shows only these items. Close other Tabs closes the other Tabs of the same Tab group.
+
+### Order and the Tab list
+
+1. Drag a Tab to move it. The other Tabs make room, and an accent slot shows where the Tab lands ([Tab groups](#tab-groups)).
+2. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous Tab, in row order. Ctrl+Alt+Right and Ctrl+Alt+Left do the same, as in the user's Rider keymap.
+3. Ctrl+1 to Ctrl+8 go to that Tab. Ctrl+9 goes to the last Tab.
+   - These keys and a click on a Tab show the Tab at once, before the engine server answers. So keys that you type right after the switch go to the Prompt box of the new Tab. The engine server confirms each switch. Until it confirms all your switches, a Tab state that it sent before it got a switch keeps the Tab that you chose, so the old Tab never shows again for a moment and takes your keys.
+4. Back and Forward: mouse buttons 4 and 5, Alt+Shift+Left and Alt+Shift+Right, and Ctrl+- and Ctrl+Shift+-. Ctrl+- does not zoom the window. They do nothing in a [Locked Tab](#locked-tab). The Session button of the Sidebar goes Back over all pages to the Session of the Tab in one move ([Top Module](#top-module)).
+5. When the row is full, the Tabs get narrower, and then the row scrolls. The row shows no scrollbar: the mouse wheel scrolls it, and the active Tab always scrolls into view as a whole Tab, also when its label changes. A cut-off label shows its full text on hover.
+6. The ▾ button sits right of the + button, and it always shows. It lists all Tabs. Below them, it lists the closed Tabs, newest first. A click on a closed Tab reopens it. Its last item is "Save window as shortcut…" ([Window presets](#window-presets)).
+
+### Tab groups
+
+The main area can show more than one Tab at a time, as the editor splits of Rider do. The area under the title bar is a split layout of Tab groups. A user who never splits sees one group, and the window looks as before.
+
+1. **Group:** each Tab group has its own Tab strip, with the + button and the ▾ Tab list, and one active Tab that shows. A Tab is in one group only. While only one group shows, its Tab strip is the Tab strip of the title bar. While more groups show, each group shows its Tab strip at its top, and the title bar shows no Tabs.
+2. **Drag a Tab:** during the drag, each point of the window gives a drop place, as in Rider, and the preview shows it at once. Release to move the Tab there. Esc stops the drag. Inside a Harness window, the pointer never shows the "not allowed" sign, and a release never opens a new window. The rule is the pure function `dropTarget` in `protocol/src/tab-groups.ts`.
+   - **Strip:** the whole top band of a group: its Tabs, the gaps between them, the empty rest of the row, the + and ▾ buttons, and 8 px under the band. In the top row of groups, the band reaches up to the top edge of the window. The Tab goes before the first Tab whose middle is right of the pointer, else after the last Tab. The other Tabs make room, and an accent slot in the width of the Tab shows the place. The same rule changes the order inside the own strip. While one group shows, its strip is the whole title bar.
+   - **Body:** the box of a group under its band. The outer quarter at each side splits the group there, and in the corners the nearest edge decides (the side shapes of Rider). A translucent preview in the accent color covers the exact place where the Tab will show, with its Tab strip, and left of the Session rail if the rail will show: the left, right, top, or bottom half of that group (a new group there). The middle moves the Tab into the whole group, and the preview covers that group. While one group shows, the Session rail is not part of the body.
+   - **Outside the groups:** the Sidebar, the Session rail, the status line, the bars, and the rest of the title bar give the drop place of the nearest edge of the nearest group. Left of the groups splits left, right of them splits right, under them splits down, and above the body of a group is its strip. So a drag that goes past the groups still finds a drop place. The 10 px gap between two groups belongs half to each.
+   - **No change:** the middle of the own group of the Tab. The slot then shows the Tab at its own place in its strip.
+   - **What cannot happen:** the preview shows what happens in its place. A group splits only when both new groups get the minimum size of item 5. Else the side moves the Tab into the whole group. The only Tab of a group cannot split its own group, so there it stays where it is.
+   - **No flicker:** the drop place changes only when the pointer is 6 px inside the new place, so a pointer on a border keeps the preview.
+   - **Title bar:** during a Tab drag, the empty space of the title bar does not drag the window in any Harness window, so it takes the Tab.
+   - A release outside each Harness window opens the Tab in a new window, and a release over another Harness window moves it there ([Windows](#windows)).
+3. **Tab menu:** "Split right" and "Split down" move the Tab into a new group right of or under its group. They are off for the only Tab of a group, and for a group that is too small to split. "Move to the next group" moves the Tab to the end of the next group, in the order left to right and top to bottom, and the last group goes to the first.
+4. **Close:** when the last Tab leaves a group, the group goes, and its neighbor gets its space and, if the group had the focus, the focus. Closing the last Tab of the last group opens a new Tab, as before.
+5. **Resize:** the 10 px gap between two groups is a divider. Drag it to resize the groups. A double-click makes them equal. Tab focuses it, and the arrow keys move it in steps of 2%. A group is at least 360 px wide and 160 px high, so a drag stops there.
+6. **Focus:** one group has the focus: the group that you clicked or typed in last. Its active Tab has the gradient edge; the active Tab of another group has a plain raised look. The Sidebar, the page buttons, the status line, the Tab keys (new, close, next, previous, Ctrl+1 to Ctrl+9, Back, Forward, lock), the terminal pane, and the Session rail act on the active Tab of the group in focus. Ctrl+Tab and Ctrl+1 to Ctrl+9 go through the Tabs of the group in focus.
+7. **One Session, one Tab:** when you open a Session that a Tab of any group holds, that Tab shows and its group gets the focus. A new Tab, a reopened Tab, and a Session or page that opens in a new Tab go to the end of the group in focus.
+8. **Live views:** each group that shows a Session shows its live chat view and its Prompt box with its own Draft. The Session of the active Tab of each group counts as seen, so it does not turn Unread ([Unread](sessions.md)). The Diff pane and the terminal pane show only in the group in focus. While more groups show, the Session rail shows once, right of all groups, for the Session or the New Session page of the group in focus. While the group in focus shows another page or a Terminal Tab, the rail shows the Session of the first group that shows one, so the groups keep their width.
+9. **Any number:** splits nest in both directions, and the count of groups has no limit.
+10. **Restart:** the side store keeps the layout: the splits and their sizes, the Tabs of each group in order, the active Tab of each group, and the group in focus. An older build still reads the Tab row, and shows all Tabs in one strip.
+
+### Read-only Tab
+
+The Harness never writes to a Session that is open elsewhere. The detection, the "let go" rule, and the "Open here anyway" rule are in [Open elsewhere](sessions.md#open-elsewhere). The Tab shows them as follows.
+
+1. The Tab shows the Session live and read-only, with a lock on the Tab. The Sidebar row shows a lock too.
+2. A banner under the chat header names the other program (the Claude app or a CLI) and its state. Example: "**Open in the Claude app** · it runs a turn now. This Tab is read-only until the app closes the Session."
+3. The banner has two buttons:
+   - **Fork** (primary) makes a Fork at the latest message. The Tab then holds the Fork, and the Draft moves to the Fork.
+   - **Open here anyway** (secondary) asks first, and it warns that the other program must not write to the Session again. It is off while the other program runs a turn or waits for an answer, and its hover says why.
+4. Send and rename are off. The Prompt box keeps the Draft, and a note says why Send is off, such as "Send is off while the Claude app has this Session open" ([Prompt box](session-view.md#prompt-box)).
+5. The chat shows no docked card and no Queue, because they belong to the other program.
+6. When the other program stops, the Tab unlocks by itself, and Send comes back.
+7. When the Harness lets go of a Session, its Tab becomes read-only at the end of the current turn. The queued Prompts that Claude did not read go back into the Draft.
+8. The Terminal fallback uses the same lock and a "Runs in the terminal" banner in the same style. Its Prompt box shows "Move back" in place of Send ([Terminal pane](session-view.md#terminal-pane)).
+
+### Restart
+
+1. The side store keeps, for each window, the Tab row, the active Tab, the layout of the Tab groups, and for each Tab: its Session, its page with the page state (such as a search query or the launch options of the New Session page), and its history. It also keeps the scroll position of each Session and the last 20 closed Tabs.
+2. After a restart, all Tabs come back. Engines start only as [Restarts and reattach](architecture.md#restarts-and-reattach) says.
+
+### Keys and mouse
+
+| Key or mouse | Action | While a Terminal has the focus |
+|---|---|---|
+| Ctrl+Shift+T, the + button | New Tab with the New Session page | Ctrl+Shift+T opens a new Terminal |
+| Ctrl+W, Ctrl+F4, the × of a Tab, a middle-click on a Tab | Close the Tab | Ctrl+W goes to the program. Ctrl+F4 closes that Terminal. |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next and previous Tab | Kept |
+| Ctrl+Alt+Right, Ctrl+Alt+Left | Next and previous Tab | Kept |
+| Ctrl+1 to Ctrl+8, Ctrl+9 | That Tab; the last Tab | Kept |
+| Alt+Shift+Left, Alt+Shift+Right | Back, Forward | To the program |
+| Ctrl+-, Ctrl+Shift+- | Back, Forward | To the program |
+| Mouse buttons 4 and 5 | Back, Forward | Kept |
+| Ctrl+T, Ctrl+, | The Search page with "Names", to go to a Session by name | To the program |
+| Ctrl+Shift+F | The Search page with All | To the program |
+| Ctrl+Alt+S | The Settings page | Kept |
+| Ctrl+Shift+F12, Alt+Shift+PageDown | Open the next Session that needs you | Kept |
+| F2, a double-click on a Tab | Rename the Session of the active Tab | F2 goes to the program |
+| Alt+Enter | The Session menu of the active Session | To the program |
+| A right-click on a Tab | The Tab menu | - |
+| Drag a Tab | Move it | - |
+| Esc on a page other than the New Session page and the Git page | Back | - |
+
+The full key map is in [Key map](settings-and-keys.md#key-map). The fixed values (50 history steps, 20 closed Tabs) can change only in the code.
+
+Sources: [#12](https://github.com/HaroldasKogstas/Harness/issues/12) (with the comments of #17 and #32), [#17](https://github.com/HaroldasKogstas/Harness/issues/17), [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#21](https://github.com/HaroldasKogstas/Harness/issues/21), [#23](https://github.com/HaroldasKogstas/Harness/issues/23), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#28](https://github.com/HaroldasKogstas/Harness/issues/28), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [ADR 0005](../../adr/0005-open-elsewhere-read-only.md), [ADR 0002](../../adr/0002-session-host.md), [ADR 0004](../../adr/0004-forks-and-rewinds.md), [GLOSSARY.md](../../../GLOSSARY.md) (Tab, Open elsewhere).
+
+## New Session page
+
+The New Session page is the page where you set the launch options of a new Session and write its first Prompt. Each new Tab shows it, and so does a Tab whose Session is gone and that has no history.
+
+### Layout
+
+1. On top: the Claude and Terminal switch, the launch options, the Import Session action, and the Prompt box with its Prompt row ([Terminal mode](#terminal-mode)).
+2. Below them: the summary area, with the Stats summary. It sits in the same centered column as the launch options and the Prompt box, with the same left and right edges.
+3. The terminal pane can open at the bottom, as in the Session view.
+4. The page shows the Session rail with the same width, columns, and collapsed Modules as the Session view. It shows no Diff pane. A rail Module that needs a Session shows "Shows when the Session starts".
+5. The Tab label shows the picked Project, and "New Session" under it.
+6. The status line shows the Session that the Tab holds, if the page is in front of one. A new Tab holds no Session, so the Session Modules show a dash. The 5-hour, Weekly, and Memory Modules still show.
+
+### Launch options
+
+| Option | Default | How you set it |
+|---|---|---|
+| Folder | The Project of the Tab that was active when the page opened. With none, the Project of the Session with the newest activity. | A list of the Projects, newest activity first, and "Browse" for any folder. |
+| Model | The New Session default ([New Session defaults](#new-session-defaults)). With none set: `model` in the Claude Code settings (now `opus`). | The model picker of the Prompt row |
+| Effort | The New Session default. With none set: the `modelSettings` effort of the model of the Session, else `effortLevel` ([New Session defaults](#new-session-defaults)). | The effort picker of the Prompt row |
+| Permission mode | The New Session default. With none set: `permissions.defaultMode` (now `auto`). | The mode picker of the Prompt row. Shift+Tab goes to the next mode. |
+| Worktree | The main folder, or the linked worktree that the Folder is | A list, for a git Project only: the main folder, each linked worktree of the repo, and "New worktree and branch" ([Worktree](#worktree)) |
+| Start command | On, when the Project has a Start command | A switch next to the command text, so one Session can skip it ([Start command](#start-command)) |
+| Name | Empty | A text field for your Session name |
+| Extra folders | None | A list of folders, with Add and × |
+
+- Each folder dialog of the app (Browse, Add for Extra folders, the Move dialog, the shortcut place, and the Browse buttons of Extensions) starts in the folder of its field. With an empty field, it starts in the last folder that you picked in the Harness. The window shell keeps that folder in `last-folder.txt` of the data folder. A folder that no longer exists gives its nearest parent that exists. The pick of `rider64.exe` starts at the Rider that the Harness found.
+- The last level of the model, effort, and mode defaults is the Engine settings in `~/.claude/settings.json`. The Harness reads them and never writes them. The Engine section of the Settings page shows them read-only.
+- The side store keeps the launch options in the page state of the Tab, so they survive a restart.
+- After the first send, the side store keeps them as the launch options of the Session, because each new Engine gets them again ([Engine](architecture.md#engine)).
+- The pickers set the options of this Session only. They save no default, because the Harness never writes Engine settings in v1. They change the "Last used" value ([New Session defaults](#new-session-defaults)).
+- Up in the Prompt box of this page goes through the Prompts of the picked Project ([Prompt box](session-view.md#prompt-box)).
+
+### New Session defaults
+
+1. The model, the effort, and the permission mode of a new Session each have a default on two levels: the Project and the whole Harness. The Project default is a row of the Project settings dialog ([Start command](#start-command)). The global default is a row of the New Session section of the Settings page ([Settings](settings-and-keys.md#sections-and-settings)).
+2. **Values:** a global default is "Claude Code setting" (the default of the row), "Last used", or a fixed value. A Project default is "Global default" (the default of the row), "Last used in this Project", or a fixed value. The fixed values are the models of the model picker of the Prompt row, the 5 efforts, and the 6 modes.
+3. **Order:** for the Folder of the page, each option takes the Project default, else the global default, else the Claude Code setting. "Claude Code setting" and "Global default" go to the next level.
+4. **Last used:** the value of the last Session that you started, sent a Prompt in, or changed with the Prompt row: its model, its effort, or its mode ([Prompt row](session-view.md#prompt-row)). "Last used" counts the Sessions of all Projects. "Last used in this Project" counts only the Sessions of that Project. A mode change that the Engine makes, such as plan mode, does not count. With no such Session yet, the option goes to the next level.
+5. **A value that does not fit now** goes to the next level: a fixed model that the model picker no longer lists, or an effort or a mode that is not one of the levels. The Prompt row shows all 5 efforts for each model, so each listed model fits each effort. The Settings row and the dialog row then say "Not available now. New Sessions use the next level." Before the Engine lists its models, each model fits.
+6. The engine server resolves the defaults, so each way to a new Session gets the same answer. The page shows them in its Prompt row and in its defaults line. When the Folder changes, the page shows the defaults of the new Folder. They read again when the window gets the focus and when a default changes.
+7. **Your pick wins:** an option that you picked on this page keeps your value when the Folder or a default changes.
+8. **Other ways in:** New Session, the "+" of a Project, "New Session here", `/clear`, a Fork from the first Prompt, and an Extension command open this page, so they use the same defaults. A Fork keeps the options of its source, and so does the new Session of a plan that you approve with "clear".
+9. **Store:** the side store keeps the Project defaults with the Project settings, and the "Last used" values for all Projects and for each Project.
+10. **The effort of the Claude Code setting:** Claude Code keeps an effort for each model, `modelSettings["<model ID>"].effortLevel`, next to the global `effortLevel`. The Claude Code setting of the effort is the `modelSettings` effort of the model that the Session starts with, else the global `effortLevel`. A model alias such as `opus` gets its model ID from the model list of the Engine (the list of the model picker). When the list gives no ID, the alias takes the `modelSettings` key that starts with `claude-<alias>-` and has the highest version. When you pick another model on the page and did not pick an effort, the effort follows the model. A fixed or "Last used" effort default does not follow the model. User feedback, 2026-11-14: the settings had `effortLevel` `xhigh` and `high` for `claude-opus-5-5`, so Claude Code started Opus Sessions at `high`, and the Harness started them at `xhigh`.
+
+### Worktree
+
+1. The Worktree list shows the main folder with its branch, one row for each linked worktree of the repo with its folder name and its branch, and "New worktree and branch". A detached HEAD shows its short commit ID. A worktree whose folder is gone shows off, with the reason. In a folder that is not a git repo, the list is off.
+2. The engine server reads the list with `git worktree list --porcelain` through the git facts service, so the guarded git runner runs it. The list reads again when the Folder changes and when the window gets the focus.
+3. An existing worktree as the pick starts the Session in that folder. The Session shows under the same Project, with its Worktree Flair. When the Folder (from Browse or the list) is itself a linked worktree, the list shows that worktree as the pick. A new Folder clears the pick.
+4. With "New worktree and branch", the Session starts in a new git worktree on a new branch. At the first send, the Harness makes the worktree and its branch with git. Then the Engine starts in the worktree folder. If the Start command fails and you cancel, the next send of the same Tab uses the same new worktree.
+5. The folder is `<repo>\.claude\worktrees\<name>`, on the branch `claude/<name>`, as the Claude app makes them. `<name>` is a short form of the first Prompt plus 6 hex characters.
+6. The worktree starts from the commit that the picked folder has checked out. It copies no uncommitted changes and no ignored files.
+7. When the line `.claude/worktrees/` is missing from `.git/info/exclude` of the repo, the Harness adds it.
+8. In a Unity Project, the Harness warns first that Unity imports the full Library again.
+9. Each worktree goes into the worktree record of the side store: its path, its branch, its Session, and the time ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)).
+10. "Fork into a new worktree" uses the same folder and branch rule, but it copies the uncommitted changes and the new files ([Forks and rewinds](sessions.md#forks-and-rewinds)). For a Fork, `<name>` is a short form of the Fork's Session name plus 6 hex characters.
+11. All worktrees of one repo are one Project ([Session list and Projects](sessions.md#session-list-and-projects)).
+
+### Start command
+
+1. A Project can have a Start command: one command line. You set it in the Project settings dialog, which "Project settings..." of the Project menu opens. The dialog also has the switch "Also run it when a Session resumes" (default off). The side store keeps the Project settings for each Project, so all worktrees of a repo share them.
+2. The command runs at the first send: after Folder trust, after the worktree step, and before the Engine starts. Its working folder is the Session folder: the main folder, the picked worktree, or the new worktree.
+3. **Shell rule:** the command runs through the Default shell of the Terminals (the `defaultShell` setting, [Terminal pane](session-view.md#terminal-pane)), as one command line: `powershell.exe -NoLogo -Command <command>`, `cmd.exe /d /s /c "<command>"`, or `bash.exe --login -c <command>`. The PowerShell rule loads your profile, as a PowerShell Terminal does. So the example `powershell -ExecutionPolicy Bypass -File .claude\tools\start-demo.ps1 -NoWait` runs the script of the Session folder. The `!` shell mode follows the shell of the Engine instead, and the Git Bash rule of that mode removes the backslashes of a Windows path.
+4. While it runs, the page shows "Running the Start command..." with the tail of its output and a "Skip" button. Skip starts the Session at once.
+5. Exit code 0 starts the Session. Another exit code shows the output and two buttons: "Start the Session anyway" and "Cancel". Cancel starts no Engine, and the Prompt stays in the Draft.
+6. After 120 seconds the page asks: "Keep waiting", "Start the Session anyway", or "Cancel". Keep waiting asks again after the next 120 seconds.
+7. Skip, "Start the Session anyway", and Cancel end the shell of a command that still runs, but not the programs that it started.
+8. The Session host runs the command outside its job objects and its child list, so no restart of the engine server, no apply of a build, and no Quit stops a program that the command started, such as a Unity editor ([ADR 0002](../../adr/0002-session-host.md)).
+9. **Old Session host:** an apply that changes the Session host waits for the next Full restart, so a new engine server can run with an old Session host. An old host runs each command inside its job objects, so a program that it starts dies with the Harness. So the engine server asks the Session host once for each connection if it keeps commands (`keptCommands` in its status answer). When it does not, the engine server never runs a Start command. At a send, the page shows "The Start command needs a Full restart of the Harness first." with "Start the Session anyway" and "Cancel". "Run the Start command" shows the same text as a notice. A Session that resumes starts with no command and shows the notice.
+10. With "Also run it when a Session resumes" on, the command also runs before the Engine starts for a Session that resumes: at the first Prompt after the Session has no Engine. The chat view shows the same progress and the same choices.
+11. A Fork into a new worktree runs the command in the new worktree folder after the Harness makes it. The result shows as a short notice in the Fork.
+12. "Run the Start command" in the Project menu runs it in the main folder of the Project. In the Session menu, it runs in the Session folder. The result shows as a short notice.
+
+### Glyph water
+
+The Glyph water is a field of code characters with faint currents, as the Claude Code app showed on its home screen for one day in October 2026. A click drops a ripple of the accent color.
+
+- **Places:** the field shows in five places. Each place draws only to its own box.
+  1. **New Session page:** behind the content of the page only, not behind the Sidebar, the Session rail, or the terminal pane. It stays in place while the page scrolls. Each Tab group that shows a New Session page has its own.
+  2. **Start ring:** when you send the first Prompt from the New Session page, a ring spreads from the Send button. It starts at the send, so it shows until the page goes. A slash command that the UI runs itself drops no ring.
+  3. **Starting page:** behind "Starting…" of the window shell while the engine server starts ([Startup and tray](architecture.md#startup-and-tray)). The page shows "Starting…" at once, as before, and the field fades in over 0.4 s. A click on the page drops a ripple. The rescue page has no field, so a start error stays as readable as before.
+  4. **A Tab group that shows nothing yet:** a Tab group never stays empty, because a group goes with its last Tab ([Tab groups](#tab-groups)). The nearest state is a chat view that opens a Session ("Opening the Session…"): the field fills the place of the chat rows. It fades in after the 300 ms of the wait, so a fast open shows nothing, and it goes when the rows come.
+  5. **Empty search result:** on the Search page, a faint still field lies behind "No matches", and one ring spreads from its center when the result comes. A click drops no ring there.
+  6. **Settings preview:** a live field of the chosen look, 600 x 200 px, in the row of the setting ([Settings](settings-and-keys.md#sections-and-settings)). A click in it drops a ring. With the setting off, it shows one still, dim frame, and a click drops no ring.
+- **Field:** the characters `A-Z`, `a-z`, and `0-9` in a fixed grid of 8.5 x 17 px, in the mono font at weight 300. At rest, gray bands drift down and to the right at about 65 px/s, and about 14% of the characters show.
+- **Ripple:** a click on the field, but not on a control or a field, drops a ripple at the pointer at once. The ring of `--acc` spreads at about 9 px a frame, gets a second ring at 0.3 s, breaks into arcs after about 0.7 s, and leaves patches that drift with the current. All is gone after about 3 s. The size of a ripple follows the size of its box. The Glyph water only reads the click, so the controls and the focus work as before.
+- **Looks:** the Glyph water look setting picks one of 12 animations. All of them use the same grid and colors, and each one answers a click, the Start ring, and the ring of an empty search result:
+  1. **Waves 2 · reveal** (the default): the field and the ripple above. The ring lights the wave peaks as it passes, so the peaks show at once behind the ring, as if the ring reveals them.
+  2. **Waves 1 · late glow**: the first form. The wave peaks light 0.2 s to 0.5 s after the click, after the first flash.
+  3. **Whiplash reveal**: the waves. The ring shows the [Thinking video](session-view.md#activity-line) behind the waves, from its first frame. After 2.6 s, a second ring from the same point brings the waves back. The Starting page has no clip, so it shows Waves 2.
+  4. **Rain**: streams of characters fall. A click sends a pulse that lights the streams that it crosses, and a burst of fast streams.
+  5. **Ripples**: a pond of real waves with small drops. A click drops a stone, and the rings cross and reflect from the edges.
+  6. **Fire**: flames along the bottom edge. A click throws embers and a ball of fire that climbs.
+  7. **Life**: Conway's Game of Life, with new cells in the accent color. A click plants a seed that grows for minutes. A field that stops changing gets new seeds.
+  8. **Warp**: a star field. A click jumps to warp toward the pointer.
+  9. **Drift**: particles with trails on slow currents. The pointer stirs them, and a click blows them apart.
+  10. **Magnet**: iron filings (`-`, `/`, `|`, `\`) around poles that move. The pointer is a pole, and a click drops a pole for 7 s.
+  11. **Storm**: slanted rain, and lightning every 7 to 16 s. A click calls lightning to the pointer.
+  12. **Lava**: the blobs of a lava lamp merge and part. A click adds a hot blob that climbs.
+- **Readable:** a veil of the page color lies behind the text over the field (the blocks of the New Session form and its summary area, "Starting…", "Opening the Session…", "No matches") and fades out at its edges.
+- **Layers:** the field and its veils make no layer above a menu, a dropdown list, a dialog, or a tooltip.
+- **Cost:** 15 frames a second at rest (the Rain, Ripples, Fire, Warp, Drift, Storm, and Lava looks: 20 to 30), 60 while a click effect lives. A still field draws one frame, and frames only while its ring lives. Nothing draws while its place does not show: another Tab, a field scrolled out of view, a hidden or minimized window. With reduced motion, each field shows one still frame, and no ring spreads.
+- **Setting:** "Glyph water" in the Animations section of the Settings page turns off all places. Default: on. "Glyph water look" picks the look of all places. The window shell reads `glyphWater` and `glyphWaterLook` from `settings.json` when it starts: with no file, the field shows (the default); with a file that it cannot read, the Starting page shows no field.
+- The shapes and the times come from measurements of the reference video. The UI and the window shell draw with the same code module ([glyph-water.ts](../../../protocol/src/glyph-water.ts)).
+
+### Terminal mode
+
+The New Session page also starts a shell command in a Terminal Tab, for the commands that you keep for a Project, such as `worktree-01` of your PowerShell profile (item 3).
+
+1. **Switch:** a two-part switch at the top of the page: "Claude" and "Terminal". A new page always starts on "Claude", the page as it is. The page state keeps the pick, so a page keeps it after a Tab switch and a restart.
+2. **Rows:** in Terminal mode, the Folder row and the Worktree row stay. The Worktree list shows the main folder and the existing worktrees, with no "New worktree and branch". A "New worktree and branch" pick of Claude mode counts as the main folder. Name, Extra folders, Start command, the launch option line, and the Prompt row hide.
+3. **Command box:** the Prompt box changes to a command box: one command line, with the placeholder "A command line. Leave it empty for a plain shell.", the name of the Default shell of the Terminals at its side, and "Run" in place of Send. Enter runs. Run makes a Terminal Tab ([Terminal Tab](#terminal-tab)). Folder trust and the Start command do not run, because no Session starts.
+4. **Recent commands:** under the command box, chips show the command lines that you ran in this Project: at most 10, newest first, with no doubles. A click on a chip runs it. The × of a chip removes it. All worktrees of a repo share the list. An empty command line goes into no list. The side store keeps the list for each Project.
+5. **Other parts:** the Draft of the Prompt box stays, and it shows again in Claude mode. Import Session, the Stats summary, and the terminal pane stay.
+6. **Other ways in:** "New Terminal Tab" in the Project menu ([Project menu](#project-menu)), and the key map row "New Terminal Tab", which has no default key. The key opens a new Tab with the page in Terminal mode, with the Project of the active Tab ([Key map](settings-and-keys.md#key-map)).
+
+### First send
+
+1. The Session starts when you send the first Prompt. Then the Tab holds the new Session, and the page changes to the Session view.
+2. The New Session page leaves the Tab history at the first send. Back returns to the page before it.
+3. A name goes in the SDK `title` option, so the Engine makes no AI title. With no name, the Engine writes the AI title from the first Prompt, and the Sidebar shows the first Prompt until the title comes ([Session names](sessions.md#session-names)).
+4. The Draft of the page becomes the first Prompt. The New Session page of each Tab has its own Draft ([Prompt box](session-view.md#prompt-box)).
+5. The Terminals that you opened on the page join the Session. If you close the Tab before the first Prompt, they end ([Terminal pane](session-view.md#terminal-pane)).
+6. The login guard runs before the first Prompt ([Engine](architecture.md#engine)).
+7. **Folder trust:** when the Project needs it, the trust question shows on this page at the first send: Trust or Cancel. It comes before the Harness makes a worktree. Cancel starts no Engine, and the Prompt stays in the Draft. The rule (which folders ask, and where the answer is kept) is in [Engine](architecture.md#engine).
+8. **Start command:** when the Project has one and its switch is on, it runs after the worktree step and before the Engine starts ([Start command](#start-command)).
+
+### Import Session
+
+1. Import Session is an action on this page. A click opens a file picker for a Session bundle (`.zip`) or a bare transcript (`.jsonl`).
+2. A bundle that you drop on the page imports too. There is no drop on the Sidebar. There is no `/import` command, because Claude Code uses that name to import the config of other coding agents.
+3. The imported Session opens in the active Tab, and no Engine starts until its first Prompt. The import rules are in [Export and import](sessions.md#export-and-import).
+4. It is a New Session page action of the `export-import` Extension ([Code layout](architecture.md#code-layout), [ADR 0006](../../adr/0006-core-extensions-and-builds.md)). Later items such as Session presets use the same kind. While that Extension is off, the action hides.
+
+### Stats summary
+
+1. The summary area of the page sits below the launch options and the Prompt box. It is the fourth place of the Module kind, next to the Sidebar, the Session rail, and the status line ([Code layout](architecture.md#code-layout)).
+2. In v1, the summary area holds one Module: the Stats summary of the `stats` Extension. It shows the Limits, the forecasts, today, this week, and the activity heatmap. Its content is in [Stats summary](search-and-stats.md#stats-summary).
+3. While the `stats` Extension is off, the page shows no summary.
+
+Sources: [#12](https://github.com/HaroldasKogstas/Harness/issues/12), [#17](https://github.com/HaroldasKogstas/Harness/issues/17), [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#22](https://github.com/HaroldasKogstas/Harness/issues/22), [#23](https://github.com/HaroldasKogstas/Harness/issues/23), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#30](https://github.com/HaroldasKogstas/Harness/issues/30), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [v1 cut](../../v1-cut.md) (launch options; branch prefix and names are Later), [GLOSSARY.md](../../../GLOSSARY.md) (New Session page).
+
+## Sidebar
+
+The Sidebar lists every Session on this PC: from the Claude app, a CLI, Rider, and the Harness. It shows in every Tab. It also takes the role of the agent view of Claude Code ([v1 cut](../../v1-cut.md), group 7). Which Sessions it lists, and their states, names, Origin, Device, Projects, and Marks, are in [sessions.md](sessions.md): [Session list and Projects](sessions.md#session-list-and-projects), [Session states](sessions.md#session-states), [Session names](sessions.md#session-names), [Origin and Device](sessions.md#origin-and-device), and [Marks](sessions.md#marks). Dialog runs never show, and CLI runs with commands only show as normal Sessions. This section says how the Sidebar shows the Sessions.
+
+### Layout
+
+1. The Sidebar is a stack of Modules, 292 px wide by default. Drag its right edge to set the width (200 to 600 px). The Sidebar button at the left end of the Tab strip and Ctrl+Shift+[ hide or show it. The side store keeps the width and whether it shows.
+2. The top Module stays in place. Under it, the other Modules scroll as one list.
+3. The order of the list: the Pinned Module, then one Module for each Project with its Sessions, with the pinned Projects first. The unimportant Projects come last, as one-line Modules. While "Show archived" is on, the Archived Module is at the end.
+4. The Pinned Module shows only while a Session is pinned.
+5. A Project Module header shows a folder icon, the Project name, the number of its Sessions, a chevron, and a + button. The hover on the name shows the path. A Project whose folder is gone still shows. The + opens the New Session page in the active Tab with the folder of that Project, as "New Session here" of the Project menu does, and it does not open or collapse the Project. When the header is too narrow, only the name shrinks.
+6. A collapsed Project is a one-line Module. A click on a Project header opens or collapses it.
+
+### Top Module
+
+| Part | What it does |
+|---|---|
+| New Session | Opens the New Session page in the active Tab. Ctrl+click opens it in a new Tab. It has no key hint. |
+| Search box | "Search Sessions". The first character that you type opens the Search page in the active Tab. The text goes into the main box of that page, and the focus moves there. Its key hint is Ctrl+T. The hint hides while the box is too narrow for the placeholder and the hint. `/resume` with no argument puts the focus in this box ([Prompt box](session-view.md#prompt-box)). |
+| Fork tree button | Opens the Fork tree page. It sits right of the search box. |
+| View menu button | Opens the view menu. It sits right of the Fork tree button. |
+| Session | It is current while the Tab shows a Session, the New Session page, or a Terminal Tab. While a page shows, a click takes the active Tab back to its Session: the newest Session step in the history of the Tab. It is one move in the history, as Back is, so Forward brings the pages back. A Tab with no Session goes back to its New Session page in the same way, or to a new New Session page when its history has none. In a locked Tab with no Session, the New Session page opens in a new Tab. It is the first page button. |
+| Git | Opens the Git page at the Repo that it showed last ([Git page](git.md)). It sits left of Inbox. |
+| Inbox | Opens the Inbox page. It shows the number of Sessions with unread Alert events, plus each unread Limit event, as a count. With no unread event, it shows no count. |
+| Stats | Opens the Stats page. |
+| Storage | Opens the Storage page. |
+| Settings | A gear. Opens the Settings page. |
+| Sidebar filter | "Filter". It sits under the page buttons. It filters the Session Modules as you type ([Sidebar filter](#sidebar-filter)). |
+| Filter mode button | A funnel right of the Sidebar filter. It opens the menu of the filter modes and the state filters. The funnel is in the accent color while the mode is not the default or a state filter is on. |
+
+- The page buttons are one choice, as a segmented switch: the button of what the active Tab of the group in focus shows is current, with the gradient edge and the glow. A page with no button of its own, such as the Fork tree, makes no button current. A click on the current button does nothing. Ctrl+click and a middle-click on a page button still open its page in a new Tab.
+- The page buttons Session, Git, Inbox, Stats, Storage, Agents, and Settings are a row of buttons of equal width, at least 60 px each, with Settings as a 34 px gear at the end. When the Sidebar is too narrow for one row, the buttons wrap to a second row. At the default width, the first row holds four buttons.
+- An Extension that is off hides its part: the search box (`search`), the Fork tree button (`fork-tree`), Git (`git`), Inbox (`inbox`), Stats (`stats`), or Storage (`storage`). New Session, the view menu, and Settings are core ([Code layout](architecture.md#code-layout)).
+
+### Rows
+
+1. A row shows, from the left: the state dot, the Session name, the Keep going mark, the Flairs that are on, and the last activity at the right end.
+   - The Keep going mark is a repeat icon. It shows while Keep going is on ([Keep going](session-view.md#keep-going)). It is in the light accent while the next keep-going Prompt only waits for the idle time, and faint while it waits for a Limit reset or a block. Its hover says when the next keep-going Prompt comes, which Limit it waits for, or why it waits.
+2. The name is the Session name. A name that does not fit ends with an ellipsis.
+3. The name is in the text color while the Session needs you, runs, or is unread. It is muted while the Session is idle.
+4. The row of the active Tab's Session has the gradient edge, also while a page shows in front of it.
+5. The keyboard selection of the Sidebar uses the hover fill `#1e1e1e`. The selected row and the row of the active Tab's Session scroll into view. A cut-off name shows its full text on hover. The Sidebar keeps its scroll position while it hides and shows again.
+6. No jumps: a row moves only when a turn starts or ends, not at each new line.
+7. Rows show no change counts.
+8. A click opens the Session ([Open a Session](#open-a-session)). Ctrl+click and a middle-click open it in a new Tab. A right-click opens its Session menu.
+9. A change of one Session renders only its row. The Tab strip, the chat view, and the status line do not render again for a Session that they do not show.
+
+### State dots
+
+| Session state | Dot |
+|---|---|
+| Needs you | `#f5733b`, with a ring `0 0 0 2px rgba(245,115,59,.16)` and a glow `0 0 8px rgba(245,115,59,.5)`. The hover tells which: a permission prompt, a question, a plan to approve, or an error or a cut-off that stopped the turn. |
+| Running | `--live` (`#ff5a36`), with a glow `0 0 10px rgba(242,57,43,.44)`, and the animation of the Running dot setting, by default the breathing halo of the live look in `--live-halo` ([Motion](#motion)). The halo grows to 18 px. |
+| Unread | `#f2f2f5`, with a glow `0 0 8px rgba(255,255,255,.35)` |
+| Idle | No dot |
+
+- Each dot is 8 px. A Session shows one state, by the order of priority in [Session states](sessions.md#session-states). The Tabs, the Tab list, the Inbox, and every other place that shows a state dot use the same dots.
+- Only the Running dot moves. The Needs-you dot stays steady, and it also differs in color (the orange `--acc`, not the red-orange `--live`) and in its ring.
+- While background tasks run after the main turn ended, the Session shows as running ([Busy](sessions.md#busy)): the Running dot shows, with a tasks icon next to it.
+
+### Row icons
+
+| Icon | When | Click or hover |
+|---|---|---|
+| Tab icon | Another Tab holds the Session | A click on the row moves you to that Tab. |
+| Lock | The Session is open elsewhere | The hover says "App" or "CLI". |
+| Terminal icon | The Session runs in the terminal pane (the Terminal fallback) | - |
+| Tasks icon | Background tasks run | - |
+
+### Flairs
+
+Flairs are short facts after the Session name. Each Flair has an on/off switch in the view menu. The choices live in `settings.json`, and the Sidebar section of the Settings page shows them too.
+
+| Flair | It shows | Default |
+|---|---|---|
+| Worktree | The worktree name, for a Session in a worktree | On |
+| Origin | App, CLI, Rider, or Harness | On |
+| Project | The Project name. It shows only in the None grouping. | On |
+| Device | The PC name | Off, because v1 runs on one PC |
+| Created | The start date | Off |
+| Imported | "Imported", for a Session that came from an import | On |
+| Last activity | "2h", "3d", at the right end of the row | On |
+
+The Flairs show in the order of this table.
+
+The name comes first and takes the width that is left. A Flair is at most 160 px wide. When the row is too narrow, the Worktree Flair shrinks first, down to 24 px. Only then the name shrinks, together with the Project and Device Flairs (each down to 24 px). A cut name or Flair ends with an ellipsis, and a hover shows its full text. The Origin Flair, the other Flairs, and the last activity keep their width. The same rule holds for nested, pinned, and archived rows.
+
+### Grouping and sort
+
+The view menu holds the grouping, the sorts, the Flairs, Sessions per Project, and Show archived. Its choices live in `settings.json`.
+
+1. **Grouping:** By Project (the default) or None. None is one flat list under the Pinned Module, and each row shows the Project Flair. There is no grouping by date or by state.
+2. **Session sort:** Last activity (the default, newest first), Created, Last viewed (by you), Length (the number of messages), or Name. Each one goes up or down. When you pick a sort, it starts newest first, longest first, or A to Z.
+3. **Project sort,** in By Project only: Name A to Z (the default), Last activity, or your own drag order. Pinned Projects stay on top. A drag of a Project Module switches the Project sort to your own drag order.
+4. A family of nested rows sorts by its newest member.
+
+### Marks
+
+This list says how the Marks show. The Mark rules are in [Marks](sessions.md#marks).
+
+1. **Pinned Session:** it leaves its Project for the Pinned Module at the top. You drag the rows of the Pinned Module to order them.
+2. **Pinned Project:** its Module stays above the other Projects.
+3. **Unimportant Session:** its row is dimmed (faint text). It sinks below the other Sessions of its Project, into an "N unimportant" fold. The fold opens by itself while one of its Sessions needs you, runs, is unread, or is in a Tab. In the None grouping, the unimportant rows sink to the end of the list, in one fold.
+4. **Unimportant Project:** its Module moves to the bottom of the Sidebar as a one-line Module, and its rows are dimmed. A click on its header opens it.
+5. **Archived Session:** it leaves the Sidebar. A Tab keeps it, and search finds it.
+6. **Show archived** (off by default): the Archived Module at the end of the Sidebar lists the archived Sessions, newest first, with the Project Flair.
+7. You set the Marks in the Session menu (Pin, Unimportant, Archive) and in the Project menu (Pin, Unimportant).
+
+### Sidebar filter
+
+1. The Sidebar filter hides the rows whose names do not have its text. The compare ignores case and finds the text anywhere in the name. It compares the Session name as its row shows it, and the Project name as its header shows it. Spaces at the start and at the end do not count.
+2. The filter mode button opens a menu with three modes. The mode lives in `settings.json`, and the Sidebar section of the Settings page shows it too.
+
+| Mode | What shows |
+|---|---|
+| Projects and Sessions (the default) | A Project whose name has the text, with all its Sessions. In each other Project, only the Sessions whose names have the text. |
+| Only Projects | A Project whose name has the text, with all its Sessions. No other Project. |
+| Only Sessions | Only the Sessions whose names have the text. The Project names do not count. |
+
+3. A Project with no Session left does not show. The filter applies to the Pinned Module, the Project Modules, and the Archived Module.
+4. While the field has text, each Project with a row shows open, "Show more" and the folds hide no row, and the match in each name that the mode compares has a clear highlight: the `--selection` fill, an accent line under it, and the text color. This changes no saved state: when the field is empty again, the Sidebar looks as before.
+5. While the field has text, the drag of a Project Module and of a pinned row is off, because the drag order would hold only the rows that show.
+6. When no row matches, the Sidebar says "No Session or Project matches the filter." While a state filter is on, it says which one: "No active Session matches the filter."
+7. The × button in the field and Esc in the field clear the text. The text does not last over a restart.
+8. Under the three modes, the menu has a separator and two check items: "Only active Sessions" and "Only unread Sessions". Each one is on or off by itself. They live in `settings.json` (`filterActive`, `filterUnread`), and the Sidebar section of the Settings page shows them too.
+   - **Active** is a Session that shows the Running dot or the Needs-you dot. A Session whose background tasks still run is active.
+   - **Unread** is a Session that shows the Unread dot.
+   - With one item on, the Sidebar lists only the Sessions of that kind. With both on, it lists a Session that is active or unread.
+   - A row shows when it passes the text rule and the state rule. The state items work with an empty field too.
+   - While a state item is on, "Show more" and the folds hide no row, and the drag of a Project Module and of a pinned row is off, as with text in the field. A Project with no Session left does not show.
+   - The list is live. A row appears when its Session becomes active or unread, and it goes when the Session stops.
+   - A row does not vanish under the pointer. The Session of the active Tab of the Tab group in focus stays in the list while it is the open Session, if it passed the state rule when you opened it. It goes when you open another Session.
+
+### Sessions per Project and Load more
+
+1. Sessions per Project is a setting from 1 to 50, or All. The default is 5.
+2. "Show N more" under a Project opens the rest of the Project. "Show less" closes it. The side store keeps this for each Project.
+3. Rows that need you, run, are unread, or are in a Tab always show, past the count.
+4. Pinned and unimportant Sessions do not count.
+5. A family of nested rows counts as one row.
+6. In the None grouping, all rows show, and the list scrolls.
+
+This is the "Load more" of the [v1 cut](../../v1-cut.md).
+
+### Nested rows
+
+1. Forks and child Sessions show under their source or parent, one indent level deep. The Fork links and the child Session links come from [Forks and rewinds](sessions.md#forks-and-rewinds). A Fork of a Fork uses the same level.
+2. They fold as "▸ N nested" under the source or parent row.
+3. The fold opens by itself while a nested Session needs you, runs, is unread, or is in a Tab.
+4. When the source or parent is archived or in another Project, the Fork or child Session shows as a normal row.
+5. A pinned Fork moves to the Pinned Module.
+6. The older transcripts of a Claude app rewind are not rows. They fold into their Session as side paths ([Forks and rewinds](sessions.md#forks-and-rewinds)).
+
+### Rename
+
+1. F2 on the selected row, or Rename in the Session menu, edits the Session name in place in the row (`renameSession`). Enter keeps the name, and Esc cancels.
+2. Rename is off while the Session is open elsewhere ([ADR 0005](../../adr/0005-open-elsewhere-read-only.md)) or runs in the Terminal fallback.
+
+### Project menu
+
+A right-click on a Project header opens the Project menu: New Session here, New Terminal Tab, Project settings..., Run the Start command, Open in Git, Pin, Unimportant, and Show in Explorer. "Open in Git" opens the Git page at the main folder of the Project. It hides while the `git` Extension is off. "New Session here" opens the New Session page in the active Tab, with the folder of that Project. "New Terminal Tab" opens a new Tab with the New Session page in Terminal mode, with the folder of that Project ([Terminal mode](#terminal-mode)). "Project settings..." opens the Project settings dialog with the Start command ([Start command](#start-command)) and the New Session defaults of the Project ([New Session defaults](#new-session-defaults)). "Run the Start command" is off while the Project has no Start command.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| Alt+1 | Move the focus to the Sidebar, at the row of the active Tab's Session |
+| Up, Down | Move the selection |
+| Home, End | Select the first or the last row |
+| Page Up, Page Down | Move the selection by one screen |
+| Enter | Open the selected Session |
+| Ctrl+Enter | Open it in a new Tab |
+| F2 | Rename it |
+| Alt+Enter, Shift+F10, the Menu key | Its Session menu |
+| Esc | Move the focus back to the Prompt box |
+| Esc in the Sidebar filter | Clear the filter |
+
+### What the Harness keeps
+
+- `settings.json`: the view menu choices.
+- The side store: the Marks, the drag orders of the Pinned Module and of the Projects, the "Show more" state of each Project, the collapsed Projects, and the open folds.
+
+Sources: [#16](https://github.com/HaroldasKogstas/Harness/issues/16) (with the comments of #27 and #21), [#13](https://github.com/HaroldasKogstas/Harness/issues/13), [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#19](https://github.com/HaroldasKogstas/Harness/issues/19), [#21](https://github.com/HaroldasKogstas/Harness/issues/21), [#23](https://github.com/HaroldasKogstas/Harness/issues/23), [#26](https://github.com/HaroldasKogstas/Harness/issues/26), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [GLOSSARY.md](../../../GLOSSARY.md) (Mark, Pinned, Unimportant, Archived, Flair).
+
+## Session menu
+
+The Session menu is the one menu of actions on a Session. It is the same in every place that shows the Session.
+
+### Where it opens
+
+- A right-click on a Sidebar row, a Tab, a search result, a Fork tree row, an Inbox row, or a Session link in the chat view.
+- The ⋯ button in the chat header.
+- Alt+Enter: the menu of the active Session. In the Sidebar, it is the menu of the selected row.
+- Shift+F10 and the Menu key open the menu of the part that has the focus.
+
+### Items
+
+| Item | What it does | Off when | Source |
+|---|---|---|---|
+| Open in new Tab | Opens the Session in a new Tab at the end of the row. If another Tab holds it, the Harness moves you to that Tab. | - | [#16](https://github.com/HaroldasKogstas/Harness/issues/16) |
+| Rename | Edits the Session name in place: in the row or the Tab label where the menu opened (`renameSession`). | Open elsewhere, or in the Terminal fallback | [#16](https://github.com/HaroldasKogstas/Harness/issues/16), [ADR 0005](../../adr/0005-open-elsewhere-read-only.md) |
+| Pin | Sets or clears Pinned. A check shows while it is set. | - | [#16](https://github.com/HaroldasKogstas/Harness/issues/16) |
+| Unimportant | Sets or clears Unimportant. A check shows while it is set. | - | [#16](https://github.com/HaroldasKogstas/Harness/issues/16) |
+| Archive | Sets or clears Archived. A check shows while it is set. | - | [#16](https://github.com/HaroldasKogstas/Harness/issues/16) |
+| Mark as read, Mark as unread | "Mark as read" shows while the Session is Unread, and while an error or a cut-off stopped it. Else "Mark as unread" shows. On a Session that an error or a cut-off stopped, "Mark as read" also clears the Needs-you dot ([Menu actions](sessions.md#menu-actions)). The key is Alt+Shift+R ([Key map](settings-and-keys.md#key-map)). | - | [#16](https://github.com/HaroldasKogstas/Harness/issues/16) |
+| Mark as completed | Clears the Needs-you dot of a wait until the Session needs you again, as in the Claude app. Its Inbox events become read. The Engine still waits. | It shows only while the Session waits for you: a permission prompt, a question, or a plan | [#16](https://github.com/HaroldasKogstas/Harness/issues/16), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) |
+| Stop the turn | Stops the turn of a Harness Session that waits for you, as Esc does. The open permission prompt, question, or plan ends with no answer. So you can close the Session without an answer. | It shows only while the Engine of the Harness waits for you. The Harness cannot end the wait of another program. | User feedback, 2026-11-13 |
+| Keep going | Turns Keep going on or off ([Keep going](session-view.md#keep-going)). A check shows while it is on. | - | User feedback, 2026-11-14 |
+| Fork | Forks from the end of the Session. The Fork opens in the active Tab, and Ctrl+click opens it in a new Tab, as "Fork from here" does. | - | [#18](https://github.com/HaroldasKogstas/Harness/issues/18) |
+| Fork into a new worktree | The same, with a new worktree and branch ([Worktree](#worktree)). In a Unity Project, it warns first. | The Project is not a git repo | [#18](https://github.com/HaroldasKogstas/Harness/issues/18) |
+| Show in Fork tree | Opens the Fork tree page at the family of the Session. | - | [#18](https://github.com/HaroldasKogstas/Harness/issues/18) |
+| Move to terminal | Moves the Session to the Terminal fallback ([Terminal pane](session-view.md#terminal-pane)). | The Session is not idle (a turn, a permission prompt, a question, or a background task), it is open elsewhere, or it already runs in the terminal pane. The item says why. | [#27](https://github.com/HaroldasKogstas/Harness/issues/27) |
+| Move to Project… | Opens the Move dialog: pick the target Project in the Project list, or Browse for another folder, then click Move ([Move to Project](sessions.md#move-to-project)). The dialog says why a move cannot run. | The Session is Busy, open elsewhere, or in the Terminal fallback | User feedback, 2026-11-15 |
+| Copy ID | Copies the Session ID. | - | [#19](https://github.com/HaroldasKogstas/Harness/issues/19) |
+| Copy resume command | Copies `cmd /c "cd /d <folder> && claude -r <id>"`, as the old searcher does. The folder is the folder where the Session runs; for an imported Session, it is the folder that you picked at the import ([Export and import](sessions.md#export-and-import)). The command has no inner quotes, so it works in PowerShell and in Command Prompt. | - | [#19](https://github.com/HaroldasKogstas/Harness/issues/19) |
+| Copy file path | Copies the path of the transcript. | - | [#19](https://github.com/HaroldasKogstas/Harness/issues/19) |
+| Show in Explorer | Runs `explorer /select,<path>` on the transcript. | - | [#19](https://github.com/HaroldasKogstas/Harness/issues/19) |
+| Open in the Claude app | Runs `claude --desktop --resume <id>` ([Open in the Claude app](search-and-stats.md#open-in-the-claude-app)). | - | [#19](https://github.com/HaroldasKogstas/Harness/issues/19) |
+| Open in Git | Opens the Git page at the folder where the Session runs ([Git page](git.md#place)). | - | [Git page](git.md) |
+| Run the Start command | Runs the Start command of the Project in the Session folder. The result shows as a short notice ([Start command](#start-command)). | The Project has no Start command | brief items 3 and 14 |
+| Export | A submenu: "Export as Markdown" and "Export as bundle". A save dialog opens in the last folder used, with the Session name as the file name. It works at any time, also while the Session runs or is open elsewhere ([Export and import](sessions.md#export-and-import)). | - | [#23](https://github.com/HaroldasKogstas/Harness/issues/23) |
+| Info | Shows the facts of the Session (below). | - | [#19](https://github.com/HaroldasKogstas/Harness/issues/19), [#23](https://github.com/HaroldasKogstas/Harness/issues/23) |
+| Delete | Asks first, then moves all Session files to the Recycle Bin. For a Claude app Session, the warning says that the app still lists it ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)). | The Session is Busy, open elsewhere, or in the Terminal fallback | [#16](https://github.com/HaroldasKogstas/Harness/issues/16), [#30](https://github.com/HaroldasKogstas/Harness/issues/30) |
+
+- The menu shows the items in the order of this table, in groups with a line between them.
+- An item that is off stays in the menu, dimmed, and its hover says why.
+- An item that an Extension adds hides while that Extension is off: Show in Fork tree (`fork-tree`), Open in Git (`git`), and Export (`export-import`). The other items are core ([Code layout](architecture.md#code-layout)).
+
+### Info
+
+Info shows the facts of the Session, as the drawer of the old searcher did: the Session ID, the Origin, the Device, the Project and the folder where it ran, the transcript file, the created time, the last activity (the time and how long ago), the number of messages, the Words (the words and characters of You, Claude, and Total, by the rule of [Counting rules](search-and-stats.md#counting-rules)), the size, the model, the branch, and the Marks. For an imported Session, it also shows the import time and the file name.
+
+### Extra items by place
+
+| Place | Extra items | Source |
+|---|---|---|
+| Tab | Close, Close other Tabs, Lock Tab or Unlock Tab, Reopen closed Tab | [#12](https://github.com/HaroldasKogstas/Harness/issues/12), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) |
+| Inbox row | "Mark as read" or "Mark as unread", for the whole Session of the event, as the Session menu does | [#21](https://github.com/HaroldasKogstas/Harness/issues/21) |
+
+Sources: [#16](https://github.com/HaroldasKogstas/Harness/issues/16), [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#19](https://github.com/HaroldasKogstas/Harness/issues/19), [#21](https://github.com/HaroldasKogstas/Harness/issues/21), [#23](https://github.com/HaroldasKogstas/Harness/issues/23), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#30](https://github.com/HaroldasKogstas/Harness/issues/30), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [Old searcher research](https://github.com/HaroldasKogstas/Harness/blob/research/chat-searcher/docs/research/chat-searcher.md) (section 9, the drawer), [GLOSSARY.md](../../../GLOSSARY.md) (Session menu).
+
+## Path menu
+
+The Path menu is the one menu of actions on a file or a folder path. It opens from:
+
+- the folder in the label of the Session Module of the status line;
+- each path in the Environment Module of the Session rail;
+- a memory file row of the Context Module;
+- "Open output file" of a background task;
+- the row menu of an Outputs row;
+- the file actions of the Diff pane ([Diff pane](session-view.md#diff-pane)).
+
+A file link, a file reference, or an image preview in the chat view opens the file menu instead: the same actions, grouped as in the Claude app, with Copy image and Save image for an image ([Turn files](session-view.md#turn-files)). A right-click, the menu key, or Shift+F10 on a focused file link opens it.
+
+| Item | What it does |
+|---|---|
+| Attach as context | Adds the path to the Draft of the Session as an `@path` mention pill ([Prompt box](session-view.md#prompt-box)) |
+| Open in editor | Opens the file in Rider at the line: `rider64.exe --line <n> <path>`. The Rider path is a setting in the General section, by default the newest `rider64.exe` in the JetBrains folders. |
+| Show in Explorer | Opens Explorer with the file or folder selected, in front, near the pointer ([Explorer windows](architecture.md)) |
+| Copy path | Copies the full path |
+
+For a folder, the menu has no "Open in editor".
+
+The core action `openPathMenu(path, { line, sessionId, at })` of the contract opens it, for the core and for Extensions. "Attach as context" goes to the Draft of that Session. The `riderPath` setting holds the Rider path; `null` (the default) means the newest `rider64.exe` in the JetBrains folders of Program Files and of Toolbox, by the version in its `product-info.json`.
+
+Sources: [#26](https://github.com/HaroldasKogstas/Harness/issues/26) (points 15, 28, 29), [#20](https://github.com/HaroldasKogstas/Harness/issues/20), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (Rider path), [v1 cut](../../v1-cut.md) (Path menu, Open in editor).
+
+## Status line
+
+The status line is the grid of Modules across the bottom of the window. The Harness draws every Module itself from its own data. It never runs ccstatusline, and the ccstatusline config does not drive the grid. The colors come from H12.
+
+### Place
+
+1. The grid has 8 columns and 2 rows, as in H12. Each Module takes one slot (1×1) by default. You can make a Module larger ([Module sizes](#module-sizes)).
+2. It shows on every page. The status line button in the top row, left of the rail button, and Ctrl+Shift+\ hide or show it. Each window keeps its own state: the side store keeps it for the main window in `rail_state` and for each extra window in `tab_windows`, and a window preset keeps it with the other panels. A window from before this state shows the status line, but a window of the preset "Harness - Git" hides it.
+3. It shows the Session of the active Tab, also while the Tab shows the Search page or another page in its place.
+4. A Module with no data shows a dash. In a Tab that holds no Session, the Session Modules show a dash, and the 5-hour, Weekly, and Memory Modules still show.
+5. The 5-hour and Weekly Modules are the Limit indicator that is always on screen. The Prompt row has no usage ring. The Modules read the Limit readings of the core, so they work also while the `stats` Extension is off.
+
+### Modules
+
+10 Modules show all 22 widgets of the user's ccstatusline config. Words, Characters, Fable, Pulse line, and Pulse line · all are 5 more Modules. CPU, RAM, GPU, Network, and Disk show the numbers of the PC ([System monitor](#system-monitor)).
+
+| Module | Slots | ccstatusline widgets | Value | Label |
+|---|---|---|---|---|
+| Session | 1 | current-working-dir | The Session name, with a rename pen | `Session · <folder>`, with the folder in normal case |
+| Git | 1 | git-worktree, git-branch, git-changes | `feature/start-screen +146 −18` | `Git · worktree main` |
+| Model | 1 | model, thinking-effort | `Opus 5.5 max`, and `Opus 5.5 max fast` while fast mode is on | `Model` |
+| Memory | 1 | free-memory | `58.1G / 61.6G` | `Memory` |
+| Cost | 1 | session-cost | `$36.21` | `Cost` |
+| Session clock | 1 | session-clock | `8h 20m` | `Session clock` |
+| 5-hour | 1 | reset-timer, session-usage | A meter and `30%` | `5-hour · resets 2h 56m` |
+| Weekly | 1 | weekly-reset-timer, weekly-usage | A meter and `55%` | `Weekly · resets 2d 6h`: with a day or more left, the label leaves out the minutes |
+| Fable | 1 | - | A meter and `25%` | `Fable · resets 6d 3h` |
+| Context | 1 | context-percentage, context-bar, context-percentage-usable, context-length, context-window | A meter and `9.0% 93k / 1.0M` | `Context · usable 11.6% · len 92.9k · win 1.0M` |
+| Tokens | 1 | tokens-input, tokens-output, tokens-cached, tokens-total | `258.0M total` | `Tokens · in 1.2k · out 976.4k · cached 257.1M` |
+| Words | 1 | - | `1.2k · 34.0k · 35.2k`, or `35.2k words` with one count | `Words · Me/Claude/All` with the counts that are on, or `Words`, `Words · Mine`, or `Words · Claude's` with one count |
+| Characters | 1 | - | `6.4k · 190.0k · 196.4k`, or `196.4k characters` with one count | `Chars · Me/Claude/All` with the counts that are on, or `Characters`, `Characters · Mine`, or `Characters · Claude's` with one count |
+| Pulse line | 1 | - | A moving line and `42 tok/s` | `Pulse`, or `Pulse · <word>` while the Session gives no output: `waiting`, `thinking`, the tool that runs, or `busy` |
+| Pulse line · all | 1 | - | A moving line and `120 tok/s` | `Pulse · all`, or `Pulse · all · 2 busy` while Sessions are busy |
+| CPU | 1 | - | `23%` | `CPU` |
+| RAM | 1 | - | `21.4 / 61.6 GB` | `RAM` |
+| GPU | 1 | - | `41% · 6.1 GB` | `GPU` |
+| Network | 1 | - | `↓ 1.2 MB/s ↑  80 kB/s` | `Network` |
+| Disk | 1 | - | `3% · R   0  B/s W 1.2 MB/s` | `Disk` |
+
+- The 6 slots that are left show "Add a module" (label "Empty slot").
+- Words, Characters, Fable, Pulse line, Pulse line · all, CPU, RAM, GPU, Network, and Disk are not in the default layout. You add them to an empty slot.
+- The 5-hour Module is never labeled "Session", although ccstatusline calls its widget session-usage ([GLOSSARY.md](../../../GLOSSARY.md), Limit).
+- The default layout, row by row: Session, Git, Model, Memory, Cost, Session clock, 5-hour, and Weekly in row 1. Context, Tokens, and the empty slots in row 2.
+- A text that does not fit in its slot ends with an ellipsis. The hover shows the full text.
+
+### Data and updates
+
+The status line reads data only for the Session of the active Tab. It also keeps the data of the Session of each other Tab group ready, so that a change of the group in focus shows the new values at once ([Motion](#motion)).
+
+| Module | Data | Updates |
+|---|---|---|
+| Session | The Session name ([Session names](sessions.md#session-names)) and the folder where the Session runs | At a rename, and when the folder changes |
+| Git | Git in the folder where the Session runs. The counts are staged plus unstaged lines (`git diff --shortstat` and `git diff --cached --shortstat`), with no untracked files. The label shows `main` in the main worktree, else the worktree name. The value shows the branch, or the short commit ID when HEAD is detached. | After file events |
+| Model | The model and the effort of the Session, with the display name of the model, and "fast" while fast mode is on ([Prompt box](session-view.md#prompt-box)). They follow the rule of the Prompt row: `message.model` and `effort` of the last reply in the transcript, unless you picked one in the Harness after that reply ([Prompt row](session-view.md#prompt-row)). Every reply line has both. | At each new reply, and at a change in the Prompt row |
+| Memory | Used = `os.totalmem()` − `os.freemem()`, of `os.totalmem()`, in 1024-based units | Every 10 s |
+| Cost | The Cost of the Session at API prices ([Cost and the price table](search-and-stats.md#cost-and-the-price-table)) | At each new reply |
+| Session clock | The work time of the Session ([Work time](search-and-stats.md#work-time)) | It counts while a turn runs |
+| 5-hour, Weekly, Fable | The newest reading of the 5-hour limit, of the weekly limit for all models (`seven_day`), and of the weekly limit for Fable (`seven_day_fable`, only from the `/usage` run) ([Limits](search-and-stats.md#limits)) | At each new reading. The reset time counts down each minute. |
+| Context | Length = input + cache writes + cache reads of the last reply on the main chain. Percent = length ÷ window. Usable = length ÷ the point where auto-compaction starts. | At each new reply |
+| Tokens | In, out, cached (cache reads plus cache writes), and total (in + out + cached) | At each new reply |
+| Words, Characters | The word count of the Session ([Counting rules](search-and-stats.md#counting-rules)). The value shows the words or the characters of each count that is on in the Module option Count: Mine, Claude's, and Total. | At each new Prompt and reply |
+| Pulse line | The output tokens per second of the Session that the Harness measures while they stream ([Pulse line](#pulse-line)) | Every 0.25 s while the Session is busy, and for 30 s after its last event |
+| Pulse line · all | The output tokens per second of all Sessions together ([Pulse line](#pulse-line)) | Every 0.25 s while a Session is busy, and for 30 s after its last event |
+
+- **Counting:** the same rules as the Stats page ([Usage record](search-and-stats.md#usage-record)). Each reply counts once per `message.id`, subagent files included. So the numbers match `/cost` and the Stats page. They do not match ccstatusline in Rider, which adds up every transcript line and skips subagent files (1.7 to 3.9 times the real counts).
+- **Session clock:** it shows the work time, the time that Claude worked in the Session. The Stats page uses the same number for "hours that Claude worked". The rule for each kind of transcript is in [Work time](search-and-stats.md#work-time). ccstatusline shows the process time of Claude Code instead.
+- **Usable context:** the Engine reports the auto-compaction point (`getContextUsage()`, `autoCompactThreshold`). When no Engine runs, the Harness uses the last point that it saw for that model, which the side store keeps. With auto-compaction off, the point is the window. Before the Harness knows a point for the model, Usable shows a dash.
+- **Git:** the git counts and the git diffs run with the Git LFS filters off, so a changed LFS file counts as a binary file, with no lines. A git read never writes the index and never takes `index.lock` (`GIT_OPTIONAL_LOCKS=0`, `diff.autoRefreshIndex=false`), so it never blocks the git of the user or of a Session. File events in `.git` count only for `HEAD`, `index`, `packed-refs`, and `refs`. File events in `.claude\worktrees` do not count, and in a Unity Project the events in `Library`, `Temp`, `Logs`, and `obj` do not count. The core keeps the git facts and the git diffs of a folder until a file event of its watch. With no watch on the folder, it keeps them for 5 s. So a new transcript line starts no git process. One git read of a folder runs at a time: the calls during a read share one read after it. A git call stops with all its processes after 30 s. "git worktree add" and the copy of the changes into a new worktree stop after 10 minutes, and a failed copy is an error of the Fork.
+
+### Pulse line
+
+The `pulse-line` Extension gives the Pulse line Module, the Pulse line · all Module, and the Pulse rail part ([GLOSSARY.md](../../../GLOSSARY.md), Pulse line).
+
+1. **Measured only:** a value on a line comes only from output that the Engine or a transcript gives: the characters of the streamed text, shown thinking, and tool input of the main agent, the live estimate of hidden thinking, and the exact counts that come late. 4 characters are one token at first. The exact count at the end of each message (`message_delta`) sets the characters for each token (2 to 6) for the next message, from the part of the count that streamed. The Harness never assumes a pace.
+2. **The past never changes:** each step that the line showed keeps its value. An exact count never scales a step, and output that comes late never goes into time that passed: it goes into the time from now on.
+3. **Waiting lasts until the model shows work:** from the start of the Turn or a tool result to the first sign of work (the first thinking estimate above 0, or the first delta of text, thinking text, or tool input), the label says "waiting". `message_start` and an empty thinking block are no sign of work. After the first sign, a thinking block with no text says "thinking", also through a long silence. While a tool call runs, the label gives the name of the tool. While more calls of one message run, the label keeps the name of the newest call that runs, and it says "waiting" only when the last call returns. The Pulse rail part shows each such time as a soft band in the color of the line, with the word at its foot when it fits. A Session outside the Harness says "busy" while it runs. The [Timeline](#timeline) and the [Activity line](session-view.md#activity-line) use the same rule.
+4. **Hidden thinking:** the Engine streams no thinking text by default. It sends a live estimate of the hidden thinking (`system` `thinking_tokens`) about every 1.2 s, in steps of 50 to 200 tokens, from about 0.3 s after the thinking block starts. The line draws each step from the time when it comes, spread evenly over the time since the step before (1.2 s for the first step of a block). At the end of the message, the hidden thinking of the exact count (`output_tokens_details.thinking_tokens`, else the exact count less the measured part) less the sum of the estimates is output that comes late (item 5), when it is above 0.
+5. **Output that comes late:** output that the Harness learns only after the fact goes into the line from the time when the Harness learns it, over the next stretch of the same length as the time that it covers, at most 30 s and at least 1 s. The tokens of the stretch equal its count. A stretch of 3 s or less is even. A longer stretch falls from 1.5 times its mean to half its mean, so it never shows as a flat plateau. Stretches that overlap add up. The rule is the pure function `stretch` in `extensions/pulse-line/pulse.ts`.
+6. **Subagents:** the Engine sends no stream events for a subagent, and no live estimate of its thinking. Its transcript gets the lines of each message, with the exact count, when the message ends, 0.2 to 2.5 s after the last block. So each new batch of lines of a subagent transcript with a higher count is output that comes late: its tokens are the increase of each message, and it covers the time from the newest line of the batch before to the newest line of this batch. `task_progress` is not used: its `total_tokens` holds the input tokens too. While a subagent works, the main agent runs its tool call, so the label names that tool.
+7. **Sessions outside the Harness:** a Session with no Engine in the Harness draws each new batch of reply lines of its transcript in the same way, and it is "busy" while its Session state is Running.
+8. **Pulse line · all:** the sum of the lines of all Sessions. The label gives the number of busy Sessions, such as "2 busy".
+9. **Rate:** the server half keeps the tokens of the last 30 s in steps of 0.25 s. The line shows the mean of 0.5 s at each step. Only complete steps count.
+10. **The dot leads:** the dot at the right end of the line is the newest value, and the line ends in the dot in each frame: the line is the track of the dot. The number shows the value of the dot, and the label says what the Session does at the time of the dot. So the number, the dot, and the label agree at each time, in the Modules and in the Pulse rail part. The output tokens of the [Activity line](session-view.md#activity-line) come from the same streamed characters and thinking estimates, so they grow while the line moves.
+11. **Motion:** the line moves to the left at 30 ms for each pixel, 0.75 s behind the clock, and never past the newest data, so a late update makes the line wait, not change. The top of the scale is 60 tok/s, or the highest rate on the line, rounded up to the next round step (60, 100, 200, 300, 400, 600, 1000, and so on), in the Module and in the rail part, so the label changes only in calm steps. At its left end, the line fades out at its height. Before the 30 s of history, the line keeps the height of the first full step. Before the start of a Session that is younger than the history, it is 0. The line samples the rates at fixed points of time, on a grid of the 0.25 s steps, so a peak keeps its shape while it moves to the left.
+12. **Size:** the Module has the layout of a system Module with its graph on ([System monitor](#system-monitor)): the label and the rate in the title row, and the line under them in the full width next to the icon box, on the grid of the graph. The grid has lines across and a line down every 2 s. The top of the scale shows at the top left, such as `60 tok/s`, under the faded start of the line, and a graph of 40 px or more also shows `0` at the bottom left. A label that takes more than 30% of the width does not show. A wider cell shows more time, and a taller cell draws a taller line.
+13. **Cost:** the draw loop runs only while the Module shows, only while a part of the line is above 0 or a band shows, and only until it reaches the newest data. The server half sends new data every 0.25 s while a Session is busy, and for 30 s after its last event or the end of its last stretch, so the stretches draw and the bands move out. With `prefers-reduced-motion`, the line draws once at each data change, with no motion.
+14. **Pulse rail part:** a chart of the last 30 s with both lines: this Session in the accent color and all Sessions in blue, by default. Above the chart, each line has its name and its rate. The chart has a grid with the rate scale at the left in 4 steps and the time at the bottom every 5 s back from the dot. The header gives the word of each line: what this Session does, and the number of busy Sessions. The bands are those of the first line that shows. It fills the height of the part, at least 150 px. It is off by default: turn it on in the strip of part toggles.
+15. **Where the lines overlap:** the choice Overlap says what the Pulse rail part shows where the two lines meet (4 px or less apart, with a margin of 3 points on each side). "This Session first" (the default) draws the line of this Session on top, with its glow, and the line of all Sessions under it with no glow there. "All Sessions first" does the same with the line of all Sessions on top. "Show both" shows both lines there with no glow, so the glows do not add up to white and each line keeps its color. A line never has a hole: the line under the other line stays whole, so its drop to the other line and its rise from it show. The rule is the pure function `stretchesOf` in `extensions/pulse-line/draw.ts`.
+16. **Lines:** the Pulse rail part shows the line of this Session, the line of all Sessions, or both (the default). The check items "This Session" and "All Sessions" turn each line on or off. At least one line stays on: the check item of the last line that is on is off. A line that is off shows no name and no rate, and the scale counts only the lines that show.
+17. **Colors:** the line of this Session has one color, and the line of all Sessions has one color. Each color holds in the Pulse rail part, in the Pulse line Module (this Session), and in the Pulse line · all Module. The default colors are the accent color and blue. A choice of 8 colors of the theme: Orange, Amber, Red, Pink, Violet, Blue, Teal, and Green. "Other color…" opens the Pulse section of the Settings page, which has a field for a hex color (`#rrggbb`).
+18. **Where the choices are:** a right-click on the Pulse rail part opens the Pulse menu: the check items "This Session" and "All Sessions", "Overlap" with its 3 values, "Legend" with its 3 values, and "Color of This Session" and "Color of All Sessions" with the colors. The Module menu of each Pulse line Module has "Color" and the check item "Scale labels" (on by default) before the sizes. "Scale labels" shows or hides the labels of the scale of that Module. The Pulse section of the Settings page has all of them, with the field for another color, but not "Scale labels". The `pulse-line` Extension keeps them in its settings (`lines`, `overlap`, `legend`, `sessionColor`, `allColor`, `sessionScale`, `allScale`), with only the values that differ from the default.
+19. **Legend:** the choice Legend says how the names and the rates above the chart of the Pulse rail part stand. "On separate lines" (the default) gives each line its own row, so nothing jumps. "On one line" keeps both on one row: in a narrow part, the word of the line is cut first, then the name of the line, and the rates always show. "On one line, wrap when it does not fit" puts the second entry under the first when the row is too narrow. A rate has digits of one width and a place of 10 characters (as `9999 tok/s`), so a change of the number moves nothing: the wrap depends only on the width of the part and the word of the line. The value of each Pulse line Module has the same fixed place, so its line does not change width.
+
+### System monitor
+
+The `system-monitor` Extension gives 5 Modules for the status line and 5 Modules for the Session rail: CPU, RAM, GPU, Network, and Disk. They show the numbers of the PC, the same for each Tab. The numbers come from the system sampler of the engine server, one sample each second ([System sampler](architecture.md#system-sampler)).
+
+1. **Names:** the RAM Module is not called Memory, because the Memory Module of the status line already has that name.
+2. **Colors:** each part has one color, the same in the status line and the rail: CPU blue (`--chart-1`), RAM violet (`--model-5`), GPU green (`--green`), Network teal (`--model-4`) for received and pink (`--model-7`) for sent, and Disk amber (`--model-2`).
+3. **Status line values:** CPU `23%`. RAM: in use and total, in GB (1024-based). GPU: the use and the dedicated memory in use. Network: received (↓) and sent (↑) per second. Disk: the active time, then read (R) and write (W) per second. Rates are in B/s, kB/s, MB/s, and GB/s (1000-based). Each number keeps one width, so the Module does not shake when a number changes.
+4. **Devices:** the GPU Module shows the GPU with the most dedicated memory. The Network Module shows the sum of the hardware adapters (all adapters when none is hardware), so a VPN tunnel does not count twice. The Disk Module shows the active time of the busiest disk and the sum of the rates of all disks. The Module menu item Device picks one GPU, adapter, or disk. Its list comes from the PC when the menu opens.
+5. **Larger sizes:** a wide or tall Module adds the next facts to its label: the speed and the temperature of the CPU, the percent of RAM in use, the name and the temperature of the GPU, the names of the adapters, or the name of the disk. A tall Module with its graph off shows the value larger.
+6. **History graph:** the Module menu has History graph (off by default) and Range: 10 s, 30 s, 1 min (the default), 5 min, 15 min, 30 min, and 60 min. With the graph on, the value goes into the title row after the label, in a smaller size, and the graph takes the full width under the title row, next to the icon box. In a narrow cell the value wins over the label: the label is cut first, and it hides when fewer than about three letters would show (the icon box and the hover still name the Module). When the whole value does not fit, the Module shows a short form: RAM `38.0/61.6G`, then the percent; GPU the percent; Network both short rates `↓1.8M ↑15M`, then the larger one; Disk `66% R4.0M W262M`, then the percent; Pulse `346 t/s`, then the number. The form follows from the width of the cell and the longest text that the form can have, so a change of the digits never changes the form. Only the shortest form is cut with an ellipsis. The hover shows the whole value. With the graph off, the value under the label takes a short form by the same rule. The Context Module of the status line hides its meter and shows only the percent when the cell has no room for both. With the graph off, the Module has the look of the other status line Modules: the label, and the value under it. The Pulse line Modules have the layout with the graph. The Network graph has both lines.
+7. **Grid and scale:** each history graph, in the status line and in the rail, has a faint grid behind the line: lines across at the half (in a graph under 40 px high) or at each quarter, and lines down at a round step of time (such as 15 s at a range of 1 min), at least 48 px apart. The top of the scale shows at the top left: `100%` for the CPU, the GPU, and the disk, the total in GB for RAM, and for the Network a round rate (1, 2, 2.5, or 5 times a power of ten) that follows the highest value of the range, so it changes only in steps. A graph of 40 px or more also shows `0` at the bottom left. In the rail, the top label also names the range, such as `100% · 1 min`, when it fits. The labels lie over the line with a thin edge of the color of the Module, so the line does not hide them. A label that takes more than 30% of the width of the graph does not show, so a narrow graph keeps its line. The Module menu item Scale labels (on by default) shows or hides the labels of a status line graph. The grid stays. The grid and the labels draw once, on their own still canvas, at each change of the size or of the scale, so they add no work to each frame of the line.
+8. **Hover:** a few lines of details, such as the name of the CPU, its speed, the counts of processes, threads, and handles, and the up time.
+9. **Rail panels:** each rail Module is one panel. Its header shows the main value. Its first line shows the main value large and the name of the device, and the ⋯ button there opens the choices of the panel: History graph (on by default), Range, and, for the CPU, Cores.
+   - **CPU:** the history graph, the cores (Cores: Bars, one bar for each logical processor in a grid, the default; Graphs, one small history graph for each; or Off), the speed, the base speed, the temperature when a source gives it, the cores and logical processors, the counts of processes, threads, and handles, the up time, and the five process names with the most CPU use.
+   - **RAM:** in use and total with the percent, the history graph, one bar of In use, Modified, Standby, and Free, the facts (available, committed, cached, the paged and non-paged pools, the page file), and the five process names with the most memory (private working set).
+   - **GPU:** one block for each GPU, the one with the most dedicated memory first: the history graph, the use of each engine type (3D, Copy, Video Decode, Video Encode, and each other engine that works), bars of the dedicated and the shared memory, the temperature, and, for an NVIDIA GPU, the fan, the power, and the clocks.
+   - **Network:** one block for each adapter that is up, the hardware adapters first: received and sent now, one graph with both lines and the value of its top line, the adapter, the link speed, the IPv4 address, the bytes since the start of the sampler, and whether it is hardware.
+   - **Disk:** one block for each physical disk: the history graph of the active time, the read and write rates, the response time, the kind (SSD or HDD, and the bus), and the volumes, each with a bar of its used space.
+10. **Folds:** a click on the name line of a block folds it to that line. The folds stay across restarts. A network adapter that is virtual or a tunnel starts folded, so a PC with many virtual adapters has a short Network panel. Its name line still shows its rates, and a click opens it.
+11. **Where the choices are:** the `system-monitor` Extension keeps them in its settings (`bottom` and `rail`, with the choices of each part, and `folded`), with only the values that differ from the default.
+12. **Draw:** the graphs draw on a canvas, only while they show: a collapsed panel, a graph out of view, and a hidden window draw nothing. The line moves smoothly, one and a half buckets behind the clock. A long range redraws only when the line moves by one pixel. A graph of the status line redraws at most 150 times over its range, so a wide graph costs no more frames than a graph of 150 px. With `prefers-reduced-motion`, a graph moves in steps of one sample.
+13. **Wait:** until the first sample comes, a Module shows the wait, not a zero. When the sampler fails, the Module shows a dash and the hover gives the error.
+14. **Cost:** the sampler runs only while a system Module shows in a window ([System core service](architecture.md#system-core-service)).
+
+### Formats
+
+- Token numbers use the ccstatusline format: under 1000 a whole number, then `x.xk`, and from 999,950 `x.xM`.
+- The context window in the value has no decimal on k (`93k / 1.0M`).
+- Memory: G with one decimal. Cost: `$` with two decimals. Limits: a whole percent. Context: one decimal.
+- Times: `Nd Nh Nm`, rounded down, with the zero parts left out, such as `2h 56m` and `2d 6h 26m`.
+
+### Clicks and hover
+
+| Module | Click | Hover |
+|---|---|---|
+| Session | The pen renames the Session (`renameSession`). The pen is off while the Tab is read-only. The folder opens the [Path menu](#path-menu). | The full name and path |
+| Git | Opens the Git page at the Repo and the worktree where the Session runs, in the Local Changes view ([Git page](git.md#place)). While the `git` Extension is off, it opens the Uncommitted diff in the Diff pane, through a command of the `diff-review` Extension ([Diff pane](session-view.md#diff-pane)). | The full text |
+| 5-hour, Weekly, Fable | Opens the Stats page | The "as of" time of the reading, the reset time, and the burn forecast. With no reading, "No reading yet", or the time of the last failed try of the `/usage` run. While no 5-hour limit applies, the 5-hour Module shows "No limit", and the hover gives the time of the usage check that showed it ([Limit readings](search-and-stats.md#limit-readings)). |
+| Context | Shows the Context Module of the Session rail: the rail shows, the Module opens, and the rail scrolls to it | The full text |
+| Cost | - | "at API prices" |
+| Model, Memory, Session clock, Tokens | - | The full text |
+| Words, Characters | - | The label, and the words and characters of You, Claude, and Total |
+| Pulse line, Pulse line · all | - | What the rate counts: the output that streams, the live estimate of hidden thinking, and output that comes late, drawn from the time when it comes. The label says what a Session with no output does. |
+
+- If the Tab shows a page, a click on Context, or on Git while the `git` Extension is off, first shows the Session view.
+- A click that needs an Extension does nothing while that Extension is off: Git needs `git` or `diff-review`, 5-hour, Weekly, and Fable need `stats`, and Context needs `session-rail`.
+
+### Module sizes
+
+1. The Module menu of each status line Module has 4 sizes, as check items: "1×1" (one slot), "2×1 (wide)" (2 columns, 1 row), "1×2 (tall)" (1 column, 2 rows), and "2×2 (wide and tall)". The default size has "(default)" after its name. All Modules of the `status-line` Extension are 1×1 by default.
+2. The size applies to all Tabs and survives restarts. It lives in `settings.json` (`moduleSizes`), with only the sizes that differ from the default. The "Status line and rail" section of the Settings page has one Reset for all Module sizes.
+3. The grid places the Modules of each row in the order of that row, from the left. A Module goes to the first free place in its row, at or after the end of the Module before it, where all its slots are free. A tall Module (1×2, 2×2) is in the top row and takes its columns in both rows. The bottom row places its Modules around them.
+4. When a new size does not fit in the place of the Module, the Module moves to the nearest place in the two rows where it fits and no other Module goes out. If no such place exists, it goes to the nearest place where it fits, and a Module after it that then does not fit goes to the "Add module" list.
+5. The rule is in the frame of the status line, so it works for each Module with the place `status-line`, also for a Module of another Extension. The component of the Module gets its size in its `size` prop.
+6. A larger Module uses the space. A wide Module shows more of its text. In a tall Module, the label and the value can take 2 lines each, and the value is larger.
+
+### Module options
+
+1. A status line Module can declare Module options. Each option has a name and a list of values. The first value is the default.
+2. The Module menu shows each option with one value as one item with its name and its value. A click on it shows its values under it, with a check mark at the value that the Module shows. A click on a value picks it and closes the menu. Remove comes after the options, in the same menu.
+3. An option can be a set of toggles (`multi`). Then each value is its own check item in the Module menu, and all values that are on show at the same time. By default, all values are on. A click turns one value on or off and closes the menu. At least one value stays on: the check item of the last value that is on is off.
+4. The choice applies to all Tabs and survives restarts. It lives in `settings.json` (`moduleOptions`), with only the values that differ from the default. The "Status line and rail" section of the Settings page has one Reset for all Module options ([Settings](settings-and-keys.md#settings)).
+5. Words and Characters declare one option with toggles, Count: Mine, Claude's, and Total ([Counting rules](search-and-stats.md#counting-rules)). All three fit in one slot: the label holds the short names (`Words · Me/Claude/All`, and `Chars` for Characters), and the value holds the numbers in the same order (`1.2k · 34.0k · 35.2k`). With one count on, the Module shows the count with its unit, such as `3 words`, and the label names the count, such as `Words · Mine`. With only Total on, the label is only the name of the Module. A value of the older single-choice option (`all`, `mine`, or `claude`) still works.
+6. In the contract, a Module gives `options` (`id`, `title`, `values`, and `multi` for toggles), and its component gets the picked values in its `options` prop. For toggles, the value is the IDs that are on, joined with commas, such as `mine,all` ([Code layout](architecture.md#code-layout)).
+7. A Module can also give `menu(props)`: menu entries that the Module menu shows after the options and before the sizes. The core calls it when the menu opens, so it reads the settings of its Extension with `api.getSetting`. The Pulse line Modules use it for their color ([Pulse line](#pulse-line)).
+
+### Edit the status line and the rail
+
+1. Drag a Module to move it. In the rail, the title of a Module or of a rail part is the grip. In the status line, the whole Module is the grip. A text field does not start a drag, and in the rail the body of a Module and the Map do not start a drag.
+2. The drag starts after 4 px of movement. A shorter press stays a click, and the click after a drag does nothing.
+3. While you drag, a copy of the Module follows the pointer. It has the size and the look of the Module, it is a little transparent, and it has a soft shadow. It stays under the pointer at each window zoom and each panel zoom.
+4. The Module leaves an empty slot of its size. The slot moves to the place where the Module would land and shows the accent color there. The other Modules slide to make room. The place comes from the pointer against the middle of each Module, so it does not flicker on a border.
+5. A rail column scrolls by itself when the pointer is near its top or bottom edge.
+6. Esc stops the drag and puts all back. A drop outside the rail or the status line changes nothing. The drag selects no text.
+7. A right-click on a Module opens its menu, the Module menu. It has the Module options of the Module, then the menu items that the Module gives itself, then the sizes, then Remove ([Module options](#module-options), [Module sizes](#module-sizes)).
+8. "Add module" lists the Modules that you removed. In the status line, the empty slots show "Add a module". In the rail, each column ends with an "Add module" button while something can be added, also when the rail is empty. Its menu lists the Modules and, in a second group, the rail parts that are in no column, and the pick goes to the end of that column. A right-click on a rail part opens its menu with Remove, as on a Module.
+4. The status line has two rows, and each row is its own list. When a Module leaves a row, the Modules right of it in that row move left, and the other row does not change. The empty slots are at the right end of each row. "Add a module" in an empty slot adds the Module at the end of the row of that slot. A drag moves a Module in its row or to the other row, but not to a place where another Module goes out. A Module that does not fit in the free slots of its row stays in the "Add module" list.
+5. The layout applies to all Tabs and survives restarts. It lives in `settings.json`. For the status line, `statusLine` is one list with `|` between the top row and the bottom row. An older list with no `|` keeps the row where each Module showed, and the next change saves it with the `|`. An older build skips the `|`, so it still starts with the new list. The "Status line and rail" section of the Settings page has a Reset for each layout.
+6. The frames of the status line and the Session rail are core. Their Modules come from the `status-line` and `session-rail` Extensions, and an Extension that is off hides its Modules. New kinds of Module come from code edits (brief item 6), and later from the plugin API ([Code layout](architecture.md#code-layout)).
+
+Sources: [#20](https://github.com/HaroldasKogstas/Harness/issues/20) (with the comments of #27, #26, and #21), [#13](https://github.com/HaroldasKogstas/Harness/issues/13), [#22](https://github.com/HaroldasKogstas/Harness/issues/22), [#26](https://github.com/HaroldasKogstas/Harness/issues/26), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [GLOSSARY.md](../../../GLOSSARY.md) (Status line, Module).
+
+## Session rail
+
+The Session rail is the stack of Modules on the right of the chat. It shows facts about the Session that the Tab shows.
+
+### Frame
+
+1. The rail sits right of the chat column, or right of the Diff pane while it is open. By default it is 304 px wide for each column that shows, with 10 px between columns. Drag its left edge to set the width: at least 240 px and 160 px for each column, and at most the width that leaves 360 px for the chat column and the Diff pane ([Resize](#window-layout)). The side store keeps the width.
+2. The rail button at the right end of the Tab strip, left of the window buttons, and Ctrl+Shift+] hide or show the whole rail. It mirrors the Sidebar button. Each window keeps two show states of the rail: one for a page and one for a Session. While each Tab group of the window shows a page, such as the Settings page, the Stats page, or the Git page, the button, the key, and the rail follow the page state. While a Tab group shows a Session, the New Session page, or a Terminal Tab, they follow the Session state. So a hide of the rail on a page does not hide it on your Sessions. The page state is hidden at first, so a page has the whole width until you show the rail there. The button shows the state that applies to the Tab in focus. The side store keeps both states, for each window (`rail_state` and `tab_windows`; a state from before this rule reads as hidden for a page). A hidden rail keeps its layout.
+3. A click on a Module title collapses the Module, and a second click opens it. Alt+click on a title collapses all Modules. When all of them are collapsed, Alt+click opens them all. The side store keeps the collapsed Modules.
+4. The rail hides itself when the chat column or the page would be narrower than 640 px with the rail at its narrowest width (240 px), and, with more than one Tab group, when the Tab groups would be narrower than their least width with the rail at 240 px. It comes back when the window has room. Before it hides, it gets narrower than its stored width, and its columns stack while they do not fit side by side ([Narrow window](#window-layout)).
+   - **Overlay:** while the rail hides itself, the rail button and Ctrl+Shift+] open the rail as an overlay at the right side of the main area, over the chat. By default the overlay is one rail column wide (304 px), and the chat keeps at least 40% of the main area and at least 200 px in view. Drag the left edge of the overlay to make it wider, until the chat keeps 200 px. A double-click on the edge sets the default again. The side store keeps the overlay width apart from the width of the docked rail. While the overlay is too narrow for the rail columns side by side (160 px for each column), the columns stack into one column that scrolls. The rail button, Ctrl+Shift+], and Esc close it. The rail button shows whether the rail is open: pressed while the rail shows side by side or as the overlay. With more than one Tab group, the overlay shows at the right side of the Tab groups, under the row of the Tab strips. `/context`, `/mcp`, `/tasks`, and the Context Module of the status line open the overlay too. The overlay does not change the stored show state of the rail, and it closes when the window has room again.
+5. The rail can show with each kind of Tab: a Session, the New Session page, a page such as the Git page, and a Terminal Tab (by the show state of item 2). It shows the Session of the active Tab. With no Session, each Module and rail part that needs a Session shows its empty state, and the parts that do not need one, such as the system Modules and the Pulse, work.
+6. An empty Module shrinks to its title line.
+7. Each column scrolls on its own when its Modules do not fit.
+8. The edit rules are in [Edit the status line and the rail](#edit-the-status-line-and-the-rail).
+
+### Columns
+
+1. The rail has 1 to 6 columns side by side. Each column is a list of Modules and rail parts. The Map is one more element of a column, so it can sit in each column, above or below Modules.
+2. By default the rail has two columns: the Map and the Timeline under it on the left, and the Modules on the right in their default order.
+3. Drag an element inside its column, or into another column. A column goes away when its last element leaves it.
+4. While you drag, a drop strip shows at the left and the right edge of the rail. A drop there makes a new column at that edge. The strips do not show at 6 columns.
+5. The + button at the end of the last column, right of "Add module", adds an empty column at the right. It shows while the rail has fewer than 6 columns. An empty column shows "Drag a module here".
+6. A right-click on a column, outside a Module, opens the column menu with "Remove column". It moves the elements of the column to the column on its left, or on its right for the first column.
+7. Drag the border between two columns to share their width. Each column keeps at least 160 px. The border has the look and the keys of the other resize edges, and a double-click makes the two columns equal. The left edge of the rail still sets the width of the whole rail.
+8. A column with nothing to show takes no width: for example a column that holds only a Module of an Extension that is off. It comes back when one of its elements shows again. A rail with nothing to show keeps one column with "Add module".
+9. `settings.json` keeps the columns (`railLayout`). The side store keeps the column widths. An old `railLayout`, a flat list of Modules, becomes the right column, with the Map in a new left column.
+
+### Rail parts
+
+1. An Extension can give a rail part. A rail part is one more element of a column, as a Module is, and it is added and removed in the same way: "Add module" lists the rail parts that are in no column next to the Modules that are in no column, and the menu of a rail part that shows has Remove ([Edit the status line and the rail](#edit-the-status-line-and-the-rail)). The top row has no buttons for the rail parts.
+2. The default layout has the Map and the Timeline. Flow, Radar, and the Pulse are not in it: add them with "Add module".
+3. The layout in `settings.json` (`railLayout`) holds what shows. A rail part or a Module that is in no column does not show.
+4. A rail part shows the Session of the active Tab.
+5. **From an older build:** an older build kept the switches "Info" (all Modules) and one switch for each rail part in the side store, and kept all parts in the layout. The first start of the new build changes this one time, so the rail shows what it showed: with Info off, the Modules leave the layout; a part that was off leaves the layout; a column that has nothing left goes away. The side store then marks the rail as changed (`parts_in_layout`). An older build that runs on the newer side store still reads its switches.
+6. `/context`, `/mcp`, `/tasks`, and a click on the Context Module of the status line show the rail. When the Module is in no column, it goes to the end of the last column.
+9. **Height drag:** Flow, Radar, the Pulse, and the Timeline have a handle at their lower edge. Drag it to set the height of the part. Each part has a minimum and a maximum height, and the column scrolls when its parts do not fit. A double-click on the handle sets the default height again. The side store keeps the height of each part. The charts of Flow, Radar, and the Pulse fill the height. The Timeline has the height of its content until you drag. In a taller part, its rows grow to fill the height, up to three times their height; the bars get no thicker than 28 px. In a lower part, its content scrolls. Each scroll box of the rail (a column, the stacked columns, and the content of a part) keeps the room of its scrollbar at all times (`scrollbar-gutter: stable`). So a scrollbar that shows or goes never changes the width of the content, and a part whose height follows its width, such as the legend of the Timeline that wraps, cannot resize in a loop. User feedback, 2026-11-27: the Timeline switched a few times a second between a layout with a scrollbar and one with none.
+
+### Modules in v1
+
+| Module | Header value |
+|---|---|
+| Context | The length and the window, such as `93k / 1M` |
+| Environment | - |
+| MCP servers | `3 on`, or `1 to fix` when a server failed or needs sign-in |
+| Background tasks | `1 running` |
+| Outputs | The number of files |
+| CPU, RAM, GPU, Network, Disk | The main value, such as `23%` ([System monitor](#system-monitor)) |
+
+- This is the default order. The "Add module" spot follows them. CPU, RAM, GPU, Network, and Disk are not in the default layout: add them with "Add module".
+- v1 has no Changes Module: the diff chip in the chat header opens the diff ([Diff pane](session-view.md#diff-pane)).
+- The Servers Module waits for the Browser pane (Later).
+
+### Context
+
+1. It works as in the Claude app.
+2. A thin bar across the Module shows the percent used, with the accent gradient of the Limit bars. Under it: the free space, the percent of usable, and the compact buffer, such as `874k free`, `11.6% of usable`, and `33k compact buffer`. A context that is larger than its window shows `0 free`.
+3. Under it: the breakdown by category, with a color dot, the tokens, and the percent for each category; the deferred rows; and lists that open out for each MCP tool, memory file, skill, and agent.
+   - **List sort:** the breakdown sorts by Category, Tokens, and Share. Each list that opens out sorts by Name and Tokens. With no sort, the breakdown shows the used rows, then the deferred rows ([Lists](#lists)).
+4. A memory file row opens the [Path menu](#path-menu).
+5. Data: `getContextUsage()` with full detail, at each turn end and when the Module opens. Its token-count requests are not billed.
+6. `/context` and a click on the Context Module of the status line show the rail, open this Module, and scroll the rail to it ([Prompt box](session-view.md#prompt-box)).
+
+| Category | Dot color |
+|---|---|
+| MCP tools | `#3987e5` |
+| System tools | `#d95926` |
+| Messages | `#199e70` |
+| Memory files | `#c98500` |
+| System prompt | `#8d8a84` |
+| Skills | `#6c6a66` |
+| MCP instructions | `#55534f` |
+| Autocompact buffer | `#403e3b` |
+| Free space | A ring of `#3d3d3d` |
+| Other categories | Muted greys |
+
+### Environment
+
+1. This PC, with the computer name on hover.
+2. The Project folder, with its path in faint text.
+3. The extra folders.
+4. The branch, with `main` or the worktree name in faint text.
+5. Each path opens the [Path menu](#path-menu).
+6. When an Engine runs, the Module also shows the Engine version ([Engine](architecture.md#engine)).
+
+### MCP servers
+
+1. Each server is a chip with a status dot, its name, and its tool count.
+2. The status dot: green `#78c18f` for connected, faint for pending, red `#e6554f` for failed, the accent `#f5733b` for needs sign-in, and a hollow ring for off.
+3. A click on a chip opens a menu:
+   - **Reconnect:** `reconnectMcpServer()`.
+   - **Turn off** or **Turn on:** `toggleMcpServer()`, as `/mcp` does.
+   - **Sign in,** for a server that needs it: a new Terminal of the terminal pane runs `claude mcp login <server>`. When the command succeeds, its Terminal closes, and the Harness reconnects the server with `reconnectMcpServer()`. When it fails, the Terminal stays open with the output ([Terminal pane](session-view.md#terminal-pane)).
+   - **Show error,** for a server that failed.
+4. Data: `mcpServerStatus()`, with the states `connected`, `pending`, `failed`, `needs-auth`, and `disabled`.
+
+### Background tasks
+
+1. Each running shell, subagent, workflow, monitor, and loop has a row: a live dot, its name, its run time, and Stop (`stopTask()`). The time when a loop runs next is on the [Later list](scope.md#later-list).
+2. The SDK sends no start time, so the Harness records the start time of each task in the side store.
+3. "N finished" opens out to the finished tasks, each with its result and its run time.
+4. A click on a task opens it in place:
+   - Shells and monitors show their last 8 KiB of output, live (`get_task_output`).
+   - Subagents and workflows show their last tool and their summary (`task_progress`).
+   - "Open output file" opens the [Path menu](#path-menu) of the task's `output_file`.
+5. Data: `background_tasks_changed` and the `task_*` messages.
+6. `/tasks` shows the rail, opens this Module, and scrolls the rail to it ([Prompt box](session-view.md#prompt-box)).
+
+### Outputs
+
+1. The files that Claude wrote (`Write`), sent (`SendUserFile`, in Claude app Sessions), or linked in a reply, newest first.
+2. 5 rows show, then "N more", up to 50 rows.
+3. A file inside the git repo of the Project shows only if it is a document or a media file: md, txt, pdf, docx, xlsx, pptx, csv, tsv, html, png, jpg, gif, webp, mp4, mov, webm, mp3, wav, or zip. So code edits stay in the diff.
+4. A row shows the file name and its folder in faint text. A click opens the file in its default app. An executable file (for example `.exe`, `.bat`, or `.lnk`) never starts from a click: Open shows it in Explorer, and its row says so. The row menu has the [Path menu](#path-menu).
+5. A file that no longer exists shows faint, marked "deleted".
+6. Data: the transcript. So this Module works for every Session.
+
+### Map
+
+The `lot-map` Extension gives the Map rail part. It ports the map of [lot-map](https://github.com/alexeyw/lot-map).
+
+1. A ring of 10 stations surrounds a core: You, Model, Memory, Files, Shell, Network, Browser, Agents, Skills, and Hooks. You is at the top. The core shows the model name with its number on its main line, such as "Opus 5.5", the effort under it with a capital first letter, such as "Max", and the context percent above. The model name and the effort come from the same data as the Model Module of the status line. When the effort is not known, the second line is empty. When the model is not known, or its short name is longer than 12 characters, the main line shows "Claude". The text size fits the name in the core, so "Sonnet 5.5" and "Fable 5.2" fit at each zoom step of the rail.
+2. A pulse flies from the core to a station when a call starts, and back when it ends. A refusal or an error shows red.
+3. A spoke grows thicker with use. A line joins the last stations of the main loop. Two clock hands grow around a station while a call runs. `×3` marks calls at once. A red dot counts the faults of a station since the last Prompt.
+4. The calls of a Subagent start from Agents. Each Subagent that still works circles Agents as a small dot. A Subagent stops at its end reply, at the result of its Agent call (not the launch result of a background Subagent), and at its task notification, also one that waits in the queue. A new line in its file makes it work again, but not a line from up to 1 s after its stop: the last tool result of a Subagent that ends with a tool call can have a time just after the result of its Agent call.
+5. The context ring turns amber at 70% and red at 90%. A model change rings the core and Model, and adds a feed row such as `opus 4.5 → sonnet 4.5`. One wide ring leaves the core when the answer is ready.
+6. Below the map: the current action, and the last 16 rows of the feed. Finished calls in a row at one station fold into one row with `+N`.
+7. A label holds a name, never content: the last two parts of a file path, the host of a web address, the description or the name of a shell command.
+8. Data: the transcript of the Session and its Subagent files, and the context percent. So the Map works for each Origin, also while the Session runs elsewhere. The engine server keeps the boards of the last 8 Sessions that you showed.
+9. Colors: the theme. The accent marks a call, the red marks a fault, and Memory has a calm color of its own.
+10. The map animates only while something moves and the window shows. With reduced motion, no pulse flies, and the states still show.
+
+### Timeline
+
+The `flame-chart` Extension gives the Timeline rail part: the Turn timeline of the Session. It is a timeline, not a flame chart: a flame chart stacks calls by depth, and this view shows spans on rows over time. The stored ID of the part stays `flame-chart.flame`, so a saved rail layout keeps it.
+
+1. It shows one Turn. The Turns are the Turns of the chat view: a Turn that a task notification or a command starts runs from that line. By default it shows the current Turn: the Turn that runs, or the last Turn when none runs. While the current Turn runs, the chart grows live, and a line marks now. A Prompt that you send in the Harness shows its new Turn at once, before the Engine writes the Prompt to the transcript. A Prompt that starts with `/` shows its Turn when the transcript gives it.
+2. The header has the older and the newer arrows, the Turn number with the count and the start time, such as "Turn 12 of 40 · 14:32", and the time of the Turn. On an older Turn, "Now" goes back to the current Turn. A new Session in the Tab shows its current Turn.
+3. Under a time axis, each row has its bars. The rows of the main agent come in this order, each only when it has bars: Model, Files, Shell, Web, Other, and Agents. Model time goes from the Prompt or the last tool result to the first tool call or the answer. Each tool call is one bar from its start to its end. Calls at once in one row take their own tracks, up to 4.
+4. The Model row splits each step of the model in two: a dark gray "waiting" bar from the Prompt or the tool result to the first sign of work of the model, and then the accent bar of the output, with the label "thinking", "step N", or "answer". While a Session of the Harness waits for the first sign of work, its running bar is gray. The first sign of work is the first thinking estimate above 0, or the first delta of text, thinking text, or tool input, in the reply stream of the Engine ([Pulse line](#pulse-line), item 3). `message_start` and an empty thinking block are no sign of work: the API can hold a request for minutes after them. Only a Session of the Harness has the stream. The engine server records the time of each first sign of work, so an older Turn keeps its gray bars after a restart. A Turn from before 2026-11-28 keeps its record of the start of the reply stream. A step with no record (a Turn from before the record, or a Session that ran elsewhere) shows one accent bar for its whole model time.
+5. Under Agents, each Subagent has its own row, with a nested Subagent one step further in. The row shows the span of the Subagent with its name and tool count, and its tool calls as thin bars inside it.
+6. A running bar is brighter and has a dot at its end. A failed call has a red edge.
+7. The share bar under the rows shows the share of the time of each main lane, with a legend. Waiting counts apart from Model.
+8. A pointer on a bar shows the tool, its short label, and how long it took. A gray bar shows "Waiting for the model". A click on a tool bar goes to that tool call in the chat view. A click on a call of a Subagent, or on its row, goes to the Agent call that started it. A Model bar has no click.
+9. A label holds a name, never content, as in the Map.
+10. Empty states: "Open a Session to see its Turns" with no Session, "This Session has no transcript yet", and "No Turn yet".
+11. Data: the transcript of the Session and its Subagent files, read one time and then kept up to date from the new lines, the Prompts that you send in the Harness, and the first signs of work from the `output` core service. The engine server keeps the Turns of the last 8 Sessions that you showed. When the Session is idle, an open Turn shows as ended at its last line.
+12. The chart animates only while the Turn runs and the window shows. With reduced motion, it updates one time each second.
+
+### No Engine
+
+1. A Session has no Engine before its first Prompt in the Harness, while it runs in the Claude app or a CLI, and in the Terminal fallback.
+2. Then the Context ring and header, the Environment Module, and the Outputs Module come from the transcript.
+3. The Context breakdown, the MCP servers Module, and the Background tasks Module show "Shows when the Session runs here".
+4. The rail never starts an Engine.
+
+Sources: [#20](https://github.com/HaroldasKogstas/Harness/issues/20) (with the comments of #27 and #26), [#13](https://github.com/HaroldasKogstas/Harness/issues/13), [#26](https://github.com/HaroldasKogstas/Harness/issues/26), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [ADR 0001](../../adr/0001-agent-sdk-engine.md), [GLOSSARY.md](../../../GLOSSARY.md) (Session rail).
+
+## Agents page
+
+The `agents` Extension gives the Agents page. It shows what all agents do now: the main agent of each live Session and its Subagents. It takes the function of [agent-flow](https://github.com/patoles/agent-flow) in the look of the Harness, with no code of it, and it adds no hook.
+
+### Live Sessions
+
+- A Session is live while its Session state is Running, while it is Busy, while it waits for a permission, a question, or a plan, or while the session registry has a live process for it (a CLI, the Claude app, or an Engine). An error or a cut-off with no process is not live.
+- The Flow view shows only live Sessions. The Radar view also shows each Session with activity in the last 2 hours.
+
+### Flow view
+
+1. The default view. All live Sessions are on one canvas, side by side, in rows. The width of a row follows the shape of the canvas, so "Fit all" shows the boxes as large as it can. The oldest Session comes first, so a box does not jump when a state changes.
+2. One box for the main agent of each Session, and one box for each Subagent. A connector goes from a parent to each child. A Subagent that a Subagent starts sits one level lower. More than 4 children of one parent wrap into rows of 4 under it, and the connectors run in the gaps between the boxes.
+3. A box shows: the state dot, the name (the Session name, or the description of the Subagent), the kind of agent at the top right, what the agent does now (the tool and its short label, with the time that it runs, or "Thinking"), the state, the token count, the number of tool calls, and the last 4 tool calls with their times.
+   Kind of agent: for a Subagent, its agent type, its model, and its effort, for example "Explore · Haiku 4.5 · low". For the main agent, the model and the effort of the Session, as in the Turn footer: "Fable 5.2 · max". The model and the effort of a Subagent come from its last reply. Before its first reply, they come from the `model` and `effort` inputs of its Agent call. A value that the data does not give stays hidden: the Harness does not guess the effort of an agent definition or of the parent. The values of the main agent come from the context data of the Session, so a model that you chose in the Harness shows before the next reply. The values take at most half of the row, so the name stays readable. When the room is short, the model of a Subagent goes first, then the agent type is cut. A hover shows all values.
+4. Subagents: each Subagent that runs now, and each Subagent that started in the Turn that runs. The Turns are the Turns of the chat view, so a task notification after the end of a Turn starts a new Turn. A Subagent that ended shows dimmed until the Turn ends. After the Turn, only a Subagent that still runs stays, such as a background Subagent. A Subagent runs while its last reply is not a turn end, no Esc marker came, and its Session is Busy or Running. It also ends at the result of its Agent call (not the launch result of a background Subagent) and at its task notification, also one that waits in the queue, because the file of a Subagent often has no last reply. A new line in its file makes it run again.
+5. Token count: the context size at the last reply of the agent, as on the Subagent lanes of the chat view.
+6. Motion: a box that works has a glow that breathes. The connector to a child that works is dashed in the accent color, the dashes flow to the child, and a live dot travels along it with a short trail that fades. Each time the dot reaches the child, the child box blinks in brightness one time: a quick rise and a soft fall, at most 3% lighter. The Flow part does the same. With reduced motion, the glow, the flow, the dot, and the blink stop, and the colors stay.
+7. Timeline: a strip under the canvas has one row per live Session with its tool calls of the last 10 minutes. A call is a bar from its start to its end: the main agent on the top half, the Subagents on the bottom half, a call that runs now in the live color, and a failed call as a full-height red tick.
+8. The canvas pans with a drag and zooms with the wheel, around the pointer, from 15% to 200%. "Fit all" shows all boxes. Until you pan or zoom, the canvas fits all boxes after each change.
+9. A click on a box or on a row name of the timeline opens its Session in the active Tab. Ctrl+click and a middle-click open a new Tab.
+10. With no live Session, the view shows "No Session is live".
+
+### Radar view
+
+1. A radar as in the Fleet radar mockup. Each Session is a blip. The distance from the center is the idle time, on rings at now, 5 min, 30 min, and 2 h. A Session that runs sits inside the "now" ring and moves a little. The angle comes from the Session ID, so a blip keeps its place.
+2. A sweep turns once in 4 s. A blip and its name glow when the sweep passes. A Session that needs you sends out a ring.
+3. The colors are the colors of the state dots: Running in the live color, Needs you in the accent, Unread in the Unread color, and Idle faint. A legend with the count of each state shows under the radar.
+4. A hover shows the name, the model and the effort of the Session, the state, and the idle time. A click opens the Session, as on the Flow view.
+5. With reduced motion, the sweep and the motion stop, and the radar draws again every 5 s.
+
+### Flow and Radar rail parts
+
+1. The `agents` Extension also gives two rail parts: Flow and Radar. They are not in the default layout. Add them with "Add module" ([Rail parts](#rail-parts)).
+2. Flow shows the Session of the active Tab: its main agent and its Subagents, with the rules of the Flow view. It shows the Session also when the Session is not live. A switch at the top of the part, "This Session" or "All live", shows all live Sessions instead. The Extension keeps the switch in its `flowPart` setting.
+3. The part is narrow, so the boxes stack in a list. Each child sits under its parent, one step to the right. Its connector goes down from the parent and into the left edge of the child. The boxes fill the width of the part, and each box shows the last 2 tool calls. Until you pan or zoom, the canvas fits the width of the list and shows its top. Pan, zoom, and "Fit all" work as in the Flow view. The part has no timeline strip.
+4. Radar shows the Radar view at the size of the part.
+5. A click on a box or a blip opens its Session, as on the page.
+6. The default height is 440 px for Flow and 360 px for Radar. Both keep at least 200 px.
+
+### Data and cost
+
+- The engine server reads a live Session once, through the shared transcript reader, from its last Prompt (at most 3000 lines) and with its Subagent files of that Turn. After that, it applies only the new lines of the line events. A new Subagent reads its small `.meta.json` file for its name and its parent.
+- The engine server does this work only while the Flow view or the Flow part shows: when no read of the data of a view comes for 30 s after a change, the view counts as closed. With no view open, the engine server drops its state and skips the line events. The Flow part of one Session reads only that Session.
+- The UI gets at most about 3 updates each second.
+
+## Later seams
+
+| Later item | What v1 keeps |
+|---|---|
+| Split view: two Tabs side by side ([#12](https://github.com/HaroldasKogstas/Harness/issues/12)) | Each Tab has its own Session view and page state. The rule of one Session, one Tab already checks all Tabs. |
+| Pop-out windows, each with its own Tab row ([#12](https://github.com/HaroldasKogstas/Harness/issues/12)) | The side store keeps each Tab as a row with its order, so a window column can join (migrations only add). The rule of one Session, one Tab, the seen rule, and the status line already use the active Tab of a focused window. |
+| Your own Sections ([#16](https://github.com/HaroldasKogstas/Harness/issues/16)) | A Section is one more Module in the Sidebar, so the layout does not change. |
+| The Scheduled section ([v1 cut](../../v1-cut.md)) | One more Sidebar Module. |
+| The Servers Module, with the Browser pane ([#20](https://github.com/HaroldasKogstas/Harness/issues/20)) | Rail Modules come from Extensions, and "Add module" lists them. |
+| A Changes Module with PR rows, with the PR tools ([#20](https://github.com/HaroldasKogstas/Harness/issues/20), [#26](https://github.com/HaroldasKogstas/Harness/issues/26)) | The same. The diff chip stays in the chat header. |
+| The PR tools: PR status, Auto-fix, Merge when ready, Create PR, and Sync with base branch ([v1 cut](../../v1-cut.md), group 26) | They join as Extensions: PR rows in the Changes Module, Session menu items (the command kind), and chat header items (the kind of the diff chip). Auto-archive, which comes with the PR tools, sets the Archived Mark that v1 has. |
+| The switches of claude.ai connectors for each Session ([v1 cut](../../v1-cut.md), group 9; the connectors already load) | The MCP servers Module shows each server as a chip with a menu. A connector is one more chip, and its switch is one more menu item, as Turn off and Turn on are. |
+| The Remote Control switch (item 16) and saved environments in the Environment Module ([#20](https://github.com/HaroldasKogstas/Harness/issues/20)) | The Environment Module is an Extension Module, so a new row needs no layout change. |
+| The tasks pane ([#20](https://github.com/HaroldasKogstas/Harness/issues/20)) | A task already opens in place. The pane kind that the Diff pane adds to `extension-api` can hold the full view. |
+| Modules from the plugin API ([#20](https://github.com/HaroldasKogstas/Harness/issues/20), [ADR 0006](../../adr/0006-core-extensions-and-builds.md)) | `extension-api` is the plugin API. Each Module renders in its own error boundary. The layouts in `settings.json` name Modules by ID, and the Harness skips an ID that it does not know. |
+| The browser, file, plan, tasks, and subagent panes ([v1 cut](../../v1-cut.md)) | They use the pane kind of the Diff pane, right of the chat. |
+| The theme picker ([v1 cut](../../v1-cut.md)) | Every color is a CSS variable, so a theme is one more set of values. |
+| Session color ([v1 cut](../../v1-cut.md)) | The Tab, the row, and the status line take their colors from CSS variables. A color for each Session is one more side store field. |
+| The Customize page ([v1 cut](../../v1-cut.md)) | A page is an Extension kind, and a Tab shows it. |
+| The command palette ([v1 cut](../../v1-cut.md)) | Ctrl+Q stays free. Each window action is one row of the key map ([Key map](settings-and-keys.md#key-map)). |
+| Session presets ([#23](https://github.com/HaroldasKogstas/Harness/issues/23), [v1 cut](../../v1-cut.md)) | The New Session page action kind of the contract ([Code layout](architecture.md#code-layout)). |
+| The other launch flags ([v1 cut](../../v1-cut.md)) | The side store keeps the launch options of each Session, so a new option is one more field. |
+| Branch prefix and names of worktrees ([v1 cut](../../v1-cut.md)) | One place names the worktree folder and its branch ([Worktree](#worktree)). |
+| Saved local environments ([v1 cut](../../v1-cut.md)) | The New Session page and the Environment Module are their places. |
+| Child Sessions that the Harness starts ([#18](https://github.com/HaroldasKogstas/Harness/issues/18), [v1 cut](../../v1-cut.md)) | Nested rows and the Fork tree show child Sessions with no change. |
+| Multi-device (item 16) | The Device Flair is in v1 (off by default), and each Session has a Device. |
+| The animated agent view (item 9) | It can be a page or a Module of an Extension. The `task_*` messages and the Session states can feed it. |
+
+## Check before coding
+
+| Fact to check | If it fails |
+|---|---|
+| Whether the token-count requests of `getContextUsage()` with full detail count against the Limits. | Use `getContextUsage()` with summary detail at each turn end: it sends no requests and estimates. Use full detail only while the Context Module is open. |
+| Whether `toggleMcpServer()` lasts after the Session ends, as `/mcp` does. | The side store keeps the servers that you turned off in each Session, and the Harness turns them off again in each new Engine. |
+| `get_task_output` is a control request. `getTaskOutput()` is in `sdk.mjs`, but not in the public types. | Show the end of the task's `output_file` in place of the live output. |
+| The end of a Turn for the work time of the Session clock when no `end_turn` or `stop_sequence` reply ends the Turn (Esc, an API error, a cut-off). | [Check before coding](search-and-stats.md#check-before-coding) |
+| The context window of a Session with no Engine. ccstatusline reads it from the CLI status input, else from a `[1m]` model ID, else it uses 200k. | The side store keeps the last window that `getContextUsage()` reported for each Session. With none, the Harness uses the default window of the model in its price table. |
+| How often `rate_limit_event` comes, and whether it always has `utilization`. | [Limits](search-and-stats.md#limits) |
+| Whether Windows 11 keeps its snap layouts on the window buttons of a window with no frame. | Use the window buttons that Electron's `titleBarOverlay` draws, in the H12 colors. |

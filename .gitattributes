@@ -1,0 +1,2 @@
+.githooks/* text eol=lf
+extensions/*/fixtures/** text eol=lf

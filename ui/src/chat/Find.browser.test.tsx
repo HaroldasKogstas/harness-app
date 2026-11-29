@@ -1,0 +1,234 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import { keyMap } from '@harness/protocol/keys';
+import type { ChatFocus, ChatRow, ChatUpdate, FindHit } from '@harness/protocol/chat';
+import '../index.css';
+import { KeyMap } from '../keys.tsx';
+import { ChatView } from './ChatView.tsx';
+import { nearestHit } from './Find.tsx';
+
+afterEach(cleanup);
+
+const header = { project: { path: 'C:\\work\\demo', name: 'demo', folderGone: false }, branch: 'main', origin: 'cli' as const, start: null, version: null };
+
+const rows: ChatRow[] = [
+  { kind: 'prompt', id: 'p0', text: 'Find the zebra', time: null, pastes: [] },
+  {
+    kind: 'turn',
+    id: 'turn-p0',
+    work: [{ kind: 'thinking', id: 't1', text: 'The zebra thinks.', ms: 1000 }],
+    counts: { tools: 0, subagents: 0, thinking: 1, thinkingMs: 1000, errors: 0 },
+    reply: 'A short reply.',
+    end: 'reply',
+    ms: 1000,
+    model: null,
+    finished: null,
+    outputTokens: null,
+    started: null,
+  },
+  { kind: 'command', id: 'c1', command: '/doctor', output: 'All checks pass.\nThe zebra is fine.', time: null },
+];
+
+const hits: FindHit[] = [
+  { target: 'p0', row: 'p0', mark: 'p0', you: true },
+  { target: 't1#0', row: 'turn-p0', mark: 't1' },
+  { target: 'item:c1', row: 'c1', mark: 'c1' },
+];
+
+const focusOf: Record<string, Omit<ChatFocus, 'id'>> = {
+  p0: { row: 'p0', offset: null, open: false, folds: [] },
+  't1#0': { row: 'turn-p0', offset: null, open: true, folds: ['t1'] },
+  'item:c1': { row: 'c1', offset: null, open: false, folds: ['c1'] },
+};
+
+function renderChat(found: FindHit[], find?: { query: string; id: number }, shown: ChatRow[] = rows, focuses: Record<string, Omit<ChatFocus, 'id'>> = focusOf): { jumps: string[]; queries: string[] } {
+  const jumps: string[] = [];
+  const queries: string[] = [];
+  let listener: ((update: ChatUpdate) => void) | undefined;
+  const update = (focus: ChatFocus | null): void => listener?.({ header, rows: shown, order: shown.map((row) => row.id), live: null, focus, view: 'normal', width: 'text' });
+  const link = {
+    output: async () => null,
+    view: () => {},
+    scroll: () => {},
+    jump(_sessionId: string, target: string) {
+      jumps.push(target);
+      const focus = focuses[target];
+      if (focus !== undefined) setTimeout(() => act(() => update({ id: jumps.length, ...focus })));
+    },
+    watch(_sessionId: string, next: (update: ChatUpdate) => void) {
+      listener = next;
+      return {
+        stop: () => {},
+        load: () => {},
+        find: async (query: string) => {
+          queries.push(query);
+          return found;
+        },
+      };
+    },
+  };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <div style={{ display: 'flex', height: '600px', width: '900px' }}>
+        <ChatView link={link} sessionId="s1" find={find} />
+      </div>
+    </KeyMap>,
+  );
+  act(() => update(null));
+  return { jumps, queries };
+}
+
+const current = (): string => [...(CSS.highlights.get('find-current') ?? [])].map((range) => range.toString()).join();
+
+const currentIn = (selector: string): boolean => [...(CSS.highlights.get('find-current') ?? [])].some((range) => document.querySelector(selector)?.contains(range.startContainer) === true);
+
+test('Ctrl+F opens the Find bar; the hits come from the search call, Enter and F3 step through them and open the folds that hold them, and Esc closes the bar', async () => {
+  const { jumps, queries } = renderChat(hits);
+  screen.getByTestId('chat-scroll').focus();
+
+  await userEvent.keyboard('{Control>}f{/Control}');
+  const field = await vi.waitFor(() => screen.getByRole('textbox', { name: 'Find in this Session' }));
+  await vi.waitFor(() => expect(document.activeElement).toBe(field));
+  await userEvent.fill(field, 'ZEBRA');
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 3'));
+  expect(queries.at(-1)).toBe('ZEBRA');
+  expect(jumps).toEqual(['p0']);
+  await vi.waitFor(() => expect(currentIn('[data-row="p0"]')).toBe(true));
+  expect(current()).toBe('zebra');
+  expect(CSS.highlights.get('find-hit')?.size).toBe(1);
+
+  await userEvent.keyboard('{Enter}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 3'));
+  await vi.waitFor(() => expect(currentIn('[data-find="t1"]')).toBe(true));
+  await vi.waitFor(() => expect(current()).toBe('zebra'));
+  expect(screen.getByText('The zebra thinks.')).toBeTruthy();
+
+  screen.getByTestId('chat-scroll').focus();
+  await userEvent.keyboard('{F3}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('3 of 3'));
+  await vi.waitFor(() => expect(currentIn('[data-row="c1"]')).toBe(true));
+  await vi.waitFor(() => expect(CSS.highlights.get('find-hit')?.size).toBe(3));
+
+  field.focus();
+  await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 3'));
+  expect(jumps).toEqual(['p0', 't1#0', 'item:c1', 't1#0']);
+
+  await userEvent.keyboard('{Escape}');
+  await vi.waitFor(() => expect(screen.queryByTestId('find-bar')).toBeNull());
+  expect(CSS.highlights.has('find-hit')).toBe(false);
+
+  screen.getByTestId('chat-scroll').focus();
+  await userEvent.keyboard('{Control>}f{/Control}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-bar')).toBeTruthy());
+  screen.getByTestId('chat-scroll').focus();
+  await userEvent.keyboard('{Escape}');
+  await vi.waitFor(() => expect(screen.queryByTestId('find-bar')).toBeNull());
+});
+
+test('a step shows each hit: a hit in a note of the Work marks the word, and a hit in a tool input that no view shows marks the line of that tool call', async () => {
+  const tool = { kind: 'tool' as const, id: 'toolu_z', name: 'Bash', label: 'Bash', argument: 'python bench.py', result: 'exit 0', error: false, errorText: null, quiet: false, subagent: null, details: null, time: null, outputFile: null, tail: null };
+  const shown: ChatRow[] = [
+    { kind: 'prompt', id: 'p0', text: 'Run it', time: null, pastes: [] },
+    {
+      kind: 'turn',
+      id: 'turn-p0',
+      work: [{ kind: 'note', id: 'n1', text: 'Now the zebra test.' }, tool],
+      counts: { tools: 1, subagents: 0, thinking: 0, thinkingMs: 0, errors: 0 },
+      reply: 'Done.',
+      end: 'reply',
+      ms: 1000,
+      model: null,
+      finished: null,
+      outputTokens: null,
+      started: null,
+    },
+  ];
+  const found: FindHit[] = [
+    { target: 'n1#0', row: 'turn-p0', mark: 'n1' },
+    { target: 'item:toolu_z', row: 'turn-p0', mark: 'toolu_z' },
+  ];
+  const focuses = { 'n1#0': { row: 'turn-p0', offset: null, open: true, folds: ['n1'] }, 'item:toolu_z': { row: 'turn-p0', offset: null, open: true, folds: ['toolu_z'] } };
+  renderChat(found, undefined, shown, focuses);
+  screen.getByTestId('chat-scroll').focus();
+  await userEvent.keyboard('{Control>}f{/Control}');
+  await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Find in this Session' })));
+  await userEvent.keyboard('zebra');
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 2'));
+  await vi.waitFor(() => expect(current()).toBe('zebra'));
+  expect(currentIn('[data-find="n1"]')).toBe(true);
+
+  await userEvent.keyboard('{Enter}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 2'));
+  await vi.waitFor(() => expect(currentIn('[data-find="toolu_z"]')).toBe(true));
+  expect(current()).toContain('python bench.py');
+});
+
+test('the Find button of the chat header opens the bar, and a query with no hits shows "No hits"', async () => {
+  const { jumps } = renderChat([]);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+  await userEvent.keyboard('nothing');
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('No hits'));
+  expect(jumps).toEqual([]);
+  expect(screen.getByRole('button', { name: 'Next hit' })).toHaveProperty('disabled', true);
+});
+
+test('a search hit opens the chat view with the Find bar open, filled with the query, at the first hit', async () => {
+  const { jumps, queries } = renderChat(hits, { query: 'zebra', id: 1 });
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 3'));
+  expect(screen.getByRole('textbox', { name: 'Find in this Session' })).toHaveProperty('value', 'zebra');
+  expect(queries).toEqual(['zebra']);
+  expect(jumps).toEqual(['p0']);
+});
+
+test('the find text of a search hit applies one time: a later visit of the Tab mounts the chat view again with no Find bar and no jump', async () => {
+  const find = { query: 'zebra', id: 2 };
+  renderChat(hits, find);
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 3'));
+  await userEvent.click(screen.getByRole('button', { name: 'Close the Find bar' }));
+  cleanup();
+
+  const { jumps, queries } = renderChat(hits, find);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(screen.queryByTestId('find-bar')).toBeNull();
+  expect(queries).toEqual([]);
+  expect(jumps).toEqual([]);
+});
+
+test('the nearest hit after a change of the scope is the first hit at or below the top of the view; a hit that is not loaded counts as above or below by its place in the list', () => {
+  expect(nearestHit([0, 2, 5], 3)).toBe(2);
+  expect(nearestHit([0, 2, 5], 2)).toBe(1);
+  expect(nearestHit([0, 2], 4)).toBe(1);
+  expect(nearestHit([null, 1, null], 3)).toBe(2);
+  expect(nearestHit([null, null, 4], 1)).toBe(2);
+  expect(nearestHit([null, null], 1)).toBeNull();
+});
+
+test('the scope of the Find bar: You keeps only the hits in your Prompts, Claude the others, the count and the marks follow it, and a click gives the focus back to the field', async () => {
+  renderChat(hits);
+  screen.getByTestId('chat-scroll').focus();
+  await userEvent.keyboard('{Control>}f{/Control}');
+  const field = await vi.waitFor(() => screen.getByRole('textbox', { name: 'Find in this Session' }));
+  await vi.waitFor(() => expect(document.activeElement).toBe(field));
+  await userEvent.keyboard('zebra');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 3'));
+
+  await userEvent.click(screen.getByRole('button', { name: 'Claude' }));
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toMatch(/^\d of 2$/));
+  expect(document.activeElement).toBe(field);
+  await vi.waitFor(() => expect([...(CSS.highlights.get('find-hit') ?? [])].some((range) => document.querySelector('[data-testid="prompt-body"]')?.contains(range.startContainer) === true)).toBe(false));
+
+  await userEvent.click(screen.getByRole('button', { name: 'You' }));
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
+  await vi.waitFor(() => expect(CSS.highlights.get('find-hit')?.size).toBe(1));
+  expect(currentIn('[data-row="p0"]')).toBe(true);
+  expect(screen.getByRole('button', { name: 'You' }).getAttribute('aria-pressed')).toBe('true');
+  await userEvent.click(screen.getByRole('button', { name: 'All' }));
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toMatch(/ of 3$/));
+});

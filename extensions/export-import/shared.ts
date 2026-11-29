@@ -1,0 +1,32 @@
+import { defineShared, z } from '@harness/extension-api';
+
+export const Format = z.enum(['markdown', 'bundle']);
+
+export type Format = z.infer<typeof Format>;
+
+const Link = z.union([z.object({ kind: z.literal('fork'), source: z.string(), forkPoint: z.string().nullable() }), z.object({ kind: z.literal('child'), parent: z.string() })]);
+
+const ImportPlan = z.object({
+  kind: z.enum(['bundle', 'jsonl']),
+  sessionId: z.string(),
+  name: z.string().nullable(),
+  origin: z.enum(['app', 'cli', 'rider', 'harness']),
+  device: z.string().nullable(),
+  link: Link.nullable(),
+  engineVersion: z.string().nullable(),
+  cwd: z.string().nullable(),
+  size: z.number(),
+  file: z.string(),
+  folder: z.string().nullable(),
+  taken: z.boolean(),
+});
+
+export const shared = defineShared({
+  actions: {
+    defaults: { input: z.object({ sessionId: z.string(), format: Format }), output: z.object({ menu: z.string(), cli: z.string() }) },
+    write: { input: z.object({ sessionId: z.string(), format: Format, file: z.string(), from: z.enum(['menu', 'slash', 'slash-dialog']) }), output: z.object({ path: z.string() }) },
+    text: { input: z.object({ sessionId: z.string() }), output: z.object({ text: z.string() }) },
+    inspect: { input: z.object({ file: z.string() }), output: ImportPlan },
+    run: { input: z.object({ file: z.string(), folder: z.string(), copy: z.boolean() }), output: z.object({ sessionId: z.string() }) },
+  },
+});

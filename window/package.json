@@ -1,0 +1,13 @@
+{
+  "name": "@harness/window",
+  "private": true,
+  "type": "module",
+  "main": "src/main.ts",
+  "dependencies": {
+    "@harness/protocol": "*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "electron": "45.2.1"
+  }
+}

@@ -1,0 +1,44 @@
+import { allSearchFilters, allTime, DateRangeSchema, defineShared, searchKinds, searchSorts, SearchFiltersSchema, SearchListRequestSchema, z } from '@harness/extension-api';
+
+export const Choices = z.object({ scope: z.array(z.enum(searchKinds)), sort: z.enum(searchSorts), reversed: z.boolean(), filters: SearchFiltersSchema, noProjects: z.boolean(), date: DateRangeSchema });
+
+export type Choices = z.infer<typeof Choices>;
+
+export const defaultChoices: Choices = { scope: [...searchKinds], sort: 'activity', reversed: false, filters: allSearchFilters, noProjects: false, date: allTime };
+
+export const PageState = Choices.extend({ main: z.string(), name: z.string(), scroll: z.number(), parts: z.number().int().min(1) });
+
+export type PageState = z.infer<typeof PageState>;
+
+const Snippet = z.object({ kind: z.enum(searchKinds), text: z.string(), marks: z.array(z.tuple([z.number(), z.number()])), sidePath: z.boolean() });
+
+const BaseResult = z.object({
+  sessionId: z.string(),
+  origin: z.enum(['app', 'cli', 'rider', 'harness']),
+  name: z.string().nullable(),
+  archived: z.boolean(),
+  unimportant: z.boolean(),
+  project: z.object({ name: z.string(), path: z.string() }).nullable(),
+  lastActivity: z.number().nullable(),
+  created: z.number().nullable(),
+  length: z.number(),
+  size: z.number(),
+  hits: z.number(),
+  snippets: z.array(Snippet),
+});
+
+const Result = BaseResult.extend({ forks: z.array(BaseResult).optional() });
+
+export const List = z.object({ results: z.array(Result), total: z.number(), resultProjects: z.number(), part: z.number(), projects: z.array(z.object({ path: z.string(), name: z.string(), sessions: z.number() })) });
+
+export const shared = defineShared({
+  data: {
+    progress: { scope: 'all', schema: z.object({ building: z.boolean(), done: z.number(), total: z.number(), down: z.boolean().optional() }) },
+    last: { scope: 'all', schema: Choices.nullable() },
+    changes: { scope: 'all', schema: z.number() },
+  },
+  actions: {
+    list: { input: SearchListRequestSchema, output: List },
+    remember: { input: Choices, output: z.object({}) },
+  },
+});

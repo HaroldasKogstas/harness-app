@@ -1,0 +1,644 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import type { DiffLine, DiffViewProps } from '@harness/extension-api';
+import { flatLines, floatTop, linesOfRows, partners, rowsOfLines, sideBySide, startsChange, wordMarks, type Range, type Span } from './model.ts';
+import { languageOf, plainText, syntaxJobs, type Token } from './syntax.ts';
+import { useLineSelect } from './select.ts';
+
+export { flatLines } from './model.ts';
+
+const windowFrom = 1500;
+const syntaxMax = 20_000;
+const syncSyntax = 3000;
+const overscan = 600;
+const sliceMs = 12;
+
+type Row = { kind: 'hunk'; hunk: number } | { kind: 'line'; left: number | null; right: number | null };
+
+type Layer = { ranges: ReadonlyArray<{ start: number; end: number; className: string }> };
+
+type Block = { start: number; end: number; removed: boolean; added: boolean };
+
+type Float = { top: number; right: number; boxTop: number; boxBottom: number };
+
+const floatHeight = 22;
+
+const sign = { '+': '+', '-': '−', ' ': ' ' } as const;
+
+const eolClass = { crlf: "after:text-faint after:content-['␍␊']", lf: "after:text-faint after:content-['␊']" } as const;
+
+const spaceClass = 'bg-[radial-gradient(circle,var(--faint)_0.09em,transparent_0.11em)] bg-[length:1ch_100%]';
+
+const tabClass = "relative before:absolute before:left-0 before:text-faint before:content-['→']";
+
+const markClass = { '-': 'rounded-[2px] bg-red/25', '+': 'rounded-[2px] bg-green/25', ' ': '' } as const;
+
+const hitClass = 'rounded-[2px] bg-acc2/40';
+
+const gapClass = 'bg-[repeating-linear-gradient(135deg,var(--line2)_0_1px,transparent_1px_7px)]';
+
+function kindClass(kind: DiffLine['kind'], colored: boolean, selected: boolean): string {
+  const fill = selected ? 'bg-acc2/20' : kind === '+' ? 'bg-green/10' : kind === '-' ? 'bg-red/7' : '';
+  const text = colored ? 'text-text' : kind === '+' ? 'text-green' : kind === '-' ? 'text-red' : 'text-muted';
+  return `${fill} ${text}`;
+}
+
+function rowsOf(lines: readonly DiffLine[], layout: DiffViewProps['layout']): Row[] {
+  const rows: Row[] = [];
+  let hunk = -1;
+  const header = (index: number): void => {
+    const at = lines[index]?.hunk ?? hunk;
+    if (at !== hunk) rows.push({ kind: 'hunk', hunk: at });
+    hunk = at;
+  };
+  if (layout === 'unified') {
+    lines.forEach((_, index) => {
+      header(index);
+      rows.push({ kind: 'line', left: index, right: index });
+    });
+  } else {
+    for (const pair of sideBySide(lines)) {
+      header((pair.left ?? pair.right) as number);
+      rows.push({ kind: 'line', ...pair });
+    }
+  }
+  return rows;
+}
+
+function widthOf(text: string, tab: number): number {
+  let width = 0;
+  for (const char of text) width += char === '\t' ? tab - (width % tab) : 1;
+  return width;
+}
+
+function hitsIn(text: string, query: string): Array<{ start: number; end: number; className: string }> {
+  const found: Array<{ start: number; end: number; className: string }> = [];
+  if (query === '') return found;
+  const lower = text.toLowerCase();
+  for (let at = lower.indexOf(query); at !== -1; at = lower.indexOf(query, at + query.length)) found.push({ start: at, end: at + query.length, className: hitClass });
+  return found;
+}
+
+function spaced(text: string, key: number): ReactNode {
+  return text.split(/( +|\t)/u).map((part, index) =>
+    part === '' ? null : part === '\t' ? (
+      <span key={`${key}.${index}`} className={tabClass}>
+        {part}
+      </span>
+    ) : part.trim() === '' ? (
+      <span key={`${key}.${index}`} className={spaceClass}>
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
+
+function decorated(text: string, layers: readonly Layer[], whitespace: boolean): ReactNode {
+  const points = new Set([0, text.length]);
+  for (const layer of layers) for (const range of layer.ranges) points.add(Math.max(0, Math.min(text.length, range.start))).add(Math.max(0, Math.min(text.length, range.end)));
+  const cuts = [...points].sort((a, b) => a - b);
+  const parts: ReactNode[] = [];
+  for (let at = 0; at + 1 < cuts.length; at++) {
+    const start = cuts[at] as number;
+    const end = cuts[at + 1] as number;
+    const className = layers
+      .map((layer) => layer.ranges.find((range) => range.start <= start && range.end >= end)?.className ?? '')
+      .filter((name) => name !== '')
+      .join(' ');
+    const piece = text.slice(start, end);
+    const inner = whitespace ? spaced(piece, at) : piece;
+    if (className === '' && !whitespace && cuts.length === 2) return piece;
+    parts.push(
+      className === '' ? (
+        whitespace ? (
+          <span key={at}>{inner}</span>
+        ) : (
+          piece
+        )
+      ) : (
+        <span key={at} className={className}>
+          {inner}
+        </span>
+      ),
+    );
+  }
+  return parts;
+}
+
+function scrollerOf(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node !== null; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight) return node;
+  }
+  return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
+}
+
+function lastAtMost(offsets: Float64Array, value: number, count: number): number {
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if ((offsets[middle] as number) <= value) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
+function useSyntax(lines: readonly DiffLine[], language: string | null): ReadonlyArray<Token[] | undefined> | null {
+  const now = useMemo(() => {
+    if (language === null || lines.length > syncSyntax) return null;
+    const into: Array<Token[] | undefined> = [];
+    for (const job of syntaxJobs(lines, language, into)) job();
+    return into;
+  }, [lines, language]);
+  const [later, setLater] = useState<{ lines: readonly DiffLine[]; tokens: ReadonlyArray<Token[] | undefined> } | null>(null);
+  useEffect(() => {
+    if (language === null || lines.length <= syncSyntax) return;
+    const into: Array<Token[] | undefined> = [];
+    const jobs = syntaxJobs(lines, language, into);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run = (): void => {
+      const until = performance.now() + sliceMs;
+      while (jobs.length > 0 && performance.now() < until) jobs.shift()?.();
+      setLater({ lines, tokens: [...into] });
+      if (jobs.length > 0) timer = setTimeout(run, 0);
+    };
+    timer = setTimeout(run, 0);
+    return () => clearTimeout(timer);
+  }, [lines, language]);
+  return now ?? (later?.lines === lines ? later.tokens : null);
+}
+
+export function DiffView({
+  file,
+  layout,
+  wrap = false,
+  showWhitespace = false,
+  changeMarks = false,
+  wordMarks: wordMarksOn = true,
+  syntax = false,
+  fontSize = 12,
+  tabWidth,
+  controls,
+  query,
+  selection,
+  hunkActions,
+  lineSlot,
+  gutter,
+  onLineMenu,
+}: DiffViewProps) {
+  const lines = useMemo(() => flatLines(file), [file]);
+  const plain = file.hunks.length === 1 && lines.every((line) => line.kind === ' ');
+  const rows = useMemo(() => rowsOf(lines, layout).filter((row) => !plain || row.kind !== 'hunk'), [lines, layout, plain]);
+  const pairs = useMemo(() => partners(sideBySide(lines)), [lines]);
+  const language = syntax && lines.length <= syntaxMax ? languageOf(file.path, file.language) : null;
+  const tokens = useSyntax(lines, language);
+  const picker = useLineSelect(lines, selection);
+  const words = useMemo(() => new Map<number, Range[] | null>(), [lines]);
+  const tab = tabWidth ?? 8;
+  const widest = useMemo(() => {
+    let left = 0;
+    let right = 0;
+    for (const line of lines) {
+      const width = widthOf(plainText(line.text), tab);
+      if (line.kind !== '+') left = Math.max(left, width);
+      if (line.kind !== '-') right = Math.max(right, width);
+    }
+    return { left, right, all: Math.max(left, right) };
+  }, [lines, tab]);
+  const digits = String(lines.reduce((most, line) => Math.max(most, line.old ?? 0, line.now ?? 0), 0)).length;
+  const number = `max(40px,${digits + 1}ch)`;
+  const [findOpen, setFindOpen] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [hitAt, setHitAt] = useState(0);
+  const [current, setCurrent] = useState<number | null>(null);
+  const [own, setOwn] = useState(false);
+  const findBox = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const block = useRef<HTMLDivElement>(null);
+  const windowed = rows.length > windowFrom;
+  const estimate = fontSize * 1.55;
+  const heights = useMemo(() => new Float64Array(rows.length).fill(estimate), [rows, estimate]);
+  const [measured, setMeasured] = useState(0);
+  const offsets = useMemo(() => {
+    const out = new Float64Array(rows.length + 1);
+    for (let at = 0; at < rows.length; at++) out[at + 1] = (out[at] as number) + (heights[at] as number);
+    return out;
+  }, [heights, measured]);
+  const [range, setRange] = useState<readonly [number, number]>([0, 80]);
+  const total = offsets[rows.length] as number;
+  const [hover, setHover] = useState<number | null>(null);
+  const [float, setFloat] = useState<Float | null>(null);
+  const actionsOn = hunkActions !== undefined && hunkActions.length > 0;
+
+  const searched = (findOpen ? findText : (query ?? '')).toLowerCase();
+  const lineOf = (index: number | null): DiffLine | undefined => (index === null ? undefined : lines[index]);
+  const matches = (row: Row): boolean => searched !== '' && row.kind === 'line' && [lineOf(row.left), lineOf(row.right)].some((line) => line !== undefined && line.text.toLowerCase().includes(searched));
+  const hits = useMemo(() => (searched === '' ? [] : rows.flatMap((row, at) => (matches(row) ? [at] : []))), [rows, searched]);
+  const isChange = (row: Row): boolean => row.kind === 'line' && !(row.left === row.right && lineOf(row.left)?.kind === ' ');
+  const changeRows = useMemo(() => rows.flatMap((row, at) => (row.kind === 'line' && (startsChange(lines, row.left ?? -1) || startsChange(lines, row.right ?? -1)) ? [at] : [])), [rows, lines]);
+  const blocks = useMemo(() => {
+    const found: Block[] = [];
+    rows.forEach((row, at) => {
+      if (!isChange(row) || row.kind !== 'line') return;
+      const last = found.at(-1);
+      const piece = { removed: lineOf(row.left)?.kind === '-', added: lineOf(row.right)?.kind === '+' };
+      if (last !== undefined && last.end === at) {
+        last.end = at + 1;
+        last.removed ||= piece.removed;
+        last.added ||= piece.added;
+      } else found.push({ start: at, end: at + 1, ...piece });
+    });
+    return found;
+  }, [rows, lines]);
+  const lineRows = useMemo(() => rows.map((row) => (row.kind === 'line' ? row : null)), [rows]);
+  const blockAt = useMemo(() => {
+    const found = new Map<number, number>();
+    blocks.forEach((item, at) => {
+      for (let row = item.start; row < item.end; row++) found.set(row, at);
+    });
+    return found;
+  }, [blocks]);
+  const picked = selection !== undefined && selection.lines.size > 0 ? selection.lines : null;
+  const target = useMemo((): { span: Span; lines: number[] } | null => {
+    if (!actionsOn) return null;
+    if (picked !== null) {
+      const span = rowsOfLines(lineRows, picked);
+      return span === null ? null : { span, lines: [...picked].sort((a, b) => a - b) };
+    }
+    const block = hover === null ? undefined : blocks[hover];
+    return block === undefined ? null : { span: block, lines: linesOfRows(lineRows, lines, block) };
+  }, [actionsOn, picked, hover, blocks, lineRows, lines]);
+
+  const placeFloat = (): void => {
+    const box = root.current;
+    const area = content.current;
+    if (target === null || box === null || area === null) return setFloat((before) => (before === null ? before : null));
+    const rootRect = box.getBoundingClientRect();
+    const scale = box.offsetHeight > 0 ? rootRect.height / box.offsetHeight : 1;
+    const outer = scrollerOf(area)?.getBoundingClientRect();
+    const viewTop = Math.max(rootRect.top, outer?.top ?? rootRect.top, scroller.current?.getBoundingClientRect().top ?? rootRect.top);
+    const viewBottom = Math.min(rootRect.bottom, outer?.bottom ?? rootRect.bottom, scroller.current?.getBoundingClientRect().bottom ?? rootRect.bottom);
+    const viewRight = Math.min(rootRect.right, outer?.right ?? rootRect.right);
+    const first = area.querySelector<HTMLElement>(`[data-row="${target.span.start}"]`);
+    const last = area.querySelector<HTMLElement>(`[data-row="${target.span.end - 1}"]`);
+    const areaTop = area.getBoundingClientRect().top;
+    const top = first?.getBoundingClientRect().top ?? areaTop + (offsets[target.span.start] as number) * scale;
+    const bottom = last?.getBoundingClientRect().bottom ?? areaTop + (offsets[target.span.end] as number) * scale;
+    const at = floatTop({ top, bottom }, { top: viewTop, bottom: viewBottom }, floatHeight * scale);
+    if (at === null) return setFloat((before) => (before === null ? before : null));
+    const next = {
+      top: Math.round((at - rootRect.top) / scale),
+      right: Math.round((rootRect.right - viewRight) / scale) + (own ? 14 : 6),
+      boxTop: Math.round((Math.max(top, viewTop) - rootRect.top) / scale),
+      boxBottom: Math.round((Math.min(bottom, viewBottom) - rootRect.top) / scale),
+    };
+    setFloat((before) => (before !== null && before.top === next.top && before.right === next.right && before.boxTop === next.boxTop && before.boxBottom === next.boxBottom ? before : next));
+  };
+  const placeRef = useRef(placeFloat);
+  placeRef.current = placeFloat;
+  useLayoutEffect(() => placeRef.current());
+  useEffect(() => {
+    if (!actionsOn) return;
+    const run = (): void => placeRef.current();
+    window.addEventListener('scroll', run, { capture: true, passive: true });
+    window.addEventListener('resize', run);
+    return () => {
+      window.removeEventListener('scroll', run, { capture: true });
+      window.removeEventListener('resize', run);
+    };
+  }, [actionsOn]);
+  useEffect(() => setHover(null), [lines, layout]);
+
+  const update = (): void => {
+    const box = scroller.current;
+    setOwn(box !== null && box.clientHeight > 0 && box.scrollHeight > box.clientHeight + 1);
+    const area = content.current;
+    if (!windowed || area === null) return;
+    const rect = area.getBoundingClientRect();
+    const start = lastAtMost(offsets, Math.max(0, -rect.top - overscan), rows.length);
+    const end = Math.min(rows.length, lastAtMost(offsets, Math.max(0, window.innerHeight - rect.top + overscan), rows.length) + 1);
+    setRange((before) => (before[0] === start && before[1] === end ? before : [start, end]));
+  };
+  const updateRef = useRef(update);
+  updateRef.current = update;
+  useLayoutEffect(() => updateRef.current(), [offsets, windowed]);
+  useEffect(() => {
+    const run = (): void => updateRef.current();
+    window.addEventListener('scroll', run, { capture: true, passive: true });
+    window.addEventListener('resize', run);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(run);
+    if (root.current !== null) observer?.observe(root.current);
+    if (content.current !== null) observer?.observe(content.current);
+    return () => {
+      window.removeEventListener('scroll', run, { capture: true });
+      window.removeEventListener('resize', run);
+      observer?.disconnect();
+    };
+  }, [file.binary, windowed]);
+  useLayoutEffect(() => {
+    if (!windowed || block.current === null) return;
+    let changed = false;
+    for (const child of block.current.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const at = Number(child.dataset.row);
+      const height = child.offsetHeight;
+      if (height > 0 && Math.abs(height - (heights[at] ?? 0)) > 0.5) {
+        heights[at] = height;
+        changed = true;
+      }
+    }
+    if (changed) setMeasured((count) => count + 1);
+  });
+  useEffect(() => {
+    setCurrent(null);
+    setHitAt(0);
+  }, [lines, layout]);
+
+  const scrollToRow = (at: number): void => {
+    const area = content.current;
+    if (area === null) return;
+    const shown = area.querySelector<HTMLElement>(`[data-row="${at}"]`);
+    if (shown !== null) {
+      shown.scrollIntoView?.({ block: 'center' });
+      return;
+    }
+    const box = scrollerOf(area);
+    if (box === null) return;
+    box.scrollTop += area.getBoundingClientRect().top - box.getBoundingClientRect().top + (offsets[at] as number) - box.clientHeight / 2;
+  };
+  const topRow = (): number => {
+    const area = content.current;
+    const box = area === null ? null : scrollerOf(area);
+    if (area === null || box === null) return 0;
+    const top = box.getBoundingClientRect().top;
+    if (windowed) return lastAtMost(offsets, top - area.getBoundingClientRect().top, rows.length);
+    for (const child of area.children) if (child instanceof HTMLElement && child.getBoundingClientRect().bottom > top) return Number(child.dataset.row);
+    return 0;
+  };
+  const step = (by: 1 | -1): boolean => {
+    const from = current ?? topRow() - (by === 1 ? 1 : 0);
+    let next: number | undefined;
+    for (const at of by === 1 ? changeRows : [...changeRows].reverse()) {
+      if (by === 1 ? at > from : at < from) {
+        next = at;
+        break;
+      }
+    }
+    if (next === undefined) return false;
+    setCurrent(next);
+    scrollToRow(next);
+    return true;
+  };
+  const openFind = (): void => {
+    setFindOpen(true);
+    setTimeout(() => {
+      findBox.current?.focus();
+      findBox.current?.select();
+    }, 0);
+  };
+  const stepHit = (by: 1 | -1): void => {
+    if (hits.length === 0) return;
+    const next = (((hitAt + by) % hits.length) + hits.length) % hits.length;
+    setHitAt(next);
+    scrollToRow(hits[next] as number);
+  };
+  const live = useRef({ step, openFind });
+  live.current = { step, openFind };
+  useEffect(() => {
+    if (controls === undefined) return;
+    controls({ step: (by) => live.current.step(by), find: () => live.current.openFind() });
+    return () => controls(null);
+  }, [controls]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const plain = !event.altKey && !event.metaKey;
+    if (plain && ((event.key === 'F7' && !event.ctrlKey && !event.shiftKey) || (event.ctrlKey && !event.shiftKey && event.key === 'ArrowDown'))) step(1);
+    else if (plain && ((event.key === 'F7' && !event.ctrlKey && event.shiftKey) || (event.ctrlKey && !event.shiftKey && event.key === 'ArrowUp'))) step(-1);
+    else if (plain && event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'f') openFind();
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const onFindKey = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter' || event.key === 'F3') stepHit(event.shiftKey ? -1 : 1);
+    else if (event.key === 'Escape') {
+      setFindOpen(false);
+      root.current?.focus();
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const colored = tokens !== null;
+  const textColumn = (widest: number): string => (wrap ? 'minmax(0,1fr)' : `minmax(${widest}ch,1fr)`);
+  const gap = changeMarks ? '' : ' pl-2';
+  const textClass = `${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'}${gap}`;
+  const unifiedColumns = `${gutter === undefined ? '' : 'auto '}${plain ? '' : `${number} `}${number} ${changeMarks ? '14px ' : ''}${textColumn(widest.all)}`;
+  const sideColumns = (side: 'left' | 'right'): string => `${gutter === undefined ? '' : 'auto '}${number} ${changeMarks ? '14px ' : ''}${textColumn(side === 'left' ? widest.left : widest.right)}`;
+
+  const marksOf = (index: number): Range[] | null => {
+    if (!wordMarksOn) return null;
+    const partner = pairs.get(index);
+    if (partner === undefined) return null;
+    if (!words.has(index)) {
+      const removed = Math.min(index, partner);
+      const added = Math.max(index, partner);
+      const found = wordMarks(plainText(lines[removed]?.text ?? ''), plainText(lines[added]?.text ?? ''));
+      words.set(removed, found?.before ?? null);
+      words.set(added, found?.after ?? null);
+    }
+    return words.get(index) ?? null;
+  };
+  const textOf = (line: DiffLine, index: number): ReactNode => {
+    const text = plainText(line.text);
+    const layers: Layer[] = [];
+    const syntaxTokens = tokens?.[index];
+    if (syntaxTokens !== undefined) layers.push({ ranges: syntaxTokens });
+    const marks = marksOf(index);
+    if (marks !== null) layers.push({ ranges: marks.map(([start, end]) => ({ start, end, className: markClass[line.kind] })) });
+    if (findOpen && searched !== '') layers.push({ ranges: hitsIn(text, searched) });
+    return decorated(text, layers, showWhitespace);
+  };
+  const eol = (line: DiffLine): string => (showWhitespace ? ` ${eolClass[line.text.endsWith('\r') ? 'crlf' : 'lf']}` : '');
+  const menu = (line: DiffLine) =>
+    onLineMenu === undefined
+      ? undefined
+      : (event: MouseEvent) => {
+          event.preventDefault();
+          onLineMenu(line, { x: event.clientX, y: event.clientY });
+        };
+  const selected = (index: number): boolean => selection?.lines.has(index) ?? false;
+  const pick = (index: number) => (picker === null ? {} : { onMouseDown: (event: MouseEvent) => picker.down(index, event), onMouseEnter: (event: MouseEvent) => picker.enter(index, event) });
+  const rowState = (row: Row, at: number): Record<string, string> => ({
+    ...(row.kind === 'line' && (startsChange(lines, row.left ?? -1) || startsChange(lines, row.right ?? -1)) ? { 'data-change': '' } : {}),
+    ...(matches(row) ? { 'data-match': '' } : {}),
+    ...(current === at || (findOpen && hits[hitAt] === at) ? { 'data-at': '' } : {}),
+  });
+  const rowLook = (row: Row, at: number): string => `${matches(row) ? 'outline outline-1 outline-acc2' : ''} ${current === at || (findOpen && hits[hitAt] === at) ? 'shadow-[inset_3px_0_0_var(--acc2)]' : ''}`;
+
+  const hunkRow = (hunk: number): ReactNode => {
+    const part = file.hunks[hunk];
+    return <p className="border-t border-line bg-tint px-2 text-faint">{`@@ −${part?.oldStart},${part?.oldLines} +${part?.newStart},${part?.newLines} @@`}</p>;
+  };
+
+  const runAction = (action: NonNullable<typeof hunkActions>[number]): void => {
+    if (target === null) return;
+    const first = target.lines[0];
+    const hunk = first === undefined ? 0 : (lines[first]?.hunk ?? 0);
+    const whole = picked === null && target.lines.length > 0 && target.lines.length === lines.filter((line) => line.hunk === hunk && line.kind !== ' ').length && target.lines.every((index) => lines[index]?.hunk === hunk);
+    action.run(hunk, whole ? null : target.lines);
+  };
+
+  const unifiedRow = (row: Extract<Row, { kind: 'line' }>, at: number): ReactNode => {
+    const index = row.left as number;
+    const line = lines[index] as DiffLine;
+    return (
+      <>
+        <div data-kind={line.kind} {...rowState(row, at)} {...pick(index)} onContextMenu={menu(line)} className={`group grid pr-2 ${kindClass(line.kind, colored, selected(index))} ${rowLook(row, at)}`} style={{ gridTemplateColumns: unifiedColumns }}>
+          {gutter !== undefined && <span className="flex">{gutter(line, index)}</span>}
+          {!plain && <span className="text-right text-faint">{line.old ?? ''}</span>}
+          <span className="text-right text-faint">{line.now ?? ''}</span>
+          {changeMarks && <span className="pl-1">{sign[line.kind]}</span>}
+          <span className={`${textClass}${eol(line)}`}>{textOf(line, index)}</span>
+        </div>
+        {lineSlot?.(line, index)}
+      </>
+    );
+  };
+
+  const sideCell = (index: number | null, side: 'left' | 'right'): ReactNode => {
+    const edge = side === 'left' ? 'border-r border-line' : '';
+    const line = lineOf(index);
+    if (index === null || line === undefined) return <div data-gap="" className={`${gapClass} ${edge}`} />;
+    return (
+      <div data-kind={line.kind} {...pick(index)} onContextMenu={menu(line)} className={`group grid min-w-0 pr-2 ${edge} ${kindClass(line.kind, colored, selected(index))}`} style={{ gridTemplateColumns: sideColumns(side) }}>
+        {gutter !== undefined && <span className="flex">{gutter(line, index)}</span>}
+        <span className="text-right text-faint">{(side === 'left' ? line.old : line.now) ?? ''}</span>
+        {changeMarks && <span className="pl-1">{sign[line.kind]}</span>}
+        <span className={`${textClass}${eol(line)}`}>{textOf(line, index)}</span>
+      </div>
+    );
+  };
+
+  const sideRow = (row: Extract<Row, { kind: 'line' }>, at: number): ReactNode => {
+    const left = lineOf(row.left);
+    const right = lineOf(row.right);
+    return (
+      <>
+        <div {...rowState(row, at)} className={`grid ${rowLook(row, at)}`} style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)' }}>
+          {sideCell(row.left, 'left')}
+          {sideCell(row.right, 'right')}
+        </div>
+        {left !== undefined && lineSlot?.(left, row.left as number)}
+        {right !== undefined && row.right !== row.left && lineSlot?.(right, row.right as number)}
+      </>
+    );
+  };
+
+  const rowOf = (row: Row, at: number): ReactNode => (
+    <div key={at} data-row={at} {...(actionsOn ? { onMouseEnter: () => setHover(blockAt.get(at) ?? null) } : {})}>
+      {row.kind === 'hunk' ? hunkRow(row.hunk) : layout === 'unified' ? unifiedRow(row, at) : sideRow(row, at)}
+    </div>
+  );
+
+  if (file.binary) return <p className="p-3 text-muted">Binary file</p>;
+  const [start, end] = windowed ? [Math.min(range[0], rows.length), Math.min(range[1], rows.length)] : [0, rows.length];
+  const style: CSSProperties = { fontSize, lineHeight: 1.55, ...(tabWidth === undefined ? {} : { tabSize: tabWidth }) };
+  const sized = wrap ? '' : 'w-max min-w-full';
+  return (
+    <div ref={root} data-testid="diff-view" tabIndex={-1} onKeyDown={onKeyDown} {...(actionsOn ? { onMouseLeave: () => setHover(null) } : {})} className="relative flex min-h-0 min-w-0 flex-col font-mono outline-none" style={style}>
+      {findOpen && (
+        <div className="flex flex-none items-center gap-1 border-b border-line bg-raised px-2 py-1 font-sans text-[12.5px]">
+          <input
+            ref={findBox}
+            data-own-keys=""
+            data-keeps-esc=""
+            aria-label="Find in this diff"
+            value={findText}
+            onChange={(event) => {
+              setFindText(event.target.value);
+              setHitAt(0);
+              const first = event.target.value === '' ? undefined : rows.findIndex((row) => row.kind === 'line' && [lineOf(row.left), lineOf(row.right)].some((line) => line?.text.toLowerCase().includes(event.target.value.toLowerCase())));
+              if (first !== undefined && first !== -1) scrollToRow(first);
+            }}
+            onKeyDown={onFindKey}
+            className="field h-6 min-w-0 flex-1 px-2"
+          />
+          <span className="min-w-16 text-right text-faint">{hits.length > 0 ? `${hitAt + 1} of ${hits.length}` : findText === '' ? '' : 'No hits'}</span>
+          <button type="button" aria-label="Previous hit" disabled={hits.length === 0} onClick={() => stepHit(-1)} className="px-1.5 text-muted enabled:hover:text-text disabled:opacity-50">
+            ↑
+          </button>
+          <button type="button" aria-label="Next hit" disabled={hits.length === 0} onClick={() => stepHit(1)} className="px-1.5 text-muted enabled:hover:text-text disabled:opacity-50">
+            ↓
+          </button>
+          <button
+            type="button"
+            aria-label="Close the find bar"
+            onClick={() => {
+              setFindOpen(false);
+              root.current?.focus();
+            }}
+            className="px-1.5 text-muted hover:text-text"
+          >
+            ×
+          </button>
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1">
+        <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-auto">
+          {windowed ? (
+            <div ref={content} className={`relative ${sized}`} style={{ height: total }}>
+              <div ref={block} style={{ transform: `translateY(${offsets[start] as number}px)` }}>
+                {rows.slice(start, end).map((row, at) => rowOf(row, start + at))}
+              </div>
+            </div>
+          ) : (
+            <div ref={content} className={sized}>
+              {rows.map(rowOf)}
+            </div>
+          )}
+        </div>
+        {own && total > 0 && (
+          <div aria-hidden className="relative w-2 flex-none bg-well">
+            {blocks.map((item) => (
+              <span
+                key={item.start}
+                onClick={() => {
+                  setCurrent(item.start);
+                  scrollToRow(item.start);
+                }}
+                className={`absolute inset-x-0 min-h-[2px] cursor-pointer ${item.removed && item.added ? 'bg-acc2' : item.added ? 'bg-green' : 'bg-red'}`}
+                style={{ top: `${((offsets[item.start] as number) / total) * 100}%`, height: `${(((offsets[item.end] as number) - (offsets[item.start] as number)) / total) * 100}%` }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      {float !== null && target !== null && hunkActions !== undefined && (
+        <>
+          <div aria-hidden="true" data-testid="hunk-box" className="pointer-events-none absolute left-0 z-[2] rounded-[2px] border border-acc2/70" style={{ top: float.boxTop, height: Math.max(0, float.boxBottom - float.boxTop), right: float.right - 6 }} />
+          <div role="toolbar" aria-label={picked === null ? 'Actions of this change' : 'Actions of the selected lines'} className="absolute z-[3] flex items-center gap-1 font-sans" style={{ top: float.top, right: float.right }}>
+            {hunkActions.map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                disabled={action.off !== undefined}
+                title={action.off}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => runAction(action)}
+                className="h-[22px] rounded-[3px] border border-line2 bg-raised px-2 text-[11.5px] text-text shadow-sm enabled:hover:bg-hover disabled:opacity-50"
+              >
+                {action.label(picked !== null)}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+

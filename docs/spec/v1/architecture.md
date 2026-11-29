@@ -1,0 +1,886 @@
+# Architecture and lifecycle
+
+This file states how the Harness is built and how its parts run. It covers the parts and their processes, the Engine, the Session host, restarts, reattach, and cut-off turns, the engine server, request security, the stores and files, the code layout with its Extensions, the builds, the tests, and the lifecycle from the start to a Quit. The other area files state what each feature does. This file states where each feature runs and how it survives a restart.
+
+## Parts
+
+The Harness has four parts. All four are TypeScript, with shared types across the parts. Three parts are processes: the window shell, the Session host, and the engine server. The UI runs in the page of the window shell.
+
+The Self-editing constraint sets this shape. You change the Harness from Sessions inside it, and a reload or a restart of the Harness must never kill or lose a running Session. So a small Session host holds every process of a Session, and the other parts can restart while the Sessions continue.
+
+| Part | Runtime | Package | Started by | What it does |
+|---|---|---|---|---|
+| Window shell | Electron 45, or a later supported major | `window` | You (the Start menu shortcut or `Harness.exe`), or autostart at Windows sign-in | It shows the window and the tray icon. It starts the Session host. It sets the token cookie and loads the UI from the engine server. It shows Windows notifications, and the native open and save dialogs, for the UI. It gives the UI the path of a dropped file. It makes image thumbnails for the UI, through Windows, and it copies and saves an image for the image menus. It has its own Starting page and rescue page, and it keeps the window file. It holds no other logic. |
+| UI | React, Vite, TypeScript, and Tailwind CSS, in the page of the window shell | `ui`, and the UI half of each Extension | The window shell loads it from the engine server. | It draws all that you see. It plays the Alert sounds. It keeps running while the window is hidden. |
+| Session host | Node 26 LTS | `host` | The window shell, outside its own process tree | It holds the engine server, every Engine, every Terminal, and every `!` command. |
+| Engine server | Node 26 LTS | `server`, and the server half of each Extension | The Session host | It drives the Engines through the Agent SDK. It serves the UI. It owns the stores and the Session state. |
+
+The Session host holds these child processes for the engine server:
+
+| Child process | What it is |
+|---|---|
+| Engine | One `claude.exe` from `engines\<version>\`, which the Agent SDK in the engine server drives over stdio |
+| Terminal | One shell or Claude Code CLI in a PTY, for the terminal pane |
+| `!` command | One shell command from the Prompt box |
+
+The engine server starts helper processes of its own: the Recycle Bin helper, for each Delete ([Recycle Bin helper](#recycle-bin-helper)), the folder size helper, for each walk of the Storage page ([Folder size helper](#folder-size-helper)), and the system sampler, while a system Module shows ([System sampler](#system-sampler)).
+
+The parts use these links:
+
+| From | To | Link |
+|---|---|---|
+| UI | Engine server | HTTP and one WebSocket on `127.0.0.1:<port>`, with the token cookie |
+| Window shell, engine server, `npm run apply`, and `npm run restart` | Session host | The named pipe. The first message of each client holds the token. |
+| UI | Window shell | One preload bridge, which the preload script of the window shell gives the page. It carries the tray state, the Windows notifications, show and hide of the window, the native open and save dialogs, the path of a dropped file, the image thumbnails with Copy image and Save image, the Away state, the Autostart entry, a play call for the sound fallback of the Alerts, and the window buttons and the zoom, and whether the window shows (not hidden and not minimized). It carries nothing else. |
+| Scripts | Engine server | HTTP, with the token in a header |
+
+- **Client only:** the window holds no Session, and closing it stops no Session ([Startup and tray](#startup-and-tray)). The UI keeps no state that must outlive a reload, because the engine server sends the full state each time that the UI connects.
+- **No bridge needed:** the UI also works without the bridge, as in a browser. So the Later phone UI needs no change to the UI.
+- **Builds:** each part runs from a build in `builds\<n>\`, never from the source tree that Sessions edit ([Builds and apply](#builds-and-apply)).
+- **Runtime:** the Session host and the engine server run on Node, not on Bun, because node-pty input fails on Bun. npm is the package manager.
+- **Local:** the Harness uses no cloud service. The only network call of the Harness parts is the daily version check ([Version notice](#version-notice)). The Engines talk to Anthropic as Claude Code does.
+- **One PC:** v1 runs on one Windows 11 PC, with one window.
+
+Sources: [#14](https://github.com/HaroldasKogstas/Harness/issues/14), [#25](https://github.com/HaroldasKogstas/Harness/issues/25), [#31](https://github.com/HaroldasKogstas/Harness/issues/31), [ADR 0002](../../adr/0002-session-host.md), [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0008](../../adr/0008-tray-and-lifecycle.md), [GLOSSARY.md](../../../GLOSSARY.md) (Parts).
+
+## Engine
+
+### The Agent SDK
+
+The engine server runs each Harness Session through the TypeScript Agent SDK (`@anthropic-ai/claude-agent-sdk`), with one Engine process per Session, as the Claude app does. The SDK gives the structured messages that the chat view needs, it runs on the plan login, and Anthropic updates it when the stream-json protocol changes. Features that work only in a terminal run in the terminal pane.
+
+- **Binary:** the Engine is the `claude.exe` that the SDK bundles (package `@anthropic-ai/claude-agent-sdk-win32-x64`, 299 MB), not the installed `claude`. The build copies it into `engines\<Claude Code version>\` ([Builds and apply](#builds-and-apply)). The engine server gives that path to the SDK as `pathToClaudeCodeExecutable`.
+- **Version pair:** the SDK version fixes the Engine version, so each pair is a tested pair. An Engine update is an SDK version bump. [#29](https://github.com/HaroldasKogstas/Harness/issues/29) tested SDK 0.3.312 with Engine 2.1.312 on Node 26.13.0.
+- **Version display:** the Environment Module of the Session rail shows the Engine version while an Engine runs ([Session rail](window.md#session-rail)). The Engine section of the Settings page shows it too ([Settings page](settings-and-keys.md#settings-page)).
+- **CLI runs:** the CLI runs that the Harness starts use the same `claude.exe`: the Terminal fallback, dialog runs, subcommands such as `claude auth login`, and helper commands such as `claude agents --json`. So the CLI and the Engine always have the same version. A `claude` that you type in a shell comes from your PATH.
+- **Not in the SDK:** agent teams (skipped, [Skip list](scope.md#skip-list)), the dialog commands of the terminal, such as `/plugin` (dialog runs, [Terminal pane](session-view.md#terminal-pane)), the statusLine command (the Harness draws the status line, [Status line](window.md#status-line)), and the browser sign-in of MCP servers (`claude mcp login` in a Terminal). The SDK streams no status line input, so the Harness builds that data itself.
+
+### Login
+
+- **Credential:** the saved `claude auth login`. The Harness never reads, stores, or passes a token. It never uses `claude setup-token`, and it never passes `--bare`, because `--bare` never reads the plan login. The monthly API credits of Max are not a fallback, because the Harness must then hold an API key.
+- **Hard lines:** the Harness never calls the API with the token, never fakes the client identity, and serves no other person.
+- **Login guard:** before the first Prompt of each Engine, the engine server checks the login. `accountInfo()` must show the plan login (the `initialize` result also gives `account.subscriptionType`, such as "Claude Max") and no API key source. The Engine sends `system/init` only after it gets the first Prompt, so `system/init` is a second check: it must show `apiKeySource: none`. An API key in the settings that the Engine loads (an `apiKeyHelper`, or an `env` key such as `ANTHROPIC_API_KEY`) turns off the plan login: `accountInfo()` then shows that key source and no `subscriptionType`. So the first check stops such a Session before its Prompt goes out ([#177](https://github.com/HaroldasKogstas/Harness/issues/177)). If a check fails, the engine server stops the Session and shows why. The stop is an Error event in the Inbox ([Inbox events](inbox.md#inbox-events)). Its notice offers Sign in, which runs `claude auth login` in a Terminal ([Sign in](session-view.md#sign-in)). A Turn that fails later because the sign-in ran out gets a Sign-in notice in the chat view ([Sign in](session-view.md#sign-in)).
+
+### Folder trust
+
+- **When it asks:** before the Harness starts the first Engine in a Project whose folder has project settings (`.claude/settings.json` or `.claude/settings.local.json`) or project MCP servers (`.mcp.json`), it asks one time: Trust or Cancel.
+- **When it does not ask:** Claude Code's own record in `~/.claude.json` already trusts the folder or its main repo folder, or the side store already trusts the Project. The Harness reads `~/.claude.json` and never writes it.
+- **Per Project:** the answer is for the Project, so all worktrees of one repo share it. The side store keeps it.
+- **Cancel:** no Engine starts, and the Prompt stays in the Draft.
+- **Place:** the question shows where the first Prompt goes out: on the New Session page, or at the Prompt box of a Session ([New Session page](window.md#new-session-page), [Prompt box](session-view.md#prompt-box)).
+
+### Clean environment
+
+- Each child process gets your own environment, as a new terminal gets it. The Session host makes this environment ([Environment](#environment)).
+- The environment holds none of these variables:
+  - the variables of a parent Claude Code process: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDECODE`, the Session ID, and the messaging socket;
+  - `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and `CLAUDE_CODE_OAUTH_TOKEN`, because they outrank the plan login.
+- Reason: a Claude app Session passes `CLAUDE_CODE_ENTRYPOINT=claude-desktop` to the processes that it starts. The SDK keeps an inherited value, and the Engine sends it to Anthropic in its User-Agent. Without this rule, a Harness that starts from a Session tells Anthropic that its Sessions are the Claude app.
+- **Entrypoint:** it stays `sdk-ts`, which the SDK sets when the variable is absent. The value `cli` fakes the client. So Harness Sessions are not in the CLI `/resume` picker, but `claude --resume <id>` opens them. The side store marks the Sessions that the Harness started ([Origin and Device](sessions.md#origin-and-device)).
+- **Claude folder:** when the Claude folder setting is not `~/.claude`, the Session host sets `CLAUDE_CONFIG_DIR` to it for each Engine, Terminal fallback, dialog run, and CLI subcommand that the Harness starts, after it cleans the environment. The engine server does the same for the processes that it starts itself, such as `claude agents --json`. So no Claude Code process of the Harness reads or writes the other Claude folder ([Hand-edit settings](settings-and-keys.md#hand-edit-settings)). The clean environment never passes on a `CLAUDE_CONFIG_DIR` of the parent process. A Fork, a rename, and an import copy set it in the engine server only for their SDK call, one call at a time.
+
+### Engine start
+
+The engine server starts each Engine through `query()` of the SDK, with these options:
+
+| Option or variable | Value |
+|---|---|
+| `pathToClaudeCodeExecutable` | `engines\<version>\claude.exe`: the Engine of the current build |
+| `spawnClaudeCodeProcess` | A function that asks the Session host to start the Engine, or to attach to the running Engine after an engine server restart ([Restarts and reattach](#restarts-and-reattach)). The SDK gives it `command`, `args`, `cwd`, `env`, and `signal`. It returns `stdin`, `stdout`, `kill()`, and the `exit` and `error` events. |
+| `cwd` | The folder where the Session runs: the folder of its last `relocated` line, else its start folder. A Fork into a new worktree and an imported Session use the folder that the side store records ([Session list and Projects](sessions.md#session-list-and-projects)). |
+| `resume` | The Session ID, for a Session that has a transcript |
+| Model, effort, `permissionMode`, `additionalDirectories`, and launch flags | The stored launch options of the Session. A new Session gets them from the New Session page ([New Session page](window.md#new-session-page)). The model and the effort are those of the last reply of the transcript, unless you picked one in the Harness after that reply ([Prompt row](session-view.md#prompt-row)). |
+| `title` | The name from the New Session page, if you set one. The Engine then makes no AI title ([Session names](sessions.md#session-names)). |
+| `enableFileCheckpointing` | On for every Engine, so that "Restore code" can call `rewindFiles()` ([Forks and rewinds](sessions.md#forks-and-rewinds)) |
+| `canUseTool` | It gives each permission prompt and question to the UI ([Chat view](session-view.md#chat-view)). |
+| `settingSources` | `user`, `project`, and `local`, as in the CLI. So your Claude Code settings, hooks, plugins, skills, and MCP servers load. |
+| `includePartialMessages` | On, for the reply in progress and the output tokens of a running Turn |
+| `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS` | `1`, so that the Engine sends `session_state_changed` (`idle`, `running`, `requires_action`) |
+| `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS` | Only by the rule of [Cut-off turns](#cut-off-turns) |
+
+- **Launch options and grants:** the side store keeps them for each Session: the model, the effort, the permission mode, the extra folders, the launch flags, and the "Allow for this Session" grants. A resume restores none of them, so each new Engine gets them from the side store. A Fork copies them from its source ([Forks and rewinds](sessions.md#forks-and-rewinds)). An imported Session gets the New Session defaults and no grants ([Export and import](sessions.md#export-and-import)).
+- **Changes in a Session:** a change in a running Session updates its stored launch options: a picker of the Prompt row, `/model`, `/add-dir`, and a change that you make in the Terminal fallback ([Prompt box](session-view.md#prompt-box), [Terminal pane](session-view.md#terminal-pane)). Such a change saves no default, because the Harness never writes Engine settings in v1.
+- **Grants:** the "always allow" rules that the SDK suggests have `destination: localSettings`. For "Allow for this Session", the engine server changes the destination to `session`, and the side store keeps the grant. Each new Engine of the Session gets the kept grants as `allowedTools` rules, such as `Bash(git push:*)`.
+- **One owner:** the engine server runs at most one SDK `query()` for each Session ID. The Session host holds at most one Engine for each Session.
+- **When an Engine starts:** only when its Session needs one. That is the next Prompt, a turn that continues by itself, "Open here anyway" ([Open elsewhere](sessions.md#open-elsewhere)), a "Restore conversation" rewind (`resume` with `resumeSessionAt`), and a restart on a new Engine version. Opening a Session, the Session rail, and search start no Engine. Before the first Engine of a Project, [Folder trust](#folder-trust) can ask first.
+- **Short Engines:** the `/usage` run of the core is an Engine too. It is not a Session, it writes no transcript, and it ends after its reply ([Limits](search-and-stats.md#limits)). Its ID starts with `usage-`. The Session host ends it when its engine server goes, and a new engine server never reattaches to it.
+
+### Transcripts
+
+- The Harness reads the JSONL transcripts itself, in one code module that skips unknown lines ([Transcript reader](sessions.md#transcript-reader)). Reason: the SDK readers give only the main message chain, and they cannot read only the new bytes of a growing file. The search index, the live tail, the stats, the diffs, and the Fork tree need more.
+- Writes to a transcript go through the SDK: `forkSession` for a Fork, and `renameSession` for a rename. The Engine writes the rest. An import writes new transcript files itself, because the SDK has no import function. It only adds files ([Export and import](sessions.md#export-and-import)).
+
+### Terminal fallback, other programs, and Rider
+
+- **Terminal fallback:** any Session can move to the terminal pane and back. This one path covers the paused SDK credit plan, the full Rider link (`/ide`), and Remote Control until the Later map ([Terminal pane](session-view.md#terminal-pane)).
+- **Open elsewhere:** the Harness never writes to a Session that another program has open. It lets go of its own Engine when another program opens the Session ([Open elsewhere](sessions.md#open-elsewhere)). For that rule, the Session host owns only the processes that it started itself: Engines and Terminal fallback CLIs.
+- **Rider:** v1 needs no Harness work. After an upgrade to Rider 2025.2 or later, the MCP Server of Rider joins as one more MCP server in your Claude Code settings, with no Harness code. This PC has Rider 2025.1.5.
+
+Sources: [#2](https://github.com/HaroldasKogstas/Harness/issues/2), [#3](https://github.com/HaroldasKogstas/Harness/issues/3), [#10](https://github.com/HaroldasKogstas/Harness/issues/10), [#24](https://github.com/HaroldasKogstas/Harness/issues/24), [#29](https://github.com/HaroldasKogstas/Harness/issues/29), [#16](https://github.com/HaroldasKogstas/Harness/issues/16) (point 24), [#18](https://github.com/HaroldasKogstas/Harness/issues/18) (For other tickets), [#21](https://github.com/HaroldasKogstas/Harness/issues/21#issuecomment-6511543143) (Facts for the checks), [ADR 0001](../../adr/0001-agent-sdk-engine.md), [ADR 0002](../../adr/0002-session-host.md), [ADR 0004](../../adr/0004-forks-and-rewinds.md), [v1 cut](../../v1-cut.md) (Folder trust), [interface.md](https://github.com/HaroldasKogstas/Harness/blob/research/interface/docs/research/interface.md), [subscription.md](https://github.com/HaroldasKogstas/Harness/blob/research/subscription/docs/research/subscription.md), [sdk-links.md](https://github.com/HaroldasKogstas/Harness/blob/research/sdk-links/docs/research/sdk-links.md).
+
+## Session host
+
+The Session host is the small Harness process that holds the processes of every Session, so that they outlive a restart of the engine server. It has the least code of all parts, and it changes rarely. It runs on Node 26 LTS from `runtime\node-<version>\`.
+
+The Harness does not use the background supervisor of Claude Code (`claude --bg` with `claude attach`). That path gives terminal bytes only, so it has no chat view.
+
+### What it holds
+
+| Process | Rule |
+|---|---|
+| Engine server | One. The Session host starts it in a kill-on-close Job. After a crash, it ends the processes that are left in that Job, and then it starts the engine server again at once. |
+| Engines | Every Engine: at most one for each Session, and the short `/usage` run. Each new Engine gets the stored launch options and grants of its Session ([Engine start](#engine-start)). |
+| Terminals | Each Terminal of the terminal pane, in a PTY through node-pty: shells, dialog runs, Terminal fallback CLIs, and CLI subcommands |
+| `!` commands | Each `!` command of the Prompt box, in the folder where the Session runs, in the shell of the `defaultShell` Engine setting. So an engine server restart does not stop it ([Prompt box](session-view.md#prompt-box)). |
+
+- **Helpers:** the engine server runs short helper commands itself, because no Session needs them after an engine server restart: git and `claude agents --json`. A crash of the engine server ends each process that is still in its Job.
+- **Limits of the engine server Job:** Windows stops a runaway of the engine server, so a bug cannot stall the PC. The Job of the engine server allows at most 200 active processes, and at most 8 GiB of commit for all its processes together. The engine server and its helpers count. The Engines, the Terminals, the `!` commands, and the programs for you do not count, because the Session host starts them outside this Job. Only this Job has the limits, and it keeps them after a planned exit. The Session host logs `server-job` with the two limits each time it makes this Job. At the process limit, a new helper does not start: a git call gives null, and a C# helper or `claude agents --json` gives an error. At the memory limit, an allocation fails, and the engine server can end. Then the crash rules apply ([Crashes](#crashes)). The two limits are constants in `host/src/jobs.ts`, with no setting.
+- **Explorer windows:** each Show in Explorer and each open of a folder (the Path menu, the file menu of the chat view, the Turn files, the file cards, the Session menu, the Project menu, the Git page) goes on one path. The engine server checks the path and makes one request: select a file, or open a folder. It sends the request to the window that asked. The window shell checks the path again and starts the Explorer window helper (`explorer-window.exe`, the sixth C# helper, in the `server` folder of the current build). The window shell has the front, because you just clicked in it, so its child can bring a window to the front; a program that the Session host starts cannot. The helper starts Explorer minimized, finds the new window by its title or by the folder path in the Shell windows list (at most 6 s), and gives its size. The window shell centers the window on the pointer, on the screen under the pointer, inside the work area of that screen, with the same size in DIP. A window with no real size (Explorer starts it minimized) gets 1100 x 750 DIP. A window that is larger than the work area shrinks to it. Then the helper restores the window there and brings it to the front. A window that was open before and that Explorer uses again moves there too. Explorer is never stopped. With no helper in the build, the window shell starts Explorer itself, with no place. In a test instance, the helper puts the minimized window on the display of the test window, does not restore it and does not activate it, and the window log gets the place that the pointer rule gives.
+- **Programs for you:** the engine server asks the Session host over the pipe to start a program that opens a window for you: `rider64.exe` (Open in Rider, Open in editor), `explorer.exe` (Open of a file in its app), and `claude --desktop --resume`. The Session host starts it detached, outside every Job and outside the child list, with the environment that the engine server gives, and it answers with the start error or the error of a nonzero exit code. So the window stays open after a crash of the engine server and after the Session host ends. When the Session host gives no answer in 15 s, for example a Session host of an older build that waits for its Full restart, the action gives an error.
+- **Errors:** the Session host logs an error that no code handles, with its stack, and it keeps running, because its end would end every Engine. A log file that it cannot open or write stops nothing. The engine server does the same after it reports ready. Before that, an error ends it, and the crash rules apply ([Crashes](#crashes)). The window shell writes each console error and each uncaught error of the UI to the window log: one line with the time, the message (at most 2000 characters), and the place in the code, at most 50 lines in a minute, so a loop cannot fill the disk.
+- **The link closes:** when the link to the engine server closes, every child keeps running. A child ends only at a stop request, a Full restart, or a Quit.
+- **The Session host ends:** every child ends with it. So a Full restart ends every Engine, Terminal, and `!` command.
+- **Child list:** the Session host keeps a child list in the data folder, `child-list.json`, with the PID and the start time of each Engine, Terminal, and `!` command process. A new Session host ends each listed process that still runs, before it starts the engine server. So no orphan Engine writes a transcript next to a new one.
+- **The window shell:** it does not end with the Session host. When the Session host starts the window shell, at a switch or at a restart of the window, it starts it detached. So a crash of the Session host cannot end the window shell, which must start the new Session host.
+- **Ownership:** for the open-elsewhere rule, the Session host owns only the processes that it started itself: Engines and Terminal fallback CLIs. A `claude` that you start in a shell of the terminal pane is not one of them ([Open elsewhere](sessions.md#open-elsewhere)).
+
+### Pipe
+
+- The Session host listens only on a named pipe. The pipe name is a hand-edit setting in `settings.json`, with the default `\\.\pipe\harness-<user SID>`, so two Windows accounts never share a name ([Settings](settings-and-keys.md#settings)). A new pipe name applies at the next Full restart ([Settings page](settings-and-keys.md#settings-page)). The Session host never listens on TCP.
+- Its clients are the engine server, the window shell, `npm run apply`, and `npm run restart`. Each client sends the token in its first pipe message ([Request security](#request-security)).
+- **One copy:** a second Session host sees that the pipe is in use, and it exits.
+- **Only adds:** the pipe messages only add over time, and each side ignores what it does not know. So a running Session host with older code works with each new build ([Migrations](#migrations)).
+
+### Environment
+
+- At each start of a child, the Session host reads your environment fresh from Windows, as a new terminal gets it: it reads the user and system environment keys of the registry, and it expands them, as Explorer does. It reads them again only when the last read is 10 s old or more, so a burst of starts reads them once. Then it removes the variables of [Clean environment](#clean-environment). Then it adds only the variables that the engine server names for that child. For an Engine, these are the variables that the SDK sets, such as `CLAUDE_CODE_ENTRYPOINT=sdk-ts`, and the variables of [Engine start](#engine-start).
+- This applies to each Engine, Terminal, `!` command, and engine server.
+- So a Session that restarts the Harness passes none of its variables, and a PATH change after the Session host started reaches new children.
+
+### Output
+
+- The Session host keeps the output of each child in a buffer while no engine server reads it.
+- **Engines:** whole lines. When the buffer is full, the oldest lines go. The engine server then fills the gap from the transcript, and `initialize` brings back the pending permission prompts and questions ([Restarts and reattach](#restarts-and-reattach)).
+- **Terminals:** the recent output, so that a window reload or an engine server restart shows each Terminal as it was. [Terminal pane](session-view.md#terminal-pane) gives the 5,000 lines and the saved output.
+- **Whole lines:** the Session host sends only whole lines of the Engine stream, in each direction. So an Engine never gets half a line from an engine server that died, and a new engine server never gets the end of a line that the old one read.
+
+### Duties
+
+| Duty | Asked by | What the Session host does |
+|---|---|---|
+| Start an Engine | `spawnClaudeCodeProcess` in the engine server | It starts `claude.exe` with the arguments, the folder, and the environment, and it holds stdin and stdout. It refuses a second Engine for one Session. |
+| Attach | `spawnClaudeCodeProcess` in a new engine server | It links the new engine server to the running Engine of the Session, and it sends the buffered output first. |
+| Start a Terminal | The engine server | It starts a shell or a CLI in a PTY. |
+| Terminal input and size | The engine server | It passes the keys to the PTY, and it changes the size of the PTY. |
+| Start a `!` command | The engine server | It runs the command, and it streams the output. |
+| Stop | The engine server | It ends one Engine, Terminal, or `!` command. |
+| List | The engine server | It gives each running child: its kind, its Session, its PID and start time, its Engine version, and, for a shell, whether it runs a command (it has a child process). |
+| Save Terminal output | The Session host itself | It writes the output of each Terminal into the data folder every minute and at a planned restart. |
+
+### Lifecycle requests
+
+| Request | Sent by | What it does |
+|---|---|---|
+| Apply | `npm run apply`, the Builds list | It switches to a build, with the smallest restart ([Builds and apply](#builds-and-apply)). |
+| Roll back | The Builds list, the tray, the rescue page | It switches back to the last good build. |
+| Restart | The tray, the Builds list, the rescue page (Retry), `npm run restart` | It restarts the engine server, the window, or all parts. A restart of all parts is a Full restart. |
+| Status | `npm run apply`, the tray, the Builds list | It gives the current build, the last good build, and the state of each part. |
+| Quit | The tray | It stops every part ([Quit and shutdown](#quit-and-shutdown)). |
+
+- The Session host runs these requests one at a time. So a Quit or a Full restart that comes while an apply waits starts when the apply has its result.
+- **Busy:** only the engine server knows which Sessions are busy, so the Session host keeps the least code. A request that waits for busy Sessions gets the list from the engine server ([Quit and shutdown](#quit-and-shutdown)).
+- **Restart of the window:** the Session host stops the window shell process and starts it again. A hidden window stays hidden.
+- **Restart from a Session:** a UI button and a command that a Session can run both ask the Session host for a restart. So a new engine server is never a child of a Session. Reason: Claude Code can kill the process tree of a Bash call. The command is `npm run restart -- <server|window|all>`, a pipe client in `tools/`. It sends the Restart request, prints the result, and returns at once. `all` is a Full restart, with its usual wait.
+
+Sources: [#25](https://github.com/HaroldasKogstas/Harness/issues/25), [#29](https://github.com/HaroldasKogstas/Harness/issues/29), [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (point 13), [#17](https://github.com/HaroldasKogstas/Harness/issues/17) (Changes to other decisions), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#31](https://github.com/HaroldasKogstas/Harness/issues/31), [ADR 0002](../../adr/0002-session-host.md), [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [ADR 0008](../../adr/0008-tray-and-lifecycle.md), [stack-facts-local.md](https://github.com/HaroldasKogstas/Harness/blob/research/stack/docs/research/stack-facts-local.md) (named pipes, node-pty).
+
+## Restarts and reattach
+
+| What restarts | Engines, Terminals, and `!` commands | The window | Sessions |
+|---|---|---|---|
+| The window: a reload or a restart | They keep running. | It reconnects and gets the full state. | Nothing is lost. |
+| The engine server: an apply, a crash, or Restart in the tray | They keep running in the Session host. | It shows "Reconnecting" in a bar under the Tab strip ([Window layout](window.md#window-layout)), keeps the last state read-only, and reconnects by itself. | The new engine server reattaches to each Engine. Turns, pending permission prompts and questions, queued Prompts, and background tasks continue. |
+| All parts: a Full restart | They end. | It starts again. | The cut-off rule applies ([Cut-off turns](#cut-off-turns)). |
+
+### Window reload or restart
+
+- The window is a client only. It reconnects and gets the full state from the engine server: the Tabs, the live states, the pending permission prompts and questions, and the reply in progress.
+- Drafts survive, because the engine server keeps them in the side store ([Prompt box](session-view.md#prompt-box)).
+
+### Engine server restart
+
+- **Engines continue:** the Engines, the Terminals, and the `!` commands keep running in the Session host.
+- **No close at the end:** the old engine server stops no Engine, and it closes no Engine stdin. Reason: when a `query()` closes, the SDK closes stdin and aborts its `signal` about 2 s later, and then the Engine ends.
+- **Reattach:** for each running Engine, the new engine server calls `query()` with the stored options and a `spawnClaudeCodeProcess` that asks the Session host to attach, not to start ([Duties](#duties)). The first `initialize` of the new `query()` returns the pending permission prompts and questions (`pending_permission_requests`). Then the SDK gives each one to `canUseTool` again, with the same tool call ID.
+- **No `reinitialize()`:** the new engine server does not call it. That call is for a gap in the pipe while one engine server runs.
+- **Background tasks:** a snapshot of the background tasks follows each `initialize` reply. A background task that ends starts its turn as usual.
+- **Missed output:** it comes from the buffer of the Session host, or from the transcript when the buffer overflowed. A permission prompt that the buffer dropped still comes back through `initialize`. Stream-only events (partial text, task progress, and state changes) are lost, so the engine server rebuilds the live state.
+- **Queue:** a queued Prompt that reached the Engine still runs. The queued Prompts that did not reach it stay in the side store, and the engine server gives them to the Engine after the reattach.
+- **Missed events:** the events that the engine server missed come from the transcripts when it is back. Old ones do not alert ([Inbox events](inbox.md#inbox-events)).
+- **Tested** in [#29](https://github.com/HaroldasKogstas/Harness/issues/29) on Node 26.13.0, SDK 0.3.312, and Engine 2.1.312: a running tool call, a permission prompt, an `AskUserQuestion` question, a queued Prompt, a background task, a dropped buffer (0 bytes), and an older Engine (2.1.310). The test killed the engine server with TerminateProcess, as in a crash.
+
+### Full restart
+
+- **What it is:** a restart of every Harness part, the Session host too. It ends every Engine, every Terminal, and every `!` command.
+- **Causes:** a switch to a new Session host build, Full restart in the tray, a Quit and the next start, a crash of the Session host, and a Windows sign-out, shutdown, or restart.
+- **Planned:** a planned Full restart waits until no Session is busy, and it stops idle Engines at once. A pending permission prompt or question does not block it: that tool never ran, so the turn continues after the restart, and Claude asks again. Until the wait ends, you can still answer the card. At the end of the wait, the engine server stops the Engines that wait for you and the busy ones, and it keeps their turn records, so the cut-off rule applies to them. "Restart now" cuts the busy Sessions. It also waits for a CLI turn in a Terminal fallback, but not for a shell command or a `!` command: its notice lists the Terminals and the `!` commands that run a command, and you confirm one time. A Terminal runs a command when its shell has a child process ([Terminal pane](session-view.md#terminal-pane)). [Quit and shutdown](#quit-and-shutdown) has the wait.
+- **Steps:** the Session host stops the Engines, the Terminals, the `!` commands, and the engine server, and then it exits. The window shell starts again, and it starts the Session host of the current build.
+- **After it:** the cut-off rule applies ([Cut-off turns](#cut-off-turns)). The Terminals come back with their saved output and a new shell ([Terminal pane](session-view.md#terminal-pane)). The queued Prompts that the Engine did not take come back in the Queue. Drafts survive.
+
+### Launch
+
+- The window shell starts the Session host if it does not run, and the Session host starts the engine server ([Startup and tray](#startup-and-tray)).
+- The Tabs come back. No Engine starts until its Session needs one, except for a turn that continues by itself.
+
+### Resume gaps
+
+- A resume does not restore the permission mode on the SDK path, the extra folders, the launch flags, the background tasks, or the "Allow for this Session" grants. [#29](https://github.com/HaroldasKogstas/Harness/issues/29) saw the permission mode go back to `default`, and the extra folder and the grant go away.
+- So each new Engine gets the stored permission mode, extra folders, launch flags, and grants ([Engine start](#engine-start)).
+- The queued Prompts that the Engine did not take come back in the Queue. A background task does not come back.
+
+### Engine version bump
+
+- Each Engine version runs from its own folder, `engines\<version>\`, as in the Claude app, because Windows locks a running exe.
+- After a build with a new SDK, the new engine server reattaches to the busy Engines of the old version. Each one restarts on the new version when it goes idle. Idle Engines restart at once.
+- Until a busy Engine goes idle, the new SDK drives an old Engine. #29 tested SDK 0.3.312 on a pending permission prompt of Engine 2.1.310, which SDK 0.3.310 had started. If that reattach fails, the cut-off rule applies.
+
+### Sleep
+
+- In sleep, the Engines pause and keep running. A turn that fails because of the sleep follows the cut-off rule. Keep awake is Later ([Later seams](#later-seams)).
+
+Sources: [#25](https://github.com/HaroldasKogstas/Harness/issues/25), [#29](https://github.com/HaroldasKogstas/Harness/issues/29), [#14](https://github.com/HaroldasKogstas/Harness/issues/14) (For #29), [#17](https://github.com/HaroldasKogstas/Harness/issues/17), [ADR 0002](../../adr/0002-session-host.md), [ADR 0008](../../adr/0008-tray-and-lifecycle.md), [reattach prototype](https://github.com/HaroldasKogstas/Harness/tree/prototype/reattach/prototypes/reattach), [GLOSSARY.md](../../../GLOSSARY.md) (Reattach, Full restart).
+
+## Cut-off turns
+
+A cut-off turn is a turn that stopped before its end because its Engine ended or the PC slept, as at a Full restart or a crash. A stop that you ask for (Esc) is not a cut-off.
+
+- **Record:** for each Harness Session, the engine server keeps in the side store whether a turn runs, and the state of each open tool call: it waits for permission or for an answer, or it runs. Reason: the transcript does not show whether a cut tool call ran or only waited.
+- **Rule:** a cut-off turn continues by itself when the side store shows no running tool call for the Session, and the cut is less than 1 hour old. Else a Continue banner shows ([Chat view](session-view.md#chat-view)). Reasons: a half-run tool must not run again without you, and after 1 hour the prompt cache is cold, so the turn costs a full read of the context.
+- **Continue by itself:** the engine server starts an Engine with `resume`, `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, and `CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS=3600000`, with no Prompt. The result has `resume_reason: interrupted_turn`. A cut-off turn that continues by itself makes no Inbox event.
+- **Why the record:** with that variable, the Engine continues every cut-off turn, also one with a running tool. It puts a hidden user message, "Continue from where you left off.", in place of the unanswered tool call, and that call becomes a side path. Then Claude makes the call again, with a new ID. An allow rule lets that call run again with no permission prompt. So the engine server sets the variable only when the side store shows no running tool call.
+- **Waits:** a tool call that only waited for permission or for an answer did not run. So that turn continues by itself, and Claude asks again with a new permission prompt or question.
+- **Continue banner:** the Session is Needs you, and the cut is an Error event in the Inbox ([Session states](sessions.md#session-states), [Inbox events](inbox.md#inbox-events)). Continue starts an Engine with `resume` and `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, with a max age that covers the cut. A new Prompt also clears the banner.
+- **An Engine that ends by itself:** when an Engine ends during a turn with no Full restart, the turn does not continue by itself. The Continue banner shows, so an Engine that ends again cannot loop.
+- **Terminal fallback:** for a CLI in a Terminal fallback, the Harness has only the registry state from before the cut. It sets the variable only when the CLI waited for you at the cut (`waiting`). Else the Continue banner shows. If the CLI cannot continue a cut-off turn by itself, you continue it in the CLI ([Terminal pane](session-view.md#terminal-pane)).
+- **Windows restart:** after a forced restart, a cut-off turn that does not continue by itself shows as Needs you ([Quit and shutdown](#quit-and-shutdown)).
+- **Fixed in v1:** the 1-hour limit. A Session can change it in the code ([Settings](settings-and-keys.md#settings)).
+
+[#29](https://github.com/HaroldasKogstas/Harness/issues/29) tested the three cases with a 1-hour max age. With no tool running, Claude wrote the whole reply again. With a running tool, Claude asked to run the same command again, and the test denied it, so the command ran one time. With a pending permission prompt, Claude asked again with a new permission prompt, and the tool ran after the answer.
+
+Sources: [#25](https://github.com/HaroldasKogstas/Harness/issues/25) (point 5), [#29](https://github.com/HaroldasKogstas/Harness/issues/29) (point 8), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) (point 9), [#27](https://github.com/HaroldasKogstas/Harness/issues/27) (Check before coding), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (point 10), [ADR 0002](../../adr/0002-session-host.md) (Cut-off turn), [ADR 0008](../../adr/0008-tray-and-lifecycle.md), [GLOSSARY.md](../../../GLOSSARY.md) (Cut-off turn).
+
+## Idle Engines
+
+- **Rule:** an Engine stops when its Session is idle and no Tab shows it, after 15 minutes. Idle means no turn, no pending permission prompt or question, and no background task.
+- **Shown:** a Tab that holds the Session shows it, also while the Tab shows another page in front ([Tabs](window.md#tabs)).
+- **Cost:** each Engine uses 151 to 415 MB, plus about 90 MB of MCP servers.
+- **After the stop:** the conversation stays in the transcript. The next Prompt starts a new Engine with `resume` and the stored launch options and grants. A resume within 1 hour reads from the prompt cache. After 1 hour, the resume cost warning shows before the next Prompt ([Prompt box](session-view.md#prompt-box)). MCP server state, such as an open browser, is lost.
+- **An Engine that ends by itself:** when an Engine exits or crashes while its Session is idle, the Session works as after an idle stop: the Prompt box stays open, and the next Prompt starts a new Engine with `resume`. When an Engine ends during a turn, the cut-off rule applies ([Cut-off turns](#cut-off-turns)). A Prompt whose Engine ends at its start goes back into the Draft. Only your next Prompt starts an Engine again, so an Engine that ends at each start never loops.
+- **Other stops:** `/exit` closes the Tab and stops the Engine at once, and it asks first while a turn runs ([Tabs](window.md#tabs)). `/stop` stops the Engine at once, it asks first while a turn runs, and the Tab stays. They ask in a local notice with one button ("Stop and close" or "Stop the Engine"), never in a native dialog ([Prompt box](session-view.md#prompt-box)). The let-go rule stops an Engine at the end of its turn ([Open elsewhere](sessions.md#open-elsewhere)). The move to the Terminal fallback stops the Engine first ([Terminal pane](session-view.md#terminal-pane)).
+- **Processes:** an idle stop ends the Engine and its child processes. A program that the Engine opened in its own window, such as an editor, stays open. A cut ends all processes that the Engine started.
+- **Terminals:** a shell Terminal that runs no command follows the same 15 minutes ([Terminal pane](session-view.md#terminal-pane)).
+- **Fixed in v1:** 15 minutes. A Session can change it in the code ([Settings](settings-and-keys.md#settings)).
+
+Sources: [#25](https://github.com/HaroldasKogstas/Harness/issues/25) (point 7), [#9](https://github.com/HaroldasKogstas/Harness/issues/9), [#12](https://github.com/HaroldasKogstas/Harness/issues/12) (points 6, 16, and 21), [#27](https://github.com/HaroldasKogstas/Harness/issues/27) (point 31), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (point 10), [ADR 0002](../../adr/0002-session-host.md) (Idle Engines).
+
+## Engine server
+
+- **Process:** one process on Node 26 LTS, from `runtime\node-<version>\`. The Session host starts it. It drives the Engines and serves the window.
+- **Listener:** it serves the UI build and one WebSocket on 127.0.0.1, on one fixed port. The port is 47800 by default, a hand-edit setting in `settings.json` ([Settings](settings-and-keys.md#settings)). A new port and a new Claude folder apply at the next engine server restart ([Settings page](settings-and-keys.md#settings-page)). The window shell reads the port from `settings.json` again before each reconnect, so a new port applies to the window at that restart too.
+- **Snapshot and events:** when the UI connects, it gets a full snapshot, then live events.
+- **Messages:** `protocol` defines the core messages and the envelope for the data and actions of Extensions. Each Extension defines its own schemas ([Code layout](#code-layout)). The engine server checks each message against its schema.
+- **Worker threads:** heavy jobs run in worker threads. One worker thread owns the search index: its build, its updates, and its queries ([Search index](search-and-stats.md#search-index)). When that worker thread stops, the engine server starts it again after 5 s, and the wait doubles at each stop until a build completes. The first-start usage backfill, export and import, and the Delete run in worker threads too.
+- **Session models:** the model of a Session comes from one shared cache on the main thread. The cache reads only the new bytes of a file, in chunks with a turn of the event loop between them, so no read holds the event loop for long ([Transcript reader](sessions.md#transcript-reader)). The search worker thread keeps its own models for at most 200 MiB of transcript bytes.
+- **Side store:** the engine server is the only writer of the side store ([Stores and files](#stores-and-files)).
+- **`settings.json`:** it watches the file and checks it against the settings schema. After a bad edit, it keeps the last good values and shows a notice ([Settings stores](settings-and-keys.md#settings-stores)).
+- **Busy:** only the engine server knows which Sessions are busy. A Session is busy while Claude works on a turn, or while a background task runs. A pending permission prompt or question alone does not make it busy. For a Terminal fallback, the state of the CLI comes from the registry. [Session states](sessions.md#session-states) gives the rule for each kind of Session.
+- **No state in memory only:** the side store keeps the Queue (the Prompts that the Engine did not take yet), the Drafts, the Tabs, the launch options and grants of each Session, and the running turns and open tool calls. So no restart loses them.
+- **Its Session host:** the engine server stops when it loses its Session host.
+
+### What it reads
+
+| Source | How | Owner |
+|---|---|---|
+| The transcripts in `projects` of the Claude folder | One recursive file watcher. New lines reach the readers in about 1 s, and a stat pass catches missed events. | [Transcript reader](sessions.md#transcript-reader) |
+| The session registry, `sessions\<pid>.json` of the Claude folder | A folder watcher. `claude agents --json` is the fallback when a registry file does not parse, and a cross-check once a minute. | [Live state](sessions.md#live-state) |
+| The Claude app files: `lastFocusedAt`, `lastTurnEdgeAt` (an optional signal), the links of Forks, rewinds, and child Sessions, and `plan-usage-history.json` (one time, at the first start) | Read only. Each field turns off alone if its format changes. | [Session store](sessions.md#session-store), [Usage record](search-and-stats.md#usage-record) |
+| `history.jsonl` of the Claude folder | Read only | [Prompt box](session-view.md#prompt-box) |
+| Claude Code's `settings.json`: the Engine settings | Read only in v1 | [Settings stores](settings-and-keys.md#settings-stores) |
+| The Engines | The Agent SDK | [Engine](#engine) |
+
+- **Tolerant readers:** each undocumented format has one tolerant reader. It skips unknown fields, and it shows a notice when the format changes. The notice is a Harness event in the Inbox ([Inbox events](inbox.md#inbox-events)). If an app file is missing or changes, only that signal turns off.
+- **Never written:** the Harness never writes the registry, `history.jsonl`, or the Claude app files.
+- **No hooks:** the Harness adds no hook to `~/.claude/settings.json` ([ADR 0011](../../adr/0011-alerts-without-hooks.md)). So an engine server restart leaves no hook gap.
+
+### Recycle Bin helper
+
+- **What it is:** a small helper process in C#, built on the .NET Framework that ships with Windows, so it needs no new toolchain. The engine server starts it for each Delete, and it moves the Session files to the Recycle Bin ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)).
+- **How it moves files:** it uses the Windows Shell file operation (`IFileOperation`) with the recycle flag, and a progress sink. In `PreDeleteItem`, the sink stops each item whose flags lack `TSF_DELETE_RECYCLE_IF_POSSIBLE`, because Windows would delete that item for good. So no file ever skips the Recycle Bin. The Delete then keeps that Session and tells you.
+- **What stays in the engine server:** the order of the Delete (the transcript moves last) and the fresh check of each Session at the moment of the Delete.
+- **No window shell:** the Delete uses neither Electron's `shell.trashItem` nor the bridge of the window shell.
+
+### Folder size helper
+
+- **What it is:** a small helper process in C#, built as the Recycle Bin helper is. The engine server starts it for each walk of the Storage page ([Disk use](sessions.md#disk-use)).
+- **How it walks:** it lists each folder with `FindFirstFileExW`, which gives the size of each file, so it opens no file. It walks through no junction or symlink. It gives the own size of each folder, and one size for each skipped folder and for each worktree in it.
+- **Priority:** a background walk runs in background mode and in the Idle priority class, so other work gets the CPU and the disk first. A Refresh walks at normal priority.
+- **End:** it runs in the Job of the engine server. A crash or a restart of the engine server ends it, and the Storage page keeps the sizes of the last walk.
+
+### System sampler
+
+- **What it is:** a small helper process in C#, `server\system-stats.exe` of the build, built as the Recycle Bin helper is. It reads the numbers of the PC and prints one sample as one JSON line each second. The `system-monitor` Extension shows them ([System monitor](window.md#system-monitor)).
+- **Sources:** it needs no admin rights, installs nothing, shows no window, and loads no driver. The CPU, the memory lists, the paging file, the disks, the GPU engines, and the GPU memory come from the performance counters through PDH (`% Processor Utility`, `% Processor Performance`, `GPU Engine`, `GPU Adapter Memory`, `PhysicalDisk`). The commit charge, the pools, and the counts of processes, threads, and handles come from `GetPerformanceInfo`. The five processes with the most CPU and memory come from one list of all processes (`NtQuerySystemInformation`) every 5 s, grouped by name. The GPUs come from DXGI, their temperature and fan speed from `D3DKMTQueryAdapterInfo`, as in the Task Manager. The network adapters come from `GetIfEntry2`, with their names and IPv4 addresses from the adapter list every 30 s. The model and the kind of each disk come from `IOCTL_STORAGE_QUERY_PROPERTY`, and the volumes from the drive list every 30 s.
+- **NVIDIA:** for an NVIDIA GPU with `nvidia-smi.exe` in the System32 folder, the sampler starts `nvidia-smi` one time in its loop mode (every 2 s) for the fan, the power, and the clocks. It runs in a Job of the sampler that ends it with the sampler.
+- **CPU temperature:** Windows gives none without a driver. The sampler reads the WMI namespace of LibreHardwareMonitor or OpenHardwareMonitor while one of them runs, else the Thermal Zone counters when they give a value from 5 to 120 °C. Else a sample has no CPU temperature.
+- **Missing parts:** a source that the PC does not have gives no field, and a source that fails one time gives no field in that sample. The sampler keeps running.
+- **Cost:** it runs at the Below normal priority. On the PC of the user (32 logical processors), it uses about 0.8% of one logical processor at one sample each second. At two samples each second it used 1.2%, so the interval is 1 s.
+- **End:** it ends when its standard input closes, so it ends with the engine server. The engine server starts it only while an Extension listens to the `system` core service, and it stops it 10 s after the last listener leaves.
+
+### System core service
+
+- **What it gives:** `api.core.system` gives the newest sample with the last error (`state()`), the history of a list of series (`history()`), and a call at each new sample (`subscribe()`).
+- **Runs:** the first listener starts the sampler. When the sampler ends by itself, the engine server starts it again after 1 s, 5 s, 15 s, and 60 s. After 5 ends in 10 minutes, it stops trying and shows the error, until all listeners leave and one comes again.
+- **History:** the engine server keeps the last 60 minutes of each series in memory: the total CPU use and the use of each logical processor, the RAM in use, the use and the dedicated memory of each GPU, the received and sent rates of each adapter and of all hardware adapters, and the active time and the rates of each disk and of all disks. A history call gives the series in buckets, each the mean of its samples. A bucket is a whole number of seconds long, and a call gives not more buckets than it asks for. A restart of the engine server loses the history.
+- **Listening:** the `system-monitor` Extension listens while a UI reads its data, with a lease of 6 s that each read renews. So the sampler runs only while a system Module shows in a window, and one sampler serves all windows.
+
+Sources: [#14](https://github.com/HaroldasKogstas/Harness/issues/14) (points 6, 9 to 11), [#5](https://github.com/HaroldasKogstas/Harness/issues/5), [#9](https://github.com/HaroldasKogstas/Harness/issues/9), [#19](https://github.com/HaroldasKogstas/Harness/issues/19) (point 27), [#21](https://github.com/HaroldasKogstas/Harness/issues/21), [#23](https://github.com/HaroldasKogstas/Harness/issues/23) (point 32), [#30](https://github.com/HaroldasKogstas/Harness/issues/30) (Check before coding), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (point 6), [ADR 0002](../../adr/0002-session-host.md), [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0008](../../adr/0008-tray-and-lifecycle.md), [ADR 0010](../../adr/0010-deletes-by-hand-to-the-recycle-bin.md), [ADR 0011](../../adr/0011-alerts-without-hooks.md), [GLOSSARY.md](../../../GLOSSARY.md) (Busy).
+
+## Request security
+
+The Harness defends against web pages and other Windows accounts. It trusts your own processes, because they can already run Claude Code.
+
+### Checks
+
+- **Listeners:** the Session host listens only on a named pipe, and the engine server only on 127.0.0.1.
+- **Three checks:** every HTTP request and every WebSocket upgrade must pass all three:
+  - **Host** must be `127.0.0.1:<port>` or `localhost:<port>`. This stops DNS rebinding.
+  - **Origin**, if present, must be exactly the Harness origin, `http://127.0.0.1:<port>`. Any other value, `null` too, gets 403.
+  - **Token:** 256 random bits, in the token file in the data folder, which only you can read. No Engine gets the data folder as an extra folder ([Stores and files](#stores-and-files)).
+- **Token paths:** the window shell gives the token to the window as an HttpOnly cookie before it loads the UI. Hooks and scripts send it in a header. A client of the Session host sends it in its first pipe message.
+- **GET:** GET routes change nothing, because a cross-site GET carries no Origin.
+- **Browsers:** Chrome asks before a public site reaches localhost (WebSockets since Chrome 147). But it does not ask for a top-level form POST, and other browsers differ. So the checks stay.
+
+### Untrusted Session text
+
+The chat view shows tool output, web pages, and file content. A script that comes in there would control every Session. So:
+
+- Markdown renders with no raw HTML, through a sanitizer.
+- A strict Content Security Policy allows scripts only from the Harness origin, with no inline script, no eval, and no framing of the UI.
+- The sandbox and the context isolation of Electron stay on, with no Node in the page. The bridge of the window shell gives the page only the calls of [Parts](#parts).
+- The window loads only the Harness origin. Links open in the default browser.
+- Electron stays on a supported major.
+- An import runs nothing from a bundle, and it checks each path in the zip ([Export and import](sessions.md#export-and-import)).
+- **File paths in Session text:** the engine server never opens a UNC path, a device path, or a path with no drive letter that comes from a transcript or a bundle. Such a path can make Windows send your login hash to another PC. A tool output file opens only from the `tool-results` folder of the Session, of its older app-rewind transcripts, or of its Fork source, by its file name. Open and Show in Explorer take only a drive-letter path that exists and holds no quote or control character. `explorer.exe` splits its arguments at a comma, so for a path with a comma they open the nearest folder above it that has no comma in its path. Open checks the file type on the real name of the file.
+- **Chat files:** `GET /chat-file?session=<id>&path=<path>&v=<file time>` sends a file of the disk only when a reply of that Session sent it, links it, or names it as a file reference ([Layout](session-view.md#layout)), compared by the full path, so a `..` path that the reply does not name gets 404. It sends no folder, no file over 50 MB (413), and no UNC or device path. `v` only makes a new URL when the file changes.
+- **Keep going route:** `POST /keep-going` is the one route that is not a GET. It takes a JSON body of at most 4 KB with the action, the optional Session ID, the process ID of the tool, and the Engine process ID of its environment, and it has the same token and Host checks as each other route ([Keep going](session-view.md#keep-going)).
+- **Route errors:** an HTTP route that fails answers 500 and writes to the server log. It never stops the engine server. A WebSocket request whose work fails writes to the server log too, and the UI still gets its answer: the error, or an empty result.
+
+Sources: [#14](https://github.com/HaroldasKogstas/Harness/issues/14) (points 7 and 8), [#6](https://github.com/HaroldasKogstas/Harness/issues/6), [ADR 0003](../../adr/0003-harness-stack.md) (Request security, Untrusted Session text), [stack-facts-web.md](https://github.com/HaroldasKogstas/Harness/blob/research/stack/docs/research/stack-facts-web.md) (Origin and Chrome Local Network Access).
+
+## Stores and files
+
+### The data folder
+
+All Harness data is in `%LOCALAPPDATA%\Harness`, the data folder. The variable `HARNESS_DATA_DIR` moves it, for a test instance, and then its `settings.json` must give the port, the pipe name, and the Claude folder ([Tests](#tests)). The paths below are in the data folder, and every spec file uses these names. Harness data holds no Session files. The settings live in 5 stores, by the rule of [Settings stores](settings-and-keys.md#settings-stores).
+
+| Path | What it holds | Written by | Rules |
+|---|---|---|---|
+| `settings.json` | The settings that you changed, and the 3 hand-edit settings: the port, the pipe name, and the Claude folder | The Settings page through the engine server, or you and a Session by hand | The engine server watches and checks it ([Settings stores](settings-and-keys.md#settings-stores)). |
+| `side-store.db`, with its `-wal` and `-shm` files | The side store | The engine server only | [Side store](#side-store) |
+| `side-store-copies\` | A copy of the side store before each migration | The engine server | The newest 5 |
+| `search-index.db` | The search index: SQLite FTS5 with the trigram tokenizer | The engine server, in a worker thread | It is its own file. The Harness can delete and rebuild it at any time ([Search index](search-and-stats.md#search-index)). |
+| `token` | The token: 256 random bits | The Session host, when the file is missing | Only you can read it ([Request security](#request-security)). |
+| `child-list.json` | The PID and the start time of each Engine, Terminal, and `!` command process | The Session host, at each start and end of a child | A new Session host ends each listed process that still runs ([Session host](#session-host)). |
+| `window-state.json` | The window file: the size, the position, and the maximized state of the main window, and two first-start flags | The window shell | [Startup and tray](#startup-and-tray) |
+| `windows.json` | The bounds of each extra window and of each preset window, and the record that "Harness - Git.lnk" was written | The window shell | [Windows](window.md#windows). An older build does not read it, so it never drops its keys. |
+| `shortcuts\` | Only in a test instance: the shortcuts of window presets, in place of the Desktop | The window shell | [Window presets](window.md#window-presets) |
+| `builds\<n>\` | One build: the bundled code of all parts, and `build.json` | `npm run build` | It never changes. The Harness keeps the last 10, and each build that a process runs ([Builds and apply](#builds-and-apply)). |
+| `builds\current.json` | The current build and the last good build | The Session host | [Builds and apply](#builds-and-apply) |
+| `builds\running.json` | The builds in use: the build of the Session host and the build of the engine server, whose UI the engine server shows | The Session host, at a UI-only apply and at each start of the engine server | The keep rules keep the builds that it names. |
+| `builds\applies.json` | The result of each Apply and Roll back: the build, good or failed, the build that runs, the error, the log tail, and the time | The Session host, after each request, with a temp file and a rename | The last 20. A failed write never stops an apply. A missing or broken file reads as no results. The Builds list reads it for "good or failed" ([Builds list](#builds-list)). |
+| `runtime\node-<version>\` | A copy of `node.exe` | `npm run build` | It goes when no process runs from it and no kept build names it. |
+| `engines\<Claude Code version>\` | A copy of `claude.exe` | `npm run build`, when the folder is missing | It goes when no Engine and no Terminal runs from it and no kept build names it. |
+| `window\` | The Electron app (`Harness.exe`) with the window shell | The switch to a new window shell ([Builds and apply](#builds-and-apply)) | The Start menu shortcut and the autostart entry point here. |
+| `logs\` | The logs of the parts. An Engine gets its own log file at its first line on stderr. | Each part | 14 days |
+| `terminal-output\` | The saved output of each Terminal | The Session host, every minute and at a planned restart | [Terminal pane](session-view.md#terminal-pane) |
+| `attachments\<Session ID>\` | Copies of the files that you paste or attach in a Prompt box, one subfolder for each Session. A Draft of the New Session page uses `attachments\new-<Tab ID>\`, and the first send moves it to the folder of the new Session. | The engine server, when you paste or attach | A copy stays while a Draft, the stash, the Queue, the Prompt history, or a transcript of its Session names it. The copies of a deleted Session go 30 days after the Delete, with its other rows. An Engine can get its own Session subfolder as an extra folder, but never the data folder, because the data folder holds the token file ([Prompt box](session-view.md#prompt-box)). |
+| `tmp\diff\` | Read-only temp copies for the diffs in Rider | The engine server | It is emptied at each start ([Diff pane](session-view.md#diff-pane)). |
+| `tmp\usage\` | An empty folder, the folder of the `/usage` run | The engine server | It stays empty. No Engine gets it or the data folder as an extra folder ([Limit readings](search-and-stats.md#limit-readings)). |
+
+### Side store
+
+The side store is one SQLite file, opened through `node:sqlite` in WAL mode. A checkpoint cuts its WAL file to at most 4 MiB. Only the engine server writes it. It holds no copy of a transcript, because `cleanupPeriodDays` is 36500 on this PC, so Claude Code keeps every transcript. The owner section of each row says what it keeps and why.
+
+| Data | For each | What it holds | Owner |
+|---|---|---|---|
+| Harness Sessions | Session | The Sessions that the Harness started, also a `claude` that a Terminal starts | [Origin and Device](sessions.md#origin-and-device) |
+| Origin and Device | Session | The Origin, from the process check when it found Rider or the Harness, and the PC name. Both are recorded when the Harness first sees the Session. | [Origin and Device](sessions.md#origin-and-device) |
+| Import record | Imported Session | The import time, the file name, the size, and the target folder, with the Origin, the Device, and the link of the manifest | [Export and import](sessions.md#export-and-import) |
+| Session folder | Fork into a new worktree, imported Session | The folder where the Session runs | [Session list and Projects](sessions.md#session-list-and-projects) |
+| Marks | Session, Project | Pinned, Unimportant, and Archived | [Marks](sessions.md#marks) |
+| Seen state | Session | The time when you last saw it, and the read, unread, and completed marks | [Session states](sessions.md#session-states) |
+| Accepted process | Session | The process that "Open here anyway" accepted: its PID and start time | [Open elsewhere](sessions.md#open-elsewhere) |
+| Fork links | Fork | The source, the fork point, and the last copied message. Also the links from the manifests of imported bundles. | [Forks and rewinds](sessions.md#forks-and-rewinds) |
+| Rewind point | Session | The rewind point, until the next Prompt writes it | [Forks and rewinds](sessions.md#forks-and-rewinds) |
+| Worktrees | Worktree that the Harness made | Its path, its branch, its Session, and the time | [Delete and the Storage page](sessions.md#delete-and-the-storage-page) |
+| Disk use | Project | The sizes of the last walk, and its time | [Delete and the Storage page](sessions.md#delete-and-the-storage-page) |
+| Launch options and grants | Session | The model, the effort, the permission mode, the extra folders, the launch flags, and the "Allow for this Session" grants | [Engine start](#engine-start) |
+| Folder trust | Project | Your Trust answer for the Project, shared by all its worktrees | [Folder trust](#folder-trust) |
+| Running turns | Harness Session | Whether a turn runs, and the state of each open tool call: it waits, or it runs | [Cut-off turns](#cut-off-turns) |
+| Queue | Session | The Prompts that the Engine did not take yet, in order | [Prompt box](session-view.md#prompt-box) |
+| Drafts | Session, and the New Session page of each Tab | The text, the attachments, the paste chips, and the cursor | [Prompt box](session-view.md#prompt-box) |
+| Stash | Session | One stashed Draft | [Prompt box](session-view.md#prompt-box) |
+| Prompt history | Harness Session, Project | The Prompts of Harness Sessions as you sent them, and the last 20 unsent drafts of each Project | [Prompt box](session-view.md#prompt-box) |
+| Sent Prompts | Prompt that the engine server sent | The SDK message `uuid`, the Session ID, and the time. The engine server writes the row before the Prompt goes to the Engine. The transcript reader marks these lines of `sdk-ts` transcripts as Prompts. | [Transcript reader](sessions.md#transcript-reader) |
+| Tabs | Window | The Tab row, the active Tab, and for each Tab its Session, its page with the page state, and its history (50 steps). The last 20 closed Tabs. | [Tabs](window.md#tabs) |
+| Scroll position | Session | The place of the chat view in the Session | [Tabs](window.md#tabs) |
+| Transcript view | Session that you switched | Normal, Thinking, or Verbose | [Chat view](session-view.md#chat-view) |
+| Diff pane | Session | Open or closed, the width, and the diff | [Diff pane](session-view.md#diff-pane) |
+| Diff comments | Session | The unsent Diff comments | [Diff pane](session-view.md#diff-pane) |
+| Terminals | Session, window | The shell, the folder, and the name of each Terminal, and whether the pane is open. One pane height and one fill state for all Sessions. | [Terminal pane](session-view.md#terminal-pane) |
+| Dialog runs | Dialog run | Its Session ID, so that the Sidebar and search hide it | [Terminal pane](session-view.md#terminal-pane) |
+| Session rail | Window | Whether the rail shows, the collapsed rail Modules, the rail parts that are on, and the height of each rail part that you set | [Session rail](window.md#session-rail) |
+| Background tasks | Running task | Its start time, because the SDK sends none | [Session rail](window.md#session-rail) |
+| Context points | Model | The last auto-compaction point that the Harness saw | [Status line](window.md#status-line) |
+| Fallback rows | Session | The last context window that `getContextUsage()` reported, and the MCP servers that you turned off, if the checks of the window need them | [Check before coding](window.md#check-before-coding) |
+| Sidebar | Project, window | The drag orders of the Pinned Module and of the Projects, the "Show more" state, the collapsed Projects, and the open folds | [Sidebar](window.md#sidebar) |
+| Page state | Page | The last filters of the Inbox, Fork tree, Storage, and Stats pages. The last scope, filters, and sort of the Search page. | [Inbox page](inbox.md#inbox-page), [Fork tree](sessions.md#fork-tree), [Delete and the Storage page](sessions.md#delete-and-the-storage-page), [Stats page](search-and-stats.md#stats-page), [Search page](search-and-stats.md#search-page) |
+| Export folder | Window | The last folder of an export | [Export and import](sessions.md#export-and-import) |
+| Usage record | Reply, Prompt, Turn, Limit reading, Session | The facts of every stat: the replies with their PC, tool call names, and lines; the Prompts; the Turns with their work time; the compactions; the API errors; the Limit readings; and a row for each Session with its name. So a Delete changes no stat. | [Usage record](search-and-stats.md#usage-record) |
+| Inbox events | Event | The events of the last 30 days, with their open or closed state and their read state | [Inbox events](inbox.md#inbox-events) |
+| Mute | Window | Mute sounds, and its end time | [Alerts](inbox.md#alerts) |
+| Version check | Harness | The time of the last check, and the versions that it reported | [Version notice](#version-notice) |
+| Read points | Transcript and Subagent file | The size, the read point, and the tool calls with no result yet. Also the projects folders that had their first start. | [Transcript reader](sessions.md#transcript-reader) |
+| Migrations | Side store | The number of the last migration | [Migrations](#migrations) |
+
+- **After a Delete:** the rows of a deleted Session stay 30 days, so a Session that you restore from the Recycle Bin comes back with its Marks. Then they go. Its usage rows and its Fork links stay. The Inbox hides the events of a deleted Session at the Delete, but their rows stay 30 days as the other rows, so a restore from the Recycle Bin brings them back.
+- **App rewinds:** when the Claude app rewinds a Session, the side store moves the rows of the old transcript ID to the new ID ([Forks and rewinds](sessions.md#forks-and-rewinds)). The side store code module keeps one list of the tables that hold rows per Session, and the move and the Delete use it. When both IDs have a row with one key, the row of the old ID wins. The engine server moves its own state of the Session too: the Terminals with their saved output, the pane state, and the CLI process of a Terminal fallback.
+- **Extension tables:** an Extension can own tables in the side store, such as the Inbox events. They follow the rules of [Migrations](#migrations).
+
+### Harness data rules
+
+These rules run by themselves. Only a Delete of Sessions needs your click ([ADR 0010](../../adr/0010-deletes-by-hand-to-the-recycle-bin.md)).
+
+| Part | Rule |
+|---|---|
+| Builds | The last 10, plus each build that a process runs |
+| Engine and Node copies | The Harness removes a copy when no process runs from it and no kept build names it. So a Roll back always finds the Engine of its build. |
+| Side store copies | The newest 5 |
+| Logs | 14 days |
+| Search index | It compacts in the background after a Delete. |
+| Side store rows, saved Terminal output, and `attachments\` copies of a deleted Session | 30 days. Its usage rows and Fork links stay. |
+| Inbox events | 30 days ([Inbox page](inbox.md#inbox-page)) |
+| `tmp\diff\` | Emptied at each start |
+
+- **Display:** the Storage page shows the size of each part: the side store, the search index, the builds, the Engine and Node copies, the Terminal output, the attachments, and the logs. It has no delete buttons for them. "Rebuild index" is on the Settings page ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)).
+- **No caches:** the Harness cleans no caches of Claude Code or of the Claude app.
+
+### Migrations
+
+- **Numbered:** the side store migrations are numbered, and they only add tables and columns. A later build can drop what no kept build reads.
+- **Copy first:** the engine server copies the side store file before each migration, into `side-store-copies\`, and it keeps the newest 5 copies.
+- **Reason:** when a new build fails, the Session host starts the last good build again, and that older build must still open the side store.
+- **Only adds:** what outlives a build only adds: side store tables and columns, `settings.json` keys, and the messages of the Session host pipe. Each part ignores what it does not know. So the last good build, and a running Session host with older code, still work after any new build.
+- **Search index:** it has no migrations. A build that cannot read the index file builds a new one ([Search index](search-and-stats.md#search-index)).
+
+### Files outside the data folder
+
+| Place | The Harness reads | The Harness writes |
+|---|---|---|
+| The transcripts and Session folders in `~/.claude/projects` | Yes | Through the Engines, `forkSession`, and `renameSession`. An import adds files. A Delete moves whole Sessions to the Recycle Bin ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)). |
+| The other Session files: `file-history`, `session-env`, `tasks`, `debug`, `uploads`, and `%TEMP%\claude\<project>\<id>` | Their sizes | Only a Delete, which moves them to the Recycle Bin |
+| The session registry, `~/.claude/sessions` | Yes | Never |
+| `~/.claude/history.jsonl` | Yes | Never |
+| Claude Code's settings, `~/.claude/settings.json` | The Engine settings | Never in v1 |
+| `~/.claude.json` | The trust record of Claude Code for folders ([Folder trust](#folder-trust)) | Never |
+| `~/.claude/sounds` | The sound sets ([Sound sets](inbox.md#sound-sets)) | Only a missing subfolder of an Alert kind, when you click Open folder |
+| The Claude app files in `%LOCALAPPDATA%\Claude-Data` | `lastFocusedAt`, `lastTurnEdgeAt`, the links, and `plan-usage-history.json` | Never |
+| The Project folders | Git, sizes, the project settings for Folder trust, and the files of @ mentions | Through the Engines, the Terminals, and the `!` commands. The worktrees that the Harness makes, and the line `.claude/worktrees/` in `.git/info/exclude` of the repo when it is missing ([New Session page](window.md#new-session-page)). |
+| The Start menu shortcut | - | The window shell |
+| The Windows startup entry | Yes | The window shell, for the Autostart switch |
+
+Sources: [#14](https://github.com/HaroldasKogstas/Harness/issues/14) (points 9, 10, and 12), [#12](https://github.com/HaroldasKogstas/Harness/issues/12) (point 27), [#16](https://github.com/HaroldasKogstas/Harness/issues/16) (points 15 to 19), [#17](https://github.com/HaroldasKogstas/Harness/issues/17) (points 10 and 25, For the build), [#18](https://github.com/HaroldasKogstas/Harness/issues/18) (point 23), [#19](https://github.com/HaroldasKogstas/Harness/issues/19) (point 28), [#20](https://github.com/HaroldasKogstas/Harness/issues/20) (points 9 and 17), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) (points 22 and 33), [#22](https://github.com/HaroldasKogstas/Harness/issues/22) (points 5 and 11), [#23](https://github.com/HaroldasKogstas/Harness/issues/23) (points 24 and 25), [#26](https://github.com/HaroldasKogstas/Harness/issues/26) (point 24, For the build), [#27](https://github.com/HaroldasKogstas/Harness/issues/27) (point 15, For the build), [#29](https://github.com/HaroldasKogstas/Harness/issues/29) (points 8 and 9), [#30](https://github.com/HaroldasKogstas/Harness/issues/30) (points 17, 21, 22, and 24), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (points 1, 6, 7, and 9), [ADR 0003](../../adr/0003-harness-stack.md) (Side store, Migrations, Harness data), [ADR 0004](../../adr/0004-forks-and-rewinds.md), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [ADR 0010](../../adr/0010-deletes-by-hand-to-the-recycle-bin.md), [GLOSSARY.md](../../../GLOSSARY.md) (Side store, Harness data, Session files).
+
+## Code layout
+
+The Harness code is a small core plus Extensions. An Extension is one folder per feature area. It plugs in through one contract, `extension-api`, which is also the Later plugin API. Item 6 and the Self-editing constraint set this: Claude changes the Harness often, from Sessions inside it, so a broken feature must stay in its own place.
+
+### Packages
+
+The Harness code uses npm workspaces:
+
+| Package | What it holds |
+|---|---|
+| `protocol` | The core messages, their schemas, and the envelope for the data and actions of Extensions |
+| `extension-api` | The contract for Extensions |
+| `host` | The Session host |
+| `server` | The engine server core |
+| `ui` | The UI shell |
+| `window` | The Electron shell, with its Starting page and its rescue page |
+
+Next to the packages:
+
+- `extensions/<name>/`: `ui.tsx`, `server.ts`, `shared.ts`, and the tests of the Extension.
+- `tools/`: the build, apply, restart, the fake Engine, and the fixture tool.
+- `test/`: the fixtures and the smoke tests.
+
+Words: an **Extension** is a unit of feature code. "Plugin" is Claude Code's word. "Module" is only the UI block of [GLOSSARY.md](../../../GLOSSARY.md). In design talk, a unit of code in the `codebase-design` sense is a "code module".
+
+### Core
+
+The core is what you need to start and continue a Session, and to roll back, with every Extension off. The core owns the processes, the stores, and the Session state.
+
+| Part | What is core |
+|---|---|
+| Window shell and Session host | All of them |
+| UI | Tabs. The Sidebar, with its rows, Marks, Flairs, and the Session menu. The chat view, with a plain view of each kind of message: the Turn with its Work line and reply, the Prompt with its files, one line for each tool call with its raw output, thinking, notices, compaction, fork marks, side paths, the Queue, and the permission, question, and plan cards. Find in page. The Prompt box. Permission prompts and questions. The New Session page. The terminal pane, with dialog runs and the Terminal fallback. The Settings page, with the Builds list and the Extension switches. The frames of the status line and the Session rail. |
+| Engine server | The Engine drivers, the login guard, and Folder trust. The transcript reader and the watchers. The Session list, the Session states, and the seen rule. Forks, rewinds, and renames. The core Delete, with the Recycle Bin helper. The import write. The search index and the one search call. The usage record, and the Limit readings with the `/usage` run. The side store and `settings.json`. The version check. |
+
+- **Pages and data:** only the Search page and the Stats page (with its summary, `/stats`, `/usage`, and `/cost`) are Extensions. The data under them is core. So Find in page, the 5-hour and Weekly Modules, and the Inbox work also while the Search or the Stats Extension is off.
+
+### Extensions in v1
+
+| Extension | What it holds | Contract kinds | Owner |
+|---|---|---|---|
+| `status-line` | The 10 Modules of the status line | Module, command | [Status line](window.md#status-line) |
+| `session-rail` | The 5 Modules of the Session rail | Module, command | [Session rail](window.md#session-rail) |
+| `search` | The Search page | Page, command | [Search page](search-and-stats.md#search-page) |
+| `stats` | The Stats page, the Stats summary of the New Session page, and the views of `/stats`, `/usage`, and `/cost` | Page, Module, command, settings section | [Stats page](search-and-stats.md#stats-page) |
+| `storage` | The Storage page and `/storage` | Page, command | [Delete and the Storage page](sessions.md#delete-and-the-storage-page) |
+| `fork-tree` | The Fork tree page and "Show in Fork tree" | Page, command | [Fork tree](sessions.md#fork-tree) |
+| `inbox` | The Inbox page, the Alerts, the sound sets, and Mute | Page, command, settings section, tray item, side store table | [Inbox page](inbox.md#inbox-page), [Alerts](inbox.md#alerts) |
+| `tool-cards` | The rich chat renderers: inline diffs, Subagent lanes, the thumbnails of tool images, the web sources, and the special tool cards | Chat renderer | [Chat view](session-view.md#chat-view) |
+| `diff-review` | The Diff pane, the diff chip, the counts at a Turn end, Diff comments, Open in Rider, and `/diff` | Pane, chat header item, Turn-end item, command | [Diff pane](session-view.md#diff-pane) |
+| `export-import` | Export (the Session menu and `/export`) and Import Session | Command, New Session page action | [Export and import](sessions.md#export-and-import) |
+| `agents` | The Agents page with its Flow and Radar views, and the Flow and Radar rail parts | Page, rail part | [Agents page](window.md#agents-page) |
+| `lot-map` | The Map rail part: a live map of the work of the Session, ported from lot-map (MIT, `LICENSE-lot-map.txt`) | Rail part | [Map](window.md#map) |
+| `flame-chart` | The Timeline rail part: the Turn timeline, with the wait for the model, the model time, the tool calls, and the Subagents of one Turn on a time axis | Rail part | [Timeline](window.md#timeline) |
+
+- **Off switch:** each Extension has an on/off key in `settings.json`. All are on by default. The Extensions section of the Settings page lists them with a switch ([Settings page](settings-and-keys.md#settings-page)). An Extension that is off hides its Modules, pages, items, and settings section. A switch change reloads the window, and it also restarts the engine server when the Extension has a server half, by the restart rule of [Settings page](settings-and-keys.md#settings-page).
+- **Core controls:** a core control that runs a command of an Extension, such as the files chip of the Work line, which opens a Turn diff, hides while that Extension is off.
+
+### Contract kinds
+
+The UI half of an Extension adds:
+
+| Kind | What it adds | v1 users |
+|---|---|---|
+| Module | A Module in one of 4 places: the Sidebar, the Session rail, the status line, or the summary area of the New Session page. The Stats summary is Modules in that summary area. There is no separate block kind. | `status-line`, `session-rail`, `stats` |
+| Page | A page that a Tab shows in place of its Session, with its button in the top Module of the Sidebar. The button can show a count, and it can have a preview: a popup that a right-click, Shift+F10, or the Menu key on the button opens. | `search`, `stats`, `storage`, `fork-tree`, `inbox` |
+| Chat renderer | A rich view of one kind of message or tool call. If it fails or is off, the plain view of the core shows. | `tool-cards` |
+| Command | A slash name, a Session menu item, or keys: a row of the key map, with its context ([Key map](settings-and-keys.md#key-map)). The core and other Extensions run a command by its name. | Most Extensions |
+| New Session page action | An action on the New Session page | `export-import` (Import Session) |
+| Settings section | A section of the Settings page | `inbox`, `stats` |
+| Pane | A pane beside the chat | `diff-review` (the Diff pane) |
+| Rail part | A part of the Session rail with its own toggle, next to Info | `lot-map` (the Map), `flame-chart` (the Timeline), `agents` (Flow and Radar) |
+| Chat header item | An item in the chat header | `diff-review` (the diff chip) |
+| Turn-end item | An item at the end of a Turn | `diff-review` (the `3 files +40 −2` link) |
+| Tray item | An item of the tray menu and a mark on the tray icon, which the window shell shows | `inbox` (Mute sounds and the mute mark) |
+
+A settings section reads and writes the settings of its own Extension, which `settings.json` keeps under `extensionSettings.<extension>.<name>` ([Settings page](settings-and-keys.md#settings-page)).
+
+The server half of an Extension adds:
+
+| Kind | What it adds | v1 users |
+|---|---|---|
+| Named data | Data for one Session or for all Sessions, which its UI half reads | Most Extensions |
+| Action | An action that its UI half calls | Most Extensions |
+| Side store table | Its own tables, by the rules of [Migrations](#migrations) | `inbox` (the Inbox events) |
+
+Through the same contract, the core gives each Extension:
+
+- the Session list, the Session states, and the live events of all Sessions, with the Turn ends;
+- the output events of the main agent of each Session that runs in the Harness (`core.output`): the Turn start (`session_state_changed` to `running`), a new message, the characters of each streamed text, thinking, or tool input part, the exact output tokens of a message with its thinking tokens, the tool call that runs, the start and the end of each thinking block, and the Turn end;
+- the transcript reader, the search call, the usage record, and the Limit readings;
+- the numbers of the PC and their history (`core.system`, [System core service](#system-core-service));
+- the core actions: open a Session or a page, Fork, rewind, rename, Delete, and the import write;
+- the Harness events: a new version, a failed build, a crash, a bad `settings.json` edit, and a changed file format;
+- Windows notifications, the native open and save dialogs, and the path of a dropped file, through the window shell, and the Away state;
+- a worker thread for a heavy job, with progress.
+
+### Rules
+
+- **The v1 list:** the tables above are the full v1 list of kinds, and ADR 0006 takes this list. After v1, a new kind joins the contract only when two Extensions need it.
+- **Server half:** it runs in the engine server, through an async API. So a Later move into a worker thread needs no change to the Extension. A server half whose setup does not end in 30 s fails to start, and its Modules show the error.
+- **Messages:** each Extension defines the schemas of its data and actions in its `shared.ts`. The engine server checks every message against its schema.
+- **Data reads:** a change of named data reads it again for each watcher. The read starts at once when the last read of that watcher started 0.2 s ago or more. Else it starts when those 0.2 s end, and the changes until then make one read. Only one read runs for a watcher at a time. A change during a read makes one more read after it, so the watcher gets the newest value. A read that gives the same value as the last one sends nothing.
+- **Import rules** (`npm run check` enforces them): an Extension imports only `extension-api` and its own files, never another Extension. The core never imports an Extension. UI code and server code never import each other. `host` imports only `protocol`.
+- **Error isolation:** each Module, page, and chat renderer renders in its own error boundary, and each server call of an Extension is guarded. A broken Extension shows an error in its own place, and the rest of the Harness keeps working.
+- **No fixed paths:** the Claude folder, the data folder, the port, and the pipe name come from one place. `HARNESS_DATA_DIR` moves the data folder, and the `settings.json` in that folder must give the port, the pipe name, and the Claude folder ([Tests](#tests), [Settings](settings-and-keys.md#settings)). So tests and a test instance never touch the real Sessions.
+- **No console windows** (`npm run check` enforces it): each process start in the repo gives `windowsHide: true`. The Session host and the window shell have no console. So a console program that they start with no `windowsHide` gets a new console, and Windows opens a window of the default terminal on the main screen for a moment. The exceptions have a name and a reason in `tools/check-processes.ts`: a GUI program (`Harness.exe`, `explorer.exe`), which a hidden start hides, and a command-line tool that gives its own console to its child, so that Ctrl+C reaches the child. node-pty starts a console list agent when a Terminal ends, so the build gives that start `windowsHide: true` in its copy of node-pty.
+- **Only adds:** what outlives a build only adds ([Migrations](#migrations)).
+- **Built-in list:** the build makes the list of built-in Extensions. The Later plugin API loads user Extensions from a folder at run time ([Later seams](#later-seams)).
+- **Libraries:** the build picks the libraries inside each part. This spec names React, Vite, Tailwind CSS, node-pty, Vitest, and Playwright. The theme colors are CSS variables ([Style](window.md#style)).
+
+Sources: [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (points 1 to 9), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) (For the build), [#23](https://github.com/HaroldasKogstas/Harness/issues/23) (point 27), [#26](https://github.com/HaroldasKogstas/Harness/issues/26) (For the build), [#28](https://github.com/HaroldasKogstas/Harness/issues/28) (Core and Extensions), [#30](https://github.com/HaroldasKogstas/Harness/issues/30), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (points 5, 6, and 11), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [ADR 0003](../../adr/0003-harness-stack.md), [GLOSSARY.md](../../../GLOSSARY.md) (Extension, Module).
+
+## Builds and apply
+
+### Build
+
+- `npm run build` makes `builds\<n>\`, and it never changes that folder again. The folder holds the bundled code of all parts and `build.json`: the branch, the commit, a flag for uncommitted changes, the folder of the source checkout, and the versions of Node, Electron, the SDK, and the Engine.
+- The build also fills `runtime\` and `engines\`. It copies the `node.exe` that runs the build into `runtime\node-<version>\`. It copies `claude.exe` from `@anthropic-ai/claude-agent-sdk-win32-x64` into `engines\<Claude Code version>\`. It copies an exe only if that folder has no copy of it.
+- `builds\current.json` names the current build and the last good build.
+- The Harness keeps the last 10 builds, and every build that a process still runs.
+- Any branch or worktree can build. The Builds list shows the branch of each build.
+- **Two builds at the same time:** a build holds the lock file `builds\publish.lock` while it takes its number and publishes: the Node and Engine copies, `current.json`, `window\`, and the keep rules. So the build that publishes last has the highest number, and `current.json` and `window\` name it. A build waits up to 60 s for the lock. It takes over a lock whose process is gone.
+- **Recycle Bin helper, folder size helper, and system sampler:** the build compiles them with the C# compiler of the .NET Framework that ships with Windows, so the build needs no new toolchain. They go into the build folder ([Recycle Bin helper](#recycle-bin-helper), [Folder size helper](#folder-size-helper), [System sampler](#system-sampler)).
+- **SDK bundle:** the SDK docs tell bundlers to import `@anthropic-ai/claude-agent-sdk/core` (SDK 0.3.282 or later), which takes `zod` and `@modelcontextprotocol/sdk` from the install. The engine server always passes `pathToClaudeCodeExecutable`, so the bundle needs no lookup of the SDK binary.
+- **Node:** before the first build, upgrade the installed Node from 24.12 to 26.
+- **npm:** npm stays. Each worktree runs its own `npm install`, about 0.7 GB and 1 minute.
+
+### Harness.exe
+
+- There is no installer. The Electron app is in `window\`, with a Start menu shortcut.
+- A new window shell replaces the app in `window\` (`resources\app`) while the window shell process is stopped.
+- **Electron copy:** `window\stamp.json` records the Electron version, the icon, and the version info of `Harness.exe`. When one of them differs, a build for `npm run apply` or `npm run update` stages a stamped Electron copy in `window-stages\<n>\`. A stage counts as a window change while its stamp differs from `window\stamp.json`, also when only the Session host changed. At the window switch, and at Restart > Window and a Full restart while the stage of the current build waits, the Session host stops the window shell, swaps the whole `window\` for the stage, with the app of the build in it, and starts the window shell. If the swap fails, the old `window\` stays. Each build deletes the older stages. `npm run build` replaces `window\` itself when the window shell does not run.
+- The Start menu shortcut and the autostart entry point to `window\` ([Startup and tray](#startup-and-tray)).
+
+### Apply
+
+- `npm run apply` runs `npm run check`, builds, and asks the Session host to switch. It waits and prints the result: the new build runs, or the error, the log tail, and the build that runs again.
+- It does the smallest restart that the change needs:
+
+| Change | Restart |
+|---|---|
+| UI | The window reloads. |
+| Engine server | The engine server restarts. The Engines keep running ([Restarts and reattach](#restarts-and-reattach)). |
+| Window shell | The window shell process stops, `window\` gets the new app (or the whole staged Electron copy), and the new window shell starts. A hidden window stays hidden. |
+| Session host | A Full restart, when no Session is busy. The command returns at once, so the turn that ran it can end. |
+
+- **Tabs and Drafts** survive each step.
+- **UI:** the engine server shows the UI of its own build. A UI-only apply tells it the build of the new UI. So a build that `npm run build` makes current changes nothing in a Harness that runs.
+- **Build in use:** the Session host remembers the build of the engine server. At its start, that is its own build. Only an apply, a roll back, an update, or a Full restart changes it. A Restart of the engine server and a restart after a crash start the engine server of the build in use, not the build that `current.json` names. So a build that `npm run build` makes current never mixes with the parts that run.
+- **While it waits:** `current.json` names the new build as the current build, and the build that ran before it as the last good build. So a crash of the Session host or a PC shutdown in the wait leaves a build to fall back to. `npm run apply` changes `current.json` itself only when no Session host runs.
+- **Session host change:** the switch waits. The Session host starts the Full restart by itself at the first moment when no Session is busy. If a Terminal runs a command then, the restart waits for your one confirm ([Quit and shutdown](#quit-and-shutdown)). The Session host compares its own code with the applied build, and it asks each new engine server for this wait again, so a restart of the engine server does not lose it.
+- **New versions:** a new SDK (and so a new Engine), Electron, or Node version arrives as a normal build. A new Node version reaches the Session host at the next Full restart.
+- **Any branch** can apply.
+- **No file watcher and no hot reload.** Reasons: an agent edits many files in a row, so a watcher restarts on half-done code. And a window that runs from the source tree breaks with a bad edit, while it holds the Session that must fix it.
+
+### Update
+
+- `npm run update` works in the source checkout of the current build. It refuses when the checkout has local changes, is not on `master`, or cannot fast-forward. Else it runs `git pull --ff-only`, runs `npm install` only when `package-lock.json` changed, and then does what `npm run apply` does, without `npm run check`: `master` passed its merge gate. When no Harness runs, it builds, makes the build current, and stops.
+- **Update mark:** every 15 minutes, the Session host runs `git fetch` in the source checkout. When `origin/master` has commits that the current build does not have, the tray icon has an update mark, and the tray menu has Update Harness. A test instance never checks by itself. A check does not start while a check runs.
+- **Git:** git never asks for credentials (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`). A git call that runs for 5 minutes ends with its process tree, and it fails.
+- **Update Harness:** the Session host runs `npm run update`, so the update outlives the restart of the window shell. One update runs at a time. While it runs, the tray item shows "Updating…" and is off. If a step fails, the running build stays.
+- **Result:** "Updated to build N", or the failed step with the log tail, is a Harness event in the Inbox, and a click on it opens the Builds list. `builds\update.json` holds the update state.
+
+### Good build
+
+- A build is good when the engine server answers and the window shows the UI shell, in time. Else the Session host starts the last good build again and shows the error. The failed build is a Harness event in the Inbox, and a click on it opens the Builds list ([Inbox events](inbox.md#inbox-events)).
+- The Engines stay alive, so the Session that made the change can fix it.
+- **Session host build:** if a new Session host ends without an answer, the window shell starts the Session host of the last good build. A Session host that starts slowly is not a failed build: while its process runs, the window shell waits for it, for at most 60 s. After that, the window shell logs it and shows the rescue page, and it does not change the build by itself. Retry ends that process and starts the Session host again. Roll back ends it and starts the Session host of the last good build.
+- **Rescue page:** if the UI fails later, the window shows its own rescue page with Roll back and Retry. The page is part of the window shell, not of the UI build, so a bad edit never locks you out.
+- **Roll back:** it switches to the last good build, with the same smallest restart. It needs the Engine and the Node copy of that build, so the Harness keeps both while a kept build names them.
+
+### Builds list
+
+- The Settings page lists the builds: the number, the branch, the commit, the time, and good or failed, with Apply and Roll back ([Settings page](settings-and-keys.md#settings-page)).
+- It also has the Update button of the tray, with the time of the last check and the last update result ([Update](#update)).
+- **List sort:** each column of the Builds list sorts ([Lists](window.md#lists)).
+
+### Recipes
+
+- `CLAUDE.md` gets a short map of the layout and these rules.
+- The project skills in `.claude/skills/` hold the recipes: `harness-dev-loop` (check, build, apply, verify, merge, push) and `add-extension` (a Module, a page, a renderer, data, an action).
+
+Sources: [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (points 10 to 13, 17, and 18), [#14](https://github.com/HaroldasKogstas/Harness/issues/14) (points 4 and 5), [#25](https://github.com/HaroldasKogstas/Harness/issues/25) (point 3), [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (points 7 and 12), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [ADR 0003](../../adr/0003-harness-stack.md) (Node copies, Engine packaging), [ADR 0002](../../adr/0002-session-host.md) (Failed start), [stack-facts-web.md](https://github.com/HaroldasKogstas/Harness/blob/research/stack/docs/research/stack-facts-web.md) (Agent SDK).
+
+## Tests
+
+- **`npm run check`:** strict TypeScript, the import rules, the style rules, the process rule ([No console windows](#code-layout)), and all fast tests (Vitest). A failed check stops `apply`.
+- **Core tests:** they go through the interface of each big core part, with fixture files and temp folders: the transcript reader, the Session list, the side store, the usage record, search, and the Session host.
+- **Engine driver tests:** a fake Engine replays recorded runs through `spawnClaudeCodeProcess`. No test of the default suite uses tokens.
+- **UI tests:** they render Modules, pages, and chat renderers from message fixtures.
+- **Smoke tests:** a few Playwright tests run a full test instance, with its own data folder (`HARNESS_DATA_DIR`), port, and pipe, fixture transcripts in its own Claude folder, and the fake Engine. They also give Claude screenshots of a UI change.
+- **Test instance:** when `HARNESS_DATA_DIR` is set, the `settings.json` in that folder must give the port, the pipe name, and the Claude folder. If one is missing, the Harness stops with an error. So a test instance never touches the real Sessions or the real Session host.
+- **Live suite:** the real Engine on a scratch Project. It runs only on an SDK bump, and only when you ask. At its end, each test removes its scratch folders and their Session folders in `~/.claude/projects`. It finds each Session folder by the exact path of its scratch folder, and only inside its own `mkdtemp` folder, so it never removes your Sessions.
+- **Bug fixes:** each bug fix comes with a test that fails before the fix.
+- **Fixtures:** a tool copies a real transcript into `test/fixtures/`. It replaces all the text and keeps the structure, because transcripts can hold secrets and the Harness code is on GitHub.
+- **Real Sessions:** tests never change `~/.claude/projects` or the Claude app files. They read them or work on copies.
+- **Merge gate:** `npm run check` and the smoke tests pass before each merge into `master`. A git pre-push hook also runs `npm run check`. There is no GitHub CI.
+
+Sources: [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (points 14 to 16), [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Tests, Fixtures, Merge gate), [CLAUDE.md](../../../CLAUDE.md) (Real Session data).
+
+## Startup and tray
+
+### Start
+
+1. **One copy:** the window shell takes the single-instance lock of Electron. A second start of `Harness.exe` shows the running windows, and then it exits. A second start with `--window=<preset>` hands the argument to the running window shell, which opens the window of that preset ([Window presets](window.md#window-presets)). A first start with `--window=<preset>` starts as with `--hidden`, and opens the preset window when the UI of the main window is ready.
+2. **Starting page:** the window shell shows its own "Starting" page until the engine server reports ready. Like the rescue page, it is not part of the UI build. Its [Glyph water](window.md#glyph-water) is a script of the window build, from the same code module as the UI. If the engine server fails before it reports ready ([Crashes](#crashes)), the window shell shows the rescue page.
+3. **Session host:** the window shell reads the port and the pipe name from `settings.json`, and it connects to the pipe of the Session host. If no Session host runs, the window shell starts one outside its own process tree, for example through Task Scheduler or WMI. Reason: Claude Code can kill the process tree of a Bash call, for example at a timeout or when a CLI Session ends, and a Session can start `Harness.exe` while no Harness runs. The window shell itself can die with that tree, because it is only a client.
+4. **Engine server:** the Session host makes the token file if it is missing, and it starts the engine server of the current build ([Builds and apply](#builds-and-apply)).
+5. **UI:** when the engine server reports ready, the window shell sets the token cookie and loads the UI from `http://127.0.0.1:<port>`.
+6. **Window restore:** the window shell reads the window file, and it shows the main window with its size, position, and maximized state.
+7. **Tabs:** the Tabs come back. No Engine starts, except for a cut-off turn that continues by itself.
+8. **Extra windows:** the engine server keeps the list of extra windows with their Tabs. The UI of the main window hands the list to the window shell, and the window shell opens each extra window with its bounds from `windows.json`. At a hidden start, the extra windows stay hidden until you open the Harness ([Windows](window.md#windows)).
+
+- **No menu:** the window shell has no Electron default menu, so it has no reload key (the tray has Restart) and no full screen. Ctrl+Alt+I opens DevTools. There is no global hotkey. The tray icon, a click on a Windows notification, and a second start of `Harness.exe` show the window ([Key map](settings-and-keys.md#key-map)).
+- **Shortcut:** the Start menu shortcut has an AppUserModelID and a ToastActivatorCLSID, because Windows shows notifications only for an app with them. At each start, the window shell calls `app.setAppUserModelId()` and `app.setToastActivatorCLSID()` with the same fixed values, because the default CLSID is new on each run. The window shell writes the shortcut when it is missing ([Alerts](inbox.md#alerts)).
+
+### Autostart
+
+- It is on by default. A switch on the Settings page turns it off, and so does Startup apps in Task Manager. The Windows startup entry is the only store of this setting, so the two always agree ([Settings](settings-and-keys.md#settings)). The window shell writes the entry through `app.setLoginItemSettings` (the Run key, with `path` and `args`).
+- **First start:** the first start of the window shell makes the entry, and the window file records this. So the Harness never turns autostart on again after you turned it off.
+- **At sign-in:** the window shell starts with the window hidden. It starts the Session host, and the Session host starts the engine server. The Tabs come back in the hidden UI.
+- **CLI Sessions:** autostart also lets the engine server see each CLI Session that you start while the Harness runs, for the Rider Origin and the Device ([Origin and Device](sessions.md#origin-and-device)).
+
+### Close and hide
+
+- The X button and Alt+F4 hide the main window. The window shell and the UI keep running, and the window shows again at once. On an extra window, they close it, and its Tabs go to the closed Tabs ([Windows](window.md#windows)).
+- Minimize goes to the taskbar.
+- The first close shows one Windows notification: the Harness still runs in the tray, and Quit is in the tray menu. The window file records that it showed.
+- The hidden UI keeps running, so the tray, the sounds, and the Windows notifications work. The window uses `backgroundThrottling: false`, so a hidden page does not slow down.
+
+### Tray icon
+
+- The Harness icon has a dot when a Session shows as running (it is Running, or its background tasks run after its main turn ended: [Busy](sessions.md#busy)), and an orange dot when a Session needs you. It uses the Session states of the Sidebar, for every Session in the Sidebar, CLI and Claude app Sessions too ([Session states](sessions.md#session-states)).
+- **Running dot:** the live core (`#ff5a36`), in a live halo (`#f2392b`) that breathes in the rhythm of the breathing dot of the live look ([Motion](window.md#motion)). The tray icon and the taskbar icon are pixel frames, so they do not follow the Running dot animation. The Taskbar animation setting chooses their pulse ([Settings](settings-and-keys.md#settings)): the breathing dot (the default), Ripple (a ring grows out of the core and fades), Morph (a square turns, becomes a dot, and becomes a square again), Heartbeat (the core beats two times and sends out a halo, then rests), or None (a still dot). Each look has the period and the easing of the Running dot look with the same name: Breathing dot 1.6 s, Ripple 2 s, Morph 2.6 s, Heartbeat 1.6 s. One painter in `protocol` (`taskbar-icon.ts`) paints the frames, 10 frames each second, with smooth edges on the dot, so a change smaller than one pixel shows. The window shell and the preview of the Settings page use the same painter. The window shell paints the frames of a look one time and keeps them. A timer aims at the time of each frame and shows the frame of the time since its start, so a late tick does not slow the look. Reason: a Node interval of 33 ms ticks only each 47 ms on Windows (the timer step is 15.6 ms). The timer runs only while the tray icon or the taskbar icon shows the running dot, and it stops when no Session runs. The tray icon shows the same frame as the taskbar icon at each tick. When the Windows animation setting is off, the window shell shows one static frame and runs no timer. It reads the setting at each change of the tray facts and at each frame. Reason for 10 frames: on 2026-11-16, the Windows 11 taskbar showed at most about 13 icon changes each second, also when the window shell set 33 or 71 icons each second. Each change costs `explorer.exe` CPU: about 0.8% of one core for each change each second, so 30 frames cost about 25% of one core and showed no more frames. At 10 frames, `explorer.exe` used about 6% of one core more, the window shell about 1.5%, and the taskbar showed each frame 100 ms apart.
+- **Taskbar icon:** while a Session runs, the window icon itself is the App icon of the window with the running dot, so the taskbar button shows it. The window shell writes each frame as an `.ico` file with the sizes 16, 20, 24, 32, and 48 px to `tmp\taskbar\` of the data folder, the first time that an App icon and a look need it, so Windows takes the exact size for each display scale. While no Session runs, it writes no frame. When no Session runs, the window icon is the plain App icon again. The animation has one timer for all windows: each window shows the same frame of its own App icon. A change of the App icon of a window shows the frame of the current tick at once, so the animation does not start again. Reason: the running dot was an overlay icon first. Windows 11 draws an overlay at its real size only on taskbar buttons of the normal size. On a taskbar with small buttons (a full taskbar, for example on a narrow display), it draws each overlay as a small gray dot, and each overlay change starts the pop-in of that dot again. So the dot flashed 5 times each second there (user feedback, 2026-11-16). The window icon shows at each button size.
+- **Needs-you dot:** a solid orange disc (`#f5733b`) of the full dot size, which never moves. So it differs from the running dot in color, in shape, and in motion.
+- The tooltip gives the counts, for example "Harness: 2 running, 1 needs you".
+- A left-click shows the main window, and each extra window that did not show since a hidden start.
+- **App icons:** a set of icons on the same tile, in the same colors: "Harness" with the H, and "Git" with the diamond of the Git logo in the gradient, with its branch (three dots and their lines) in the dark of the tile (user feedback, 2026-11-23). The painter draws the H for each size in whole pixels. It draws the diamond with smooth edges, and it puts the lines and dots of the branch on whole pixels. The logo at the top left of a Git window is the gradient square of the H logo, with the diamond in the dark color in place of the H. The build writes each App icon as an `.ico` file (16 to 256 px) to `icons\` of its window part, and the window shell copies each file to `icons\` of the data folder at start, with the first 8 characters of the SHA-256 of its content in its name (`git-<hash>.ico`). Shortcuts and windows use the files of the data folder, so the place of a file does not change with a build that keeps the icon. A changed icon gets a new file, and the window shell gives it to each recorded shortcut. Reason: Windows caches an icon by its path, not by its content, so an icon file that changes at the same path keeps its old picture in the taskbar, in Explorer, and in other apps (user feedback, 2026-11-23). An older file stays, so a shortcut that you moved keeps its icon. The tray icon and `Harness.exe` keep the Harness icon. A later page or preset adds its icon to the set (`protocol/src/app-icons.ts`).
+- **The App icon of a window:** the icon of the page in the focused Tab of the window, when that page names one (the `icon` of a page spec), else the icon of the window preset of the window, else the Harness icon. The window shows it in the taskbar, in Alt+Tab, and in the logo at the top left. So the Git page shows the Git icon also in the main window. The UI of each window tells the window shell its icon.
+- **More windows:** the taskbar icon and the count bubble show on each window of the Harness, so each taskbar button shows them. The main UI is the only source of the tray state: the window shell ignores the tray state from the UI of an extra window.
+- While sounds are muted, the icon has a mute mark ([Alerts](inbox.md#alerts)).
+- When an update is ready, or while it runs, the icon has an update mark ([Update](#update)).
+- **Count bubble:** the taskbar button shows a round copy of the Harness icon with a number, as an overlay, as the unread badge of Discord does. It has a ring in the gradient of the icon (`#e3343c` at the top left to `#f5733b` at the bottom right), the dark fill of the icon (`#151515`), and the number in the same gradient. A thin dark outline around the ring keeps it apart from the icon under it. A dark gap of at least 1 px is between the number and the ring. The window shell paints the bubble with smooth edges at 16, 20, 24, and 32 px (the display scales 100%, 125%, 150%, and 200%). The ring width, the outline, and the pixel font are set by hand for each size: a bold 5 by 7 font at 16 px, a bold 6 by 8 font at 20 px, a bold 6 by 10 font at 24 px, and the bold 5 by 7 font at double size at 32 px. The font has 2 px stems, so the number reads thick. "9+" is too wide for the bold font at 16 and 20 px: there it uses a 4 by 7 font at 16 px and the bold 5 by 7 font at 20 px. The number is the number of Sessions with unread Alert events, plus each unread Limit event, the same number as on the Inbox button ([Inbox page](inbox.md#inbox-page)). Above 9 it shows "9+". With 0, it shows nothing. The running dot is on the taskbar icon, not in the overlay. On a taskbar with small buttons, Windows shows the bubble as a small gray dot. The tray icon keeps its dots, because a 16 px icon is too small for a number. The taskbar button never flashes.
+
+### Tray menu
+
+| Item | What it does |
+|---|---|
+| Open Harness | It shows the main window, and each extra window that did not show since a hidden start. |
+| New window | It opens an extra window with one Tab with the New Session page ([Windows](window.md#windows)). |
+| The Sessions that need you, up to 5 | A click opens the Session as a Sidebar click does ([Tabs](window.md#tabs)), and brings the window that shows it to the front: the window whose Tab holds the Session, else the main window. |
+| Mute sounds | It mutes the sounds for 1 hour, or until you turn it off ([Alerts](inbox.md#alerts)). |
+| Restart | It restarts the engine server or the window. |
+| Roll back | It switches to the last good build. |
+| Update Harness | Only when an update is ready. It pulls, builds, and switches to the new build ([Update](#update)). It shows "Updating…" while it runs. |
+| Full restart | It restarts all parts, after the wait of [Quit and shutdown](#quit-and-shutdown). |
+| Quit Harness | It stops every part ([Quit and shutdown](#quit-and-shutdown)). |
+
+- Restart, Roll back, Update Harness, and Full restart are Session host requests, and Full restart is its Restart of all parts. Quit is one more Session host request ([Lifecycle requests](#lifecycle-requests)).
+- The menu belongs to the window shell, so it works when a bad UI build shows a blank page. The hidden UI gives the window shell the counts, the list, and the mute mark through the bridge.
+- The tray menu has no Settings item.
+
+### Alerts
+
+- The hidden UI plays the sounds and asks the window shell to show Windows notifications, with the same code as for a visible window. Only the UI of the main window runs the Extension backgrounds, so each sound and each notification happens one time, also with more windows. A window background of an Extension runs in the UI of each window: the Inbox uses one to give the Mute state to the Mute button of each window.
+- A click on a Windows notification opens the Session as a Sidebar click does, and brings the window that shows it to the front: the window whose Tab holds the Session, else the main window. `Notification.handleActivation()` gets a click after a restart.
+- [Alerts](inbox.md#alerts) decides which events alert, and when.
+
+Sources: [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (points 1 to 5 and 11), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) (points 22 and 25, Facts for the checks), [#32](https://github.com/HaroldasKogstas/Harness/issues/32) (points 1, 4, and 11), [#16](https://github.com/HaroldasKogstas/Harness/issues/16) (For #31), [ADR 0008](../../adr/0008-tray-and-lifecycle.md), [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Harness.exe).
+
+## Quit and shutdown
+
+### Quit
+
+1. **Wait:** a Quit waits until no Session is busy. It stops idle Engines at once.
+2. **Bar:** while it waits, the window shows, with a bar of the busy Sessions and what keeps each one busy: a turn, a background task such as a dev server, or a CLI turn in a Terminal fallback. The bar has "Quit now" and "Cancel" ([Window layout](window.md#window-layout)).
+3. **Quit now:** it cuts the busy Sessions. A background task, such as a dev server, never ends by itself, so the bar shows it.
+4. **Queue:** new Prompts stay in the Queue and are not sent, so the wait can end. The Engine gets none of them, also not for after its tool calls. They go out after the next start: at the start, the engine server sends the Queue of each idle Session that is not in a Limit wait, through the open-elsewhere guard and Folder trust. Cancel sends them at once in the same way ([Prompt box](session-view.md#prompt-box)).
+5. **Commands:** a Quit does not wait for a shell command in a Terminal, or for a `!` command. The bar lists the Terminals and the `!` commands that run a command, and you confirm one time ([Terminal pane](session-view.md#terminal-pane)).
+6. **Stop:** then the Session host stops the Engines, the Terminals, the `!` commands, and the engine server. The window shell stops last.
+7. **Next start:** the cut-off rule applies to the turns that "Quit now" cut, and to the turns that waited for you. The engine server applies it after the first read of the session registry, and it checks the open-elsewhere guard again just before it continues a turn. So a turn that you continued in a CLI while the Harness was down gets the Continue banner, not a second Engine. A Limit wait of a Harness Session comes back too, and the Session continues at the reset. Each Terminal comes back with its saved output and a new shell when its pane shows.
+
+### Full restart
+
+- A Full restart from the tray uses the same wait and the same bar, with "Restart now" and "Cancel". Then it starts every part again ([Restarts and reattach](#restarts-and-reattach)).
+- Before it starts, its notice lists the Terminals and the `!` commands that run a command, and you confirm one time.
+- A switch to a new Session host build follows [Builds and apply](#builds-and-apply).
+- **Quiet Full restart:** the Full restart that an apply starts by itself has no bar, and it can wait for hours for another busy Session. It does not pause a Queue: a new Prompt goes out as always, and the Queue of a Session goes out at the end of its Turn. A Session whose Queue holds a Prompt that goes out by itself (not one that waits for a Limit) counts as busy, so the wait neither stops its Engine nor ends while the Prompt goes out. A Quit and a Full restart with its bar keep the Queue rule of [Quit](#quit).
+
+### No engine server
+
+- Only the engine server knows which Sessions are busy. While it is down, a Quit from the tray asks first: "Quit now? The Harness cannot see which Sessions are busy".
+- While it is down, a Windows shutdown is not delayed.
+
+### Windows sign-out, shutdown, and restart
+
+- Windows ends every process of the user. The Session host, the engine server, and the Engines cannot delay this: Node does not get the sign-out and shutdown events of Windows, so a Node process just ends. A window can delay it (`query-session-end`).
+- So while a Session is busy, the window shows without the focus and delays the end, and Windows shows its list of apps that prevent shutdown. You pick "Shut down anyway" or "Cancel".
+- Windows cannot tell a shutdown from a restart.
+- A forced restart, such as a Windows Update restart after its deadline, cannot be delayed.
+- At the next start, the cut-off rule applies. A cut-off turn that does not continue by itself shows as Needs you.
+
+Sources: [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (points 6 to 9), [#27](https://github.com/HaroldasKogstas/Harness/issues/27) (points 29 and 30), [#25](https://github.com/HaroldasKogstas/Harness/issues/25) (point 4), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Quit, Full restart, No engine server, Windows sign-out), [ADR 0002](../../adr/0002-session-host.md) (Full restart), [GLOSSARY.md](../../../GLOSSARY.md) (Busy, Quit).
+
+## Crashes
+
+Each part restarts its child.
+
+| Part that crashes | Who sees it | What happens |
+|---|---|---|
+| Engine server | The Session host | It ends the processes that the engine server left in its Job, and it starts the engine server of the build in use again at once. The Engines keep running, and the new engine server reattaches. The roll back rules apply to a new build ([Builds and apply](#builds-and-apply)). |
+| Session host | The window shell, when the named pipe closes | It starts a new Session host at once. The new Session host first ends each process of the child list that still runs ([Session host](#session-host)). This is an unplanned Full restart: every Engine has stopped, and the cut-off rule applies. The engine server stops when it loses its Session host. |
+| UI page | The window shell | It reloads the page. |
+| Window shell | Nothing | The Sessions keep running, but the tray and the Alerts stop until you start the Harness again. |
+| Engine | The engine server | The turn shows the Continue banner, and the Inbox gets an Error event ([Cut-off turns](#cut-off-turns)). |
+
+- **Crash loop:** after 3 crashes of one part in 5 minutes, the restarts of that part stop. The window shows its rescue page with the error, the log, Retry, and Roll back.
+- **Events:** each crash and restart of a part is a Harness event in the Inbox, and a click on it opens the log ([Inbox events](inbox.md#inbox-events)).
+
+Sources: [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (point 10), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) (points 6 and 9), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Crashes), [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Rescue page).
+
+## Version notice
+
+- **Check:** the engine server checks once a day for a new Agent SDK (and so a new Engine), Electron, or Node 26 version. It reads the npm registry for `@anthropic-ai/claude-agent-sdk` and `electron`, and the Node release list (`https://nodejs.org/dist/index.json`) for Node 26.
+- **Notice:** each new version makes one Harness event in the Inbox. A click on it opens the changelog of that version. It never alerts ([Inbox events](inbox.md#inbox-events)).
+- **Store:** the side store keeps the time of the last check and the versions that it reported.
+- **Nothing changes by itself:** a Session bumps the version, and it arrives as a normal build ([Builds and apply](#builds-and-apply)). Reason: each SDK bump can change the SDK API, so a Session must build and test it.
+- **Display:** the Engine version shows in the Session rail and on the Settings page ([Engine](#engine)).
+
+Sources: [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (point 13), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) (point 6, For #31), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Version notice, Considered Options).
+
+## Later seams
+
+| Later item | What v1 keeps |
+|---|---|
+| Plugin and panel API, and a manager of user Extensions | `extension-api` is the plugin API. The build makes the list of built-in Extensions. Later, the engine server loads user Extensions from a folder at run time, and React loads their UI code from the engine server. Each Extension already has an off switch, its own error boundaries, and guarded server calls. The Extensions section of the Settings page is the base of the manager of user Extensions. Claude Code's own `/plugin` manager is another thing. |
+| Modules from user Extensions | The Module kind of the contract, and the free slots of the status line and the Session rail |
+| The server half of an Extension in a worker thread | The server half already runs through an async API. |
+| Phone and other PCs (item 16) | The engine server serves the UI over HTTP and a WebSocket, not over Electron IPC, and the UI works without the bridge of the window shell. A second listener on the Tailscale address, with a paired token, adds the access. The side store records the Device of each Session, and each usage row stores its PC. |
+| Remote Control and phone push (item 16) | The Terminal fallback runs `/remote-control` until then. The skipped SDK test (a `/remote-control` Prompt, or `remoteControlAtStartup`) runs when the Later map plans it. The SDK `/bridge` export stays out, because it needs your OAuth token. |
+| The IDE link: `/ide`, selection context, IDE diagnostics, and the diff in the IDE | The Terminal fallback runs `/ide` until then. The skipped SDK test (`CLAUDE_CODE_AUTO_CONNECT_IDE=true` or `--ide`, then `mcp__ide__getDiagnostics` in `init.tools`) runs when the Later map plans it. After an upgrade to Rider 2025.2 or later, the MCP Server of Rider joins with no Harness code. |
+| Browser pane, and the panes for files, plans, tasks, and Subagents | The pane kind of the contract. The Browser pane is an Electron `WebContentsView` in its own session, so its pages never get the token cookie. `webContents.debugger` gives element pick and page capture. |
+| Claude in Chrome (`/chrome`) | It is Engine work, and the Engines load your Claude Code settings and MCP servers. Until the Later map, the Terminal fallback runs `/chrome`. |
+| Chat-app servers (`--mcp-config`) and Channels | Both start through launch flags of the Engine. The side store keeps the launch flags of each Session, and each new Engine gets them. |
+| More launch flags | The side store keeps the launch flags of each Session, and each new Engine gets them. |
+| Pop-out windows and split view | More Electron windows on the same engine server. The rule of one Session, one Tab holds across all windows. |
+| Harness MCP server, app tools for Claude, work across app Sessions, and Claude's own access to the terminal pane | An MCP route on the engine server. Each Engine gets the token in its MCP config. The one search call serves it too ([Search index](search-and-stats.md#search-index)). |
+| Local scheduled Sessions | The Session host and the engine server already run with no window, and autostart starts them at sign-in. |
+| Editors, command palette, keybindings file, and theme picker | UI and file work only. The key map is one table with a context on each row, and Extensions add rows to it. The theme is CSS variables. |
+| Animated agent view and the trained TTS voice | A canvas in the UI. A local voice process starts in the Session host, as any other child process. |
+| Keep awake | v1 has the sleep rule: the Engines pause, and a turn that fails follows the cut-off rule. |
+| Session presets | The New Session page action kind of the contract |
+| A hook, if a Later feature adds one | An `http` hook to the engine server, with the token in a header (the value needs `allowedEnvVars`) and a short `timeout`, because the default is 600 s. A refused connection is a non-blocking error, so the restart gap of the engine server does no harm. |
+
+Sources: [ADR 0003](../../adr/0003-harness-stack.md) (Later-ready, Left to other tickets), [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Later plugin API, Server half), [ADR 0001](../../adr/0001-agent-sdk-engine.md) (Not tested), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Sleep), [#10](https://github.com/HaroldasKogstas/Harness/issues/10) (points 8 to 10), [#24](https://github.com/HaroldasKogstas/Harness/issues/24), [#26](https://github.com/HaroldasKogstas/Harness/issues/26) (For the build), [v1 cut](../../v1-cut.md), [sdk-links.md](https://github.com/HaroldasKogstas/Harness/blob/research/sdk-links/docs/research/sdk-links.md).
+
+## Check before coding
+
+| Fact to check | If it fails |
+|---|---|
+| FTS5 with the `trigram` tokenizer (`trigram case_sensitive 0` for the search index) in `node:sqlite` on Node 26. It passes on Node 24.12, in WAL mode. | The search index file alone uses a maintained SQLite package for Node that bundles its own SQLite with FTS5, such as `better-sqlite3`. The side store stays on `node:sqlite` ([Search index](search-and-stats.md#search-index)). |
+| `node:sqlite` and node-pty on Node 26 itself. Both pass on Node 24.12: node-pty spawn, input, resize, and kill. | The Session host and the engine server run on Node 24 LTS (24.15 or later) until a fix. |
+| node-pty 1.1.0 prints `AttachConsole failed` at each `kill()`. 1.1.0 and 1.2.0-beta both kept 7 more pipe handles after 8 spawns. The Session host runs for a long time, so check that the count stops growing. | Try 1.2.0-beta, which also stops the message. If the count still grows, v1 accepts it: about 1 handle per spawn, and each Full restart starts a new Session host. |
+| The reattach cases that #29 did not test: an Engine more than 2 versions older than the SDK, an older SDK on a newer Engine after a Roll back, SDK hooks, MCP servers, or Subagents during a reattach, and `request_user_dialog` dialogs. | The cut-off rule applies. |
+| A cut-off turn older than 1 hour. | The Continue banner shows. |
+| PC sleep. | A turn that fails because of the sleep follows the cut-off rule. |
+| The environment that the Session host reads fresh from Windows: it reads the user and system environment keys of the registry, and it expands them, as Explorer does. #29 used its own environment minus the Claude variables. | The Session host uses its own environment minus the variables of [Clean environment](#clean-environment), as #29 did. |
+| The exact names of the Session ID and messaging socket variables that a Claude Code process passes to its children. | The fresh environment holds none of them. |
+| Whether the SDK puts `CLAUDE_CODE_ENTRYPOINT=sdk-ts` into the `env` that it gives `spawnClaudeCodeProcess`. | The engine server names `CLAUDE_CODE_ENTRYPOINT=sdk-ts` for each Engine itself. |
+| Whether SDK Sessions offer `AskUserQuestion` without `CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL=true`. The #29 prototype set it. | Set it for each Engine. |
+| How a new Engine gets the stored "Allow for this Session" grants. #29 saw them go away after a resume. | The engine server answers `canUseTool` itself for a tool call that a stored grant allows. |
+| Whether each child of the Session host ends when the Session host ends, also at a crash or a TerminateProcess. On Windows, Node ends each child of `child_process.spawn` with its parent, unless the child is detached. node-pty does not start its processes through Node. | The child list: a new Session host ends each listed process that still runs, before it starts the engine server ([Session host](#session-host)). |
+| The shutdown delay through `query-session-end` from a hidden window, and the text that Windows shows. | Windows ends the Harness with no delay, as at a forced restart, and the cut-off rule applies at the next start. |
+| The start of the Session host outside the process tree of the window shell. | Task Scheduler and WMI are the two ways. If one fails, use the other. |
+| Windows notifications through the Start menu shortcut, with no installer. | v1 ships with no Windows notifications. The sounds, the tray dot, and the Inbox still call you ([Alerts](inbox.md#alerts)). |
+| Sounds after a hide of several hours. Test it on the Electron of the build before the Inbox is built. | If Chromium throttles the hidden page, the window shell plays the sounds in a small hidden window of its own, with `backgroundThrottling: false`. The UI still decides each Alert, so the Harness keeps one alert path ([Alerts](inbox.md#alerts)). |
+| The memory use of the hidden UI. The UI page of the Claude app used 589 MB on this PC. | Measure it, and v1 accepts it. The Later map can take up the tray-only option of [ADR 0008](../../adr/0008-tray-and-lifecycle.md). |
+| That the progress sink of the Recycle Bin helper stops exactly the items whose flags lack `TSF_DELETE_RECYCLE_IF_POSSIBLE` in `PreDeleteItem`, and no other item ([Recycle Bin helper](#recycle-bin-helper)). | Until the check passes, the Delete moves no file. If the sink cannot do it, the helper checks each file before the move instead: its drive has a Recycle Bin, that bin does not delete at once, and the file is smaller than the largest size of the bin. A Session with a file that fails the check stays ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)). |
+| The field name of the trust record of Claude Code in `~/.claude.json` ([Folder trust](#folder-trust)). | The Harness asks one time for each Project with project settings, and the side store keeps the answer. |
+
+Sources: [ADR 0002](../../adr/0002-session-host.md) (Not tested), [ADR 0003](../../adr/0003-harness-stack.md) (Not tested), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Not tested), [#29](https://github.com/HaroldasKogstas/Harness/issues/29) (points 9 and 10), [#27](https://github.com/HaroldasKogstas/Harness/issues/27) (Check before coding), [#30](https://github.com/HaroldasKogstas/Harness/issues/30) (Check before coding), [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (point 14), [stack-facts-local.md](https://github.com/HaroldasKogstas/Harness/blob/research/stack/docs/research/stack-facts-local.md), [reattach prototype](https://github.com/HaroldasKogstas/Harness/tree/prototype/reattach/prototypes/reattach).

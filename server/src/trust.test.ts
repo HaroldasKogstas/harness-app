@@ -1,0 +1,61 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { migrations } from './migrations.ts';
+import { openSideStore, type SideStore } from './side-store.ts';
+import { claudeConfigFile, openFolderTrust } from './trust.ts';
+
+let tmp: string;
+let store: SideStore;
+
+const home = path.join(os.homedir(), '.claude');
+const slash = (folder: string): string => folder.split(path.sep).join('/');
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-trust-'));
+  store = openSideStore(path.join(tmp, 'data'), migrations);
+});
+
+afterEach(() => {
+  store.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+function folderWith(name: string, file: string | null): string {
+  const folder = path.join(tmp, name);
+  fs.mkdirSync(path.join(folder, '.claude'), { recursive: true });
+  if (file !== null) fs.writeFileSync(path.join(folder, file), '{}');
+  return folder;
+}
+
+test('the Claude config file is ~/.claude.json for the default Claude folder, and inside another Claude folder', () => {
+  expect(claudeConfigFile(home, home)).toBe(path.join(path.dirname(home), '.claude.json'));
+  expect(claudeConfigFile(path.join(tmp, 'claude'), home)).toBe(path.join(tmp, 'claude', '.claude.json'));
+});
+
+test('a folder with project settings or project MCP servers asks, a folder with neither does not', () => {
+  const trust = openFolderTrust({ db: store.db, configFile: path.join(tmp, '.claude.json') });
+  expect(trust.needsAsk(folderWith('plain', null), path.join(tmp, 'plain'))).toBe(false);
+  for (const [name, file] of [['settings', path.join('.claude', 'settings.json')], ['local', path.join('.claude', 'settings.local.json')], ['mcp', '.mcp.json']] as const) {
+    expect(trust.needsAsk(folderWith(name, file), path.join(tmp, name))).toBe(true);
+  }
+});
+
+test('no question when .claude.json trusts the folder or its main repo folder, or when the side store trusts the Project, also after a restart', () => {
+  const configFile = path.join(tmp, '.claude.json');
+  const repo = folderWith('repo', '.mcp.json');
+  const worktree = folderWith(path.join('repo', '.claude', 'worktrees', 'one'), '.mcp.json');
+  const other = folderWith('other', '.mcp.json');
+  fs.writeFileSync(configFile, JSON.stringify({ projects: { [slash(repo)]: { hasTrustDialogAccepted: true }, [slash(other)]: { hasTrustDialogAccepted: false } } }));
+  const trust = openFolderTrust({ db: store.db, configFile });
+  expect(trust.needsAsk(repo, repo)).toBe(false);
+  expect(trust.needsAsk(worktree, repo)).toBe(false);
+  expect(trust.needsAsk(other, other)).toBe(true);
+  trust.trust(other);
+  expect(trust.needsAsk(other, other)).toBe(false);
+  store.close();
+  store = openSideStore(path.join(tmp, 'data'), migrations);
+  expect(openFolderTrust({ db: store.db, configFile }).needsAsk(other, other)).toBe(false);
+  expect(JSON.parse(fs.readFileSync(configFile, 'utf8')).projects[slash(other)]).toEqual({ hasTrustDialogAccepted: false });
+});

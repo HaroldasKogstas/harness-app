@@ -1,0 +1,52 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import { defaultSize, explorerPlace, explorerTarget, type ExplorerDisplay } from './explorer.ts';
+
+const main: ExplorerDisplay = { workArea: { x: 0, y: 0, width: 2400, height: 1300 }, physical: { x: 0, y: 0, width: 2400, height: 1300 }, scaleFactor: 1 };
+const left: ExplorerDisplay = { workArea: { x: -2000, y: -200, width: 2000, height: 1200 }, physical: { x: -3000, y: -300, width: 3000, height: 1800 }, scaleFactor: 1.5 };
+const portrait: ExplorerDisplay = { workArea: { x: 2400, y: -150, width: 1000, height: 1800 }, physical: { x: 2400, y: -150, width: 1000, height: 1800 }, scaleFactor: 1 };
+const displays = [main, left, portrait];
+const found = { width: 1200, height: 800, dpi: 96 };
+
+test('the Explorer window centers on the pointer, in physical pixels of the screen under the pointer', () => {
+  expect(explorerPlace(displays, { x: 1200, y: 650 }, found)).toEqual({ x: 600, y: 250, width: 1200, height: 800 });
+});
+
+test('at an edge of a screen, the whole window stays inside the work area of that screen', () => {
+  expect(explorerPlace(displays, { x: 2390, y: 1290 }, found)).toEqual({ x: 1200, y: 500, width: 1200, height: 800 });
+  expect(explorerPlace(displays, { x: 5, y: 5 }, found)).toEqual({ x: 0, y: 0, width: 1200, height: 800 });
+});
+
+test('on a narrow portrait screen, a wide window shrinks to the width of the work area', () => {
+  expect(explorerPlace(displays, { x: 2900, y: 600 }, { width: 1500, height: 900, dpi: 96 })).toEqual({ x: 2400, y: 150, width: 1000, height: 900 });
+});
+
+test('a window moves between two screens of a different scale with the same size in DIP', () => {
+  expect(explorerPlace(displays, { x: -1000, y: 400 }, found)).toEqual({ x: -2400, y: 0, width: 1800, height: 1200 });
+  expect(explorerPlace(displays, { x: 1200, y: 650 }, { width: 1800, height: 1200, dpi: 144 })).toEqual({ x: 600, y: 250, width: 1200, height: 800 });
+  expect(explorerPlace(displays, { x: -10, y: 950 }, found)).toEqual({ x: -1800, y: 300, width: 1800, height: 1200 });
+});
+
+test('a pointer outside all screens uses the nearest screen, and a window with no real size gets the default size', () => {
+  expect(explorerPlace(displays, { x: 600, y: 5000 }, { width: 160, height: 28, dpi: 144 })).toEqual({ x: 50, y: 550, width: defaultSize.width, height: defaultSize.height });
+  expect(explorerPlace([], { x: 0, y: 0 }, found)).toBeNull();
+});
+
+test('the window shell opens only an existing local path: a file to select, or a folder to open', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-explorer-'));
+  const file = path.join(folder, 'a b.txt');
+  fs.writeFileSync(file, 'x');
+  try {
+    expect(explorerTarget({ mode: 'select', path: file })).toEqual({ folder, tail: `/select,"${file}"` });
+    expect(explorerTarget({ mode: 'folder', path: `${folder}\\` })).toEqual({ folder, tail: /\s/.test(folder) ? `"${folder}"` : folder });
+    expect(explorerTarget({ mode: 'folder', path: file })).toMatch(/not a folder/);
+    expect(explorerTarget({ mode: 'select', path: path.join(folder, 'gone.txt') })).toMatch(/not there/);
+    expect(explorerTarget({ mode: 'select', path: '\\\\server\\share\\a.txt' })).toMatch(/full local path/);
+    expect(explorerTarget({ mode: 'select', path: 'C:\\a"b.txt' })).toMatch(/full local path/);
+    expect(explorerTarget({ mode: 'run', path: file })).toBe('The request is not valid.');
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

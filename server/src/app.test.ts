@@ -1,0 +1,2370 @@
+import type { MarkName, MarksView, MarkTarget, SeenAction } from '@harness/protocol/sessions';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import type { HarnessConfig } from '@harness/protocol/config';
+import { keepGoing as keepGoingCall } from '../../tools/keep-going.ts';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import WebSocket from 'ws';
+import type { ListedSession, RegistryProcess, SessionList, SessionListEvent, SessionRegistry } from '@harness/extension-api';
+import type { LimitHitEvent, LimitView, ServerMessage } from '@harness/protocol';
+import type { BuildsList } from '@harness/protocol/builds';
+import { defaultSettings, defaultStatusLine } from '@harness/protocol/settings';
+import { startEngineServer, type EngineServer, type EngineServerOptions } from './app.ts';
+import { openChats, type Chats } from './chat/chats.ts';
+import { createDrafts } from './drafts.ts';
+import { createStashes } from './stashes.ts';
+import { createAttachments } from './attachments.ts';
+import { createEngines } from './engines.ts';
+import { startExtensions } from './extensions.ts';
+import { migrations } from './migrations.ts';
+import { openAcceptedProcesses, openElsewhere } from './elsewhere.ts';
+import { createRenames } from './rename.ts';
+import { createShutdown, type Shutdown } from './shutdown.ts';
+import type { PipeMessage } from '@harness/protocol/pipe';
+import { createForks } from './fork.ts';
+import { openLaunchStore } from './launch-store.ts';
+import { createQueueStore } from './queue.ts';
+import { createQueues, type Queues } from './queues.ts';
+import { openFolderTrust } from './trust.ts';
+import { gitEnv, openSessionFolders, openWorktreeRecord } from './worktrees.ts';
+import { createNewSessions } from './new-sessions.ts';
+import { openProjectViews } from './project-views.ts';
+import { openSearchIndex, type SearchIndex } from './search/search-index.ts';
+import { createGrants } from './grants.ts';
+import { createSentPrompts } from './sent-prompts.ts';
+import { createSession } from './session.ts';
+import { watchSettings, type SettingsWatcher } from './settings.ts';
+import { openSideStore, type SideStore } from './side-store.ts';
+import { openSessionStates } from './states/session-states.ts';
+import { openTabs } from './tabs.ts';
+import { readSession } from './transcript/reader.ts';
+import { noSeen } from '../../test/helpers/no-seen.ts';
+import { chatFakes } from '../../test/helpers/chat-fakes.ts';
+import { sessionHooks } from '../../test/helpers/session-fakes.ts';
+import { createCuts } from './cuts.ts';
+import { createTurnRecords } from './turn-records.ts';
+import { openLastUsed } from './last-used.ts';
+import { newSessionStateOf, noProjectSettings, type ProjectSettings } from '@harness/protocol/launch';
+import { terminalPageOf } from '@harness/protocol/tabs';
+import { createTerminals, type ChannelEvents, type TerminalLink, type TerminalRequest } from './terminals.ts';
+import { openRecentCommands } from './recent-commands.ts';
+import { hostStartRunner, startCheck, type StartEvents } from './start-commands.ts';
+import { hostCommands, hostKeepsCommands } from './host-link.ts';
+import { randomUUID } from 'node:crypto';
+import net from 'node:net';
+import { createLineSplitter } from '@harness/protocol/lines';
+import { hostLine, parseHostLine } from '@harness/protocol/pipe';
+import { sessionGuard } from '@harness/protocol/sessions';
+
+const repo = path.join(import.meta.dirname, '..', '..');
+const token = 'c'.repeat(64);
+
+let tmp: string;
+let server: EngineServer | undefined;
+let store: SideStore | undefined;
+let settings: SettingsWatcher | undefined;
+let search: SearchIndex | undefined;
+let sessionStates: ReturnType<typeof openSessionStates> | undefined;
+let chats: Chats | undefined;
+let sessions: SessionList & { emit(event: SessionListEvent): void };
+let registry: SessionRegistry & { change(processes: RegistryProcess[]): void };
+let queues: Queues | undefined;
+let shutdown: Shutdown | undefined;
+const toHost: PipeMessage[] = [];
+
+function memoryList(listed: ListedSession[]): SessionList & { emit(event: SessionListEvent): void } {
+  const listeners = new Set<(event: SessionListEvent) => void>();
+  return {
+    list: () => listed,
+    get: (sessionId) => listed.find((item) => item.sessionId === sessionId),
+    links: (sessionId) => ({ link: null, forks: [], children: [], chain: [sessionId], newest: sessionId }),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit(event) {
+      for (const listener of listeners) listener(event);
+    },
+  };
+}
+
+function memoryRegistry(processes: RegistryProcess[]): SessionRegistry & { change(processes: RegistryProcess[]): void } {
+  const listeners = new Set<(processes: readonly RegistryProcess[]) => void>();
+  let current = processes;
+  return {
+    processes: () => current,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    change(next) {
+      current = next;
+      for (const listener of listeners) listener(current);
+    },
+  };
+}
+
+const settingsFile = (): string => path.join(tmp, 'data', 'settings.json');
+
+let extra: Partial<EngineServerOptions> = {};
+
+beforeEach(() => {
+  extra = {};
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-app-'));
+  for (const dir of ['claude', 'project', 'ui', 'data']) fs.mkdirSync(path.join(tmp, dir));
+  fs.copyFileSync(path.join(repo, 'test', 'fixtures', 'runs', 'hello.jsonl'), path.join(tmp, 'claude', 'fake-engine-run.jsonl'));
+  fs.writeFileSync(path.join(tmp, 'ui', 'index.html'), '<!doctype html><title>Harness</title>');
+  fs.writeFileSync(settingsFile(), '{}');
+  sessions = memoryList([]);
+  registry = memoryRegistry([]);
+  queues = undefined;
+  shutdown = undefined;
+  toHost.length = 0;
+});
+
+async function stop(): Promise<void> {
+  await server?.close();
+  await search?.close();
+  chats?.close();
+  store?.close();
+  settings?.close();
+  server = undefined;
+  search = undefined;
+  chats = undefined;
+  store = undefined;
+  settings = undefined;
+}
+
+afterEach(async () => {
+  await stop();
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+});
+
+const limitView: LimitView = { limit: 'five_hour', name: '5-hour limit', percent: 31, resetsAt: 1793487000000, asOf: 1793480000000, source: 'usage-run', forecast: null };
+let shownCalls: boolean[] = [];
+const limitListeners = new Set<(limit: LimitView) => void>();
+const hitListeners = new Set<(event: LimitHitEvent) => void>();
+const fakeHits = {
+  subscribe(listener: (event: LimitHitEvent) => void) {
+    hitListeners.add(listener);
+    return () => hitListeners.delete(listener);
+  },
+};
+const fakeLimits = {
+  latest: () => [limitView],
+  subscribe(listener: (limit: LimitView) => void) {
+    limitListeners.add(listener);
+    return () => limitListeners.delete(listener);
+  },
+  windowShown: (shown: boolean) => void shownCalls.push(shown),
+};
+
+const asked: string[] = [];
+const sessionActions = {
+  openInApp: async (sessionId: string) => (asked.push(`app ${sessionId}`), sessionId === 'broken' ? 'claude --desktop ended with code 1: made up' : null),
+  showInExplorer: async (sessionId: string) => (asked.push(`explorer ${sessionId}`), null),
+  openInEditor: async (file: string, line: number | null) => (asked.push(`rider ${line} ${file}`), null),
+  showPath: async (target: string) => (asked.push(`explorer path ${target}`), null),
+  openPath: async (target: string) => (asked.push(`open path ${target}`), null),
+  showProject: async (project: string) => (asked.push(`explorer ${project}`), null),
+};
+
+const spawnedArgs: string[][] = [];
+const spawnedCwds: string[] = [];
+const spawnedChildren: ChildProcess[] = [];
+
+let seenCalls: unknown[] = [];
+const viewWindows = new Set<object>();
+const markListeners = new Set<(view: MarksView) => void>();
+const seenFake = {
+  view(window: object, view: { focused: boolean; away: boolean } | null) {
+    if (view === null && !viewWindows.delete(window)) return;
+    if (view !== null) viewWindows.add(window);
+    seenCalls.push(view);
+  },
+  mark: (sessionId: string, action: SeenAction) => void seenCalls.push({ sessionId, action }),
+};
+const marksFake = {
+  all: (): MarksView => ({ sessions: {}, projects: {} }),
+  set(target: MarkTarget, mark: MarkName, on: boolean) {
+    seenCalls.push({ target, mark, on });
+    for (const listener of markListeners) listener({ sessions: { s1: { pinned: on, unimportant: false, archived: false } }, projects: {} });
+  },
+  order: (sessionIds: readonly string[]) => void seenCalls.push({ order: sessionIds }),
+  subscribe(listener: (view: MarksView) => void) {
+    markListeners.add(listener);
+    return () => markListeners.delete(listener);
+  },
+};
+
+async function start(): Promise<EngineServer> {
+  store = openSideStore(path.join(tmp, 'data'), migrations);
+  const sentPrompts = createSentPrompts(store.db);
+  const grants = createGrants(store.db);
+  const engines = createEngines(({ launch, resume }) =>
+    createSession({
+      ...sessionHooks(),
+      enginePath: path.join(repo, 'tools', 'fake-engine.ts'),
+      cwd: launch?.cwd ?? path.join(tmp, 'project'),
+      launch,
+      resume: resume?.sessionId,
+      allowedTools: resume?.allowedTools,
+      sentPrompts,
+      grants,
+      onGone: (sessionId) => void engines.stop(sessionId, false),
+      spawn: (options) => {
+        spawnedArgs.push(options.args);
+        spawnedCwds.push(options.cwd ?? '');
+        const child = spawn(options.command, options.args, {
+          cwd: options.cwd,
+          env: { Path: process.env.Path ?? process.env.PATH, SystemRoot: process.env.SystemRoot, ...options.env, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude') },
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
+        spawnedChildren.push(child);
+        return child;
+      },
+    }),
+  );
+  shutdown = createShutdown({ engines: { ids: () => Object.keys(engines.states()), hold: (sessionId) => engines.get(sessionId)?.hold() ?? null, waiting: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0, stop: (sessionId) => engines.stop(sessionId), subscribe: (listener) => engines.subscribe((sessionId) => listener(sessionId)) }, toHost: (message) => void toHost.push(message) });
+  settings = watchSettings(settingsFile());
+  const states = openSessionStates({ transcripts: { ready: Promise.resolve(), subscribe: () => () => {} }, sessions: { ready: Promise.resolve(), list: () => [] }, registry });
+  sessionStates = states;
+  const extensions = startExtensions([{ name: 'sample', load: () => import('../../test/extensions/sample/server.ts') }], {
+    isOn: () => true,
+    core: { transcripts: { readSession, subscribe: () => () => {} }, sessions, registry, harnessEvents: { list: () => [], subscribe: () => () => {} }, states, usage: { totals: async () => ({ input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: 0, linesAdded: 0, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), sums: async () => ({ buckets: [], projects: [], sessions: [], noPrice: [] }), stats: async () => ({ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [], words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), heatmap: async () => [], ranks: async () => ({ models: [], projects: [] }), partialBefore: async () => null, progress: async () => ({ filling: false, done: 0, total: 0 }), subscribe: () => () => {} }, limits: { latest: async () => [], subscribe: () => () => {}, failedAt: async () => null, subscribeRun: () => () => {}, hits: async () => [], subscribeHits: () => () => {} }, ...noSeen, pageStates: { get: async () => null, set: async () => {} }, git: { facts: async () => null, watch: () => () => {}, diff: async () => null }, context: { get: async () => null, detail: async () => null, subscribe: () => () => {} }, place: { of: async () => ({ extraFolders: [], engine: null }), subscribe: () => () => {} }, mcp: { status: async () => null, reconnect: async () => {}, toggle: async () => {}, subscribe: () => () => {} }, tasks: { list: async () => null, stop: async () => {}, output: async () => '', subscribe: () => () => {} }, },
+  });
+  search = openSearchIndex({ dataDir: path.join(tmp, 'data'), claudeFolder: path.join(tmp, 'claude'), log: () => {}, transcripts: { subscribe: () => () => {} } });
+  chats = openChats({ ...chatFakes(), sessions, transcripts: { readSession, subscribe: () => () => {} }, search });
+  const turnRecords = createTurnRecords(store.db);
+  server = await startEngineServer({ port: 0, seen: seenFake, marks: marksFake, token, uiDir: path.join(tmp, 'ui'), engines, tabs: openTabs(store.db), projectViews: openProjectViews(store.db), sessionActions, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }), launches: openLaunchStore(store.db), grants, forks: createForks({ claudeFolder: path.join(tmp, 'claude'), db: store.db, sessions, readSession, launches: openLaunchStore(store.db), grants, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }) }), renames: createRenames({ claudeFolder: path.join(tmp, 'claude'), sessions }), folderTrust: openFolderTrust({ db: store.db, configFile: path.join(tmp, 'claude', '.claude.json') }), worktrees: openWorktreeRecord(store.db), sessionFolders: openSessionFolders(store.db), elsewhere: openElsewhere({ registry, owned: () => new Set([4242]), accepted: openAcceptedProcesses(store.db) }), queues: queues ?? createQueues({ store: createQueueStore(store.db), sessions: engines }), drafts: createDrafts(store.db), stashes: createStashes(store.db, { unsent: () => {} }), attachments: createAttachments(path.join(tmp, 'data')), settings, extensions, sessions, registry, states, chats, limits: fakeLimits, limitHits: fakeHits, builds: fakeBuilds, shutdown, records: turnRecords, cuts: createCuts(turnRecords), onCutOff: () => {}, ...extra } as EngineServerOptions);
+  return server;
+}
+
+type Reply = { status: number; headers: http.IncomingHttpHeaders; body: string };
+
+function request(port: number, headers: Record<string, string>, method = 'GET', urlPath = '/'): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers }, (res) => {
+      let body = '';
+      res.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+const good = (port: number): Record<string, string> => ({
+  Host: `127.0.0.1:${port}`,
+  Origin: `http://127.0.0.1:${port}`,
+  Cookie: `harness_token=${token}`,
+});
+
+function openSocket(port: number, headers: Record<string, string>): { socket: WebSocket; messages: ServerMessage[]; next(type: string): Promise<ServerMessage> } {
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
+  const messages: ServerMessage[] = [];
+  const waiters: Array<{ type: string; resolve: (message: ServerMessage) => void }> = [];
+  socket.on('message', (data) => {
+    const message = JSON.parse(String(data)) as ServerMessage;
+    messages.push(message);
+    for (const waiter of waiters.filter((w) => w.type === message.type)) {
+      waiters.splice(waiters.indexOf(waiter), 1);
+      waiter.resolve(message);
+    }
+  });
+  return {
+    socket,
+    messages,
+    next: (type) => {
+      const seen = messages.find((m) => m.type === type);
+      return seen !== undefined ? Promise.resolve(seen) : new Promise((resolve) => waiters.push({ type, resolve }));
+    },
+  };
+}
+
+const { port: _port, pipeName: _pipeName, claudeFolder: _claudeFolder, ...pageDefaults } = defaultSettings;
+
+const builds = {
+  list: { builds: [], last: null } as BuildsList,
+  listeners: new Set<() => void>(),
+  requests: [] as unknown[],
+  answers: [] as (() => void)[],
+};
+
+const fakeBuilds = {
+  list: () => builds.list,
+  subscribe(listener: () => void) {
+    builds.listeners.add(listener);
+    return () => builds.listeners.delete(listener);
+  },
+  request(message: unknown): Promise<void> {
+    builds.requests.push(message);
+    return new Promise((resolve) => builds.answers.push(resolve));
+  },
+};
+
+type Snapshot = Extract<ServerMessage, { type: 'snapshot' }>;
+
+async function engineState(client: { messages: ServerMessage[] }, sessionId: string, state: string): Promise<void> {
+  await expect.poll(() => client.messages.some((m) => m.type === 'engine' && m.sessionId === sessionId && m.engine?.state === state), { timeout: 15000 }).toBe(true);
+}
+
+async function snapshotOf(port: number): Promise<Snapshot> {
+  const client = openSocket(port, good(port));
+  const snapshot = (await client.next('snapshot')) as Snapshot;
+  client.socket.close();
+  return snapshot;
+}
+
+async function draftOf(port: number, owner: string): Promise<unknown> {
+  const client = openSocket(port, good(port));
+  await client.next('snapshot');
+  client.socket.send(JSON.stringify({ type: 'draft-load', owner }));
+  const message = (await client.next('draft')) as Extract<ServerMessage, { type: 'draft' }>;
+  client.socket.close();
+  return message.draft;
+}
+
+describe('engine server', () => {
+  test('serves the UI with a strict Content Security Policy, which allows inline styles only for xterm', async () => {
+    const { port } = await start();
+
+    const reply = await request(port, good(port));
+
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('<title>Harness</title>');
+    const csp = String(reply.headers['content-security-policy']);
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp.split('; ').filter((part) => /unsafe-inline|unsafe-eval/.test(part))).toEqual(["style-src 'self' 'unsafe-inline'"]);
+  });
+
+  test('accepts the token in a header and the localhost Host', async () => {
+    const { port } = await start();
+
+    const reply = await request(port, { Host: `localhost:${port}`, 'X-Harness-Token': token });
+
+    expect(reply.status).toBe(200);
+  });
+
+  test.each([
+    ['a foreign Host', (port: number) => ({ ...good(port), Host: `evil.example:${port}` })],
+    ['a Host with another port', (port: number) => ({ ...good(port), Host: `127.0.0.1:${port + 1}` })],
+    ['a foreign Origin', (port: number) => ({ ...good(port), Origin: 'http://evil.example' })],
+    ['a null Origin', (port: number) => ({ ...good(port), Origin: 'null' })],
+    ['no token', (port: number) => ({ Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` })],
+    ['a wrong token', (port: number) => ({ ...good(port), Cookie: `harness_token=${'d'.repeat(64)}` })],
+  ])('gives 403 to a request with %s', async (_name, headers) => {
+    const { port } = await start();
+
+    expect((await request(port, headers(port))).status).toBe(403);
+  });
+
+  test('the keep-going command line tool reaches the engine server with the token, and a call with no token gets 403', async () => {
+    const calls: unknown[] = [];
+    extra = { keepGoing: { set: () => {}, views: () => ({}), subscribe: () => () => {}, request: async (input) => (calls.push(input), { ok: true, text: 'Keep going is on.' }) } };
+    const { port } = await start();
+    const tokenFile = path.join(tmp, 'token');
+    fs.writeFileSync(tokenFile, token);
+    expect(await keepGoingCall({ port, tokenFile } as HarnessConfig, { action: 'on', pid: 60 })).toEqual({ ok: true, text: 'Keep going is on.' });
+    expect(calls).toEqual([{ action: 'on', pid: 60 }]);
+    fs.writeFileSync(tokenFile, 'd'.repeat(64));
+    expect(await keepGoingCall({ port, tokenFile } as HarnessConfig, { action: 'off', pid: 60 })).toEqual({ ok: false, text: 'The engine server answered with status 403.' });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('gives 403 to a WebSocket upgrade with a foreign Origin', async () => {
+    const { port } = await start();
+    const { socket } = openSocket(port, { ...good(port), Origin: 'http://evil.example' });
+
+    const status = await new Promise((resolve) => socket.on('unexpected-response', (_req, res) => resolve(res.statusCode)));
+
+    expect(status).toBe(403);
+  });
+
+  test('has no route that changes state on GET, and refuses other methods', async () => {
+    const { port } = await start();
+
+    expect((await request(port, good(port), 'POST')).status).toBe(405);
+    expect((await request(port, good(port), 'GET', '/../package.json')).status).toBe(404);
+  });
+
+  test('the snapshot holds the newest Limit readings, each new reading goes out live, and the window counts as shown while one of its pages is visible', async () => {
+    const { port } = await start();
+    shownCalls = [];
+    const client = openSocket(port, good(port));
+    expect(((await client.next('snapshot')) as Snapshot).limits).toEqual([limitView]);
+
+    const newer = { ...limitView, percent: 35, asOf: limitView.asOf + 300000 };
+    for (const listener of limitListeners) listener(newer);
+    expect(await client.next('limit')).toEqual({ type: 'limit', limit: newer });
+    const hit: LimitHitEvent = { type: 'limit-hit', hit: { sessionId: 's1', limit: 'five_hour', resetsAt: 1793505600000, time: 1793500000000 } };
+    for (const listener of hitListeners) listener(hit);
+    expect(await client.next('limit-hit')).toEqual(hit);
+    for (const listener of hitListeners) listener({ type: 'limit-reset', sessionId: 's1' });
+    expect(await client.next('limit-reset')).toEqual({ type: 'limit-reset', sessionId: 's1' });
+
+    client.socket.send(JSON.stringify({ type: 'window-shown', shown: true }));
+    client.socket.send(JSON.stringify({ type: 'window-shown', shown: false }));
+    client.socket.send(JSON.stringify({ type: 'window-shown', shown: true }));
+    await vi.waitFor(() => expect(shownCalls).toEqual([true, false, true]));
+    client.socket.close();
+    await vi.waitFor(() => expect(shownCalls).toEqual([true, false, true, false]));
+  });
+
+  test('Try again on the banner of an imported Session clears its cannot-resume flag, so the guard lets an Engine start again', async () => {
+    const failed = new Map<string, string | null>([['imported', 'It cannot resume here.']]);
+    extra = { imports: { record: (sessionId) => (failed.has(sessionId) ? { at: 1, file: 'talk.zip', engineVersion: null, resumeFailed: failed.get(sessionId) ?? null } : null), resumeFailed: (sessionId, reason) => void failed.set(sessionId, reason), engineVersion: '2.1.316' } };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    expect(sessionGuard(null, false, failed.get('imported') ?? null)('engine')).toEqual({ on: false, reason: 'This imported Session cannot resume here' });
+    client.socket.send(JSON.stringify({ type: 'import-retry', sessionId: 'imported' }));
+    await vi.waitFor(() => expect(failed.get('imported')).toBeNull());
+    expect(sessionGuard(null, false, failed.get('imported') ?? null)('engine')).toEqual({ on: true });
+    client.socket.close();
+  });
+
+  test('a Delete plan or run that throws still answers the window, with the error as the reason of each Session', async () => {
+    extra = { deletes: { plan: async () => Promise.reject(new Error('made-up plan error')), run: async () => Promise.reject(new Error('made-up disk full')) } };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'delete-plan', id: 7, sessionIds: ['s1'] }));
+    expect(await client.next('delete-plan')).toMatchObject({ id: 7, plan: { count: 0, sessions: [{ sessionId: 's1', refused: 'The plan failed: made-up plan error' }] } });
+    client.socket.send(JSON.stringify({ type: 'delete-run', id: 8, sessionIds: ['s1'] }));
+    expect(await client.next('delete-result')).toEqual({ type: 'delete-result', id: 8, result: { moved: [], kept: [{ sessionId: 's1', reason: 'The Delete stopped: made-up disk full' }], size: 0 } });
+    client.socket.close();
+  });
+
+  test('a Session in the Terminal fallback or open in another program starts no Engine: rewind, Up to edit, the end of a ! command, and continue refuse with a notice', async () => {
+    let done: ((sessionId: string, messages: Array<{ text: string; query: boolean }>) => void) | undefined;
+    const fallbackIds = ['in-terminal'];
+    extra = {
+      fallbacks: { all: () => fallbackIds, states: () => [], offReason: () => null, move: async () => null, back: () => null, busy: () => null, moved: () => {}, subscribe: () => () => {} },
+      rewinds: { targets: async () => [{ uuid: 'p2', text: 'Again.', time: null, point: 'r1', files: [] }], set: () => {} },
+      shells: { start: () => {}, stop: () => {}, running: () => false, all: () => ({}), reattach: async () => {}, subscribe: () => () => {}, onDone: (listener: typeof done & {}) => ((done = listener), () => {}) } as unknown as EngineServerOptions['shells'],
+    };
+    const { port } = await start();
+    spawnedArgs.length = 0;
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const nth = (type: string, n: number) =>
+      vi.waitFor(() => {
+        const all = client.messages.filter((message) => message.type === type);
+        expect(all.length).toBeGreaterThanOrEqual(n);
+        return all[n - 1];
+      });
+    client.socket.send(JSON.stringify({ type: 'rewind', sessionId: 'in-terminal', prompt: 'p2', restore: 'conversation' }));
+    expect(await nth('rewind-result', 1)).toEqual({ type: 'rewind-result', sessionId: 'in-terminal', error: 'The Session runs in the terminal pane.' });
+    client.socket.send(JSON.stringify({ type: 'up-to-edit', sessionId: 'in-terminal' }));
+    expect(await nth('rewind-result', 2)).toMatchObject({ error: 'The Session runs in the terminal pane.', edit: true });
+    done?.('in-terminal', [{ text: 'made-up output', query: false }]);
+    expect(await nth('notice', 1)).toEqual({ type: 'notice', sessionId: 'in-terminal', text: 'The output of the command stays out of the Session: The Session runs in the terminal pane.' });
+    client.socket.send(JSON.stringify({ type: 'continue', sessionId: 'in-terminal' }));
+    expect(await nth('notice', 2)).toEqual({ type: 'notice', sessionId: 'in-terminal', text: 'The Session runs in the terminal pane.' });
+    client.socket.send(JSON.stringify({ type: 'open-anyway', sessionId: 'in-terminal' }));
+    expect(await nth('notice', 3)).toEqual({ type: 'notice', sessionId: 'in-terminal', text: 'The Session runs in the terminal pane.' });
+
+    registry.change([{ pid: 777, procStart: '1', sessionId: 'elsewhere', kind: 'interactive', entrypoint: 'cli', status: 'idle', waitingFor: null, statusUpdatedAt: null }]);
+    await vi.waitFor(() => expect(client.messages.some((message) => message.type === 'elsewhere' && message.sessionId === 'elsewhere')).toBe(true));
+    done?.('elsewhere', [{ text: 'made-up output', query: false }]);
+    expect(await nth('notice', 4)).toEqual({ type: 'notice', sessionId: 'elsewhere', text: 'The output of the command stays out of the Session: A CLI has this Session open.' });
+    expect(spawnedArgs).toEqual([]);
+  });
+
+  test('the window sends its focus and Away state, a closed window leaves the seen rule, and the seen actions and the Marks go to the core', async () => {
+    const { port } = await start();
+    seenCalls = [];
+    viewWindows.clear();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'window-view', focused: true, away: false }));
+    client.socket.send(JSON.stringify({ type: 'session-seen', sessionId: 's1', action: 'unread' }));
+    client.socket.send(JSON.stringify({ type: 'set-mark', target: { session: 's1' }, mark: 'pinned', on: true }));
+    expect(await client.next('marks')).toEqual({ type: 'marks', marks: { sessions: { s1: { pinned: true, unimportant: false, archived: false } }, projects: {} } });
+    client.socket.close();
+    await vi.waitFor(() =>
+      expect(seenCalls).toEqual([{ focused: true, away: false, window: 'main' }, { sessionId: 's1', action: 'unread' }, { target: { session: 's1' }, mark: 'pinned', on: true }, null]),
+    );
+  });
+
+  test('the UI gets a full snapshot when it connects, the first Prompt of a new Tab starts a new Session that the Tab holds, and a new connection gets the same state', async () => {
+    const { port } = await start();
+    const first = openSocket(port, good(port));
+    const snapshot = (await first.next('snapshot')) as Snapshot;
+    const tab = snapshot.tabs.active;
+    expect(snapshot).toEqual({
+      type: 'snapshot',
+      engines: {},
+      cuts: {},
+      queues: {},
+      shells: {},
+      commands: [],
+      engineDefaults: { model: null, effort: null, permissionMode: null },
+      models: { top: [], more: [], resolve: {} },
+      asks: {},
+      elsewhere: {},
+      shutdown: null,
+      tabs: { tabs: [{ id: tab, sessionId: null, page: null, locked: false }], active: tab, closed: [], layout: { kind: 'group', id: expect.any(String), tabs: [tab], active: tab } },
+      spellCheck: true,
+      projectViews: {},
+      marks: { sessions: {}, projects: {} },
+      settingsNotice: null,
+      extensionsOff: [],
+      zoom: 100,
+      sessions: [],
+      registry: [],
+      states: {},
+      limits: [limitView],
+      statusLine: defaultStatusLine,
+      settings: pageDefaults,
+      builds: { builds: [], last: null, running: null },
+      terminals: { terminals: [], open: [], height: null, fill: false },
+      engineFacts: null,
+      fallbacks: [],
+      riderFound: null,
+      rail: { hidden: false, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info'], partsInLayout: true, columns: [], overlayWidth: null, heights: {} },
+      panes: {},
+      keepGoing: {},
+      windows: [],
+      presets: [],
+    });
+
+    first.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    const held = (await first.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>;
+    const sessionId = held.tabs.tabs[0]?.sessionId ?? '';
+    expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    await engineState(first, sessionId, 'idle');
+    expect(first.messages.flatMap((m) => (m.type === 'engine' && m.engine !== null ? [m.engine.state] : []))).toEqual(['running', 'idle']);
+
+    const second = openSocket(port, good(port));
+    expect(await second.next('snapshot')).toMatchObject({
+      engines: { [sessionId]: { state: 'idle', stopReason: null } },
+      tabs: { tabs: [{ id: tab, sessionId, page: null }], active: tab, closed: [] },
+    });
+  });
+
+  test('a new Tab gets the New Session page with the default folder, and the first send starts the Session with the launch options of the page and stores them', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const folder = path.join(tmp, 'picked folder');
+    const extra = path.join(tmp, 'shared');
+    fs.mkdirSync(folder);
+    fs.mkdirSync(extra);
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder, text: 'Hello' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.tabs[1];
+    expect(tab?.page).toEqual({ id: 'new-session', state: { folder, name: '', extraFolders: [], model: null, effort: null, permissionMode: null, worktree: false, worktreeFolder: null, runStart: true, mode: 'claude', command: '' } });
+    expect(await client.next('draft')).toEqual({ type: 'draft', owner: `tab:${tab?.id}`, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } });
+    const state = { folder, name: 'Fix the motor', extraFolders: [extra], model: 'sonnet', effort: 'high', permissionMode: 'acceptEdits' };
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab: tab?.id, state }));
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: tab?.id, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+    const sessionId = (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '';
+    expect((await snapshotOf(port)).tabs.tabs[1]?.page).toBeNull();
+    expect(openLaunchStore(store?.db as never).get(sessionId)).toEqual({ cwd: folder, model: 'sonnet', effort: 'high', permissionMode: 'acceptEdits', additionalDirectories: [extra], title: 'Fix the motor' });
+    await engineState(client, sessionId, 'idle');
+    expect(fs.readdirSync(path.join(tmp, 'claude', 'projects')).some((name) => name.includes('picked-folder'))).toBe(true);
+  });
+
+  test('the folder facts and the first send take the Project default, else the global default, else the Claude Code setting; a hand pick on the page wins; "Last used" follows a send and a change in the Prompt row', async () => {
+    const kept = new Map<string, ProjectSettings>();
+    extra = {
+      projectSettings: { get: (project) => kept.get(project) ?? noProjectSettings, set: (project, settings) => (kept.set(project, settings), settings) },
+      lastUsed: { get: (project) => openLastUsed(store?.db as never).get(project), record: (project, used, at) => openLastUsed(store?.db as never).record(project, used, at) },
+    };
+    fs.writeFileSync(path.join(tmp, 'claude', 'settings.json'), JSON.stringify({ model: 'opus', effortLevel: 'xhigh' }));
+    fs.writeFileSync(settingsFile(), JSON.stringify({ defaultModel: 'claude-haiku-5-5', defaultEffort: 'last-used', defaultPermissionMode: 'plan' }));
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const motor = path.join(tmp, 'motor');
+    const demo = path.join(tmp, 'demo');
+    fs.mkdirSync(motor);
+    fs.mkdirSync(demo);
+    kept.set(motor, { ...noProjectSettings, defaultModel: 'claude-sonnet-5-5' });
+    const defaultsOf = async (folder: string) => {
+      const from = client.messages.length;
+      const answer = () => client.messages.slice(from).find((m) => m.type === 'folder-facts' && m.folder === folder);
+      client.socket.send(JSON.stringify({ type: 'folder-facts', folder }));
+      await expect.poll(() => answer() !== undefined).toBe(true);
+      const facts = answer();
+      return facts?.type === 'folder-facts' ? facts.defaults : null;
+    };
+    expect(await defaultsOf(motor)).toEqual({ model: 'claude-sonnet-5-5', effort: 'xhigh', permissionMode: 'plan' });
+    expect(await defaultsOf(demo)).toEqual({ model: 'claude-haiku-5-5', effort: 'xhigh', permissionMode: 'plan' });
+
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder: motor }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, state: { folder: motor, name: '', extraFolders: [], model: null, effort: 'max', permissionMode: null } }));
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+    const sessionId = (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '';
+    expect(openLaunchStore(store?.db as never).get(sessionId)).toMatchObject({ cwd: motor, model: 'claude-sonnet-5-5', effort: 'max', permissionMode: 'plan' });
+    await engineState(client, sessionId, 'idle');
+    expect(await defaultsOf(demo)).toEqual({ model: 'claude-haiku-5-5', effort: 'max', permissionMode: 'plan' });
+
+    client.socket.send(JSON.stringify({ type: 'launch-change', sessionId, change: { effort: 'low' } }));
+    await expect.poll(async () => (await defaultsOf(demo))?.effort).toBe('low');
+    kept.set(motor, { ...noProjectSettings, defaultModel: 'last-used', defaultPermissionMode: 'last-used' });
+    client.socket.send(JSON.stringify({ type: 'launch-change', sessionId, change: { permissionMode: 'acceptEdits' } }));
+    await expect.poll(async () => await defaultsOf(motor)).toEqual({ model: 'claude-sonnet-5-5', effort: 'low', permissionMode: 'acceptEdits' });
+    expect(await defaultsOf(demo)).toEqual({ model: 'claude-haiku-5-5', effort: 'low', permissionMode: 'plan' });
+  });
+
+  test('a stash of the New Session page comes back as the Draft of the new Session after the send, and its slot empties', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const folder = path.join(tmp, 'stash folder');
+    fs.mkdirSync(folder);
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder, text: '' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.tabs[1];
+    const owner = `tab:${tab?.id}`;
+    client.socket.send(JSON.stringify({ type: 'stash', owner, sessionId: null, project: folder, parts: [{ kind: 'text', text: 'Later' }] }));
+    expect(await client.next('stash')).toEqual({ type: 'stash', owner, parts: [{ kind: 'text', text: 'Later' }] });
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: tab?.id, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+    const sessionId = (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '';
+    client.socket.send(JSON.stringify({ type: 'draft-load', owner: sessionId }));
+    await expect.poll(() => client.messages.filter((message) => message.type === 'draft' && message.owner === sessionId).at(-1)).toEqual({ type: 'draft', owner: sessionId, draft: { parts: [{ kind: 'text', text: 'Later' }], cursor: 5 }, load: true });
+    client.socket.send(JSON.stringify({ type: 'stash-load', owner }));
+    await expect.poll(() => client.messages.filter((message) => message.type === 'stash' && message.owner === owner).at(-1)).toEqual({ type: 'stash', owner, parts: null });
+    await engineState(client, sessionId, 'idle');
+  });
+
+  test('a stash of the New Session page keeps its attachments when the first send moves the copies to the new Session', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const folder = path.join(tmp, 'stash folder');
+    fs.mkdirSync(folder);
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder, text: '' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.tabs[1];
+    const owner = `tab:${tab?.id}`;
+    const image = createAttachments(path.join(tmp, 'data')).save(owner, 'shot.png', 'image/png', Buffer.from('png'));
+    client.socket.send(JSON.stringify({ type: 'stash', owner, sessionId: null, project: folder, parts: [{ kind: 'text', text: 'Later' }, image] }));
+    await client.next('stash');
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: tab?.id, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+    const sessionId = (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '';
+    client.socket.send(JSON.stringify({ type: 'draft-load', owner: sessionId }));
+
+    const draft = await vi.waitFor(() => {
+      const found = client.messages.filter((message) => message.type === 'draft' && message.owner === sessionId).at(-1);
+      if (found === undefined) throw new Error('no Draft yet');
+      return found as { draft: { parts: Array<{ kind: string; path?: string }> } };
+    });
+    const file = draft.draft.parts.find((part) => part.kind === 'file');
+    expect(path.dirname(file?.path ?? '')).toBe(path.join(tmp, 'data', 'attachments', sessionId));
+    expect(fs.existsSync(file?.path ?? '')).toBe(true);
+    await engineState(client, sessionId, 'idle');
+  });
+
+  test('at a Limit, Enter puts the Prompt in the Queue, so it goes out at the reset', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000e7';
+    spawnedArgs.length = 0;
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    sessionStates?.harness(id).limitWait(Date.now() + 60_000, '5-hour limit');
+    const tab = (await snapshotOf(port)).tabs.tabs[0]?.id;
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Later, please.' }], cursor: 0 } }));
+
+    expect(await client.next('queue')).toMatchObject({ type: 'queue', sessionId: id, rows: [{ text: 'Later, please.' }] });
+    expect(spawnedArgs).toEqual([]);
+  });
+
+  test('a Prompt to a Session with no Engine resumes it with its stored launch options and grants; a launch change and an extra folder update the stored options; stop ends the Engine', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000e1';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: 'acceptEdits', additionalDirectories: [], title: null });
+    createGrants(store?.db as never).add(id, [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'git push:*' }], behavior: 'allow', destination: 'session' }]);
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    spawnedArgs.length = 0;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Go on.' }], cursor: 6 } }));
+    await engineState(client, id, 'idle');
+    const args = spawnedArgs[0] ?? [];
+    expect(args).toEqual(expect.arrayContaining([`--resume=${id}`, '--permission-mode=acceptEdits']));
+    expect(args.join(' ')).toContain('Bash(git push:*)');
+
+    client.socket.send(JSON.stringify({ type: 'launch-change', sessionId: id, change: { model: 'sonnet' } }));
+    client.socket.send(JSON.stringify({ type: 'add-dir', sessionId: id, folder: path.join(tmp, 'shared') }));
+    await expect.poll(() => openLaunchStore(store?.db as never).get(id)).toEqual({ cwd: folder, model: 'sonnet', effort: null, permissionMode: 'acceptEdits', additionalDirectories: [path.join(tmp, 'shared')], title: null });
+
+    client.socket.send(JSON.stringify({ type: 'engine-stop', sessionId: id }));
+    await expect.poll(() => client.messages.some((m) => m.type === 'engine' && m.sessionId === id && m.engine === null)).toBe(true);
+    expect((await snapshotOf(port)).engines[id]).toBeUndefined();
+  });
+
+  test('an Engine that ends by itself while its Session is idle goes as after an idle stop, and the next Prompt starts an Engine with resume', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? null).not.toBeNull();
+    const id = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    await engineState(client, id, 'idle');
+
+    spawnedChildren.at(-1)?.stdin?.end();
+
+    await expect.poll(() => client.messages.some((m) => m.type === 'engine' && m.sessionId === id && m.engine === null), { timeout: 10000 }).toBe(true);
+    expect(client.messages.some((m) => m.type === 'engine' && m.sessionId === id && m.engine?.state === 'stopped')).toBe(false);
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Again' }], cursor: 0 } }));
+    await expect.poll(() => client.messages.filter((m) => m.type === 'engine' && m.sessionId === id && m.engine?.state === 'idle').length, { timeout: 15000 }).toBe(2);
+    expect(spawnedArgs.at(-1)).toEqual(expect.arrayContaining([`--resume=${id}`]));
+  });
+
+  test('a Prompt whose Engine fails at its start gives the error once, puts the Prompt back in the Draft, and starts no Engine by itself; the next Prompt tries again', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000e3';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    fs.writeFileSync(path.join(tmp, 'claude', 'fake-resume-fails'), '');
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: null, additionalDirectories: [], title: null });
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    spawnedArgs.length = 0;
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Go on.' }], cursor: 6 } }));
+
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'draft' && m.owner === id), { timeout: 15000 }).toMatchObject({ draft: { parts: [{ kind: 'text', text: 'Go on.' }] } });
+    expect((await snapshotOf(port)).engines[id]).toMatchObject({ state: 'stopped', stopReason: expect.stringContaining('The Engine stopped:') });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(spawnedArgs).toHaveLength(1);
+
+    fs.rmSync(path.join(tmp, 'claude', 'fake-resume-fails'));
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Go on.' }], cursor: 6 } }));
+    await engineState(client, id, 'idle');
+    expect(spawnedArgs).toHaveLength(2);
+  });
+
+  test('the @ list holds the files of the folder of the Session and of its extra folders, and Attach adds an @path to the Draft of the Session for each open window', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000e2';
+    const folder = path.join(tmp, 'mention-project');
+    const shared = path.join(tmp, 'mention-shared');
+    fs.mkdirSync(path.join(folder, 'src'), { recursive: true });
+    fs.mkdirSync(shared);
+    fs.writeFileSync(path.join(folder, 'src', 'main.ts'), '');
+    fs.writeFileSync(path.join(shared, 'util.ts'), '');
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: null, additionalDirectories: [shared], title: null });
+    createDrafts(store?.db as never).save(id, { parts: [{ kind: 'text', text: 'Read' }], cursor: 4 });
+    const client = openSocket(port, good(port));
+    const other = openSocket(port, good(port));
+    await client.next('snapshot');
+    await other.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'mentions', sessionId: id, folder: null }));
+    const listed = await client.next('mentions');
+    expect(listed.type === 'mentions' && listed.items.map((item) => item.label).sort()).toEqual(['src/', 'src/main.ts', path.join(shared, 'util.ts').replaceAll(path.sep, '/')].sort());
+    client.socket.send(JSON.stringify({ type: 'mentions', sessionId: null, folder: shared }));
+    await expect.poll(() => client.messages.filter((message) => message.type === 'mentions').at(-1)).toEqual({ type: 'mentions', sessionId: null, folder: shared, items: [{ kind: 'file', label: 'util.ts', insert: '@util.ts' }] });
+
+    client.socket.send(JSON.stringify({ type: 'attach-mention', sessionId: id, path: path.join(folder, 'src', 'main.ts') }));
+    const draft = { type: 'draft', owner: id, draft: { parts: [{ kind: 'text', text: 'Read @src/main.ts ' }], cursor: 18 } };
+    await expect.poll(() => other.messages.filter((message) => message.type === 'draft').at(-1)).toEqual(draft);
+    expect(await draftOf(port, id)).toEqual(draft.draft);
+  });
+
+  test('the Path menu asks whether a path is a folder, and its actions run Rider at the line and Explorer on the path', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const file = path.join(tmp, 'path-menu', 'main.ts');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    asked.length = 0;
+
+    client.socket.send(JSON.stringify({ type: 'path-kind', id: 1, path: path.dirname(file) }));
+    client.socket.send(JSON.stringify({ type: 'path-kind', id: 2, path: file }));
+    client.socket.send(JSON.stringify({ type: 'path-action', id: 3, action: 'open-in-editor', path: file, line: 7 }));
+    client.socket.send(JSON.stringify({ type: 'path-action', id: 4, action: 'show-in-explorer', path: file, line: null }));
+
+    await expect.poll(() => client.messages.filter((message) => message.type === 'path-kind' || message.type === 'session-action-result').length).toBe(4);
+    expect(client.messages.filter((message) => message.type === 'path-kind').sort((a, b) => (a.type === 'path-kind' && b.type === 'path-kind' ? a.id - b.id : 0))).toEqual([{ type: 'path-kind', id: 1, folder: true }, { type: 'path-kind', id: 2, folder: false }]);
+    expect(asked).toEqual([`rider 7 ${file}`, `explorer path ${file}`]);
+  });
+
+  test('the first send in a folder with project MCP servers asks for trust; Cancel keeps the Draft and starts nothing; Trust starts the Session and the side store keeps the answer', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const folder = path.join(tmp, 'mcp-project');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, '.mcp.json'), '{}');
+    const hello = { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 };
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+    expect(await client.next('ask')).toEqual({ type: 'ask', tab, ask: { kind: 'trust', project: folder } });
+    expect(await draftOf(port, `tab:${tab}`)).toEqual(hello);
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: false }));
+    await expect.poll(async () => (await snapshotOf(port)).asks).toEqual({});
+    expect((await snapshotOf(port)).tabs.tabs[1]?.sessionId).toBeNull();
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+    await expect.poll(async () => (await snapshotOf(port)).asks[tab]).toEqual({ kind: 'trust', project: folder });
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: true }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+    await engineState(client, (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '', 'idle');
+
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(3);
+    const next = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: next, draft: hello }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[2]?.sessionId ?? null).not.toBeNull();
+    expect(client.messages.filter((m) => m.type === 'ask' && m.ask !== null)).toHaveLength(2);
+    await engineState(client, (await snapshotOf(port)).tabs.tabs[2]?.sessionId ?? '', 'idle');
+  });
+
+  test('the Project settings keep a Start command; the folder facts show it, and at the first send it runs in the Session folder before the Engine: a failure asks, Cancel keeps the Draft, and exit code 0 starts the Session', async () => {
+    const kept = new Map<string, ProjectSettings>();
+    const runs: Array<{ command: string; folder: string; events: StartEvents; killed: boolean }> = [];
+    extra = {
+      projectSettings: { get: (project) => kept.get(project) ?? noProjectSettings, set: (project, settings) => (kept.set(project, settings), settings) },
+      startCommands: (command, folder, events) => {
+        const run = { command, folder, events, killed: false };
+        runs.push(run);
+        return { kill: () => void (run.killed = true) };
+      },
+    };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const folder = path.join(tmp, 'start-project');
+    fs.mkdirSync(folder);
+    client.socket.send(JSON.stringify({ type: 'project-settings-save', project: folder, settings: { startCommand: 'start-demo', startOnResume: false } }));
+    expect(await client.next('project-settings')).toEqual({ type: 'project-settings', project: folder, settings: { ...noProjectSettings, startCommand: 'start-demo' } });
+    client.socket.send(JSON.stringify({ type: 'folder-facts', folder }));
+    expect(await client.next('folder-facts')).toEqual({ type: 'folder-facts', folder, git: false, unity: false, worktrees: null, project: folder, start: { ...noProjectSettings, startCommand: 'start-demo' }, defaults: { model: null, effort: null, permissionMode: null } });
+
+    const hello = { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 };
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+    await expect.poll(async () => (await snapshotOf(port)).asks[tab]).toEqual({ kind: 'start', command: 'start-demo', folder, phase: 'running', output: '', code: null });
+    expect(runs.map((run) => [run.command, run.folder])).toEqual([['start-demo', folder]]);
+    runs[0]?.events.output('Not inside a worktree.\n');
+    runs[0]?.events.exit(1);
+    await expect.poll(async () => (await snapshotOf(port)).asks[tab]).toMatchObject({ phase: 'failed', code: 1, output: 'Not inside a worktree.\n' });
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: false }));
+    await expect.poll(async () => (await snapshotOf(port)).asks).toEqual({});
+    expect((await snapshotOf(port)).tabs.tabs[1]?.sessionId).toBeNull();
+    expect(await draftOf(port, `tab:${tab}`)).toEqual(hello);
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+    await expect.poll(() => runs.length).toBe(2);
+    runs[1]?.events.exit(0);
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+    expect((await snapshotOf(port)).asks).toEqual({});
+    await engineState(client, (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '', 'idle');
+
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(3);
+    const next = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab: next, state: { folder, runStart: false } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[2]?.page?.state).toMatchObject({ runStart: false });
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: next, draft: hello }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[2]?.sessionId ?? null).not.toBeNull();
+    expect(runs).toHaveLength(2);
+    await engineState(client, (await snapshotOf(port)).tabs.tabs[2]?.sessionId ?? '', 'idle');
+  });
+
+  test.each([false, true])('a Session host that does not report kept commands gets no spawn-command: the page asks to start anyway, and the menu run gives the reason (kept commands %s)', async (keeps) => {
+    const pipeName = `\\\\.\\pipe\\harness-test-${randomUUID()}`;
+    const lines: string[] = [];
+    const host = net.createServer((socket) => {
+      socket.on('error', () => {});
+      socket.on(
+        'data',
+        createLineSplitter((line) => {
+          lines.push(line);
+          const message = parseHostLine(line);
+          if (message?.__host === 'status') socket.write(hostLine({ __host: 'status-result', current: 1, lastGood: 1, ...(keeps ? { keptCommands: true } : {}) }));
+          if (message?.__host === 'spawn-command') socket.end(hostLine({ __host: 'command-exit', code: 0, signal: null }));
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => host.listen(pipeName, resolve));
+    try {
+      const kept = new Map<string, ProjectSettings>();
+      extra = {
+        projectSettings: { get: (project) => kept.get(project) ?? noProjectSettings, set: (project, settings) => (kept.set(project, settings), settings) },
+        startCommands: hostStartRunner(hostCommands(pipeName, token), (command) => ({ command: 'made-up-shell.exe', args: [command] })),
+        startCheck: startCheck(() => hostKeepsCommands(pipeName, token)),
+      };
+      const { port } = await start();
+      const client = openSocket(port, good(port));
+      await client.next('snapshot');
+      const folder = path.join(tmp, 'old-host-project');
+      fs.mkdirSync(folder);
+      client.socket.send(JSON.stringify({ type: 'project-settings-save', project: folder, settings: { startCommand: 'start-demo', startOnResume: false } }));
+      await client.next('project-settings');
+      const hello = { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 };
+      client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder }));
+      await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+      const tab = (await snapshotOf(port)).tabs.active;
+      client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+      if (keeps) {
+        await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+        expect(lines.some((line) => parseHostLine(line)?.__host === 'spawn-command')).toBe(true);
+      } else {
+        await expect.poll(async () => (await snapshotOf(port)).asks[tab]).toEqual({ kind: 'start', command: 'start-demo', folder, phase: 'blocked', output: '', code: null, reason: 'The Start command needs a Full restart of the Harness first.' });
+        client.socket.send(JSON.stringify({ type: 'start-command-run', id: 7, project: folder }));
+        expect(await client.next('start-command-result')).toEqual({ type: 'start-command-result', id: 7, ok: false, text: 'The Start command needs a Full restart of the Harness first.' });
+        client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: true }));
+        await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+        expect(lines.some((line) => parseHostLine(line)?.__host === 'status')).toBe(true);
+        expect(lines.some((line) => parseHostLine(line)?.__host === 'spawn-command')).toBe(false);
+      }
+      await engineState(client, (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '', 'idle');
+    } finally {
+      await new Promise<void>((resolve) => host.close(() => resolve()));
+    }
+  });
+
+  test('a Session whose Engine stopped gets its Prompt back into the Draft, and the next Prompt starts a new Engine', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000ea';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const run = path.join(tmp, 'claude', 'fake-engine-run.jsonl');
+    const healthy = fs.readFileSync(run, 'utf8');
+    fs.writeFileSync(
+      run,
+      healthy
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => {
+          const record = JSON.parse(line) as { line: { response?: { response?: { account?: unknown } } } };
+          if (record.line.response?.response?.account !== undefined) record.line.response.response.account = { apiKeySource: 'ANTHROPIC_API_KEY' };
+          return JSON.stringify(record);
+        })
+        .join('\n') + '\n',
+    );
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    const hello = { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 };
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+    await engineState(client, id, 'stopped');
+    await expect.poll(async () => ((await draftOf(port, id)) as { parts?: unknown }).parts).toEqual(hello.parts);
+
+    fs.writeFileSync(run, healthy);
+    spawnedArgs.length = 0;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+    await engineState(client, id, 'idle');
+    expect(spawnedArgs).toHaveLength(1);
+  });
+
+  test('Ctrl+Enter in an untrusted Project with project settings asks for trust and starts no Engine before Trust', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000e9';
+    const folder = path.join(tmp, 'settings-project');
+    fs.mkdirSync(path.join(folder, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(folder, '.claude', 'settings.json'), '{}');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'settings-project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: 'acceptEdits', additionalDirectories: [], title: null });
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    spawnedArgs.length = 0;
+
+    client.socket.send(JSON.stringify({ type: 'send-now', tab, draft: { parts: [{ kind: 'text', text: 'Now.' }], cursor: 4 } }));
+
+    expect(await client.next('ask')).toEqual({ type: 'ask', tab, ask: { kind: 'trust', project: folder } });
+    expect(spawnedArgs).toEqual([]);
+    expect((await snapshotOf(port)).engines[id]).toBeUndefined();
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: true }));
+    await engineState(client, id, 'idle');
+    expect(spawnedArgs[0]).toEqual(expect.arrayContaining([`--resume=${id}`]));
+  });
+
+  test('session-send to a Session with no Engine in an untrusted folder asks for trust, starts no Engine before Trust, and answers when the Prompt is sent', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000f1';
+    const folder = path.join(tmp, 'mcp-send-project');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, '.mcp.json'), '{}');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'mcp-send-project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: 'acceptEdits', additionalDirectories: [], title: null });
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    spawnedArgs.length = 0;
+
+    client.socket.send(JSON.stringify({ type: 'session-send', id: 7, sessionId: id, text: 'Two comments.' }));
+
+    expect(await client.next('ask')).toEqual({ type: 'ask', tab, ask: { kind: 'trust', project: folder } });
+    expect(spawnedArgs).toEqual([]);
+    expect((await snapshotOf(port)).engines[id]).toBeUndefined();
+    expect(client.messages.filter((m) => m.type === 'session-action-result')).toEqual([]);
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: true }));
+    await expect.poll(() => client.messages.filter((m) => m.type === 'session-action-result')).toEqual([{ type: 'session-action-result', id: 7, error: null }]);
+    expect(spawnedArgs[0]).toEqual(expect.arrayContaining([`--resume=${id}`]));
+    await engineState(client, id, 'idle');
+  });
+
+  test('session-send during a Quit starts no Engine and sends nothing: the Prompt goes to the Queue', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000f2';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    spawnedArgs.length = 0;
+    shutdown?.start('quit', false);
+    await expect.poll(() => toHost).toEqual([{ __host: 'quit', cut: [] }]);
+
+    client.socket.send(JSON.stringify({ type: 'session-send', id: 8, sessionId: id, text: 'One comment.' }));
+
+    await expect.poll(() => client.messages.filter((m) => m.type === 'session-action-result')).toEqual([{ type: 'session-action-result', id: 8, error: null }]);
+    expect((await snapshotOf(port)).queues[id]?.map((row) => row.text)).toEqual(['One comment.']);
+    expect(spawnedArgs).toEqual([]);
+    expect((await snapshotOf(port)).engines[id]).toBeUndefined();
+    shutdown?.cancel();
+  });
+
+  test('session-resend sends the last Prompt of the Session again, with its parts, and says so when the Session has no Prompt', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000f8';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    let last: { uuid: string; parts: Array<{ kind: 'text'; text: string }> } | null = null;
+    extra = { sentPrompts: { parts: () => null, last: () => last } };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'session-resend', id: 10, sessionId: id }));
+    await expect.poll(() => client.messages.filter((m) => m.type === 'session-action-result')).toEqual([{ type: 'session-action-result', id: 10, error: 'The Harness has no Prompt of this Session to send again.' }]);
+
+    last = { uuid: 'p-1', parts: [{ kind: 'text', text: 'The Prompt that failed.' }] };
+    shutdown?.start('quit', false);
+    client.socket.send(JSON.stringify({ type: 'session-resend', id: 11, sessionId: id }));
+
+    await expect.poll(() => client.messages.filter((m) => m.type === 'session-action-result').at(-1)).toEqual({ type: 'session-action-result', id: 11, error: null });
+    expect((await snapshotOf(port)).queues[id]?.map((row) => row.text)).toEqual(['The Prompt that failed.']);
+    shutdown?.cancel();
+  });
+
+  test('Cancel of a Quit sends the Prompts that the wait kept in the Queue', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000f7';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    shutdown?.start('quit', false);
+    client.socket.send(JSON.stringify({ type: 'session-send', id: 9, sessionId: id, text: 'Kept for later.' }));
+    await expect.poll(async () => (await snapshotOf(port)).queues[id]?.length).toBe(1);
+
+    client.socket.send(JSON.stringify({ type: 'shutdown-cancel' }));
+
+    await engineState(client, id, 'idle');
+    expect(fs.readFileSync(path.join(tmp, 'claude', 'fake-engine-input.jsonl'), 'utf8')).toContain('Kept for later.');
+    expect((await snapshotOf(port)).queues[id] ?? []).toEqual([]);
+  });
+
+  test('at the start, the Queue of an idle Session goes out, and a cut-off turn waits for the first registry read, so a CLI that has the Session open gets the banner, not a second Engine', async () => {
+    const queued = '5e55a0f1-0000-4000-8000-0000000000f8';
+    const cut = '5e55a0f1-0000-4000-8000-0000000000f9';
+    const folder = path.join(tmp, 'project');
+    const listed = (sessionId: string): ListedSession => ({ sessionId, file: path.join(tmp, 'claude', `${sessionId}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null });
+    sessions = memoryList([listed(queued), listed(cut)]);
+    let ready: () => void = () => {};
+    Object.assign(registry, { ready: new Promise<void>((resolve) => (ready = resolve)) });
+    const current = await start();
+    createQueueStore(store?.db as never).add(queued, [{ kind: 'text', text: 'Sent after the start.' }], false);
+    createTurnRecords(store?.db as never).start(cut);
+    const client = openSocket(current.port, good(current.port));
+    await client.next('snapshot');
+    spawnedArgs.length = 0;
+
+    current.continueCuts(new Set());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(spawnedArgs).toEqual([]);
+    registry.change([{ pid: 782, procStart: '5', sessionId: cut, kind: 'interactive', entrypoint: 'cli', status: 'idle', waitingFor: null, statusUpdatedAt: null }]);
+    ready();
+
+    await engineState(client, queued, 'idle');
+    expect(fs.readFileSync(path.join(tmp, 'claude', 'fake-engine-input.jsonl'), 'utf8')).toContain('Sent after the start.');
+    expect((await snapshotOf(current.port)).cuts[cut]).toBeDefined();
+    expect(spawnedArgs.map((args) => args.find((arg) => arg.startsWith('--resume=')))).toEqual([`--resume=${queued}`]);
+  });
+
+  test('session-send to a Session that another program has open answers with the reason of the guard and starts no Engine', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000f3';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    registry.change([{ pid: 779, procStart: '5', sessionId: id, kind: 'interactive', entrypoint: 'cli', status: 'idle', waitingFor: null, statusUpdatedAt: null }]);
+    await expect.poll(async () => (await snapshotOf(port)).elsewhere[id]).toBeDefined();
+    spawnedArgs.length = 0;
+
+    client.socket.send(JSON.stringify({ type: 'session-send', id: 9, sessionId: id, text: 'One comment.' }));
+
+    const answer = await client.next('session-action-result');
+    expect(answer).toMatchObject({ type: 'session-action-result', id: 9 });
+    expect((answer as { error: string | null }).error).toEqual(expect.any(String));
+    expect(spawnedArgs).toEqual([]);
+  });
+
+  test('with Worktree on in a Unity Project, the first send warns first, then makes the worktree and its branch, starts the Engine there, and records it', async () => {
+    const repoFolder = path.join(tmp, 'git-project');
+    fs.mkdirSync(repoFolder);
+    const run = (...args: string[]): void => void execFileSync('git', args, { cwd: repoFolder, env: gitEnv(), windowsHide: true });
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.email', 'made-up@example.invalid');
+    run('config', 'user.name', 'Made Up');
+    fs.writeFileSync(path.join(repoFolder, 'a.txt'), 'made up');
+    fs.mkdirSync(path.join(repoFolder, 'ProjectSettings'));
+    fs.writeFileSync(path.join(repoFolder, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.0.0f1');
+    run('add', '-A');
+    run('commit', '-q', '-m', 'Add a.txt');
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder: repoFolder }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, state: { folder: repoFolder, name: '', extraFolders: [], model: null, effort: null, permissionMode: null, worktree: true } }));
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Fix the made-up bug' }], cursor: 19 } }));
+    expect(await client.next('ask')).toEqual({ type: 'ask', tab, ask: { kind: 'unity', project: repoFolder } });
+    expect(fs.existsSync(path.join(repoFolder, '.claude', 'worktrees'))).toBe(false);
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: true }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null, { timeout: 10000 }).not.toBeNull();
+    const sessionId = (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '';
+    const launch = openLaunchStore(store?.db as never).get(sessionId);
+    expect(path.dirname(launch?.cwd ?? '')).toBe(path.join(repoFolder, '.claude', 'worktrees'));
+    expect(path.basename(launch?.cwd ?? '')).toMatch(/^fix-the-made-up-[0-9a-f]{6}$/);
+    expect(store?.db.prepare('SELECT path, branch, session_id FROM worktrees').all()).toEqual([{ path: launch?.cwd, branch: `claude/${path.basename(launch?.cwd ?? '')}`, session_id: sessionId }]);
+    await engineState(client, sessionId, 'idle');
+  });
+
+  test('Fork in the active Tab copies the source with no Engine and with its own Draft, and Back returns to the source; /fork with a Prompt starts the Fork at once with no Tab; a Fork from the first Prompt opens the New Session page', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000c9';
+    const folder = path.join(tmp, 'project');
+    const project = path.join(tmp, 'claude', 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(project, { recursive: true });
+    const file = path.join(project, `${id}.jsonl`);
+    const base = { isSidechain: false, entrypoint: 'cli', cwd: folder, sessionId: id, timestamp: '2026-10-05T10:00:00.000Z' };
+    fs.writeFileSync(file, [
+      { ...base, type: 'user', uuid: 'f1', parentUuid: null, message: { role: 'user', content: 'The made-up start.' }, origin: { kind: 'human' } },
+      { ...base, type: 'assistant', uuid: 'f2', parentUuid: 'f1', message: { id: 'msg_f2', role: 'assistant', content: [{ type: 'text', text: 'Started.' }], stop_reason: 'end_turn' } },
+    ].map((item) => `${JSON.stringify(item)}\n`).join(''));
+    sessions = memoryList([{ sessionId: id, file, name: 'Made-up source', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 2, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+
+    const sourceDraft = { parts: [{ kind: 'text', text: 'Kept in the source' }], cursor: 0 };
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: id, draft: sourceDraft }));
+    client.socket.send(JSON.stringify({ type: 'fork', source: id, start: { kind: 'end' }, tab: 'here' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId, { timeout: 10000 }).not.toBe(id);
+    const forkId = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    expect(fs.existsSync(path.join(project, `${forkId}.jsonl`))).toBe(true);
+    expect([await draftOf(port, id), await draftOf(port, forkId)]).toEqual([sourceDraft, { parts: [], cursor: 0 }]);
+    const forkDraft = { parts: [{ kind: 'text', text: 'Only in the Fork' }], cursor: 0 };
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: forkId, draft: forkDraft }));
+    await expect.poll(async () => draftOf(port, forkId)).toEqual(forkDraft);
+    expect(await draftOf(port, id)).toEqual(sourceDraft);
+    expect((await snapshotOf(port)).engines[forkId]).toBeUndefined();
+    client.socket.send(JSON.stringify({ type: 'history', to: 'back' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+
+    spawnedArgs.length = 0;
+    client.socket.send(JSON.stringify({ type: 'fork', source: id, start: { kind: 'end' }, tab: 'none', prompt: 'Go on in the Fork.' }));
+    await expect.poll(() => spawnedArgs.length, { timeout: 10000 }).toBe(1);
+    const started = spawnedArgs[0]?.find((arg) => arg.startsWith('--resume='))?.slice('--resume='.length) ?? '';
+    expect([started === id, fs.existsSync(path.join(project, `${started}.jsonl`))]).toEqual([false, true]);
+    expect((await snapshotOf(port)).tabs.tabs.map((tab) => tab.sessionId)).toEqual([id]);
+    await engineState(client, started, 'idle');
+
+    client.socket.send(JSON.stringify({ type: 'fork', source: id, start: { kind: 'prompt', uuid: 'f1' }, tab: 'here' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.page).toMatchObject({ id: 'new-session', state: { folder } });
+    expect(await draftOf(port, `tab:${(await snapshotOf(port)).tabs.active}`)).toEqual({ parts: [{ kind: 'text', text: 'The made-up start.' }], cursor: 18 });
+  });
+
+  test('Fork into a new worktree that fails to make its worktree leaves no Fork behind', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000da';
+    const repoFolder = path.join(tmp, 'empty-repo');
+    fs.mkdirSync(repoFolder);
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repoFolder, env: gitEnv(), windowsHide: true });
+    const project = path.join(tmp, 'claude', 'projects', repoFolder.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(project, { recursive: true });
+    const file = path.join(project, `${id}.jsonl`);
+    const base = { isSidechain: false, entrypoint: 'cli', cwd: repoFolder, sessionId: id, timestamp: '2026-10-07T10:00:00.000Z' };
+    fs.writeFileSync(file, [
+      { ...base, type: 'user', uuid: 'h1', parentUuid: null, message: { role: 'user', content: 'The made-up start.' }, origin: { kind: 'human' } },
+      { ...base, type: 'assistant', uuid: 'h2', parentUuid: 'h1', message: { id: 'msg_h2', role: 'assistant', content: [{ type: 'text', text: 'Started.' }], stop_reason: 'end_turn' } },
+    ].map((item) => `${JSON.stringify(item)}\n`).join(''));
+    sessions = memoryList([{ sessionId: id, file, name: 'Made-up work', project: { path: repoFolder, name: 'empty-repo', folderGone: false }, folder: repoFolder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 2, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'fork', source: id, start: { kind: 'end' }, tab: 'here', worktree: true }));
+    const asks = (): unknown[] => client.messages.flatMap((message) => (message.type === 'ask' ? [message.ask] : []));
+    await expect.poll(() => asks().at(-1)).toEqual({ kind: 'error', text: 'The Fork failed: The repo has no commit yet.' });
+    expect(asks()[0]).toEqual({ kind: 'wait', text: 'Making the worktree for the Fork…' });
+    expect(fs.readdirSync(project)).toEqual([`${id}.jsonl`]);
+    expect(store?.db.prepare('SELECT count(*) AS n FROM fork_links').get()).toEqual({ n: 0 });
+  });
+
+  test('Fork into a new worktree warns first in a Unity Project, copies the uncommitted changes and new files, records the worktree and the Session folder, and the Engine of the Fork starts in the worktree', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000d9';
+    const repoFolder = path.join(tmp, 'fork-repo');
+    fs.mkdirSync(repoFolder);
+    const run = (...args: string[]): void => void execFileSync('git', args, { cwd: repoFolder, env: gitEnv(), windowsHide: true });
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.email', 'made-up@example.invalid');
+    run('config', 'user.name', 'Made Up');
+    fs.writeFileSync(path.join(repoFolder, 'a.txt'), 'committed');
+    run('add', '-A');
+    run('commit', '-q', '-m', 'Add a.txt');
+    fs.writeFileSync(path.join(repoFolder, 'a.txt'), 'changed, not committed');
+    fs.mkdirSync(path.join(repoFolder, 'ProjectSettings'));
+    fs.writeFileSync(path.join(repoFolder, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.0.0f1');
+    const project = path.join(tmp, 'claude', 'projects', repoFolder.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(project, { recursive: true });
+    const file = path.join(project, `${id}.jsonl`);
+    const base = { isSidechain: false, entrypoint: 'cli', cwd: repoFolder, sessionId: id, timestamp: '2026-10-07T10:00:00.000Z' };
+    fs.writeFileSync(file, [
+      { ...base, type: 'user', uuid: 'g1', parentUuid: null, message: { role: 'user', content: 'The made-up start.' }, origin: { kind: 'human' } },
+      { ...base, type: 'assistant', uuid: 'g2', parentUuid: 'g1', message: { id: 'msg_g2', role: 'assistant', content: [{ type: 'text', text: 'Started.' }], stop_reason: 'end_turn' } },
+    ].map((item) => `${JSON.stringify(item)}
+`).join(''));
+    sessions = memoryList([{ sessionId: id, file, name: 'Made-up work', project: { path: repoFolder, name: 'fork-repo', folderGone: false }, folder: repoFolder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 2, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'fork', source: id, start: { kind: 'end' }, tab: 'here', worktree: true }));
+    const asked = (await client.next('ask')) as Extract<ServerMessage, { type: 'ask' }>;
+    expect(asked.ask).toEqual({ kind: 'unity', project: repoFolder });
+    expect(fs.existsSync(path.join(repoFolder, '.claude', 'worktrees'))).toBe(false);
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab: asked.tab, yes: true }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? null, { timeout: 10000 }).not.toBeNull();
+    const forkId = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    const worktree = openLaunchStore(store?.db as never).get(forkId)?.cwd ?? '';
+    expect(path.dirname(worktree)).toBe(path.join(repoFolder, '.claude', 'worktrees'));
+    expect(path.basename(worktree)).toMatch(/^made-up-work-fork-[0-9a-f]{6}$/);
+    expect(fs.readFileSync(path.join(worktree, 'a.txt'), 'utf8')).toBe('changed, not committed');
+    expect(store?.db.prepare('SELECT session_id FROM worktrees WHERE path = ?').get(worktree)).toEqual({ session_id: forkId });
+    expect(store?.db.prepare('SELECT folder FROM session_folders WHERE session_id = ?').get(forkId)).toEqual({ folder: worktree });
+
+    spawnedCwds.length = 0;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: (await snapshotOf(port)).tabs.active, draft: { parts: [{ kind: 'text', text: 'Go on.' }], cursor: 6 } }));
+    await expect.poll(() => spawnedCwds.length, { timeout: 10000 }).toBe(1);
+    expect(spawnedCwds[0]).toBe(worktree);
+    await engineState(client, forkId, 'idle');
+  });
+
+  test('a Session that another program has open locks: the window gets the state, a Prompt starts no Engine and stays in the Draft, a process that the Session host owns does not count, and the banner Fork moves the Draft to a Fork at the latest message', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000aa';
+    const folder = path.join(tmp, 'project');
+    const project = path.join(tmp, 'claude', 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(project, { recursive: true });
+    const file = path.join(project, `${id}.jsonl`);
+    const base = { isSidechain: false, entrypoint: 'claude-desktop', cwd: folder, sessionId: id, timestamp: '2026-10-08T10:00:00.000Z' };
+    fs.writeFileSync(file, [
+      { ...base, type: 'user', uuid: 'h1', parentUuid: null, message: { role: 'user', content: 'The made-up start.' }, origin: { kind: 'human' } },
+      { ...base, type: 'assistant', uuid: 'h2', parentUuid: 'h1', message: { id: 'msg_h2', role: 'assistant', content: [{ type: 'text', text: 'Started.' }], stop_reason: 'end_turn' } },
+    ].map((item) => `${JSON.stringify(item)}
+`).join(''));
+    sessions = memoryList([{ sessionId: id, file, name: 'Made-up app work', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'app', device: null, created: null, lastActivity: null, length: 2, link: null }]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const app = { pid: 777, procStart: '1', sessionId: id, kind: 'interactive', entrypoint: 'claude-desktop', status: 'busy' as const, waitingFor: null, statusUpdatedAt: null };
+    registry.change([app, { ...app, pid: 4242, sessionId: 'owned-session', entrypoint: 'sdk-ts' }]);
+    expect(await client.next('elsewhere')).toEqual({ type: 'elsewhere', sessionId: id, info: { program: 'app', status: 'busy', waitingFor: null } });
+    expect((await snapshotOf(port)).elsewhere).toEqual({ [id]: { program: 'app', status: 'busy', waitingFor: null } });
+
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    const draft = { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 14 };
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft }));
+    await expect.poll(async () => draftOf(port, id)).toEqual(draft);
+    expect((await snapshotOf(port)).engines[id]).toBeUndefined();
+
+    client.socket.send(JSON.stringify({ type: 'fork', source: id, start: { kind: 'latest' }, tab: 'here' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId, { timeout: 10000 }).not.toBe(id);
+    const forkId = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    expect([await draftOf(port, forkId), await draftOf(port, id)]).toEqual([draft, { parts: [], cursor: 0 }]);
+
+    registry.change([]);
+    await expect.poll(() => client.messages.some((m) => m.type === 'elsewhere' && m.sessionId === id && m.info === null)).toBe(true);
+  });
+
+  test('Open here anyway is off while the other program runs a turn; for an idle process it records the process, unlocks the Session, and starts a Harness Engine with resume', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000ab';
+    const folder = path.join(tmp, 'project');
+    const project = path.join(tmp, 'claude', 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(project, { recursive: true });
+    const file = path.join(project, `${id}.jsonl`);
+    const base = { isSidechain: false, entrypoint: 'cli', cwd: folder, sessionId: id, timestamp: '2026-10-08T10:00:00.000Z' };
+    fs.writeFileSync(file, `${JSON.stringify({ ...base, type: 'user', uuid: 'k1', parentUuid: null, message: { role: 'user', content: 'The made-up start.' }, origin: { kind: 'human' } })}\n`);
+    sessions = memoryList([{ sessionId: id, file, name: 'Made-up CLI work', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const cli = { pid: 778, procStart: '9', sessionId: id, kind: 'interactive', entrypoint: 'cli', status: 'busy' as const, waitingFor: null, statusUpdatedAt: null };
+    registry.change([cli]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'open-anyway', sessionId: id }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await snapshotOf(port)).elsewhere[id]).toEqual({ program: 'cli', status: 'busy', waitingFor: null });
+    expect((await snapshotOf(port)).engines[id]).toBeUndefined();
+
+    registry.change([{ ...cli, status: 'idle' }]);
+    client.socket.send(JSON.stringify({ type: 'open-anyway', sessionId: id }));
+    await expect.poll(() => client.messages.some((m) => m.type === 'elsewhere' && m.sessionId === id && m.info === null)).toBe(true);
+    expect(store?.db.prepare('SELECT pid, proc_start FROM accepted_processes WHERE session_id = ?').all(id)).toEqual([{ pid: 778, proc_start: '9' }]);
+    await expect.poll(async () => (await snapshotOf(port)).engines[id]).toBeDefined();
+    expect((await snapshotOf(port)).elsewhere[id]).toBeUndefined();
+  });
+
+  test('when another process opens a Session that a Harness Engine runs a turn in, the queued Prompts go back into the Draft, the Engine stops at the end of the turn, and only then the window gets the lock', async () => {
+    const run = path.join(tmp, 'claude', 'fake-engine-run.jsonl');
+    const records = fs.readFileSync(run, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as { dir: string; line: Record<string, unknown> });
+    const at = records.findIndex((record) => record.dir === 'out' && record.line.type === 'stream_event');
+    const wait = [
+      { dir: 'out', line: { type: 'control_request', request_id: 'perm-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'git push' }, tool_use_id: 'toolu_push' } } },
+      { dir: 'in', line: { type: 'control_response' } },
+    ];
+    fs.writeFileSync(run, [...records.slice(0, at), ...wait, ...records.slice(at)].map((record) => JSON.stringify(record)).join('\n') + '\n');
+    const taken: string[] = [];
+    queues = { takeBack: (sessionId: string) => (taken.push(sessionId), [{ kind: 'text' as const, text: 'Queued follow-up' }]), all: () => ({}), subscribe: () => () => {} } as unknown as Queues;
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Push it.' }], cursor: 0 } }));
+    const id = ((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '';
+    await expect.poll(async () => (await snapshotOf(port)).engines[id]?.waits.length).toBe(1);
+
+    registry.change([{ pid: 779, procStart: '5', sessionId: id, kind: 'interactive', entrypoint: 'cli', status: 'idle', waitingFor: null, statusUpdatedAt: null }]);
+    await expect.poll(async () => draftOf(port, id)).toEqual({ parts: [{ kind: 'text', text: 'Queued follow-up' }], cursor: 0 });
+    expect(taken).toEqual([id]);
+    expect((await snapshotOf(port)).engines[id]).toBeDefined();
+    expect((await snapshotOf(port)).elsewhere[id]).toBeUndefined();
+    expect(client.messages.filter((m) => m.type === 'elsewhere')).toEqual([{ type: 'elsewhere', sessionId: id, info: null }]);
+
+    client.socket.send(JSON.stringify({ type: 'answer', sessionId: id, id: 'toolu_push', answer: 'once' }));
+    await expect.poll(async () => (await snapshotOf(port)).engines[id], { timeout: 15000 }).toBeUndefined();
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'elsewhere')).toEqual({ type: 'elsewhere', sessionId: id, info: { program: 'cli', status: 'idle', waitingFor: null } });
+    expect((await snapshotOf(port)).elsewhere[id]).toEqual({ program: 'cli', status: 'idle', waitingFor: null });
+  });
+
+  test('when another process opens a Session whose Harness Engine is idle, the Engine stops at once', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    const id = ((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '';
+    await engineState(client, id, 'idle');
+    registry.change([{ pid: 780, procStart: '5', sessionId: id, kind: 'interactive', entrypoint: 'claude-desktop', status: 'idle', waitingFor: null, statusUpdatedAt: null }]);
+    await expect.poll(async () => (await snapshotOf(port)).engines[id]).toBeUndefined();
+    expect((await snapshotOf(port)).elsewhere[id]).toEqual({ program: 'app', status: 'idle', waitingFor: null });
+  });
+
+  test('the first Prompt of a new Session asks its Engine for the AI title; session-rename appends the name through renameSession while the Engine runs, and the rename is off with the reason of the guard while another program has the Session open', async () => {
+    const listed: ListedSession[] = [];
+    sessions = memoryList(listed);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    const id = ((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '';
+    await engineState(client, id, 'idle');
+    const input = (): Array<{ type?: string; request?: { subtype?: string; description?: string; persist?: boolean } }> =>
+      fs.readFileSync(path.join(tmp, 'claude', 'fake-engine-input.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { type?: string });
+    await expect.poll(() => input().find((line) => line.request?.subtype === 'generate_session_title')?.request).toEqual({ subtype: 'generate_session_title', description: 'Hello', persist: true });
+
+    const project = fs.readdirSync(path.join(tmp, 'claude', 'projects'))[0] ?? '';
+    const file = path.join(tmp, 'claude', 'projects', project, `${id}.jsonl`);
+    listed.push({ sessionId: id, file, name: 'Hello', project: { path: path.join(tmp, 'project'), name: 'project', folderGone: false }, folder: path.join(tmp, 'project'), worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 2, link: null });
+    client.socket.send(JSON.stringify({ type: 'session-rename', sessionId: id, name: 'Made-up new name' }));
+    expect(await client.next('session-rename-result')).toEqual({ type: 'session-rename-result', sessionId: id, error: null });
+    const titles = (): unknown[] => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => {
+      const item = JSON.parse(line) as { type?: string; customTitle?: string };
+      return item.type === 'custom-title' ? [item.customTitle] : [];
+    });
+    expect(titles()).toEqual(['Made-up new name']);
+
+    registry.change([{ pid: 781, procStart: '5', sessionId: id, kind: 'interactive', entrypoint: 'claude-desktop', status: 'idle', waitingFor: null, statusUpdatedAt: null }]);
+    client.socket.send(JSON.stringify({ type: 'session-rename', sessionId: id, name: 'Another name' }));
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'session-rename-result')).toEqual({ type: 'session-rename-result', sessionId: id, error: 'The Claude app has this Session open' });
+    expect(titles()).toEqual(['Made-up new name']);
+  });
+
+  test('a first Prompt that starts with a slash command asks for the AI title from the text after the command, because the Engine makes no title from a command', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: '/mattpocock-skills:grill-with-docs\nMake the lighthouse beam brighter.' }], cursor: 0 } }));
+    const id = ((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '';
+    await engineState(client, id, 'idle');
+    const input = (): Array<{ type?: string; request?: { subtype?: string; description?: string; persist?: boolean } }> =>
+      fs.readFileSync(path.join(tmp, 'claude', 'fake-engine-input.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { type?: string });
+    await expect.poll(() => input().find((line) => line.request?.subtype === 'generate_session_title')?.request).toEqual({ subtype: 'generate_session_title', description: 'Make the lighthouse beam brighter.', persist: true });
+  });
+
+  test('a first Prompt that is only a slash command asks for no AI title', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: '/grill-with-docs' }], cursor: 0 } }));
+    const id = ((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '';
+    await engineState(client, id, 'idle');
+    const input = (): Array<{ type?: string; request?: { subtype?: string } }> => fs.readFileSync(path.join(tmp, 'claude', 'fake-engine-input.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { type?: string });
+    await expect.poll(() => input().some((line) => line.request?.subtype === 'initialize')).toBe(true);
+    expect(input().some((line) => line.request?.subtype === 'generate_session_title')).toBe(false);
+  });
+
+  test('a Quit stops an idle Engine at once, waits for a busy turn and shows it, keeps a new Prompt in the Queue, and quits at the end of the turn; Restart now cuts at once', async () => {
+    const run = path.join(tmp, 'claude', 'fake-engine-run.jsonl');
+    const hello = fs.readFileSync(run, 'utf8');
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const first = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: first, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    const idle = ((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '';
+    await engineState(client, idle, 'idle');
+
+    const records = hello.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as { dir: string; line: Record<string, unknown> });
+    const at = records.findIndex((record) => record.dir === 'out' && record.line.type === 'stream_event');
+    fs.writeFileSync(run, [...records.slice(0, at), { dir: 'pause', line: {}, ms: 2500 }, ...records.slice(at)].map((record) => JSON.stringify(record)).join('\n') + '\n');
+    client.socket.send(JSON.stringify({ type: 'tab-new' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const second = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: second, draft: { parts: [{ kind: 'text', text: 'Run long.' }], cursor: 0 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.find((tab) => tab.id === second)?.sessionId ?? null).not.toBeNull();
+    const busy = (await snapshotOf(port)).tabs.tabs.find((tab) => tab.id === second)?.sessionId ?? '';
+    await engineState(client, busy, 'running');
+
+    shutdown?.start('quit', false);
+    await expect.poll(async () => (await snapshotOf(port)).engines[idle]).toBeUndefined();
+    expect(client.messages.findLast((m) => m.type === 'shutdown')).toEqual({ type: 'shutdown', state: { kind: 'quit', busy: [{ sessionId: busy, hold: 'turn' }] } });
+    expect((await snapshotOf(port)).shutdown).toEqual({ kind: 'quit', busy: [{ sessionId: busy, hold: 'turn' }] });
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: second, draft: { parts: [{ kind: 'text', text: 'After the restart.' }], cursor: 0 } }));
+    await expect.poll(async () => (await snapshotOf(port)).queues[busy]?.map((row) => row.text)).toEqual(['After the restart.']);
+    expect(toHost).toEqual([]);
+    await expect.poll(() => toHost, { timeout: 15000 }).toEqual([{ __host: 'quit', cut: [] }]);
+    expect((await snapshotOf(port)).engines[busy]).toBeUndefined();
+    expect((await snapshotOf(port)).queues[busy]?.map((row) => row.text)).toEqual(['After the restart.']);
+
+    shutdown?.cancel();
+    toHost.length = 0;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: first, draft: { parts: [{ kind: 'text', text: 'Again' }], cursor: 0 } }));
+    await engineState(client, idle, 'running');
+    shutdown?.start('restart', false);
+    client.socket.send(JSON.stringify({ type: 'shutdown-now' }));
+    await expect.poll(() => toHost).toEqual([{ __host: 'full-restart', cut: expect.any(Array) }]);
+  });
+
+  test('each new Tab starts its own Session at its first Prompt', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const first = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: first, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    client.socket.send(JSON.stringify({ type: 'tab-new' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const state = (await snapshotOf(port)).tabs;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab: state.active, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.filter((tab) => tab.sessionId !== null).length).toBe(2);
+    const [a, b] = (await snapshotOf(port)).tabs.tabs.map((tab) => tab.sessionId ?? '');
+    expect(a).not.toBe(b);
+    await engineState(client, a ?? '', 'idle');
+    await engineState(client, b ?? '', 'idle');
+  });
+
+  test('the Tab messages open, switch, move, close, and reopen Tabs, and open-session keeps the rule of one Session, one Tab', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a' }));
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-b', newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => tab.sessionId)).toEqual(['session-a', 'session-b']);
+    const [a, b] = (await tabsNow()).tabs.map((tab) => tab.id);
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a', newTab: true }));
+    await expect.poll(async () => (await tabsNow()).active).toBe(a);
+    client.socket.send(JSON.stringify({ type: 'tab-activate', tab: b }));
+    client.socket.send(JSON.stringify({ type: 'tab-move', tab: b, index: 0 }));
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => tab.id)).toEqual([b, a]);
+    client.socket.send(JSON.stringify({ type: 'tab-close', tab: b }));
+    await expect.poll(async () => (await tabsNow()).closed.map((tab) => tab.id)).toEqual([b]);
+    client.socket.send(JSON.stringify({ type: 'tab-reopen', tab: b }));
+    client.socket.send(JSON.stringify({ type: 'tab-new' }));
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => tab.sessionId)).toEqual(['session-a', 'session-b', null]);
+  });
+
+  test('tab-activate answers with tab-activated after the new Tab state, also when the Tab is active already, so the window knows that the engine server has the switch', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'tab-new' }));
+    await client.next('tabs');
+    const tabsOf = (message: ServerMessage): string => (message.type === 'tabs' ? `tabs ${message.tabs.tabs.findIndex((tab) => tab.id === message.tabs.active)}` : message.type);
+    const after = client.messages.length;
+    const first = (await snapshotOf(port)).tabs.tabs[0]?.id ?? '';
+    client.socket.send(JSON.stringify({ type: 'tab-activate', tab: first }));
+    client.socket.send(JSON.stringify({ type: 'tab-activate', tab: first }));
+    await expect.poll(() => client.messages.slice(after).filter((message) => message.type === 'tabs' || message.type === 'tab-activated').map(tabsOf)).toEqual(['tabs 0', 'tab-activated', 'tab-activated']);
+  });
+
+  test('tab-lock locks a Tab, and then open-session, tab-page, /clear, and history leave the locked Tab as it is', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a' }));
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => tab.sessionId)).toEqual(['session-a']);
+    const locked = (await tabsNow()).active;
+    client.socket.send(JSON.stringify({ type: 'tab-lock', tab: locked, locked: true }));
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-b' }));
+    client.socket.send(JSON.stringify({ type: 'tab-activate', tab: locked }));
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'stats.main' } }));
+    client.socket.send(JSON.stringify({ type: 'tab-activate', tab: locked }));
+    client.socket.send(JSON.stringify({ type: 'tab-new-session' }));
+    client.socket.send(JSON.stringify({ type: 'tab-activate', tab: locked }));
+    client.socket.send(JSON.stringify({ type: 'history', to: 'back' }));
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => [tab.sessionId, tab.page?.id ?? null, tab.locked])).toEqual([
+      ['session-a', null, true],
+      ['session-b', null, false],
+      [null, 'stats.main', false],
+      [null, 'new-session', false],
+    ]);
+  });
+
+  test('a shortcut of a deleted window preset says so in a Tab that shows notices, also when the active Tab of the main window is a page', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'stats.main' } }));
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => tab.page?.id ?? null)).toEqual(['stats.main']);
+    client.socket.send(JSON.stringify({ type: 'window-preset', preset: 'gone' }));
+    const notice = (await client.next('notice')) as Extract<ServerMessage, { type: 'notice' }>;
+    const tabs = await tabsNow();
+    const active = tabs.tabs.find((tab) => tab.id === tabs.active);
+    expect(active?.page?.id).toBe('new-session');
+    expect(notice.sessionId).toBe(`tab:${tabs.active}`);
+  });
+
+  test('Run in Terminal mode turns the Tab into a Terminal Tab with a shell in the picked folder, keeps the command line as a recent command, and a close of the Tab or an exit of the shell ends it', async () => {
+    const terminalStore = openSideStore(path.join(tmp, 'terminal-data'), migrations);
+    const spawned: TerminalRequest[] = [];
+    const ends = new Map<string, ChannelEvents>();
+    const stopped: string[] = [];
+    const channel = (terminal: string) => ({ input: () => {}, resize: () => {}, stop: () => void stopped.push(terminal), sleep: () => {}, owner: () => {}, pause: () => {}, resume: () => {} });
+    const link: TerminalLink = {
+      spawn: (request, events) => {
+        spawned.push(request);
+        ends.set(request.terminal, events);
+        return channel(request.terminal);
+      },
+      attach: (terminal) => channel(terminal),
+      list: async () => [],
+    };
+    try {
+      extra = { terminals: await createTerminals({ db: terminalStore.db, link, folderOf: () => tmp, programFiles: 'C:\\Program Files' }), recentCommands: openRecentCommands(terminalStore.db) };
+      const { port } = await start();
+      const client = openSocket(port, good(port));
+      await client.next('snapshot');
+      const tabsNow = async () => (await snapshotOf(port)).tabs;
+      const folder = path.join(tmp, 'project');
+      fs.mkdirSync(folder, { recursive: true });
+      client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, mode: 'terminal' }));
+      await expect.poll(async () => newSessionStateOf((await tabsNow()).tabs[0]?.page?.state).mode).toBe('terminal');
+      const tab = (await tabsNow()).active;
+      client.socket.send(JSON.stringify({ type: 'terminal-run', tab, command: ' echo made-up ' }));
+      await expect.poll(async () => (await tabsNow()).tabs[0]?.page?.id).toBe('terminal');
+      const page = terminalPageOf((await tabsNow()).tabs[0]?.page);
+      expect(page).toMatchObject({ folder, project: folder, command: 'echo made-up', shell: 'powershell' });
+      expect(spawned.map((request) => [request.session, request.cwd])).toEqual([[page?.owner, folder]]);
+      const recent = await client.next('recent-commands');
+      expect(recent).toEqual({ type: 'recent-commands', folder, commands: ['echo made-up'] });
+
+      client.socket.send(JSON.stringify({ type: 'tab-close', tab }));
+      await expect.poll(() => stopped).toEqual([spawned[0]?.terminal]);
+
+      client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, mode: 'terminal', newTab: true }));
+      await expect.poll(async () => (await tabsNow()).tabs.length).toBe(2);
+      const second = (await tabsNow()).active;
+      client.socket.send(JSON.stringify({ type: 'terminal-run', tab: second, command: '' }));
+      await expect.poll(() => spawned.length).toBe(2);
+      ends.get(spawned[1]?.terminal ?? '')?.exit(0);
+      await expect.poll(async () => (await tabsNow()).tabs.some((item) => item.id === second)).toBe(false);
+    } finally {
+      await stop();
+      terminalStore.close();
+    }
+  });
+
+  test('a closed New Session Tab keeps its Draft for Reopen closed Tab, and its text also goes to the unsent drafts of its folder; a Session Tab adds none', async () => {
+    const unsent: unknown[] = [];
+    extra = { history: { entries: async () => [], search: async () => [], unsent: (project, sessionId, parts) => void (parts.length > 0 && unsent.push({ project, sessionId, parts })) } };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    const folder = path.join(tmp, 'project');
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, newTab: true }));
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, newTab: true }));
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a', newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(4);
+    const [, typed, empty, session] = (await tabsNow()).tabs.map((tab) => tab.id);
+    const half = { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 4 };
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${typed}`, draft: half }));
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: 'session-a', draft: { parts: [{ kind: 'text', text: 'Of the Session' }], cursor: 0 } }));
+    for (const tab of [typed, empty, session]) client.socket.send(JSON.stringify({ type: 'tab-close', tab }));
+    await expect.poll(async () => (await tabsNow()).closed.length).toBe(3);
+
+    expect(unsent).toEqual([{ project: folder, sessionId: null, parts: half.parts }]);
+    client.socket.send(JSON.stringify({ type: 'tab-reopen', tab: typed }));
+    await expect.poll(async () => (await tabsNow()).active).toBe(typed);
+    expect(await draftOf(port, `tab:${typed}`)).toEqual(half);
+
+    const [first] = (await tabsNow()).tabs.map((tab) => tab.id);
+    client.socket.send(JSON.stringify({ type: 'tab-close-others', tab: first }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(1);
+    expect(unsent).toEqual([
+      { project: folder, sessionId: null, parts: half.parts },
+      { project: folder, sessionId: null, parts: half.parts },
+    ]);
+  });
+
+  test('New Session in the active Tab shows the page in front of its Session, and the first Prompt there starts a new Session that the Tab then holds', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a' }));
+    client.socket.send(JSON.stringify({ type: 'tab-new-session' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]).toMatchObject({ sessionId: 'session-a', page: { id: 'new-session' } });
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).not.toBe('session-a');
+    expect((await snapshotOf(port)).tabs.tabs[0]?.page).toBeNull();
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.map((item) => item.sessionId === null)).toEqual([false, true]);
+    await engineState(client, (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '', 'idle');
+  });
+
+  test('a page opens in the active Tab or a new Tab, its state changes in place, and Back and Forward walk the history of the Tab', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'sample.main' } }));
+    await expect.poll(async () => (await tabsNow()).tabs[0]?.page).toEqual({ id: 'sample.main' });
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab: (await tabsNow()).active, state: { filter: 'made up' } }));
+    await expect.poll(async () => (await tabsNow()).tabs[0]?.page).toEqual({ id: 'sample.main', state: { filter: 'made up' } });
+    client.socket.send(JSON.stringify({ type: 'history', to: 'back' }));
+    await expect.poll(async () => (await tabsNow()).tabs[0]?.page).toBeNull();
+    client.socket.send(JSON.stringify({ type: 'history', to: 'forward' }));
+    await expect.poll(async () => (await tabsNow()).tabs[0]?.page).toEqual({ id: 'sample.main', state: { filter: 'made up' } });
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'sample.main' }, newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(2);
+  });
+
+  test('a session action runs on the engine server and its result, with the error, reaches the window; Close other Tabs keeps one Tab', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'session-action', id: 1, action: 'open-in-app', sessionId: 'broken' }));
+    client.socket.send(JSON.stringify({ type: 'session-action', id: 2, action: 'show-in-explorer', sessionId: 's1' }));
+    await expect.poll(() => client.messages.filter((m) => m.type === 'session-action-result')).toEqual([
+      { type: 'session-action-result', id: 1, error: 'claude --desktop ended with code 1: made up' },
+      { type: 'session-action-result', id: 2, error: null },
+    ]);
+    expect(asked.slice(-2)).toEqual(['app broken', 'explorer s1']);
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a' }));
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-b', newTab: true }));
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-c', newTab: true }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(3);
+    const keep = (await snapshotOf(port)).tabs.tabs[1]?.id ?? '';
+    client.socket.send(JSON.stringify({ type: 'tab-close-others', tab: keep }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.map((tab) => tab.sessionId)).toEqual(['session-b']);
+    expect((await snapshotOf(port)).tabs.closed.map((tab) => tab.sessionId)).toEqual(['session-c', 'session-a']);
+  });
+
+  test('the collapsed state and "Show more" of a Project reach every window and the next snapshot', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'project-view', project: 'C:/work/demo', collapsed: true }));
+    expect(await client.next('project-views')).toEqual({ type: 'project-views', views: { 'C:/work/demo': { collapsed: true, more: false } } });
+    expect((await snapshotOf(port)).projectViews).toEqual({ 'C:/work/demo': { collapsed: true, more: false } });
+  });
+
+  test('each owner gets its saved Draft back, also after an engine server restart, and a sent Prompt clears the Draft of its Tab', async () => {
+    const half = { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 4 };
+    const first = await start();
+    const typing = openSocket(first.port, good(first.port));
+    const tab = ((await typing.next('snapshot')) as Snapshot).tabs.active;
+
+    typing.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${tab}`, draft: half }));
+    typing.socket.send(JSON.stringify({ type: 'save-draft', owner: 'session-b', draft: { parts: [{ kind: 'text', text: 'Other' }], cursor: 5 } }));
+    await expect.poll(async () => (await draftOf(first.port, `tab:${tab}`))).toEqual(half);
+
+    await stop();
+    const second = await start();
+    expect([await draftOf(second.port, `tab:${tab}`), await draftOf(second.port, 'session-b')]).toEqual([half, { parts: [{ kind: 'text', text: 'Other' }], cursor: 5 }]);
+
+    const sending = openSocket(second.port, good(second.port));
+    const now = ((await sending.next('snapshot')) as Snapshot).tabs.active;
+    sending.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${now}`, draft: half }));
+    sending.socket.send(JSON.stringify({ type: 'send-prompt', tab: now, draft: { ...half, cursor: 0 } }));
+    await sending.next('engine');
+    expect(await draftOf(second.port, `tab:${now}`)).toEqual({ parts: [], cursor: 0 });
+    await expect.poll(async () => Object.values((await snapshotOf(second.port)).engines).map((engine) => engine.state), { timeout: 15000 }).toEqual(['idle']);
+  });
+
+  test('Approve, clear context starts a new Session in the same Tab with the plan as its first Prompt, and the waiting plan text has one call', async () => {
+    const run = path.join(tmp, 'claude', 'fake-engine-run.jsonl');
+    const records = fs.readFileSync(run, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as { dir: string; line: Record<string, unknown> });
+    const at = records.findIndex((record) => record.dir === 'out' && record.line.type === 'stream_event');
+    const plan = [
+      { dir: 'out', line: { type: 'control_request', request_id: 'plan-1', request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: 'Fix the parser.' }, tool_use_id: 'toolu_plan' } } },
+      { dir: 'in', line: { type: 'control_response' } },
+    ];
+    fs.writeFileSync(run, [...records.slice(0, at), ...plan, ...records.slice(at)].map((record) => JSON.stringify(record)).join('\n') + '\n');
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Plan it.' }], cursor: 0 } }));
+    const first = (((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '');
+    await expect.poll(async () => (await snapshotOf(port)).engines[first]?.waits).toEqual([{ kind: 'plan', id: 'toolu_plan', plan: 'Fix the parser.', file: null }]);
+
+    client.socket.send(JSON.stringify({ type: 'answer', sessionId: first, id: 'toolu_plan', answer: { approve: 'clear', plan: 'Fix the parser first.' } }));
+
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).not.toBe(first);
+    const next = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    const prompts = (): unknown[] =>
+      fs
+        .readFileSync(path.join(tmp, 'claude', 'fake-engine-input.jsonl'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { type?: string; message?: { content?: unknown } })
+        .flatMap((line) => (line.type === 'user' ? [line.message?.content] : []));
+    await expect.poll(prompts).toEqual(['Plan it.', 'Implement this plan:\n\nFix the parser first.']);
+    await engineState(client, first, 'idle');
+    await engineState(client, next, 'running');
+  });
+
+  test('Approve, clear context of a CLI Session starts the new Session in its Project, in auto edits, as a new step of the Tab history', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000eb';
+    const folder = path.join(tmp, 'cli-project');
+    fs.mkdirSync(folder);
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'cli-project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const run = path.join(tmp, 'claude', 'fake-engine-run.jsonl');
+    const records = fs.readFileSync(run, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as { dir: string; line: Record<string, unknown> });
+    const at = records.findIndex((record) => record.dir === 'out' && record.line.type === 'stream_event');
+    const plan = [
+      { dir: 'out', line: { type: 'control_request', request_id: 'plan-1', request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: 'Fix the parser.' }, tool_use_id: 'toolu_plan' } } },
+      { dir: 'in', line: { type: 'control_response' } },
+    ];
+    fs.writeFileSync(run, [...records.slice(0, at), ...plan, ...records.slice(at)].map((record) => JSON.stringify(record)).join('\n') + '\n');
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Plan it.' }], cursor: 0 } }));
+    await expect.poll(async () => (await snapshotOf(port)).engines[id]?.waits.length).toBe(1);
+
+    client.socket.send(JSON.stringify({ type: 'answer', sessionId: id, id: 'toolu_plan', answer: { approve: 'clear' } }));
+
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).not.toBe(id);
+    const next = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    expect(openLaunchStore(store?.db as never).get(next)).toMatchObject({ cwd: folder, permissionMode: 'acceptEdits' });
+    client.socket.send(JSON.stringify({ type: 'history', to: 'back' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    for (const sessionId of [next, id]) client.socket.send(JSON.stringify({ type: 'engine-stop', sessionId }));
+    await expect.poll(async () => [(await snapshotOf(port)).engines[next], (await snapshotOf(port)).engines[id]]).toEqual([undefined, undefined]);
+    await expect
+      .poll(
+        () => {
+          try {
+            fs.rmSync(folder, { recursive: true, force: true });
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+  });
+
+  test('a Prompt that the stopped Session does not take stays in the Draft, and the UI gets it back', async () => {
+    const run = path.join(tmp, 'claude', 'fake-engine-run.jsonl');
+    fs.writeFileSync(run, fs.readFileSync(run, 'utf8').replace(/"account":\{[^}]*\}/, '"account":{"apiKeySource":"ANTHROPIC_API_KEY"}'));
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    const sessionId = (((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '');
+    await engineState(client, sessionId, 'stopped');
+    expect((await snapshotOf(port)).engines[sessionId]?.stopReason).toMatch(/API key/);
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 0 } }));
+
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'draft')).toEqual({ type: 'draft', owner: sessionId, draft: { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 0 } });
+    expect(await draftOf(port, sessionId)).toEqual({ parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 0 });
+  });
+
+  test('a bad settings.json edit sends a notice to the UI, the snapshot keeps it, and a good edit clears it', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const lastNotice = (): ServerMessage | undefined => client.messages.findLast((m) => m.type === 'settings-notice');
+
+    fs.writeFileSync(settingsFile(), '{ "port": ');
+    await expect.poll(lastNotice).toEqual({ type: 'settings-notice', notice: expect.stringMatching(/^settings\.json has an error.*not valid JSON/) });
+    expect((await snapshotOf(port)).settingsNotice).toMatch(/not valid JSON/);
+
+    fs.writeFileSync(settingsFile(), '{}');
+    await expect.poll(lastNotice).toEqual({ type: 'settings-notice', notice: null });
+    expect((await snapshotOf(port)).settingsNotice).toBeNull();
+  });
+
+  test('the snapshot holds the Session list, and the list events reach the UI as they come, with no full resend', async () => {
+    const listed: ListedSession = {
+      sessionId: '5e55a0f1-0000-4000-8000-000000000001',
+      file: 'C:\\claude\\projects\\C--work\\5e55a0f1-0000-4000-8000-000000000001.jsonl',
+      name: 'Fix the build',
+      project: { path: 'C:\\work', name: 'work', folderGone: false },
+      folder: 'C:\\work',
+      worktree: null,
+      origin: 'cli',
+      device: 'PC-1',
+      created: 1,
+      lastActivity: 2,
+      length: 3,
+      link: { kind: 'fork', source: '5e55a0f1-0000-4000-8000-000000000002', forkPoint: 'u2' },
+    };
+    sessions = memoryList([listed]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    expect(((await client.next('snapshot')) as Snapshot).sessions).toEqual([listed]);
+
+    sessions.emit({ type: 'session-changed', session: { ...listed, name: 'Renamed' } });
+    sessions.emit({ type: 'session-removed', sessionId: listed.sessionId });
+
+    expect(await client.next('session-removed')).toEqual({ type: 'session-removed', sessionId: listed.sessionId });
+    expect(client.messages.map((message) => message.type)).toEqual(['snapshot', 'session-changed', 'session-removed']);
+    expect(client.messages[1]).toEqual({ type: 'session-changed', session: { ...listed, name: 'Renamed' } });
+  });
+
+  test('the snapshot holds the live registry facts of each Session, and each registry change reaches the UI', async () => {
+    const busy: RegistryProcess = {
+      pid: 4242,
+      procStart: '134379624699089776',
+      sessionId: '5e55a0f1-0000-4000-8000-000000000001',
+      kind: 'interactive',
+      entrypoint: 'claude-desktop',
+      status: 'busy',
+      waitingFor: null,
+      statusUpdatedAt: 1793534564151,
+    };
+    registry = memoryRegistry([busy]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    expect(((await client.next('snapshot')) as Snapshot).registry).toEqual([busy]);
+
+    const waiting: RegistryProcess = { ...busy, status: 'waiting', waitingFor: 'permission prompt' };
+    registry.change([waiting]);
+
+    expect(await client.next('registry')).toEqual({ type: 'registry', processes: [waiting] });
+  });
+
+  test('the snapshot holds the Session states, and each state change reaches the UI as an event', async () => {
+    const process: RegistryProcess = {
+      pid: 4242,
+      procStart: '1',
+      sessionId: '5e55a0f1-0000-4000-8000-000000000001',
+      kind: 'interactive',
+      entrypoint: 'cli',
+      status: 'busy',
+      waitingFor: null,
+      statusUpdatedAt: null,
+    };
+    registry = memoryRegistry([process]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    expect(((await client.next('snapshot')) as Snapshot).states).toEqual({ [process.sessionId]: { state: 'running', needs: null, tasks: false, busy: true, turnEnd: null } });
+
+    registry.change([{ ...process, status: 'waiting', waitingFor: 'permission prompt' }]);
+
+    expect(await client.next('session-state')).toEqual({
+      type: 'session-state',
+      sessionId: process.sessionId,
+      state: { state: 'needs-you', needs: { kind: 'permission', detail: null }, tasks: false, busy: false, turnEnd: null },
+    });
+  });
+
+  test('the chat-file route serves only a file that the Session sent or linked, with the token, and never a UNC path', async () => {
+    const sessionId = 'c4a7e000-0000-4000-8000-000000000002';
+    const folder = path.join(tmp, 'work');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'shot.png'), 'made-up image');
+    fs.writeFileSync(path.join(folder, 'secret.txt'), 'made-up secret');
+    const file = path.join(tmp, 'claude', 'projects', 'C--work', `${sessionId}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const lines = [
+      { type: 'user', uuid: 'p1', parentUuid: null, cwd: folder, message: { role: 'user', content: 'Draw.' }, origin: { kind: 'human' } },
+      { type: 'assistant', uuid: 'r1', parentUuid: 'p1', cwd: folder, message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'See [shot](shot.png) and [far](//server/share/x.png).' }], stop_reason: 'end_turn' } },
+    ];
+    fs.writeFileSync(file, lines.map((item) => `${JSON.stringify(item)}\n`).join(''));
+    sessions = memoryList([{ sessionId, file, name: 'Made up', project: { path: folder, name: 'work', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 2, link: null }]);
+    const { port } = await start();
+    const url = (target: string): string => `/chat-file?session=${sessionId}&path=${encodeURIComponent(target)}`;
+
+    const shot = await request(port, good(port), 'GET', url(path.join(folder, 'shot.png')));
+    expect([shot.status, shot.headers['content-type'], shot.body]).toEqual([200, 'image/png', 'made-up image']);
+    expect((await request(port, good(port), 'GET', url(path.join(folder, 'secret.txt')))).status).toBe(404);
+    expect((await request(port, good(port), 'GET', url('//server/share/x.png'))).status).toBe(404);
+    expect((await request(port, { Host: `127.0.0.1:${port}` }, 'GET', url(path.join(folder, 'shot.png')))).status).not.toBe(200);
+  });
+
+  test('the chat-file route serves a file that a reply names in a code span or as a bare path, and refuses an unnamed path, a traversal, a folder, a missing file, and a file over 50 MB', async () => {
+    const sessionId = 'c4a7e000-0000-4000-8000-000000000004';
+    const folder = path.join(tmp, 'work');
+    fs.mkdirSync(path.join(folder, 'out'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'shot.png'), 'made-up image');
+    fs.writeFileSync(path.join(folder, 'out', 'bare.webp'), 'made-up bare');
+    fs.writeFileSync(path.join(folder, 'secret.txt'), 'made-up secret');
+    const big = path.join(folder, 'big.png');
+    fs.closeSync(fs.openSync(big, 'w'));
+    fs.truncateSync(big, 50 * 1024 * 1024 + 1);
+    const file = path.join(tmp, 'claude', 'projects', 'C--work', `${sessionId}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const text = `Saved \`shot.png\`, ${path.join(folder, 'out', 'bare.webp')}, \`big.png\`, \`gone.png\`, and \`out/\`.`;
+    const lines = [
+      { type: 'user', uuid: 'p1', parentUuid: null, cwd: folder, message: { role: 'user', content: 'Draw.' }, origin: { kind: 'human' } },
+      { type: 'assistant', uuid: 'r1', parentUuid: 'p1', cwd: folder, message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } },
+    ];
+    fs.writeFileSync(file, lines.map((item) => `${JSON.stringify(item)}\n`).join(''));
+    sessions = memoryList([{ sessionId, file, name: 'Made up', project: { path: folder, name: 'work', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 2, link: null }]);
+    const { port } = await start();
+    const get = (target: string) => request(port, good(port), 'GET', `/chat-file?session=${sessionId}&path=${encodeURIComponent(target)}&v=1`);
+
+    const shot = await get(path.join(folder, 'shot.png'));
+    expect([shot.status, shot.headers['content-type'], shot.body]).toEqual([200, 'image/png', 'made-up image']);
+    const bare = await get(path.join(folder, 'out', 'bare.webp'));
+    expect([bare.status, bare.headers['content-type'], bare.body]).toEqual([200, 'image/webp', 'made-up bare']);
+    expect((await get(path.join(folder, 'secret.txt'))).status).toBe(404);
+    expect((await get(`${path.join(folder, 'out')}\\..\\secret.txt`)).status).toBe(404);
+    expect((await get(path.join(folder, 'out'))).status).toBe(404);
+    expect((await get(path.join(folder, 'gone.png'))).status).toBe(404);
+    expect((await get(big)).status).toBe(413);
+  });
+
+  test('the git-blob route refuses a request with no token, from another origin, or for another host, before it reads anything', async () => {
+    const folder = path.join(tmp, 'work');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'shot.png'), 'made-up image');
+    const { port } = await start();
+    const url = `/git-blob?folder=${encodeURIComponent(folder)}&file=shot.png`;
+    expect((await request(port, { Host: `127.0.0.1:${port}` }, 'GET', url)).status).toBe(403);
+    expect((await request(port, { ...good(port), Origin: 'http://evil.example' }, 'GET', url)).status).toBe(403);
+    expect((await request(port, { ...good(port), Host: `evil.example:${port}` }, 'GET', url)).status).toBe(403);
+    expect((await request(port, good(port), 'GET', url)).status).toBe(404);
+  });
+
+  test('the prompt-media route serves the images of a Prompt with the token, and the image routes send only a safe image type', async () => {
+    const sessionId = 'c4a7e000-0000-4000-8000-000000000003';
+    const file = path.join(tmp, 'claude', 'projects', 'C--work', `${sessionId}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const image = (mime: string): Record<string, unknown> => ({ type: 'image', source: { type: 'base64', media_type: mime, data: Buffer.from(`made-up ${mime}`).toString('base64') } });
+    const lines = [
+      { type: 'user', uuid: 'p1', parentUuid: null, cwd: 'C:\\work', origin: { kind: 'human' }, message: { role: 'user', content: [image('image/webp'), image('text/html\r\nX-Bad: 1'), { type: 'text', text: 'See these.' }] } },
+      { type: 'assistant', uuid: 'a1', parentUuid: 'p1', cwd: 'C:\\work', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'tool_use', id: 'shot-1', name: 'mcp__browser__shot', input: {} }] } },
+      { type: 'user', uuid: 'r1', parentUuid: 'a1', cwd: 'C:\\work', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'shot-1', content: [image('text/html')] }] } },
+    ];
+    fs.writeFileSync(file, lines.map((item) => `${JSON.stringify(item)}\n`).join(''));
+    sessions = memoryList([{ sessionId, file, name: 'Made up', project: { path: 'C:\\work', name: 'work', folderGone: false }, folder: 'C:\\work', worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 3, link: null }]);
+    const { port } = await start();
+    const prompt = (index: number): string => `/prompt-media?session=${sessionId}&line=p1&index=${index}`;
+
+    const first = await request(port, good(port), 'GET', prompt(0));
+    expect([first.status, first.headers['content-type'], first.body]).toEqual([200, 'image/webp', 'made-up image/webp']);
+    expect((await request(port, good(port), 'GET', prompt(1))).headers['content-type']).toBe('application/octet-stream');
+    expect((await request(port, good(port), 'GET', prompt(2))).status).toBe(404);
+    expect((await request(port, good(port), 'GET', `/prompt-media?session=${sessionId}&line=r1&index=0`)).status).toBe(404);
+    expect((await request(port, { Host: `127.0.0.1:${port}` }, 'GET', prompt(0))).status).not.toBe(200);
+    const shot = await request(port, good(port), 'GET', `/tool-media?session=${sessionId}&tool=shot-1&index=0`);
+    expect([shot.status, shot.headers['content-type']]).toEqual([200, 'application/octet-stream']);
+  });
+
+  test('a route that throws answers 500, goes to the server log, and the engine server keeps serving', async () => {
+    const logged: Array<[string, unknown]> = [];
+    const broken = (): Promise<never> => Promise.reject(new Error('made-up read failure'));
+    extra = { log: (event, data) => void logged.push([event, data]), chats: { media: broken, file: broken, localFile: broken } as unknown as Chats };
+    const { port } = await start();
+
+    for (const route of ['/tool-media?session=s1&tool=t1&index=0', '/tool-file?session=s1&tool=t1&index=0', '/chat-file?session=s1&path=C%3A%5Cx.png']) expect((await request(port, good(port), 'GET', route)).status).toBe(500);
+    expect(logged).toEqual([
+      ['route-failed', { route: '/tool-media', error: 'Error: made-up read failure' }],
+      ['route-failed', { route: '/tool-file', error: 'Error: made-up read failure' }],
+      ['route-failed', { route: '/chat-file', error: 'Error: made-up read failure' }],
+    ]);
+    expect((await request(port, good(port))).status).toBe(200);
+  });
+
+  test('a request whose work throws goes to the server log and still gets its answer: an empty result, or the error', async () => {
+    const logged: Array<[string, unknown]> = [];
+    const broken = (): Promise<never> => Promise.reject(new Error('made-up read failure'));
+    extra = { log: (event, data) => void logged.push([event, data]), chats: { output: broken, detail: broken } as unknown as Chats, sessionActions: { ...sessionActions, showPath: broken } };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'tool-output', id: 1, sessionId: 's1', toolUseId: 't1' }));
+    expect(await client.next('tool-output')).toEqual({ type: 'tool-output', id: 1, text: null });
+    client.socket.send(JSON.stringify({ type: 'tool-detail', id: 2, sessionId: 's1', toolUseId: 't1' }));
+    expect(await client.next('tool-detail')).toEqual({ type: 'tool-detail', id: 2, detail: null });
+    client.socket.send(JSON.stringify({ type: 'path-action', id: 3, action: 'show-in-explorer', path: 'C:\\x.txt', line: null }));
+    expect(await client.next('session-action-result')).toEqual({ type: 'session-action-result', id: 3, error: 'made-up read failure' });
+    expect(logged).toEqual([
+      ['request-failed', { request: 'tool-output', error: 'Error: made-up read failure' }],
+      ['request-failed', { request: 'tool-detail', error: 'Error: made-up read failure' }],
+      ['request-failed', { request: 'path-action', error: 'Error: made-up read failure' }],
+    ]);
+  });
+
+  test('a chat-open message gets the chat view model of a Session under its chat number, its changes come as updates, and chat-close stops them', async () => {
+    const sessionId = 'c4a7e000-0000-4000-8000-000000000001';
+    const file = path.join(tmp, 'claude', 'projects', 'C--work-demo', `${sessionId}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.copyFileSync(path.join(repo, 'test', 'fixtures', 'transcripts', 'chat', 'cli.jsonl'), file);
+    const listed: ListedSession = {
+      sessionId,
+      file,
+      name: 'Find the slow test',
+      project: { path: 'C:\\work\\demo', name: 'demo', folderGone: false },
+      folder: 'C:\\work\\demo',
+      worktree: null,
+      origin: 'cli',
+      device: 'PC-1',
+      created: 1,
+      lastActivity: 2,
+      length: 8,
+      link: null,
+    };
+    sessions = memoryList([listed]);
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const chatMessages = (): Array<Extract<ServerMessage, { type: 'chat' }>> => client.messages.flatMap((message) => (message.type === 'chat' ? [message] : []));
+    const append = (uuid: string, parentUuid: string, text: string): void => {
+      const line = { type: 'user', uuid, parentUuid, timestamp: '2026-10-02T13:10:00.000Z', entrypoint: 'cli', origin: { kind: 'human' }, message: { role: 'user', content: text } };
+      fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
+      sessions.emit({ type: 'session-changed', session: { ...listed, lastActivity: Date.now() } });
+    };
+
+    client.socket.send(JSON.stringify({ type: 'chat-open', chat: 4, sessionId }));
+
+    await expect.poll(() => chatMessages()).toHaveLength(1);
+    expect(chatMessages()[0]).toMatchObject({ type: 'chat', chat: 4, header: { project: { name: 'demo' }, branch: 'feature/chat-view', origin: 'cli' } });
+    expect(chatMessages()[0]?.order).toHaveLength(8);
+
+    append('c-p5', 'c-d4', 'One more question.');
+    await expect.poll(() => chatMessages()).toHaveLength(2);
+    expect(chatMessages()[1]?.rows).toEqual([expect.objectContaining({ id: 'turn-c-p4', replyKind: 'only' }), { kind: 'prompt', id: 'c-p5', text: 'One more question.', time: '2026-10-02T13:10:00.000Z', pastes: [] }]);
+
+    client.socket.send(JSON.stringify({ type: 'tool-output', id: 9, sessionId, toolUseId: 'toolu_c1' }));
+    expect(await client.next('tool-output')).toEqual({ type: 'tool-output', id: 9, text: 'test/clock.test.ts:12: setTimeout(done, 5000)' });
+
+    client.socket.send(JSON.stringify({ type: 'chat-close', chat: 4 }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    append('c-p6', 'c-p5', 'And one more.');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(chatMessages()).toHaveLength(2);
+  });
+
+  test('the UI calls the actions and watches the named data of an Extension through the WebSocket', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const extensionMessages = (): ServerMessage[] => client.messages.filter((m) => m.type === 'ext-data' || m.type === 'ext-result');
+
+    client.socket.send(JSON.stringify({ type: 'ext-watch', watch: 1, extension: 'sample', data: 'count' }));
+    await expect.poll(extensionMessages).toEqual([{ type: 'ext-data', watch: 1, value: 0 }]);
+
+    client.socket.send(JSON.stringify({ type: 'ext-call', call: 2, extension: 'sample', action: 'bump', input: { by: 'two' } }));
+    client.socket.send(JSON.stringify({ type: 'ext-call', call: 3, extension: 'sample', action: 'bump', input: { by: 2 } }));
+    await expect.poll(extensionMessages).toHaveLength(4);
+    expect(extensionMessages()).toEqual(
+      expect.arrayContaining([
+        { type: 'ext-result', call: 2, error: expect.stringMatching(/^The input of bump fails its schema/) },
+        { type: 'ext-result', call: 3, output: { count: 2 } },
+        { type: 'ext-data', watch: 1, value: 2 },
+      ]),
+    );
+
+    client.socket.send(JSON.stringify({ type: 'ext-unwatch', watch: 1 }));
+    client.socket.send(JSON.stringify({ type: 'ext-call', call: 4, extension: 'sample', action: 'bump', input: { by: 1 } }));
+    await expect.poll(extensionMessages).toHaveLength(5);
+    expect(extensionMessages().at(-1)).toEqual({ type: 'ext-result', call: 4, output: { count: 3 } });
+    expect(client.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  test('the slow seam of a test instance holds back each Extension answer for its time', async () => {
+    extra = { testSlowMs: 400 };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const sent = Date.now();
+    client.socket.send(JSON.stringify({ type: 'ext-watch', watch: 1, extension: 'sample', data: 'count' }));
+    await client.next('ext-data');
+    expect(Date.now() - sent).toBeGreaterThanOrEqual(390);
+  });
+
+  test('while the Session list fills, the snapshot says so, and each UI gets sessions-ready when the list is full', async () => {
+    let fill: () => void = () => {};
+    extra = { sessionsReady: new Promise<void>((resolve) => (fill = resolve)) };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    expect(((await client.next('snapshot')) as Snapshot).sessionsReady).toBe(false);
+    fill();
+    await client.next('sessions-ready');
+    const later = openSocket(port, good(port));
+    expect(((await later.next('snapshot')) as Snapshot).sessionsReady).toBeUndefined();
+  });
+
+  test('the @ list of a page with no folder gets an empty answer, so its wait ends', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'mentions', sessionId: null, folder: null }));
+    expect(await client.next('mentions')).toEqual({ type: 'mentions', sessionId: null, folder: null, items: [] });
+  });
+
+  test('a zoom message moves the zoom one step, writes settings.json, and each UI gets the new zoom', async () => {
+    fs.writeFileSync(settingsFile(), JSON.stringify({ zoom: 125 }));
+    const { port } = await start();
+    const first = openSocket(port, good(port));
+    const second = openSocket(port, good(port));
+    expect(((await first.next('snapshot')) as Snapshot).zoom).toBe(125);
+    await second.next('snapshot');
+    const zooms = (client: { messages: ServerMessage[] }): ServerMessage[] => client.messages.filter((m) => m.type === 'zoom');
+
+    first.socket.send(JSON.stringify({ type: 'zoom', step: 'in' }));
+    await expect.poll(() => zooms(second)).toEqual([{ type: 'zoom', zoom: 150 }]);
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ zoom: 150 });
+
+    first.socket.send(JSON.stringify({ type: 'zoom', step: 'reset' }));
+    await expect.poll(() => zooms(first).at(-1)).toEqual({ type: 'zoom', zoom: 100 });
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({});
+    expect((await snapshotOf(port)).zoom).toBe(100);
+  });
+
+  test('a settings change writes only the changed value to settings.json, each UI gets the new settings, and a change back to the default removes the key', async () => {
+    fs.writeFileSync(settingsFile(), JSON.stringify({ keyOfANewerBuild: 1 }));
+    const { port } = await start();
+    const first = openSocket(port, good(port));
+    const second = openSocket(port, good(port));
+    expect(((await first.next('snapshot')) as Snapshot).settings).toEqual(pageDefaults);
+    await second.next('snapshot');
+    const latest = (client: { messages: ServerMessage[] }): unknown => client.messages.findLast((m) => m.type === 'settings');
+
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'sessionsPerProject', value: 12 }));
+    await expect.poll(() => latest(second)).toEqual({ type: 'settings', settings: { ...pageDefaults, sessionsPerProject: 12 } });
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1, sessionsPerProject: 12 });
+
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'sessionsPerProject', value: 99 }));
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'sessionsPerProject', value: 5 }));
+    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults });
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1 });
+
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultShell', value: 'cmd' }));
+    await expect.poll(() => latest(first)).toMatchObject({ settings: { defaultShell: 'cmd' } });
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultShell' }));
+    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults });
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultModel', value: 'claude-haiku-5-5' }));
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultEffort', value: 'last-used' }));
+    await expect.poll(() => latest(first)).toMatchObject({ settings: { defaultModel: 'claude-haiku-5-5', defaultEffort: 'last-used' } });
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultModel' }));
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultEffort' }));
+    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults });
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1 });
+    expect(first.socket.readyState).toBe(WebSocket.OPEN);
+
+    const third = openSocket(port, good(port));
+    await third.next('snapshot');
+    third.socket.send(JSON.stringify({ type: 'settings-change', key: 'port', value: 51000 }));
+    await expect.poll(() => third.socket.readyState).toBe(WebSocket.CLOSED);
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1 });
+  });
+
+  test('an Extension switch writes its off key, a layout Reset removes its key, and the restart, the index rebuild, and the update reach their parts', async () => {
+    const restarts: string[] = [];
+    let rebuilds = 0;
+    let updates = 0;
+    extra = { restart: (part) => restarts.push(part), rebuildIndex: () => rebuilds++, update: () => updates++ };
+    fs.writeFileSync(settingsFile(), JSON.stringify({ statusLine: ['status-line.model'] }));
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'settings-change', key: 'extensions', value: { stats: false } }));
+    client.socket.send(JSON.stringify({ type: 'settings-change', key: 'statusLine' }));
+    await expect.poll(() => JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ extensions: { stats: false } });
+
+    client.socket.send(JSON.stringify({ type: 'restart', parts: ['window', 'server'] }));
+    client.socket.send(JSON.stringify({ type: 'search-rebuild' }));
+    client.socket.send(JSON.stringify({ type: 'build-update' }));
+    await expect.poll(() => [restarts, rebuilds, updates]).toEqual([['window', 'server'], 1, 1]);
+  });
+
+  test('the snapshot has the Builds list; Apply and Roll back go to the Session host one at a time, and each UI sees the request run, its result, and each change of builds', async () => {
+    const row = (number: number, current: boolean) => ({ number, time: '2026-11-01T10:00:00.000Z', branch: 'master', commit: 'abc', uncommitted: false, state: 'good' as const, current, lastGood: current });
+    builds.list = { builds: [row(2, false), row(1, true)], last: null };
+    builds.requests = [];
+    builds.answers = [];
+    const { port } = await start();
+    const first = openSocket(port, good(port));
+    const second = openSocket(port, good(port));
+    expect(((await first.next('snapshot')) as Snapshot).builds).toEqual({ ...builds.list, running: null });
+    await second.next('snapshot');
+    const latest = (client: { messages: ServerMessage[] }): unknown => client.messages.findLast((m) => m.type === 'builds');
+
+    first.socket.send(JSON.stringify({ type: 'build-apply', build: 2 }));
+    await expect.poll(() => latest(second)).toEqual({ type: 'builds', builds: { ...builds.list, running: 2 } });
+    first.socket.send(JSON.stringify({ type: 'build-roll-back' }));
+    first.socket.send(JSON.stringify({ type: 'draft-load', owner: 'tab:none' }));
+    await first.next('draft');
+    const result = { build: 2, ok: true, running: 2, parts: ['server' as const], error: null, log: '', time: '2026-11-01T11:00:00.000Z' };
+    builds.list = { builds: [row(2, true), row(1, false)], last: result };
+    builds.answers[0]?.();
+    await expect.poll(() => latest(first)).toEqual({ type: 'builds', builds: { ...builds.list, running: null } });
+    expect(builds.requests).toEqual([{ __host: 'apply', build: 2 }]);
+
+    second.socket.send(JSON.stringify({ type: 'build-roll-back' }));
+    await expect.poll(() => latest(first)).toEqual({ type: 'builds', builds: { ...builds.list, running: 'roll-back' } });
+    expect(builds.requests).toEqual([{ __host: 'apply', build: 2 }, { __host: 'roll-back' }]);
+
+    builds.list = { builds: [row(3, false), ...builds.list.builds], last: result };
+    for (const listener of builds.listeners) listener();
+    await expect.poll(() => latest(second)).toEqual({ type: 'builds', builds: { ...builds.list, running: 'roll-back' } });
+  });
+
+  test('a hand edit of settings.json goes to the page settings of each UI at once', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    fs.writeFileSync(settingsFile(), JSON.stringify({ showArchived: true }));
+
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'settings')).toEqual({ type: 'settings', settings: { ...pageDefaults, showArchived: true } });
+  });
+
+  test('a hand edit of the zoom in settings.json goes to the UI at once', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    fs.writeFileSync(settingsFile(), JSON.stringify({ zoom: 67 }));
+
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'zoom')).toEqual({ type: 'zoom', zoom: 67 });
+  });
+
+  test('the snapshot names the Extensions that settings.json turns off', async () => {
+    fs.writeFileSync(settingsFile(), JSON.stringify({ extensions: { sample: false, stats: true } }));
+    const { port } = await start();
+
+    expect((await snapshotOf(port)).extensionsOff).toEqual(['sample']);
+  });
+
+  test('closes the WebSocket of a message that fails its schema', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt' }));
+    const code = await new Promise((resolve) => client.socket.on('close', resolve));
+
+    expect(code).toBe(1008);
+  });
+
+  test('the find-hits message gives the UI the hits of one Session in transcript order, for Find in page', async () => {
+    const sessionId = '5e55a0f1-0000-4000-8000-000000000003';
+    const fixtures = path.join(repo, 'test', 'fixtures', 'transcripts', 'search');
+    const project = path.join(tmp, 'claude', 'projects', 'C--work-cache');
+    fs.mkdirSync(project, { recursive: true });
+    fs.copyFileSync(path.join(fixtures, 'find.jsonl'), path.join(project, `${sessionId}.jsonl`));
+    fs.cpSync(path.join(fixtures, 'find'), path.join(project, sessionId), { recursive: true });
+    sessions = memoryList([{ sessionId, file: path.join(project, `${sessionId}.jsonl`), name: 'Made up', project: { path: 'C:\work\cache', name: 'cache', folderGone: false }, folder: 'C:\work\cache', worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 7, link: null }]);
+    const { port } = await start();
+    await expect.poll(() => search?.progress().building).toBe(false);
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'chat-open', chat: 3, sessionId }));
+    await client.next('chat');
+    client.socket.send(JSON.stringify({ type: 'find-hits', id: 7, chat: 3, query: 'clock' }));
+
+    expect(await client.next('hits')).toEqual({
+      type: 'hits',
+      id: 7,
+      hits: [
+        { target: 'r1#0', row: 'turn-p1', mark: 'reply-turn-p1' },
+        { target: 'r2#0', row: 'side-p2', mark: 'reply-turn-p2' },
+        { target: 'f1-tr1', row: 'turn-p3', mark: 'toolu_13' },
+      ],
+    });
+  });
+
+  test('closes the WebSocket of a find-hits message with no chat', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'find-hits', id: 1, query: 'clock' }));
+    const code = await new Promise((resolve) => client.socket.on('close', resolve));
+
+    expect(code).toBe(1008);
+  });
+});

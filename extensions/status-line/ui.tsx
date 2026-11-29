@@ -1,0 +1,324 @@
+import { createContext, use, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { defineUi, type ModuleProps } from '@harness/extension-api';
+import { countNames, countOption, countsOf, countWords, formatCost, formatDuration, formatPercent, formatTokens, formatWindow, formatWords, shortCountNames } from './format.ts';
+import { shared } from './shared.ts';
+
+const dash = '—';
+const gib = 1024 ** 3;
+
+function Icon({ path, raised = false }: { path: string; raised?: boolean }) {
+  return (
+    <span className={raised ? 'slot-icon slot-icon-raised' : 'slot-icon'} aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d={path} />
+      </svg>
+    </span>
+  );
+}
+
+const Tall = createContext(false);
+
+const fit = (tall: boolean): string => (tall ? 'line-clamp-2 break-words' : 'truncate');
+
+const bigValue = (tall: boolean): string => (tall ? 'text-[16px]' : '');
+
+function Text({ label, value, title, valueClass = 'type-status-value' }: { label: string; value: ReactNode; title?: string; valueClass?: string }) {
+  const tall = use(Tall);
+  return (
+    <span className="flex min-w-0 flex-1 flex-col" title={title}>
+      <span className={`type-status-label ${fit(tall)}`}>{label}</span>
+      <span className={`${valueClass} ${fit(tall)} ${bigValue(tall)}`}>{value}</span>
+    </span>
+  );
+}
+
+const sized = (Module: ComponentType<ModuleProps>) =>
+  function Sized(props: ModuleProps) {
+    return (
+      <Tall value={props.size?.height === 2}>
+        <Module {...props} />
+      </Tall>
+    );
+  };
+
+const penPath = 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z';
+const branchPath = 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9';
+const memoryPath = 'M6 19v2M10 19v2M14 19v2M18 19v2M4 7h16v12H4ZM8 11h2M14 11h2';
+const costPath = 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6';
+const wordsPath = 'M4 7V4h16v3M9 20h6M12 4v16';
+const charactersPath = 'M3 19 8 5l5 14M4.8 14h6.4M15 12.5a3 3 0 0 1 6 0V19M21 15.5a3 3 0 1 1-3-3h3';
+const clockPath = 'M12 6v6l4 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z';
+const gaugePath = 'M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0';
+const tokensPath = 'M4 6h16M4 12h16M4 18h10';
+const modelPath = 'M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M6 6h12v12H6ZM10 10h4v4h-4Z';
+const contextPath = 'M12 3 3 8l9 5 9-5ZM3 13l9 5 9-5';
+
+function useNow(everyMs: number, on = true): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(timer);
+  }, [everyMs, on]);
+  return now;
+}
+
+export default defineUi(shared, (api) => {
+  const waiting = <api.Wait text="Reading…" className="min-h-0 text-inherit" />;
+
+  function SessionModule({ sessionId }: ModuleProps) {
+    const session = api.useData('session', sessionId);
+    const name = session?.name ?? null;
+    const folder = session?.folder ?? null;
+    const guard = api.useGuard(sessionId)('rename');
+    const [edit, setEdit] = useState<{ text: string; error: string | null } | null>(null);
+    const tall = use(Tall);
+    async function save(): Promise<void> {
+      if (sessionId === null || edit === null) return;
+      const error = await api.renameSession(sessionId, edit.text);
+      setEdit(error === null ? null : { text: edit.text, error });
+    }
+    return (
+      <>
+        <button type="button" aria-label="Rename" title={guard.on ? 'Rename' : guard.reason} disabled={sessionId === null || !guard.on} onClick={() => setEdit({ text: name ?? '', error: null })}>
+          <Icon path={penPath} raised />
+        </button>
+        <span className="flex min-w-0 flex-1 flex-col" title={name === null ? undefined : `${name}\n${folder ?? ''}`}>
+          <span className="type-status-label flex min-w-0 whitespace-pre">
+            {folder === null ? (
+              'Session'
+            ) : (
+              <>
+                Session ·{' '}
+                <button type="button" aria-label="Path menu of the Session folder" className="min-w-0 truncate normal-case hover:text-text" onClick={(event) => api.openPathMenu(folder, { sessionId, at: { x: event.clientX, y: event.clientY } })}>
+                  {folder}
+                </button>
+              </>
+            )}
+          </span>
+          {edit === null ? (
+            <span className={`${fit(tall)} text-[13px] font-semibold`}>{session === undefined && sessionId !== null ? waiting : (name ?? dash)}</span>
+          ) : (
+            <input
+              aria-label="Session name"
+              autoFocus
+              value={edit.text}
+              title={edit.error ?? undefined}
+              onChange={(event) => setEdit({ text: event.target.value, error: null })}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void save();
+                if (event.key === 'Escape') setEdit(null);
+              }}
+              onBlur={() => setEdit(null)}
+              className={`min-w-0 bg-transparent text-[13px] font-semibold outline-none ${edit.error === null ? '' : 'text-red'}`}
+            />
+          )}
+        </span>
+      </>
+    );
+  }
+
+  function GitModule({ sessionId }: ModuleProps) {
+    const git = api.useData('git', sessionId);
+    if (git === undefined || git === null || sessionId === null) return <><Icon path={branchPath} /><Text label="Git" value={git === undefined && sessionId !== null ? waiting : dash} /></>;
+    const value = `${git.branch ?? git.commit ?? dash} +${git.added} −${git.removed}`;
+    const label = `Git · worktree ${git.worktree ?? 'main'}`;
+    async function open(): Promise<void> {
+      if (sessionId === null || (await api.runCommand('git.local-changes', { sessionId }))) return;
+      if (await api.runCommand('diff-review.uncommitted', { sessionId })) api.openSession(sessionId);
+    }
+    return (
+      <button type="button" aria-label={`Git ${value}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={`${label}\n${value}`} onClick={() => void open()}>
+        <Icon path={branchPath} />
+        <Text label={label} value={value} />
+      </button>
+    );
+  }
+
+  function MemoryModule() {
+    const memory = api.useData('memory');
+    const value = memory === undefined ? dash : `${(memory.used / gib).toFixed(1)}G / ${(memory.total / gib).toFixed(1)}G`;
+    return (
+      <>
+        <Icon path={memoryPath} />
+        <Text label="Memory" value={memory === undefined ? waiting : value} title={`Memory ${value}`} />
+      </>
+    );
+  }
+
+  function CostModule({ sessionId }: ModuleProps) {
+    const totals = api.useData('totals', sessionId);
+    const value = totals === undefined || totals === null || sessionId === null ? dash : formatCost(totals.cost);
+    return (
+      <>
+        <Icon path={costPath} />
+        <Text label="Cost" value={totals === undefined && sessionId !== null ? waiting : value} title={`Cost ${value} at API prices`} />
+      </>
+    );
+  }
+
+  function TokensModule({ sessionId }: ModuleProps) {
+    const totals = api.useData('totals', sessionId);
+    const shown = totals !== undefined && totals !== null && sessionId !== null;
+    const label = shown ? `Tokens · in ${formatTokens(totals.input)} · out ${formatTokens(totals.output)} · cached ${formatTokens(totals.cached)}` : 'Tokens';
+    const value = shown ? `${formatTokens(totals.total)} total` : dash;
+    return (
+      <>
+        <Icon path={tokensPath} />
+        <Text label={label} value={totals === undefined && sessionId !== null ? waiting : value} title={`${label}\n${value}`} />
+      </>
+    );
+  }
+
+  function CountModule({ sessionId, options, unit, icon }: ModuleProps & { unit: 'words' | 'chars'; icon: string }) {
+    const totals = api.useData('totals', sessionId);
+    const on = countsOf(options?.count);
+    const one = on.length === 1 ? on[0] : undefined;
+    const name = unit === 'words' ? 'Words' : 'Characters';
+    const label = one === undefined ? `${unit === 'words' ? name : 'Chars'} · ${on.map((count) => shortCountNames[count]).join('/')}` : one === 'all' ? name : `${name} · ${countNames[one]}`;
+    const shown = totals !== undefined && totals !== null && sessionId !== null;
+    const amount = (count: (typeof on)[number]): string => (shown ? formatTokens(countWords(totals.words, count)[unit]) : dash);
+    const value = !shown ? dash : one === undefined ? on.map(amount).join(' · ') : `${amount(one)} ${unit === 'words' ? 'words' : 'characters'}`;
+    return (
+      <>
+        <Icon path={icon} />
+        <Text label={label} value={totals === undefined && sessionId !== null ? waiting : value} title={shown ? `${label}\n${formatWords(totals.words)}` : label} />
+      </>
+    );
+  }
+
+  function ClockModule({ sessionId }: ModuleProps) {
+    const totals = api.useData('totals', sessionId);
+    const running = totals !== undefined && totals !== null && totals.running;
+    const now = useNow(1000, running);
+    const value = totals === undefined || totals === null || sessionId === null ? dash : formatDuration(totals.workMs + (running ? Math.max(0, now - totals.at) : 0));
+    return (
+      <>
+        <Icon path={clockPath} />
+        <Text label="Session clock" value={totals === undefined && sessionId !== null ? waiting : value} title={`Session clock ${value}`} />
+      </>
+    );
+  }
+
+  function ModelModule({ sessionId }: ModuleProps) {
+    const context = api.useData('context', sessionId);
+    const value = context === undefined || context === null || context.modelName === null ? dash : [context.modelName, context.effort, context.fast ? 'fast' : null].filter((part) => part !== null).join(' ');
+    return (
+      <>
+        <Icon path={modelPath} />
+        <Text label="Model" value={context === undefined && sessionId !== null ? waiting : value} title={`Model\n${value}`} />
+      </>
+    );
+  }
+
+  function ContextModule({ sessionId }: ModuleProps) {
+    const context = api.useData('context', sessionId);
+    const tall = use(Tall);
+    if (context === undefined || context === null || context.length === null || context.percent === null || sessionId === null) {
+      return (
+        <>
+          <Icon path={contextPath} />
+          <Text label="Context" value={context === undefined && sessionId !== null ? waiting : dash} />
+        </>
+      );
+    }
+    const windowText = formatWindow(context.window);
+    const percent = `${context.percent.toFixed(1)}%`.padStart(6, ' ');
+    const value = `${context.percent.toFixed(1)}% ${formatWindow(context.length)} / ${windowText}`.padStart(14 + windowText.length, ' ');
+    const shownValue = value.trim().replace(/\s+/g, ' ');
+    const label = `Context · usable ${context.usable === null ? dash : `${context.usable.toFixed(1)}%`} · len ${formatTokens(context.length)} · win ${formatTokens(context.window)}`;
+    async function open(): Promise<void> {
+      if (sessionId !== null && (await api.runCommand('session-rail.context', { sessionId }))) api.openSession(sessionId);
+    }
+    return (
+      <button type="button" aria-label={`Context ${shownValue}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={`${label}\n${shownValue}`} onClick={() => void open()}>
+        <Icon path={contextPath} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={`type-status-label ${fit(tall)}`}>{label}</span>
+          <api.FitRow
+            label={
+              <span role="meter" aria-label="Context" aria-valuemin={0} aria-valuemax={100} aria-valuenow={context.percent} className="meter min-w-0 shrink self-center">
+                <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, context.percent))}%` }} />
+              </span>
+            }
+            labelClassName="flex min-w-0 items-center"
+            labelLeast={56}
+            start
+            forms={[value, percent]}
+            valueClassName={`type-status-value ${bigValue(tall)}`}
+          />
+        </span>
+      </button>
+    );
+  }
+
+  function LimitModule({ limit, short }: { limit: string; short: string }) {
+    const limits = api.useData('limits');
+    const reading = limits?.find((item) => item.limit === limit);
+    const failedAt = api.useData('usageRun')?.failedAt ?? null;
+    const now = useNow(60_000);
+    const tall = use(Tall);
+    if (reading === undefined) {
+      return (
+        <>
+          <Icon path={gaugePath} />
+          <Text label={short} value={limits === undefined ? waiting : dash} title={failedAt === null ? `${short}\nNo reading yet` : `${short}\nThe last try failed at ${new Date(failedAt).toLocaleString()}`} />
+        </>
+      );
+    }
+    if (reading.applies === false) {
+      return (
+        <button type="button" aria-label={`${short} no limit`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={`No ${short} limit applies now.\nThe usage check of ${new Date(reading.asOf).toLocaleString()} gave no ${short} limit.`} onClick={() => void api.runCommand('stats.open')}>
+          <Icon path={gaugePath} />
+          <Text label={short} value="No limit" />
+        </button>
+      );
+    }
+    const percent = formatPercent(reading.percent);
+    const left = reading.resetsAt === null ? 0 : reading.resetsAt - now;
+    const label = reading.resetsAt === null ? short : `${short} · resets ${formatDuration(left >= 86_400_000 ? left - (left % 3_600_000) : left)}`;
+    const forecast =
+      reading.percent >= 100
+        ? 'Limit reached'
+        : reading.forecast === null
+          ? null
+          : reading.forecast.reachesAt === null
+            ? `Forecast ${formatPercent(reading.forecast.percentAtReset)} at the reset`
+            : reading.forecast.reachesAt > now
+              ? `Reaches the limit at ${new Date(reading.forecast.reachesAt).toLocaleString()}`
+              : null;
+    const title = [`As of ${new Date(reading.asOf).toLocaleString()}`, reading.resetsAt === null ? null : `Resets ${new Date(reading.resetsAt).toLocaleString()}`, forecast].filter((line) => line !== null).join('\n');
+    return (
+      <button type="button" aria-label={`${short} ${percent}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={title} onClick={() => void api.runCommand('stats.open')}>
+        <Icon path={gaugePath} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={`type-status-label ${fit(tall)}`}>{label}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span role="meter" aria-label={short} aria-valuemin={0} aria-valuemax={100} aria-valuenow={reading.percent} className="meter shrink">
+              <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, reading.percent))}%` }} />
+            </span>
+            <span className={`type-status-value flex-none ${bigValue(tall)}`}>{percent}</span>
+          </span>
+        </span>
+      </button>
+    );
+  }
+
+  return {
+    modules: [
+      { id: 'session', place: 'status-line', title: 'Session', component: sized(SessionModule) },
+      { id: 'git', place: 'status-line', title: 'Git', component: sized(GitModule) },
+      { id: 'memory', place: 'status-line', title: 'Memory', component: sized(MemoryModule) },
+      { id: 'cost', place: 'status-line', title: 'Cost', component: sized(CostModule) },
+      { id: 'session-clock', place: 'status-line', title: 'Session clock', component: sized(ClockModule) },
+      { id: '5-hour', place: 'status-line', title: '5-hour', component: sized(() => <LimitModule limit="five_hour" short="5-hour" />) },
+      { id: 'weekly', place: 'status-line', title: 'Weekly', component: sized(() => <LimitModule limit="seven_day" short="Weekly" />) },
+      { id: 'fable', place: 'status-line', title: 'Fable', component: sized(() => <LimitModule limit="seven_day_fable" short="Fable" />) },
+      { id: 'tokens', place: 'status-line', title: 'Tokens', component: sized(TokensModule) },
+      { id: 'words', place: 'status-line', title: 'Words', options: [countOption], component: sized((props: ModuleProps) => <CountModule {...props} unit="words" icon={wordsPath} />) },
+      { id: 'characters', place: 'status-line', title: 'Characters', options: [countOption], component: sized((props: ModuleProps) => <CountModule {...props} unit="chars" icon={charactersPath} />) },
+      { id: 'model', place: 'status-line', title: 'Model', component: sized(ModelModule) },
+      { id: 'context', place: 'status-line', title: 'Context', component: sized(ContextModule) },
+    ],
+  };
+});

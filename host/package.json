@@ -1,0 +1,12 @@
+{
+  "name": "@harness/host",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/main.ts"
+  },
+  "dependencies": {
+    "@harness/protocol": "*",
+    "node-pty": "1.2.0-beta.18"
+  }
+}

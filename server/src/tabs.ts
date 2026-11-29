@@ -1,0 +1,533 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { z } from 'zod';
+import { closedTabsKept, gitPreset, historySteps, mainWindow, runOwnerPrefix, showsSession, TabPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
+import { groupOf, groupsOf, insert, normalize, place, removeTab, renamed, resize, SplitNode, tabOrder, type GroupTarget } from '@harness/protocol/tab-groups';
+import { callEach } from './listeners.ts';
+
+export type Tabs = {
+  state(): TabsState;
+  held(): ReadonlySet<string>;
+  newTab(page?: TabPage): void;
+  close(tabId: string): void;
+  closeOthers(tabId: string): void;
+  activate(tabId: string): void;
+  move(tabId: string, index: number): void;
+  place(tabId: string, target: GroupTarget): void;
+  resize(splitId: string, ratio: number): void;
+  reopen(closedId: string): void;
+  openSession(sessionId: string, options?: { newTab?: boolean }): void;
+  openPage(page: TabPage, options?: { newTab?: boolean }): void;
+  runPage(tabId: string, page: TabPage): void;
+  pages(): TabPage[];
+  lock(tabId: string, locked: boolean): void;
+  setPageState(tabId: string, state: unknown): void;
+  hold(tabId: string, sessionId: string): void;
+  follow(tabId: string, sessionId: string): void;
+  back(): void;
+  forward(): void;
+  toSession(): void;
+  gone(sessionId: string): void;
+  dropGone(): void;
+  moved(moves: ReadonlyArray<{ from: string; to: string }>): void;
+  subscribe(listener: (state: TabsState) => void): () => void;
+};
+
+export type TabStore = Tabs & {
+  state(window?: string): TabsState;
+  window(id: string): Tabs;
+  all(): Tab[];
+  windowOf(tabId: string): string | undefined;
+  windows(): WindowInfo[];
+  panels(window: string): Panels;
+  setPanels(window: string, change: Partial<Panels>): void;
+  toNewWindow(tabId: string, place?: WindowPlace): string | null;
+  newWindow(page?: TabPage): string;
+  closeWindow(window: string): void;
+  openPreset(preset: WindowPreset): string;
+  snapshot(window: string): Omit<PresetState, 'panels'> | null;
+  setPreset(window: string | null, preset: string): void;
+  onFront(listener: (window: string) => void): () => void;
+};
+
+const Step = z.object({ sessionId: z.string().nullable(), page: TabPage.nullable() });
+
+type Step = z.infer<typeof Step>;
+
+const History = z.object({ back: z.array(Step), forward: z.array(Step) });
+
+type History = z.infer<typeof History>;
+
+type Row = { id: string; session_id: string | null; page: string | null; active: number; closed_at: number | null; history: string | null; locked: number; window_id: string | null };
+
+type WindowRowData = { id: string; layout: string | null; preset: string | null; sidebar_hidden: number; rail_hidden: number; status_hidden: number | null; page_rail_hidden: number | null };
+
+type Part = { id: string; tabs: Tab[]; active: string; layout: SplitNode; preset: string | null; panels: Panels };
+
+const shownPanels: Panels = { sidebarHidden: false, railHidden: false, statusHidden: false, pageRailHidden: true };
+
+const newTabOf = (): Tab => ({ id: randomUUID(), sessionId: null, page: null, locked: false });
+
+const emptyHistory = (): History => ({ back: [], forward: [] });
+
+function parsed<T>(schema: z.ZodType<T>, text: string | null): T | null {
+  if (text === null) return null;
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+function arranged(part: Part, tabs: Tab[], active: string, layout: SplitNode | null | undefined, home: string | undefined): Part {
+  const next = tabs.some((tab) => tab.id === active) ? active : (tabs[0]?.id ?? '');
+  const tree = normalize(layout, tabs.map((tab) => tab.id), next, home, randomUUID);
+  const order = new Map(tabOrder(tree).map((id, index) => [id, index]));
+  return { ...part, tabs: [...tabs].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)), active: next, layout: tree };
+}
+
+function load(db: DatabaseSync): { parts: Part[]; closed: ClosedTab[]; histories: Map<string, History> } {
+  const rows = db.prepare('SELECT id, session_id, page, active, closed_at, history, locked, window_id FROM tabs ORDER BY position').all() as Row[];
+  const tabOf = (row: Row): Tab => ({ id: row.id, sessionId: row.session_id, page: parsed(TabPage, row.page), locked: row.locked === 1 });
+  const open = rows.filter((row) => row.closed_at === null);
+  const closed = rows
+    .filter((row) => row.closed_at !== null)
+    .map((row): ClosedTab => ({ ...tabOf(row), closedAt: row.closed_at ?? 0 }))
+    .sort((a, b) => b.closedAt - a.closedAt);
+  const histories = new Map(rows.flatMap((row) => {
+    const history = parsed(History, row.history);
+    return history === null ? [] : [[row.id, history] as const];
+  }));
+  const stored = db.prepare('SELECT id, layout, preset, sidebar_hidden, rail_hidden, status_hidden, page_rail_hidden FROM tab_windows ORDER BY position').all() as WindowRowData[];
+  const extras = stored.flatMap((window): Part[] => {
+    const own = open.filter((row) => row.window_id === window.id);
+    if (window.id === mainWindow || own.length === 0) return [];
+    const tabs = own.map(tabOf);
+    const part: Part = { id: window.id, tabs, active: '', layout: { kind: 'group', id: randomUUID(), tabs: [], active: '' }, preset: window.preset, panels: { sidebarHidden: window.sidebar_hidden === 1, railHidden: window.rail_hidden === 1, statusHidden: window.status_hidden === 1, pageRailHidden: window.page_rail_hidden !== 0 } };
+    return [arranged(part, tabs, own.find((row) => row.active === 1)?.id ?? tabs[0]?.id ?? '', parsed(SplitNode, window.layout), undefined)];
+  });
+  const kept = new Set(extras.map((part) => part.id));
+  const own = open.filter((row) => row.window_id === null || !kept.has(row.window_id));
+  const tabs = own.length === 0 ? [newTabOf()] : own.map(tabOf);
+  const active = own.find((row) => row.active === 1)?.id ?? tabs[0]?.id ?? '';
+  const saved = db.prepare('SELECT layout FROM tab_layout WHERE id = 1').get() as { layout: string } | undefined;
+  const main: Part = { id: mainWindow, tabs, active, layout: { kind: 'group', id: randomUUID(), tabs: [], active: '' }, preset: null, panels: shownPanels };
+  return { parts: [arranged(main, tabs, active, parsed(SplitNode, saved?.layout ?? null), undefined), ...extras], closed, histories };
+}
+
+export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists: (sessionId: string) => boolean = () => true): TabStore {
+  const loaded = load(db);
+  let parts = loaded.parts;
+  let closed = loaded.closed;
+  const histories = loaded.histories;
+  const places = new Map<string, WindowPlace>();
+  const listeners = new Set<() => void>();
+  const fronts = new Set<(window: string) => void>();
+  const upsert = db.prepare(
+    'INSERT INTO tabs (id, position, session_id, page, active, closed_at, history, locked, window_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET position = excluded.position, session_id = excluded.session_id, page = excluded.page, active = excluded.active, closed_at = excluded.closed_at, history = excluded.history, locked = excluded.locked, window_id = excluded.window_id',
+  );
+  const prune = db.prepare('DELETE FROM tabs WHERE id NOT IN (SELECT value FROM json_each(?))');
+  const saveLayout = db.prepare('INSERT INTO tab_layout (id, layout) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET layout = excluded.layout');
+  const saveWindow = db.prepare(
+    'INSERT INTO tab_windows (id, position, layout, preset, sidebar_hidden, rail_hidden, status_hidden, page_rail_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET position = excluded.position, layout = excluded.layout, preset = excluded.preset, sidebar_hidden = excluded.sidebar_hidden, rail_hidden = excluded.rail_hidden, status_hidden = excluded.status_hidden, page_rail_hidden = excluded.page_rail_hidden',
+  );
+  const pruneWindows = db.prepare('DELETE FROM tab_windows WHERE id NOT IN (SELECT value FROM json_each(?))');
+
+  function save(): void {
+    db.exec('BEGIN');
+    try {
+      const page = (tab: Tab): string | null => (tab.page === null ? null : JSON.stringify(tab.page));
+      const history = (tab: Tab): string | null => {
+        const kept = histories.get(tab.id);
+        return kept === undefined ? null : JSON.stringify(kept);
+      };
+      let position = 0;
+      for (const part of parts) for (const tab of part.tabs) upsert.run(tab.id, position++, tab.sessionId, page(tab), tab.id === part.active ? 1 : 0, null, history(tab), tab.locked === true ? 1 : 0, part.id === mainWindow ? null : part.id);
+      closed.forEach((tab, index) => upsert.run(tab.id, index, tab.sessionId, page(tab), 0, tab.closedAt, history(tab), tab.locked === true ? 1 : 0, null));
+      const kept = [...parts.flatMap((part) => part.tabs), ...closed].map((tab) => tab.id);
+      for (const id of histories.keys()) if (!kept.includes(id)) histories.delete(id);
+      prune.run(JSON.stringify(kept));
+      saveLayout.run(JSON.stringify(mainPart().layout));
+      const extras = parts.filter((part) => part.id !== mainWindow);
+      extras.forEach((part, index) => saveWindow.run(part.id, index, JSON.stringify(part.layout), part.preset, part.panels.sidebarHidden ? 1 : 0, part.panels.railHidden ? 1 : 0, part.panels.statusHidden ? 1 : 0, part.panels.pageRailHidden ? 1 : 0));
+      pruneWindows.run(JSON.stringify(extras.map((part) => part.id)));
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  const mainPart = (): Part => parts.find((part) => part.id === mainWindow) ?? (parts[0] as Part);
+  const partOf = (window: string): Part | undefined => parts.find((part) => part.id === window);
+  const holderPart = (tabId: string): Part | undefined => parts.find((part) => part.tabs.some((tab) => tab.id === tabId));
+  const allTabs = (): Tab[] => parts.flatMap((part) => part.tabs);
+  const states = new WeakMap<Part, { closed: ClosedTab[]; state: TabsState }>();
+  const emptyStates = new Map<string, { closed: ClosedTab[]; state: TabsState }>();
+
+  function stateOf(window: string): TabsState {
+    const part = partOf(window);
+    const kept = part === undefined ? emptyStates.get(window) : states.get(part);
+    if (kept !== undefined && kept.closed === closed) return kept.state;
+    const state: TabsState = part === undefined ? { tabs: [], active: '', closed, layout: { kind: 'group', id: window, tabs: [], active: '' } } : { tabs: part.tabs, active: part.active, closed, layout: part.layout };
+    if (part === undefined) emptyStates.set(window, { closed, state });
+    else states.set(part, { closed, state });
+    return state;
+  }
+
+  function settled(part: Part, tabs: Tab[], active: string, layout: SplitNode | null): Part | null {
+    if (tabs.length === 0 && part.id !== mainWindow) return null;
+    const kept = tabs.length === 0 ? [newTabOf()] : tabs;
+    return arranged(part, kept, tabs.length === 0 ? (kept[0]?.id ?? '') : active, layout, groupOf(part.layout, part.active)?.id);
+  }
+
+  function commit(changes: ReadonlyArray<readonly [string, Part | null]>, nextClosed: ClosedTab[] = closed): void {
+    let next = [...parts];
+    for (const [id, part] of changes) {
+      const index = next.findIndex((item) => item.id === id);
+      if (part === null) next = next.filter((item) => item.id !== id);
+      else if (index < 0) next.push(part);
+      else next[index] = part;
+    }
+    parts = next;
+    closed = nextClosed;
+    save();
+    callEach(listeners, []);
+  }
+
+  function change(part: Part, tabs: Tab[], active: string, layout: SplitNode | null = part.layout, nextClosed?: ClosedTab[]): void {
+    commit([[part.id, settled(part, tabs, active, layout)]], nextClosed);
+  }
+
+  const front = (window: string): void => callEach(fronts, [window]);
+  const holder = (sessionId: string): { part: Part; tab: Tab } | undefined => {
+    for (const part of parts) {
+      const tab = part.tabs.find((item) => item.sessionId === sessionId);
+      if (tab !== undefined) return { part, tab };
+    }
+    return undefined;
+  };
+  const activeOf = (part: Part): Tab | undefined => part.tabs.find((tab) => tab.id === part.active);
+  const historyOf = (tabId: string): History => histories.get(tabId) ?? histories.set(tabId, emptyHistory()).get(tabId) ?? emptyHistory();
+  const inPlace = (tab: Tab | undefined, newTab: boolean | undefined, page?: TabPage): tab is Tab =>
+    tab !== undefined && newTab !== true && (tab.locked !== true || (page !== undefined && tab.page?.id === page.id));
+  const replaced = (part: Part, tabId: string, step: Partial<Tab>): Tab[] => part.tabs.map((tab) => (tab.id === tabId ? { ...tab, ...step } : tab));
+
+  function showIn(found: { part: Part; tab: Tab }, from: Part): void {
+    change(found.part, found.part.tabs, found.tab.id);
+    if (found.part.id !== from.id) front(found.part.id);
+  }
+
+  function push(tab: Tab, step: Step): void {
+    const part = holderPart(tab.id);
+    if (part === undefined) return;
+    const history = historyOf(tab.id);
+    history.back = [...history.back, { sessionId: tab.sessionId, page: tab.page }].slice(-historySteps);
+    history.forward = [];
+    change(part, replaced(part, tab.id, step), part.active);
+  }
+
+  function append(part: Part, tab: Tab): void {
+    change(part, [...part.tabs, tab], tab.id);
+  }
+
+  function travel(tab: Tab, from: 'back' | 'forward', fallback: Step | null): void {
+    const part = holderPart(tab.id);
+    if (part === undefined) return;
+    const history = historyOf(tab.id);
+    const to = from === 'back' ? 'forward' : 'back';
+    for (let step = history[from].pop(); step !== undefined; step = history[from].pop()) {
+      if (step.sessionId !== null && !exists(step.sessionId)) continue;
+      const other = step.sessionId === null ? undefined : holder(step.sessionId);
+      if (other !== undefined && other.tab.id !== tab.id && fallback !== null) continue;
+      if (other !== undefined && other.tab.id !== tab.id) {
+        showIn(other, part);
+        return;
+      }
+      if (fallback === null) history[to].push({ sessionId: tab.sessionId, page: tab.page });
+      change(part, replaced(part, tab.id, step), part.active);
+      return;
+    }
+    if (fallback !== null) change(part, replaced(part, tab.id, fallback), part.active);
+    else save();
+  }
+
+  function withTab(tabId: string, run: (part: Part, tab: Tab) => void): void {
+    const part = holderPart(tabId);
+    const tab = part?.tabs.find((item) => item.id === tabId);
+    if (part !== undefined && tab !== undefined) run(part, tab);
+  }
+
+  function gone(sessionId: string): void {
+    for (const tab of allTabs().filter((item) => item.sessionId === sessionId)) travel(tab, 'back', { sessionId: null, page: null });
+  }
+
+  function leave(part: Part, tabId: string): readonly [string, Part | null] {
+    const removed = removeTab(part.layout, tabId);
+    const rest = part.tabs.filter((item) => item.id !== tabId);
+    return [part.id, settled(part, rest, tabId !== part.active ? part.active : (removed.next ?? rest[0]?.id ?? ''), removed.node)];
+  }
+
+  const global = {
+    held: () => new Set(allTabs().flatMap((tab) => (tab.sessionId === null ? [] : [tab.sessionId]))),
+    close(tabId: string) {
+      withTab(tabId, (part, tab) => {
+        const [, next] = leave(part, tabId);
+        commit([[part.id, next]], [{ ...tab, closedAt: now() }, ...closed].slice(0, closedTabsKept));
+      });
+    },
+    closeOthers(tabId: string) {
+      const part = holderPart(tabId);
+      const group = part === undefined ? undefined : groupOf(part.layout, tabId);
+      if (part === undefined || group === undefined) return;
+      const closedAt = now();
+      const others = part.tabs.filter((tab) => tab.id !== tabId && group.tabs.includes(tab.id)).map((tab, index) => ({ ...tab, closedAt: closedAt + index }));
+      change(part, part.tabs.filter((tab) => !others.some((other) => other.id === tab.id)), tabId, part.layout, [...others.reverse(), ...closed].slice(0, closedTabsKept));
+    },
+    activate(tabId: string) {
+      withTab(tabId, (part) => {
+        if (tabId !== part.active) change(part, part.tabs, tabId);
+      });
+    },
+    move(tabId: string, index: number) {
+      withTab(tabId, (part) => {
+        const group = groupOf(part.layout, tabId);
+        if (group !== undefined) change(part, part.tabs, part.active, place(part.layout, tabId, { group: group.id, index }, randomUUID));
+      });
+    },
+    runPage(tabId: string, page: TabPage) {
+      withTab(tabId, (part, tab) => {
+        if (inPlace(tab, false, page)) change(part, replaced(part, tab.id, { sessionId: tab.sessionId, page }), tab.id);
+        else append(part, { id: randomUUID(), sessionId: null, page, locked: false });
+      });
+    },
+    pages: () => allTabs().flatMap((tab) => [tab.page, ...[...(histories.get(tab.id)?.back ?? []), ...(histories.get(tab.id)?.forward ?? [])].map((step) => step.page)]).filter((page) => page !== null),
+    lock(tabId: string, locked: boolean) {
+      withTab(tabId, (part) => change(part, replaced(part, tabId, { locked }), part.active));
+    },
+    setPageState(tabId: string, pageState: unknown) {
+      withTab(tabId, (part, tab) => {
+        if (tab.page != null) change(part, replaced(part, tabId, { sessionId: tab.sessionId, page: { ...tab.page, state: pageState } }), part.active);
+        else if (tab.sessionId === null) change(part, replaced(part, tabId, { sessionId: null, page: { id: 'new-session', state: pageState } }), part.active);
+      });
+    },
+    follow(tabId: string, sessionId: string) {
+      withTab(tabId, (part, tab) => {
+        if (inPlace(tab, false)) push(tab, { sessionId, page: null });
+        else append(part, { id: randomUUID(), sessionId, page: null, locked: false });
+      });
+    },
+    hold(tabId: string, sessionId: string) {
+      withTab(tabId, (part) => change(part, replaced(part, tabId, { sessionId, page: null }), part.active));
+    },
+    gone,
+    dropGone() {
+      for (const sessionId of new Set(allTabs().flatMap((tab) => (tab.sessionId === null || exists(tab.sessionId) ? [] : [tab.sessionId])))) gone(sessionId);
+    },
+    moved(moves: ReadonlyArray<{ from: string; to: string }>) {
+      const to = new Map(moves.map((move) => [move.from, move.to]));
+      const follow = <T extends Step>(step: T): T => (step.sessionId !== null && to.has(step.sessionId) ? { ...step, sessionId: to.get(step.sessionId) ?? null } : step);
+      for (const history of histories.values()) {
+        history.back = history.back.map(follow);
+        history.forward = history.forward.map(follow);
+      }
+      commit(
+        parts.map((part) => [part.id, { ...part, tabs: part.tabs.map(follow) }] as const),
+        closed.map(follow),
+      );
+    },
+  };
+
+  function scoped(window: string): Tabs {
+    const own = (): Part | undefined => partOf(window);
+    return {
+      ...global,
+      state: () => stateOf(window),
+      newTab(page) {
+        const part = own();
+        if (part !== undefined) append(part, { ...newTabOf(), page: page ?? null });
+      },
+      place(tabId, target) {
+        const part = own();
+        const from = holderPart(tabId);
+        const tab = from?.tabs.find((item) => item.id === tabId);
+        if (part === undefined || from === undefined || tab === undefined) return;
+        if (from.id === part.id) {
+          const next = place(part.layout, tabId, target, randomUUID);
+          if (next !== part.layout) change(part, part.tabs, tabId, next);
+          return;
+        }
+        const layout = insert(part.layout, tabId, target, randomUUID);
+        if (layout === part.layout) return;
+        commit([leave(from, tabId), [part.id, settled(part, [...part.tabs, tab], tabId, layout)]]);
+      },
+      resize(splitId, ratio) {
+        const part = own();
+        if (part !== undefined) change(part, part.tabs, part.active, resize(part.layout, splitId, ratio));
+      },
+      reopen(closedId) {
+        const part = own();
+        const found = closed.find((tab) => tab.id === closedId);
+        if (part === undefined || found === undefined) return;
+        const { closedAt: _, ...tab } = found;
+        const rest = closed.filter((item) => item.id !== closedId);
+        const other = tab.sessionId === null ? undefined : holder(tab.sessionId);
+        if (other !== undefined) {
+          change(other.part, other.part.tabs, other.tab.id, other.part.layout, rest);
+          if (other.part.id !== part.id) front(other.part.id);
+        } else change(part, [...part.tabs, tab], tab.id, part.layout, rest);
+      },
+      openSession(sessionId, options = {}) {
+        const part = own();
+        if (part === undefined) return;
+        const other = holder(sessionId);
+        const tab = activeOf(part);
+        if (other !== undefined) {
+          if (other.tab.page !== null) push(other.tab, { sessionId, page: null });
+          const again = holder(sessionId);
+          if (again !== undefined) showIn(again, part);
+        } else if (inPlace(tab, options.newTab)) push(tab, { sessionId, page: null });
+        else append(part, { id: randomUUID(), sessionId, page: null, locked: false });
+      },
+      openPage(page, options = {}) {
+        const part = own();
+        if (part === undefined) return;
+        const tab = activeOf(part);
+        if (inPlace(tab, options.newTab, page)) push(tab, { sessionId: tab.sessionId, page });
+        else append(part, { id: randomUUID(), sessionId: null, page, locked: false });
+      },
+      back() {
+        const tab = own() === undefined ? undefined : activeOf(own() as Part);
+        if (tab !== undefined && tab.locked !== true) travel(tab, 'back', null);
+      },
+      forward() {
+        const tab = own() === undefined ? undefined : activeOf(own() as Part);
+        if (tab !== undefined && tab.locked !== true) travel(tab, 'forward', null);
+      },
+      toSession() {
+        const part = own();
+        const tab = part === undefined ? undefined : activeOf(part);
+        if (part === undefined || tab === undefined || showsSession(tab)) return;
+        if (tab.locked === true && tab.sessionId === null) return append(part, newTabOf());
+        const history = historyOf(tab.id);
+        const index = history.back.findLastIndex((step) => step.sessionId === tab.sessionId && (step.page === null || (step.sessionId === null && step.page.id === 'new-session')));
+        const home = history.back[index];
+        if (home === undefined) return push(tab, { sessionId: tab.sessionId, page: null });
+        history.forward = [...history.forward, { sessionId: tab.sessionId, page: tab.page }, ...history.back.slice(index + 1).reverse()];
+        history.back = history.back.slice(0, index);
+        change(part, replaced(part, tab.id, home), part.active);
+      },
+      subscribe(listener) {
+        let last = stateOf(window);
+        const call = (): void => {
+          const next = stateOf(window);
+          if (next === last) return;
+          last = next;
+          listener(next);
+        };
+        listeners.add(call);
+        return () => listeners.delete(call);
+      },
+    };
+  }
+
+  function freshTab(tab: PresetState['tabs'][number]): Tab {
+    const terminal = terminalPageOf(tab.page);
+    const page = terminal === null ? tab.page : { id: tab.page?.id ?? '', state: { ...terminal, owner: `${runOwnerPrefix}${randomUUID()}` } };
+    return { id: randomUUID(), sessionId: tab.sessionId, page, locked: tab.locked === true };
+  }
+
+  save();
+
+  const main = scoped(mainWindow);
+  return {
+    ...main,
+    state: (window: string = mainWindow) => stateOf(window),
+    subscribe(listener) {
+      const call = (): void => listener(stateOf(mainWindow));
+      listeners.add(call);
+      return () => listeners.delete(call);
+    },
+    window: scoped,
+    all: allTabs,
+    windowOf: (tabId) => holderPart(tabId)?.id,
+    windows: () => parts.filter((part) => part.id !== mainWindow).map((part) => ({ id: part.id, preset: part.preset, ...(places.has(part.id) ? { place: places.get(part.id) as WindowPlace } : {}) })),
+    panels: (window) => partOf(window)?.panels ?? shownPanels,
+    setPanels(window, next) {
+      const part = partOf(window);
+      if (part === undefined || part.id === mainWindow) return;
+      const panels = { ...part.panels, ...next };
+      if (panels.sidebarHidden !== part.panels.sidebarHidden || panels.railHidden !== part.panels.railHidden || panels.statusHidden !== part.panels.statusHidden || panels.pageRailHidden !== part.panels.pageRailHidden) commit([[part.id, { ...part, panels }]]);
+    },
+    toNewWindow(tabId, at) {
+      const from = holderPart(tabId);
+      const tab = from?.tabs.find((item) => item.id === tabId);
+      if (from === undefined || tab === undefined || from.tabs.length < 2) return null;
+      const id = randomUUID();
+      if (at !== undefined) places.set(id, at);
+      const part: Part = { id, tabs: [tab], active: tab.id, layout: { kind: 'group', id: randomUUID(), tabs: [tab.id], active: tab.id }, preset: null, panels: { sidebarHidden: true, railHidden: true, statusHidden: false, pageRailHidden: true } };
+      commit([leave(from, tabId), [id, part]]);
+      return id;
+    },
+    newWindow(page) {
+      const tab = { ...newTabOf(), page: page ?? null };
+      const id = randomUUID();
+      commit([[id, { id, tabs: [tab], active: tab.id, layout: { kind: 'group', id: randomUUID(), tabs: [tab.id], active: tab.id }, preset: null, panels: shownPanels }]]);
+      return id;
+    },
+    closeWindow(window) {
+      const part = partOf(window);
+      if (part === undefined || part.id === mainWindow) return;
+      const closedAt = now();
+      const gone = tabOrder(part.layout).flatMap((id, index) => {
+        const tab = part.tabs.find((item) => item.id === id);
+        return tab === undefined ? [] : [{ ...tab, closedAt: closedAt + index }];
+      });
+      commit([[part.id, null]], [...gone.reverse(), ...closed].slice(0, closedTabsKept));
+    },
+    openPreset(preset) {
+      const open = parts.find((part) => part.preset === preset.id);
+      if (open !== undefined) return open.id;
+      const id = randomUUID();
+      const ids = new Map<string, string>();
+      const tabs: Tab[] = [];
+      const changed = new Map<string, Part | null>();
+      for (const saved of preset.state.tabs) {
+        if (saved.sessionId !== null && !exists(saved.sessionId)) continue;
+        const held = saved.sessionId === null ? undefined : holder(saved.sessionId);
+        if (held === undefined) {
+          const tab = freshTab(saved);
+          ids.set(saved.id, tab.id);
+          tabs.push(tab);
+          continue;
+        }
+        const from = changed.has(held.part.id) ? changed.get(held.part.id) : held.part;
+        if (from == null) continue;
+        changed.set(held.part.id, leave(from, held.tab.id)[1]);
+        ids.set(saved.id, held.tab.id);
+        tabs.push({ ...held.tab, page: saved.page, locked: saved.locked === true });
+      }
+      const kept = tabs.length === 0 ? [newTabOf()] : tabs;
+      const part: Part = { id, tabs: [], active: '', layout: { kind: 'group', id: randomUUID(), tabs: [], active: '' }, preset: preset.id, panels: preset.state.panels };
+      const layout = renamed(preset.state.layout, ids, randomUUID);
+      commit([...changed.entries(), [id, arranged(part, kept, ids.get(preset.state.active) ?? kept[0]?.id ?? '', layout, undefined)]]);
+      return id;
+    },
+    snapshot(window) {
+      const part = partOf(window);
+      if (part === undefined) return null;
+      return { tabs: part.tabs.map((tab) => ({ id: tab.id, sessionId: tab.sessionId, page: tab.page, locked: tab.locked === true })), active: part.active, layout: part.layout };
+    },
+    setPreset(window, preset) {
+      const changes = parts.flatMap((part): Array<readonly [string, Part]> => {
+        const next = part.id === window && part.id !== mainWindow ? preset : part.preset === preset ? null : part.preset;
+        return next === part.preset ? [] : [[part.id, { ...part, preset: next }]];
+      });
+      if (changes.length > 0) commit(changes);
+    },
+    onFront(listener) {
+      fronts.add(listener);
+      return () => fronts.delete(listener);
+    },
+  };
+}

@@ -1,0 +1,763 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { applyKeepRules, buildFolder, engineCopy, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
+import { childEnvironment } from '@harness/protocol/environment';
+import { isShell } from '@harness/protocol/draft';
+import { ConfigError, defaultClaudeFolder, loadConfig, type HarnessConfig } from '@harness/protocol/config';
+import type { LimitHitEvent } from '@harness/protocol';
+import { createLog, keepRunning } from '@harness/protocol/log';
+import { usageRunPrefix } from '@harness/protocol/pipe';
+import { readToken } from '@harness/protocol/pipe-client';
+import { offExtensions } from '@harness/protocol/settings';
+import extensionEntries from 'virtual:harness-extensions';
+import { openAppRecords } from './app-data/app-records.ts';
+import { appDataFolder } from './app-data/place.ts';
+import { followAppRewinds } from './app-data/rewinds.ts';
+import { startEngineServer } from './app.ts';
+import { readBuilds, watchBuilds } from './builds.ts';
+import { chatRuns, openChats } from './chat/chats.ts';
+import { openContext } from './context.ts';
+import { createChatScrolls, createChatViews } from './chat/scrolls.ts';
+import { createDrafts } from './drafts.ts';
+import { createEngines } from './engines.ts';
+import { startExtensions } from './extensions.ts';
+import { createHarnessEvents } from './harness-events.ts';
+import { watchHarnessSources } from './harness-sources.ts';
+import { checkVersions } from './versions.ts';
+import { connectControl, hostCommands, hostKeepsCommands, hostKeepsWindows, hostOperations, hostProgram, hostRequest, hostSpawner, hostTerminals, listEngines, type ControlLink } from './host-link.ts';
+import { createShells, shellOf } from './shells.ts';
+import { readEngineSettings } from './engine-defaults.ts';
+import { createTerminals } from './terminals.ts';
+import { endLooseRuns, shownRuns } from './terminal-tabs.ts';
+import { openRecentCommands } from './recent-commands.ts';
+import { createDialogs } from './dialogs.ts';
+import { readAccount } from './account.ts';
+import { createFallbacks, type Fallbacks } from './fallbacks.ts';
+import { openRailState } from './rail.ts';
+import { openPanes } from './panes.ts';
+import { permissionModes } from '@harness/protocol/launch';
+import { createEngineFacts } from './engine-facts.ts';
+import { createShutdown } from './shutdown.ts';
+import { callEach } from './listeners.ts';
+import { migrations } from './migrations.ts';
+import { createPageStates } from './page-states.ts';
+import { openProjectViews } from './project-views.ts';
+import { openRegistry } from './registry/registry.ts';
+import { readProcesses } from './registry/processes.ts';
+import { createGitHelper } from './git/helper.ts';
+import { createOperations } from './git/operations.ts';
+import { openAcceptedProcesses, openElsewhere } from './elsewhere.ts';
+import { openSearchIndex } from './search/search-index.ts';
+import { createCuts } from './cuts.ts';
+import { createCommandList } from './commands.ts';
+import { createHistory } from './history/history.ts';
+import { createStashes } from './stashes.ts';
+import { createQueueStore } from './queue.ts';
+import { createQueues } from './queues.ts';
+import { createTurnRecords } from './turn-records.ts';
+import { allowedToolsOf, createGrants } from './grants.ts';
+import { createSessionActions } from './session-actions.ts';
+import { findRider } from './rider.ts';
+import { emptyDiffTemp, openRiderDiff } from './diffs/rider-diff.ts';
+import { createAttachments } from './attachments.ts';
+import { openLaunchStore, sessionLaunch, type LaunchStore } from './launch-store.ts';
+import { openModelList } from './models.ts';
+import { createForks, forkLinkReader } from './fork.ts';
+import { createRenames } from './rename.ts';
+import { createImports, listedSoon } from './imports/imports.ts';
+import { claudeConfigFile, openFolderTrust } from './trust.ts';
+import { openSessionFolders, openWorktreeRecord, worktreeFolders } from './worktrees.ts';
+import { createNewSessions } from './new-sessions.ts';
+import { createSentPrompts } from './sent-prompts.ts';
+import { createCoreServices, recycleBinOf } from './services.ts';
+import { createPrograms } from './programs.ts';
+import { createClaudeAsk } from './claude-ask.ts';
+import { createSession, toolUseTime } from './session.ts';
+import { createOutput } from './output.ts';
+import { madeNameList, namingChats, openMadeNames } from './sessions/made-names.ts';
+import { openSessionList } from './sessions/session-list.ts';
+import { watchSettings } from './settings.ts';
+import { copySideStore, openSideStore } from './side-store.ts';
+import { openExtensionStores } from './extension-stores.ts';
+import { harnessDataSizes } from './harness-data.ts';
+import { walkFolders } from './folder-sizes.ts';
+import { createSystemStats } from './system/stats.ts';
+import { openSessionStates } from './states/session-states.ts';
+import { readPastEvents } from './states/past-events.ts';
+import { openSeen } from './states/seen.ts';
+import { openMarks } from './marks.ts';
+import { createDeletes } from './deletes.ts';
+import { createMoves } from './moves.ts';
+import { copiedPartOf } from './copied-part.ts';
+import { sessionGuard } from '@harness/protocol/sessions';
+import { openRewindPoints, rewindTargets } from './rewind.ts';
+import { createSearchList } from './search/search-list.ts';
+import { openTabs } from './tabs.ts';
+import { hideGitStatusOnce, openWindowPresets } from './window-presets.ts';
+import { watchTranscripts } from './transcript/watcher.ts';
+import { continueText, openLimitWaits } from './usage/limit-waits.ts';
+import { engineAncestor, openKeepGoing, sessionIdle, sessionWait, shutdownBlock, stoppedText, tickMs } from './keep-going.ts';
+import { limitHitOf, openLimitReadings, readingsOfRateLimit } from './usage/limits.ts';
+import { openUsageRecord } from './usage/usage-record.ts';
+import { openProjectSettings } from './project-settings.ts';
+import { openLastUsed } from './last-used.ts';
+import { hostStartRunner, startCheck, startLimitMs, startShell } from './start-commands.ts';
+import { runUsage } from './usage/usage-run.ts';
+
+const buildDir = path.join(import.meta.dirname, '..');
+let config: HarnessConfig;
+let build: BuildInfo;
+try {
+  config = loadConfig(process.env);
+  build = readBuildInfo(buildDir);
+} catch (error) {
+  if (!(error instanceof ConfigError)) throw error;
+  process.stderr.write(`${error.message}\n`);
+  process.exit(1);
+}
+
+const log = createLog(config.logsDir, 'server');
+if (config.settingsProblem !== null) log('settings-defaults', { problem: config.settingsProblem });
+const token = await readToken(config.tokenFile);
+const startProgram = hostProgram(config.pipeName, token);
+const enginePath = process.env.HARNESS_ENGINE ?? engineCopy(config.dataDir, build.versions.engine);
+fs.mkdirSync(config.scratchFolder, { recursive: true });
+const recording = process.env.HARNESS_RECORD_RUN;
+const started = Date.now();
+const record = (dir: 'in' | 'out', line: string): void => {
+  if (recording !== undefined) fs.appendFileSync(recording, `${JSON.stringify({ t: Date.now() - started, dir, line: JSON.parse(line) })}\n`);
+};
+
+const sideStore = openSideStore(config.dataDir, migrations, log);
+const sentPrompts = createSentPrompts(sideStore.db);
+const harnessEvents = createHarnessEvents(log, config.logsDir);
+const transcripts = watchTranscripts({ claudeFolder: config.claudeFolder, db: sideStore.db, sentPrompts });
+const appRecords = openAppRecords({ env: process.env, events: harnessEvents, log });
+let rewound: ((moves: ReadonlyArray<{ from: string; to: string }>) => void) | null = null;
+followAppRewinds(sideStore.db, appRecords, (moves) => {
+  tabs.moved(moves);
+  seen.reload();
+  rewound?.(moves);
+});
+const imports = createImports({
+  db: sideStore.db,
+  claudeFolder: config.claudeFolder,
+  rename: (sessionId, name, folder) => renames.rename(sessionId, name, folder),
+  skip: (file, size) => usageRecord.skip(file, size),
+  listed: (sessionId) => listedSoon(sessionList, sessionId),
+});
+const sessionList = openSessionList({ claudeFolder: config.claudeFolder, db: sideStore.db, transcripts, device: os.hostname(), sentPrompts, appRecords, forkLinks: forkLinkReader(sideStore.db), imports, log });
+const renames = createRenames({ claudeFolder: config.claudeFolder, sessions: sessionList });
+const usageRecord = openUsageRecord({
+  db: sideStore.db,
+  transcripts,
+  sessions: sessionList,
+  device: os.hostname(),
+  claudeFolder: config.claudeFolder,
+  appDataFolder: appDataFolder(process.env),
+  events: harnessEvents,
+  sentPrompts,
+  running: (sessionId) => states.state(sessionId).state !== 'idle',
+  log,
+});
+void usageRecord.ready.then(() => log('usage-record-ready', { ...usageRecord.progress(), ms: Date.now() - started }));
+void transcripts.ready.then(() => log('transcripts-ready', { folder: path.join(config.claudeFolder, 'projects'), ms: Date.now() - started }));
+void appRecords.ready.then(() => log('app-records-ready', { ms: Date.now() - started }));
+void sessionList.ready.then(() => log('session-list-ready', { sessions: sessionList.list().length, ms: Date.now() - started }));
+const registry = openRegistry({
+  claudeFolder: config.claudeFolder,
+  helper: { command: processHelper(buildDir), args: [] },
+  claude: enginePath.endsWith('.ts') ? { command: process.execPath, args: [enginePath] } : { command: enginePath, args: [] },
+  sessionHostPid: process.ppid,
+  origins: sessionList,
+  events: harnessEvents,
+  log,
+});
+void registry.ready.then(() => log('registry-ready', { processes: registry.processes().length, ms: Date.now() - started }));
+const states = openSessionStates({ transcripts, sessions: sessionList, registry, appRecords });
+const rewindPoints = openRewindPoints({ db: sideStore.db, transcripts });
+const grants = createGrants(sideStore.db);
+const owned = new Set<number>();
+const elsewhere = openElsewhere({ registry, owned: () => owned, accepted: openAcceptedProcesses(sideStore.db) });
+const records = createTurnRecords(sideStore.db);
+const cuts = createCuts(records);
+const queueStore = createQueueStore(sideStore.db);
+const commandList = createCommandList();
+const modelList = openModelList(sideStore.db);
+const shells = createShells({
+  link: hostCommands(config.pipeName, token),
+  shell: (command) => shellOf(readEngineSettings(config.claudeFolder).defaultShell)(command),
+  respond: () => readEngineSettings(config.claudeFolder).respondToBashCommands !== false,
+});
+const gitHelperRoute = createGitHelper({ exe: gitHelper(buildDir), port: () => config.port });
+const gitOperations = createOperations({ db: sideStore.db, host: hostOperations(config.pipeName, token), helper: gitHelperRoute, processes: () => readProcesses({ command: processHelper(buildDir), args: [] }) });
+const engineFacts = createEngineFacts({ claudeFolder: config.claudeFolder, configFile: claudeConfigFile(config.claudeFolder, defaultClaudeFolder()), version: build.versions.engine });
+const mcpListeners = new Set<(sessionId: string) => void>();
+const mcpOff = sideStore.db.prepare('SELECT server FROM session_mcp_off WHERE session_id = ?');
+const setMcpOff = sideStore.db.prepare('INSERT INTO session_mcp_off (session_id, server) VALUES (?, ?) ON CONFLICT DO NOTHING');
+const setMcpOn = sideStore.db.prepare('DELETE FROM session_mcp_off WHERE session_id = ? AND server = ?');
+const taskListeners = new Set<(sessionId: string) => void>();
+const taskStartOf = sideStore.db.prepare('SELECT started_at FROM task_starts WHERE session_id = ? AND task_id = ?');
+const addTaskStart = sideStore.db.prepare('INSERT INTO task_starts (session_id, task_id, started_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
+const taskStart = (sessionId: string, taskId: string): number => {
+  addTaskStart.run(sessionId, taskId, Date.now());
+  return Number(taskStartOf.get(sessionId, taskId)?.started_at);
+};
+const output = createOutput();
+const engines = createEngines(({ launch, attach, resume }) =>
+  createSession({
+    enginePath,
+    cwd: attach?.cwd ?? launch?.cwd ?? config.scratchFolder,
+    launch,
+    attach: attach?.sessionId,
+    attachIdle: attach?.idle,
+    mcpOff: () => (attach?.sessionId ?? resume?.sessionId) === undefined ? [] : mcpOff.all(attach?.sessionId ?? resume?.sessionId ?? '').map((row) => String(row.server)),
+    taskStart,
+    onTasks: (sessionId) => callEach(taskListeners, [sessionId]),
+    lostPrompt: () => {
+      if (attach === undefined) return null;
+      const last = sentPrompts.last(attach.sessionId);
+      if (last === null || isShell(last.parts)) return null;
+      const file = path.join(config.claudeFolder, 'projects', (attach.cwd ?? config.scratchFolder).replace(/[^a-zA-Z0-9]/g, '-'), `${attach.sessionId}.jsonl`);
+      let transcript = '';
+      try {
+        transcript = fs.readFileSync(file, 'utf8');
+      } catch {}
+      if (transcript.includes(`"uuid":"${last.uuid}"`)) return null;
+      log('prompt-lost', { session: attach.sessionId });
+      return { parts: last.parts };
+    },
+    askedAt: (sessionId, toolUseId) => {
+      const file = sessionList.get(sessionId)?.file;
+      if (file === undefined) return null;
+      try {
+        const handle = fs.openSync(file, 'r');
+        try {
+          const size = fs.fstatSync(handle).size;
+          const chunk = Buffer.alloc(Math.min(size, 4 * 1024 * 1024));
+          fs.readSync(handle, chunk, 0, chunk.length, size - chunk.length);
+          return toolUseTime(chunk.toString('utf8'), toolUseId);
+        } finally {
+          fs.closeSync(handle);
+        }
+      } catch {
+        return null;
+      }
+    },
+    resume: resume?.sessionId,
+    resumeAt: resume === undefined ? undefined : rewindPoints.get(resume.sessionId),
+    allowedTools: resume?.allowedTools,
+    cut: resume?.cut,
+    records,
+    onTurnEdge: (sessionId, edge) => {
+      queues.edge(sessionId, edge);
+      keepGoing.edge(sessionId, edge);
+      madeNames.want(sessionId, edge === 'end' ? 'turn-end' : 'reply');
+    },
+    onLaunchChange: (sessionId, change) => launches.save(sessionId, { ...sessionLaunch(launches, newSessions, sessionId), ...change }),
+    onCommands: (commands) => commandList.set(commands),
+    onModels: (models) => modelList.set(models),
+    onAccount: (account) => engineFacts.seen(account),
+    onShell: (sessionId, command, cwd) => shells.start(sessionId, command, cwd),
+    onContextUsage: (sessionId, usage) => context.record(sessionId, usage),
+    onCut: (sessionId) => {
+      log('cut-off', { session: sessionId });
+      cuts.add(sessionId, Date.now());
+    },
+    onGone: (sessionId) => void engines.stop(sessionId, false),
+    sentPrompts,
+    grants,
+    states: states.harness,
+    spawn: hostSpawner(config.pipeName, token, record, (pid) => owned.add(pid)),
+    onStart: (sessionId) => sessionList.recordOrigin(sessionId, 'harness'),
+    onMessage: (sessionId, message) => output.message(sessionId, message),
+    onRateLimit: (info, sessionId) => {
+      limits.add(readingsOfRateLimit(info, Date.now()));
+      const hit = limitHitOf(info, sessionId, Date.now());
+      if (hit !== null) usageRecord.addHit(hit);
+    },
+  }),
+);
+const queues = createQueues({ store: queueStore, sessions: engines, paused: (sessionId) => shutdown.holds() || states.state(sessionId).limitWait !== undefined });
+let link: ControlLink | null = null;
+let fallbacks: Fallbacks | null = null;
+let uiBuild: number | null = null;
+const shutdown = createShutdown({
+  engines: {
+    ids: () => [...new Set([...Object.keys(engines.states()), ...(fallbacks?.all() ?? [])])],
+    hold: (sessionId) => engines.get(sessionId)?.hold() ?? fallbacks?.busy(sessionId) ?? null,
+    waiting: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0,
+    queued: (sessionId) => queues.pending(sessionId),
+    stop: (sessionId) => engines.stop(sessionId, false),
+    subscribe: (listener) => {
+      const stopEngines = engines.subscribe((sessionId) => listener(sessionId));
+      const stopRegistry = registry.subscribe(() => listener(''));
+      return () => {
+        stopEngines();
+        stopRegistry();
+      };
+    },
+  },
+  commands: () => terminals.commands(),
+  operations: gitOperations,
+  toHost: (message) => {
+    log('shutdown-done', { message: message.__host });
+    link?.send(message);
+  },
+});
+const limits = openLimitReadings({
+  record: usageRecord,
+  runUsage: (signal) => runUsage({ enginePath, folder: path.join(config.dataDir, 'tmp', 'usage'), spawn: hostSpawner(config.pipeName, token), signal }),
+  log,
+});
+hideGitStatusOnce(sideStore.db);
+const tabs = openTabs(sideStore.db, Date.now, (sessionId) => engines.get(sessionId) !== undefined || sessionList.list().some((session) => session.sessionId === sessionId));
+sessionList.subscribe((event) => {
+  if (event.type === 'session-removed') tabs.gone(event.sessionId);
+});
+const seen = openSeen({ db: sideStore.db, states, transcripts, sessions: sessionList, appRecords, tabs });
+seen.subscribeAway((away) => limits.away(away));
+const marks = openMarks({ db: sideStore.db, transcripts });
+const dialogRun = sideStore.db.prepare('SELECT session_id FROM dialog_runs WHERE session_id = ?');
+const fileSize = (file: string): number => {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+};
+const searchIndex = openSearchIndex({ dataDir: config.dataDir, claudeFolder: config.claudeFolder, log, transcripts, hidden: (session) => dialogRun.get(session) !== undefined && sessionList.get(session) === undefined,
+  sentPrompts: () => [...sentPrompts.all()],
+  madeNames: () => madeNameList(sideStore.db),
+  readOptions: (session) => {
+    const rewindPoint = rewindPoints.get(session);
+    return { sentPrompts: [...sentPrompts.of(session)], olderFiles: [...sessionList.olderFiles(session)], ...(rewindPoint === undefined ? {} : { rewindPoint }) };
+  },
+});
+const unwatchIndex = searchIndex.subscribe((progress) => {
+  if (progress.building) return;
+  unwatchIndex();
+  log('search-index-built', { sessions: progress.total, ms: Date.now() - started });
+});
+const settings = watchSettings(config.settingsFile);
+const claudeAsk = createClaudeAsk({ enginePath, folder: path.join(config.dataDir, 'tmp', 'claude-ask'), spawn: hostSpawner(config.pipeName, token) });
+const madeNames = openMadeNames({
+  db: sideStore.db,
+  sessions: sessionList,
+  sentPrompts: (sessionId) => sentPrompts.of(sessionId),
+  ask: (request) => claudeAsk.ask({ folder: '', input: '', ...request }).done,
+  settings: () => ({ on: settings.current().sessionNames, model: settings.current().sessionNameModel }),
+  onMade: (sessionId, name) => searchIndex.madeName(sessionId, name),
+  log,
+});
+watchHarnessSources({ emit: harnessEvents.emit, dataDir: config.dataDir, settings, watchBuilds, crash: process.env.HARNESS_SERVER_CRASH });
+if (process.env.HARNESS_DATA_DIR === undefined) {
+  void checkVersions({ db: sideStore.db, fetchJson: async (url) => (await fetch(url)).json(), emit: harnessEvents.emit, log }).check();
+}
+const off = offExtensions(settings.current());
+const hitListeners = new Set<(event: LimitHitEvent) => void>();
+const limitHits = {
+  list: () => usageRecord.limitHits(),
+  subscribe(listener: (event: LimitHitEvent) => void) {
+    hitListeners.add(listener);
+    return () => hitListeners.delete(listener);
+  },
+};
+usageRecord.onHit((hit) => callEach(hitListeners, [{ type: 'limit-hit', hit }]));
+const context = openContext({
+  db: sideStore.db,
+  readSession: (file) => core.transcripts.readSession(file),
+  fileOf: (sessionId) => sessionList.list().find((session) => session.sessionId === sessionId)?.file ?? null,
+  launchOf: (sessionId) => {
+    const stored = launches.row(sessionId);
+    return stored === null ? null : { model: stored.options.model, effort: stored.options.effort, fastMode: stored.options.fastMode === true, savedAt: stored.savedAt };
+  },
+});
+transcripts.subscribe((event) => {
+  if (event.type === 'lines' && event.file.agentId === undefined) context.lines(event.file.sessionId, event.lines);
+});
+const worktreeRecord = openWorktreeRecord(sideStore.db);
+emptyDiffTemp(config.dataDir);
+const binHelper =
+  process.env.HARNESS_RECYCLE_BIN_HELPER === undefined
+    ? { command: recycleBinHelper(buildDir), args: [] }
+    : { command: process.execPath, args: [process.env.HARNESS_RECYCLE_BIN_HELPER, path.join(config.dataDir, 'fake-recycle-bin')] };
+const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
+  away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused },
+  elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
+  claudeFolder: config.claudeFolder,
+  output: { subscribe: output.subscribe },
+  liveEvents: { subscribe: seen.subscribeEvents, past: (since) => readPastEvents(path.join(config.claudeFolder, 'projects'), since, [...sentPrompts.all()]) },
+  marks: { all: marks.all, guard: marks.guard, set: marks.set, seen: seen.mark, subscribe: marks.subscribe },
+  rewindPoint: rewindPoints.get,
+  worktrees: { folders: worktreeFolders, made: async () => worktreeRecord.list() },
+  harnessData: { sizes: () => harnessDataSizes(config.dataDir) },
+  folderSizes: { walk: (walk) => walkFolders({ command: folderSizeHelper(buildDir), args: [] }, walk) },
+  system: createSystemStats({ helper: { command: systemStatsHelper(buildDir), args: [] } }),
+  recycleBin: recycleBinOf(binHelper),
+  operations: gitOperations,
+  programs: createPrograms({
+    start: startProgram,
+    rider: () => {
+      const exe = settings.current().riderPath ?? riderFound();
+      return exe === null ? null : { command: exe, args: [] };
+    },
+    env: () => Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !entry[0].toUpperCase().startsWith('GIT_'))),
+  }),
+  imports: { inspect: imports.inspect, write: (input) => imports.write(input) },
+  claude: claudeAsk,
+  riderDiff: (name, left, right) => {
+    const exe = settings.current().riderPath ?? riderFound();
+    const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+    return openRiderDiff(exe === null ? null : { command: exe, args: [] }, config.dataDir, name, left, right, env, startProgram);
+  },
+  sessionFiles: { list: (sessionId) => deletes.files(sessionId), copiedPart: (sessionId) => copiedPartOf(sessionList, (file, options) => core.transcripts.readSession(file, options), sessionId) },
+  deletes: { plan: (sessionIds, options) => deletes.plan(sessionIds, options), run: (sessionIds, options) => deletes.run(sessionIds, options) },
+  mcp: {
+    status: async (sessionId) => (await engines.get(sessionId)?.mcp()) ?? null,
+    reconnect: async (sessionId, name) => {
+      await engines.get(sessionId)?.mcpReconnect(name);
+      callEach(mcpListeners, [sessionId]);
+    },
+    toggle: async (sessionId, name, enabled) => {
+      await engines.get(sessionId)?.mcpToggle(name, enabled);
+      if (enabled) setMcpOn.run(sessionId, name);
+      else setMcpOff.run(sessionId, name);
+      callEach(mcpListeners, [sessionId]);
+    },
+    subscribe: (listener) => {
+      mcpListeners.add(listener);
+      const stop = engines.subscribe((sessionId) => listener(sessionId));
+      return () => {
+        mcpListeners.delete(listener);
+        stop();
+      };
+    },
+  },
+  tasks: {
+    list: async (sessionId) => engines.get(sessionId)?.tasks() ?? null,
+    stop: async (sessionId, taskId) => {
+      await engines.get(sessionId)?.stopTask(taskId);
+    },
+    output: async (sessionId, taskId) => (await engines.get(sessionId)?.taskOutput(taskId)) ?? '',
+    subscribe: (listener) => {
+      taskListeners.add(listener);
+      const stop = engines.subscribe((sessionId) => listener(sessionId));
+      return () => {
+        taskListeners.delete(listener);
+        stop();
+      };
+    },
+  },
+  contextDetail: async (sessionId) => (await engines.get(sessionId)?.contextDetail()) ?? null,
+  place: {
+    of: async (sessionId) => ({ extraFolders: sessionLaunch(launches, newSessions, sessionId).additionalDirectories, engine: engines.get(sessionId) === undefined ? null : build.versions.engine }),
+    subscribe: (listener) => engines.subscribe((sessionId) => listener(sessionId)),
+  },
+  search: {
+    list: createSearchList({ index: searchIndex, sessions: sessionList, marks: marks.all, size: fileSize, older: (sessionId) => sessionList.olderFiles(sessionId).map((file) => path.basename(file, '.jsonl')) }),
+    progress: () => searchIndex.progress(),
+    subscribe: (listener) => searchIndex.subscribe(listener),
+    onChange: (listener) => searchIndex.onChange((change) => listener(change.sessions)),
+  },
+});
+const launchStore = openLaunchStore(sideStore.db);
+const launches: LaunchStore = {
+  get: launchStore.get,
+  row: launchStore.row,
+  save(sessionId, options) {
+    launchStore.save(sessionId, options);
+    context.changed(sessionId);
+  },
+};
+const history = createHistory({ db: sideStore.db, claudeFolder: config.claudeFolder, sessions: sessionList });
+const newSessions = createNewSessions({ claudeFolder: config.claudeFolder, scratchFolder: config.scratchFolder, sessions: sessionList, models: modelList.get });
+const terminals = await createTerminals({
+  db: sideStore.db,
+  link: hostTerminals(config.pipeName, token),
+  folderOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId).cwd,
+  programFiles: process.env.ProgramFiles ?? 'C:\\Program Files',
+  systemRoot: process.env.SystemRoot,
+  outputDir: path.join(config.dataDir, 'terminal-output'),
+  keepsWindows: hostKeepsWindows(config.pipeName, token),
+});
+const claudeCli = enginePath.endsWith('.ts') ? { command: process.execPath, args: [enginePath] } : { command: enginePath, args: [] };
+const dialogs = createDialogs({
+  db: sideStore.db,
+  cli: claudeCli,
+  home: os.homedir(),
+  folderOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId).cwd,
+  terminals,
+  engines: { get: (sessionId) => engines.get(sessionId), ids: () => Object.keys(engines.states()) },
+  onSignIn: () => engineFacts.changed(),
+});
+const attachments = createAttachments(config.dataDir);
+try {
+  const named = ['SELECT data AS t FROM drafts', 'SELECT data AS t FROM sent_prompts', 'SELECT parts AS t FROM queued_prompts', 'SELECT parts AS t FROM unsent_drafts', 'SELECT parts AS t FROM stashes']
+    .map((sql) => sideStore.db.prepare(sql).all().map((row) => String(row.t ?? '')).join('\n'))
+    .join('\n');
+  attachments.sweep((file) => named.includes(JSON.stringify(file).slice(1, -1)));
+} catch (error) {
+  log('attachments-sweep-failed', { error: String(error) });
+}
+const sessionRefusal = (sessionId: string): string | null => {
+  const answer = sessionGuard(elsewhere.get(sessionId), fallbacks?.all().includes(sessionId) === true)('delete');
+  if (!answer.on) return answer.reason;
+  return engines.get(sessionId)?.busy() === true || states.state(sessionId).busy ? 'The Session is busy' : null;
+};
+const deletes = createDeletes({
+  db: sideStore.db,
+  claudeFolder: config.claudeFolder,
+  temp: process.env.TEMP ?? os.tmpdir(),
+  dataDir: config.dataDir,
+  helper: binHelper,
+  sessions: { get: sessionList.get, list: sessionList.list, olderFiles: sessionList.olderFiles, forks: (sessionId) => sessionList.links(sessionId).forks, relist: sessionList.relist },
+  refusal: sessionRefusal,
+  storageRefusal: (sessionId) => (tabs.all().some((tab) => tab.sessionId === sessionId) ? 'It is in a Tab' : marks.all().sessions[sessionId]?.pinned === true ? 'It is pinned' : null),
+  stopEngine: (sessionId) => engines.stop(sessionId),
+  copiedPart: (forkId, sourceId) => copiedPartOf(sessionList, (file, options) => core.transcripts.readSession(file, options), forkId, sourceId),
+});
+const moves = createMoves({
+  db: sideStore.db,
+  claudeFolder: config.claudeFolder,
+  helper: binHelper,
+  sessions: sessionList,
+  refusal: sessionRefusal,
+  stopEngine: (sessionId) => engines.stop(sessionId),
+});
+const cleanup = (): void => {
+  deletes.cleanup();
+  seen.reload();
+};
+void sessionList.ready.then(cleanup);
+setInterval(cleanup, 24 * 60 * 60 * 1000).unref();
+fallbacks = createFallbacks({
+  db: sideStore.db,
+  cli: claudeCli,
+  terminals,
+  engines: { hold: (sessionId) => engines.get(sessionId)?.hold() ?? null, waiting: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0, stop: (sessionId) => engines.stop(sessionId) },
+  elsewhere: (sessionId) => elsewhere.get(sessionId) !== null,
+  launchOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId),
+  grantsOf: (sessionId) => allowedToolsOf(grants.of(sessionId)),
+  registry,
+  owned,
+  transcriptOf: (sessionId) => sessionList.get(sessionId)?.file ?? null,
+  saveLaunch: (sessionId, changes) => {
+    const mode = permissionModes.find((item) => item === changes.permissionMode);
+    launches.save(sessionId, { ...sessionLaunch(launches, newSessions, sessionId), ...(changes.model === undefined ? {} : { model: changes.model }), ...(mode === undefined ? {} : { permissionMode: mode }) });
+  },
+});
+const panes = openPanes(sideStore.db);
+rewound = (moves) => {
+  const owners = new Set(terminals.state().terminals.map((terminal) => terminal.sessionId));
+  for (const { from, to } of moves) if (owners.has(from)) terminals.adopt(from, to);
+  panes.moved(moves);
+  fallbacks?.moved(moves);
+};
+const keepGoing = openKeepGoing({
+  db: sideStore.db,
+  settings: () => ({ minutes: settings.current().keepGoingMinutes, prompt: settings.current().keepGoingPrompt }),
+  readings: () => limits.latest(),
+  idle: (sessionId) => {
+    const engine = engines.get(sessionId);
+    return sessionIdle(engine !== undefined && engine.view().state !== 'stopped' && engine.busy(), states.state(sessionId));
+  },
+  blocked: (sessionId) => {
+    const held = shutdownBlock(shutdown);
+    if (held !== null) return held;
+    const answer = sessionGuard(elsewhere.get(sessionId), fallbacks?.all().includes(sessionId) === true, imports.record(sessionId)?.resumeFailed ?? null)('engine');
+    if (!answer.on) return answer.reason;
+    if (sessionList.get(sessionId) === undefined && engines.get(sessionId) === undefined) return 'The Session has no transcript yet';
+    return sessionWait((engines.get(sessionId)?.view().waits.length ?? 0) > 0, states.state(sessionId));
+  },
+  send: (sessionId, text) => server.resume(sessionId, text, 'harness'),
+  onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-going', sessionId, detail: stoppedText }),
+  known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
+  nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
+  findSession: async (pid, enginePid) => {
+    const [table, running] = await Promise.all([readProcesses({ command: processHelper(buildDir), args: [] }), listEngines(config.pipeName, token)]);
+    return engineAncestor(table, pid, new Map(running.filter((engine) => !engine.session.startsWith(usageRunPrefix)).map((engine) => [engine.pid, engine.session])), enginePid);
+  },
+});
+engines.subscribe((sessionId) => keepGoing.touch(sessionId));
+const riderFound = (): string | null => findRider({ programFiles: [process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'], localAppData: process.env.LOCALAPPDATA ?? '' });
+const server = await startEngineServer({
+  log,
+  riderFound,
+  rail: openRailState(sideStore.db),
+  panes,
+  terminals,
+  fallbacks,
+  dialogs,
+  engineFacts,
+  account: () => readAccount(claudeCli, childEnvironment(process.env, { claudeFolder: config.claudeFolder, defaultClaudeFolder: defaultClaudeFolder(), named: {} })),
+  shutdown,
+  shells,
+  attachments,
+  port: config.port,
+  token,
+  gitHelper: gitHelperRoute,
+  uiDir: () => path.join(uiBuild === null ? buildDir : buildFolder(config.dataDir, uiBuild), 'ui'),
+  engines,
+  tabs,
+  presets: openWindowPresets(sideStore.db),
+  projectViews: openProjectViews(sideStore.db),
+  newSessions,
+  launches,
+  records,
+  cuts,
+  queues,
+  commands: commandList,
+  models: modelList,
+  history,
+  stashes: createStashes(sideStore.db, history),
+  onCutOff: (sessionId) => states.harness(sessionId).stopped('cut-off'),
+  grants,
+  forks: createForks({ claudeFolder: config.claudeFolder, db: sideStore.db, sessions: sessionList, readSession: core.transcripts.readSession, launches, grants, newSessions, sentPrompts }),
+  renames,
+  imports: {
+    record: imports.record,
+    resumeFailed: (sessionId, reason) => {
+      imports.resumeFailed(sessionId, reason);
+      sessionList.relist(sessionId);
+    },
+    engineVersion: build.versions.engine,
+  },
+  folderTrust: openFolderTrust({ db: sideStore.db, configFile: claudeConfigFile(config.claudeFolder, defaultClaudeFolder()) }),
+  worktrees: worktreeRecord,
+  sessionFolders: openSessionFolders(sideStore.db),
+  elsewhere,
+  sessionActions: createSessionActions({
+    claude: enginePath.endsWith('.ts') ? { command: process.execPath, args: [enginePath] } : { command: enginePath, args: [] },
+    explorer: { command: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'explorer.exe'), args: [] },
+    rider: () => {
+      const exe = settings.current().riderPath ?? riderFound();
+      return exe === null ? null : { command: exe, args: [] };
+    },
+    sessions: sessionList,
+    processEnv: process.env,
+    claudeFolder: config.claudeFolder,
+    start: startProgram,
+  }),
+  drafts: createDrafts(sideStore.db),
+  settings,
+  extensions: startExtensions(extensionEntries, { isOn: (name) => !off.includes(name), core, settings, stores: openExtensionStores(sideStore.db, () => copySideStore(sideStore.db, path.join(config.dataDir, 'side-store-copies'), sideStore.version, log)), log }),
+  sessions: sessionList,
+  registry,
+  states: seen,
+  seen,
+  marks,
+  words: (sessionId) => usageRecord.words(sessionId),
+  sentPrompts,
+  deletes,
+  moves,
+  rewinds: {
+    async targets(sessionId) {
+      const file = sessionList.get(sessionId)?.file;
+      return file === undefined ? [] : rewindTargets(await core.transcripts.readSession(file));
+    },
+    set: rewindPoints.set,
+  },
+  limits,
+  limitHits,
+  keepGoing,
+  restart: (part) => link?.send({ __host: 'restart', part }),
+  update: () => link?.send({ __host: 'update' }),
+  projectSettings: openProjectSettings(sideStore.db),
+  recentCommands: openRecentCommands(sideStore.db),
+  lastUsed: openLastUsed(sideStore.db),
+  startCommands: hostStartRunner(hostCommands(config.pipeName, token), (command) => startShell(settings.current().defaultShell, { programFiles: process.env.ProgramFiles ?? 'C:\\Program Files', systemRoot: process.env.SystemRoot ?? 'C:\\Windows' }, command)),
+  startCheck: startCheck(() => hostKeepsCommands(config.pipeName, token)),
+  startLimitMs: Number(process.env.HARNESS_TEST_START_LIMIT_MS ?? startLimitMs),
+  testSlowMs: process.env.HARNESS_DATA_DIR === undefined ? 0 : Number(process.env.HARNESS_TEST_SLOW_MS ?? 0),
+  sessionsReady: sessionList.ready,
+  rebuildIndex: () => searchIndex.rebuild(),
+  builds: {
+    list: () => readBuilds(config.dataDir),
+    subscribe: (listener) => watchBuilds(config.dataDir, listener),
+    request: (message) => hostRequest(config.pipeName, token, message),
+  },
+  chats: namingChats(openChats({
+    sessions: sessionList,
+    transcripts: core.transcripts,
+    scrolls: createChatScrolls(sideStore.db),
+    views: createChatViews(sideStore.db),
+    prompts: sentPrompts,
+    settings,
+    live: engines.live,
+    states: {
+      running: (sessionId) => chatRuns(states.state(sessionId)),
+      background: (sessionId) => engines.get(sessionId)?.tasks()?.running ?? null,
+      subscribe: (listener) => {
+        taskListeners.add(listener);
+        const stop = states.subscribe((event) => event.type === 'session-state' && listener(event.sessionId));
+        return () => {
+          taskListeners.delete(listener);
+          stop();
+        };
+      },
+    },
+    starting: (sessionId) => engines.get(sessionId) !== undefined,
+    listed: sessionList.ready,
+    search: searchIndex,
+    log,
+    extraFolders: (sessionId) => sessionLaunch(launches, newSessions, sessionId).additionalDirectories,
+  }), madeNames),
+});
+link = await connectControl(
+  config.pipeName,
+  token,
+  () => {
+    log('host-gone');
+    process.exit(0);
+  },
+  (message) => {
+    if (message.__host === 'ui-build') uiBuild = message.build;
+    if (message.__host === 'part-crashed') harnessEvents.emit({ kind: 'crashed', part: message.part, detail: message.detail });
+    if (message.__host !== 'shutdown-wait') return;
+    log('shutdown-wait', { kind: message.kind, quiet: message.quiet });
+    shutdown.start(message.kind, message.quiet);
+  },
+);
+const attached = new Set<string>();
+for (const running of (await listEngines(config.pipeName, token)).filter((engine) => !engine.session.startsWith(usageRunPrefix))) {
+  log('engine-reattach', { session: running.session, pid: running.pid });
+  attached.add(running.session);
+  owned.add(running.pid);
+  engines.attach(running.session, running.cwd, !records.open().some((turn) => turn.sessionId === running.session));
+  if (!running.command.some((part) => path.resolve(part).toLowerCase() === path.resolve(enginePath).toLowerCase())) engines.retire(running.session);
+}
+const originOf = sideStore.db.prepare('SELECT origin FROM session_origins WHERE session_id = ?');
+openLimitWaits({
+  hits: usageRecord,
+  readings: limits,
+  sessions: engines,
+  states,
+  flush: (sessionId) => queues.flush(sessionId),
+  onReset: (sessionId) => callEach(hitListeners, [{ type: 'limit-reset', sessionId }]),
+  ours: (sessionId) => originOf.get(sessionId)?.origin === 'harness',
+  resume: (sessionId) => server.resume(sessionId, continueText),
+});
+server.continueCuts(attached);
+void sessionList.ready.then(() => tabs.dropGone());
+setInterval(() => keepGoing.tick(), tickMs).unref();
+await shells.reattach();
+setInterval(() => {
+  endLooseRuns(tabs.pages(), terminals);
+  void terminals.sweep(new Set([...tabs.held(), ...tabs.all().map((tab) => `tab:${tab.id}`), ...shownRuns(tabs.all())]));
+  for (const sessionId of engines.sweep(Date.now(), tabs.held())) engines.resume(sessionId, sessionLaunch(launches, newSessions, sessionId), allowedToolsOf(grants.of(sessionId)));
+}, 60_000).unref();
+link.ready(server.port);
+log('ready', { port: server.port, engine: path.basename(enginePath), node: process.version, exe: process.execPath, main: process.argv[1], build: build.number });
+keepRunning(log);
+
+function keep(): void {
+  try {
+    applyKeepRules(config.dataDir);
+  } catch (error) {
+    log('keep-rules-failed', { error: String(error) });
+  }
+}
+keep();
+setInterval(keep, 24 * 60 * 60 * 1000).unref();

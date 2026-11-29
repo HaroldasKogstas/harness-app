@@ -1,0 +1,180 @@
+import type { Origin, Project } from './sessions.ts';
+import type { ProseWidth, TranscriptView } from './settings.ts';
+import type { PendingWait } from './waits.ts';
+import type { FilePart } from './draft.ts';
+import type { DiffCounts } from './diffs.ts';
+
+export const endTarget = ':end';
+
+export const finalReplyTarget = (direction: 'next' | 'previous', row: string): string => `:${direction}-final-reply:${row}`;
+
+export type ChatThinking = { kind: 'thinking'; id: string; text: string; ms: number | null };
+
+export type ChatNote = { kind: 'note'; id: string; text: string };
+
+export type SubagentLane = { agentId: string; type: string | null; name: string; uses: number; tokens: number | null; ms: number | null; running: boolean; now: string | null };
+
+export type ChatSubagent = SubagentLane & { tools: ChatToolCall[] };
+
+export type ChatToolCall = {
+  kind: 'tool';
+  id: string;
+  name: string;
+  label: string;
+  argument: string;
+  result: string | null;
+  error: boolean;
+  errorText: string | null;
+  quiet: boolean;
+  subagent: ChatSubagent | null;
+  details: string | null;
+  time: string | null;
+  outputFile: string | null;
+  tail: string[] | null;
+  images?: number;
+  activity?: string;
+  description?: string;
+};
+
+export type BackgroundKind = 'shell' | 'agent' | 'workflow' | 'monitor' | 'loop' | 'task';
+
+export type ChatBackgroundTask = { id: string; kind: BackgroundKind; title: string; startedAt: number | null; line: string | null; toolUseId: string | null; stoppable: boolean };
+
+export type ChatTask = { subject: string; active: string; status: string };
+
+export type ChatTasks = { kind: 'tasks'; id: string; done: number; total: number; now: string | null };
+
+export type ChatNotice = { kind: 'notice'; id: string; tone: 'info' | 'warn' | 'error'; text: string; resetsAt: number | null; signIn?: true };
+
+export type ChatInterrupt = { kind: 'interrupt'; id: string; time: string | null };
+
+export type ChatMessage = { kind: 'message'; id: string; from: string; text: string };
+
+export type ChatReport = { kind: 'report'; id: string; title: string; text: string; time: string | null };
+
+export type ChatChild = { kind: 'child'; id: string; sessionId: string; name: string };
+
+export type ChatHooks = { kind: 'hooks'; id: string; text: string };
+
+export type ChatCompaction = { kind: 'compaction'; id: string; preTokens: number | null; postTokens: number | null; ms: number | null; trigger: string | null; summary: string };
+
+export type ChatLine = { kind: 'line'; id: string; line: string };
+
+export type ChatSidePath = { kind: 'side-path'; id: string; count: number; time: string | null; rows: ChatRow[] };
+
+export type ChatGap = { kind: 'gap'; id: string; part: number; text: string };
+
+export type ChatForkMark = { kind: 'fork-mark'; id: string; source: string; name: string; time: string | null; at: string | null };
+
+export type ChatForks = { kind: 'forks'; id: string; forks: Array<{ sessionId: string; name: string }> };
+
+export type ChatFocus = { id: number; row: string; offset: number | null; open: boolean; folds?: string[]; mark?: string };
+
+export type FindHit = { target: string; row: string; mark: string; you?: true };
+
+export type WorkItem =
+  | ChatThinking
+  | ChatNote
+  | ChatToolCall
+  | ChatTasks
+  | ChatNotice
+  | ChatInterrupt
+  | ChatMessage
+  | ChatReport
+  | ChatChild
+  | ChatHooks
+  | ChatCompaction
+  | ChatLine;
+
+export type WorkCounts = { tools: number; subagents: number; thinking: number; thinkingMs: number; errors: number };
+
+export type ChatFile = { path: string; name: string; image: boolean; caption: string | null; size: number | null; mtime: number | null; exists: boolean; width?: number; height?: number };
+
+export type ChatLinkTarget = { path: string; exists: boolean; folder?: boolean; line?: number };
+
+export type ChatTurn = {
+  kind: 'turn';
+  id: string;
+  work: WorkItem[];
+  counts: WorkCounts;
+  reply: string;
+  end: 'reply' | 'api-error' | 'interrupt' | null;
+  ms: number | null;
+  started: string | null;
+  model: string | null;
+  effort?: string;
+  fast?: true;
+  finished: string | null;
+  outputTokens: number | null;
+  replyKind?: 'final' | 'only' | 'interim';
+  endLine?: string;
+  changes?: DiffCounts;
+  files?: ChatFile[];
+  links?: Record<string, ChatLinkTarget>;
+};
+
+export type ChatPrompt = { kind: 'prompt'; id: string; text: string; time: string | null; pastes: string[]; files?: FilePart[]; images?: number };
+
+export type ChatCommand = { kind: 'command'; id: string; command: string; output: string; time: string | null };
+
+export type ChatShell = { kind: 'shell'; id: string; command: string; output: string; error: boolean; time: string | null; folder: string | null };
+
+export type ChatRow =
+  | ChatPrompt
+  | ChatTurn
+  | ChatCommand
+  | ChatShell
+  | ChatReport
+  | ChatMessage
+  | ChatChild
+  | ChatNotice
+  | ChatInterrupt
+  | ChatHooks
+  | ChatCompaction
+  | ChatGap
+  | ChatSidePath
+  | ChatForkMark
+  | ChatForks
+  | ChatLine;
+
+export type ChatModel = { start: string | null; version: string | null; branch: string | null; rows: ChatRow[]; tasks: ChatTask[] };
+
+export type ChatChildSession = { sessionId: string; name: string; created: number | null };
+
+export type ChatHeader = { project: Project | null; branch: string | null; origin: Origin; start: string | null; version: string | null };
+
+export type ChatUpdate = { header: ChatHeader | null; tasks?: ChatTask[]; background?: ChatBackgroundTask[]; rows: ChatRow[]; order: string[]; live: ChatLive | null; focus: ChatFocus | null; view: TranscriptView; width: ProseWidth };
+
+export type ChatWaiting = { kind: PendingWait['kind']; text: string };
+
+export type ChatActivity = { text: string; since: number | null };
+
+export type ChatLive = { startedAt: number; outputTokens: number; now: string | null; reply: string; toolSeconds: number | null; waiting: ChatWaiting | null; activity: ChatActivity | null; compacting?: true };
+
+export type OpenAt =
+  | { kind: 'message' | 'prompt' | 'notice' | 'turn'; uuid: string }
+  | { kind: 'tool'; toolUseId: string }
+  | { kind: 'card' }
+  | { kind: 'hit'; query: string };
+
+export function jumpOf(at: string | OpenAt): { target: string } | { find: string } {
+  if (typeof at === 'string') return { target: at };
+  switch (at.kind) {
+    case 'hit':
+      return { find: at.query };
+    case 'card':
+      return { target: ':end' };
+    case 'tool':
+      return { target: `item:${at.toolUseId}` };
+    case 'turn':
+      return { target: `turn:${at.uuid}` };
+    default:
+      return { target: at.uuid };
+  }
+}
+
+export type ToolResultPart = { kind: 'text'; text: string } | { kind: 'image'; mime: string; src: string };
+
+export type ToolFile = { path: string; name: string; size: number | null; mime: string; src: string };
+
+export type ToolDetail = { input: Record<string, unknown>; result: ToolResultPart[] | null; error: boolean; meta: Record<string, unknown> | null; files: ToolFile[] };

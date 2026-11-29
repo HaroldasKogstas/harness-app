@@ -1,0 +1,220 @@
+import { z } from 'zod';
+import { claudeCodeChoice, effortLevels, lastUsedChoice, permissionModes } from './launch.ts';
+import { ListSort } from './list-sort.ts';
+import { defaultActivityPhrases } from './activity-phrases.ts';
+import { waterLooks } from './water-looks.ts';
+
+export { waterLooks, type WaterLook } from './water-looks.ts';
+
+export const zoomSteps = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500] as const;
+
+export type Zoom = (typeof zoomSteps)[number];
+
+export const previewHeights = [100, 150, 200, 300, 400, 500, 600, 800, 1000] as const;
+
+export type PreviewHeight = (typeof previewHeights)[number];
+
+export function stepPreviewHeight(height: PreviewHeight, step: 'bigger' | 'smaller'): PreviewHeight {
+  const index = previewHeights.indexOf(height) + (step === 'bigger' ? 1 : -1);
+  return previewHeights[Math.min(Math.max(index, 0), previewHeights.length - 1)] ?? 400;
+}
+
+export const defaultZoom: Zoom = 100;
+
+export const ZoomStep = z.enum(['in', 'out', 'reset']);
+
+export type ZoomStep = z.infer<typeof ZoomStep>;
+
+export function stepZoom(zoom: Zoom, step: ZoomStep): Zoom {
+  if (step === 'reset') return defaultZoom;
+  const index = zoomSteps.indexOf(zoom) + (step === 'in' ? 1 : -1);
+  return zoomSteps[Math.min(Math.max(index, 0), zoomSteps.length - 1)] ?? defaultZoom;
+}
+
+export function zoomFactor(zoom: Zoom): number {
+  if (zoom === 33) return 1 / 3;
+  if (zoom === 67) return 2 / 3;
+  return zoom / 100;
+}
+
+export const panelNames = ['sidebar', 'main', 'pane', 'terminal', 'rail', 'statusLine'] as const;
+
+export type PanelName = (typeof panelNames)[number];
+
+export const PanelZooms = z.partialRecord(z.enum(panelNames), z.literal(zoomSteps));
+
+export type PanelZooms = z.infer<typeof PanelZooms>;
+
+export function stepPanelZoom(zooms: PanelZooms, panel: PanelName, step: Exclude<ZoomStep, 'reset'>): PanelZooms {
+  const next = stepZoom(zooms[panel] ?? defaultZoom, step);
+  const rest = Object.fromEntries(Object.entries(zooms).filter(([name]) => name !== panel));
+  return next === defaultZoom ? rest : { ...rest, [panel]: next };
+}
+
+export const TranscriptView = z.enum(['normal', 'thinking', 'verbose']);
+
+export type TranscriptView = z.infer<typeof TranscriptView>;
+
+export const ProseWidth = z.enum(['text', 'full']);
+
+export type ProseWidth = z.infer<typeof ProseWidth>;
+
+export const Grouping = z.enum(['project', 'none']);
+
+export const SessionSort = z.object({ by: z.enum(['activity', 'created', 'viewed', 'length', 'name']), direction: z.enum(['desc', 'asc']) });
+
+export type SessionSort = z.infer<typeof SessionSort>;
+
+export const ProjectSort = z.enum(['name', 'activity', 'drag']);
+
+export const FilterMode = z.enum(['both', 'projects', 'sessions']);
+
+export type FilterMode = z.infer<typeof FilterMode>;
+
+export const flairNames = ['origin', 'activity', 'project', 'worktree', 'created', 'device', 'imported'] as const;
+
+export type Flair = (typeof flairNames)[number];
+
+export const Flairs = z.partialRecord(z.enum(flairNames), z.boolean());
+
+export const Shell = z.enum(['powershell', 'git-bash', 'cmd']);
+
+export type Shell = z.infer<typeof Shell>;
+
+export const defaultRail = ['session-rail.context', 'session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs'];
+
+export const mapPart = 'lot-map.map';
+
+export const flamePart = 'flame-chart.flame';
+
+export const defaultRailLayout = [[mapPart, flamePart], defaultRail];
+
+export const defaultRailParts = ['info', mapPart, flamePart];
+
+export const railColumnLimit = 6;
+
+export const RailLayout = z.union([z.array(z.array(z.string())).max(railColumnLimit), z.array(z.string()).transform((flat) => [[mapPart], flat])]);
+
+export const statusRowBreak = '|';
+
+export const defaultStatusLine = [
+  'status-line.session',
+  'status-line.git',
+  'status-line.model',
+  'status-line.memory',
+  'status-line.cost',
+  'status-line.session-clock',
+  'status-line.5-hour',
+  'status-line.weekly',
+  statusRowBreak,
+  'status-line.context',
+  'status-line.tokens',
+];
+
+export const moduleSizes = ['1x1', '2x1', '1x2', '2x2'] as const;
+
+export type ModuleSizeName = (typeof moduleSizes)[number];
+
+export const liveLooks = ['breath', 'ripple', 'orbit', 'wave', 'bars', 'arc', 'morph', 'heartbeat', 'scan', 'radar', 'ember', 'frame'] as const;
+
+export type LiveLook = (typeof liveLooks)[number];
+
+export const dotLooks = ['breath', 'ripple', 'orbit', 'morph', 'heartbeat', 'ember', 'frame'] as const satisfies readonly LiveLook[];
+
+export type DotLook = (typeof dotLooks)[number];
+
+export const taskbarLooks = ['breath', 'ripple', 'morph', 'heartbeat', 'none'] as const satisfies ReadonlyArray<DotLook | 'none'>;
+
+export type TaskbarLook = (typeof taskbarLooks)[number];
+
+export const tabDesigns = ['classic', 'top-row', 'icon-row', 'one-line', 'marks-first', 'edge'] as const;
+
+export type TabDesign = (typeof tabDesigns)[number];
+
+export const thinkingVideos = ['off', 'background', 'block'] as const;
+
+export type ThinkingVideo = (typeof thinkingVideos)[number];
+
+export { defaultActivityPhrases };
+
+export const defaultKeepGoingPrompt = 'Keep going. Continue the work that is left. If you wait for something, start the wait again. If all work is done, or if you need the user, say so in one line and turn Keep going off with: npm run keep-going -- off';
+
+export const keepGoingMinuteChoices = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240] as const;
+
+export const Settings = z.object({
+  port: z.number().int().min(1).max(65535).default(47800),
+  pipeName: z.string().regex(/^\\\\[.?]\\pipe\\/).optional(),
+  claudeFolder: z.string().min(1).optional(),
+  extensions: z.record(z.string(), z.boolean()).default({}),
+  zoom: z.literal(zoomSteps).default(defaultZoom),
+  panelZoom: PanelZooms.default({}),
+  mergeTopBar: z.boolean().default(true),
+  tabDesign: z.enum(tabDesigns).default('classic'),
+  grouping: Grouping.default('project'),
+  sessionSort: SessionSort.default({ by: 'activity', direction: 'desc' }),
+  projectSort: ProjectSort.default('name'),
+  flairs: Flairs.default({}),
+  sessionsPerProject: z.union([z.number().int().min(1).max(50), z.literal('all')]).default(5),
+  showArchived: z.boolean().default(false),
+  filterMode: FilterMode.default('both'),
+  filterActive: z.boolean().default(false),
+  filterUnread: z.boolean().default(false),
+  listSorts: z.record(z.string(), ListSort).default({}),
+  defaultTranscriptView: TranscriptView.default('normal'),
+  proseWidth: ProseWidth.default('text'),
+  imagePreviewHeight: z.literal(previewHeights).default(400),
+  chatWrap: z.boolean().default(true),
+  snippetWrap: z.boolean().default(false),
+  snippetLineNumbers: z.boolean().default(false),
+  spellCheck: z.boolean().default(true),
+  activityPhrases: z.array(z.string()).default(defaultActivityPhrases),
+  spinnerAnimation: z.enum(liveLooks).default('breath'),
+  runningDotAnimation: z.enum(dotLooks).default('breath'),
+  taskbarAnimation: z.enum(taskbarLooks).default('breath'),
+  glyphWater: z.boolean().default(true),
+  glyphWaterLook: z.enum(waterLooks).default('waves-2'),
+  thinkingVideo: z.enum(thinkingVideos).default('background'),
+  statusLine: z.array(z.string()).default(defaultStatusLine),
+  moduleOptions: z.record(z.string(), z.record(z.string(), z.string())).default({}),
+  moduleSizes: z.record(z.string(), z.enum(moduleSizes)).default({}),
+  railLayout: RailLayout.default(defaultRailLayout),
+  defaultModel: z.string().min(1).default(claudeCodeChoice),
+  defaultEffort: z.enum([claudeCodeChoice, lastUsedChoice, ...effortLevels]).default(claudeCodeChoice),
+  defaultPermissionMode: z.enum([claudeCodeChoice, lastUsedChoice, ...permissionModes]).default(claudeCodeChoice),
+  defaultShell: Shell.default('powershell'),
+  riderPath: z.string().min(1).nullable().default(null),
+  keepGoingMinutes: z.number().int().min(1).max(240).default(10),
+  keepGoingPrompt: z.string().trim().min(1).default(defaultKeepGoingPrompt),
+  sessionNames: z.boolean().default(true),
+  sessionNameModel: z.string().trim().min(1).default('haiku'),
+  extensionSettings: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+});
+
+export type Settings = z.infer<typeof Settings>;
+
+export const defaultSettings: Settings = Settings.parse({});
+
+export const isDefault = (key: keyof Settings, value: unknown): boolean => JSON.stringify(value) === JSON.stringify(defaultSettings[key]);
+
+export const handEditKeys = ['port', 'pipeName', 'claudeFolder'] as const;
+
+export type PageSettings = Omit<Settings, (typeof handEditKeys)[number]>;
+
+export type PageKey = keyof PageSettings;
+
+export const pageKeys = Object.keys(Settings.shape).filter((key): key is PageKey => !(handEditKeys as readonly string[]).includes(key));
+
+export function pageSettings(settings: Settings): PageSettings {
+  const { port: _port, pipeName: _pipeName, claudeFolder: _claudeFolder, ...page } = settings;
+  return page;
+}
+
+export function flairOn(settings: Pick<Settings, 'flairs' | 'grouping'>, flair: Flair): boolean {
+  return settings.flairs[flair] ?? (flair === 'project' ? settings.grouping === 'none' : flair !== 'created' && flair !== 'device');
+}
+
+export function offExtensions(settings: Settings): string[] {
+  return Object.entries(settings.extensions)
+    .filter(([, on]) => !on)
+    .map(([name]) => name);
+}

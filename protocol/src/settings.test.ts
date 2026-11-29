@@ -1,0 +1,107 @@
+import { expect, test } from 'vitest';
+import { defaultActivityPhrases, defaultKeepGoingPrompt, defaultRail, defaultRailLayout, defaultStatusLine, Settings, stepPanelZoom, stepZoom, zoomFactor } from './settings.ts';
+
+test('gives the default of each key that settings.json does not give', () => {
+  expect(Settings.parse({})).toEqual({
+    port: 47800,
+    extensions: {},
+    zoom: 100,
+    panelZoom: {},
+    mergeTopBar: true,
+    tabDesign: 'classic',
+    grouping: 'project',
+    sessionSort: { by: 'activity', direction: 'desc' },
+    projectSort: 'name',
+    flairs: {},
+    sessionsPerProject: 5,
+    showArchived: false,
+    filterMode: 'both',
+    filterActive: false,
+    filterUnread: false,
+    listSorts: {},
+    defaultTranscriptView: 'normal',
+    proseWidth: 'text',
+    imagePreviewHeight: 400,
+    chatWrap: true,
+    snippetWrap: false,
+    snippetLineNumbers: false,
+    spellCheck: true,
+    activityPhrases: defaultActivityPhrases,
+    spinnerAnimation: 'breath',
+    runningDotAnimation: 'breath',
+    taskbarAnimation: 'breath',
+    glyphWater: true,
+    glyphWaterLook: 'waves-2',
+    thinkingVideo: 'background',
+    statusLine: defaultStatusLine,
+    moduleOptions: {},
+    moduleSizes: {},
+    railLayout: defaultRailLayout,
+    defaultModel: 'claude-code',
+    defaultEffort: 'claude-code',
+    defaultPermissionMode: 'claude-code',
+    defaultShell: 'powershell',
+    riderPath: null,
+    keepGoingMinutes: 10,
+    keepGoingPrompt: defaultKeepGoingPrompt,
+    sessionNames: true,
+    sessionNameModel: 'haiku',
+    extensionSettings: {},
+  });
+});
+
+test('the rail layout is a list of columns, and an old flat list becomes the right column with the Map in a new left column', () => {
+  expect(defaultRailLayout).toEqual([['lot-map.map', 'flame-chart.flame'], defaultRail]);
+  expect(Settings.parse({ railLayout: [['session-rail.mcp'], ['lot-map.map', 'session-rail.context']] }).railLayout).toEqual([['session-rail.mcp'], ['lot-map.map', 'session-rail.context']]);
+  expect(Settings.parse({ railLayout: ['session-rail.outputs', 'session-rail.context'] }).railLayout).toEqual([['lot-map.map'], ['session-rail.outputs', 'session-rail.context']]);
+  expect(Settings.safeParse({ railLayout: [[], [], [], [], [], [], []] }).success).toBe(false);
+  expect(Settings.safeParse({ railLayout: [['a'], 'b'] }).success).toBe(false);
+});
+
+test('accepts only a named pipe as the pipe name', () => {
+  expect(Settings.safeParse({ pipeName: '47801' }).success).toBe(false);
+  expect(Settings.safeParse({ pipeName: '\\\\.\\pipe\\harness-test-1' }).success).toBe(true);
+  expect(Settings.safeParse({ pipeName: '\\\\?\\pipe\\harness-test-1' }).success).toBe(true);
+});
+
+test('zoom in and zoom out move one Chromium zoom step', () => {
+  expect(stepZoom(100, 'in')).toBe(110);
+  expect(stepZoom(110, 'in')).toBe(125);
+  expect(stepZoom(25, 'in')).toBe(33);
+  expect(stepZoom(400, 'in')).toBe(500);
+  expect(stepZoom(100, 'out')).toBe(90);
+  expect(stepZoom(67, 'out')).toBe(50);
+  expect(stepZoom(33, 'out')).toBe(25);
+});
+
+test('the zoom stops at 25% and at 500%', () => {
+  expect(stepZoom(25, 'out')).toBe(25);
+  expect(stepZoom(500, 'in')).toBe(500);
+});
+
+test('reset goes back to 100% from any step', () => {
+  expect(stepZoom(25, 'reset')).toBe(100);
+  expect(stepZoom(500, 'reset')).toBe(100);
+  expect(stepZoom(100, 'reset')).toBe(100);
+});
+
+test('the zoom factor of 33% and 67% is one third and two thirds, as in Chromium', () => {
+  expect(zoomFactor(100)).toBe(1);
+  expect(zoomFactor(125)).toBe(1.25);
+  expect(zoomFactor(33)).toBe(1 / 3);
+  expect(zoomFactor(67)).toBe(2 / 3);
+});
+
+test('settings.json takes only a Chromium zoom step as the zoom', () => {
+  expect(Settings.safeParse({ zoom: 175 }).success).toBe(true);
+  expect(Settings.safeParse({ zoom: 120 }).success).toBe(false);
+  expect(Settings.safeParse({ zoom: 600 }).success).toBe(false);
+});
+
+test('a panel zoom moves one Chromium zoom step, and settings.json keeps only the panels that are not at 100%', () => {
+  expect(stepPanelZoom({}, 'sidebar', 'in')).toEqual({ sidebar: 110 });
+  expect(stepPanelZoom({ sidebar: 110, rail: 90 }, 'sidebar', 'out')).toEqual({ rail: 90 });
+  expect(stepPanelZoom({ main: 500 }, 'main', 'in')).toEqual({ main: 500 });
+  expect(Settings.parse({ panelZoom: { statusLine: 150 } }).panelZoom).toEqual({ statusLine: 150 });
+  expect(Settings.safeParse({ panelZoom: { sidebar: 120 } }).success).toBe(false);
+});

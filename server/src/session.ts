@@ -1,0 +1,717 @@
+import type { ContextDetail, FinishedTask, McpServerView, TaskKind, TaskList } from '@harness/extension-api';
+
+const taskKind = (type: string | undefined): TaskKind =>
+  type === undefined ? 'task' : type.includes('bash') || type.includes('shell') ? 'shell' : type.includes('agent') ? 'agent' : type.includes('workflow') ? 'workflow' : type.includes('monitor') ? 'monitor' : type.includes('loop') ? 'loop' : 'task';
+
+const taskOutputBytes = 8192;
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import {
+  query,
+  type AccountInfo,
+  type ModelInfo,
+  type PermissionMode,
+  type ElicitationRequest,
+  type ElicitationResult,
+  type UserDialogRequest,
+  type UserDialogResult,
+  type PermissionResult,
+  type PermissionUpdate,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+  type SpawnedProcess,
+  type SpawnOptions,
+} from '@anthropic-ai/claude-agent-sdk/core';
+import { applySessionEvent, emptySession, type SessionEvent, type SessionView } from '@harness/protocol';
+import type { ChatLive } from '@harness/protocol/chat';
+import { liveOf, nextLive, startLive, type LiveState } from './chat/live-turn.ts';
+import { draftText, fileKind, isShell, type DraftPart, type FilePart } from '@harness/protocol/draft';
+import { mentionText } from '@harness/protocol/mentions';
+import type { LaunchChange, LaunchOptions } from '@harness/protocol/launch';
+import type { FormField, PendingWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
+import type { ContextUsage } from './context.ts';
+import type { Grants } from './grants.ts';
+import type { SentPrompts } from './sent-prompts.ts';
+import type { TurnRecords } from './turn-records.ts';
+import type { SlashCommand } from '@harness/protocol/slash';
+import { toolWaitKind, type HarnessStateInput } from './states/session-states.ts';
+import { callEach } from './listeners.ts';
+import { targetOf, waitText } from './wait-text.ts';
+
+export type DialogChange = { kind: 'reload' } | { kind: 'mcp'; server: string } | { kind: 'login' };
+
+export type SessionLaunch = Partial<Omit<LaunchOptions, 'cwd'>>;
+
+function contentOf(text: string, parts: readonly DraftPart[]): string | Array<Record<string, unknown>> {
+  const files = parts.filter((part): part is FilePart => part.kind === 'file');
+  if (files.length === 0) return text;
+  const slash = (file: string): string => file.replaceAll('\\', '/');
+  const named = files.filter((file) => fileKind(file) !== 'image').map((file) => (fileKind(file) === 'audio' ? slash(file.path) : mentionText(slash(file.path))));
+  const images = files.filter((file) => fileKind(file) === 'image').flatMap((file) => {
+    try {
+      return [{ type: 'image', source: { type: 'base64', media_type: file.mime, data: fs.readFileSync(file.path).toString('base64') } }];
+    } catch {
+      return [];
+    }
+  });
+  const body = [text, named.join(' ')].filter((item) => item !== '').join('\n\n');
+  return images.length === 0 ? body : [...images, ...(body === '' ? [] : [{ type: 'text', text: body }])];
+}
+
+export type SessionOptions = {
+  enginePath: string;
+  cwd: string;
+  launch?: SessionLaunch;
+  sentPrompts: Pick<SentPrompts, 'record'>;
+  grants: Pick<Grants, 'add'>;
+  spawn: (options: SpawnOptions, sessionId: string, attach?: boolean, cut?: () => boolean) => SpawnedProcess;
+  attach?: string;
+  onLaunchChange?: (sessionId: string, change: LaunchChange) => void;
+  attachIdle?: boolean;
+  lostPrompt?: () => { parts: DraftPart[] } | null;
+  askedAt?: (sessionId: string, toolUseId: string) => string | null;
+  mcpOff?: () => string[];
+  taskStart?: (sessionId: string, taskId: string) => number;
+  onTasks?: (sessionId: string) => void;
+  resume?: string;
+  resumeAt?: string;
+  cut?: number;
+  allowedTools?: string[];
+  records: Pick<TurnRecords, 'start' | 'tool' | 'end'>;
+  onCut: (sessionId: string) => void;
+  onGone?: (sessionId: string) => void;
+  onTurnEdge: (sessionId: string, edge: 'tools' | 'end') => void;
+  onCommands?: (commands: readonly SlashCommand[]) => void;
+  onAccount?: (account: AccountInfo) => void;
+  onModels?: (models: readonly ModelInfo[]) => void;
+  onContextUsage?: (sessionId: string, usage: ContextUsage) => void;
+  onStart: (sessionId: string) => void;
+  onRateLimit: (info: unknown, sessionId: string) => void;
+  onMessage?: (sessionId: string, message: SDKMessage) => void;
+  states: (sessionId: string) => HarnessStateInput;
+  onShell?: (sessionId: string, command: string, cwd: string) => void;
+};
+
+export type Session = {
+  id: string;
+  view(): SessionView;
+  send(parts: readonly DraftPart[], from?: 'harness'): boolean;
+  queue(uuid: string, parts: readonly DraftPart[], priority: 'next' | 'now'): boolean;
+  append(messages: ReadonlyArray<{ text: string; query: boolean }>): void;
+  cancel(uuid: string): void;
+  interrupt(): void;
+  answer(id: string, answer: WaitAnswer): boolean;
+  mode(mode: PermissionMode): void;
+  change(change: SessionLaunch): void;
+  busy(): boolean;
+  hold(): 'turn' | 'task' | null;
+  untaken(): DraftPart[];
+  generateTitle(description: string): void;
+  rewindFiles(promptUuid: string): Promise<string | null>;
+  live(): ChatLive | null;
+  onLive(listener: () => void): () => void;
+  subscribe(listener: (event: SessionEvent) => void): () => void;
+  afterDialog(change: DialogChange): Promise<void>;
+  contextDetail(): Promise<ContextDetail | null>;
+  mcp(): Promise<McpServerView[] | null>;
+  tasks(): TaskList | null;
+  stopTask(taskId: string): Promise<void>;
+  taskOutput(taskId: string): Promise<string>;
+  mcpReconnect(name: string): Promise<void>;
+  mcpToggle(name: string, enabled: boolean): Promise<void>;
+  close(requested?: boolean): Promise<void>;
+};
+
+const signIn = 'Sign in with `claude auth login`.';
+
+const firstLine = (value: string): string => value.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
+
+function outcomeOf(wait: PendingWait, answer: WaitAnswer): string {
+  if (answer === 'deny' || (typeof answer === 'object' && 'text' in answer)) return 'Denied';
+  if (wait.kind === 'plan' || wait.kind === 'goal') return 'Approved';
+  return wait.kind === 'permission' ? 'Allowed' : 'Answered';
+}
+
+function resultText(message: { result?: string; errors?: string[] }): string {
+  return firstLine(message.errors?.[0] ?? message.result ?? '');
+}
+
+type Pending = { wait: PendingWait; answer(answer: WaitAnswer): void };
+
+const record = (value: unknown): Record<string, unknown> => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+function questionsOf(input: Record<string, unknown>): WaitQuestion[] {
+  return (Array.isArray(input.questions) ? input.questions : []).map((item) => {
+    const question = record(item);
+    const options = (Array.isArray(question.options) ? question.options : []).map((option) => ({ label: text(record(option).label), description: text(record(option).description) }));
+    return { question: text(question.question), header: text(question.header), options, multiSelect: question.multiSelect === true };
+  });
+}
+
+function planOf(input: Record<string, unknown>, fallback: string): string {
+  if (text(input.plan).trim() !== '') return text(input.plan);
+  try {
+    return fs.readFileSync(text(input.planFilePath), 'utf8');
+  } catch {
+    return fallback;
+  }
+}
+
+function fieldsOf(schema: Record<string, unknown> | undefined, order: readonly string[] = []): FormField[] {
+  const properties = record(schema?.properties);
+  const required = Array.isArray(schema?.required) ? schema.required : [];
+  const names = [...new Set([...order, ...Object.keys(properties)])].filter((name) => name in properties);
+  return names.map((name) => {
+    const property = record(properties[name]);
+    const choices = Array.isArray(property.enum) ? property.enum.map(String) : [];
+    const type = choices.length > 0 ? 'choice' : property.type === 'boolean' ? 'boolean' : property.type === 'number' || property.type === 'integer' ? 'number' : 'text';
+    return { name, title: text(property.title) || name, description: text(property.description) || null, type, choices, required: required.includes(name) };
+  });
+}
+
+function loginProblem(account: AccountInfo): string | null {
+  if (account.apiKeySource !== undefined && account.apiKeySource !== 'none') {
+    return `The Engine uses an API key (${account.apiKeySource}), not the plan login. ${signIn}`;
+  }
+  if (!account.subscriptionType) return `The Engine is not on the plan login. ${signIn}`;
+  return null;
+}
+
+const kinds = new Set<unknown>(['used', 'free', 'buffer', 'deferred']);
+
+function rowsOf<T>(value: unknown, row: (item: Record<string, unknown>) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    const found = typeof item === 'object' && item !== null ? row(item as Record<string, unknown>) : null;
+    return found === null ? [] : [found];
+  });
+}
+
+export function toolUseTime(text: string, toolUseId: string): string | null {
+  const key = `"id":"${toolUseId}"`;
+  for (const raw of text.split('\n').reverse()) {
+    if (!raw.includes(key)) continue;
+    try {
+      const line = JSON.parse(raw) as { type?: unknown; timestamp?: unknown };
+      if (line.type === 'assistant' && typeof line.timestamp === 'string') return line.timestamp;
+    } catch {}
+  }
+  return null;
+}
+
+export function createSession(options: SessionOptions): Session {
+  const sessionId = options.attach ?? options.resume ?? randomUUID();
+  const untaken = new Map<string, readonly DraftPart[]>();
+  let directories = options.launch?.additionalDirectories ?? [];
+  const quiet = (call: Promise<unknown> | undefined): void => void call?.catch(() => {});
+  const storeLaunch = (change: LaunchChange): void => options.onLaunchChange?.(sessionId, change);
+  let tasks = 0;
+  const state = options.states(sessionId);
+  let limitHit = false;
+  let interrupted = false;
+  const listeners = new Set<(event: SessionEvent) => void>();
+  const liveListeners = new Set<() => void>();
+  let live: LiveState | null = null;
+  const prompts: SDKUserMessage[] = [];
+  let view = emptySession;
+  const held: Array<{ text: string; query: boolean }> = [];
+  let open = false;
+  let opened: () => void = () => {};
+  const ready = new Promise<void>((resolve) => (opened = resolve));
+  let ended = false;
+  let wake: (() => void) | undefined;
+  let engine: Query | undefined;
+  const taskFacts = new Map<string, { kind: TaskKind; name: string; lastTool: string | null; summary: string | null; toolUseId?: string }>();
+  let runningTasks: string[] = [];
+  let finishedTasks: FinishedTask[] = [];
+  let running: Promise<void> | undefined;
+  const pending = new Map<string, Pending>();
+  let spawned: SpawnedProcess | undefined;
+  let cut = true;
+  let startMode: PermissionMode | undefined = options.launch?.permissionMode ?? undefined;
+
+  function emit(message: SessionEvent): void {
+    view = applySessionEvent(view, message);
+    callEach(listeners, [message]);
+  }
+
+  function busy(): boolean {
+    return view.state === 'running' || pending.size > 0 || tasks > 0;
+  }
+
+  function end(): void {
+    ended = true;
+    cut = busy();
+    wake?.();
+    engine?.close();
+  }
+
+  function stop(reason: string): void {
+    if (view.state !== 'stopped') {
+      emit({ type: 'stopped', reason });
+      state.stopped('error', reason);
+    }
+    options.records.end(sessionId);
+    end();
+  }
+
+  async function* input(): AsyncGenerator<SDKUserMessage> {
+    for (;;) {
+      const prompt = open ? prompts.shift() : undefined;
+      if (prompt !== undefined) {
+        untaken.delete(prompt.uuid ?? '');
+        yield prompt;
+      }
+      else if (ended) return;
+      else await new Promise<void>((resolve) => (wake = resolve));
+    }
+  }
+
+  function setLive(next: LiveState | null): void {
+    if (next === live) return;
+    live = next;
+    callEach(liveListeners, []);
+  }
+
+  function waitsChanged(): void {
+    const waits = [...pending.values()].map((item) => item.wait);
+    emit({ type: 'waits', waits });
+    const first = waits[0];
+    const waiting = first === undefined ? null : { kind: first.kind, text: first.kind === 'permission' ? (first.target ?? first.tool) : first.kind === 'question' ? (first.questions[0]?.question ?? '') : first.kind === 'form' ? first.message : first.kind === 'plan' ? (first.plan.split('\n')[0] ?? '') : first.goal };
+    if (live !== null) setLive({ ...live, waiting });
+  }
+
+  function hold<T>(wait: PendingWait, signal: AbortSignal, stopped: T, answer: (answer: WaitAnswer) => T): Promise<T> {
+    return new Promise((resolve) => {
+      const done = (result: T, outcome: string | null): void => {
+        if (!pending.delete(wait.id)) return;
+        state.answered(outcome);
+        waitsChanged();
+        resolve(result);
+      };
+      pending.set(wait.id, { wait, answer: (given) => done(answer(given), outcomeOf(wait, given)) });
+      waitsChanged();
+      signal.addEventListener('abort', () => done(stopped, null), { once: true });
+    });
+  }
+
+  function permission(tool: string, input: Record<string, unknown>, rules: PermissionUpdate[], answer: WaitAnswer): PermissionResult {
+    if (answer === 'deny' && toolWaitKind(tool) === 'plan') return { behavior: 'deny', message: 'The user wants to keep planning.' };
+    if (answer === 'deny') {
+      interrupted = true;
+      return { behavior: 'deny', message: 'The user said no to this tool call.', interrupt: true };
+    }
+    if (answer === 'once') return { behavior: 'allow', updatedInput: input };
+    if (answer === 'session' || answer === 'always') {
+      const kept = answer === 'session' ? rules.map((rule) => ({ ...rule, destination: 'session' as const })) : rules;
+      if (answer === 'session') {
+        options.grants.add(sessionId, kept);
+        const mode = kept.flatMap((rule) => (rule.type === 'setMode' ? [rule.mode] : [])).at(-1);
+        const added = kept.flatMap((rule) => (rule.type === 'addDirectories' ? rule.directories : [])).filter((folder) => !directories.includes(folder));
+        if (mode !== undefined) storeLaunch({ permissionMode: mode });
+        if (added.length > 0) {
+          directories = [...directories, ...added];
+          storeLaunch({ additionalDirectories: directories });
+        }
+      }
+      return { behavior: 'allow', updatedInput: input, updatedPermissions: kept };
+    }
+    if (answer === 'approve') return { behavior: 'allow', updatedInput: input };
+    if ('approve' in answer) {
+      if (answer.approve === 'clear') {
+        interrupted = true;
+        return { behavior: 'deny', message: 'The user approved the plan with a clear context.', interrupt: true };
+      }
+      const plan = answer.plan === undefined ? input : { ...input, plan: answer.plan };
+      storeLaunch({ permissionMode: answer.approve === 'auto' ? 'acceptEdits' : 'default' });
+      return { behavior: 'allow', updatedInput: plan, updatedPermissions: [{ type: 'setMode', mode: answer.approve === 'auto' ? 'acceptEdits' : 'default', destination: 'session' }] };
+    }
+    if ('answers' in answer && toolWaitKind(tool) === 'question') return { behavior: 'allow', updatedInput: { ...input, answers: answer.answers } };
+    return { behavior: 'deny', message: 'text' in answer ? answer.text : 'The user did not answer.' };
+  }
+
+  function dialog(request: UserDialogRequest, requestId: string, signal: AbortSignal): Promise<UserDialogResult> {
+    if (request.dialogKind !== 'goal_proposal') return Promise.resolve({ behavior: 'cancelled' });
+    const goal = text(request.payload.condition);
+    state.waiting('plan', `Goal: ${goal}`);
+    return hold<UserDialogResult>({ kind: 'goal', id: requestId, goal }, signal, { behavior: 'cancelled' }, (answer) => ({ behavior: 'completed', result: { approved: answer === 'approve', explicit: true } }));
+  }
+
+  function elicitation(request: ElicitationRequest, requestId: string, signal: AbortSignal): Promise<ElicitationResult> {
+    state.waiting('question', `${request.serverName}: ${request.message}`);
+    const wait: PendingWait = { kind: 'form', id: requestId, server: request.serverName, message: request.message, fields: fieldsOf(request.requestedSchema), url: request.mode === 'url' ? (request.url ?? null) : null };
+    return hold<ElicitationResult>(wait, signal, { action: 'cancel' }, (answer) => (typeof answer === 'object' && 'content' in answer ? { action: 'accept', content: answer.content } : { action: 'decline' }));
+  }
+
+  function begin(text: string): void {
+    emit({ type: 'prompt', text });
+    state.prompt();
+    setLive(startLive(Date.now()));
+    options.records.start(sessionId);
+  }
+
+  function finish(outcome: 'done' | 'error' | 'limit' | 'stopped', text: string): void {
+    options.records.end(sessionId);
+    state.result(outcome, Date.now(), text);
+    limitHit = false;
+    interrupted = false;
+    setLive(null);
+    emit({ type: 'reply-end' });
+    for (const message of held.splice(0)) push(randomUUID(), [{ kind: 'text', text: message.text }], null, message.query);
+    options.onTurnEdge(sessionId, 'end');
+  }
+
+  function handle(message: SDKMessage): void {
+    if (view.state === 'stopped') return;
+    options.onMessage?.(sessionId, message);
+    if ((message.type === 'stream_event' || message.type === 'assistant') && message.parent_tool_use_id === null && view.state !== 'running') begin('');
+    setLive(nextLive(live, message, options.cwd));
+    if (message.type === 'system' && message.subtype === 'init' && message.apiKeySource !== 'none') {
+      stop(`The Engine uses an API key (apiKeySource: ${message.apiKeySource}), not the plan login. ${signIn}`);
+    } else if (message.type === 'stream_event' && message.parent_tool_use_id === null) {
+      const event = message.event;
+      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') emit({ type: 'reply-delta', text: event.delta.text });
+    } else if (message.type === 'rate_limit_event') {
+      if (message.rate_limit_info.status === 'rejected') limitHit = true;
+      options.onRateLimit(message.rate_limit_info, sessionId);
+    } else if (message.type === 'system' && message.subtype === 'commands_changed') {
+      options.onCommands?.(message.commands);
+    } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      tasks = message.tasks.length;
+      state.tasks(tasks);
+      runningTasks = message.tasks.map((task) => task.task_id);
+      for (const task of message.tasks) taskFacts.set(task.task_id, { ...taskFacts.get(task.task_id), kind: taskKind(task.task_type), name: task.description, lastTool: taskFacts.get(task.task_id)?.lastTool ?? null, summary: taskFacts.get(task.task_id)?.summary ?? null });
+      options.onTasks?.(sessionId);
+    } else if (message.type === 'system' && message.subtype === 'task_started') {
+      taskFacts.set(message.task_id, { kind: taskKind(message.task_type), name: message.description, lastTool: null, summary: null, ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }) });
+      options.taskStart?.(sessionId, message.task_id);
+      options.onTasks?.(sessionId);
+    } else if (message.type === 'system' && message.subtype === 'task_progress') {
+      const known = taskFacts.get(message.task_id);
+      taskFacts.set(message.task_id, { ...known, kind: known?.kind ?? 'task', name: known?.name ?? message.description, lastTool: message.last_tool_name ?? known?.lastTool ?? null, summary: message.summary ?? known?.summary ?? null });
+      options.onTasks?.(sessionId);
+    } else if (message.type === 'system' && message.subtype === 'task_notification') {
+      finishedTasks = [{ id: message.task_id, name: taskFacts.get(message.task_id)?.name ?? message.task_id, status: message.status, summary: message.summary, durationMs: message.usage?.duration_ms ?? null, outputFile: message.output_file }, ...finishedTasks.filter((task) => task.id !== message.task_id)];
+      options.onTasks?.(sessionId);
+    } else if (message.type === 'assistant' && message.parent_tool_use_id === null) {
+      for (const block of message.message.content) if (block.type === 'tool_use') options.records.tool(sessionId, block.id, 'runs');
+    } else if (message.type === 'user' && Array.isArray(message.message.content)) {
+      const results = message.message.content.filter((block) => typeof block === 'object' && block.type === 'tool_result');
+      for (const block of results) if (block.type === 'tool_result') options.records.tool(sessionId, block.tool_use_id, null);
+      if (results.length > 0 && message.parent_tool_use_id === null) options.onTurnEdge(sessionId, 'tools');
+    } else if (message.type === 'result') {
+      const failed = message.is_error || message.subtype !== 'success';
+      finish(interrupted ? 'stopped' : failed ? (limitHit ? 'limit' : 'error') : 'done', resultText(message));
+      const onContextUsage = options.onContextUsage;
+      if (onContextUsage !== undefined) {
+        engine
+          ?.getContextUsage({ detail: 'summary' })
+          .then((usage) => {
+            if (typeof usage.model !== 'string' || typeof usage.rawMaxTokens !== 'number') return;
+            const threshold = typeof usage.autoCompactThreshold === 'number' ? { autoCompactThreshold: usage.autoCompactThreshold } : {};
+            onContextUsage(sessionId, { model: usage.model, rawMaxTokens: usage.rawMaxTokens, ...threshold, isAutoCompactEnabled: usage.isAutoCompactEnabled === true });
+          })
+          .catch(() => {});
+      }
+    }
+  }
+
+  function cutOff(reason: string): void {
+    options.onCut(sessionId);
+    tasks = 0;
+    state.tasks(0);
+    if (view.state !== 'stopped') emit({ type: 'stopped', reason });
+    state.stopped('cut-off', reason);
+    end();
+  }
+
+  async function run(): Promise<void> {
+    const current = query({
+      prompt: input(),
+      options: {
+        pathToClaudeCodeExecutable: options.enginePath,
+        spawnClaudeCodeProcess: (spawnOptions) => (spawned = options.spawn(spawnOptions, sessionId, options.attach !== undefined, () => cut)),
+        cwd: options.cwd,
+        ...(options.resume === undefined ? { sessionId } : { resume: options.resume, ...(options.resumeAt === undefined ? {} : { resumeSessionAt: options.resumeAt }) }),
+        ...(options.allowedTools === undefined || options.allowedTools.length === 0 ? {} : { allowedTools: options.allowedTools }),
+        env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }) },
+        settingSources: ['user', 'project', 'local'],
+        includePartialMessages: true,
+        enableFileCheckpointing: true,
+        ...(startMode === undefined ? {} : { permissionMode: startMode }),
+        ...(options.launch?.model == null ? {} : { model: options.launch.model }),
+        ...(options.launch?.effort == null ? {} : { effort: options.launch.effort }),
+        ...(options.launch?.additionalDirectories === undefined || options.launch.additionalDirectories.length === 0 ? {} : { additionalDirectories: options.launch.additionalDirectories }),
+        ...(options.launch?.title == null || options.resume !== undefined ? {} : { title: options.launch.title }),
+        canUseTool: (tool, input, { signal, suggestions, decisionReason, toolUseID }) => {
+          state.waiting(toolWaitKind(tool) ?? 'permission', toolWaitKind(tool) === 'plan' ? firstLine(planOf(input, view.turns.at(-1)?.reply ?? '')) || tool : waitText(tool, input), toolUseID);
+          const stopped: PermissionResult = { behavior: 'deny', message: 'The request stopped.' };
+          const answer = (given: WaitAnswer): PermissionResult => {
+            const result = permission(tool, input, suggestions ?? [], given);
+            options.records.tool(sessionId, toolUseID, result.behavior === 'allow' ? 'runs' : null);
+            return result;
+          };
+          options.records.tool(sessionId, toolUseID, 'waits');
+          if (toolWaitKind(tool) === null) return hold({ kind: 'permission', id: toolUseID, tool, target: targetOf(input), input, reason: decisionReason ?? null }, signal, stopped, answer);
+          if (toolWaitKind(tool) === 'plan') return hold({ kind: 'plan', id: toolUseID, plan: planOf(input, view.turns.at(-1)?.reply ?? ''), file: text(input.planFilePath) || null }, signal, stopped, answer);
+          if (toolWaitKind(tool) === 'question') return hold({ kind: 'question', id: toolUseID, questions: questionsOf(input), at: options.askedAt?.(sessionId, toolUseID) ?? new Date().toISOString() }, signal, stopped, answer);
+          return new Promise((resolve) =>
+            signal.addEventListener(
+              'abort',
+              () => {
+                state.answered();
+                resolve({ behavior: 'deny', message: 'The request stopped.' });
+              },
+              { once: true },
+            ),
+          );
+        },
+        onElicitation: (request, { signal, requestId }) => elicitation(request, requestId, signal),
+        onUserDialog: (request, { signal, requestId }) => dialog(request, requestId, signal),
+        supportedDialogKinds: ['goal_proposal'],
+      },
+    });
+    engine = current;
+    const reading = (async () => {
+      for await (const message of current) handle(message);
+    })();
+    reading.catch(() => {});
+    try {
+      const account = await current.accountInfo();
+      options.onAccount?.(account);
+      const problem = loginProblem(account);
+      if (problem === null) {
+        open = true;
+        emit({ type: 'ready' });
+        opened();
+        wake?.();
+        const lost = options.attach !== undefined && options.attachIdle !== true && view.state === 'running' && view.turns.every((turn) => turn.prompt === '') ? (options.lostPrompt?.() ?? null) : null;
+        if (lost !== null) {
+          view = { ...view, state: 'idle', turns: [] };
+          push(randomUUID(), lost.parts, null);
+        }
+        void current.supportedCommands().then((commands) => options.onCommands?.(commands), () => {});
+        void current.supportedModels().then((models) => options.onModels?.(models), () => {});
+        for (const name of options.mcpOff?.() ?? []) current.toggleMcpServer(name, false).catch(() => {});
+        if (options.launch?.fastMode === true) current.applyFlagSettings({ fastMode: true }).catch(() => {});
+      } else {
+        stop(problem);
+      }
+      await reading;
+      lost(view.state === 'running' ? 'The Engine ended during the turn.' : 'The Engine ended.');
+    } catch (error) {
+      lost(`The Engine stopped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  function lost(reason: string): void {
+    if (ended) return;
+    if (view.state === 'running') cutOff(reason);
+    else if (!open) stop(reason);
+    else {
+      end();
+      options.onGone?.(sessionId);
+    }
+  }
+
+  function sent(pushed: boolean, text: string, uuid: string): boolean {
+    if (pushed) state.sent(firstLine(text), uuid);
+    return pushed;
+  }
+
+  function push(uuid: string, parts: readonly DraftPart[], priority: 'next' | 'now' | null, query = true, harness = false): boolean {
+    const text = draftText(parts);
+    if (ended || view.state === 'stopped' || (view.state === 'running' && priority === null)) return false;
+    const idle = view.state !== 'running';
+    if (!query) {
+      prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: text }, shouldQuery: false } as SDKUserMessage);
+      wake?.();
+      if (running === undefined) running = run();
+      return true;
+    }
+    if (idle) begin(text);
+    if (!harness) options.sentPrompts.record(sessionId, uuid, parts);
+    untaken.set(uuid, parts);
+    const pastes = parts.flatMap((part) => (part.kind === 'paste' ? [part.text] : []));
+    const steer = priority === 'now' ? { priority, origin: { kind: 'human' } } : priority === 'next' ? { priority } : {};
+    prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: contentOf(text, parts) }, inline_pastes: pastes, ...steer } as SDKUserMessage);
+    wake?.();
+    if (running === undefined) {
+      options.onStart(sessionId);
+      running = run();
+    }
+    return true;
+  }
+
+  if (options.attach !== undefined && options.attachIdle === true) {
+    view = { ...emptySession, state: 'idle' };
+    running = run();
+  } else if (options.attach !== undefined || options.cut !== undefined) {
+    view = { ...emptySession, state: 'running', turns: [{ prompt: '', reply: '', done: false }] };
+    state.prompt();
+    if (options.cut !== undefined) options.records.start(sessionId);
+    setLive(startLive(Date.now()));
+    running = run();
+  }
+
+  return {
+    id: sessionId,
+    view: () => view,
+    send(parts, from) {
+      const text = draftText(parts);
+      if (from === 'harness') return push(randomUUID(), parts, null, true, true);
+      if (options.onShell !== undefined && isShell(parts)) {
+        options.sentPrompts.record(sessionId, randomUUID(), parts);
+        options.onShell(sessionId, text.slice(1).trim(), options.cwd);
+        return true;
+      }
+      const uuid = randomUUID();
+      return sent(push(uuid, parts, null), text, uuid);
+    },
+    append(messages) {
+      if (view.state === 'running') held.push(...messages);
+      else for (const message of messages) push(randomUUID(), [{ kind: 'text', text: message.text }], null, message.query);
+    },
+    queue(uuid, parts, priority) {
+      return sent(push(uuid, parts, priority), draftText(parts), uuid);
+    },
+    cancel(uuid) {
+      spawned?.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } })}\n`);
+    },
+    answer(id, answer) {
+      const item = pending.get(id);
+      if (item === undefined) return false;
+      item.answer(answer);
+      return true;
+    },
+    mode(mode) {
+      startMode = mode;
+      quiet(engine?.setPermissionMode(mode));
+    },
+    change(change) {
+      if (change.permissionMode != null) {
+        startMode = change.permissionMode;
+        quiet(engine?.setPermissionMode(change.permissionMode));
+      }
+      if (change.model != null) quiet(engine?.setModel(change.model));
+      if (change.effort != null) quiet(engine?.applyFlagSettings({ effortLevel: change.effort }));
+      if (change.additionalDirectories !== undefined) {
+        directories = change.additionalDirectories;
+        quiet(engine?.applyFlagSettings({ permissions: { additionalDirectories: change.additionalDirectories } }));
+      }
+      if (change.fastMode !== undefined) quiet(engine?.applyFlagSettings({ fastMode: change.fastMode }));
+    },
+    untaken: () => [...untaken.values()].flat(),
+    busy,
+    hold: () => (view.state === 'running' && pending.size === 0 ? 'turn' : tasks > 0 ? 'task' : null),
+    generateTitle(description) {
+      void ready.then(() => (engine as unknown as { generateSessionTitle(description: string, options: { persist: boolean }): Promise<string> }).generateSessionTitle(description, { persist: true })).catch(() => {});
+    },
+    async rewindFiles(promptUuid) {
+      if (running === undefined) running = run();
+      const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
+      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) return 'The Engine did not start, so the code stays as it is.';
+      try {
+        const result = await engine.rewindFiles(promptUuid);
+        return result.canRewind ? null : (result.error ?? 'The Engine cannot restore the code of this Prompt.');
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    },
+    interrupt() {
+      if (view.state !== 'running') return;
+      const waiting = prompts.filter((prompt) => untaken.has(prompt.uuid ?? ''));
+      if (!open && waiting.length > 0) {
+        prompts.splice(0, prompts.length, ...prompts.filter((prompt) => !waiting.includes(prompt)));
+        for (const prompt of waiting) if (prompt.priority !== undefined) untaken.delete(prompt.uuid ?? '');
+        finish('stopped', '');
+        for (const prompt of waiting) untaken.delete(prompt.uuid ?? '');
+        return;
+      }
+      interrupted = true;
+      quiet(engine?.interrupt());
+    },
+    tasks() {
+      if (engine === undefined) return null;
+      return {
+        running: runningTasks.flatMap((id) => {
+          const facts = taskFacts.get(id);
+          return facts === undefined ? [] : [{ id, kind: facts.kind, name: facts.name, startedAt: options.taskStart?.(sessionId, id) ?? Date.now(), lastTool: facts.lastTool, summary: facts.summary, ...(facts.toolUseId === undefined ? {} : { toolUseId: facts.toolUseId }) }];
+        }),
+        finished: finishedTasks,
+      };
+    },
+    async stopTask(taskId) {
+      if (engine !== undefined && open) await engine.stopTask(taskId);
+    },
+    async taskOutput(taskId) {
+      if (engine === undefined || !open) return '';
+      const reply = (await (engine as unknown as { getTaskOutput(id: string): Promise<{ output?: unknown; content?: unknown } | undefined> }).getTaskOutput(taskId)) ?? {};
+      const text = typeof reply.output === 'string' ? reply.output : typeof reply.content === 'string' ? reply.content : '';
+      return text.slice(-taskOutputBytes);
+    },
+    async mcp() {
+      const current = engine;
+      if (current === undefined || !open) return null;
+      return (await current.mcpServerStatus()).map((server) => ({ name: server.name, status: server.status, tools: server.tools?.length ?? 0, error: server.error ?? null }));
+    },
+    async mcpReconnect(name) {
+      if (engine !== undefined && open) await engine.reconnectMcpServer(name);
+    },
+    async mcpToggle(name, enabled) {
+      if (engine === undefined || !open) return;
+      await engine.toggleMcpServer(name, enabled);
+    },
+    async contextDetail() {
+      const current = engine;
+      if (current === undefined || !open) return null;
+      const usage = (await current.getContextUsage({ detail: 'full' })) as unknown as Record<string, unknown>;
+      const { totalTokens, maxTokens, rawMaxTokens } = usage;
+      if (typeof totalTokens !== 'number' || typeof maxTokens !== 'number' || typeof rawMaxTokens !== 'number' || rawMaxTokens <= 0) return null;
+      const skills = (usage.skills as Record<string, unknown> | null | undefined)?.skillFrontmatter;
+      return {
+        categories: rowsOf(usage.categories, (row) => (typeof row.name === 'string' && typeof row.tokens === 'number' && kinds.has(row.kind) ? { id: typeof row.id === 'string' ? row.id : null, name: row.name, tokens: row.tokens, kind: row.kind as ContextDetail['categories'][number]['kind'] } : null)),
+        totalTokens,
+        maxTokens,
+        rawMaxTokens,
+        memoryFiles: rowsOf(usage.memoryFiles, (row) => (typeof row.path === 'string' && typeof row.tokens === 'number' ? { path: row.path, tokens: row.tokens } : null)),
+        mcpTools: rowsOf(usage.mcpTools, (row) => (typeof row.name === 'string' && typeof row.serverName === 'string' && typeof row.tokens === 'number' ? { name: row.name, serverName: row.serverName, tokens: row.tokens } : null)),
+        skills: rowsOf(skills, (row) => (typeof row.name === 'string' && typeof row.tokens === 'number' ? { name: row.name, tokens: row.tokens } : null)),
+        agents: rowsOf(usage.agents, (row) => (typeof row.agentType === 'string' && typeof row.tokens === 'number' ? { name: row.agentType, tokens: row.tokens } : null)),
+      };
+    },
+    async afterDialog(change) {
+      const current = engine;
+      if (current === undefined || view.state === 'stopped') return;
+      try {
+        if (change.kind === 'mcp') await current.reconnectMcpServer(change.server);
+        else if (change.kind === 'login') options.onAccount?.(await current.accountInfo());
+        else {
+          await current.reloadPlugins();
+          await current.reloadSkills();
+          options.onCommands?.(await current.supportedCommands());
+        }
+      } catch {}
+    },
+    live: () => (live === null ? null : liveOf(live)),
+    onLive(listener) {
+      liveListeners.add(listener);
+      return () => liveListeners.delete(listener);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async close(requested) {
+      if (requested === true) {
+        options.records.end(sessionId);
+        if (view.state === 'running') state.result('stopped', Date.now());
+      }
+      end();
+      await running;
+      state.detach();
+    },
+  };
+}

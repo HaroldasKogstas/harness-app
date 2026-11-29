@@ -1,0 +1,135 @@
+/// <reference lib="dom" />
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
+import type { AutostartState, Bridge } from '@harness/protocol';
+
+webFrame.setZoomFactor(ipcRenderer.sendSync('zoom-factor') as number);
+
+const bridge: Bridge = {
+  setZoom(factor) {
+    webFrame.setZoomFactor(factor);
+    ipcRenderer.send('set-zoom', factor);
+  },
+  copy(text) {
+    ipcRenderer.send('copy', text);
+  },
+  pickFolder: (start) => ipcRenderer.invoke('pick-folder', start) as Promise<string | null>,
+  autostart: () => ipcRenderer.invoke('autostart') as Promise<AutostartState>,
+  setAutostart: (on) => ipcRenderer.invoke('set-autostart', on) as Promise<AutostartState>,
+  pickFiles: (start) => ipcRenderer.invoke('pick-files', start) as Promise<string[]>,
+  saveFile: (options) => ipcRenderer.invoke('save-file', options) as Promise<string | null>,
+  openFile: (options) => ipcRenderer.invoke('open-file', options) as Promise<string | null>,
+  pathOf: (file) => webUtils.getPathForFile(file) || null,
+  thumbnail: (file, width) => ipcRenderer.invoke('thumbnail', file, width) as Promise<string | null>,
+  copyImage: (file) => ipcRenderer.invoke('copy-image', file) as Promise<boolean>,
+  saveImage: (file) => ipcRenderer.invoke('save-image', file) as Promise<string | null>,
+  setTray(state) {
+    ipcRenderer.send('tray-state', state);
+  },
+  showWindow() {
+    ipcRenderer.send('show-window');
+  },
+  playSound: (file, volume) => ipcRenderer.invoke('play-sound', file, volume) as Promise<boolean>,
+  notify(notice) {
+    ipcRenderer.send('notify', notice);
+  },
+  closeNotification(id) {
+    ipcRenderer.send('close-notification', id);
+  },
+  onNotificationClick(listener) {
+    const handler = (_event: unknown, id: string): void => listener(id);
+    ipcRenderer.on('notification-click', handler);
+    return () => void ipcRenderer.off('notification-click', handler);
+  },
+  onMuteToggle(listener) {
+    const handler = (): void => listener();
+    ipcRenderer.on('mute-toggle', handler);
+    return () => void ipcRenderer.off('mute-toggle', handler);
+  },
+  onTitleBarPress(listener) {
+    const handler = (): void => listener();
+    ipcRenderer.on('title-bar-press', handler);
+    return () => void ipcRenderer.off('title-bar-press', handler);
+  },
+  onOpenSession(listener) {
+    const handler = (_event: unknown, sessionId: string): void => listener(sessionId);
+    ipcRenderer.on('open-session', handler);
+    return () => void ipcRenderer.off('open-session', handler);
+  },
+  onAway(listener) {
+    const handler = (_event: unknown, away: boolean): void => listener(away);
+    ipcRenderer.on('away', handler);
+    listener(ipcRenderer.sendSync('away') as boolean);
+    return () => void ipcRenderer.off('away', handler);
+  },
+  onShown(listener) {
+    const handler = (_event: unknown, shown: boolean): void => listener(shown);
+    ipcRenderer.on('shown', handler);
+    listener(ipcRenderer.sendSync('shown') as boolean);
+    return () => void ipcRenderer.off('shown', handler);
+  },
+  windows(list) {
+    ipcRenderer.send('windows', list);
+  },
+  frontWindow(window) {
+    ipcRenderer.send('front-window', window);
+  },
+  onCloseWindow(listener) {
+    const handler = (_event: unknown, window: string | null): void => listener(window);
+    ipcRenderer.on('close-window', handler);
+    return () => void ipcRenderer.off('close-window', handler);
+  },
+  onOpenPreset(listener) {
+    const handler = (_event: unknown, preset: string): void => listener(preset);
+    ipcRenderer.on('open-preset', handler);
+    return () => void ipcRenderer.off('open-preset', handler);
+  },
+  onNewWindow(listener) {
+    const handler = (): void => listener();
+    ipcRenderer.on('new-window', handler);
+    return () => void ipcRenderer.off('new-window', handler);
+  },
+  pointer: () => ipcRenderer.invoke('pointer') as Promise<{ x: number; y: number; inside: boolean }>,
+  tabDrag(on) {
+    ipcRenderer.send('tab-drag', on);
+  },
+  onTabDrag(listener) {
+    const handler = (_event: unknown, on: boolean): void => listener(on);
+    ipcRenderer.on('tab-drag', handler);
+    return () => void ipcRenderer.off('tab-drag', handler);
+  },
+  shortcutFolder: () => ipcRenderer.invoke('shortcut-folder') as Promise<string>,
+  writeShortcut: (shortcut) => ipcRenderer.invoke('write-shortcut', shortcut) as Promise<{ file: string } | { error: string }>,
+  showInExplorer(request) {
+    ipcRenderer.send('show-in-explorer', request);
+  },
+  setWindowIcon(icon) {
+    ipcRenderer.send('window-icon', icon);
+  },
+  presetIcons(icons) {
+    ipcRenderer.send('preset-icons', icons);
+  },
+};
+
+contextBridge.exposeInMainWorld('harness', bridge);
+
+if (ipcRenderer.sendSync('dev-clipboard') === true) {
+  for (const kind of ['copy', 'cut']) {
+    window.addEventListener(
+      kind,
+      (event) => {
+        event.preventDefault();
+        ipcRenderer.send('copy', String(document.getSelection() ?? ''));
+      },
+      true,
+    );
+  }
+  window.addEventListener(
+    'paste',
+    (event) => {
+      if (!event.isTrusted) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    true,
+  );
+}

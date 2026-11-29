@@ -1,0 +1,82 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, test, vi } from 'vitest';
+import { readWindowFile, readWindowState, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
+
+const left = { x: -2000, y: -200, width: 2000, height: 1200 };
+const main = { x: 0, y: 0, width: 2400, height: 1300 };
+const areas = [main, left];
+
+describe('restoreWindow', () => {
+  test('with no saved state, the window gets no bounds, so it opens as it always did', () => {
+    expect(restoreWindow(areas, null)).toBeNull();
+  });
+
+  test('saved bounds on a display come back, with the maximized state', () => {
+    const saved = { bounds: { x: -1800, y: -100, width: 1400, height: 900 }, maximized: true };
+    expect(restoreWindow(areas, saved)).toEqual(saved);
+    const onMain = { bounds: { x: 100, y: 100, width: 1400, height: 900 }, maximized: false };
+    expect(restoreWindow(areas, onMain)).toEqual(onMain);
+  });
+
+  test('saved bounds that stick out of their display move back inside it, and a size larger than the work area shrinks', () => {
+    const saved = { bounds: { x: -1000, y: -200, width: 1400, height: 2000 }, maximized: false };
+    expect(restoreWindow(areas, saved)).toEqual({ bounds: { x: -1400, y: -200, width: 1400, height: 1200 }, maximized: false });
+  });
+
+  test('saved bounds that are off every display give no bounds', () => {
+    expect(restoreWindow(areas, { bounds: { x: -9000, y: 5000, width: 1400, height: 900 }, maximized: false })).toBeNull();
+  });
+});
+
+test('the window file keeps the two first-start flags when the bounds change, and a file with only the flags gives no place', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-window-file-'));
+  try {
+    const file = path.join(dir, 'window-state.json');
+    expect(readWindowFile(file)).toEqual({});
+    updateWindowFile(file, { autostartSet: true });
+    expect(readWindowState(file)).toBeNull();
+    updateWindowFile(file, { bounds: { x: 1, y: 2, width: 1100, height: 700 }, maximized: false });
+    updateWindowFile(file, { closeNoticeShown: true });
+    expect(readWindowFile(file)).toEqual({ autostartSet: true, closeNoticeShown: true, bounds: { x: 1, y: 2, width: 1100, height: 700 }, maximized: false });
+    expect(readWindowState(file)).toEqual({ bounds: { x: 1, y: 2, width: 1100, height: 700 }, maximized: false });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a window that was hidden when a restart or a window build stopped it starts hidden, and a normal start shows it', () => {
+  expect(startsHidden([], { restartHidden: true })).toBe(true);
+  expect(startsHidden(['--hidden'], {})).toBe(true);
+  expect(startsHidden([], { restartHidden: false })).toBe(false);
+  expect(startsHidden([], {})).toBe(false);
+});
+
+test('a restart of a window shell that the autostart opened hidden does not hide the window again, and keeps the other arguments', () => {
+  expect(relaunchArgs(['C:\\Harness\\window\\Harness.exe', '--hidden'])).toEqual([]);
+  expect(relaunchArgs(['C:\\Harness\\window\\Harness.exe', '--hidden', '--window=git'])).toEqual(['--window=git']);
+  expect(startsHidden(relaunchArgs(['C:\\Harness\\window\\Harness.exe', '--hidden']), {})).toBe(false);
+});
+
+test('a move or a resize saves the bounds once after a short wait, and an exit saves them at once', () => {
+  vi.useFakeTimers();
+  try {
+    const save = vi.fn();
+    const bounds = saveLater(save, 500);
+    bounds.soon();
+    vi.advanceTimersByTime(300);
+    bounds.soon();
+    vi.advanceTimersByTime(300);
+    expect(save).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(save).toHaveBeenCalledTimes(1);
+    bounds.soon();
+    bounds.now();
+    expect(save).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1000);
+    expect(save).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

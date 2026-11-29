@@ -1,0 +1,783 @@
+# Git page
+
+The Git page is a git client inside the Harness. It has the features of the Fork app (git-fork.com, version 2.24.0 on this PC), in the style of the Harness. So you manage git and your Sessions in one place. This file gives the behavior of the page. The architecture is in [ADR 0012](../../adr/0012-git-page.md), and the work packages are in the [Git build plan](../../git-build-plan.md).
+
+- The page is built in 4 slices. Each feature names its slice: **S1** (Repo tabs, graph, sidebar, commit details, diffs), **S2** (Local Changes), **S3** (branches, tags, remotes, merge, rebase, patches, worktrees), **S4** (interactive rebase, conflict resolver, blame, file history, LFS, submodules, and the rest). A slice is merged and applied when it passes.
+- A control shows from the slice that builds it. Before that, it is not there.
+- "The Fork app" is always the git client. A Fork, with no "app", is a Session ([Forks and rewinds](sessions.md#forks-and-rewinds)). A "Git stash" is `git stash`. The Stash of the Prompt box is another thing ([Stash](session-view.md#stash)).
+- Each key and each setting here is also in [Keys](#keys) and [Settings](#settings), which are the tables of record for this page.
+
+Sources: the request of the user of 2026-11-13 with two screenshots of the Fork app; the Fork app as installed (`%LOCALAPPDATA%\Fork`: its `settings.json` and the command names of `Fork.exe`); the [Windows release notes](https://git-fork.com/releasenoteswin) and the [shortcut list](https://github.com/fork-dev/Docs/blob/master/keyboard-shortcuts-windows.md) of the Fork app; [ADR 0012](../../adr/0012-git-page.md); [ADR 0006](../../adr/0006-core-extensions-and-builds.md).
+
+## Place
+
+The Git page is a page of the `git` Extension. It shows in a Tab in place of the Session, as the Inbox, Stats, and Storage pages do ([Pages](window.md#pages)).
+
+| Way in | What opens | Slice |
+|---|---|---|
+| The Git button in the page buttons of the Sidebar, left of Inbox | The Git page at the Repo that it showed last. Ctrl+click and a middle-click open it in a new Tab. | S1 |
+| A click on the Git Module of the status line | The Git page at the Repo and the worktree where the Session runs, in the Local Changes view | S1 |
+| A click on the branch in the chat header | The same, in the All Commits view at the HEAD commit | S1 |
+| "Open in Git" in the Project menu | The Git page at the main worktree of the Project | S1 |
+| "Open in Git" in the Session menu | The Git page at the folder where the Session runs | S1 |
+| `` Ctrl+Shift+` `` | The Git page at the Repo of the active Session. With no Session: the Repo that the page showed last. | S1 |
+| Alt+3 | The same, in the Local Changes view. On the Git page: the focus goes to the commit subject. | S1 |
+| `/git` | The Git page at the Repo of the Session | S1 |
+
+- **Tab label:** "Git", and the name of the Repo under it.
+- **One list of Repo tabs:** all Git pages share the open Repo tabs. Each Tab keeps the Repo and the view that its own page shows. So two Tabs can show two Repos side by side in time, and Back and Forward step through the Repos and views of a Tab.
+- **A folder that is not open yet** opens as a new Repo tab. A folder that is not in a git repository shows "This folder is not in a git repository", with "Initialize a repository here" (S3).
+- **Esc** closes the open menu, dialog, search bar, Quick Launch, Large view, or the find bar of a diff, and it clears a filter box that has text. With none of them, Esc does nothing, as in the Fork app. It does not go Back, so an Esc from habit never takes the Git page away.
+- **Page state:** the Tab keeps the Repo, its name for the Tab label, the view (Local Changes, All Commits, or the open page), and the selected commit. A key of the page applies while the focus is in the page.
+- **While the `git` Extension is off,** the Git button, the keys, the menu items, and `/git` go. The Git Module opens the Uncommitted diff, as before.
+- **Console** opens a Terminal Tab in the folder of the Repo ([Toolbar](#toolbar)).
+
+## Layout
+
+The layout follows the Fork app. All parts use the H12 "Graphite" style ([Style](window.md#style)): glass panes, 3 px corners, the gradient edge on the active item, mono for IDs. As in the Fork app, the Git sidebar and the ref labels show names and counts in the UI font.
+
+| Region | Place | What it holds | Section |
+|---|---|---|---|
+| Toolbar | The top row of the page, 46 px | The Git sidebar button, Quick Launch, Fetch, Pull, Push, Stash, the Repo box, Branch, Open in, Console, Appearance, Workspace | [Toolbar](#toolbar) |
+| Repo tab strip | Under the toolbar, 32 px | One Repo tab for each open Repo, the + button, and the ▾ list | [Repos and Repo tabs](#repos-and-repo-tabs) |
+| In-progress banner | Under the Repo tab strip, only during a merge, rebase, cherry-pick, revert, bisect, or patch series | The state, its step, and Continue, Skip, Abort | [In-progress states](#in-progress-states) |
+| Git sidebar | The left column, 300 px by default, at least 200 px. The first button of the toolbar hides and shows it, and the page keeps that state with the pane sizes. A hidden Git sidebar gives its width to the main view. | Local Changes, All Commits, the filter, and the sections of refs | [Git sidebar](#git-sidebar) |
+| Main view | Right of the Git sidebar | The All Commits view (the commit list with the graph) or the Local Changes view | [Commit list](#commit-list), [Local Changes](#local-changes) |
+| Details pane | Under the commit list, or right of it in the "side by side" layout. It shows only in the All Commits view of an open Repo. Its collapse button leaves a strip of 32 px with the button that opens it again. | The tabs Commit, Changes, and File Tree | [Details pane](#details-pane) |
+| Operation line | In the Repo box of the toolbar | The operation that runs, with its progress | [Git operations](#git-operations) |
+
+- **Edges:** as in the Fork app, you drag each border between two panes. Each edge has the same look and behavior: the hit width, the hover and drag color, the resize cursor, the arrow keys on the focused edge, and a double-click that sets the default size. The edges are:
+
+  | Edge | Default | Least sizes | Unit |
+  |---|---|---|---|
+  | Git sidebar and main view | 300 px | 200 px and 360 px | Pixels |
+  | Commit list and Details pane | 320 px high, or 480 px wide in "side by side" | 120 px and 160 px; 280 px and 360 px | Pixels |
+  | The columns of the commit list | [Commit list](#commit-list) | | Pixels |
+  | Local Changes: the file lists and the diff | 340 px | 260 px and 240 px | Pixels |
+  | Local Changes: the diff and the commit box (in the Combined view: the lists and the commit box) | The size of the commit box as it grows with its text | 124 px and 120 px | Pixels |
+  | Local Changes: the Unstaged and the Staged list | Half each | 56 px each | Share |
+  | Changes tab: the file list and the diff | 300 px | 200 px and 240 px | Pixels |
+  | Large view: the file list and the diff | 320 px | 200 px and 240 px | Pixels |
+  | File Tree tab: the tree and the file | 300 px | 200 px and 240 px | Pixels |
+  | File history: the commits and the diff | 380 px | 240 px and 280 px | Pixels |
+  | Conflict resolver, "two over one": the two sides and the result | Half each | 120 px each | Share |
+  | Interactive rebase dialog: the commits and the preview | 54% | 280 px and 220 px | Share |
+  | Activity log: its width | 680 px | 360 px | Pixels |
+
+- **Sizes:** the side store keeps each size, one value for the whole Git page: the same size for all Repo tabs and all windows, after a change of the view, and after a restart. A list that sits next to a diff keeps its width in pixels, so the diff gets the room of a wider window. Two lists, one over the other, keep their share, so both grow with the window. After a drag of the commit box edge, the description field fills the box; a double-click lets the box follow its text again.
+- **A small window:** no pane goes below its least size while the room is there. When the room gets smaller, the dragged pane gives way first, down to its least size: in the main row the Details pane ("side by side") before the Git sidebar, and both before the main view. When the room is less than the least sizes, each pane gets a part of the room by its least size. The saved size stays, and it comes back when the window gets larger.
+- **Focus:** Tab and Shift+Tab move the focus between the Git sidebar, the main view, and the Details pane, also from a field in them. In a dialog, Tab stays in the dialog. In each region, the arrow keys move the selection.
+- **Zoom:** the page is the main area panel, so the panel zoom of the Harness applies ([Zoom](window.md#zoom)).
+- **Lane colors:** the graph uses 8 colors, as CSS variables `--lane-1` to `--lane-8` of the core style: `#f5733b`, `#78c18f`, `#7aa7d8`, `#d8b86a`, `#b08fd8`, `#6fc3c0`, `#e6554f`, `#f4a683`. A ref label has the color of its lane.
+- **Avatars:** a square with the initials of the author, in a lane color that the name picks. Pictures from the web are off by default ([Accounts](#accounts-pull-requests-and-claude)).
+
+## Repos and Repo tabs
+
+A Repo is one worktree folder of a git repository. Two worktrees of one repository are two Repos, as in the Fork app.
+
+| Feature | Behavior | Slice |
+|---|---|---|
+| Open page | The + button shows the open page in place of the main view. It lists the Repos that are not open: each Project that is a git repository, each worktree of it (indented, with its branch), and the Repo tabs that the Fork app has open (from the active workspace in its `settings.json`, read each time the page opens, never written). Each row shows the name, the path, the branch, and its source: "Project", "worktree", or "Fork app". A filter box filters the rows. Enter or a click opens the Repo. "Open all" opens every row of a source. | S1 |
+| First open | With no Repo tab, the Git page shows the open page. | S1 |
+| Open a folder | "Open folder..." on the open page shows the folder dialog. Ctrl+O does the same. A path in the filter box that is a folder opens it. A folder that you drag from Explorer and drop on the page opens as a Repo tab, as in the Fork app. | S1 |
+| Repo tab | The Repo tabs share the whole width of the strip in equal parts, as in the Fork app, with the name in the middle and the dot at the left. A Repo tab is at least 110 px wide: with more Repo tabs, the strip scrolls with the mouse wheel, and the ▾ list shows all of them. The name of the main folder. A linked worktree shows `<repository>: <worktree folder>`. Two Repos with the same name show the first path part that differs. A dot shows while the Repo has uncommitted changes. A mark shows during an in-progress state. The tooltip is the full path and the branch. | S1 |
+| Order and close | You drag a Repo tab to move it. The ×, a middle-click, and "Close" close it. The page keeps the last 20 closed Repo tabs for "Reopen closed Repo tab". | S1 |
+| ▾ list | All Repo tabs in a list with a filter box, grouped by workspace. It stands in for the vertical tabs of the Fork app. | S1 |
+| Repo tab menu | With the words of the Fork app: Close, Close All But This, Close All; Restore Closed Tab; Rename Repository..., Color (8 lane colors and none), and Move to Workspace (S4); Open in Terminal, Open in File Explorer, Copy Repository Path. A color shows as a bar at the top of the Repo tab. A name of a Repo tab changes only the label, not the folder. | S1, S4 |
+| Restart | The open Repo tabs, their order, the active one, and the view state of each Repo come back after a restart. | S1 |
+| View state of a Repo | The view (Local Changes or All Commits), the selected commit, the tab of the Details pane, the open folders and the scroll place of the Git sidebar, the filter text, the pinned and hidden refs, the log filters, and the sort orders. A new worktree takes the view state of the Repo that made it. | S1 |
+| Missing folder | A Repo tab whose folder is gone shows "The folder is gone", with "Close the Repo tab" and "Try again". | S1 |
+| Bare repository | It opens with no Local Changes view. | S1 |
+| Unsafe repository | A repository that git refuses because another Windows account owns it shows the text of git and "Trust this folder". After a question, it adds the folder to `safe.directory` of your git config. | S1 (the text), S3 (the button) |
+| Clone | "Clone..." on the open page and in Quick Launch (Ctrl+N): the URL, the parent folder, the name, and "Test connection". It runs as a Git operation with its progress, and the Repo opens when it ends. S4 adds the list of your GitHub repositories. | S3 |
+| Initialize | "Initialize a repository..." (Ctrl+Shift+N): a folder, then `git init`. It also shows for a folder that is not in a repository. | S3 |
+| Quick Launch | Ctrl+P opens a box in the middle of the page. S1: the open Repos, the Repos of the open page, and the branches, tags, and stashes of the Repo, with a fuzzy match on names and paths. Enter opens the Repo or shows the ref in the commit list. S3 adds each command of the page (Fetch, Push, New branch, Checkout a branch, Create a worktree, Create a pull request, and so on). S4 adds "File history: <file name>", "Switch workspace", and the custom commands. | S1, S3, S4 |
+| Workspaces | A workspace is a named set of Repo tabs. The Workspace button of the toolbar lists them, with "Configure workspaces...". A switch closes the Repo tabs of the old workspace and opens the ones of the new one. The open Repo tabs are the Repos of the current workspace. "Move to workspace" closes the Repo tab and adds the Repo to the other workspace. A name with `/` nests. The first workspaces come from the Fork app: "Home" and "Work". With no workspaces in the Fork app, the first workspace is "Default". The current workspace cannot be removed. | S4 |
+| Repository manager | A dialog that lists the repositories under the source folders (the `repoSourceFolders` setting, with the scan depth), and each Repo that the page knows, with Rescan, a filter, a "Recent" part, Open, Rename (F2), and Remove from the list (Delete). A repository that is not valid shows a warning mark. Remove from the list deletes no folder. A removed repository shows again after you open it. The scan skips hidden folders, `node_modules`, `AppData`, and the Windows folders. The open page and the Workspace button open it. | S4 |
+| Repository settings | A dialog for one repository: the local user name and email, the commit template, the default remote, the issue tracker rules, and the Git LFS state. All worktrees of the repository share it. The dialog also shows the user name and email of your git config for all repositories, and you can change them there. | S4 |
+
+## Toolbar
+
+The order follows the Fork app: the Git sidebar button, Quick Launch, Fetch, Pull, Push, and Stash at the left; the Repo box, 300 px wide, near the middle, with Branch at its right; Open in, Console, Appearance, and Workspace at the right. The free room is at the two sides of the Repo box. A toolbar button is an icon over a label. A button is off while it cannot run, and its tooltip says why. When the room gets small, the Repo box shrinks first, down to 140 px, and a label is never cut. When the toolbar is narrower than 940 px, the buttons show only their icons, so the name of the Repo and the branch stay readable.
+
+| Button | Click | Ctrl+click | Slice |
+|---|---|---|---|
+| Git sidebar | Hides or shows the Git sidebar. It has only an icon. | - | S1 |
+| Quick Launch | Opens Quick Launch | - | S1 |
+| Fetch | The Fetch dialog | Quick Fetch: fetch with the saved settings, with no dialog | S3 |
+| Pull | The Pull dialog. A badge shows the commits behind. | Quick Pull | S3 |
+| Push | The Push dialog. A badge shows the commits ahead. | Quick Push | S3 |
+| Stash | The Save stash dialog. Its arrow lists the newest 10 Git stashes: a click applies one. | - | S2 |
+| Branch | The New branch dialog. Its arrow: New tag, New worktree, and, from S4, Git flow and Lean branching. | - | S3 |
+| Repo box | The middle of the toolbar: the name of the Repo and the current branch, or "HEAD detached at `<id>`". While an operation runs, it shows the Operation line. A click opens the Activity log. | - | S1 |
+| Open in | The Path menu of the worktree folder ([Path menu](window.md#path-menu)), with two more items: "Open the remote in the browser" and "Console". | - | S1 |
+| Console | A [Terminal Tab](window.md#terminal-tab) with the Default shell in the worktree folder, in a new Tab, so the Git page stays. Ctrl+Alt+T does the same. | - | S1 |
+| Appearance | A menu: "Show Sidebar", "Show Commit Details", and the place of the Details pane (below or right of the commit list, the `layout` setting). Then the view menu of the commit list: "Go to HEAD" (Ctrl+0), "Sort by Date" and "Sort by Topology", "Compact Branch Labels", "Hide Remote Branches", "Hide Tags", "Hide Stashes in the Commit List", "Show Lost Commits (Reflog)", "Collapse All Merges", and "Expand All Merges". It stands right of Console, as in the Fork app. | - | S1 |
+| Workspace | The list of workspaces | The next workspace | S4 |
+
+## Git sidebar
+
+| Row or section | Behavior | Slice |
+|---|---|---|
+| Look | As in the Fork app: each row is 22 px high, and each level of the tree is 10 px more to the right. The section titles are bold, in the normal color and size, with no count. Names show in the UI font. | - |
+| Header | The name of the repository. Its gear opens, as in the Fork app: Rename Repository... (the name of its Repo tab), Copy Repository Path, and Settings for This Repository... (S4). Then the parts of the Harness: Refresh (F5), the sort orders, "Hide remote branches", "Hide tags", "Show worktrees", Repository Statistics... (S4), and .gitignore Templates... (S4). | S1 |
+| Local Changes | It shows the count of changed files in parentheses, "Local Changes (3)". A click shows the Local Changes view. In S1 the view is read-only. | S1 |
+| All Commits | A click shows the commit list. A second click, or Ctrl+0, goes to the HEAD commit. | S1 |
+| Filter and search buttons | Two buttons over the filter box. The branch button filters the commit list by the current branch (the same as Ctrl+Shift+A), and shows the accent color while the filter is on. The magnifier opens the search bar of the commit list. | - |
+| Filter box | It filters the rows of all sections by a part of the name. Ctrl+F focuses it while the Git sidebar has the focus. Esc clears it. | S1 |
+| Worktrees | A tree: the main worktree is a row that opens, and the linked worktrees are under it. Each row shows the folder name with a folder mark, and no branch (the tooltip has the path and the branch). The Repo of this page is bold. A double-click opens the worktree as a Repo tab. | S1 |
+| Pinned | The pinned branches, above Branches. The current branch shows there first when it is pinned. | S1 |
+| Branches | The local branches as a tree: a `/` in a name makes a folder. The icon of a row shows its upstream state: a bright branch mark for a branch that tracks a remote branch, a faint branch mark for a branch with no upstream, and a branch mark with a red cross for a branch whose upstream is gone. The current branch is bold with a check in place of the icon; when its upstream is gone, a warning mark shows at the right. A branch that another worktree has checked out has the folder mark of the ref labels in place of the icon. A row shows `3↑` for commits ahead of its upstream and `2↓` for commits behind. | S1 |
+| Remotes | Each remote as a folder, with the mark of its host (GitHub, GitLab, Bitbucket, Azure DevOps, or a globe), and its branches as a tree | S1 |
+| Tags | The tags. The section shows the newest 20 and "Show all tags (N)". The tooltip of an annotated tag is its message. | S1 |
+| Stashes | The Git stashes, the newest first, with the message of git, as in the Fork app: "WIP on <branch>: <id> <subject>" for a stash with no message of its own. A stash with its own message drops the "On <branch>: " part. The tooltip shows the whole message. The section shows the newest 20 and "Show all stashes (N)". | S1 |
+| Submodules | The submodules with their state: in order, changed, not initialized, or in conflict | S1 |
+| Click | It selects the commit of the row in the commit list and scrolls to it. A stash shows its changes in the Details pane. | S1 |
+| Double-click | A local branch: check it out. A remote branch: check it out as a local branch that tracks it. A tag: check out its commit. A stash: the Apply stash dialog. A submodule: open it as a Repo tab, or get it first when it is not initialized. | S2 (stash), S3, S4 (submodule) |
+| Pin | "Pin" and "Unpin" in the menu of a branch | S1 |
+| Hide and filter | The eye of a branch, a folder, or a remote hides its commits in the graph. The filter mark shows only its commits ("solo"). Ctrl+Shift+A filters by the current branch. The filter follows the current branch after a checkout. While a filter is on, a small box at the top right of the commit list names it, with "Clear". | S1 |
+| Sort orders | Branches and remote branches: by name (the default) or by the date of the newest commit. Tags: newest first (the default), or by name. | S1 |
+| Section menus | As in the Fork app. Branches: New Branch..., Select Stale Local Branches; Sort Branches (Alphabetically, By Date). Tags: New Tag...; Sort Tags (Alphabetically, Newest First). Submodules: Add New Submodule..., Update Submodules. A worktree and a submodule have Copy Path; a worktree has Open in File Explorer and Open in Terminal. | S1 |
+| Open and closed folders | The page keeps them for each Repo. | S1 |
+| Select more than one ref | Ctrl+click adds a ref to the selection or takes it away, and Shift+click selects the refs between the last clicked ref and this one. The menu and the Delete key then act on all selected branches, tags, or stashes: Fast-Forward, Push, Delete, and Copy for branches; Push, Delete, and Copy for tags; Delete for stashes. When exactly two refs are selected, the Details pane shows the diff between the two, the older one first. | S1 |
+| Delete key, F2 | Delete asks and deletes the selected branches, tags, or stashes. F2 renames the selected local branch or stash. | S2 (stash), S3 |
+| Drag and drop | A branch on a branch opens a menu: "Merge `a` into `b`" and "Rebase `a` on `b`". A branch on a folder moves it there, which renames it. | S3 |
+| "Select stale local branches" | It selects each local branch whose upstream is gone or that is merged into the current branch. It skips the current branch, a branch that a worktree has checked out, `main`, `master`, `develop`, `dev`, `trunk`, and the default branch of each remote. Delete then asks one time. | S3 |
+| Menus | [Branches, tags, and remotes](#branches-tags-and-remotes), [Git stashes](#git-stashes), [Worktrees](#worktrees), [Submodules and Git LFS](#submodules-and-git-lfs) | S2 to S4 |
+
+## Commit list
+
+The commit list is a virtual list: it holds only the rows that show. It loads up to the `maxCommits` setting (50,000). At the end, "Show more" loads the next 50,000.
+
+| Feature | Behavior | Slice |
+|---|---|---|
+| Columns | The graph with the ref labels and the subject, the author with the avatar, the short ID (7 characters), and the date. The list has no header row and no bar above it, as in the Fork app: it starts right under the Repo tabs. You drag the border between two columns in the rows to set a width. A subject with a description shows "↩" after it. Author names follow `.mailmap`. The Subject column keeps at least 560 px, as in the Fork app: in a narrow list the Date column goes first, then the ID, then the Author, and a column edge cannot take that width from the Subject column. A narrow list shows only the graph, the ref labels, and the subject. | S1 |
+| Graph | One lane for each line of history. A merge commit joins lanes, and a branch point splits them. The colors of the lanes are the colors of the Fork app: orange, yellow, red, brown, green, teal, blue, and purple. A commit is a small dot. A merge commit is a round handle with a chevron: a click on it collapses the merge or opens it again. The HEAD commit has no ring; its row is bold in all columns. | S1 |
+| Ref labels | A label for each branch, remote branch, tag, and Git stash of the commit, as in the Fork app: a border and a fill in the color of the lane, white text, and a mark cell at the left for its kind. A local branch has no mark. A remote branch has the mark of its host (GitHub, GitLab, Bitbucket, Azure DevOps, or a globe for other remotes) and its full name. A branch that another worktree has checked out has a folder mark. A tag has a tag mark, a Git stash a stash mark, and a detached HEAD a diamond. The current branch is bold with a check. With `compactBranchLabels` on (the default), the upstream of a local branch on the same commit shows as a small box with only the host mark, right before the label of the local branch. A label never shrinks under its text: the row shows the labels that fit whole and "+N" for the rest, and the hover on "+N" names them. The first label always shows, and it cuts its name with an ellipsis only when it alone is wider than the row. The subject gets the rest of the row and is cut with an ellipsis. The ID and Date cells cut their text the same way in a narrow column. | S1 |
+| To push and to pull | Three levels, as in the Fork app: the HEAD commit is bold and bright, the commits in the history of HEAD are bright with normal weight, and the commits that are not on the current branch show muted. The commits that are ahead of the upstream show in the text color, and the commits that are only on the upstream show faint, with a dashed node in the graph. A merge commit has a hollow node. | S1 |
+| Stash rows | Each Git stash shows as a row right above its base commit, with a square node. "Hide Stashes in the Commit List" in the Appearance menu hides them. Its menu, as in the Fork app: Apply..., Rename..., Save as Patch...; Delete...; Compare to Local Changes; Copy Commit SHA, Copy Commit Info; then the parts of the Harness. | S1 |
+| Order | By date (the default) or by topology (the `commitOrder` setting) | S1 |
+| Layouts | "Top and bottom" (the default): the list is above the Details pane. "Side by side": the list is left of it, with the subject over the author and the date. | S1 |
+| Selection | A click or the arrow keys select a commit. Shift and Ctrl select more. Two selected commits show their diff in the Details pane, the older one first. More than two show their count, for the actions on many commits. | S1 |
+| Space | It opens the Large view of the selected commit: the diff of its files, side by side, over the page. Space or Esc closes it. On a file of a file list, Space opens the large diff of that file ([Diff view](#diff-view)). | S1 |
+| Reveal HEAD | Ctrl+0, and "Go to HEAD" in the Appearance menu of the toolbar | S1 |
+| Search | Ctrl+F opens the search bar over the list. Kinds: message, author, and commit ID in S1; file path and diff content in S4. Scope: all commits or the current branch. Enter runs the search for a new text. Then F3 and Enter go to the next hit, Shift+F3 and Shift+Enter to the previous one. The bar shows "3 of 41". It keeps the last 10 queries, and Delete removes one from that list. With the focus in the commit list on a hit, Delete takes that hit out of the hits and goes to the next one, so the hits work as a to-do list, as in the Fork app. A new search brings all hits back. A search in diffs is slow (27 s for one query on the reference Repo of [Limits](#limits)), so it shows its hits as they come, its time, and Cancel. The list goes to the first hit while git still searches. Cancel stops git at once and keeps the hits that it found. A search by path finds the commits that change a file whose path has the text, in any case. A search in diffs finds the commits with an added or removed line that has the text, in any case (`git log -i -G`). For a search by path or in diffs, the Details pane marks the files that match. | S1, S4 |
+| Copy | Ctrl+C copies the full ID of the selected commit. Ctrl+Shift+C copies its info: the ID, the author, the date, and the message. | S1 |
+| Double-click on a ref label | Check out that branch | S3 |
+| Commit menu | [Commit actions](#commit-actions) | S3 |
+| Collapse | A click on the handle of a merge commit, or Left, hides the commits of its merged branch; a second click, or Right, shows them. The chevron points down on an open merge and right on a collapsed one. A commit that a shown commit also reaches stays, and the HEAD commit never hides. The menu has "Collapse All Merges" and "Expand All". A collapsed merge shows "+N", the count of its hidden commits. A hover on "+N" shows its small graph, and a click opens the merge again. | S4 |
+| Lost commits | "Show Lost Commits (Reflog)" in the Appearance menu adds the commits that only the reflog of HEAD reaches, with a "lost" label and a dashed node. It is off while a branch filter is on. | S4 |
+| Drag and drop | A commit of the current branch on another one of it: "Move here" or "Squash into". It runs an interactive rebase. | S4 |
+| Highlights | A color for one author ("Highlight This Author" in the commit menu, or a color in the menu of the email in the Details pane), with a frame of that color around the name in the Author column, as in the Fork app (while the Author column is hidden, the subject has the color), links for issue IDs by the issue tracker rules, and a muted prefix such as `feat:` or `fix(ui):`. An issue tracker rule is a regular expression and a URL: `$1` in the URL is the first group of the match, and `$0` is the whole match. All worktrees of a repository share the highlights and the rules. | S4 |
+| Ref label menus | A right-click on a ref label opens the menu of that ref, as in the Git sidebar. A double-click checks it out. The Fork app has no menu of its own on a ref label: the refs of a commit are the first rows of the commit menu. | S3 |
+| View menu | The Appearance button of the toolbar ([Toolbar](#toolbar)). The commit count of the old bar is gone; while the commits load, the small box at the top right of the list shows the count so far. | S1 |
+
+## Details pane
+
+The Details pane shows the selected commit, Git stash, or pair of commits. A button collapses it, and a button opens it in the Large view.
+
+| Tab | Behavior | Slice |
+|---|---|---|
+| Commit | The author with the avatar, the email, and the date with the time zone; the ⌄ after an email opens the colors of the author highlight, as in the Fork app (a click on the color in use removes it), then Copy name, Copy email, and Copy name and email; the committer when it differs; the ref labels, as in the Fork app: gray labels with the mark cells of the commit list, each ref in its own label (no compact upstream box), and as many lines as they need; the full ID with Copy; the parents as links, under the label "Parents" also for one parent, as in the Fork app; and the message. A URL, a commit ID, and an issue ID in the message are links (issue IDs from S4). A hover on a commit ID link shows that commit (S4). Under the message: the changed files, with "Expand All", as in the Fork app. | S1 |
+| Changes | The changed files and the diff of the selected file. File list modes: "List", "Tree", and "Combined" (the default: one list where each file opens its diff in place). A filter box filters the files. A file shows its change kind (added, changed, deleted, renamed, copied, type changed) and then the icon of its file type, and a renamed file shows the old and the new name. A folder of the tree has a yellow folder icon, and each folder has its own row, also a folder with only one folder in it, as in the Fork app. An untracked file has a green "+". | S1 |
+| File Tree | All files of the commit as a tree. A click shows the file: text with syntax colors and line numbers, an image, or the size of a binary file. A Git LFS file shows its real content when the object is on this PC. A file over 2 MB shows its size and "Show anyway". The selection stays when you pick another commit. | S1 |
+
+The file menu of the Commit and Changes tabs has the entries, the order, the groups, and the words of the Fork app: Open, External Diff, Show in File Explorer; Reset File to; Blame/Timeline..., History...; Show in File Tree, Save as...; Copy Path, Copy Full Path. Then the parts of the Harness: Save as Patch..., Copy as Patch, Open This Version, Open in Editor; Claude, Git LFS; Custom commands. The menu of a file in the File Tree tab: Open, Show in File Explorer; Blame/Timeline..., History...; Save as...; Copy Path, Copy Full Path; then Open in Editor and Custom commands. The menu of a folder (in the Changes tab and the File Tree tab): Show in File Explorer; Blame/Timeline... (gray), History... (the history of the folder); Copy Path, Copy Full Path.
+
+| File menu (in the Commit and Changes tabs) | Behavior | Slice |
+|---|---|---|
+| Open, Show in File Explorer | Open opens the file of the working tree with its program of Windows (Ctrl+O). In the File Tree tab, Open opens a temp copy of the file as it is at that commit, as in the Fork app. | S1 |
+| Copy Path, Copy Full Path | Copy Path copies the path in the Repo. Copy Full Path copies the full path of Windows, as Ctrl+C does in a file list. | S1 |
+| Show in File Tree | Goes to the File Tree tab at that file | S1 |
+| Save as..., Open This Version | Saves the file as it is at this commit. "Open This Version" opens a temp copy of it. | S1 |
+| External Diff | A submenu with each external diff tool; the first one is Ctrl+D ([Diff view](#diff-view)) | S4 |
+| Reset File to | A submenu: State At Commit... and State Before Commit.... Asks, then puts that content into the working tree (`git restore --worktree`). The staged change of the file stays. A file that is not in that commit goes from the working tree. | S3 |
+| Save as Patch..., Copy as Patch | The patch of this file in this commit | S3 |
+| Blame/Timeline..., History... | [Blame and file history](#blame-and-file-history) | S4 |
+| Open in Editor | Opens the file of the working tree in the editor of the Harness (Rider) | S1 |
+| Custom commands | The custom commands for files | S4 |
+
+- **A commit with many files:** the list is virtual. The largest commit of the reference Repo has about 3,500 files.
+- **Counts:** the added and removed lines of a file show when its diff loads, not in the list of a big commit.
+- **A submodule change** shows the old and the new commit, and from S4 the commits between them.
+- **Open on the web:** a button next to the ID opens the commit on the site of the remote, for GitHub, GitLab, Bitbucket, Gitea, and Azure DevOps addresses (S3).
+
+## Diff view
+
+One diff view serves the Details pane, the Local Changes view, the Large view, the file history, and the Diff pane of the `diff-review` Extension. It is the diff rendering of the Diff pane, moved into the core and extended.
+
+| Feature | Behavior | Slice |
+|---|---|---|
+| Header | As in the Fork app: at the left, the buttons for the previous and the next change; in the middle, the icon of the file type and the file name in bold, with its folder; at the right, icon buttons: Ignore white space, Show white space, Wrap lines, the context lines (a menu), Show the entire file, and Side by side. Each button has its name as a tooltip. | S1 |
+| Layouts | "Unified" and "Side by side" (the Side by side button). Each place keeps its own layout (the `diffLayout` setting): the Details pane, the Local Changes view, the Large view (side by side by default), and the file history. In "Side by side", a line that only one side has leaves a gap with a hatch pattern on the other side. | S1 |
+| Large diff | Space on a file of a file list opens the diff of that file over the page, side by side by default, as in the Fork app. In Local Changes it shows the local file: the working tree for an unstaged file, the index for a staged file. Space or Esc closes it. In the commit list, Space opens the Large view of the commit. | S1 |
+| Whole file | "Show the entire file" shows all lines, with the changes in place. | S1 |
+| Context | The lines around a change: 3 by default (`diffContext`), from a menu with 1, 3, 6, 12, and 25 | S1 |
+| White space | "Ignore white space" hides changes of white space only. "Show white space" draws spaces, tabs, and line ends. | S1 |
+| Word marks | In a changed line, the changed words have a stronger fill, in both layouts. | S1 |
+| Syntax colors | By the file name, with the colors of the code blocks of the chat. The `syntaxColors` setting turns them off. A file over 20,000 lines shows no colors. | S1 |
+| Change marks | With `diffChangeMarks` on, each changed line shows `+` or `−`, for color blindness. | S1 |
+| Lines | Line numbers of both sides. "Wrap lines" (`diffWordWrap`). A tab is 4 columns wide (`diffTabWidth`). | S1 |
+| Move | F7 and Ctrl+Down go to the next change, Shift+F7 and Ctrl+Up to the previous one. Buttons do the same. | S1 |
+| Find | Ctrl+F in a diff opens its find bar. | S1 |
+| Marks on the scroll bar | The changes of the file show as marks next to the scroll bar. They hide when the file fits. | S1 |
+| File mode | A change of the file mode shows as a line: `100644 → 100755`. | S1 |
+| Images | PNG, JPEG, GIF, BMP, WebP, TGA, and ICO. Modes: "Side by side", "Swipe", "Onion skin", and "Difference" (the changed pixels, `imageDiffHighlightPixels`). The sizes in pixels and in bytes show under each image, over a checkerboard. | S1 |
+| Binary files | The old and the new size in bytes | S1 |
+| Git LFS files | The diff reads with the LFS filters off, so the page starts no `git-lfs`. The row shows "Git LFS", the old and the new size, and the short object IDs. An image shows as an image when its objects are on this PC. An object that is not here shows "Not downloaded", and from S4 "Download". | S1, S4 |
+| Large diffs | A diff over 4 MiB shows its first part and "The diff is cut". A file with more than 500 changed lines, and each `.meta`, `.unity`, and `.prefab` file, starts closed in the combined list. | S1 |
+| Copy | A right-click on selected lines: Copy, and Copy as patch (S3). In Local Changes, "Copy the selected lines as a patch" copies a patch of only the selected changed lines: against the index for an unstaged file, and against HEAD for a staged file. | S1, S3 |
+| Reveal in editor | "Open in editor at this line" in the menu of a line | S1 |
+| Hunk and line actions | Stage, Unstage, and Discard for a change or for selected lines. They float next to what they act on ([Local Changes](#local-changes)). | S2 |
+| History of lines | "History of the selected lines" in the menu of a selection | S4 |
+| External diff tool | Ctrl+D opens the file in the external diff tool. Rider is the first tool. The `externalDiffTools` setting adds more: a name, a program, and its arguments. It also works for untracked and deleted files. | S4 |
+
+## Local Changes
+
+The Local Changes view shows the working tree and the index of the Repo. S1 shows it read-only: the two lists and the diff. S2 adds every action.
+
+| Part | Behavior | Slice |
+|---|---|---|
+| Unstaged list | The changed, deleted, and untracked files of the working tree, with the count | S1 |
+| Staged list | The files of the index that differ from HEAD, with the count | S1 |
+| Layout | As in the Fork app: the file lists at the left, the diff of the selected file at the right, and the commit box under the diff. In the Combined view, the commit box is under the lists. Over the lists: the filter box with a magnifier, and three icon buttons: Stage all, Show the diff in a large view (Space), and the file list settings. The header of each list has only its name and one button. | S1 |
+| List modes | Tree (the default, as in the Fork app of the user), List, and Combined. The file list settings button sets them (View as tree, View as list, View as combined list). Local Changes keeps its own mode (`localChangesListMode`), apart from the mode of the Details pane. A filter box filters both lists (Ctrl+F). | S1 |
+| Diff | The diff of the selected file: working tree against index for an unstaged file, index against HEAD for a staged file. An untracked file shows its whole text. | S1 |
+| Refresh | The lists follow the working tree by themselves ([Refresh](#refresh)). F5 reads them now. A read that takes longer than 0.3 s shows "Reading the changes..." in the list header, and the lists stay usable. | S1 |
+| Many files | Each list shows at most 5,000 files, then "and N more". | S1 |
+| Stage and unstage | Enter, Ctrl+Shift+S, a double-click, or a drag to the other list moves the selected files. Ctrl+click, Shift+click, Shift+arrow keys, and Ctrl+A select more than one file. The header of each list has one button at its right end, in the style of the Fork app. While you selected files in that list, it says "Stage" (in the Staged list: "Unstage") and moves the selected files. In the Tree view, a click on a folder selects all files under it, and the chevron opens or closes it. With no selection in that list, the button says "Stage all" (or "Unstage all") and moves all files. It is the same in the List, Tree, and Combined views. "Stage all" is also the first icon button over the lists and in the menu of a right-click on the Unstaged header, and Ctrl+Alt+Shift+S does it. After a move, the selection goes to the next file of the same list, so one more click moves the next file. A double-click on the header of a file in the Combined view moves it too. | S2 |
+| Stage a hunk or lines | As in the Fork app, a change under the pointer gets a frame, and "Stage" and "Discard…" float at its top right ("Unstage" in a staged file). With lines selected, the frame and the buttons go to the selected lines, and the buttons act only on them. In a long change, the buttons follow the top of the view down to the end of the change, so they are always in view. A click selects a changed line, Shift+click selects a range, Ctrl+click adds or removes a line, and a drag selects the lines under it. Ctrl+Shift+S does it for the selection. A change elsewhere in the file does not stop the stage. If the selected lines are no longer in the file, the page reads the diff again and says "The file changed. Select again." With "Ignore white space" on, a failed stage offers to turn it off. | S2 |
+| Discard | Backspace or Ctrl+Alt+Z on files, a hunk, or lines. It asks first ([Destructive actions](#destructive-actions)). An untracked file goes to the Recycle Bin. A changed file gets the content of the index again. In the staged list, the file gets the content of HEAD, and a file that HEAD does not have goes to the Recycle Bin. "Discard All Changes..." in the menu of a right-click on the unstaged list header discards each unstaged file. The discard touches only the files that the dialog names. It skips a conflict and a submodule, and it says so. A discard of all the lines of an untracked file discards the file, so it goes to the Recycle Bin too. | S2 |
+| File menu | The entries, the order, the groups, and the words of the Fork app. An unstaged or untracked file: Open, External Diff, Show in File Explorer; Blame/Timeline..., History...; Stage, Discard changes...; Stage All; Ignore (Ignore '`<name>`', Ignore All `<.ext>` Files, Ignore Folder '`<folder>/`', Custom Pattern..., in `.gitignore` or in `.git/info/exclude`); Stash 1 File..., Save as Patch...; Copy Path, Copy Full Path. A staged file: Open, External Diff, Show in File Explorer; Blame/Timeline..., History...; Unstage; Unstage All; Stash 1 File..., Save as Patch...; Copy Path, Copy Full Path. Then the parts of the Harness: "Discard the Changes and the Staged Changes..." (staged), Stop Tracking, Track with Git LFS..., Reset to the Conflict...; Copy as Patch, Open in Editor; Claude, Git LFS; Custom commands. With more than one selected file, the entries for one file show gray, and "Stash 3 Files..." and the copy entries act on all of them. A right-click on a folder of the tree selects its files and shows the same menu for them: Open and Show in File Explorer open the folder, History... shows the history of the folder, and the copy entries copy the folder path. Blame/Timeline... is gray for an untracked or a new file. A file that you ignore and that git tracks stops being tracked: only the selected files, also for a pattern of an extension or a folder. | S2 |
+| Untracked and ignored files | "Hide untracked files" and "Show ignored files" in the file list settings, as in the Fork app. While untracked files are hidden, the Unstaged header says "Untracked files hidden (N)". Ignored files show muted. A folder that git ignores as a whole shows as one row. | S2 |
+| Ignore templates | "Add a .gitignore template..." in the gear of the Git sidebar: a list of templates by language and tool. The pick goes to the end of `.gitignore`. | S4 |
+| Large file warning | A new file over 10 MB that Git LFS does not track shows a warning mark, with "Track with Git LFS" (S4). | S2, S4 |
+| Pane sizes | You drag the border between the file lists and the diff, between the Unstaged and the Staged list, and between the lists and the commit box ([Layout](#layout)). The Combined view has the same edges, except the one to the diff. | S1 |
+| Commit box | Under the diff (in the Combined view: under the lists): the subject and the description. The subject counts its characters: muted up to 50, a warning color after 50, the error color after 70 (`commitSubjectSoft`, `commitSubjectHard`). The description uses the mono font and shows a guide line at column 72 (`commitPageGuide`), with "Wrap at the guide": it fills each paragraph and each list item to the guide, and keeps blank lines, indented code lines, and trailers such as `Co-authored-by:`. The description grows as you type. Enter in the subject goes to the description. A paste of many lines into the subject puts the first line in the subject and the rest in the description. | S2 |
+| Commit | Ctrl+Enter, or the Commit button. It is off with no staged file, unless Amend is on. The button says "Commit 3 Files", as in the Fork app. After a commit, the box is empty. A commit that takes time shows "Committing..." and the output of the hooks. | S2 |
+| Amend | A check box. It fills the box with the last message and adds the staged files to the last commit. If that commit is on the upstream, a warning says "This commit is pushed. An amend needs a force push." | S2 |
+| Commit and push | Ctrl+Shift+Enter or Ctrl+Alt+Enter, Ctrl+click or Alt+click on the Commit button, as in the Fork app, and the arrow of the Commit button. With `pushOnCommit` on, each commit pushes. | S3 |
+| Recent messages | One ≡▾ button right of the subject, as in the Fork app, opens "Generate Commit Message with Claude" and then the last 20 messages of the repository: the messages that you committed on the Git page first, then the messages of the last commits. A click puts the subject and the description in the box. | S2 |
+| Draft message | The page keeps the text of the box for each Repo until the commit. | S2 |
+| Templates and hooks | The box starts with the `commit.template` of git, with no comment lines. A read runs no hook, so the box does not show the text of the `prepare-commit-msg` hook before the commit. When the Repo has that hook, the box says "The prepare-commit-msg hook of this Repo adds its text when you commit.", and git runs it at the commit. "Skip the hooks" in the arrow of the Commit button adds `--no-verify`. A failed hook shows its output under the box, and the message stays. | S2 |
+| Co-authors | A line that starts with `Co-authored-by:` completes from the authors of the repository. | S2 |
+| Spell check | The fields follow the Spell check setting of the Harness and `commitSpellCheck`. | S2 |
+| Signing | git signs the commit when its config says so (`commit.gpgsign`). The page adds no flag. A prompt of the signing program reaches you as a git prompt ([Credentials and prompts](#credentials-and-prompts)). | S2 |
+| Detached HEAD | The box shows "HEAD is detached. A commit here is on no branch." | S2 |
+| Conflicted files | During a merge, rebase, cherry-pick, or revert, as in the Fork app: each conflicted file is in the Unstaged list with a yellow warning mark. A double-click opens the conflict resolver. Stage, a drag, and Discard skip a conflicted file. Its menu, as in the Fork app: Open, External Merge..., Show in File Explorer; Blame/Timeline..., History...; Resolve Using '`<this branch>`', Resolve Using '`<the other branch>`' (also for many files); Mark as Resolved; Copy Path, Copy Full Path. Then, for one file, the parts of the Harness: "Open in the Conflict Resolver", "Reset to the Conflict..." (S4), and "Open in Editor". A file that you resolved in an editor shows its diff. | S3 |
+
+## Git stashes
+
+| Action | Behavior | Slice |
+|---|---|---|
+| Save stash | Ctrl+Shift+H or the Stash button: a message, "Stage new files" (it takes the untracked files too, `stashStageNewFiles`), and "Keep the staged files in the working tree". | S2 |
+| Stash some files | "Stash 1 File..." (or "Stash 3 Files...") in the file menu of Local Changes | S2 |
+| Save snapshot | "Save snapshot..." in the menu of the Stash arrow. It makes a Git stash of the changes and keeps the working tree as it is. Without new files, git does not touch the working tree (`git stash create` and `git stash store`). With new files, git stashes them and applies the stash again. | S2 |
+| Show | A click on a Git stash in the Git sidebar or in the commit list shows its files and diffs in the Details pane, the untracked files too. | S1 |
+| Apply | The Apply stash dialog, with "Delete the stash after the apply" (`applyStashDelete`). The apply tries to bring the staged state back. When git cannot bring it back, the apply runs again without it. A conflict shows in Local Changes, and the stash stays. "Apply and delete the stash" in the menu of a stash and a stash in the list of the Stash arrow apply with no dialog. | S2 |
+| Rename | F2 or "Rename...": a new message. The stash keeps its place in the list. | S2 |
+| Drop | Delete or "Delete...". It asks first. It works for many stashes. | S2 |
+| Save as patch | "Save as patch..." in the menu of a stash | S3 |
+| New branch from a stash | "New branch from this stash..." | S3 |
+
+## Branches, tags, and remotes
+
+Each dialog shows the git command that it runs, as one line. Each dialog keeps its last choices, with the defaults of [Settings](#settings). A dialog with a branch list has a filter box. A list of refs with one choice (the remote branch of Pull, the branch and the remote branch of Push, the start point of New branch and the commit of New tag, the branches of Git flow and Lean branching) is a field with a list, as the dropdowns of the Fork app with their filter: you type in the field to filter the list (after a click in the field, the typed text replaces the name), Up and Down move, Enter or a click picks, and Esc closes the list. Names that start with the text come first. All of this section is S3, unless a row says S4.
+
+| Action | Where | Dialog and behavior |
+|---|---|---|
+| New branch | Ctrl+Shift+B, the Branch button, the commit menu, the menu of a ref | The name, the start point, and "Check out after create" (`createBranchCheckout`). A space in the name becomes `-` (`branchSpaceCharacter`). The name completes folder names with Tab, and it keeps the last prefix. With uncommitted changes: "Stash and reapply", "Don't change", or "Discard changes", in this order, as in the Fork app. A name that git refuses shows why. |
+| Check out a branch | A double-click, Enter, the menu | It checks out. With changes that block it: stash and reapply (`checkoutStashAndReapply`), or discard. A branch that another worktree has checked out opens that worktree as a Repo tab. Submodules update when `updateSubmodulesOnCheckout` is on, but a submodule with changes stays as it is. A long checkout shows its progress. |
+| Check out a remote branch | A double-click, the menu | It makes a local branch that tracks it. If the local branch exists and is behind, it offers a fast-forward, a merge, a rebase, or a reset to the remote. |
+| Checkout and sync | "Checkout and fast-forward" in the menu of a branch that is behind | Check out, then fast-forward to the upstream (`checkoutAndSyncStashAndReapply`) |
+| Quick checkout | Ctrl+B | A Quick Launch box with only branches |
+| Fast-forward | The menu of a branch that is behind | It moves the branch to its upstream, also when the branch is not checked out, and for many branches at a time. |
+| Pull | Ctrl+Shift+L, the Pull button, "Pull" in the menu of a branch | One list of the remote branches of all remotes ("origin/main"), the branch that it goes into, "Rebase instead of merge" (`pullRebase`), and "Stash and reapply local changes" (`pullStashAndReapply`), with the words of the Fork app. A branch that is not checked out pulls with a fetch into it, and only a fast-forward works there. It shows the LFS progress. |
+| Push | Ctrl+Shift+P, the Push button, "Push" in the menu of a branch | The branch (a list of the local branches; many branches of the menu show as text), the remote, the remote branch (a list of the branches of the remote, and you can type a new name), "Push all tags" (`pushAllTags`), "Force push" (it asks first and names the commits that the remote loses; the lease is the remote branch of the last fetch, so a remote branch that moved after it stops the push), and "Track this remote branch". A repository with no remote offers to add one. A warning shows when a submodule has commits that are not pushed. Many selected branches push in one command with `--atomic`. A custom refspec is in the arrow of the dialog. |
+| Fetch | Ctrl+Alt+Shift+F for Quick Fetch, the Fetch button | The remote, "Fetch all remotes" (`fetchAllRemotes`), "Prune" (on), and "Fetch all tags" (`fetchAllTags`) |
+| Automatic fetch | By itself | With `autoFetch` on, the page fetches the Repo that shows every 10 minutes, with prune, and never while another fetch, pull, or push runs. A timer checks each minute. The 10 minutes count from the last fetch of the Repo (the time of `FETCH_HEAD`) or the last try. A Repo with no remote is not fetched. `fetchAllRemotes` and `fetchAllTags` apply. It shows no window and no dialog. Its entries go to their own part of the Activity log. |
+| Merge | The menu of a branch or a commit, a drag | "Merge `a` into `b`". Kinds (`mergeType`): the default of git, "Always make a merge commit" (`--no-ff`), "Squash", and "Fast-forward only". "Do not commit" (`--no-commit`) and "Allow unrelated histories" are check boxes. The dialog says whether the merge has conflicts, before it runs. With "Do not commit", the merge never fast-forwards. A drop on a branch that is not checked out checks that branch out first. A merge of a tag works the same. |
+| Rebase | The menu of a branch or a commit, a drag | "Rebase `a` on `b`", with "Stash and reapply" (`rebaseAutostash`) and "Update the branches on the way" (`rebaseUpdateRefs`). The dialog says whether the rebase has conflicts: it replays each commit, up to 100. With more commits, it shows no forecast. |
+| Interactive rebase | The menu of a branch or a commit | [Interactive rebase](#interactive-rebase) (S4) |
+| Rename | F2, the menu | A local branch. A remote branch renames with a push of the new name and a delete of the old one, and it asks first. |
+| Delete | Delete, the menu | It asks first, and it names each branch. A branch that is not merged says so, with the count of commits that only it has. "Delete the remote branch too" is a check box when the branch has an upstream. It works for many branches. |
+| Track | "Track..." in the menu of a local branch | It sets or removes the upstream. |
+| Compare | "Compare with the current branch", and Ctrl+click on two refs | The diff of the two in the Details pane |
+| Copy name | The menu of each ref, Ctrl+C in the Git sidebar | It copies the name: Copy Branch Name or Copy Tag Name. With many selected refs, it copies all names. |
+| Menu of a branch | A right-click in the Git sidebar | The words and the order of the Fork app. A local branch: Checkout..., "Checkout and Fast-Forward" (when it is behind), Checkout as Worktree...; Fast-Forward to '`<upstream>`', Pull '`<upstream>`'..., Push to '`<remote>`'..., Push and Create Pull Request on '`<remote>`'; Merge into '`<branch>`'..., Rebase '`<branch>`' on '`<name>`'..., Interactively Rebase '`<branch>`' on '`<name>`'...; New Branch..., New Tag...; Tracking (a submenu: Remove Tracking Reference, and Track a Remote Branch...), Rename... (F2), Delete... (Delete); Claude (Code Review with Claude...); Copy Branch Name (Ctrl+C); then Pin or Unpin, Compare with '`<branch>`', "Rebase interactively from the first commit...", and Custom commands. A remote branch has Checkout..., Checkout as Worktree..., Merge, Rebase, Interactively Rebase, New Branch..., New Tag..., Rename..., Delete..., Claude, and Copy Branch Name. An entry that cannot run now is gray. Hide and the filter are the eye and the filter mark of the row. |
+| Create a pull request | The menu of a branch, Quick Launch | It opens the page of the site of the remote that starts a pull request for the branch: GitHub, GitLab, Bitbucket, Gitea, or Azure DevOps. A branch that is not pushed pushes first, after a question. |
+| New tag | Ctrl+Shift+G, the commit menu | The name, the commit, a message (with a message the tag is annotated), and "Push the tag" (`createTagPush`) |
+| Tag actions | The menu of a tag | Checkout..., Show Tag Details... (the tagger, the date, the message); Push to '`<remote>`'...; Merge into '`<branch>`'..., Rebase '`<branch>`' on '`<tag>`'..., Interactively Rebase '`<branch>`' on '`<tag>`'...; New Branch..., New Tag...; Delete... (with "Delete on the remote too", it asks first); Copy Tag Name; and Compare with '`<branch>`'. Push and delete work for many tags: "Push 3 Tags to 'origin'..." and "Delete 3 Tags...". |
+| Remotes | The menu of the Remotes section and of a remote | The menu of a remote, as in the Fork app: Fetch '`<remote>`'... (the Fetch dialog); Edit '`<remote>`'..., Delete '`<remote>`'... (it asks first); Add New Remote...; Copy Remote Address. Then the parts of the Harness: Fetch '`<remote>`' Now (no dialog) and Open in the Browser, and the entries of a folder. The menu of the Remotes section: Add New Remote... and Fetch All Remotes. The Add and Edit dialog has a name, a URL, and "Test connection". "Fetch '`<remote>`' Automatically" of the Fork app is not built: the automatic fetch is one setting for all remotes (`autoFetch`). |
+| Verbose output | The `verboseGitOutput` setting | Network commands run with `--verbose`. |
+| Git flow | The Branch button | Initialize, Start and Finish a feature, a release, and a hotfix, with the settings of the Fork app, and "Remove Git flow" (S4). The page runs plain git commands, not the `git flow` program, and it keeps the names in the `gitflow.*` config values, as `git flow` does. Finish of a feature: an optional rebase on the development branch, a merge into it, and a delete of the branch. Finish of a release or a hotfix: a merge into the production branch, a tag (annotated when the dialog has a message), a merge of the production branch (or of the branch, with "Back merge" off) into the development branch, and a delete of the branch. The delete runs only after all merges worked. |
+| Lean branching | The Branch button | Start a branch from the main branch, Sync (rebase on the main branch, with stash and reapply), and Finish (merge into the main branch, with or without a fast-forward, and delete the branch). The main branch is a choice for each repository. (S4) |
+
+## Commit actions
+
+The menu of a commit has the entries, the order, the groups, and the words of the Fork app. An entry that cannot run now shows gray, with its reason as a tooltip. The parts of the Harness that the Fork app does not have come after the entries of Fork. All rows are S3, unless a row says another slice.
+
+| Group | Entries | Behavior |
+|---|---|---|
+| Refs | One row for each branch, remote branch, and tag of the commit, in the order of its ref labels | A submenu: the name as a title, a row of three icon buttons for a branch (Pin, "Show only the commits of", and "Hide in the commit list"), then the menu of that ref in the commit list (see below) |
+| New | New Branch... (Ctrl+Shift+B), New Tag... (Ctrl+Shift+G) | The dialogs of [Branches, tags, and remotes](#branches-tags-and-remotes), at this commit |
+| Merge and rebase, on a commit that is not on the current branch | Merge into '`<branch>`'..., Rebase '`<branch>`' to Here..., Interactively Rebase '`<branch>`' to Here... | The merge and rebase dialogs. The interactive rebase is gray: the page rebases interactively only the commits of the current branch. All three are gray while HEAD is detached. |
+| Interactive Rebase, on a commit of the current branch | A submenu: Interactively Rebase '`<branch>`' to Here..., then the title "Quick Actions" with Reword..., Edit..., Squash into Parent..., Fixup into Parent..., and Drop... | [Interactive rebase](#interactive-rebase) of the commits after this one (gray on the last commit). A quick action runs the interactive rebase with one changed row: Reword asks for the message, and Edit stops at the commit (S4). |
+| Reset | Reset '`<branch>`' to Here... | Soft (keep the changes staged), Mixed (keep them in the working tree), or Hard (discard them). Hard asks first and names what is lost. |
+| Commit | Checkout Commit..., Cherry-pick Commit..., Revert Commit..., Save as Patch... | Checkout detaches HEAD, with the choices for uncommitted changes. Cherry-pick has "Add the origin line" (`-x`) and "Do not commit", and it is gray on a commit of the current branch. Revert has "Do not commit". For a merge commit, both ask for the parent, and both say whether they have conflicts. Save as Patch saves the commit as a patch file. |
+| Compare | Compare to Local Changes | The diff from this commit to the working tree, in the Details pane. "Show the commit" or a click on another commit ends it. |
+| Copy | Copy Commit SHA (Ctrl+C), Copy Commit Info (Ctrl+Shift+C) | S1 |
+| Harness | Undo Last Commit, Push '`<branch>`' up to Here..., Copy as Patch, Open on the Web | Undo: on the HEAD commit, a soft reset to its parent. Push: on a commit of the current branch that is not pushed, it pushes the commits up to this one. Open on the Web: the page of the commit on the site of the remote. |
+| Harness | Claude, Bisect, Custom commands | Submenus. Claude: "Explain with Claude..." and "Code Review with Claude..." ([Accounts, pull requests, and Claude](#accounts-pull-requests-and-claude)) (S4). Bisect: start with this commit as good or bad ([In-progress states](#in-progress-states)) (S4). Custom commands: the custom commands for commits (S4). |
+| Commit list | Collapse or Expand This Merge, Collapse All Merges, Expand All, Highlight This Author | [Commit list](#commit-list) (S4) |
+
+**The menu of a ref in the commit list.** It is the menu of the Git sidebar without the entries that the commit menu already has: the checkout of a local branch or a tag, Pull, Rebase, Interactively Rebase, New Branch, New Tag, Tracking, and Checkout as Worktree. A key shows only in the Git sidebar, where it runs the entry.
+
+- A local branch: Fast-Forward to '`<upstream>`' (gray when the branch is not behind it, or has commits that the upstream does not have), Push to '`<remote>`'..., Push and Create Pull Request on '`<remote>`'; Merge into '`<branch>`'...; Rename..., Delete...; Claude; Copy Branch Name. The current branch has the same entries: Merge and Delete are gray.
+- A remote branch: Checkout...; Merge into '`<branch>`'...; Rename..., Delete...; Claude; Copy Branch Name.
+- A tag: Show Tag Details...; Push to '`<remote>`'...; Merge into '`<branch>`'...; Delete...; Copy Tag Name.
+
+**More than one selected commit:** Cherry-pick... (the oldest first); Squash into Parent..., Drop...; Save Commit Range as Patch...; Claude ("Explain the changes with Claude..." for two commits); Copy Commit SHAs, Copy Commit Info; Copy as Patch.
+
+**A Git stash row:** Apply..., Rename... (F2), Save as Patch...; Delete... (Delete); "Apply and delete the stash", "New branch from this stash...". F2 and Delete work on a selected stash row of the commit list, as in the Fork app.
+
+**Submenus:** a submenu opens on hover, with Right, or with Enter, at the side of its row, and it closes with Left or Esc ([Keys of the window](settings-and-keys.md)).
+
+## In-progress states
+
+git stops in the middle of some commands. The page shows the state in a banner under the Repo tab strip, and the Repo tab shows a mark.
+
+| State | The banner shows | Buttons | Slice |
+|---|---|---|---|
+| Merge | As in the Fork app: "Merging '`<branch>`' into '`<branch>`'. Fix 1 conflict and then continue.", and "All conflicts fixed." when no conflict is left. The commit box commits the merge | Abort | S3 |
+| Rebase | "Rebasing `<branch>` on `<commit>`: step 3 of 7", and the commit of the step as a link | Continue, Skip, Abort | S3 |
+| Cherry-pick, Revert | The commit, as a link | Continue, Skip, Abort | S3 |
+| Patch series (`git am`) | The patch of the step | Continue, Skip, Abort | S3 |
+| Bisect | "Bisect: about 4 steps left", the good and the bad commit as links | Good, Bad, Skip, End bisect | S4 |
+
+- The banner also shows for a state that a Session or a terminal started.
+- Abort asks first when it discards changes. An abort of a merge keeps the changes that were there before the merge.
+- "Continue" is off while a conflict is left, and it says so.
+- "Continue" commits the resolved step with the message that git prepared, and no editor opens.
+- During a merge, the commit box shows the message that git prepared (`MERGE_MSG`), with its `# Conflicts:` lines, as in the Fork app. An edit of the message goes into `MERGE_MSG`, and the draft of the commit box stays for after the merge. The commit keeps the `# Conflicts:` lines, as the Fork app does. The commit button is off while a conflict is left. A merge commit needs no staged file. A rebase and a cherry-pick keep the author of each commit.
+- After a conflict that ends, the submodules update when they need it.
+- **Bisect:** "Bisect" in the commit menu starts it: "Start bisect: this commit is good" or "... is bad". During a bisect, the same submenu marks a commit good or bad, or skips it. Good, Bad, and Skip in the banner mark the commit that git checked out. The page checks out each step, and it selects that commit in the list. The good commits show green marks and the bad ones red marks. When one commit is left, the banner says "Bisect: the first bad commit is `<id>`". "End bisect" asks first, and then it goes back to the branch.
+
+## Interactive rebase
+
+All of this section is S4.
+
+- **Dialog:** the commits after the picked commit up to the tip, as `git rebase -i <commit>` takes them, the oldest at the bottom, each with its action: Pick, Reword, Edit, Squash, Fixup, or Drop. You drag a row to move it, or press Alt+Up and Alt+Down. Shift and Ctrl select many rows, and a key sets the action of the selection: P, R, E, S, F, and D. A reword opens the message in place. A squash shows the joined message, which you can edit. Merge commits stay out of the list, and the dialog says that the rebase makes the history straight.
+- **What changes:** the dialog says how many commits get a new ID, join the commit below, or go. A commit that is on a remote shows "pushed", the dialog warns that the branch then needs a force push, and Rebase asks first. With uncommitted changes, "Stash and reapply the changes" (`rebaseAutostash`) shows.
+- **Preview:** the right part shows the changes of the selected row.
+- **Close:** after you changed an action or the order, Esc, Cancel, and a click outside the dialog ask first: "Throw the rebase plan away?", as in the Fork app. With no change, they close at once.
+- **Settings:** "Make a backup branch first" (`rebaseBackup`: the branch `backup/<branch>-<time>`), and "Update the branches on the way" (`interactiveRebaseUpdateRefs`).
+- **Root:** "Rebase interactively from the first commit" in the menu of a branch.
+- **Run:** the page gives git the whole plan at the start, so no editor opens ([ADR 0012](../../adr/0012-git-page.md)). An Edit step stops the rebase: the banner shows "Stopped to edit `<commit>`". You change files, amend in Local Changes, and Continue. Continue with staged changes also amends the commit, and it keeps its message. Each planned message belongs to its commit: when git asks for the message of a reword or of the end of a squash, the page gives the planned message, also after a stop at a conflict. For other steps, the page gives the message that git prepared. A rebase that stops at a conflict closes the dialog, and the banner shows the conflict.
+- **Quick actions:** "Edit the message", "Squash into the parent", "Fixup into the parent", and "Drop" in the commit menu, and a drag in the commit list, run the same rebase with a ready plan. Squash, Fixup, and Drop also work for many selected commits. They ask first when the commits are pushed. When a merge commit comes after the commit, they do not run, because the rebase would make the history straight: use the dialog.
+- **Fixup commit:** "Commit as a fixup of..." in the arrow of the Commit button makes a `fixup!` commit of a commit of the current branch, and the dialog has "Autosquash". It is on when the list has a `fixup!`, `squash!`, or `amend!` commit, and it moves each of them under its commit.
+- **Authors:** the dialog shows author names through `.mailmap`.
+
+## Conflict resolver
+
+All of this section is S4. The lists and "Resolve with" of [Local Changes](#local-changes) are S3.
+
+- **Open:** "Open in the conflict resolver" on a conflicted file, or a double-click on it. A click on a conflicted file in Local Changes shows the "Merge conflict" panel of the Fork app: "Select the changes or merge them manually", the path, and a card for each branch (the other branch at the left, the current branch at the right) with its change (modified, added, or deleted) and its commits that changed the file. A check box at each card selects the changes to take. With both, "Merge" opens the conflict resolver. With one, "Resolve Using '`<branch>`'" takes that side; for a file that the side deleted, it deletes the file. "Merge in `<tool>`" runs the first external merge tool, and its arrow lists the other tools.
+- **Layout:** the two sides at the top and the result under them (the default), or three columns with the result in the middle (`mergerLayout`). A button in the header switches the layout. In "two over one", you drag the border between the sides and the result. The headers show the branch names, not "ours" and "theirs". The rows of each conflict line up in all columns, so the columns keep equal widths.
+- **Use:** each conflict has check boxes for the lines of each side. The result block of each conflict has buttons to take one side or both in each order, "Edit" to type the text of that conflict, and "Undo". "Take all of `<branch>`" does it for the file. "Edit the result" turns the whole result into one text field. Marks next to the scroll bar show the conflicts: red while open, green when resolved. F7 and Shift+F7 move to the next and the previous conflict.
+- **Save:** "Resolve" writes the result into the file of the working tree and stages the file. It writes only that file, and it keeps the line ends of the file. It is off while a conflict is left. Close or Esc asks first when you picked or typed something.
+- **Other files:** for an image, a Git LFS file, a binary file, a submodule, and a file that one side deleted, the tool shows both sides and you pick one. A text file over 2 MB or a file that is not UTF-8 counts as a binary file.
+- **Undo:** "Reset to the conflict" in the file menu brings the conflict back.
+- **External merge tool:** "Open in the external merge tool" runs a tool of the `externalMergeTools` setting (a name, a program, and its arguments). The file counts as resolved when the tool ends with code 0 and the file has no conflict marks: then the page stages it. `${local}`, `${remote}`, and `${base}` are temp copies of the three sides, and `${merged}` is the file of the working tree.
+
+## Blame and file history
+
+All of this section is S4. Both open in the Large view, over the page.
+
+| View | Behavior |
+|---|---|
+| Blame | Each line of a file with its commit: the author, the date, and the short ID, in bands by commit. A click on a band shows the commit, with "Show in the commit list" and "Blame the commit before". Back and Forward buttons step through the blamed commits. "Go to line" is Ctrl+G. A time line colors the bands by age. |
+| File history | The commits that changed a file, across renames, with the diff of the selected commit and a time line. Two selected commits compare. The menu of a commit has the commit actions, "Reset the file to this commit", "Save as...", and the external diff tool. It shows the history on the branch of the commit that you came from. |
+| Folder history | The same for a folder, from the File Tree tab |
+| History of lines | The commits that changed the selected lines of a diff |
+| Open | The file menus, Quick Launch ("File history: `<name>`"), and the diff menu. The menu of a folder in the File Tree tab has "Folder history". A file of Local Changes shows the version of HEAD. |
+| Long reads | A blame and a file history read in parts. The lines of a blame show first, and the bands come as git finds them. Cancel stops the read and keeps what came. |
+
+## Patches
+
+| Action | Behavior | Slice |
+|---|---|---|
+| Save as patch | A commit, a range of commits (one file), a Git stash, a file of a commit or of a list, or the changes of the working tree. A patch of commits has their commit data (`git format-patch`). A patch of the working tree includes its untracked files. The dialog starts in the last patch folder. | S3 |
+| Copy as patch | A commit, the selected commits, or a file of a diff (the menu of a line), to the clipboard | S3 |
+| Apply patch | "Apply patch..." in Quick Launch, a `.patch` or `.diff` file that you drop on the page, or Ctrl+V with a patch in the clipboard. The dialog shows the files of the patch and whether it applies with no conflict. Choices: apply to the working tree, apply and stage, or apply as commits (`git am --3way --keep-cr`, only for a patch with commit data). The dialog keeps the last choice. | S3 |
+
+## Worktrees
+
+| Action | Behavior | Slice |
+|---|---|---|
+| List | The Worktrees section of the Git sidebar (`showWorktrees`) | S1 |
+| Open | A double-click opens the worktree as a Repo tab. | S1 |
+| New worktree | The Branch button, Quick Launch, and the menu of the Worktrees section: the folder, and a new branch or one that exists. The default folder is next to the repository, as `<repository>-<branch>`. A branch that another worktree has is not in the list. The new worktree opens as a Repo tab, and the New Session page lists it, because both read `git worktree list`. | S3 |
+| Check out as a worktree | The menu of a local or a remote branch. A remote branch gets a local branch with the same name. | S3 |
+| Remove | The menu of a worktree. It asks first. The dialog names the changed and untracked files, the commits of a detached HEAD that are on no branch, the lock, and the Session that the Harness made the worktree for. It says that ignored files go too and that the branch stays. The Repo tab of the worktree closes. A worktree whose folder is gone shows "Forget the worktree...". | S3 |
+| Lock, Unlock | The menu of a worktree. Lock asks for an optional reason. git then does not prune, move, or remove the worktree. The row shows "locked", and its tooltip shows the reason. | S3 |
+| Move | The menu of a worktree: `git worktree move` to a new folder. A Repo tab of the worktree moves with it. Not for the main worktree or a locked one. | S3 |
+| Copy path, Show in Explorer, Console | The menu of a worktree | S3 |
+| Prune | "Prune worktrees" in the menu of the Worktrees section: git forgets each worktree whose folder is gone. | S3 |
+
+The page changes a worktree only through git. It never moves or deletes a worktree folder itself.
+
+The worktrees that the Harness makes for Sessions (`.claude\worktrees`) show here as all others do ([Worktree](window.md#worktree)).
+
+## Submodules and Git LFS
+
+All of this section is S4. The lists and the diffs are S1.
+
+| Area | Actions |
+|---|---|
+| Submodules | Add (a URL and a path), Update (one or all, with init), Open as a Repo tab, Move, Change the URL (it syncs the parent too), Delete (it asks first), "Discard the changes of the submodule" (it asks first), and custom commands. A click on the title of a submodule Repo opens its parent. The diff of a submodule lists the commits between the two IDs. |
+| Git LFS, setup | "Initialize Git LFS" and "Remove Git LFS from this repository" in Repository settings. "Track with Git LFS..." on a file: a pattern, written to `.gitattributes`. |
+| Git LFS, data | Fetch, Pull, and Prune, each with its progress. "Download" on a file that is not here. Push and pull show the total LFS progress. |
+| Git LFS, status | A dialog: the LFS files to push, and the LFS files of the working tree that are not downloaded |
+| Git LFS, locks | A dialog with all locks, a filter, and "Unlock" for many. "Lock" and "Unlock" in the file menus. A locked file shows the owner. |
+
+- **No `git-lfs` in a read:** the page reads the Git LFS state, the tracked patterns, and the LFS files itself: `.gitattributes`, the hooks of the repository, the pointers through `git cat-file`, and the object files in `.git\lfs\objects`. Each `git lfs` command runs as a Git operation. So the lock list and the prune plan show in the Activity log.
+- **The Git LFS dialog** shows the state, the tracked patterns with "Stop tracking", the files to push, and the files that are not downloaded, with Fetch, Pull, Prune, Locks, "Initialize Git LFS", and "Remove Git LFS". The "Git LFS" item of each file menu opens it, and it has Download, Lock, Unlock, "Unlock with force", and "Track with Git LFS..." or "Stop tracking". A pattern that comes through an attribute macro of `.gitattributes`, such as `*.png lfs` with `[attr]lfs filter=lfs ...`, shows "Stop tracking" as off: `git lfs untrack` cannot remove such a line, and the page does not edit `.gitattributes` for it. Its hover text says to edit that file.
+- **Prune** asks first with the objects of `git lfs prune --dry-run`. "Remove Git LFS" runs `git lfs uninstall --local`, and "Initialize Git LFS" runs `git lfs install --local`. The global git config does not change.
+- **The lock list** is read only when you open the Locks dialog, or after a lock or an unlock. The page keeps it, and a file row shows the owner from that list. A file that matches a tracked pattern shows an "LFS" mark.
+- **Submodules:** a double-click on a submodule in the Git sidebar opens it as a Repo tab. "Delete" runs `git submodule deinit -f` and `git rm`. "Discard the changes" runs `git submodule update --init --force`. "Sync the URL" runs `git submodule sync`.
+
+## Custom commands
+
+All of this section is S4.
+
+- A custom command is a named command of your own. It shows in the menu of its target: the repository (the gear of the Git sidebar and Quick Launch), a commit, a branch, a tag, a file, or a submodule. The commands show in the "Custom commands" submenu, with "Configure custom commands…" at its end. A name with `/` groups: "Build/Debug" shows as "Build › Debug", because a menu opens only one level of submenu.
+- **Kinds:** a program with arguments, a bash script (run by Git Bash), and a URL that opens in the browser.
+- **No shell:** the page splits the arguments of a program into a list first (quotes keep spaces), and then it puts in the values. So a value is always one argument, and no shell reads it. An argument that is only a value and that is empty drops, so a check box can add `--force`. A bash script gets the values as bash variables (`${repo_name}` for `${repo:name}`), never as text in the script. A link takes only `http` and `https`, and its values are URL-encoded.
+- **Values:** the text can use `${repo}` (the path), `${repo:name}`, `${sha}`, `${ref}`, `${ref:short}`, `${file}`, `${file:name}`, and `${submodule}`. The editor lists them.
+- **Dialog first:** a command can ask before it runs, with text fields, branch lists, file pickers, and check boxes. Each control has a name, and the text uses it as `${name}`.
+- **Run:** a command runs as a Git operation: it shows in the Activity log with its output, and you can cancel it. "Show the output" and "Refresh after the run" are choices of the command.
+- **Where they are kept:** your commands, for all repositories or for one repository, are in the side store. A repository can share commands in `.fork/custom-commands.json`: the page reads that file, and it asks one time for each new or changed shared command before it runs it. The file is a JSON list of commands with the fields of the editor (`name`, `target`, `kind`, `program`, `args`, `script`, `url`, `controls`, `showOutput`, `refresh`). The yes holds for the SHA-256 hash of the command, so a change of one character asks again.
+- **Order:** you drag the commands in the editor.
+
+## Accounts, pull requests, and Claude
+
+All of this section is S4.
+
+- **No sign-in in the Harness:** the page keeps no account and no token. For GitHub, it uses the `gh` program when it is installed and signed in. When `gh` is not installed or not signed in, each GitHub part shows one line that says so, and the rest of the page works. A Repo with no GitHub remote shows no GitHub part. A test instance never runs `gh`.
+- **GitHub:** the Clone dialog lists your repositories. The Git sidebar gets a "Pull requests" section (the newest 40, with the state: draft, merged, or closed) and an "Issues" section (the open ones) for the repository, each with a filter by author and by assignee. A click shows the branch of the pull request in the commit list, and the menu opens it in the browser. A click on an issue opens it in the browser. A bell in the toolbar lists your GitHub notifications, with the count of unread ones. The page reads GitHub again after 2 minutes, only while a part shows.
+- **Avatars:** with `avatarsFromWeb` on, the page loads the pictures of GitHub (for a GitHub noreply email) and Gravatar. It is off by default, because it sends the email hashes of the authors to those sites. The engine server loads each picture, so the window loads no web address. With no picture, the initials show.
+- **Commit message from Claude:** the first item of the ≡▾ menu of the commit box. It gives the staged diff (at most 200 KB) to a short Claude run with no Session, and it puts the answer in the box: the first line is the subject, and the rest is the description. It uses plan tokens, so it runs only on a click. It shows "Claude writes the message..." and Cancel.
+- **Short Claude run:** the engine server runs the Engine as the /usage run does: through the Session host, with no transcript, no settings files, no tools, one turn, and a short system prompt, in an empty folder of the data folder. So it needs no sign-in and no API key, and no Session shows in the Sidebar. It stops after 3 minutes.
+- **Explain with Claude:** in the menu of a commit, of two selected commits, and of a file in a diff. A dialog gives that diff (at most 200 KB) to a short Claude run and shows the answer, with Copy. It shows "Claude reads the change..." and Cancel. A close of the dialog stops the run.
+- **Review with Claude:** in the menu of a commit and of a branch. It opens the New Session page in the folder of the Repo, with a Prompt that asks for a review of that commit or of the branch against its base. The base is the default branch of `origin`, else `main` or `master`.
+- **Repository statistics:** a dialog with the commits over time, by author, by weekday, and by hour, for a time range, and a tree map of the 400 files with the most changes, colored by their top folder. It counts the commits of the current branch by their author time. The weekday and the hour are in the time zone of the author.
+
+## Git operations
+
+A Git operation is one git command that writes to a Repo or talks to a remote.
+
+- **One at a time:** each worktree runs one operation at a time. The next one waits, and the Operation line says "Waits for: Fetch".
+- **Operation line:** while an operation runs, the Repo box shows a ring, the name of the operation, and its progress: "Push: Writing objects 45%". A click opens the Activity log.
+- **Activity log:** a panel over the right part of the page. It lists the operations of all Repos, the newest first: the name, the Repo, the start, the time, and the result. A row opens its command line and its output. Automatic fetches are in their own part, closed by default. With `activityDetail` on, the rows start open.
+- **Cancel:** each running operation has Cancel. It stops the git process and all processes under it. Then the page reads the Repo again. In a dialog, Cancel stands next to the progress of the operation, and the footer button says Close: it closes the dialog, and the operation goes on. A process that the stop does not reach, such as the `sleep` of a git hook, can hold the output of the operation. So 2 s after the stop, the operation ends as "Canceled" anyway.
+- **Failure:** a failed operation opens a dialog, as in the Fork app: "Push failed", the Repo, what to do for a known failure (a lock, a refused push, a sign-in, a time limit), the command line, and the whole output of git. The output wraps, and it starts scrolled to its end. Close has the focus, so Enter and Esc close the dialog. "Show in the Activity log" opens the row of the operation, "Copy the output" copies it, and a stale lock adds "Remove the lock". For a sign-in failure, the dialog says to sign in with Git Credential Manager or to load the ssh key, and to run the operation again: Git Credential Manager then shows its own sign-in window. A dialog of the page that started the operation shows the failure inside itself, with the same output, so no second dialog opens. The commit box shows a failed commit the same way, under the message. A failure that ends while another dialog of the page shows waits until that dialog closes. One failure shows one message: an action never adds its own notice to the dialog. A conflict opens no dialog and no notice: the In-progress banner shows it. Only a conflict with no In-progress state (an apply of a stash) shows a short notice, which closes by itself. A failed stage with "Ignore white space" on shows only its notice with "Stop ignoring white space". An automatic fetch never opens a dialog.
+- **Restarts:** an operation continues over a restart of the engine server and a reload of the window. A Quit and a Full restart list the running operations, and you confirm one time. When the running operations end first, the Quit or the Full restart continues by itself. A Full restart that only the Session host needs, after an apply, waits until no operation runs. An operation that ended while no engine server ran gets the result "Unknown", and the page reads its Repo again. An operation that waited in the queue at a restart of the engine server does not run: its result is "Canceled".
+- **Time:** a local operation stops after 10 minutes. A network operation has no such limit: after 5 minutes with no output, the Operation line says "No output for 5 minutes", and 6 hours end it.
+- **Remove the lock:** the process helper sees the names of the processes, not their folders. So "No git process runs" means no git process on the PC, and no operation of the page in that worktree.
+- **After each operation,** the page reads the Repo again at once.
+
+## Waits
+
+Each wait shows the one spinner of the Harness and a text that says what the page waits for ([Waits](window.md#waits)). A button that starts work shows the spinner and its busy text while the work runs. The spinner stands still with reduced motion.
+
+| Wait | Text |
+|---|---|
+| The open page looks for Repos | "Looking for repositories..." |
+| A Repo opens | "Opening `<name>`..." |
+| The commit list loads | "Loading the commits... 12,000" |
+| "Show more" loads the next commits | "Loading more commits..." |
+| "Try again" after a failed load of the commits | "Reading the Repo..." |
+| The status reads | "Reading the changes..." |
+| The Git sidebar reads the refs | "Reading the refs..." |
+| A diff, a file, or a file tree loads | "Loading the diff...", "Loading the file...", "Loading the files..." |
+| The details of a commit load | "Loading the commit..." |
+| A search runs | "Searching... 12 s, 5 found" |
+| A blame or a file history loads | "Reading the history of `<file>`..." |
+| An operation runs | Its name and its progress, in the Operation line and on the button that started it |
+| An operation waits | "Waits for: `<operation>`" |
+| git asks a question | "git waits for your answer" |
+| A dialog checks for conflicts | "Checking for conflicts..." |
+| Test connection | "Testing the connection..." |
+| The Apply patch dialog reads the patch | "Checking the patch..." |
+| A dialog reads the commits of a plan (reset, interactive rebase) | "Reading the commits..." |
+| The Git LFS dialogs | "Reading the Git LFS files...", "Reading the Git LFS locks..." |
+| The Repository manager scans | "Looking for repositories..." |
+| The GitHub rows load | "Reading GitHub..." |
+| Repository statistics | "Counting the commits..." |
+| Commit message from Claude | "Claude writes the message..." |
+| Explain with Claude | "Claude reads the change..." |
+| An external diff or merge tool runs | "The external tool runs..." |
+| The custom commands editor, Repository settings, and the `.gitignore` templates load | "Reading the custom commands...", "Reading the settings...", "Reading the templates..." |
+
+A wait shorter than 0.3 s shows nothing.
+
+## Destructive actions
+
+Each action below asks first. The dialog names what is lost, and its confirm button names the action. The focus starts on Cancel. When a Git dialog asks, Cancel goes back to that dialog.
+
+| Action | The dialog says |
+|---|---|
+| Discard files, a hunk, or lines | The files with their added and removed lines. "Untracked files go to the Recycle Bin. Other changes are lost." |
+| Discard all changes | The counts of changed and untracked files |
+| Reset, hard | The count of changed files, and the commits that leave the branch, with their subjects (the first 10) |
+| Force push | The commits of the remote branch that the push removes, with their subjects |
+| Delete a branch | The branch, and for a branch that is not merged: "N commits are only on this branch.", or "not merged, its commits are on other refs" when another branch or a remote branch has them |
+| Delete a remote branch or a remote tag | The remote and the name. "Other people lose it too." |
+| Delete a tag | The tag and its commit |
+| Drop a Git stash | The message and the count of files of each stash |
+| Remove a worktree | The folder, and "It has N changed files." when it has, with the first 10 files |
+| Reset a file to a commit | The files. "The changes of these files in the working tree are lost." |
+| Remove a remote | The remote and the count of its branches |
+| Delete or discard a submodule | The path and the count of changed files |
+| Abort a rebase, a cherry-pick, a revert, or a bisect | "The work of this rebase is lost." with the count of steps done. For End bisect, the steps are the marked commits. |
+| Rewrite pushed commits (amend, interactive rebase, undo the last commit) | "These commits are on `<remote>`. The branch then needs a force push." |
+| Remove a stale `index.lock` | The age of the file, and "No git process runs in this Repo." |
+| Git LFS prune, Remove Git LFS | What goes |
+
+## Sessions in the same Repo
+
+Sessions run git in the same Repos while the page is open.
+
+- **The page never blocks a Session:** a read of the page takes no lock.
+- **`index.lock`:** when an operation of the page meets the lock of another git process, it tries a short operation again 3 times in 1.5 s. Then the notice says "Another git process works in this Repo. Try again." A lock file that is older than 10 s, with no git process in the Repo, adds "Remove the lock".
+- **HEAD moves:** when a Session commits, checks out, or resets, the page shows the new state after its next refresh. A dialog that you opened before shows "The Repo changed" and reads its values again. An operation that was prepared on the old HEAD does not run: "HEAD moved from `<id>` to `<id>`. Check and run it again."
+- **The working tree changes:** the lists and the open diff follow. A selection of lines that is no longer there clears.
+- **A Session checks out the branch of the page,** or the page checks out while a Session works: the page does not stop you, but the Checkout, Reset, Rebase, Pull, and Discard dialogs show "A Session runs in this folder: `<name>`" when a Session that runs has this worktree as its folder.
+- **States from outside:** a merge or a rebase that a Session started shows its banner, and the page can continue or abort it.
+
+## Refresh
+
+- The page reads a Repo again after a change of its working tree, its index, its HEAD, or its refs, and after each of its own operations.
+- A burst of changes makes one read. The reads of one Repo never run twice at a time, and the page waits longer between reads when a read is slow or finds nothing new ([ADR 0012](../../adr/0012-git-page.md)).
+- A read of a file is not a change. Windows updates the last access time of a file that git reads, and `fs.watch` reports it as a change. So the watch skips a change event of a folder, and a change event of a file that was not written in the last 10 s.
+- Only the Repo that a visible Git page shows follows changes at once. The other open Repo tabs read their state every 60 s (`statusRefreshSeconds`), for the dot. While no Git page shows, the page starts no git process.
+- F5 and the Refresh item read the Repo now. The page also reads the Repo that shows when the window gets the focus again.
+- A Repo whose reads are slow shows "Slow refresh" in the Repo box, with the time of the last read.
+
+## Credentials and prompts
+
+- The page keeps no password, token, or key.
+- Git Credential Manager can show its own sign-in window during a Fetch, Pull, Push, or Clone that you started. An automatic fetch never shows a window. If it needs a sign-in, the Repo tab shows "Sign in needed", and the next fetch by hand asks.
+- When git itself asks (a password, the passphrase of a key, a new host key), the page shows a dialog with the text of git, the operation, and a field. The field of a password or a passphrase hides the text. A question with yes and no (a new host key) shows Yes and No buttons. The answer goes to git and is kept nowhere. Cancel and Esc fail the operation.
+- When git needs a message that the page did not get before (a merge after conflicts), the page shows the message in a dialog. Lines that start with `#` are left out, as in git. Ctrl+Enter or OK gives the message to git. Cancel stops the operation, as an empty message does.
+- An automatic operation never asks. When git asks in it, the git helper fails at once, and the operation fails.
+
+## Keys
+
+The Git page has its own key context, "Git page". A key of the Fork app stays when no row of the Harness key map has it. Else the Harness key wins, and the row says what the action uses in its place. A key of the page applies only where its action can run now: Ctrl+C with no selected commit or file, Space and Enter on a button, and Left and Right in a field do what they do in the rest of the window.
+
+**A window with only the Git page:** in a window whose only Tab is the Git page, the keys of the Fork app win over the Tab keys of the Harness. The git window of the preset "Harness - Git" is the usual case. These keys then also apply when the focus is outside the page, for example on the Tab strip: Ctrl+1, Ctrl+2, Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+T, Ctrl+Shift+F, and Ctrl+comma. In a window with more Tabs, the keys of the Harness stay, and the keys of the page below (Alt+3, Ctrl+0, Ctrl+PageDown, Ctrl+PageUp) work in each window. The menus, the tooltips, and Quick Launch show the key that applies in the window. The Keys section of the Settings page marks these rows "(a window with only this page)".
+
+| Action | Key | Key of the Fork app | Slice |
+|---|---|---|---|
+| Open the Git page (whole window) | `` Ctrl+Shift+` ``, and Alt+3 for Local Changes | - (Rider: Git branches, the Commit window) | S1 |
+| Quick Launch | Ctrl+P | Ctrl+P | S1 |
+| Local Changes view | Alt+3. In a window with only the Git page: Ctrl+1; a second press focuses the commit subject. | Ctrl+1, which is Tab 1 in a window with more Tabs | S1 |
+| All Commits view, then the HEAD commit | Ctrl+0. In a window with only the Git page: also Ctrl+2. | Ctrl+2, which is Tab 2 in a window with more Tabs | S1 |
+| Next and previous Repo tab | Ctrl+PageDown, Ctrl+PageUp. In a window with only the Git page: also Ctrl+Tab and Ctrl+Shift+Tab. | Ctrl+Tab and Ctrl+Shift+Tab, which move between Tabs in a window with more Tabs | S1 |
+| Open a Repo or a folder | Ctrl+O. In a window with only the Git page: Ctrl+T shows the open page in place of a new Repo tab. | Ctrl+T, which is the Search page in a window with more Tabs; Ctrl+O | S1 |
+| Close the Repo tab | Middle-click, ×. In a window with only the Git page: Ctrl+W. On the open page, Ctrl+W goes back to the Repo tab. | Ctrl+W, which closes the Tab in a window with more Tabs | S1 |
+| Reopen the closed Repo tab | The Repo tab menu. In a window with only the Git page: Ctrl+Shift+T. | Ctrl+Shift+T, which is a new Tab in a window with more Tabs | S1 |
+| Refresh | F5 | F5 | S1 |
+| Search or filter | Ctrl+F | Ctrl+F | S1 |
+| Next and previous hit | F3, Enter; Shift+F3, Shift+Enter | The same | S1 |
+| Copy the commit ID; copy the path of a file; copy the names of the selected refs in the Git sidebar | Ctrl+C | Ctrl+C | S1 |
+| Copy the commit info | Ctrl+Shift+C | Ctrl+Shift+C | S1 |
+| Large view; on a file of a file list, the large diff of that file | Space | Space | S1 |
+| Next and previous change | F7, Ctrl+Down; Shift+F7, Ctrl+Up | Ctrl+Down, Ctrl+Up | S1 |
+| Filter by the current branch | Ctrl+Shift+A | Ctrl+Shift+A | S1 |
+| Collapse or open a folder or a merge | Left, Right | Left, Right | S1, S4 |
+| Next and previous region: the Git sidebar, the main view, and the Details pane | Tab, Shift+Tab | - | S1 |
+| Open in Explorer | Ctrl+Alt+O | Ctrl+Alt+O | S1 |
+| Console | Ctrl+Alt+T | Ctrl+Alt+T | S1 |
+| Open the selected file in the editor | Ctrl+O, with the focus in a file list | Ctrl+O | S1 |
+| Commit | Ctrl+Enter | Ctrl+Enter | S2 |
+| Stage or unstage the selection | Enter, Ctrl+Shift+S | Enter, Ctrl+Shift+S | S2 |
+| Stage or unstage all | Ctrl+Alt+Shift+S | Ctrl+Alt+Shift+S | S2 |
+| Discard the selection | Backspace, Ctrl+Alt+Z | Backspace; Ctrl+Shift+D, which is the Diff pane | S2 |
+| Save stash | Ctrl+Shift+H | Ctrl+Shift+H | S2 |
+| Rename the selected branch or stash; in the commit list, the selected stash row | F2 | F2 | S2, S3 |
+| Delete the selected branches, tags, or stashes; in the commit list, the selected stash rows | Delete | Delete | S2, S3 |
+| Open and close a submenu of a menu | Right, Enter; Left, Esc | The same | - |
+| Commit and push | Ctrl+Shift+Enter, Ctrl+Alt+Enter | The same | S3 |
+| New branch | Ctrl+Shift+B | Ctrl+Shift+B | S3 |
+| New tag | Ctrl+Shift+G | Ctrl+Shift+G | S3 |
+| Quick checkout | Ctrl+B | Ctrl+B | S3 |
+| Fetch | The Fetch button. In a window with only the Git page: Ctrl+Shift+F. | Ctrl+Shift+F, which is the Search page in a window with more Tabs | S3 |
+| Quick Fetch | Ctrl+Alt+Shift+F | Ctrl+Alt+Shift+F | S3 |
+| Pull; Quick Pull | Ctrl+Shift+L; Ctrl+Alt+Shift+L | The same | S3 |
+| Push; Quick Push | Ctrl+Shift+P; Ctrl+Alt+Shift+P | The same | S3 |
+| Clone; Initialize | Ctrl+N; Ctrl+Shift+N | The same | S3 |
+| Apply the patch of the clipboard | Ctrl+V, with the focus in no field | Ctrl+V | S3 |
+| Open in the external diff tool | Ctrl+D | Ctrl+D | S4 |
+| Go to line, in Blame | Ctrl+G | - | S4 |
+| Set the action of rows, in the interactive rebase | P, R, E, S, F, D | - | S4 |
+| Move the selected rows, in the interactive rebase | Alt+Up, Alt+Down | - | S4 |
+
+- **No key:** "Show or hide the Details pane" (the Fork app: Ctrl+Shift+D, which is the Diff pane), "Show lost commits" and "Show ignored files" (Ctrl+Shift+period, which is Zoom in), and the settings of the page (Ctrl+comma, which is the Search page; in a window with only the Git page, Ctrl+comma opens the Git section of the Settings page). Each has a button or a menu item.
+- **Zoom:** the keys of the Fork app (Ctrl+= and Ctrl+-) do not apply. The zoom keys of the Harness do.
+- **The list of keys:** the Keys section of the Settings page lists each key of the Git page, as it lists every key of the key map.
+- **F2** on the Git page renames the selected ref, as F2 in the Sidebar renames the selected Session.
+- **Mouse:** Ctrl+click on Fetch, Pull, or Push runs the quick form. Ctrl+click or Alt+click on Commit commits and pushes. A middle-click closes a Repo tab. A double-click on a ref checks it out.
+- **In a Terminal** of the Console, the keys go to the program ([Terminal keys](session-view.md#terminal-keys)). `` Ctrl+Shift+` `` is a kept key.
+
+## Settings
+
+The settings of the page are in the Git section of the Settings page, and in `settings.json` under `extensionSettings.git`. A dialog that has the same choice shows the setting as its start value, and it writes the value back when you change it. The defaults are the values that the user has in the Fork app (in brackets: the key of the Fork app).
+
+| Setting | Default | What it sets | Slice |
+|---|---|---|---|
+| `maxCommits` | 50000 (`MaxCommitCount`) | The most commits that the commit list loads | S1 |
+| `commitOrder` | `date` (`RevisionSortOrder` 1) | The order of the commit list: by date or by topology | S1 |
+| `layout` | `top-bottom` (`RevisionListOrientation` 1) | The commit list above or left of the Details pane | S1 |
+| `compactBranchLabels` | on (`CompactBranchLabels`) | One label for a branch and its upstream | S1 |
+| `fileListMode` | `combined` (`FileListMode` 1) | List, Tree, or Combined in the Details pane | S1 |
+| `localChangesListMode` | `tree` (the Local Changes view of the Fork app of the user, screenshot of 2026-11-16) | List, Tree, or Combined in Local Changes | S1 |
+| `branchSort`, `remoteBranchSort` | `name` (`LocalBranchSortOrder` 1, `RemoteBranchSortOrder` 1) | The order in the Git sidebar | S1 |
+| `tagSort` | `newest` (`TagSortOrder` 2) | The order of the tags | S1 |
+| `showWorktrees` | on (`ShowWorktrees`) | The Worktrees section | S1 |
+| `diffLayout` | Details pane, Local Changes, file history: `unified`; Large view: `side-by-side` (`RevisionDiffLayoutMode` 0, `CommitDiffLayoutMode` 0, `HistoryDiffLayoutMode` 0, `RevisionWindowDiffLayoutMode` 0, `PopupDiffLayoutMode` 1) | The layout of the diff in each place | S1 |
+| `diffContext` | 3 (`DiffContextSize`) | The lines around a change | S1 |
+| `diffEntireFile` | off (`DiffShowEntireFile`, `RevisionWindowDiffShowEntireFile`) | Show the entire file | S1 |
+| `diffIgnoreWhitespace` | off (`DiffIgnoreWhitespaces`) | Ignore white space | S1 |
+| `diffShowWhitespace` | off (`DiffShowHiddenSymbols`) | Draw spaces, tabs, and line ends | S1 |
+| `diffWordWrap` | off (`DiffWordWrap`) | Wrap lines | S1 |
+| `diffChangeMarks` | off (`DiffShowChangeMarks`) | The `+` and `−` marks | S1 |
+| `diffFontSize` | 13 (`CodeEditorFontSize`) | The font size of code, in px | S1 |
+| `diffTabWidth` | 4 (no value in the file of the Fork app) | The width of a tab in a diff, in columns | S1 |
+| `syntaxColors` | on (`DisableSyntaxHighlighting` off) | Syntax colors | S1 |
+| `imageDiffHighlightPixels` | off (`ImageDiffHighlightPixels`) | Start an image diff in the Difference mode | S1 |
+| `statusRefreshSeconds` | 60 (`AutomaticStatusUpdateInterval`) | The fallback read of each open Repo | S1 |
+| `activityDetail` | on (`ActivityManagerViewMode` 1) | The rows of the Activity log start open | S2 |
+| `commitSubjectSoft`, `commitSubjectHard` | 50, 70 (`CommitSubjectLowLimit`, `CommitSubjectHighLimit`) | The two limits of the subject | S2 |
+| `commitPageGuide` | 72 (`PageGuideLinePosition`) | The guide line of the description | S2 |
+| `commitSpellCheck` | off (`CommitSpellCheckingMode` 0) | Spell check in the commit box | S2 |
+| `stashStageNewFiles` | off (`SaveStash_StageNewFiles`) | Save stash takes untracked files | S2 |
+| `applyStashDelete` | off (`ApplyStash_DeleteAfterApply`) | Delete the stash after the apply | S2 |
+| `autoFetch` | on (`FetchRemotesAutomatically`) | The automatic fetch | S3 |
+| `fetchAllRemotes` | off (`Fetch_FetchAllRemotes`) | Fetch all remotes | S3 |
+| `fetchAllTags` | off (`FetchAllTags`) | Fetch all tags | S3 |
+| `pullRebase` | off (`Pull_Rebase`) | Pull with a rebase | S3 |
+| `pullStashAndReapply` | off (`Pull_StashAndReapply`) | Stash and reapply at a pull | S3 |
+| `pushAllTags` | on (`Push_PushAllTags`) | Push all tags | S3 |
+| `pushOnCommit` | off (`PushAutomaticallyOnCommit`) | Push after each commit | S3 |
+| `createTagPush` | off (`CreateTag_Push`) | Push a new tag | S3 |
+| `createBranchCheckout` | on (`CreateBranch_Checkout`) | Check out a new branch | S3 |
+| `checkoutStashAndReapply`, `checkoutAndSyncStashAndReapply` | off (`Checkout_StashAndReapply`, `CheckoutAndSync_StashAndReapply`) | Stash and reapply at a checkout | S3 |
+| `updateSubmodulesOnCheckout` | on (`UpdateSubmodulesOnCheckout`) | Update the submodules after a checkout | S3 |
+| `mergeType` | `default` (`MergeType` 0) | The kind of merge that the Merge dialog starts with | S3 |
+| `rebaseAutostash`, `rebaseUpdateRefs` | off (`RebaseAutostash`, `RebaseUpdateRefs`) | The choices of the Rebase dialog | S3 |
+| `branchSpaceCharacter` | `-` (`ReferenceSpaceCharacterReplacement`) | What a space in a branch name becomes | S3 |
+| `verboseGitOutput` | off (`VerboseGitOutput`) | `--verbose` for network commands | S3 |
+| `rebaseBackup`, `interactiveRebaseUpdateRefs` | off (`InteractiveRebase_CreateBackup`, `InteractiveRebase_UpdateRefs`) | The choices of the interactive rebase | S4 |
+| `mergerLayout` | `two-over-one` (`MergerLayoutOrientation` 0) | The layout of the conflict resolver | S4 |
+| `externalDiffTools`, `externalMergeTools` | Rider; none (`ExternalDiffTools`, `ExternalMergeTools`: empty) | The external tools: a name, a program, and its arguments. As in the Fork app, a preset fills the three fields: Beyond Compare, Araxis Merge, P4Merge, KDiff3, Visual Studio Code, Rider, or Custom. A preset uses the default install folder of the tool, and its arguments for a diff or for a merge. You can change each field before Add. | S4 |
+| `gitFlow` | Delete the branches: on; rebase the feature: off; no fast-forward: off; merge the release back: on (`GitFlowFinish*`) | The choices of the Git flow dialogs | S4 |
+| `repoSourceFolders`, `repoScanDepth` | Your home folder (the value `null` in `settings.json`), 5 (`RepositoryManager`) | The folders of the Repository manager | S4 |
+| `avatarsFromWeb` | off | Pictures from GitHub and Gravatar | S4 |
+
+- The shell of the Console is the Default shell setting of the Harness (the Fork app: `ShellTool`, empty).
+- The sizes of the panes, the widths of the columns, and the last patch folder are state in the side store, not settings.
+
+## What the Harness keeps
+
+| Data | Store |
+|---|---|
+| The open and the closed Repo tabs, their order, their names and colors, and the view state of each Repo | Side store, tables of the `git` Extension |
+| What all worktrees of a repository share: the pinned and hidden refs, the recent commit messages, the draft message, its custom commands, its issue tracker rules, and its Lean branching target | Side store, tables of the `git` Extension |
+| The recent searches, the workspaces, the pane sizes, and the column widths | Side store, tables of the `git` Extension |
+| The Git operations with their output tails. Rows older than 30 days go. | Side store, `git_operations` |
+| The settings | `settings.json`, `extensionSettings.git` |
+| The Repo and the view of the Git page of a Tab | The page state of the Tab |
+| The Terminal Tabs of the Console | The Tab store, as for each Terminal Tab ([Terminal Tab](window.md#terminal-tab)) |
+
+The page writes nothing else. It never writes the files of the Fork app. It writes into a Repo only through git, with three exceptions: Ignore adds a line to `.gitignore` or `.git/info/exclude`, a `.gitignore` template adds its lines to `.gitignore`, and a discard moves an untracked file to the Recycle Bin.
+
+## Limits
+
+The numbers of the reference Repo, a large Unity Repo with Git LFS, measured on 2026-11-13 with read-only commands (git 2.50.1, Git LFS 3.7.0):
+
+| What | Number | What the design does |
+|---|---|---|
+| Commits in all refs | About 3,000, with about 400 merges | The log read takes 82 ms and gives about 0.6 MB. The list is virtual up to 50,000. |
+| Refs | More than 100 local branches, more than 100 remote branches, a few tags, tens of Git stashes, and a few worktrees | One refs read: 73 ms. The sections with many rows show the newest 20. |
+| Tracked files | About 35,000, with an index of about 6 MB | One status read with untracked files: 96 to 141 ms. It never takes a lock. |
+| Git LFS | About 5,000 files, tens of GB in `.git\lfs`; `git lfs ls-files` takes 3.4 s | No read of the page starts `git-lfs`. The LFS lists read only when you open the LFS dialogs. |
+| The largest commit | About 3,500 files | The file list is virtual. Line counts load with each diff. |
+| `git log --shortstat`, 400 commits | 13.5 s | The commit list shows no change counts. |
+| A search in diffs | 27.5 s | It shows hits as they come, with Cancel. |
+| Blame, file history | 76 ms, 178 ms | - |
+| Pack files | Tens of packs, about 3 GiB | - |
+
+## Not built
+
+| Feature of the Fork app | Reason |
+|---|---|
+| The theme switch, "Follow the system theme", and the Appearance button | The Harness has one dark theme ([Style](window.md#style)). |
+| The updater, the release notes window, licensing, feedback, the crash report, About, and the links to the site of the Fork app | They belong to the Fork app as a product. The Harness has its own builds and Version notice. |
+| The menu bar (File, View, Repository, Window, Help) | The window of the Harness has no menu bar. Each item is in the toolbar, in a menu, or in Quick Launch. |
+| Layout scaling (Ctrl+=, Ctrl+-) | The zoom of the Harness does it. |
+| Separate windows for a commit, Blame, the file history, and the diff | The Harness has one window. They open in the Large view, and a second Tab can show a second Git page. |
+| The vertical tabs side panel | The ▾ list of the Repo tab strip does it. |
+| Sign-in with a token to GitHub, GitLab, Bitbucket, Gitea, Azure DevOps, and private servers | The Harness keeps no token. GitHub data comes through `gh` (S4). The web links work for every host with no account. |
+| The OpenAI sign-in and its commit messages | The Harness runs on the Claude subscription. Claude writes the message (S4). |
+| The SSH key manager (make a key, pick a key for a remote) | The Harness keeps no key. OpenSSH and its agent keep them, and the page shows their prompts. |
+| The choice of a git program, the git of the Fork app, and "Update git" | The page uses the system `git`, as the rest of the Harness does. |
+| The list of other editors in "Open in" (VS Code, Visual Studio solutions, and more) | The Path menu is the one menu for a path, and it has one editor setting. |
+| The command line of the Fork app (`fork.exe` with arguments) | The Harness has no command line client. The ways in open the page. |
+| Windows notifications for GitHub | Alerts are for Sessions ([ADR 0011](../../adr/0011-alerts-without-hooks.md)). The bell lists them (S4). |
+| The repository benchmark, "Trace the time", and the debug windows | They are developer tools of the Fork app. |
+| "Disable hardware acceleration" | It is a setting of the window shell, not of this page. |
+| The welcome window that asks for a name and an email | git has them already. Repository settings can set them (S4). |
+| "Show the workspace in the title bar" | The window has no title bar text. The Workspace button shows the name. |
+| "Force English" for the spell check, and the monospace switch of the description | The spell check of the Harness has its own languages. The description is always in the mono font. |
+| Saved passwords for an ssh login | The Harness keeps no secret. The ssh agent and the credential helper keep them. |
+
+## Changed decisions
+
+- **Git Module:** a click on the Git Module of the status line opens the Git page. Before, it opened the Uncommitted diff ([#26](https://github.com/HaroldasKogstas/Harness/issues/26)). The Uncommitted diff stays in the Diff pane.
+- **`` Ctrl+Shift+` ``** opens the Git page. Before, it had no action, because Rider opens Git branches with it.
+- **Console:** it opens a Terminal Tab in the folder of the Repo. The terminal pane does not show on the Git page.
+- **Contract kinds:** [ADR 0006](../../adr/0006-core-extensions-and-builds.md) says that a new kind joins the contract only when two Extensions need it. The Git page adds parts that only it uses now: data for one key, a key context for a page, and a Terminal Tab for a folder. The user asked for the page, and each part is general.
+- **Motion:** each wait of the page uses the one spinner of the Harness, with the live look of [Motion](window.md#motion). The page has no other busy animation.
+
+## Later seams
+
+| Later item | What the Git page keeps for it |
+|---|---|
+| PR status, Create PR, and Sync with the base branch ([Later list](scope.md#later-list)) | The `gh` reads and the "Pull requests" section are one code module of the Extension. A Later PR Module can read the same data. |
+| A Changes Module with PR rows | The named data `repo` and `status` of a Repo are there for any Module. |
+| Other devices | The page reads only through the core service `repos`. A remote engine server can give the same service. |
+| The plugin API | The contract parts that the page adds are in `extension-api`, for user Extensions too. |
+| Rebinding of keys | Each key of the page is a row of the key map. |
+
+## Check before coding
+
+Each row is a fact that no test confirmed yet, with its fallback.
+
+| Fact | Fallback |
+|---|---|
+| The numbers in the `settings.json` of the Fork app mean what this file says: `RevisionSortOrder` 1 is by date, `FileListMode` 1 is Combined, `LocalBranchSortOrder` 1 is by name, `TagSortOrder` 2 is newest first, `RevisionListOrientation` 1 is top and bottom, `MergeType` 0 is the default of git, `ActivityManagerViewMode` 1 is open rows. They come from the screenshot of 2026-11-13. | The user compares the first build with the Fork app, and the default changes. |
+| The Session host can pass an `env` on `spawn-command`, and `attach-command` gives the output that the engine server missed. Confirmed on 2026-11-14 by the operation tests of G2.1 (an operation continues over a restart of the engine server, and the new engine server gets its whole output and its exit code). | The operation runs in the engine server, and the Activity log says that a restart stops it |
+| `fs.watch` on a git folder, not recursive, reports the rename of `index.lock` to `index` with one of the two names. Confirmed on 2026-11-14 by the watch tests of G1.1 (a stage gives the `index` flag). | The 60 s read shows the change |
+| With `core.fsmonitor=false`, a status read of a Repo where the user turned the fsmonitor on stays under 1 s | The read keeps the value of the user, and a test proves that no daemon starts in the Job |
+| Git Credential Manager shows its window from a process of the Session host, and `SSH_ASKPASS_REQUIRE=force` works with the ssh of this PC | The Console runs the command, where git can ask in the Terminal |
+| The Fork app fetches every 10 minutes by itself (its `settings.json` has no value) | 10 minutes stays, as a constant |
+| The format of the shared custom commands file of the Fork app (this PC has none) | The page reads only its own format, and it says so for a file that it cannot read |
+| The 8 lane colors and the new keys pass `npm run check` (the style rules, the key conflicts) and the Rider key check of [#32](https://github.com/HaroldasKogstas/Harness/issues/32) | Another color or key, and this file changes with it |
+| `git merge-tree --write-tree` (git 2.38 or newer) tells whether a merge, a rebase, or a cherry-pick has conflicts, in under 2 s on the reference Repo | The dialog shows no forecast |
+| A Git LFS object is at `.git\lfs\objects\<2>\<2>\<id>` of the common git folder, for each worktree | The image shows as an LFS row with its sizes |
+| `git log` with `--date-order` and 50,000 commits gives its first rows in under 1 s on a repository with no commit-graph file | The list shows "Loading the commits..." until the read ends |
+| `claude -p` with `--no-session-persistence` writes no transcript and takes the diff on stdin | "Commit message from Claude" opens the New Session page with the Prompt |
+| `gh` is installed and signed in on this PC | Each GitHub part shows one line that says what is missing |

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+    <title>Harness</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #0f0f0f;
+        color: #a3a39e;
+        color-scheme: dark;
+        font: 14px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        max-width: 560px;
+      }
+      h1 {
+        margin: 0;
+        color: #ebebe8;
+        font-size: 16px;
+      }
+      pre {
+        max-height: 40vh;
+        overflow: auto;
+        white-space: pre-wrap;
+        font-size: 12px;
+      }
+      nav {
+        display: flex;
+        gap: 10px;
+      }
+      a {
+        padding: 6px 14px;
+        border: 1px solid #2c2c2c;
+        border-radius: 3px;
+        color: #ebebe8;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>The Harness UI failed</h1>
+      <p id="error">{{error}}</p>
+      <pre id="log">{{log}}</pre>
+      <p>Retry starts the failed part again. Roll back switches to the last good build.</p>
+      <nav>
+        <a id="retry" href="#retry">Retry</a>
+        <a id="roll-back" href="#roll-back">Roll back</a>
+      </nav>
+    </main>
+  </body>
+</html>

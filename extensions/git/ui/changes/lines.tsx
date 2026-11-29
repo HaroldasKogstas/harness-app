@@ -1,0 +1,164 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { DiffFile, DiffHunkAction, DiffViewProps, MenuEntry, z } from '@harness/extension-api';
+import type { FileDiff } from '../../shared.ts';
+import type { GitUi, RegionProps } from '../Page.tsx';
+import { registerCommand } from '../commands.ts';
+import { confirm, plans } from '../confirm.tsx';
+import { markFailureShown } from '../dialog/parts.tsx';
+import { errorText } from '../FileList.tsx';
+
+export type LineTarget = { path: string; oldPath?: string | null; side: 'unstaged' | 'staged'; untracked: boolean; diff: z.infer<typeof FileDiff>; file: DiffFile; reload?(): void };
+
+type Shown = { kind: ' ' | '+' | '-'; text: string; old: number | null; now: number | null; hunk: number };
+
+type Op = 'stage' | 'unstage' | 'discard';
+
+const moves = { stage: { from: 'worktree', to: 'index', reverse: false }, unstage: { from: 'index', to: 'index', reverse: true }, discard: { from: 'worktree', to: 'worktree', reverse: true } } as const;
+
+const busyText = 'Wait for the last line action';
+
+export function shownLines(hunks: z.infer<typeof FileDiff>['hunks']): Shown[] {
+  return hunks.flatMap((hunk, index) => {
+    let old = hunk.oldStart;
+    let now = hunk.newStart;
+    return hunk.lines.map((text): Shown => {
+      const kind: Shown['kind'] = text[0] === '+' || text[0] === '-' ? text[0] : ' ';
+      const line = { kind, text: text.slice(1), old: kind === '+' ? null : old, now: kind === '-' ? null : now, hunk: index };
+      if (kind !== '+') old++;
+      if (kind !== '-') now++;
+      return line;
+    });
+  });
+}
+
+const keyOf = (line: Shown): string => `${line.kind}${line.old}:${line.now}:${line.text}`;
+
+let owner: object | null = null;
+
+const inDiff = (): boolean => document.activeElement?.closest('[data-diff-host]') != null;
+
+export async function runLines(api: GitUi, repo: string, target: LineTarget, op: Op, picked: readonly Shown[], part: 'hunk' | 'lines', ignoreWhitespace: boolean): Promise<boolean> {
+  const changes = picked.filter((line) => line.kind !== ' ');
+  if (changes.length === 0) return false;
+  const all = shownLines(target.diff.hunks).filter((line) => line.kind !== ' ');
+  const whole = target.untracked && changes.length === all.length;
+  if (op === 'discard') {
+    const sessions = await api.call('sessionsHere', { repo }).then(({ names }) => names, () => []);
+    const file = { path: target.path, added: changes.filter((line) => line.kind === '+').length, removed: changes.filter((line) => line.kind === '-').length, untracked: whole };
+    if (!(await confirm(plans.discard([file], whole ? 'files' : part, sessions)))) return false;
+  }
+  try {
+    if (op === 'discard' && whole) {
+      await api.call('discard', { repo, paths: [target.path], staged: false });
+      target.reload?.();
+      return true;
+    }
+    const result = await api.call('applyLines', {
+      repo,
+      path: target.path,
+      ...(target.oldPath == null ? {} : { oldPath: target.oldPath }),
+      ...moves[op],
+      stamp: target.diff.stamp,
+      lines: changes.map((line) => ({ old: line.old, now: line.now, text: line.text })),
+    });
+    target.reload?.();
+    const offer = ignoreWhitespace ? [{ label: 'Stop ignoring white space', run: () => api.setSetting('diffIgnoreWhitespace', false) }] : [];
+    if ('stale' in result) {
+      api.notice(ignoreWhitespace ? 'The lines do not fit the file. "Ignore white space" is on: turn it off, then select again.' : 'The file changed. Select again.', offer);
+      return false;
+    }
+    if (result.operation.state === 'failed' && ignoreWhitespace && op === 'stage') {
+      markFailureShown(result.operation.id);
+      api.notice('The stage failed. "Ignore white space" is on: turn it off, then select again.', offer);
+    }
+    return result.operation.state === 'done';
+  } catch (error) {
+    api.notice(errorText(error));
+    return false;
+  }
+}
+
+export async function copyLinesPatch(api: GitUi, repo: string, target: LineTarget, picked: readonly Shown[]): Promise<void> {
+  const changes = picked.filter((line) => line.kind !== ' ');
+  if (changes.length === 0) return;
+  const result = await api.call('linesPatch', {
+    repo,
+    path: target.path,
+    ...(target.oldPath == null ? {} : { oldPath: target.oldPath }),
+    staged: target.side === 'staged',
+    lines: changes.map((line) => ({ old: line.old, now: line.now, text: line.text })),
+  });
+  if ('stale' in result) api.notice('The file changed. Select again.');
+  else api.copy(result.text);
+}
+
+export function useLineActions(region: RegionProps, target: LineTarget | null): Pick<DiffViewProps, 'selection' | 'hunkActions'> & { patchMenu?(): MenuEntry[][] } {
+  const { api, page } = region;
+  const repo = page.repo ?? '';
+  const ignoreWhitespace = api.useSetting('diffIgnoreWhitespace');
+  const [token] = useState(() => ({}));
+  const id = target === null ? null : `${target.side}:${target.path}`;
+  const [chosen, setChosen] = useState<{ id: string | null; keys: ReadonlySet<string> }>({ id: null, keys: new Set() });
+  const [busy, setBusy] = useState(false);
+  const lines = useMemo(() => shownLines(target?.diff.hunks ?? []), [target?.diff]);
+  const selected = useMemo(() => {
+    const found = new Set<number>();
+    if (chosen.id !== id || chosen.keys.size === 0) return found;
+    lines.forEach((line, index) => {
+      if (chosen.keys.has(keyOf(line))) found.add(index);
+    });
+    return found;
+  }, [lines, chosen, id]);
+
+  const run = async (op: Op, picked: readonly Shown[], part: 'hunk' | 'lines'): Promise<void> => {
+    if (target === null || busy) return;
+    setBusy(true);
+    try {
+      const done = await runLines(api, repo, target, op, picked, part, ignoreWhitespace);
+      if (done || part === 'lines') setChosen({ id, keys: new Set() });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const live = useRef({ run, selected, lines, target });
+  live.current = { run, selected, lines, target };
+
+  useEffect(() => {
+    if (target === null) return;
+    const ready = (): boolean => owner === token && inDiff() && live.current.selected.size > 0;
+    const pickedNow = (): Shown[] => [...live.current.selected].sort((a, b) => a - b).flatMap((index) => live.current.lines[index] ?? []);
+    const offs = [
+      registerCommand('stage', { when: ready, run: () => live.current.run(live.current.target?.side === 'staged' ? 'unstage' : 'stage', pickedNow(), 'lines') }),
+      registerCommand('discard', { when: () => ready() && live.current.target?.side === 'unstaged', run: () => live.current.run('discard', pickedNow(), 'lines') }),
+    ];
+    return () => {
+      for (const off of offs) off();
+      if (owner === token) owner = null;
+    };
+  }, [target === null, token]);
+
+  if (target === null) return {};
+  const off = busy ? { off: busyText } : {};
+  const hunkLines = (hunk: number, indexes: number[] | null): Shown[] => (indexes === null ? lines.filter((line) => line.hunk === hunk) : indexes.flatMap((index) => lines[index] ?? []));
+  const action = (op: Op, name: string): DiffHunkAction => ({
+    id: op,
+    label: () => name,
+    ...off,
+    run: (hunk, indexes) => void run(op, hunkLines(hunk, indexes), indexes === null ? 'hunk' : 'lines'),
+  });
+  return {
+    selection: {
+      lines: selected,
+      onChange: (next) => {
+        owner = token;
+        setChosen({ id, keys: new Set([...next].flatMap((index) => (lines[index] === undefined ? [] : [keyOf(lines[index])]))) });
+      },
+    },
+    hunkActions: target.side === 'staged' ? [action('unstage', 'Unstage')] : [action('stage', 'Stage'), action('discard', 'Discard…')],
+    patchMenu: () => {
+      const picked = [...selected].sort((a, b) => a - b).flatMap((index) => lines[index] ?? []);
+      if (!picked.some((line) => line.kind !== ' ')) return [];
+      return [[{ id: 'copy-lines-patch', label: 'Copy the selected lines as a patch', run: () => copyLinesPatch(api, repo, target, picked).catch((error: unknown) => api.notice(errorText(error))) }]];
+    },
+  };
+}

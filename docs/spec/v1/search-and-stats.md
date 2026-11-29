@@ -1,0 +1,515 @@
+# Search and stats
+
+This file tells how the Harness finds Sessions and how it counts their use. It covers the Search page, the search index, the Open in the Claude app action, the Stats page and the content of its summary on the New Session page, the usage record, and the Limit readings. Find in page uses the search index, but its bar belongs to [Chat view](session-view.md#chat-view). The 5-hour and Weekly Modules show the Limit readings, but they belong to [Status line](window.md#status-line). Disk use belongs to [Delete and the Storage page](sessions.md#delete-and-the-storage-page).
+
+## Search page
+
+The Search page finds Sessions by their names and by their text. It does everything that the old searcher (an earlier search tool of the user) does, and more.
+
+### Place
+
+- **A page in a Tab:** the Search page shows in the main area of a Tab, in place of its Session, as the New Session page does. The Tab keeps its Session, and the status line shows that Session. The Tab label shows "Search" with the query below it ([Tabs](window.md#tabs)).
+- **Open it:**
+  - Type in the search box at the top of the Sidebar. The first character opens the Search page in the active Tab, with the text in the main box and the focus in that box.
+  - Ctrl+Shift+F opens it with the Search scope "All".
+  - Ctrl+T and Ctrl+, open it with "Names", to go to a Session by name.
+  - When the Search page shows, these keys only change its Search scope. The text in the boxes stays.
+  - In a Terminal, these three keys go to the program.
+- **State:** a new Search page starts with an empty query, and with the last scope, filters, and sort. The side store keeps this last state in a row, as it keeps the last filters of the other pages ([Settings stores](settings-and-keys.md#settings-stores)). Each Tab also keeps the state of its own Search page, so Back and a restart bring back its query and its scroll position ([Tabs](window.md#tabs)).
+- **Extension:** the Search page is the Search Extension. The search index and the search call are core, so Find in page works also while the Search Extension is off ([Search index](#search-index)).
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 1 and 7, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) points 4, 5, 6, and 27, [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 8 and 12, [ADR 0006](../../adr/0006-core-extensions-and-builds.md).
+
+### Query
+
+- **Two boxes:** a main box and a small Name box. A Session must match both. The Name box matches only the names of a Session. The main box matches the kinds of text that the Search scope turns on. An empty box matches every Session, so with two empty boxes the page lists every Session that the filters let through.
+- **Syntax:** as in the old searcher, with one change for `--`. Both boxes use it.
+
+| You type | Meaning |
+|---|---|
+| `a b` | Both terms must occur in the Session (AND). Each term can match a different message. |
+| `-term` | The term must not occur in the Session. The `-` starts the term, and a character that is not a space follows it. |
+| `"a phrase"` | One term, with its spaces. Spaces at the two ends inside the quotes are dropped. |
+| `-"a phrase"` | The phrase must not occur in the Session. |
+| `--resume` | A term that starts with `--` is an include term, and it matches as typed. To exclude text that starts with `-`, type `-"-foo"`. |
+| `well-known` | One term: a `-` inside a term is text. |
+| `"an open phrase` | A quote with no end runs to the end of the box. |
+| `a"b c"d` | A quote counts only at the start of a term. This is two terms: `a"b` and `c"d`. |
+| `-` alone, `""` | Ignored. |
+
+- **Match:** case does not matter. A term matches any part of a word: `rktre` finds "worktree", and `Store` finds "SessionStore". Punctuation matches as typed. A box with only exclude terms lists every Session that has none of them.
+- **Not in the syntax:** OR, regex, wildcards, and saved searches.
+- **Hints:** an empty box shows an example query. The main box shows a phrase and an exclude term. The Name box shows an exclude term.
+- **Live:** a search runs 160 ms after the last key, and at once after a change of a chip, a filter, or the sort.
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 2 to 4, [Old searcher research](https://github.com/HaroldasKogstas/Harness/blob/research/chat-searcher/docs/research/chat-searcher.md) sections 4, 5, and 8.
+
+### Search scope
+
+The Search scope is one row of buttons, in the look of the mode buttons of the chat view: "All", and one button for each kind of text. The default is "All". The Search scope applies to the main box only.
+
+| Button | Text |
+|---|---|
+| Names | Every name that the Session has had |
+| My messages | Your Prompts ([Transcript reader](sessions.md#transcript-reader)). Claude writes the prompt of a Subagent, so My messages never holds it. |
+| Claude's replies | The text of Claude's replies |
+| Thinking | The text of Claude's thinking |
+| Tool calls | The key values of each tool call: its command, path, pattern, URL, query, and so on |
+| Tool output | The output of each tool call, cut |
+| Subagents | All text of the Subagents of the Session: their prompts, replies, thinking, tool calls, and tool output |
+
+- **Order:** All, My messages, Claude's replies, Names, Thinking, Tool calls, Tool output, Subagents.
+- **Click:** a click picks only that kind. A click on "All" picks every kind.
+- **Ctrl+click:** adds a kind to the picked kinds, or removes it. When "All" is picked, a Ctrl+click picks only that kind. The last picked kind stays: a Ctrl+click on it does nothing. A mix of all kinds shows as "All".
+- **Look:** each picked kind has the active look, and "All" has it when every kind is picked. Only "All" and a click change the picked kinds of other buttons. A hover hint on the row tells about Ctrl+click.
+- **Saved form:** the Harness saves the Search scope as a list of kinds. A list of every kind shows as "All". An empty list, which an older build could save, loads as "All" and searches all kinds.
+- My messages plus Claude's replies is the "Anywhere" of the old searcher.
+- The kinds other than Subagents cover the main transcript of the Session, with its side paths.
+- [Search index](#search-index) tells what each kind holds.
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) point 5.
+
+### Filters
+
+| Filter | Choices | Default |
+|---|---|---|
+| Project | A checklist: one row for each Project, with its Session count, sorted by name. "Select all" and "Select none". The button shows "All Projects" or "N of M Projects". The counts ignore the query. "Select none" gives no results. | All on. The Harness saves the Projects that you turn off, so a new Project is on. |
+| Date range | The last activity of the Session, in the ranges of the Stats graph: today, 7 days, 30 days, this month, this year, all time, or custom | All time |
+| Origin | App, CLI, Rider, and Harness ([Origin and Device](sessions.md#origin-and-device)) | All on |
+| Marks | "Show Archived" shows or hides the Archived Sessions. "Show Unimportant" shows or hides the Unimportant Sessions (the Session or its Project has the Mark). | Shown |
+
+- **Look:** the Project and date filters are lists with a ▾ mark. Each Origin and Marks filter is a chip with a check box: an on chip has a check mark and the raised background, and an off chip has an empty box and faint text. A click turns only that chip on or off. A hover hint tells what each chip shows.
+
+The Fork tree uses the Project and date filters of this page ([Fork tree](sessions.md#fork-tree)).
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 6 and 10, [#16](https://github.com/HaroldasKogstas/Harness/issues/16) points 13, 14, and 16 to 18, [#18](https://github.com/HaroldasKogstas/Harness/issues/18) point 19, [Old searcher research](https://github.com/HaroldasKogstas/Harness/blob/research/chat-searcher/docs/research/chat-searcher.md) section 6.
+
+### Results
+
+- **No cap:** the table has one result row for each matching Session. The 800-row cap of the old searcher is gone. The table loads more rows as you scroll.
+
+| Part | Shows |
+|---|---|
+| Origin | The Origin Flair: App, CLI, Rider, or Harness |
+| Name | The Session name ([Session names](sessions.md#session-names)) with the Name box terms highlighted, and the Flairs of its Archived and Unimportant Marks |
+| Snippets | Up to 2 lines under the name, from the first 2 matching blocks of the Session in transcript order. Each line starts with the label of its chip and highlights the include terms. A hit on a side path also shows "side path". |
+| Project | The Project name, with its path on hover |
+| Last activity | The same text as the Last activity Flair of the Sidebar, with the local date and time on hover |
+| Created | The local date that the Session was created, with the date and time on hover |
+| Messages | The number of your Prompts and of Claude's replies on the main line: the Length of the Session list ([Session list and Projects](sessions.md#session-list-and-projects)) |
+| Size | The size of the transcript file |
+| Hits | The number of index rows of the Session that match an include term of the main box |
+
+- **Snippet text:** about 110 characters before the first hit in the block and 190 characters after it. White space is collapsed, and "…" shows a cut end. A cut never splits a character, such as an emoji. When highlighted terms overlap, the longest term wins.
+- **Sort:** a click on a column header sorts all results by that column, and a second click reverses the order. Origin, Name, and Project start from A. The other columns start from the largest or the newest value. The arrow follows the rule of [Lists](window.md#lists): ↑ for A to Z and smallest first, ↓ for Z to A and largest or newest first. The default sort is the newest activity first. The engine server sorts all results before it sends a part. The Search page keeps its sort in its page state, with its scope and filters, not in `listSorts`.
+- **Forks:** a Fork whose hits are all in its copied part folds under the result row of its source, as "+N Forks". A click on it shows their rows. A Fork with a hit in its own part gets its own row. A Fork whose source is not in the results gets its own row too. The copied part comes from the Fork link ([Forks and rewinds](sessions.md#forks-and-rewinds)).
+- **Side paths:** a hit on a side path shows "side path" in its snippet ([Search index](#search-index)).
+- **Live results:** new matches show as an "N new · refresh" bar, so rows do not move.
+- **Count line:** under the boxes, the count line shows the number of Sessions and of Projects in the results. While the index builds, it shows the progress of the build instead, and search works on the part that is built. It is never called the status line, which is the Module grid of the window ([Status line](window.md#status-line)).
+- **Searching:** when the answer for the current text is more than 250 ms late, the table shows "Searching" with three dots that pulse in the accent gradient. Until then, the rows of the last answer stay, so a fast answer shows no flash. With reduced motion, the dots do not move.
+- **Empty:** the table shows "No matches" only for an answer that came, over a still [Glyph water](window.md#glyph-water) with one ring. While the index builds, it shows "No matches yet. The index is still being built."
+- **Worker down:** while the worker thread of the index is stopped, the table shows an error line in place of "No matches". The engine server starts the worker again, after 5 s, then after a wait that doubles up to 10 minutes.
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 8 to 14, [Old searcher research](https://github.com/HaroldasKogstas/Harness/blob/research/chat-searcher/docs/research/chat-searcher.md) sections 7 and 8.
+
+### Open a result
+
+- **Click:** it acts as a click on that Session in the Sidebar. The Session opens in the active Tab, or the Harness moves you to the Tab that holds it ([Tabs](window.md#tabs)). Then the chat view jumps to the first hit, with the Find bar open on the query ([Chat view](session-view.md#chat-view)).
+- **Ctrl+click, middle-click:** the Session opens in a new Tab.
+- **Right-click:** the [Session menu](window.md#session-menu), the same menu as in the Sidebar.
+- **Back:** it returns to the results, with the query and the scroll position.
+- **Side path and Subagent hits:** the chat view opens a side path hit at the point where the side path leaves, with the side path in view. It opens a Subagent hit at the Agent tool call that started the Subagent ([Chat view](session-view.md#chat-view)).
+- **No Engine:** opening a Session starts no Engine and uses no tokens until you send a Prompt.
+- **Find in page:** Ctrl+F in the chat uses the same syntax and the same search call, so it finds hits in the whole Session, also in the parts that are not loaded ([Chat view](session-view.md#chat-view)).
+- The chat view replaces the drawer and the Immersive view of the old searcher.
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 15 to 20, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) points 8, 9, and 12, [#28](https://github.com/HaroldasKogstas/Harness/issues/28) points 4 and 5.
+
+### Keys
+
+| Key | Action on the Search page |
+|---|---|
+| Up, Down | Move in the results |
+| Enter | Open the selected result. The first result is selected by default. |
+| Ctrl+Enter | Open the selected result in a new Tab |
+| Ctrl+F | Focus the main box |
+| Esc | Back |
+
+[Key map](settings-and-keys.md#key-map) is the table of record.
+
+Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) point 12.
+
+## Search index
+
+### Owner and call
+
+- **Owner:** the engine server owns search. The search index and the search call are a core part, because the core owns the stores and the core chat view uses them for Find in page. Only the Search page is an Extension, so Find in page works also while the Search Extension is off ([Code layout](architecture.md#code-layout)).
+- **One worker thread:** one worker thread owns the index file. It runs the build, the updates, and the queries, so a query never blocks the engine server.
+- **One search call:** the Search page, Find in page, and the Later items use the same call. The call takes the main query, the Name query, the Search scope, the filters, the sort, and the part of the results to return. It returns the matching Sessions with their hit counts and snippets. For one Session, it returns the hits of that Session in transcript order. Each hit has its message, its block, its kind, the Turn that holds it, and whether it is on a side path, so the chat view can load that part first. Find in page uses this form.
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) point 29, [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0006](../../adr/0006-core-extensions-and-builds.md).
+
+### What it holds
+
+| Kind | Index rows | Rule |
+|---|---|---|
+| Names | One row for each distinct `custom-title` and `ai-title` value that the Session has had | With neither, the made name and the first Prompt are the name rows ([Session names](sessions.md#session-names)). Names come only from the transcripts and the made names of the side store. The Harness never reads the titles of the Claude app: they equal the latest custom title in 346 of 352 app records. |
+| My messages | One row for each of your Prompts, by the rule of the [Transcript reader](sessions.md#transcript-reader) | A slash command with arguments also counts, as `/name args`, as in the old searcher. |
+| Claude replies | One row for each text block of a reply | |
+| Thinking | One row for each thinking block that has text | Only about 1 in 5 thinking blocks has text. The others hold only a signature. |
+| Tool calls | One row for each tool call | The values of these input keys: `command`, `file_path`, `path`, `pattern`, `url`, `query`, `description`, `prompt`, `skill`, `subject`, `title`, and `name`. A call with none of them makes no row. The full input (file text, edit text) is not in the index. |
+| Tool output | One row for each tool result | A result of more than 2,000 characters keeps its first 1,500 and its last 500 characters. |
+| Subagents | The same kinds from each Subagent transcript of the Session | Subagent transcripts have no names. |
+
+- **Side paths:** the index holds them. 8.5% of the text of names, Prompts, and replies is on side paths. The older transcripts of an app rewind index under their Session, as side paths ([Forks and rewinds](sessions.md#forks-and-rewinds)). The search call shows a hit as "side path" when its message is not on the main line of the [Transcript reader](sessions.md#transcript-reader). So a rewind changes these hits with no new index rows.
+- **Dialog runs:** the side store records the Session ID of each dialog run, and search leaves these Sessions out. A dialog run that gets a Prompt becomes a normal Session, and search finds it ([Terminal pane](session-view.md#terminal-pane)).
+
+| Skipped | Marker |
+|---|---|
+| Images and other base64 data | Image and document blocks |
+| Injected text | `isMeta` |
+| Compaction summaries | `isCompactSummary` |
+| Command output | Text that starts with `<local-command-stdout` |
+| Task notifications | Text that starts with `<task-notification>` |
+| Interrupt markers | Text that starts with `[Request interrupted` |
+| API errors | `isApiErrorMessage` |
+| Slash commands with no arguments | `<command-name>` with no arguments |
+| Lines with no kind above | `agent-name`, `attachment`, `queue-operation`, `last-prompt`, `api-request`, and others |
+| The large tool output files in `tool-results/` | The index takes only the tool result text in the transcript. |
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 12, 22, and 23, [#27](https://github.com/HaroldasKogstas/Harness/issues/27) point 15, [search-index research](https://github.com/HaroldasKogstas/Harness/blob/research/search-index/docs/research/search-index.md) sections A, E, and H, [Old searcher research](https://github.com/HaroldasKogstas/Harness/blob/research/chat-searcher/docs/research/chat-searcher.md) sections 3 and 10.
+
+### Index rows
+
+- **Small rows:** each index row holds one block of one message. Reason: large text must go in small rows. With the trigram tokenizer, `snippet()` took about 20 s on one row of 19.8 million characters, but 12.8 ms on rows of up to 100,000 characters. So no row holds a whole side file, and a block of more than 100,000 characters splits into rows of at most 100,000 characters.
+- **Key:** each index row has the key of its Session, its message `uuid`, and its block. So a `uuid` that repeats in one file makes no second row (3.1% of the text of names, Prompts, and replies, in 6 files). A message that a copy carries into a second transcript, as a Fork of the Claude app does, gets a row in each Session (0.5% of that text). The Fork fold of the Search page handles these.
+- **Table:** one SQLite FTS5 table with `tokenize='trigram case_sensitive 0'` and normal FTS5 content, so `snippet()` works. The Session ID, the `uuid`, and the kind are `UNINDEXED` columns.
+- **Match rule:** a Session matches when each include term occurs in it, in the kinds that the chips turn on, and no exclude term occurs in it. The terms can match in different rows. The set logic runs in SQL: `INTERSECT` and `EXCEPT` over the Session IDs of each `MATCH`.
+- **Short terms:** the trigram index finds nothing for a term of 1 or 2 characters. So such a term uses a `LIKE` scan of the indexed text, which takes about 0.1 s.
+- **Trigram, not words:** a word index (`unicode61`) is 2.5 times smaller, but it cannot match inside words.
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 4 and 24, [#14](https://github.com/HaroldasKogstas/Harness/issues/14), [search-index research](https://github.com/HaroldasKogstas/Harness/blob/research/search-index/docs/research/search-index.md) sections B, C, E, F, and G.
+
+### Size and speed
+
+| Measure | On 2026-10-29 |
+|---|---|
+| Store read | 469 main transcripts (2,900 MiB) and 163 Subagent transcripts (703 MiB) |
+| Index rows | 124,522, with 75.2 million characters |
+| Index file | 361 MiB |
+| Growth | 37 MiB a week (the mean of 8 weeks), and up to 94 MiB in the busiest October weeks: about 2 to 5 GiB a year |
+| Query | Under 0.3 s for the list of Sessions |
+| Snippets | About 0.1 s for the snippets of one screen of results |
+| First build | About 15 s to read the store and 13 s to index it |
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 24 to 26, [search-index research](https://github.com/HaroldasKogstas/Harness/blob/research/search-index/docs/research/search-index.md) sections B to D.
+
+### Build and freshness
+
+- **First start:** the engine server builds the index in the background. Search works on the part that is built ([Engine server](architecture.md#engine-server)).
+- **Live:** the file watcher of the [Transcript reader](sessions.md#transcript-reader) gives the index each new line in about 1 s. Its stat pass catches the events that Windows drops. At each start, the index reads the new lines of each transcript that changed while the Harness was off. A transcript that gets shorter, or that changed before the point that the index read to, is read again in full.
+- **Read points:** the index file keeps its own read point for each transcript and Subagent file, so the index loses no line when it stops before the watcher does. An event of the watcher tells the index which file changed, and the index reads the new lines itself through the transcript reader. "Changed before the read point" means that the 4 KiB before the read point changed. The watcher compares only sizes, so a change that keeps the size reaches the index at the next start.
+- **Live event:** after each change, the index sends the IDs of the changed Sessions, so a page can show new results.
+- **Deletes:** a deleted transcript leaves the index. After a Delete, the index compacts in the background, so the file gets smaller ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)). The compaction runs 10 s after the last Delete: the FTS5 `optimize`, then `VACUUM`, then a checkpoint that empties the WAL file. On 2026-11-01, it took 5.9 s on the index of the real store (469 MiB to 432 MiB). Queries wait during that time. A Session that you restore from the Recycle Bin comes back through the file watcher.
+- **No Rescan button:** the Search section of the Settings page has the action "Rebuild index". It deletes the index file and builds it again in the background ([Settings](settings-and-keys.md#settings)).
+- **WAL file:** when a build ends, a checkpoint empties the WAL file of the index. At other times, a checkpoint cuts it to at most 4 MiB.
+- **File:** the index is its own SQLite file, `search-index.db` in the data folder (`%LOCALAPPDATA%\Harness`), not in the side store ([Stores and files](architecture.md#stores-and-files)). It holds nothing that the transcripts do not hold. So the Harness can delete and rebuild it at any time. A Harness build that cannot read the index file builds a new one.
+- **Storage page:** it shows the size of the index, with no delete button.
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 26 to 28, [#30](https://github.com/HaroldasKogstas/Harness/issues/30) points 17, 21, and 22, [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0010](../../adr/0010-deletes-by-hand-to-the-recycle-bin.md).
+
+## Open in the Claude app
+
+- **The action:** "Open in the Claude app" is an item of the [Session menu](window.md#session-menu). It runs Claude Code's own `claude --desktop --resume <id>` in the Session folder ([Session list and Projects](sessions.md#session-list-and-projects)), with the `claude.exe` of the Engine ([Engine](architecture.md#engine)). For an imported Session, the Session folder is the folder that you picked at the import.
+- **After it:** the Claude app has the Session open, so the open-elsewhere rules apply ([Open elsewhere](sessions.md#open-elsewhere)).
+- **No writes to the app:** the Harness never writes the private store of the Claude app. Its entries have 78 keys, and the store moved on 2026-10-20.
+- **Add to Desktop is dropped:** the Harness has no "Restore" or "Copy" to the app, and no `.desktop_copies.json` log. A copy of a Session is a Fork or a Session bundle ([Forks and rewinds](sessions.md#forks-and-rewinds), [Export and import](sessions.md#export-and-import)).
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 20 and 21, [#6](https://github.com/HaroldasKogstas/Harness/issues/6), [Old searcher research](https://github.com/HaroldasKogstas/Harness/blob/research/chat-searcher/docs/research/chat-searcher.md) sections 11 and 16, [ADR 0001](../../adr/0001-agent-sdk-engine.md).
+
+## Stats page
+
+### Place
+
+- **A page in a Tab:** the Stats page shows all stats. The Stats button in the top Module of the Sidebar and `/stats` open it ([Sidebar](window.md#sidebar)). A click on the 5-hour or the Weekly Module opens it, and so does a click on a Limit event of the Inbox. It has no key.
+- **Order:** the Limits come first, then the Activity block, then the Usage and Cost graph with its totals table, then the other stats. A link opens the Storage page.
+- **Activity block:** it shows the Usage and the Cost of today and of this week, the activity heatmap, and the current streak, the longest streak, and the active days. The totals and the heatmap are the same part with the same data as in the [Stats summary](#stats-summary). The block does not show the Limits again. The user asked for it on 2026-11-12.
+- **This PC only:** one sentence on the page tells that Usage and Cost come from the transcripts on this PC, and that the Limits count all Claude use: claude.ai, the phone app, and other PCs.
+- **Limits:** each Limit shows its percent used, its reset time, its "as of" time, and its burn forecast. The usage-credit spend shows when credits are on. [Limits](#limits) has the rules.
+- **First start:** the page shows the progress of the backfill. When the backfill ends, the page loads again one time.
+- **Refresh:** the page loads its data one time when it opens, and it does not change while it shows, also while Sessions work. A Refresh button at the top right loads it again, and the time of the last load shows next to it. The page also loads again when you come back to its Tab from another Tab. A new choice of the graph reads the sums of that choice. The Stats summary refreshes at most every 5 s, and only after the usage record wrote rows. One refresh computes the all-time parts (the records, the heatmap, and the ranks of the models and the Projects) once for all pages. The user asked for the Refresh button on 2026-11-16.
+- **Extension:** the Stats page, the Stats summary (a Module), and the views of `/stats`, `/usage`, and `/cost` are the Stats Extension. The usage record and the Limit readings with the `/usage` run are core. So the 5-hour and Weekly Modules and the Inbox work also while the Stats Extension is off ([Code layout](architecture.md#code-layout)).
+- **Not on the page:** network use ([Skip list](scope.md#skip-list)) and disk use ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)).
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) points 1, 2, 9, 11, and 12, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 11, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) point 32, [#32](https://github.com/HaroldasKogstas/Harness/issues/32) point 12, [ADR 0006](../../adr/0006-core-extensions-and-builds.md).
+
+### Usage and Cost graph
+
+| Control | Choices |
+|---|---|
+| Range | Today, 7 days, 30 days, this month, this year, all time, or custom |
+| Per | Day, week, month, or year |
+| Stack by | Model, model and effort, Project, Origin (App, CLI, Rider, Harness), token type (input, output, cache reads, cache writes), or the main Session against its Subagents |
+| Tokens or Cost | A switch shows Cost in place of tokens. Each Cost has the label "at API prices". |
+
+- **Partial data:** the graph shows CLI data before about 2026-09-28 as partial, because Claude Code deleted those transcripts ([Usage record](#usage-record)). A note under the controls gives the date. The bars of the slots before that date are dim, and a key next to the legend tells "Dim bar: partial CLI data".
+- **Model and effort:** each pair of a model and an effort is its own series, for example "claude-opus-5-5 · max" and "claude-opus-5-5 · xhigh". A reply with no effort goes to the series of the model alone. The series of one model stay together, from the highest effort to the lowest. The user asked for it on 2026-11-16.
+- **Slots:** the graph has one slot for each day, week, month, or year of the range, also for a slot with no use. For "All time", the slots start at the first bucket with use. Each slot is an equal part of the width, so the bars and the gaps get thinner as the slots get more, and the graph never runs past the right edge of its block.
+- **Axis labels:** the label format comes from Per: "Nov 12" for a day or a week (the week starts on Monday), "Nov" for a month, and "2026" for a year. A day, week, or month label adds the year only when the slots reach into a year other than this year. The graph shows a label under a slot only where the whole label fits with no overlap. So it skips slots in even steps (for days: 1, 2, 3, 7, 14, 28, and more), until the labels fit at the width and the zoom of the window. A label never runs past an edge.
+- **Hover:** a hover on a slot shows the full date ("Thursday, November 12, 2026", "Week of November 9, 2026", "November 2026", or "2026"), the value of each stack, and the total, in tokens or Cost.
+- **Table:** under the graph, a table lists the totals per Project and per Session. The Project table has the columns Project, Tokens, Cost, and Last used. The Session table has Session, Project, Tokens, Cost, and Last used. Last used is the date of the newest use in the range, with the time on hover. Each column header sorts ([Lists](window.md#lists)). Without a sort, the Projects show A to Z, as before. A Session row is a Session link ([Tabs](window.md#tabs)). A deleted Session shows its name from the usage record, with "deleted" and no link.
+- **Defaults:** the first time, the graph shows 30 days, per day, stacked by model, in tokens. After that, the page opens with its last choices. The side store keeps them.
+- **Colors:** a model has the color of its rank by all-time tokens, ties by name. So a model has the same color in each range and each stack. Rank 1 is the reddish orange of the theme, rank 2 a yellowish orange, and ranks 3 to 8 are blue, teal, violet, green, pink, and lime. The models past rank 8 show as "Other", in gray. With model and effort, the first series of a model has the color of the model, and each next series of that model is a darker shade of it. The Model colors setting changes the color of each rank, and the graph shows a change at once. A Project has the color of its rank by all-time tokens too, and the Projects past rank 7 show as "Other". Each Origin, token type, and the main Session and its Subagents have one fixed color.
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) points 5, 7, and 8, [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 8 and 9, [ADR 0010](../../adr/0010-deletes-by-hand-to-the-recycle-bin.md).
+
+### Words block
+
+- **Table:** the Words block of the Stats page has the rows You, Claude, and Total, and the columns Words and Characters. You is the Mine count, Claude the Claude's count, and Total the All count of the word count ([Counting rules](#counting-rules)).
+- **Range:** it uses the range that the Usage and Cost graph picked, and its first line names that range. With "All time", it shows the totals of all Sessions on this PC.
+- **Same numbers:** for one Session, the numbers agree with its Words and Characters Modules, because both sum the same rows of the usage record.
+- **Data:** the usage record keeps one row for each Prompt and each text block of a reply, with its Session, its time, and its words and characters. A range is one sum over the rows in its time span, with an index on the time. The rows are finer than a sum per Session and day, because a copied Prompt or text block needs its own key (`uuid` or `message.id`) to count once.
+- **While the backfill runs:** the block says "Counting: 1,240 of 3,100 Sessions" and shows the counts that it has. Live lines update the counts at once, also during the backfill.
+- **Cost:** on 2026-11-13, on a copy of the real store (631 Sessions, 902 transcript and Subagent files, 4.8 GB), the word count of all Sessions again took 7.2 s. The process used at most 361 MiB, and the longest stop of the event loop was 34 ms. The full first backfill took 10.2 s, at most 477 MiB, with stops of at most 99 ms. The worker reads each file in parts of 4 MiB, so a large transcript does not fill the memory. The old rule 1 gave Mine 146,281 words and 1,017,636 characters; the new rule gives 122,991 words and 709,526 characters, because 152 app Prompts carried `<system-reminder>` blocks.
+
+Sources: user feedback of 2026-11-12 (item 22 of round 5).
+
+### Other stats
+
+All 13 stats are v1. They use the range of the graph, except the heatmap and the streaks (the last 12 months) and "Records" (all time). The heatmap and the streaks show in the Activity block, and the other stats in the "Other stats" block. Shares are shares of Usage. Each list of the other stats with more than one column is a table with sortable column headers ([Lists](window.md#lists)): the Sessions and Prompts per Origin, the lines per Project, the share per model and per effort, the tool calls per tool, the API errors, and the Limit history. [Usage record](#usage-record) has the counting rules and the work time rule.
+
+| # | Stat | From |
+|---|---|---|
+| 1 | Activity heatmap (one cell per day, shaded by Usage), current and longest streak, active days | A day is active when it has a reply. A hover on a cell shows its date, its tokens, and its Cost at API prices. |
+| 2 | Sessions started and Prompts sent, per Origin | The first line of each Session. Your Prompts, by the rule of the [Transcript reader](sessions.md#transcript-reader). |
+| 3 | Hours that Claude worked, and the peak hour of the day | The work time. The peak hour is the local hour with the most work time. |
+| 4 | Lines added and removed, per Project | The `structuredPatch` of each Edit and Write result, Subagents included. A new file counts all its lines as added. |
+| 5 | Share per model, favorite model, share per effort level, fast mode share | The favorite model has the largest share. The effort comes from `effort` on each reply. Fast mode comes from `usage.speed`. |
+| 6 | Share of input tokens from the cache, and average context size per reply | Cache reads ÷ (input + cache writes + cache reads). Input + cache writes + cache reads of each reply. |
+| 7 | Tool calls per tool, Subagents started, web searches and fetches | The tool calls by name, MCP tools by full name. The Agent tool calls. The WebSearch and WebFetch calls, and `server_tool_use.web_search_requests`. |
+| 8 | Compactions, manual and auto | The `compact_boundary` lines, by `compactMetadata.trigger` |
+| 9 | API errors and Limit hits | The replies with `isApiErrorMessage`, by `error`. The Limit hits of [Limits](#limits). |
+| 10 | "Records": biggest day, longest Session, Session with the highest Cost | The biggest day has the most Usage. The longest Session has the most work time. |
+| 11 | Limit history: the highest percent in each 5-hour and weekly Limit window | The Limit readings of the usage record |
+| 12 | Plan value: the Cost of the month next to the monthly plan fee | The Monthly plan fee setting. While it is empty, the stat asks you to set it, with a link to the Stats section of the Settings page. |
+| 13 | Words: the words and characters of You, Claude, and Total | The word count ([Counting rules](#counting-rules)). It is its own block, [Words block](#words-block), not a part of "Other stats". The user asked for it on 2026-11-07 ([#217](https://github.com/HaroldasKogstas/Harness/issues/217)). |
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 10, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 7, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) comment of 2026-10-30, [ADR 0007](../../adr/0007-diffs-from-the-transcript.md), [live-state research](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md) section 5.
+
+### Stats summary
+
+The Stats summary is a Module of the Stats Extension. Its place is the summary area of the New Session page: the fourth place of the Module kind, next to the Sidebar, the Session rail, and the status line ([Code layout](architecture.md#code-layout)). [New Session page](window.md#new-session-page) puts that area below the launch options and the Prompt box. While the Stats Extension is off, the page shows no summary. The Module shows:
+
+- each Limit, with its percent, its reset time, and its burn forecast;
+- the Usage and the Cost of today and of this week;
+- the activity heatmap. A hover on a cell shows its date, its tokens, and its Cost.
+
+The Activity block of the Stats page uses the same part for the totals and the heatmap.
+
+A click on the summary opens the Stats page.
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 1, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) point 13, [ADR 0006](../../adr/0006-core-extensions-and-builds.md).
+
+### Commands
+
+| Command | Result |
+|---|---|
+| `/stats` | The Stats page opens in the active Tab. |
+| `/usage`, `/cost` | A local notice in the chat of the Session, as in Claude Code: the Usage of the Session by token type, its Cost at API prices, its work time, and its lines added and removed, plus the Limit bars. The notice goes neither to Claude nor into the transcript. |
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 1, [v1 cut](../../v1-cut.md) group 5, [claude-code-parity research](https://github.com/HaroldasKogstas/Harness/blob/research/claude-code-parity/docs/research/claude-code-parity.md) group 27.
+
+### Settings and state
+
+| Item | Value | Store |
+|---|---|---|
+| Monthly plan fee (Stats section) | Empty, in USD | `settings.json` |
+| Model colors (Stats section) | One color for each model rank 1 to 8 and one for "Other". Empty: the colors of the theme. Only hex colors. | `settings.json` |
+| Rebuild index (Search section) | An action | - |
+| The `/usage` run | Every 5 minutes while the window shows and you are not Away, and up to 1 hour after failed runs, fixed in v1 | The code |
+| Graph choices | 30 days, per day, by model, in tokens the first time. Then the last choices. | The side store |
+| The sort of each list | No sort: the own order of the list ([Lists](window.md#lists)) | `settings.json` (`listSorts`) |
+| A new Search page | An empty query, with the last scope, filters, and sort | The side store |
+
+[Settings](settings-and-keys.md#settings) is the table of record.
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 14, [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5, 8, 9, and 10.
+
+## Usage record
+
+### What it keeps
+
+The Harness keeps its own record of the use of Sessions, so the stats outlive the transcripts. The usage record keeps the facts of every stat, so a Delete changes no stat. It is a set of tables in the side store ([Stores and files](architecture.md#stores-and-files)). Only the engine server writes it. It is a core part, and its tests go through its interface ([Tests](architecture.md#tests)).
+
+| Record row | Facts |
+|---|---|
+| Reply | The `message.id`; the Session; the Subagent file and its agent type, or the main transcript; the time; the model; the effort; the speed (fast mode); the input, output, cache read, 5-minute cache write, and 1-hour cache write tokens; the web searches; the names of its tool calls; the lines that its Edit and Write results added and removed; and the words and characters of each of its text blocks in the main transcript |
+| Session | The Session ID, its latest Session name, its Project, its Origin, its Device, and its start time |
+| Prompt | The Session, the time, and the words and characters of its text |
+| Turn | The Session, its start, and its end, which give its work time |
+| Compaction | The Session, the time, and manual or auto |
+| API error | The Session, the time, the `error` kind, and whether it is a Limit hit |
+| Limit reading | The Limit, the percent, the reset time, the "as of" time, and where it came from: the `/usage` run, a `rate_limit_event`, or the app history |
+
+- **Device:** each record row stores the PC that it came from, so the Later multi-device merge needs no rewrite ([Origin and Device](sessions.md#origin-and-device)).
+- **Rows stay:** a record row stays when its transcript is gone. A Delete keeps all record rows of the Session, also its Session row with the name. So no stat changes, and the Stats page can still name a deleted Session ([Delete and the Storage page](sessions.md#delete-and-the-storage-page)).
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 5, [#30](https://github.com/HaroldasKogstas/Harness/issues/30) point 12, [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [ADR 0010](../../adr/0010-deletes-by-hand-to-the-recycle-bin.md).
+
+### Fill
+
+- **Backfill:** at the first start, a worker thread fills the record from all transcripts and their Subagent files, Session by Session, the oldest transcript first. The engine server writes the rows, one batch at a time, so it answers while the backfill runs. The record keeps a mark for each projects folder after a full backfill. A restart before the mark runs the backfill again, and the same rows change no count. On 2026-11-01, the backfill of 560 Sessions took 16 s, and the longest stop of the engine server was 0.3 s.
+- **App history:** the backfill also reads the `plan-usage-history.json` of the Claude app one time, for 30 days of Limit history. On this PC, the file is in `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\`. It holds samples of the 5-hour and the 7-day percent (`{t, org, u: {fh, sd}}`), at most one sample per 270 s. The tolerant reader of [ADR 0003](../../adr/0003-harness-stack.md) reads it, and the Harness never writes it. If the file is missing or its format changed, the Limit history starts empty.
+- **Live:** the record follows the [Transcript reader](sessions.md#transcript-reader) for every Session, so all Origins count by the same rules. At each start, it reads the new lines of each transcript that changed while the Harness was off.
+- **Cost:** on 2026-11-01, one pass of the record over the whole store (557 transcripts and 199 Subagent files, 4.2 GB, 279,061 message lines) kept 53,028 replies. The side store grew by 23 MiB, and the record took 4.7 s to write its rows.
+- **Imports:** the record skips the replies that an import brought in, because they ran before: on another PC, or they are already counted here. The import record of the side store keeps the size of the imported transcript, so the record skips each reply within that size. The import gives each file and its size to the record, and the record keeps them. It skips all rows of the lines within that size: the replies, the Prompts, the compactions, and the API errors. The new Turns of an imported Session count ([Export and import](sessions.md#export-and-import)).
+- **Partial data:** Claude Code deleted the CLI transcripts that were older than 30 days, until `cleanupPeriodDays` became 36500. So CLI data before about 2026-09-28 is partial. App transcripts were kept at every age. The backfill finds this date: the oldest change time of a CLI transcript (2026-09-29 08:00 UTC on this PC). The record keeps it, so a later Delete does not move it.
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 5, [#23](https://github.com/HaroldasKogstas/Harness/issues/23) point 26, [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0009](../../adr/0009-session-bundles.md), [live-state research](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md) section 5.
+
+### Counting rules
+
+The Stats page, the status line, `/usage`, and `/cost` use these rules, so their numbers match. They do not match ccstatusline in Rider, which adds up every transcript line and skips the Subagent files ([Status line](window.md#status-line)).
+
+| Rule | Detail |
+|---|---|
+| One reply, one count | Claude Code writes one line for each content block of a reply, and each line repeats the usage. So each reply counts once per `message.id`, from its line with the highest counts. The last line has the final output count. A sum over all lines is 2.2 to 3.7 times too high (77,846 lines, but 33,493 replies). |
+| Subagents | The Subagent files of a Session count, under that Session. |
+| One reply in two transcripts | A reply that a copy carries into a second transcript counts once, under the Session where it came first. |
+| Side paths | Replies on side paths count, because they ran. |
+| App rewinds | The older transcripts of an app rewind count under their Session ([Forks and rewinds](sessions.md#forks-and-rewinds)). |
+| API errors | Replies of the model `<synthetic>` add no Usage. |
+| Project | Each Session counts under one Project: the Project that the Sidebar shows it under ([Session list and Projects](sessions.md#session-list-and-projects)). After a `/cd`, the whole Session counts under its new Project. An imported Session counts under the Project of the target folder of its import. |
+| Days and weeks | Days use the local time zone. Weeks start on Monday, also with the en-US Windows culture of this PC, whose weeks start on Sunday. |
+| Cached and Total | "Cached" is cache reads plus cache writes. "Total" is input + output + cached. |
+| Words and characters | The word count has three counts. **Mine** ("You") counts the text of the Prompts that you sent, by the rule of the [Transcript reader](sessions.md#transcript-reader): typed and pasted text, and queued Prompts. It leaves out tool results, system text (the `<system-reminder>` blocks that the Claude app puts into a Prompt), skill text and other `isMeta` lines, commands and their output, and the content of attached files, which comes on its own lines. **Claude's** ("Claude") counts the text blocks of Claude's replies in the main transcript: the replies and the text between tool calls. It leaves out thinking, tool input, Subagent files, and replies of the model `<synthetic>`. **All** ("Total") is Mine plus Claude's. A word is a run of non-space characters. A character is a Unicode character, spaces included. A Prompt counts once per `uuid` and a text block once per `message.id`, also when a copy carries it into a second transcript, so a Fork, an app rewind, or a resumed Session adds no copied words. One function counts the words of each line, and Session Info, the Words and Characters Modules, and the Words block of the Stats page sum its rows. |
+| Word rule | Each change of this rule has a number. A record with an older number counts the words of all transcripts again, one time, in the worker thread of the backfill. The record marks each transcript that it counted, so a restart goes on with the transcripts that it did not count yet. Until 2026-11-13, Mine also counted the `<system-reminder>` blocks of app Prompts (rule 1). |
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 6, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 6, [#16](https://github.com/HaroldasKogstas/Harness/issues/16) point 6, [live-state research](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md) section 5.
+
+### Work time
+
+- **Work time** is the time that Claude worked in a Session: the sum of its Turn times. The Session clock Module, the "hours that Claude worked" stat, and `/usage` use it. While a Turn runs, the work time grows.
+- **CLI transcripts:** the `system` lines with subtype `turn_duration` give the Turn times.
+- **App and `sdk-ts` transcripts** (Harness Sessions too) have no such lines. For them, a Turn runs from its first line to its last assistant line with `stop_reason: "end_turn"` or `"stop_sequence"`. An API error line or a stop with Esc also ends a Turn. A Turn with no end line ends at its last line when the next Turn starts. A Turn that starts at a command, such as `/compact`, ends at its last command output line. A Turn with no end line never runs across a gap of 2 hours or more with no line: it ends at its last line before the gap. A long tool call writes no line while it runs, so the limit is not shorter. On 2026-11-09, a `/compact` Turn with no end ran 191 hours to the next Prompt, 8 days later. While the Session is not Idle, its open Turn counts up to now.
+
+Sources: [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 7 and comment of 2026-10-30, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) comment of 2026-10-30.
+
+### Cost and the price table
+
+- **Cost** is Usage at API list prices. The Claude plan does not bill it, so every Cost has the label "at API prices".
+- **Price table:** a table in the Harness code, with one row for each model ID: the price per million tokens of input, output, 5-minute cache writes, 1-hour cache writes, and cache reads, the price of one web search, and the fast mode price. The prices come from the [Anthropic pricing page](https://platform.claude.com/docs/en/about-claude/pricing).
+- **Model facts:** each row also gives the display name of the model (`claude-opus-5-5` shows as "Opus 5.5") and its default context window. The Model Module shows the display name, and the Context Module uses the default window when no Engine reported one for the Session ([Status line](window.md#status-line)). When a prompt of that model in the Session was larger than the default window, the Context Module uses the 1M window, so its percent never passes 100%. A window that an Engine reported for the Session does not count when a prompt of the model in the Session was larger than it, because it then comes from an older Engine. The engine server keeps each auto-compaction point with the window that the Engine reported with it, and the point counts only for a Session with that window. On 2026-11-11, Engine 2.1.316 gave `claude-fable-5-2` a 200k window and a point of 167k, and Engine 2.1.322 gives it 1M and 967k. On 2026-11-11, the [models overview](https://platform.claude.com/docs/en/about-claude/models/overview) gave Haiku 5.5 a 1M window: the real record had prompts of up to 315,148 tokens on it.
+- **Sum:** input × the input price, + output × the output price, + each kind of cache write × its price, + cache reads × the cache read price, + web searches × the search price. A fast mode reply (`usage.speed`) uses the fast prices of its model.
+- **No price:** a model with no row shows its tokens and "no price".
+- **Checked rows:** on 2026-11-01, the table gave the same Cost as every `cost-state` window of the real transcripts whose tokens the record could match: 207 for `claude-opus-5-5`, 23 for `claude-sonnet-5-5`, 13 for `claude-fable-5-1`, and 5 more for Haiku 5.5, Opus 5, and Opus 4.8. `claude-haiku-5-5` has higher prices for a prompt over 100,000 tokens (input + cache writes + cache reads), and fast mode doubles the token prices of Opus 5.5, Opus 5, and Opus 4.8. Claude Code's own `cost-state` lines match these prices exactly: `claude-opus-5-5` at $4 input, $20 output, $0.20 cache reads, and $8 1-hour cache writes; `claude-haiku-5-5` at $0.10 input, $0.50 output, and $0.01 per web search.
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 8, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 6, [live-state research](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md) section 5.
+
+## Limits
+
+### Kinds
+
+- The Harness shows every Limit that the API reports: the 5-hour limit, the weekly limit, each per-model weekly limit, and the usage-credit spend when credits are on. Each Limit shows its percent used and its reset time.
+- Each `rateLimitType` is its own Limit, with its own readings and its own Inbox events, except `seven_day_overage_included` ([Inbox events](inbox.md#inbox-events)). The table gives the name that the Stats page uses for each one.
+- A Limit of a kind that the Harness does not know shows under the name that its reading gives.
+- The label is "5-hour limit", never "session limit", because a Session is a different thing in the Harness.
+- The 5-hour and Weekly Modules of the status line are the Limit indicator that is always on screen. The Weekly Module shows the weekly limit for all models (`seven_day`). The Fable Module shows the weekly limit for Fable (`seven_day_fable`), in the same look. Only the `/usage` run gives that Limit. The Prompt box has no usage ring ([Status line](window.md#status-line)).
+
+| `rateLimitType` of `rate_limit_event` | Name on the Stats page |
+|---|---|
+| `five_hour` | 5-hour limit |
+| `seven_day` | Weekly limit |
+| `seven_day_opus` | Weekly limit, Opus |
+| `seven_day_sonnet` | Weekly limit, Sonnet |
+| `seven_day_fable` | Weekly limit, Fable |
+| `seven_day_overage_included` | Weekly limit, Fable: the same Limit as `seven_day_fable` |
+| `overage` | Usage credits |
+
+- **`seven_day_overage_included` is the Fable limit:** the table of Limit names in the Engine says "Fable limit" for it, and in the real usage record each of its readings equals the `seven_day_fable` reading of the same time. So a reading of either kind is a reading of the one Limit "Weekly limit, Fable", and the newest reading of the two wins in each place that shows a Limit: the Stats page, the Stats summary, the Fable Module, the Limit events of the Inbox, the forecast, Keep going, and the Limit hits. The usage record keeps each reading with the kind that it came with. User feedback, 2026-11-27: the Stats page showed a separate card "Weekly limit, with usage credits" at 99%, with an old reading, next to "Weekly limit, Fable" at 100%.
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 2, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) points 2 and 5, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) point 10 and comment of 2026-10-30, [GLOSSARY.md](../../../GLOSSARY.md).
+
+### Limit readings
+
+- **A reading** is the percent used and the reset time of one Limit, with its "as of" time. While the window shows and you are not Away, each reading is at most 5 minutes old. Every place that shows a reading also shows its "as of" time, at least on hover.
+- **The `/usage` run:** the engine server runs a short Engine with the Prompt `/usage` every 5 minutes, only while the Harness window shows and you are not Away ([Away](inbox.md#away)). A window that is hidden in the tray or minimized does not count. The window shell tells it, because the page of a window with no background throttling always says that it is visible. A Session that runs does not start runs: its `rate_limit_event` gives the readings of the 5-hour and the weekly limit. When the window shows again, or you come back, and the newest reading of the run is more than 5 minutes old, a run starts at once. User feedback, 2026-11-14: the run went every 5 minutes all night, because the window counted as shown while the user was away. Only one run goes at a time. The timer counts from the newest reading of the run itself: a `rate_limit_event` gives only the 5-hour and the weekly limit, so it does not put off the run.
+- **Failed runs:** a run fails when it gives no Limit rows, when it ends in an error, or when it takes more than 60 s. After each failure in a row, the wait doubles, up to 1 hour. A run that works sets the wait back to 5 minutes. The log of a run with no Limit rows names the `subtype`, the `is_error`, and the text of its result. While there is no reading, the hover of the 5-hour and Weekly Modules shows "No reading yet", or the time of the last failed try. Its reply has `usage_report.rate_limits.limits[]`, with `kind`, `percent`, and `resets_at`.
+- **`rate_limit_event`:** each such event of a Harness Session that has a percent (`utilization`) is a reading of its Limit. `sdk.d.ts` says that the event comes "when rate limit info changes".
+- **Checked on 2026-11-01:** a real `/usage` run cost no tokens (`total_cost_usd` 0, no API time) and wrote no transcript. Its `usage_report` comes on a `<synthetic>` assistant message. Its rows have the kinds `session` (the 5-hour limit), `weekly_all` (the weekly limit), and `weekly_scoped` with a model (a weekly limit of that model, such as "Weekly limit, Fable"), with `percent` from 0 to 100. The usage credits are a reading only while `extra_usage.is_enabled` is true: used credits ÷ monthly limit. The `rate_limit_event` of Engine 2.1.316 has `unifiedWindows` with `five_hour` and `seven_day`: `utilization` from 0 to 1, and `resetsAt` in seconds.
+- **The newest reading wins:** for each Limit, the newest reading wins in every place: the Stats page, the Stats summary, the 5-hour and Weekly Modules, the "waits for 14:05" note of the Prompt box ([Prompt box](session-view.md#prompt-box)), and the Limit events of the Inbox ([Inbox events](inbox.md#inbox-events)).
+- **No 5-hour limit:** a plan can have no 5-hour limit. Then the `/usage` run gives no `session` row, and a `rate_limit_event` gives no `five_hour` window, while both still give the weekly limit. Checked on 2026-11-15: the newest `five_hour` reading was 17.5 hours older than the newest `seven_day` reading, and about 140 runs in a row gave no `session` row. The rule: no 5-hour limit applies when a `/usage` run is newer than the newest 5-hour reading. The `/usage` run decides, because it always gives all Limits, while one `rate_limit_event` can leave out a window. Then each place shows "No limit" for the 5-hour limit, with the time of that run: the 5-hour Module, the Stats page, the Stats summary, and `/usage`. The 5-hour limit has no forecast then, and Keep going and the Limit hits do not use its old reading. A new 5-hour reading, from a run or from a `rate_limit_event`, shows the limit again.
+- **A window that ended:** when the reset time of a reading passes and no new reading came, the Limit shows 0% with no reset time and no forecast, until the next reading. This is what the `/usage` run gives between two 5-hour windows: a `session` row with 0% and no `resets_at`. So it is not "no limit". At the reset time, the new value goes out as a live event, so the 5-hour Module and the Stats summary change at once.
+- **The usage record keeps every reading** ([Usage record](#usage-record)).
+
+| The `/usage` run | Rule |
+|---|---|
+| Login | The saved login. The Harness never touches the token. The clean environment of [Engine](architecture.md#engine) applies. |
+| Transcript | `persistSession: false`: the run writes no transcript. |
+| Folder | An empty folder, `tmp\usage\` in the data folder, never the data folder itself, because that folder holds the token file. It is no Project and has no project settings, so the folder trust question of Engine start never applies to the run ([Engine](architecture.md#engine)). |
+| Settings, hooks, MCP servers | None. So the run plays no sounds and starts no extra processes. |
+| Process | An Engine that the Session host starts, as it starts every Engine ([Session host](architecture.md#session-host)). It is not a Session, and it ends after its reply. |
+| Refused | If Anthropic refuses a request, the last reading stays, with its "as of" time. |
+| Inbox | The run makes no Inbox events. |
+| SDK | `usage_report` needs Agent SDK 0.3.273 or later. |
+
+- **Never:** the Harness never calls `/api/oauth/usage`, because it needs the OAuth token. It never calls `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET()` on an Engine that stays open, because the SDK says not to rely on it yet.
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 3, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 8, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) point 4, [#32](https://github.com/HaroldasKogstas/Harness/issues/32) point 10, [ADR 0008](../../adr/0008-tray-and-lifecycle.md), [ADR 0011](../../adr/0011-alerts-without-hooks.md).
+
+### Burn forecast
+
+- **Pace** = the percent used ÷ the time since the Limit window started. The Limit window starts 5 hours (the 5-hour limit) or 7 days (a weekly limit) before the reset time.
+- **Forecast** = the percent at the reset time at that pace. Above 100%, the forecast shows the time when you reach the Limit.
+- **Never in the past:** a forecast never shows a time in the past. When the time of an old reading has passed, the Limit shows no forecast until the next reading. A Limit at 100% has no forecast: it shows "Limit reached" with its reset time.
+- **Too early:** a Limit has no forecast in the first 30 minutes of a 5-hour window and in the first 12 hours of a weekly window. Reason: on real data, a 5-hour window forecast 129% at minute 7, and then its peak was 43%.
+- Each Limit has its own forecast. The usage credits have no forecast.
+- The hover of the 5-hour and Weekly Modules shows the "as of" time, the reset time, and the forecast. The Inbox lists a Limit forecast event when a forecast goes over 100% for the first time in a Limit window ([Inbox events](inbox.md#inbox-events)).
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 4, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 8, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) point 6.
+
+### Limit hits
+
+- **A Limit hit** is a Turn that a Limit stopped:
+  - in a Harness Session, a `rate_limit_event` with `status: "rejected"`;
+  - in a CLI or app Session, an API error line (`isApiErrorMessage: true`) with `quotaLimits`: `status: "rejected"`, `rateLimitType`, and `resetsAt`.
+- The usage record counts each hit for the "API errors and Limit hits" stat. The Inbox makes one Limit reached event for each Limit and Limit window, with the Sessions that it stopped ([Inbox events](inbox.md#inbox-events)).
+- As in Claude Code, a Harness Session that a Limit stopped continues by itself at the reset, and its Queue goes out then ([Prompt box](session-view.md#prompt-box)).
+- **Checked on 2026-11-01:** `sdk.d.ts` of SDK 0.3.316 has no option or message for the quota auto-resume of Claude Code (only the CLI binary names it). So the engine server continues the Session: at the reset time of the newest reading of that Limit, it sends one Prompt, "Continue from where you left off." (the text that Claude Code uses), unless a Prompt came first. A CLI or app Session never continues by itself. The wait survives a Quit and a Full restart: at the start, the engine server reads the recorded Limit hits again, and at the reset it starts an Engine for the Session, through the open-elsewhere guard. A Session whose Engine you stopped before the reset, for example with `/stop` or a Delete, gets nothing.
+- **Keep going:** a Session with the Keep going switch gets a keep-going Prompt after its idle time, also when no Limit stopped it. That Prompt waits while the 5-hour or weekly limit is at 95 % or more, until 1 minute after its reset ([Keep going](session-view.md#keep-going)).
+- **Count:** the usage record keeps one hit for each Session, Limit, and reset time, from an API error line with `quotaLimits` or a rejected `rate_limit_event`, so a hit that both report counts once.
+- **Rate-limit options:** the Limit notice in the chat of a stopped Harness Session offers Wait and a link to the usage page of claude.ai ([Chat view](session-view.md#chat-view)). The Harness has no purchase or upgrade action.
+
+Sources: [#21](https://github.com/HaroldasKogstas/Harness/issues/21) point 10 and comment of 2026-10-30, [#17](https://github.com/HaroldasKogstas/Harness/issues/17) point 28, [v1 cut](../../v1-cut.md) group 27.
+
+## Later seams
+
+| Later item | What v1 keeps |
+|---|---|
+| Command palette | The one search call serves it. Ctrl+Q stays free for it. |
+| @ Session mentions, and context from another Session | The same search call finds the Session. |
+| Harness MCP server | An MCP route on the engine server ([ADR 0003](../../adr/0003-harness-stack.md)) calls the same search call and reads the usage record. |
+| Other devices (item 16) | The phone and other PCs use the same search call, through the second listener of [ADR 0003](../../adr/0003-harness-stack.md). |
+| "This PC / All my PCs" switch for Usage and Cost (item 16) | Each record row stores its PC. claude.ai and the phone app give no token counts on Pro or Max, so they stay out. |
+| Usage per skill, Subagent, and MCP server | Each reply row keeps its Subagent file, its agent type, and the names of its tool calls, MCP tools by full name. |
+
+Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) point 29, [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 13, [#32](https://github.com/HaroldasKogstas/Harness/issues/32) point 12, [v1 cut](../../v1-cut.md).
+
+## Check before coding
+
+| Fact to check | If it fails |
+|---|---|
+| Whether the `/usage` run costs tokens: the docs say that `/usage` "may generate requests". | If a run costs tokens, the 5-minute timer does not ship. The readings come from `rate_limit_event` and from one `/usage` run when the window shows and the newest reading is more than 30 minutes old. |
+| The exact SDK types of `usage_report`: the `kind` values of `limits[]`, the scale of `percent`, and where the usage-credit spend is. The `/api/oauth/usage` reply that ccstatusline reads has the kinds `session`, `weekly_all`, and `weekly_scoped`, and `extra_usage`. Map them to the Limits of [Kinds](#kinds), and check the meaning of `seven_day_overage_included` and `overage`. Checked on 2026-11-28: `seven_day_overage_included` is the Fable weekly limit (see [Kinds](#kinds)). `overage` is the usage-credit spend. | A kind that does not map shows under its own name. |
+| How often `rate_limit_event` comes, whether it always has `utilization`, and its scale (0 to 1, or a percent) | The 5-minute `/usage` run keeps the readings fresh. |
+| Whether `forkSession()` keeps `message.id` on the copied replies | The usage record skips the copied part of each Harness Fork, up to the last copied message of its Fork link. |
+| Turns of app and `sdk-ts` transcripts that end with no `end_turn` or `stop_sequence` reply: a stop with Esc, an API error, or a cut-off | The Turn ends at its last line before the next Prompt. |
+| Whether the Engine itself waits for the reset and continues a Harness Session that a Limit stopped. The hook types include `quota_auto_resume_*`. | The engine server continues the Session at the reset time of the newest reading. |
+| `claude --desktop --resume <id>` on a Harness (`sdk-ts`) Session and on an imported Session, and the `--desktop` flag of the Engine's `claude.exe`. A test writes app data, so run it only with the user. | The menu item shows the error. The Harness never writes the app store instead. |
+| FTS5 with the trigram tokenizer in `node:sqlite` on Node 26. It passed on Node 24.12.0 (SQLite 3.50.4) and Bun 1.3.13 (SQLite 3.51.2). | The index file alone uses a maintained SQLite package for Node that bundles its own SQLite with FTS5, such as `better-sqlite3`. The side store stays on `node:sqlite` ([Check before coding](architecture.md#check-before-coding)). |
+| The build time and the cost of each new line on Node 26. The numbers come from Python with SQLite 3.50.4, with a warm OS cache and no parse in the loop. The cold-cache query time is not measured. | The build runs in the background, and search works on the built part. |
+| The `snippet()` time on the largest index rows after the cut and the split | Make the split size smaller. |
+| The format of `plan-usage-history.json`, which has no docs | The Limit history starts empty. |
+| The prices: fill each row from the pricing page, with the fast mode prices and any price that changes with the prompt size. Check each row against Claude Code's `cost-state` lines. | A model with no row shows its tokens and "no price". |
+
+Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 3, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) check list and comment of 2026-10-30, [#18](https://github.com/HaroldasKogstas/Harness/issues/18) "Not tested", [#19](https://github.com/HaroldasKogstas/Harness/issues/19) point 21, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) comment of 2026-10-30, [#23](https://github.com/HaroldasKogstas/Harness/issues/23) "Not tested", [ADR 0003](../../adr/0003-harness-stack.md) "Not tested", [ADR 0004](../../adr/0004-forks-and-rewinds.md), [search-index research](https://github.com/HaroldasKogstas/Harness/blob/research/search-index/docs/research/search-index.md) "What I could not measure", [live-state research](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md) section 5.
