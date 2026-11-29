@@ -14,10 +14,15 @@ const steps: Array<[string, string[]]> = [
   ['Vitest', [vitest, 'run']],
 ];
 
-for (const [name, args] of steps) {
-  process.stdout.write(`> ${name}\n`);
-  if (spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit' }).status !== 0) {
-    process.stderr.write(`Check failed: ${name}\n`);
-    process.exit(1);
+export const checkEnvironment = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
+
+if (import.meta.main) {
+  const env = checkEnvironment(process.env);
+  for (const [name, args] of steps) {
+    process.stdout.write(`> ${name}\n`);
+    if (spawnSync(process.execPath, args, { cwd: root, env, stdio: 'inherit' }).status !== 0) {
+      process.stderr.write(`Check failed: ${name}\n`);
+      process.exit(1);
+    }
   }
 }

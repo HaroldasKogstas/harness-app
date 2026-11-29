@@ -1,4 +1,4 @@
-import type { WaterLook } from './water-looks.ts';
+import type { VideoFit, WaterLook } from './water-looks.ts';
 import type { Grid, Scene, SceneMaker } from './glyph-scenes/grid.ts';
 import { rain } from './glyph-scenes/rain.ts';
 import { ripples } from './glyph-scenes/ripples.ts';
@@ -170,11 +170,12 @@ function boostOf(drop: Drop, time: number): number {
   return BOOST * drop[3] * BOOST_TAU * (1 - Math.exp(-Math.max(0, time - drop[2]) / BOOST_TAU));
 }
 
-function videoRect(width: number, height: number, cover: boolean): [number, number, number, number] {
+export function videoRect(width: number, height: number, fit: VideoFit): [number, number, number, number] {
   const wide = width / height > SHEET.aspect;
-  const w = wide === cover ? width : height * SHEET.aspect;
+  const byWidth = fit === 'width' || (fit === 'fill' && wide) || (fit === 'fit' && !wide);
+  const w = byWidth ? width : height * SHEET.aspect;
   const h = w / SHEET.aspect;
-  return [cover ? Math.min(0, Math.max(width - w, width / 2 - w * SHEET.anchor)) : (width - w) / 2, (height - h) / 2, w, h];
+  return [w > width ? Math.min(0, Math.max(width - w, width / 2 - w * SHEET.anchor)) : (width - w) / 2, (height - h) / 2, w, h];
 }
 
 export type WaterOptions = {
@@ -182,13 +183,13 @@ export type WaterOptions = {
   ring?: boolean;
   look?: GlyphLook;
   video?: string;
-  cover?: boolean;
+  fit?: VideoFit;
   small?: boolean;
   dim?: number;
   onShown?: ((listener: (shown: boolean) => void) => () => void) | undefined;
 };
 
-export function startWater(canvas: HTMLCanvasElement, { still = false, ring = false, look: asked = 'waves-2', video, cover = true, small = false, dim = 1, onShown }: WaterOptions = {}): () => void {
+export function startWater(canvas: HTMLCanvasElement, { still = false, ring = false, look: asked = 'waves-2', video, fit = 'fill', small = false, dim = 1, onShown }: WaterOptions = {}): () => void {
   const host = canvas.parentElement;
   if (typeof WebGLRenderingContext === 'undefined') return () => {};
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' });
@@ -369,7 +370,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     gl.bindTexture(gl.TEXTURE_2D, sheetTexture);
     gl.uniform1i(uniform(target, 'sheet'), 2);
     gl.uniform4f(uniform(target, 'frameBox'), (index % SHEET.cols) / SHEET.cols, Math.floor(index / SHEET.cols) / SHEET.rows, 1 / SHEET.cols, 1 / SHEET.rows);
-    gl.uniform4fv(uniform(target, 'videoRect'), videoRect(width, height, cover));
+    gl.uniform4fv(uniform(target, 'videoRect'), videoRect(width, height, fit));
     gl.uniform1f(uniform(target, 'rampSize'), ramp.length);
     gl.activeTexture(gl.TEXTURE0);
   };

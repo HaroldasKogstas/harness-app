@@ -74,6 +74,7 @@ The repo has a public copy. `npm run public` gives it the tracked files of `mast
 - **Made-up data:** each name, path, and text in a tracked file is made up, or it is about the Harness. Write `C:\work\demo`, a Project such as `demo-game`, and a Prompt such as "Fix the build". The user name, the paths of this PC, and the names and texts of the real Projects, Sessions, branches, and Prompts of the user stay private.
 - **The scan:** `npm run public` stops when a tracked file holds a term of the deny list, a key, or the ID of a real Session, and it names the file and the line. Replace the data in that file. The deny list is `deny` in `public.json` of the data folder, with the public repo (`remote`) and the author of the commits (`name`, `email`).
 - **Private:** the history, the issues, and the `research/*` and `prototype/*` branches. They can hold real data.
+- **Publish:** features go only into this repo. The public repo gets one snapshot commit for each publish, in a Session that the user starts for it. The `publish-public-copy` skill holds the recipe.
 
 ## Git
 

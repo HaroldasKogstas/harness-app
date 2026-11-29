@@ -1,6 +1,6 @@
 import { createContext, use, useEffect, useRef } from 'react';
 import type { GlyphWaterProps } from '@harness/extension-api';
-import { defaultSettings, type WaterLook } from '@harness/protocol/settings';
+import { defaultSettings, type VideoFit, type WaterLook } from '@harness/protocol/settings';
 import { ringEvent, startWater, type GlyphLook } from '@harness/protocol/glyph-water';
 import { bridge } from './bridge.ts';
 import whiplash from './assets/whiplash.webp';
@@ -11,15 +11,15 @@ export function ringFrom(element: Element | null): void {
   element?.dispatchEvent(new Event(ringEvent, { bubbles: true }));
 }
 
-type GlyphsProps = GlyphWaterProps & { look: GlyphLook; testId: string; cover?: boolean; small?: boolean; dim?: number };
+type GlyphsProps = GlyphWaterProps & { look: GlyphLook; testId: string; fit?: VideoFit; small?: boolean; dim?: number };
 
-function Glyphs({ look, testId, still = false, ring = false, className = '', cover = true, small = false, dim = 1 }: GlyphsProps) {
+function Glyphs({ look, testId, still = false, ring = false, className = '', fit = 'fill', small = false, dim = 1 }: GlyphsProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const element = canvas.current;
-    return element === null ? undefined : startWater(element, { still, ring, look, video: whiplash, cover, small, dim, onShown: bridge()?.onShown });
-  }, [look, still, ring, cover, small, dim]);
-  return <canvas key={`${look}-${still}-${ring}-${cover}-${small}-${dim}`} ref={canvas} aria-hidden="true" data-testid={testId} data-look={look} className={`glyph-water ${className}`} />;
+    return element === null ? undefined : startWater(element, { still, ring, look, video: whiplash, fit, small, dim, onShown: bridge()?.onShown });
+  }, [look, still, ring, fit, small, dim]);
+  return <canvas key={`${look}-${still}-${ring}-${fit}-${small}-${dim}`} ref={canvas} aria-hidden="true" data-testid={testId} data-look={look} className={`glyph-water ${className}`} />;
 }
 
 export function GlyphWater({ look, ...props }: GlyphWaterProps & { look?: WaterLook }) {
@@ -28,6 +28,6 @@ export function GlyphWater({ look, ...props }: GlyphWaterProps & { look?: WaterL
   return shown === null ? null : <Glyphs look={shown} testId="glyph-water" {...props} />;
 }
 
-export function ThinkingVideo({ block = false, className = '' }: { block?: boolean; className?: string }) {
-  return <Glyphs look="video" testId="thinking-video" cover={!block} small={block} dim={block ? 1 : 0.8} className={className} />;
+export function ThinkingVideo({ block = false, fit = 'fill', className = '' }: { block?: boolean; fit?: VideoFit; className?: string }) {
+  return <Glyphs look="video" testId="thinking-video" fit={block ? 'fit' : fit} small={block} dim={block ? 1 : 0.8} className={className} />;
 }

@@ -1970,6 +1970,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   {...(signIn === undefined ? {} : { signIn })}
                   phrases={settings.activityPhrases}
                   thinkingVideo={settings.thinkingVideo}
+                  thinkingVideoFit={settings.thinkingVideoFit}
                   wrap={settings.chatWrap}
                   commands={chatCommands}
                   banner={chatSlots.banner}

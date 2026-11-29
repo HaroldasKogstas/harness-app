@@ -1,0 +1,72 @@
+# Harness
+
+A Windows desktop app that runs and manages [Claude Code](https://github.com/anthropics/claude-code) Sessions in one place.
+
+![A Session that runs three Subagents](docs/media/hero.gif)
+
+The Harness shows every Session of your PC in one Sidebar: the Sessions of the Claude Code app, of the CLI, and of the Harness itself. Each Session runs in a Tab, on the Engine of the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) and on your own Claude login. All data stays on your PC.
+
+## What it does
+
+| | |
+|---|---|
+| **Sidebar** | All Sessions by Project, with live states, sorts, a filter, pins, and Marks. |
+| **Tabs** | Many Sessions at one time, in Tabs, split views, and more than one window. |
+| **Chat view** | Streamed replies, tool calls, diffs, permission prompts, questions, images, and Subagents. |
+| **Session rail** | The Map, the Timeline, and Modules for the context, the environment, MCP servers, background tasks, and outputs. |
+| **Search** | A search of the names and the text of all Sessions. |
+| **Forks** | A Fork from any Prompt, a rewind, and a Fork tree of all Sessions. |
+| **Inbox** | The events of all Sessions, with Alert sounds for a question or a finished Turn. |
+| **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them. |
+| **Git page** | A full Git client next to the Sessions. |
+| **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
+
+## A closer look
+
+### The Map
+
+<img src="docs/media/map.gif" alt="The Map of a Session that works with three Subagents" width="440">
+
+The Map shows where a Session works: the model in the middle, and a station for each kind of work, such as Files, Shell, Network, and Agents. Each call lights its station, and the feed below lists the calls with their times.
+
+### The Pulse
+
+![The Pulse rail part and the Pulse line Modules of the status line](docs/media/pulse.gif)
+
+The Pulse draws the output of a Session as tokens per second, while Claude thinks, writes, and calls tools. The orange line is this Session, and the blue line is all Sessions.
+
+### Subagents
+
+![The Agents page with a live Session and its three Subagents](docs/media/agents.gif)
+
+The Agents page shows each live Session with its tree of Subagents, and what each one does now. In the chat and on the Timeline, each Subagent has its own row.
+
+## Run it
+
+You need Windows 11, [Node.js 26](https://nodejs.org), Git, and Claude Code with a sign-in to your Claude plan (`claude auth login`). The Harness runs on the plan login. It does not use an API key.
+
+```powershell
+git clone https://github.com/HaroldasKogstas/harness-app
+cd harness-app
+npm install
+node node_modules/electron/install.js
+npm run build
+npm start
+```
+
+- `npm run build` makes a numbered build in `%LOCALAPPDATA%\Harness`, and `npm start` starts it. The first start adds a Start menu shortcut.
+- A closed window hides to the tray. `npm run quit` stops all parts.
+
+## Change it
+
+The Harness is made to be changed from a Session that runs inside it.
+
+- `npm run apply` checks the code, makes a build, and switches the running Harness to it. A bad build rolls back.
+- `npm run check` runs TypeScript, the import rules, and the unit tests. `npm run smoke` runs the Playwright tests on a fake Engine.
+- [`CLAUDE.md`](CLAUDE.md) has the code layout and the commands, [`GLOSSARY.md`](GLOSSARY.md) has the terms, and [`docs/spec/v1.md`](docs/spec/v1.md) is the spec.
+
+## Notes
+
+- This is a personal project, and it changes often. It supports Windows only.
+- The Harness is not a product of Anthropic. You use your Claude plan through it on your own responsibility, so read the terms of Anthropic first.
+- The license is [MIT](LICENSE). The Map is a port of [lot-map](https://github.com/alexeyw/lot-map), and the Glyph water takes its layout from [claude-code-water](https://github.com/traddmccorkle/claude-code-water). Both have the MIT license.

@@ -969,6 +969,32 @@
     background-size: 100% 2px;
   }
 
+  [data-tab-strip] {
+    scroll-padding-inline: 30px;
+  }
+
+  .tab-arrow {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    display: grid;
+    align-items: center;
+    width: 30px;
+    color: var(--muted);
+  }
+
+  .tab-arrow[data-side='left'] {
+    left: 0;
+    justify-items: start;
+    background: linear-gradient(90deg, var(--bg) 60%, transparent);
+  }
+
+  .tab-arrow[data-side='right'] {
+    right: 0;
+    justify-items: end;
+    background: linear-gradient(270deg, var(--bg) 60%, transparent);
+  }
+
   .strip-button {
     display: grid;
     flex: none;
@@ -2458,6 +2484,23 @@
     box-shadow: 0 0 72px 48px var(--water-veil);
   }
 
+  [data-backed] > :not([data-row]),
+  [data-backed] > [data-row] > * {
+    position: relative;
+  }
+
+  [data-backed] > :not([data-row])::before,
+  [data-backed] > [data-row] > ::before {
+    content: '';
+    position: absolute;
+    inset: -4px -8px;
+    z-index: -1;
+    border-radius: 6px;
+    background: var(--bg);
+    box-shadow: 0 0 10px 6px var(--bg);
+    pointer-events: none;
+  }
+
   .glyph-water-late {
     animation: water-in 400ms ease-out 300ms both;
   }
@@ -2478,7 +2521,7 @@
     background-color: var(--hover);
   }
 
-  :is(.strip-button, .hover-lift, button.chip):not(:disabled, [aria-disabled='true']):hover {
+  :is(.strip-button, .hover-lift, button.chip, .tab-arrow):not(:disabled, [aria-disabled='true']):hover {
     color: var(--text);
   }
 

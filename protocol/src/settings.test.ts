@@ -33,6 +33,7 @@ test('gives the default of each key that settings.json does not give', () => {
     glyphWater: true,
     glyphWaterLook: 'waves-2',
     thinkingVideo: 'background',
+    thinkingVideoFit: 'fill',
     statusLine: defaultStatusLine,
     moduleOptions: {},
     moduleSizes: {},

@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { finalReplyTarget, endTarget, type ChatHeader as Header, type ChatLive, type ChatRow, type ChatSidePath, type ChatTask, type ChatTurn, type OpenAt } from '@harness/protocol/chat';
 import type { ForkStart } from '@harness/protocol/launch';
 import type { ChatRendererSpec, TurnEndItemSpec } from '@harness/extension-api';
-import { defaultActivityPhrases, TranscriptView as TranscriptViewSchema, type ThinkingVideo as VideoPlace, type TranscriptView } from '@harness/protocol/settings';
+import { defaultActivityPhrases, TranscriptView as TranscriptViewSchema, type ThinkingVideo as VideoPlace, type TranscriptView, type VideoFit } from '@harness/protocol/settings';
 import { Icon } from '../icons.tsx';
 import { ChatContext, type FileActions, type SignInActions } from './context.ts';
 import { formatStart, originText } from './format.ts';
@@ -212,6 +212,7 @@ export function ChatView({
   signIn,
   phrases = defaultActivityPhrases,
   thinkingVideo = 'off',
+  thinkingVideoFit = 'fill',
   wrap = true,
   commands,
 }: {
@@ -240,6 +241,7 @@ export function ChatView({
   signIn?: SignInActions;
   phrases?: readonly string[];
   thinkingVideo?: VideoPlace;
+  thinkingVideoFit?: VideoFit;
   wrap?: boolean;
   commands?: readonly MenuCommand[];
 }) {
@@ -354,6 +356,7 @@ export function ChatView({
   const liveId = lastTurn?.kind === 'turn' && lastTurn.end === null ? lastTurn.id : null;
   const endLoaded = rows.at(-1)?.kind !== 'gap';
   const activity = chat === undefined ? null : activityState(lastTurn?.kind === 'turn' && lastTurn.id === liveId ? lastTurn : overlay === null ? null : startingTurn, overlay, chat.tasks, chat.background);
+  const videoBehind = thinkingVideo === 'background' && activity?.kind === 'turn';
 
   function measure(): void {
     const element = scroller.current;
@@ -544,7 +547,7 @@ export function ChatView({
         </div>
       )}
       <div className={`relative isolate flex flex-col ${compact ? '' : 'min-h-9 flex-1'}`}>
-        {thinkingVideo === 'background' && activity?.kind === 'turn' && <ThinkingVideo className="glyph-water-late -z-10" />}
+        {videoBehind && <ThinkingVideo fit={thinkingVideoFit} className="glyph-water-late -z-10" />}
         <div
           ref={(element) => {
             scroller.current = element;
@@ -556,7 +559,7 @@ export function ChatView({
           className={`min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-4 outline-none ${compact ? 'hidden' : ''} ${chat === undefined ? 'relative' : ''}`}
         >
           {chat === undefined && <GlyphWater className="glyph-water-late" />}
-          <div ref={content} className={`mx-auto flex ${column} ${wrap ? '' : 'min-w-[800px]'} flex-col gap-4`}>
+          <div ref={content} data-backed={videoBehind || undefined} className={`mx-auto flex ${column} ${wrap ? '' : 'min-w-[800px]'} flex-col gap-4`}>
             {chat === undefined && <Wait text="Opening the Session…" className="water-veil relative self-center px-4 py-1" />}
             {chat?.header === null && (
               <p role="status" className="self-center font-mono text-[11.5px] text-faint">

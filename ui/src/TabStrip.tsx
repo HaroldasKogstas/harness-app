@@ -20,6 +20,10 @@ export function tabForm(tabs: readonly { left: number; right: number }[], room: 
   return first === undefined || last === undefined || last.right - first.left <= room + 1 ? 'expanded' : 'squished';
 }
 
+type More = { left: boolean; right: boolean };
+
+export const moreOf = (row: { scrollLeft: number; clientWidth: number; scrollWidth: number }): More => ({ left: row.scrollLeft > 1, right: row.scrollLeft + row.clientWidth < row.scrollWidth - 1 });
+
 function measureForm(row: HTMLElement): TabForm {
   row.setAttribute('data-measure', '');
   const tabs = [...row.querySelectorAll(':scope > .tab')].map((tab) => tab.getBoundingClientRect());
@@ -250,14 +254,28 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
   const row = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const [form, setForm] = useState<TabForm>('expanded');
+  const [more, setMore] = useState<More>({ left: false, right: false });
   const drop = useTabDrop();
+  const readMore = useCallback(() => {
+    if (row.current === null) return;
+    const next = moreOf(row.current);
+    setMore((now) => (now.left === next.left && now.right === next.right ? now : next));
+  }, []);
+  const page = (direction: -1 | 1): void => {
+    const element = row.current;
+    element?.scrollBy({ left: direction * Math.max(120, element.clientWidth - 120), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
   useLayoutEffect(() => {
     if (row.current !== null && tabDrop.get() === null) setForm(measureForm(row.current));
+    readMore();
   });
   useEffect(() => {
     const element = row.current;
     if (element === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => tabDrop.get() === null && setForm(measureForm(element)));
+    const observer = new ResizeObserver(() => {
+      if (tabDrop.get() === null) setForm(measureForm(element));
+      readMore();
+    });
     observer.observe(element);
     const room = element.parentElement?.parentElement;
     if (room != null) observer.observe(room);
@@ -285,6 +303,7 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
         onWheel={(event) => {
           if (row.current !== null && event.deltaX === 0) row.current.scrollLeft += event.deltaY;
         }}
+        onScroll={readMore}
         data-tab-strip={group ?? ''}
         data-tab-design={design}
         data-tab-form={form}
@@ -342,6 +361,16 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
         {slotAt !== null && slotAt >= others && dropSlot}
       </div>
       <div aria-hidden="true" data-testid="tab-row-shield" className="no-drag pointer-events-none absolute inset-0" />
+      {more.left && (
+        <button type="button" aria-label="Scroll the Tabs left" title="More Tabs on the left" data-side="left" onClick={() => page(-1)} className="no-drag tab-arrow">
+          <Icon name="right" className="size-3.5 rotate-180" />
+        </button>
+      )}
+      {more.right && (
+        <button type="button" aria-label="Scroll the Tabs right" title="More Tabs on the right" data-side="right" onClick={() => page(1)} className="no-drag tab-arrow">
+          <Icon name="right" className="size-3.5" />
+        </button>
+      )}
       </div>
       <button type="button" aria-label="New Tab" onClick={onNew} className="no-drag strip-button ml-1.5">
         <Icon name="plus" />

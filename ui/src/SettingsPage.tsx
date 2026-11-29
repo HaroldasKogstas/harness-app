@@ -474,6 +474,9 @@ const sections: Section[] = [
           )}
         </>
       )),
+      simple(settings, change, 'thinkingVideoFit', 'Thinking video fit', (value, set) => (
+        <Select name="Thinking video fit" value={value} choices={[['fill', 'Fill the area'], ['fit', 'Show the whole clip'], ['width', 'Match the width'], ['height', 'Match the height']]} onChange={set} />
+      )),
     ],
   },
   {

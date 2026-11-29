@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { claudeCodeChoice, effortLevels, lastUsedChoice, permissionModes } from './launch.ts';
 import { ListSort } from './list-sort.ts';
 import { defaultActivityPhrases } from './activity-phrases.ts';
-import { waterLooks } from './water-looks.ts';
+import { videoFits, waterLooks } from './water-looks.ts';
 
-export { waterLooks, type WaterLook } from './water-looks.ts';
+export { videoFits, waterLooks, type VideoFit, type WaterLook } from './water-looks.ts';
 
 export const zoomSteps = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500] as const;
 
@@ -174,6 +174,7 @@ export const Settings = z.object({
   glyphWater: z.boolean().default(true),
   glyphWaterLook: z.enum(waterLooks).default('waves-2'),
   thinkingVideo: z.enum(thinkingVideos).default('background'),
+  thinkingVideoFit: z.enum(videoFits).default('fill'),
   statusLine: z.array(z.string()).default(defaultStatusLine),
   moduleOptions: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   moduleSizes: z.record(z.string(), z.enum(moduleSizes)).default({}),

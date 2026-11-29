@@ -43,6 +43,7 @@ const inEffect = (port: number, zoom = 100): Record<string, unknown> => ({
   glyphWater: true,
   glyphWaterLook: 'waves-2',
   thinkingVideo: 'background',
+  thinkingVideoFit: 'fill',
   statusLine: defaultStatusLine,
   moduleOptions: {},
   moduleSizes: {},
