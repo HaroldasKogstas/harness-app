@@ -58,7 +58,7 @@ test('a scrollbar of the rail never changes the width of a rail part, so the Tim
       <PanelZoomsContext value={{ rail: 90 }}>
         <Zoomed panel="rail" className="flex h-[800px] flex-col">
           <div style={{ width: 320 }} className="flex flex-col">
-            <RailPlace extensions={extensions} layout={[['flame-chart.flame']]} sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={null} heights={{ 'flame-chart.flame': 279 }} />
+            <RailPlace extensions={extensions} tree="flame-chart.flame" sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={null} heights={{ 'flame-chart.flame': 279 }} />
           </div>
         </Zoomed>
       </PanelZoomsContext>
@@ -82,7 +82,7 @@ test('a Timeline taller than its rail part keeps its natural height and never cr
       <PanelZoomsContext value={{ rail: 90 }}>
         <Zoomed panel="rail" className="flex h-[800px] flex-col">
           <div style={{ width: 320 }} className="flex flex-col">
-            <RailPlace extensions={extensions} layout={[['flame-chart.flame']]} sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={null} heights={{ 'flame-chart.flame': height }} />
+            <RailPlace extensions={extensions} tree="flame-chart.flame" sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={null} heights={{ 'flame-chart.flame': height }} />
           </div>
         </Zoomed>
       </PanelZoomsContext>

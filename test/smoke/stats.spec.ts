@@ -24,6 +24,7 @@ function modelsTranscript(replies: Array<[model: string, daysAgo: number, tokens
 
 const swatchColors = (page: Page): Promise<Record<string, string>> =>
   page
+    .getByRole('region', { name: 'Usage and Cost' })
     .getByRole('list', { name: 'Legend' })
     .getByRole('listitem')
     .evaluateAll((items) => Object.fromEntries(items.map((item) => [item.textContent ?? '', getComputedStyle(item.querySelector('[data-testid="swatch"]') as HTMLElement).backgroundColor])));
@@ -67,14 +68,14 @@ test('the Stats button opens the Stats page, a model has the color of its all-ti
     const fable = 'rgb(43, 179, 163)';
     await expect.poll(() => swatchColors(page), { timeout: 15000 }).toMatchObject({ 'claude-sonnet-5-5': sonnet, 'claude-haiku-5-5': haiku, 'claude-fable-5': fable });
     await stats.getByRole('region', { name: 'Usage and Cost' }).screenshot({ path: path.join(repo, 'test-results', 'ux2-stats-colors.png') });
-    await choose(stats.getByRole('combobox', { name: 'Range' }), 'today');
+    await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), 'today');
     await expect.poll(() => swatchColors(page)).toEqual({ 'claude-haiku-5-5': haiku, 'claude-sonnet-5-5': sonnet });
-    await choose(stats.getByRole('combobox', { name: 'Range' }), '7d');
+    await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), '7d');
     await expect.poll(() => swatchColors(page)).toEqual({ 'claude-haiku-5-5': haiku, 'claude-fable-5': fable, 'claude-sonnet-5-5': sonnet });
-    await choose(stats.getByRole('combobox', { name: 'Range' }), 'all');
+    await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), 'all');
     await expect.poll(() => swatchColors(page)).toMatchObject({ 'claude-opus-5-5': opus, 'claude-sonnet-5-5': sonnet, 'claude-haiku-5-5': haiku, 'claude-fable-5': fable });
 
-    await choose(stats.getByRole('combobox', { name: 'Range' }), 'all');
+    await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), 'all');
     await choose(stats.getByRole('combobox', { name: 'Stack by' }), 'project');
     await expect(stats.getByRole('region', { name: 'Totals' }).getByRole('button')).not.toHaveCount(0, { timeout: 15000 });
     await expect(stats.getByTestId('bar')).not.toHaveCount(0);
@@ -85,7 +86,7 @@ test('the Stats button opens the Stats page, a model has the color of its all-ti
     await page.screenshot({ path: path.join(repo, 'test-results', 'stats.png') });
 
     await page.reload();
-    await expect(stats.getByRole('combobox', { name: 'Range' })).toHaveAttribute('data-value', 'all');
+    await expect(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' })).toHaveAttribute('data-value', 'all');
     await expect(stats.getByRole('combobox', { name: 'Stack by' })).toHaveAttribute('data-value', 'project');
   } finally {
     await harness?.close();

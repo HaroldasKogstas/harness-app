@@ -17,7 +17,7 @@ function FakeView({ id, handlers }: XtermProps) {
 const view = (extra: Partial<TerminalView> = {}): TerminalView => ({ id: 't1', sessionId: 'run:1', shell: 'powershell', folder: 'C:\\work\\motor', name: 'Windows PowerShell', code: null, asleep: false, ...extra });
 
 function renderTab(extra: Partial<TerminalTabProps>, windowHandlers = {}) {
-  const props: TerminalTabProps = { terminal: view({ line: 'worktree-01' }), command: 'worktree-01', outputs: createTerminalOutputs(), focus: 0, onOpen: vi.fn(), onRunAgain: vi.fn(), onClose: vi.fn(), onNewTab: vi.fn(), onInput: vi.fn(), onResize: vi.fn(), onWake: vi.fn(), View: FakeView, ...extra };
+  const props: TerminalTabProps = { terminal: view({ line: 'worktree-01' }), command: 'worktree-01', outputs: createTerminalOutputs(), focus: 0, onOpen: vi.fn(), onRunAgain: vi.fn(), onClose: vi.fn(), onInput: vi.fn(), onResize: vi.fn(), onWake: vi.fn(), View: FakeView, ...extra };
   render(
     <KeyMap rows={keyMap} runCommand={() => {}} handlers={windowHandlers}>
       <TerminalTab {...props} />
@@ -77,16 +77,15 @@ test('a Terminal Tab shows its Terminal; Run again shows only when the shell did
   expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy();
 });
 
-test('in a Terminal Tab, Ctrl+F4 closes the Tab, Ctrl+Shift+T opens a new Tab, Ctrl+Tab keeps its window action, and Ctrl+W goes to the program', () => {
+test('in a Terminal Tab, Ctrl+F4 closes the Tab, Ctrl+Tab keeps its window action, and Ctrl+W goes to the program', () => {
   const windowNext = vi.fn();
   const windowClose = vi.fn();
   const props = renderTab({}, { 'tab.next': windowNext, 'tab.close': windowClose });
   const screenBox = screen.getByRole('textbox', { name: 'Screen t1' });
   fireEvent.keyDown(screenBox, { code: 'F4', ctrlKey: true });
-  fireEvent.keyDown(screenBox, { code: 'KeyT', ctrlKey: true, shiftKey: true });
   fireEvent.keyDown(screenBox, { code: 'Tab', ctrlKey: true });
   fireEvent.keyDown(screenBox, { code: 'KeyW', ctrlKey: true });
-  expect([vi.mocked(props.onClose), vi.mocked(props.onNewTab), windowNext].map((handler) => handler.mock.calls.length)).toEqual([1, 1, 1]);
+  expect([vi.mocked(props.onClose), windowNext].map((handler) => handler.mock.calls.length)).toEqual([1, 1]);
   expect(windowClose).not.toHaveBeenCalled();
 });
 

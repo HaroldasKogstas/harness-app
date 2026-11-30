@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 function win32(script: string): string {
@@ -29,7 +29,7 @@ const look = (page: Page) =>
 const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
 test('the Prompt box glows only with the caret and text in it, each menu of the Prompt row closes on a press in the box, a focus move, Esc, and a press on the title bar, and Up in a wrapped Draft moves the caret first', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   instance.seedFakeEngine();
   instance.build();
   const harness = await launchWindow(instance, { HARNESS_ENGINE: path.join(repo, 'tools', 'fake-engine.ts') });

@@ -10,6 +10,12 @@ export type StackBy = 'model' | 'model-effort' | 'project' | 'origin' | 'token-t
 
 export type SumsQuery = { from: number; to: number; per: Per; stackBy: StackBy };
 
+export type WordsQuery = { from: number; to: number; per: Per };
+
+export type WordTally = { words: number; chars: number; messages: number };
+
+export type WordSums = { buckets: Array<{ start: number; you: WordTally; claude: WordTally }> };
+
 export type UsageSums = {
   buckets: Array<{ start: number; stack: string; tokens: number; cost: number }>;
   projects: Array<{ project: string | null; tokens: number; cost: number; last: number }>;
@@ -61,7 +67,6 @@ export type UsageStats = {
     costliestSession: { sessionId: string; name: string | null; cost: number } | null;
   };
   limitHistory: Array<{ limit: string; name: string; end: number; percent: number }>;
-  words: WordCounts;
 };
 
 const limitNames: Record<string, string> = {

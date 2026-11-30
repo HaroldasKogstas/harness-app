@@ -235,7 +235,7 @@ async function start(): Promise<EngineServer> {
   sessionStates = states;
   const extensions = startExtensions([{ name: 'sample', load: () => import('../../test/extensions/sample/server.ts') }], {
     isOn: () => true,
-    core: { transcripts: { readSession, subscribe: () => () => {} }, sessions, registry, harnessEvents: { list: () => [], subscribe: () => () => {} }, states, usage: { totals: async () => ({ input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: 0, linesAdded: 0, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), sums: async () => ({ buckets: [], projects: [], sessions: [], noPrice: [] }), stats: async () => ({ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [], words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), heatmap: async () => [], ranks: async () => ({ models: [], projects: [] }), partialBefore: async () => null, progress: async () => ({ filling: false, done: 0, total: 0 }), subscribe: () => () => {} }, limits: { latest: async () => [], subscribe: () => () => {}, failedAt: async () => null, subscribeRun: () => () => {}, hits: async () => [], subscribeHits: () => () => {} }, ...noSeen, pageStates: { get: async () => null, set: async () => {} }, git: { facts: async () => null, watch: () => () => {}, diff: async () => null }, context: { get: async () => null, detail: async () => null, subscribe: () => () => {} }, place: { of: async () => ({ extraFolders: [], engine: null }), subscribe: () => () => {} }, mcp: { status: async () => null, reconnect: async () => {}, toggle: async () => {}, subscribe: () => () => {} }, tasks: { list: async () => null, stop: async () => {}, output: async () => '', subscribe: () => () => {} }, },
+    core: { transcripts: { readSession, subscribe: () => () => {} }, sessions, registry, harnessEvents: { list: () => [], subscribe: () => () => {} }, states, usage: { totals: async () => ({ input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: 0, linesAdded: 0, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), sums: async () => ({ buckets: [], projects: [], sessions: [], noPrice: [] }), wordSums: async () => ({ buckets: [] }), stats: async () => ({ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [] }), heatmap: async () => [], ranks: async () => ({ models: [], projects: [] }), partialBefore: async () => null, progress: async () => ({ filling: false, done: 0, total: 0 }), subscribe: () => () => {} }, limits: { latest: async () => [], subscribe: () => () => {}, failedAt: async () => null, subscribeRun: () => () => {}, hits: async () => [], subscribeHits: () => () => {} }, ...noSeen, pageStates: { get: async () => null, set: async () => {} }, git: { facts: async () => null, watch: () => () => {}, diff: async () => null }, context: { get: async () => null, detail: async () => null, subscribe: () => () => {} }, place: { of: async () => ({ extraFolders: [], engine: null }), subscribe: () => () => {} }, mcp: { status: async () => null, reconnect: async () => {}, toggle: async () => {}, subscribe: () => () => {} }, tasks: { list: async () => null, stop: async () => {}, output: async () => '', subscribe: () => () => {} }, },
   });
   search = openSearchIndex({ dataDir: path.join(tmp, 'data'), claudeFolder: path.join(tmp, 'claude'), log: () => {}, transcripts: { subscribe: () => () => {} } });
   chats = openChats({ ...chatFakes(), sessions, transcripts: { readSession, subscribe: () => () => {} }, search });
@@ -517,7 +517,7 @@ describe('engine server', () => {
       marks: { sessions: {}, projects: {} },
       settingsNotice: null,
       extensionsOff: [],
-      zoom: 100,
+      zoom: 110,
       sessions: [],
       registry: [],
       states: {},
@@ -618,6 +618,41 @@ describe('engine server', () => {
     client.socket.send(JSON.stringify({ type: 'launch-change', sessionId, change: { permissionMode: 'acceptEdits' } }));
     await expect.poll(async () => await defaultsOf(motor)).toEqual({ model: 'claude-sonnet-5-5', effort: 'low', permissionMode: 'acceptEdits' });
     expect(await defaultsOf(demo)).toEqual({ model: 'claude-haiku-5-5', effort: 'low', permissionMode: 'plan' });
+  });
+
+  test('a Prompt or an effort change in an older Session does not make its mode the "Last used" mode', async () => {
+    extra = { lastUsed: { get: (project) => openLastUsed(store?.db as never).get(project), record: (project, used, at) => openLastUsed(store?.db as never).record(project, used, at) } };
+    fs.writeFileSync(settingsFile(), JSON.stringify({ defaultPermissionMode: 'last-used' }));
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const demo = path.join(tmp, 'demo');
+    fs.mkdirSync(demo);
+    const modeOf = async (): Promise<string | null | undefined> => {
+      const from = client.messages.length;
+      client.socket.send(JSON.stringify({ type: 'folder-facts', folder: demo }));
+      await expect.poll(() => client.messages.slice(from).some((m) => m.type === 'folder-facts' && m.folder === demo)).toBe(true);
+      const facts = client.messages.slice(from).find((m) => m.type === 'folder-facts' && m.folder === demo);
+      return facts?.type === 'folder-facts' ? facts.defaults.permissionMode : undefined;
+    };
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder: demo }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, state: { folder: demo, name: '', extraFolders: [], model: null, effort: null, permissionMode: 'auto' } }));
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).not.toBeNull();
+    const sessionId = (await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? '';
+    await engineState(client, sessionId, 'idle');
+    expect(await modeOf()).toBe('auto');
+
+    const launches = openLaunchStore(store?.db as never);
+    launches.save(sessionId, { cwd: demo, model: null, effort: null, additionalDirectories: [], title: null, ...launches.get(sessionId), permissionMode: 'default' });
+    client.socket.send(JSON.stringify({ type: 'engine-stop', sessionId }));
+    await expect.poll(() => client.messages.some((m) => m.type === 'engine' && m.sessionId === sessionId && m.engine === null)).toBe(true);
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Again' }], cursor: 5 } }));
+    await expect.poll(() => client.messages.filter((m) => m.type === 'engine' && m.sessionId === sessionId && m.engine?.state === 'idle').length, { timeout: 15000 }).toBe(2);
+    client.socket.send(JSON.stringify({ type: 'launch-change', sessionId, change: { effort: 'low' } }));
+    await expect.poll(async () => (await modeOf()) === 'auto' && openLastUsed(store?.db as never).get(null)?.effort === 'low').toBe(true);
   });
 
   test('a stash of the New Session page comes back as the Draft of the new Session after the send, and its slot empties', async () => {
@@ -985,6 +1020,34 @@ describe('engine server', () => {
     client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
     await engineState(client, id, 'idle');
     expect(spawnedArgs).toHaveLength(1);
+  });
+
+  test('the first Prompt of a new Tab whose Engine is logged off goes back into the Draft of the new Session that the Tab now shows', async () => {
+    const run = path.join(tmp, 'claude', 'fake-engine-run.jsonl');
+    fs.writeFileSync(
+      run,
+      fs
+        .readFileSync(run, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => {
+          const record = JSON.parse(line) as { line: { response?: { response?: { account?: unknown } } } };
+          if (record.line.response?.response?.account !== undefined) record.line.response.response.account = { tokenSource: 'none', apiKeySource: 'none' };
+          return JSON.stringify(record);
+        })
+        .join('\n') + '\n',
+    );
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    const hello = { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 13 };
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: hello }));
+    const sessionId = (((await client.next('tabs')) as Extract<ServerMessage, { type: 'tabs' }>).tabs.tabs[0]?.sessionId ?? '');
+    await engineState(client, sessionId, 'stopped');
+
+    await expect.poll(async () => ((await draftOf(port, sessionId)) as { parts?: unknown }).parts).toEqual(hello.parts);
+    expect((await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(sessionId);
   });
 
   test('Ctrl+Enter in an untrusted Project with project settings asks for trust and starts no Engine before Trust', async () => {
@@ -1534,7 +1597,7 @@ describe('engine server', () => {
     await expect.poll(async () => (await tabsNow()).closed.map((tab) => tab.id)).toEqual([b]);
     client.socket.send(JSON.stringify({ type: 'tab-reopen', tab: b }));
     client.socket.send(JSON.stringify({ type: 'tab-new' }));
-    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => tab.sessionId)).toEqual(['session-a', 'session-b', null]);
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => tab.sessionId)).toEqual(['session-b', 'session-a', null]);
   });
 
   test('tab-activate answers with tab-activated after the new Tab state, also when the Tab is active already, so the window knows that the engine server has the switch', async () => {
@@ -2196,9 +2259,9 @@ describe('engine server', () => {
     expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ zoom: 150 });
 
     first.socket.send(JSON.stringify({ type: 'zoom', step: 'reset' }));
-    await expect.poll(() => zooms(first).at(-1)).toEqual({ type: 'zoom', zoom: 100 });
+    await expect.poll(() => zooms(first).at(-1)).toEqual({ type: 'zoom', zoom: 110 });
     expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({});
-    expect((await snapshotOf(port)).zoom).toBe(100);
+    expect((await snapshotOf(port)).zoom).toBe(110);
   });
 
   test('a settings change writes only the changed value to settings.json, each UI gets the new settings, and a change back to the default removes the key', async () => {

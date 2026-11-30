@@ -13,6 +13,20 @@ export const repo = path.join(import.meta.dirname, '..', '..');
 
 export const fakeEngine = path.join(repo, 'tools', 'fake-engine.ts');
 
+export const oldLook = {
+  zoom: 100,
+  panelZoom: {},
+  tabDesign: 'classic',
+  spinnerAnimation: 'breath',
+  runningDotAnimation: 'breath',
+  taskbarAnimation: 'breath',
+  statusLine: ['status-line.session', 'status-line.git', 'status-line.model', 'status-line.memory', 'status-line.cost', 'status-line.session-clock', 'status-line.5-hour', 'status-line.weekly', '|', 'status-line.context', 'status-line.tokens'],
+  railLayout: [['lot-map.map', 'flame-chart.flame'], ['session-rail.context', 'session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs']],
+  defaultModel: 'claude-code',
+  defaultEffort: 'claude-code',
+  defaultPermissionMode: 'claude-code',
+};
+
 export type TestInstance = {
   dataDir: string;
   claudeDir: string;
@@ -44,7 +58,7 @@ async function freePort(): Promise<number> {
   }
 }
 
-export async function createTestInstance(options: { claudeFolder?: string } = {}): Promise<TestInstance> {
+export async function createTestInstance(options: { claudeFolder?: string; settings?: Record<string, unknown> } = {}): Promise<TestInstance> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-instance-'));
   const dataDir = path.join(root, 'data');
   const claudeDir = options.claudeFolder ?? path.join(root, 'claude');
@@ -61,7 +75,7 @@ export async function createTestInstance(options: { claudeFolder?: string } = {}
   fs.mkdirSync(temp);
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = Fixture Author\n\temail = fixture@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n');
-  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ port, pipeName, claudeFolder: claudeDir }));
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ port, pipeName, claudeFolder: claudeDir, ...options.settings }));
   const token = (): string => fs.readFileSync(path.join(dataDir, 'token'), 'utf8').trim();
   const ownHome: Record<string, string> = options.claudeFolder === undefined ? { USERPROFILE: home, HOME: home } : {};
   const env = { HARNESS_DATA_DIR: dataDir, APPDATA: appData, LOCALAPPDATA: localAppData, TEMP: temp, ...ownHome };

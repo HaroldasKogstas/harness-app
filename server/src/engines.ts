@@ -24,7 +24,10 @@ export type Engines = {
   close(): Promise<void>;
 };
 
-const stateOf = (session: Session): EngineState => ({ state: session.view().state, stopReason: session.view().stopReason, waits: session.view().waits });
+const stateOf = (session: Session): EngineState => {
+  const { state, stopReason, waits, mode } = session.view();
+  return { state, stopReason, waits, ...(mode === undefined ? {} : { mode }) };
+};
 
 export function createEngines(make: (options: MakeOptions) => Session): Engines {
   const sessions = new Map<string, { session: Session; lastBusy: number; retired: boolean; held: boolean; unsubscribe: () => void }>();

@@ -9,7 +9,7 @@ import { createLineSplitter } from '@harness/protocol/lines';
 import { createLog, type Log } from '@harness/protocol/log';
 import { hostLine, parseHostLine, type PipeMessage } from '@harness/protocol/pipe';
 import { connectHost, readToken, serverReady } from '@harness/protocol/pipe-client';
-import { defaultSettings, defaultZoom, Settings, waterLooks, zoomFactor, type WaterLook } from '@harness/protocol/settings';
+import { defaultSettings, defaultWindowZoom, Settings, waterLooks, zoomFactor, type WaterLook } from '@harness/protocol/settings';
 import { emptyTray, taskbarBadge, trayDot, trayTooltip, type TaskbarBadge, type TrayState } from '@harness/protocol/tray';
 import { appUserModelId, startMenuShortcut, toastActivatorClsid } from './identity.ts';
 import { copyText, devArea, devClipboardFile, devExtra, devKeepInside, devNotifyFile, devPlace, devSoundFile, devToggleDevTools, devWindows } from './dev-windows.ts';
@@ -48,7 +48,7 @@ function savedZoom(settingsFile: string): number {
   try {
     return zoomFactor(Settings.parse(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))).zoom);
   } catch {
-    return zoomFactor(defaultZoom);
+    return zoomFactor(defaultWindowZoom);
   }
 }
 
@@ -216,7 +216,7 @@ function startTray(window: BrowserWindow, log: Log, askShutdown: (kind: 'quit' |
   const render = whenChanged(({ state, updateState, still }: { state: TrayState; updateState: UpdateState; still: boolean }): void => {
     const dot = trayDot(state);
     const marks = [state.muted === true, updateState.available || updateState.running] as const;
-    const look = still || state.animation === 'none' ? null : (state.animation ?? 'breath');
+    const look = still || state.animation === 'none' ? null : (state.animation ?? 'morph');
     trayFrames = tray !== null && dot === 'running' && look !== null ? framesOf(JSON.stringify([...marks, look]), frameCount(look), (frame) => iconOf(dot, ...marks, frame, look)) : null;
     tray?.setImage(trayFrames?.[0] ?? iconOf(dot, ...marks));
     tray?.setToolTip(trayTooltip(state));

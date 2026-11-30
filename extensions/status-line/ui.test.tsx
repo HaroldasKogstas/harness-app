@@ -90,7 +90,7 @@ test('Cost shows the Cost of the Session at API prices, and Tokens shows the tot
   show('cost');
   show('tokens');
 
-  expect(screen.getByText('$36.21').closest('[title]')?.getAttribute('title')).toContain('at API prices');
+  expect(screen.getByText('$36.21').closest('[data-hover]')?.getAttribute('data-hover')).toContain('at API prices');
   expect(screen.getByText('258.1M total')).toBeTruthy();
   expect(screen.getByText('Tokens · in 1.2k · out 976.4k · cached 257.1M')).toBeTruthy();
 });
@@ -102,13 +102,13 @@ test("Words shows mine, Claude's, and the total words of the Session by default,
   expect(screen.getByText('Words · Me/Claude/All')).toBeTruthy();
   expect(screen.getByText('Chars · Me/Claude/All')).toBeTruthy();
   const value = screen.getByText('1.2k · 34.0k · 35.2k');
-  expect(value.closest('[title]')?.getAttribute('title')).toBe('Words · Me/Claude/All\nYou: 1,200 words, 6,400 characters\nClaude: 34,000 words, 190,000 characters\nTotal: 35,200 words, 196,400 characters');
+  expect(value.closest('[data-hover]')?.getAttribute('data-hover')).toBe('Words · Me/Claude/All\nYou: 1,200 words, 6,400 characters\nClaude: 34,000 words, 190,000 characters\nTotal: 35,200 words, 196,400 characters');
 });
 
 test("Words and Characters declare the Count toggles, Mine, Claude's, and Total, and show each count that is on, with its name in the label when only one is on", () => {
   const { half, show } = setup({ totals });
   expect(['words', 'characters'].map((id) => half.modules?.find((module) => module.id === id)?.options)).toEqual(
-    Array.from({ length: 2 }, () => [{ id: 'count', title: 'Count', multi: true, values: [{ id: 'mine', title: 'Mine' }, { id: 'claude', title: "Claude's" }, { id: 'all', title: 'Total' }] }]),
+    Array.from({ length: 2 }, () => [{ id: 'count', title: 'Count', multi: true, default: 'mine,all', values: [{ id: 'mine', title: 'Mine' }, { id: 'claude', title: "Claude's" }, { id: 'all', title: 'Total' }] }]),
   );
   show('characters', 's1', { count: 'all' });
   show('words', 's1', { count: 'mine' });
@@ -164,7 +164,7 @@ test('5-hour and Weekly show a meter and the whole percent of the newest reading
   expect(screen.queryByText(/Session/)).toBeNull();
   const meters = screen.getAllByRole('meter');
   expect(meters.map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['29.6', '55.4']);
-  const hover = screen.getByText('30%').closest('[title]')?.getAttribute('title') ?? '';
+  const hover = screen.getByText('30%').closest('[data-hover]')?.getAttribute('data-hover') ?? '';
   expect(hover).toContain(`As of ${new Date(now - 4 * minute).toLocaleString()}`);
   expect(hover).toContain(`Resets ${new Date(limits[0]?.resetsAt ?? 0).toLocaleString()}`);
   expect(hover).toContain(`Reaches the limit at ${new Date(now + hour).toLocaleString()}`);
@@ -187,8 +187,8 @@ test('with no reading, the hover of 5-hour and Weekly tells that no reading came
   setup({ limits: [] }).show('5-hour', null);
   setup({ limits: [], usageRun: { failedAt } }).show('weekly', null);
 
-  expect(screen.getByText('5-hour').closest('[title]')?.getAttribute('title')).toBe('5-hour\nNo reading yet');
-  expect(screen.getByText('Weekly').closest('[title]')?.getAttribute('title')).toBe(`Weekly\nThe last try failed at ${new Date(failedAt).toLocaleString()}`);
+  expect(screen.getByText('5-hour').closest('[data-hover]')?.getAttribute('data-hover')).toBe('5-hour\nNo reading yet');
+  expect(screen.getByText('Weekly').closest('[data-hover]')?.getAttribute('data-hover')).toBe(`Weekly\nThe last try failed at ${new Date(failedAt).toLocaleString()}`);
 });
 
 test('the Session Module shows the name, the rename pen, and the label with the folder, the hover shows the full name and path, and a long name stays on one line', () => {
@@ -199,7 +199,7 @@ test('the Session Module shows the name, the rename pen, and the label with the 
   expect(screen.getByText('C:\\work\\demo').className).toContain('normal-case');
   const name = screen.getByText(long);
   expect(name.className).toContain('truncate');
-  expect(name.closest('[title]')?.getAttribute('title')).toBe(`${long}\nC:\\work\\demo`);
+  expect(name.closest('[data-hover]')?.getAttribute('data-hover')).toBe(`${long}\nC:\\work\\demo`);
   expect(screen.getByRole('button', { name: 'Rename' })).toBeTruthy();
 });
 
@@ -297,7 +297,7 @@ const contextOf = (change: Record<string, unknown> = {}) => ({ model: 'claude-op
 
 test('the Model Module shows the display name of the model and the effort, with fast while fast mode is on, and the hover shows the full text', () => {
   setup({ context: contextOf() }).show('model');
-  expect(screen.getByText('Opus 5.5 max').closest('[title]')?.getAttribute('title')).toBe('Model\nOpus 5.5 max');
+  expect(screen.getByText('Opus 5.5 max').closest('[data-hover]')?.getAttribute('data-hover')).toBe('Model\nOpus 5.5 max');
   cleanup();
 
   setup({ context: contextOf({ fast: true }) }).show('model');
@@ -317,7 +317,7 @@ test('the Context Module shows a meter and the percent with one decimal, the len
   expect(screen.getByText('9.3% 93k / 1.0M')).toBeTruthy();
   expect(screen.getByText('Context · usable 11.6% · len 92.9k · win 1.0M')).toBeTruthy();
   expect(screen.getByRole('meter', { name: 'Context' }).getAttribute('aria-valuenow')).toBe('9.294');
-  expect(screen.getByRole('button', { name: /Context/ }).getAttribute('title')).toBe('Context · usable 11.6% · len 92.9k · win 1.0M\n9.3% 93k / 1.0M');
+  expect(screen.getByRole('button', { name: /Context/ }).getAttribute('data-hover')).toBe('Context · usable 11.6% · len 92.9k · win 1.0M\n9.3% 93k / 1.0M');
   cleanup();
 
   setup({ context: contextOf({ point: null, usable: null, length: 150_400, window: 200_000, percent: 75.2 }) }).show('context');

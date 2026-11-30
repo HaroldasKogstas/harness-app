@@ -100,6 +100,10 @@ export const Alert = z.object({
 
 export type Alert = z.infer<typeof Alert>;
 
+export const alertResults = ['queued', 'merged', 'muted', 'off', 'seen', 'late', 'unimportant', 'quiet', 'stale', 'played', 'failed', 'no-file'] as const;
+
+export type AlertResult = (typeof alertResults)[number];
+
 export const shared = defineShared({
   settings: {
     soundFolder: z.string().min(1).optional(),
@@ -110,6 +114,7 @@ export const shared = defineShared({
   data: {
     alerts: { scope: 'all', schema: z.array(Alert) },
     muted: { scope: 'all', schema: z.number().nullable() },
+    heard: { scope: 'all', schema: z.object({ run: z.string(), seq: z.number().int() }) },
     viewing: { scope: 'all', schema: z.array(z.string()) },
     changes: { scope: 'all', schema: z.number().int() },
     unread: { scope: 'all', schema: z.number().int() },
@@ -124,6 +129,7 @@ export const shared = defineShared({
     readNewestLimit: { input: z.object({}), output: z.object({}) },
     soundFiles: { input: z.object({ folder: z.string().nullable(), kind: z.enum(soundKinds) }), output: z.object({ files: z.array(z.string()) }) },
     openFolder: { input: z.object({ folder: z.string().nullable(), kind: z.enum(soundKinds) }), output: z.object({ path: z.string() }) },
+    alerted: { input: z.object({ run: z.string(), seq: z.number().int(), result: z.enum(alertResults), file: z.string().optional() }), output: z.object({}) },
     mute: { input: z.object({ on: z.boolean(), minutes: z.number().positive().nullable().optional() }), output: z.object({ until: z.number().nullable() }) },
   },
 });

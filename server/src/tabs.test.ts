@@ -92,7 +92,7 @@ test('close a Tab: the Tab right of it becomes active, else the Tab left of it, 
   expect(tabs.state().closed.map((tab) => tab.sessionId)).toEqual(['session-a', 'session-c', 'session-b']);
 });
 
-test('reopen a closed Tab: at the end of the row, or a move to the Tab that now holds its Session', () => {
+test('reopen a closed Tab: at its old place in the row, or a move to the Tab that now holds its Session', () => {
   const tabs = openTabs(store.db, clock);
   tabs.openSession('session-a');
   tabs.openSession('session-b', { newTab: true });
@@ -100,7 +100,7 @@ test('reopen a closed Tab: at the end of the row, or a move to the Tab that now 
   const closed = tabs.state().closed[0]?.id ?? '';
   tabs.openSession('session-c', { newTab: true });
   tabs.reopen(closed);
-  expect(sessionsOf(tabs.state())).toEqual(['session-a', 'session-c', 'session-b']);
+  expect(sessionsOf(tabs.state())).toEqual(['session-a', 'session-b', 'session-c']);
   expect(activeSession(tabs.state())).toBe('session-b');
   expect(tabs.state().closed).toEqual([]);
 
@@ -112,16 +112,57 @@ test('reopen a closed Tab: at the end of the row, or a move to the Tab that now 
   expect(activeSession(tabs.state())).toBe('session-b');
 });
 
-test('the Harness keeps the last 20 closed Tabs, newest first', () => {
+test('the Harness keeps the last 25 closed Tabs, newest first', () => {
   const tabs = openTabs(store.db, clock);
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 30; i++) {
     tabs.openSession(`session-${i}`, { newTab: true });
     tabs.close(tabs.state().active);
   }
   const closed = tabs.state().closed;
-  expect(closed).toHaveLength(20);
-  expect(closed[0]?.sessionId).toBe('session-24');
-  expect(closed[19]?.sessionId).toBe('session-5');
+  expect(closed).toHaveLength(25);
+  expect(closed[0]?.sessionId).toBe('session-29');
+  expect(closed[24]?.sessionId).toBe('session-5');
+});
+
+test('reopen the last closed Tab of the window: newest first, at its group and index, a gone Session skipped, also after a restart', () => {
+  const gone = new Set<string>();
+  const exists = (sessionId: string): boolean => !gone.has(sessionId);
+  const tabs = openTabs(store.db, clock, exists);
+  tabs.openSession('session-a');
+  for (const id of ['b', 'c', 'd', 'e', 'f']) tabs.openSession(`session-${id}`, { newTab: true });
+  const [, b, c, d, e, f] = tabs.state().tabs.map((tab) => tab.id);
+  const left = groupsOf(layoutOf(tabs.state()))[0]?.id ?? '';
+  tabs.place(e ?? '', { group: left, side: 'right' });
+  const right = groupsOf(layoutOf(tabs.state()))[1]?.id ?? '';
+  const other = tabs.toNewWindow(f ?? '') ?? '';
+  tabs.window(other).newTab();
+  for (const id of [b, c, e, d, f]) tabs.close(id ?? '');
+  gone.add('session-c');
+  expect(tabs.state().closed.map((tab) => tab.sessionId)).toEqual(['session-d', 'session-e', 'session-c', 'session-b']);
+  expect(tabs.window(other).state().closed.map((tab) => tab.sessionId)).toEqual(['session-f']);
+
+  const again = openTabs(store.db, clock, exists);
+  again.reopenLast();
+  expect(sessionsOf(again.state())).toEqual(['session-a', 'session-d']);
+  expect(activeSession(again.state())).toBe('session-d');
+  again.place(again.state().active, { group: groupsOf(layoutOf(again.state()))[0]?.id ?? '', side: 'right' });
+  const groups = groupsOf(layoutOf(again.state())).map((group) => group.id);
+  expect(groups).not.toContain(right);
+  again.reopenLast();
+  expect(groupsOf(layoutOf(again.state())).map((group) => group.tabs.length)).toEqual([1, 2]);
+  again.reopenLast();
+  expect(sessionsOf(again.state())).toEqual(['session-a', 'session-b', 'session-d', 'session-e']);
+  expect(again.state().closed).toEqual([]);
+  again.reopenLast();
+  expect(sessionsOf(again.state())).toHaveLength(4);
+  expect(again.window(other).state().closed.map((tab) => tab.sessionId)).toEqual(['session-f']);
+
+  for (let i = 0; i < 30; i++) {
+    again.openSession(`session-${i}`, { newTab: true });
+    again.close(again.state().active);
+  }
+  expect(again.state().closed).toHaveLength(25);
+  expect(again.window(other).state().closed).toHaveLength(1);
 });
 
 test('a drag moves a Tab to a new place in the row', () => {
@@ -360,8 +401,8 @@ test('the lock survives a restart, and a closed Tab that you reopen keeps its lo
   expect(again.state().closed[0]?.locked).toBe(true);
   again.reopen(again.state().closed[0]?.id ?? '');
   expect(again.state().tabs.map((tab) => [tab.sessionId, tab.locked])).toEqual([
-    ['session-b', false],
     ['session-a', true],
+    ['session-b', false],
   ]);
 });
 

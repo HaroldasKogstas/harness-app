@@ -17,7 +17,7 @@ import { ExtensionSection, type Extensions } from './extensions.tsx';
 import { useSearchBox } from './keys.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 import { SortHeader, useListSort } from './sortable.tsx';
-import { Select as Choice, Switch as Toggle } from './controls.tsx';
+import { Range, Select as Choice, Switch as Toggle } from './controls.tsx';
 
 export type Change = (key: PageKey, value?: unknown) => void;
 
@@ -29,7 +29,7 @@ const noGeneral: GeneralFacts = { autostart: null, onAutostart: () => {}, riderF
 
 type Section = { id: string; name: string; rows?(settings: PageSettings, change: Change, general: GeneralFacts): Row[]; extension?: Extensions['settingsSections'][number] };
 
-const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session view', 'Chat view', 'Find bar', 'Diff pane', 'Diff comment', 'Terminal', 'Sidebar', 'Sidebar filter', 'Menu', 'Pages', 'Search page', 'Git page', 'Image preview'];
+const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session view', 'Chat view', 'Find bar', 'Diff pane', 'Diff comment', 'Terminal', 'Sidebar', 'Sidebar filter', 'Continue list', 'Menu', 'Pages', 'Search page', 'Git page', 'Image preview'];
 
 const flairLabels: Record<Flair, string> = { origin: 'Origin', activity: 'Last activity', project: 'Project', worktree: 'Worktree', created: 'Created', device: 'Device', imported: 'Imported' };
 
@@ -304,7 +304,7 @@ function WaterPicker({ value, onChange }: { value: WaterLook; onChange(look: Wat
     pick(next);
   };
   return (
-    <div role="radiogroup" aria-label="Glyph water look" onKeyDown={key} className="flex max-w-[37.5rem] flex-wrap gap-2">
+    <div role="radiogroup" aria-label="Background animation look" onKeyDown={key} className="flex max-w-[37.5rem] flex-wrap gap-2">
       {waterLooks.map((look, index) => (
         <button
           key={look}
@@ -371,12 +371,10 @@ const generalRows = (settings: PageSettings, change: Change, general: GeneralFac
   )),
   simple(settings, change, 'zoom', 'Zoom', (value, set) => <Select name="Zoom" value={value} choices={zoomSteps.map((step): [Zoom, string] => [step, `${step}%`])} onChange={set} />),
   simple(settings, change, 'panelZoom', 'Panel zooms', (value, set) => (
-    <button type="button" className="btn btn-secondary" disabled={Object.keys(value).length === 0} onClick={() => set({})}>
+    <button type="button" className="btn btn-secondary" disabled={isDefault('panelZoom', value)} onClick={() => set(defaultSettings.panelZoom)}>
       Reset panel zooms
     </button>
   )),
-  simple(settings, change, 'mergeTopBar', 'Merge the top bar into the Tab row', (value, set) => <Switch name="Merge the top bar into the Tab row" on={value} onChange={set} />),
-  simple(settings, change, 'tabDesign', 'Tab design', (value, set) => <TabDesignGallery value={value} onChange={set} />),
   simple(settings, change, 'listSorts', 'List sorts', (value, set) => (
     <button type="button" className="btn btn-secondary" disabled={Object.keys(value).length === 0} onClick={() => set({})}>
       Reset list sorts
@@ -449,21 +447,24 @@ const sections: Section[] = [
     ],
   },
   {
-    id: 'animations',
-    name: 'Animations',
+    id: 'visuals',
+    name: 'Visuals',
     rows: (settings, change) => [
+      simple(settings, change, 'tabDesign', 'Tab design', (value, set) => <TabDesignGallery value={value} onChange={set} />),
+      simple(settings, change, 'mergeTopBar', 'Merge the top bar into the Tab row', (value, set) => <Switch name="Merge the top bar into the Tab row" on={value} onChange={set} />),
       simple(settings, change, 'spinnerAnimation', 'Spinner animation', (value, set) => <LookGallery name="Spinner animation" looks={liveLooks} value={value} kind="spinner" onChange={set} />),
       simple(settings, change, 'runningDotAnimation', 'Running dot animation', (value, set) => <LookGallery name="Running dot animation" looks={dotLooks} value={value} kind="dot" onChange={set} />),
       simple(settings, change, 'taskbarAnimation', 'Taskbar animation', (value, set) => <LookGallery name="Taskbar animation" looks={taskbarLooks} value={value} kind="taskbar" onChange={set} />),
-      simple(settings, change, 'glyphWater', 'Glyph water', (value, set) => (
+      simple(settings, change, 'glyphWater', 'Background animation', (value, set) => (
         <>
           <span data-testid="water-preview" className={`relative block h-[200px] w-[600px] max-w-full overflow-hidden rounded-[3px] border border-line ${value ? '' : 'opacity-40'}`}>
             <GlyphWater look={settings.glyphWaterLook} still={!value} />
           </span>
-          <Switch name="Glyph water" on={value} onChange={set} />
+          <Switch name="Background animation" on={value} onChange={set} />
+          <span className="text-muted">The field of code characters behind the New Session page, the Starting page, a Session that opens, and an empty search result</span>
         </>
       )),
-      simple(settings, change, 'glyphWaterLook', 'Glyph water look', (value, set) => <WaterPicker value={value} onChange={set} />),
+      simple(settings, change, 'glyphWaterLook', 'Background animation look', (value, set) => <WaterPicker value={value} onChange={set} />),
       simple(settings, change, 'thinkingVideo', 'Thinking video', (value, set) => (
         <>
           <Select name="Thinking video" value={value} choices={[['off', 'Off'], ['background', 'Behind the chat'], ['block', 'Above the Activity line']]} onChange={set} />
@@ -476,6 +477,12 @@ const sections: Section[] = [
       )),
       simple(settings, change, 'thinkingVideoFit', 'Thinking video fit', (value, set) => (
         <Select name="Thinking video fit" value={value} choices={[['fill', 'Fill the area'], ['fit', 'Show the whole clip'], ['width', 'Match the width'], ['height', 'Match the height']]} onChange={set} />
+      )),
+      simple(settings, change, 'thinkingVideoBacking', 'Thinking video backing', (value, set) => (
+        <>
+          <Range label="Thinking video backing" min={0} max={100} step={5} value={value} onChange={set} className="w-[240px]" />
+          <span data-testid="thinking-video-backing" className="font-mono text-[11.5px] text-muted">{value}%</span>
+        </>
       )),
     ],
   },
@@ -524,7 +531,15 @@ const sections: Section[] = [
       simple(settings, change, 'statusLine', 'Status line layout', () => <span className="text-muted">You change it in place.</span>),
       simple(settings, change, 'moduleOptions', 'Module options', () => <span className="text-muted">Right-click a Module of the status line.</span>),
       simple(settings, change, 'moduleSizes', 'Module sizes', () => <span className="text-muted">Right-click a Module of the status line and pick a size.</span>),
-      simple(settings, change, 'railLayout', 'Rail layout', () => <span className="text-muted">You change it in place.</span>),
+      {
+        name: 'Rail layout',
+        changed: !isDefault('railLayout', settings.railLayout) || settings.railTree !== undefined,
+        reset: () => {
+          change('railTree', undefined);
+          change('railLayout', undefined);
+        },
+        control: <span className="text-muted">You change it in place.</span>,
+      },
     ],
   },
   { id: 'search', name: 'Search', rows: (_settings, _change, general) => [{ name: 'Rebuild index', changed: false, reset: () => {}, control: <RebuildIndex onRebuild={general.onRebuildIndex} /> }] },
@@ -814,7 +829,7 @@ export function SettingsPage({ settings, rows, builds, extensionSections, sectio
   const [filter, setFilter] = useState('');
   const searchBox = useSearchBox();
   const all: Section[] = [...sections.filter((item) => item.rows !== undefined), ...extensionSections.map((extension) => ({ id: extension.id, name: extension.title, extension })), ...sections.filter((item) => item.rows === undefined)];
-  const open = all.find((item) => item.id === section) ?? all[0];
+  const open = all.find((item) => item.id === (section === 'animations' ? 'visuals' : section)) ?? all[0];
   const query = filter.trim().toLowerCase();
   const shown =
     query === ''

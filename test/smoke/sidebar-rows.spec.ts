@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { expectItemsVisible } from '../helpers/popups.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '5e55a0f1-0000-4000-8000-0000000000b2';
 
 test('at each Sidebar width and zoom, a row with a long name and a long worktree label shows the name, the Worktree Flair, the whole Origin Flair, and the age, the Worktree Flair gives up its width before the name, the page buttons fit, and the View menu shows whole', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -34,7 +34,7 @@ test('at each Sidebar width and zoom, a row with a long name and a long worktree
 
     for (const [zoom, width] of [100, 150, 67].flatMap((zoom) => [260, 320, 480].map((width) => [zoom, width] as const))) {
       if (width === 260) {
-        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? undefined : { sidebar: zoom } });
+        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? {} : { sidebar: zoom } });
         await expect.poll(() => page.locator('[data-panel="sidebar"]').evaluate((element) => Math.round((element.currentCSSZoom ?? 1) * 100))).toBe(zoom);
       }
       const at = `${width} px and ${zoom} %`;

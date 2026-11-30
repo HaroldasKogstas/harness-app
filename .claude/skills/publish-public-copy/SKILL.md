@@ -16,14 +16,15 @@ A random ID, a time zone, and a common word are not personal. Leave them.
 ## Steps
 
 1. **Start clean:** the main checkout is on `master`, with no changes, at `origin/master`.
-2. **Range:** `git diff --stat refs/public/main master` lists each file that changed since the last publish. The audit covers every file of this list. With no `refs/public/main`, it covers every tracked file.
-3. **Deny list:** when the user has new Projects or many new Sessions since the last publish, build the deny list again with `denylist.py` of the folder `public-audit\` in the data folder.
-4. **Scan:** `npm run public`. It names each deny term, key, and real Session ID that it finds. With no find, it makes the preview commit `refs/public/preview`.
-5. **Audit scripts:** run `deep.py`, `sweep.py`, and `extra.py` of `public-audit\`. They compare the repo with the real Session titles, Prompts, branch names, file names, and PC facts, which the scan does not know. Each script names its arguments in its first lines.
-6. **Read:** read the diff of step 2 yourself for what no list knows: a real name as the example of a test, a Prompt pasted as sample text, a path, an image with real data. The step is done when each changed file is read, or is named as safe by its kind, such as a lock file.
-7. **Replace:** replace each find with made-up data on a feature branch, pass the merge gate, merge, and go back to step 4. The audit is done when steps 4 to 6 give no find.
-8. **Push:** when the user asked to publish, run `npm run public -- --push`. Then `git ls-remote` of the public repo gives the commit of `refs/public/main` for `main`. When the user asked only for an audit, stop before this step.
-9. **Report:** each find with its replacement, and the pushed commit with its count of files.
+2. **Defaults:** the public copy starts with the settings of the user. Read `settings.json` of the data folder (read only). Each key in it is a value that he changed. Make each of them the default: the schema in `protocol/src/settings.ts`, the settings default of each Extension for `extensionSettings`, the option `default` of each Module for `moduleOptions`, and `protocol/src/activity-phrases.ts` for `activityPhrases`. Fix the tests and the specs that use the old defaults, and change the defaults in `docs/spec/v1/`. Then each of his values equals the new default, so his Harness keeps its look. Merge the change into `master` with the merge gate. When each key already equals its default, there is nothing to do.
+3. **Range:** `git diff --stat refs/public/main master` lists each file that changed since the last publish. The audit covers every file of this list. With no `refs/public/main`, it covers every tracked file.
+4. **Deny list:** when the user has new Projects or many new Sessions since the last publish, build the deny list again with `denylist.py` of the folder `public-audit\` in the data folder.
+5. **Scan:** `npm run public`. It names each deny term, key, and real Session ID that it finds. With no find, it makes the preview commit `refs/public/preview`.
+6. **Audit scripts:** run `deep.py`, `sweep.py`, and `extra.py` of `public-audit\`. They compare the repo with the real Session titles, Prompts, branch names, file names, and PC facts, which the scan does not know. Each script names its arguments in its first lines.
+7. **Read:** read the diff of step 3 yourself for what no list knows: a real name as the example of a test, a Prompt pasted as sample text, a path, an image with real data. The step is done when each changed file is read, or is named as safe by its kind, such as a lock file.
+8. **Replace:** replace each find with made-up data on a feature branch, pass the merge gate, merge, and go back to step 5. The audit is done when steps 5 to 7 give no find.
+9. **Push:** when the user asked to publish, run `npm run public -- --push`. Then `git ls-remote` of the public repo gives the commit of `refs/public/main` for `main`. When the user asked only for an audit, stop before this step.
+10. **Report:** each find with its replacement, and the pushed commit with its count of files.
 
 ## Rules
 

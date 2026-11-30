@@ -22,11 +22,11 @@ export const railOfPages = (shown: ReadonlyArray<Pick<Tab, 'sessionId' | 'page'>
 
 export const tabOwnsDraft =(tab: Pick<Tab, 'sessionId' | 'page'>): boolean => tab.sessionId === null || tabKind(tab) === 'new-session';
 
-export type ClosedTab = Tab & { closedAt: number };
+export type ClosedTab = Tab & { closedAt: number; window?: string; group?: string; index?: number };
 
 export type TabsState = { tabs: Tab[]; active: string; closed: ClosedTab[]; layout?: SplitNode };
 
-export const closedTabsKept = 20;
+export const closedTabsKept = 25;
 
 export const historySteps = 50;
 
@@ -45,6 +45,25 @@ export function terminalPageOf(page: TabPage | null | undefined): TerminalPageSt
 }
 
 export const mainWindow = 'main';
+
+const closedWindow = (tab: ClosedTab): string => tab.window ?? mainWindow;
+
+export const closedOf = (closed: readonly ClosedTab[], window: string): ClosedTab[] => closed.filter((tab) => closedWindow(tab) === window);
+
+export function withClosed(closed: readonly ClosedTab[], added: readonly ClosedTab[]): ClosedTab[] {
+  const counts = new Map<string, number>();
+  return [...added, ...closed].filter((tab) => {
+    const count = counts.get(closedWindow(tab)) ?? 0;
+    counts.set(closedWindow(tab), count + 1);
+    return count < closedTabsKept;
+  });
+}
+
+export function lastClosed(closed: readonly ClosedTab[], window: string, exists: (sessionId: string) => boolean): { tab: ClosedTab | undefined; rest: ClosedTab[] } {
+  const gone = (tab: ClosedTab): boolean => closedWindow(tab) === window && tab.sessionId !== null && tabKind(tab) === 'session' && !exists(tab.sessionId);
+  const tab = closedOf(closed, window).find((item) => !gone(item));
+  return { tab, rest: closed.filter((item) => item !== tab && !gone(item)) };
+}
 
 export type WindowPlace = { x: number; y: number; width: number; height: number };
 

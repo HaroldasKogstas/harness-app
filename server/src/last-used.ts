@@ -4,7 +4,7 @@ import { keyOf } from './trust.ts';
 
 export type LastUsedStore = {
   get(project: string | null): EngineDefaults | null;
-  record(project: string, used: EngineDefaults, at?: number): void;
+  record(project: string, used: Partial<Omit<EngineDefaults, 'claudeEfforts'>>, at?: number): void;
 };
 
 const globalScope = '';
@@ -22,7 +22,11 @@ export function openLastUsed(db: DatabaseSync, now: () => number = Date.now): La
       return row === undefined ? null : { model: textOf(row.model), effort: textOf(row.effort), permissionMode: textOf(row.permission_mode) };
     },
     record(project, used, at = now()) {
-      for (const scope of [globalScope, keyOf(project)]) upsert.run(scope, used.model, used.effort, used.permissionMode, at);
+      for (const scope of [globalScope, keyOf(project)]) {
+        const row = select.get(scope);
+        const kept = { model: textOf(row?.model), effort: textOf(row?.effort), permissionMode: textOf(row?.permission_mode), ...used };
+        upsert.run(scope, kept.model ?? null, kept.effort ?? null, kept.permissionMode ?? null, at);
+      }
     },
   };
 }

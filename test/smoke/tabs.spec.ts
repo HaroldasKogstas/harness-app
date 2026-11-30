@@ -13,7 +13,7 @@ async function send(page: Page, text: string): Promise<void> {
   await expect(page.getByTestId('chat-column').getByTestId('reply')).toHaveText('mpor', { timeout: 15000 });
 }
 
-test('open three Tabs, send a Prompt in two, switch with the keys, close one, reopen it from the Tab list, and get the same Tabs after a restart', async () => {
+test('open three Tabs, send a Prompt in two, switch with the keys, close one, reopen it from the Tab list, get the same Tabs after a restart, and Ctrl+Shift+T reopens three closed Tabs at their places after a reload', async () => {
   const instance = await createTestInstance();
   instance.seedFakeEngine();
   instance.build();
@@ -31,7 +31,7 @@ test('open three Tabs, send a Prompt in two, switch with the keys, close one, re
     await expect(tabsOf(page).nth(1)).toHaveText(/New Session$/);
     await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeFocused();
     await send(page, 'Hello');
-    await page.keyboard.press('Control+Shift+T');
+    await page.keyboard.press('Control+t');
     await expect(tabsOf(page)).toHaveCount(3);
     await expect.poll(() => selected(page)).toEqual(['false', 'false', 'true']);
     await expect(tabsOf(page).nth(2)).toHaveText(/New Session$/);
@@ -48,8 +48,8 @@ test('open three Tabs, send a Prompt in two, switch with the keys, close one, re
     await page.getByRole('button', { name: 'Tab list' }).click();
     await page.getByRole('menu').getByRole('menuitem').nth(-2).click();
     await expect(tabsOf(page)).toHaveCount(3);
-    await expect(tabsOf(page).nth(2)).toHaveText(second ?? '');
-    await expect.poll(() => selected(page)).toEqual(['false', 'false', 'true']);
+    await expect(tabsOf(page).nth(1)).toHaveText(second ?? '');
+    await expect.poll(() => selected(page)).toEqual(['false', 'true', 'false']);
     await expect(page.getByTestId('chat-column').getByTestId('reply')).toHaveText('mpor');
     await page.screenshot({ path: path.join(repo, 'test-results', 'tabs.png') });
     const labels = await tabsOf(page).allTextContents();
@@ -58,10 +58,33 @@ test('open three Tabs, send a Prompt in two, switch with the keys, close one, re
     harness = await launchWindow(instance, env);
     await harness.page.waitForURL(origin);
     await expect(tabsOf(harness.page)).toHaveText(labels);
-    await expect.poll(() => selected(harness.page)).toEqual(['false', 'false', 'true']);
+    await expect.poll(() => selected(harness.page)).toEqual(['false', 'true', 'false']);
     await expect(harness.page.getByTestId('chat-column').getByTestId('reply')).toHaveText('mpor');
     await expect(harness.page.getByRole('button', { name: 'Send' })).toBeVisible();
     await expect(harness.page.getByText(/until the Harness can resume/)).toHaveCount(0);
+
+    const again = harness.page;
+    await again.keyboard.press('Control+t');
+    await expect(tabsOf(again)).toHaveCount(4);
+    const all = await tabsOf(again).allTextContents();
+    await again.keyboard.press('Control+2');
+    await expect.poll(() => selected(again)).toEqual(['false', 'true', 'false', 'false']);
+    await again.keyboard.press('Control+W');
+    await expect(tabsOf(again)).toHaveCount(3);
+    await again.keyboard.press('Control+W');
+    await expect(tabsOf(again)).toHaveCount(2);
+    await again.keyboard.press('Control+1');
+    await expect.poll(() => selected(again)).toEqual(['true', 'false']);
+    await again.keyboard.press('Control+W');
+    await expect(tabsOf(again)).toHaveCount(1);
+    await again.reload();
+    await expect(tabsOf(again)).toHaveCount(1);
+    for (let count = 2; count <= 4; count++) {
+      await again.keyboard.press('Control+Shift+T');
+      await expect(tabsOf(again)).toHaveCount(count);
+    }
+    await expect(tabsOf(again)).toHaveText(all);
+    await expect.poll(() => selected(again)).toEqual(['false', 'true', 'false', 'false']);
   } finally {
     await harness.close();
     instance.dispose();

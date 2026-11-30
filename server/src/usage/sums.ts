@@ -1,7 +1,23 @@
-import type { Per, StackBy, SumsQuery, UsageSums } from '@harness/protocol/usage';
+import type { Per, StackBy, SumsQuery, UsageSums, WordSums } from '@harness/protocol/usage';
 import { costParts, type PricedReply } from './prices.ts';
 
 export type { Per, StackBy, SumsQuery, UsageSums } from '@harness/protocol/usage';
+
+export type WordRow = { time: number; who: 'you' | 'claude'; words: number; chars: number };
+
+export function sumWords(rows: readonly WordRow[], per: Per): WordSums {
+  const buckets = new Map<number, WordSums['buckets'][number]>();
+  for (const row of rows) {
+    const start = bucketStart(row.time, per);
+    const bucket = buckets.get(start) ?? { start, you: { words: 0, chars: 0, messages: 0 }, claude: { words: 0, chars: 0, messages: 0 } };
+    const tally = bucket[row.who];
+    tally.words += row.words;
+    tally.chars += row.chars;
+    tally.messages += 1;
+    buckets.set(start, bucket);
+  }
+  return { buckets: [...buckets.values()].sort((a, b) => a.start - b.start) };
+}
 
 
 export type SumRow = PricedReply & { time: number; sessionId: string; name: string | null; project: string | null; origin: string | null; subagent: boolean; effort: string | null };

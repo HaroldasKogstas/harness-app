@@ -44,6 +44,18 @@ export const isCommand = (parts: readonly DraftPart[]): boolean => /^[/!]/.test(
 
 export const draftAtEnd = (parts: readonly DraftPart[]): Draft => ({ parts: [...parts], cursor: parts.reduce((sum, part) => sum + (part.kind === 'text' ? part.text.length : 1), 0) });
 
+export function joinDrafts(kept: Draft, added: Draft): Draft {
+  if (draftText(kept.parts).trim() === '' && !kept.parts.some((part) => part.kind === 'file')) return draftAtEnd(added.parts);
+  const shift = Math.max(0, ...kept.parts.map((part) => (part.kind === 'paste' ? part.id : 0)));
+  const parts: DraftPart[] = [];
+  for (const part of [...kept.parts, { kind: 'text', text: '\n\n' } as const, ...added.parts.map((part) => (part.kind === 'paste' ? { ...part, id: part.id + shift } : part))]) {
+    const last = parts.at(-1);
+    if (part.kind === 'text' && last?.kind === 'text') parts[parts.length - 1] = { kind: 'text', text: last.text + part.text };
+    else parts.push(part);
+  }
+  return draftAtEnd(parts);
+}
+
 export function draftOf(text: string): Draft {
   return { parts: text === '' ? [] : [{ kind: 'text', text }], cursor: text.length };
 }

@@ -179,6 +179,7 @@ export function startExtensions(entries: readonly ServerExtensionEntry[], option
           if (watcher.extension === entry.name && watcher.data === data && (key === undefined || watcher.sessionId === key)) readSoon(watcher);
         }
       },
+      log: (event, data = {}) => options.log?.(event, { extension: entry.name, ...data }),
     };
     started.set(
       entry.name,

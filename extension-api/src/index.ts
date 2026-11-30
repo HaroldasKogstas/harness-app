@@ -33,7 +33,7 @@ import type {
 } from '@harness/protocol/sessions';
 import type { LimitHitEvent, LimitHitView, LimitView, OpenFileOptions, SaveFileOptions } from '@harness/protocol';
 export type { OpenFileOptions, SaveFileOptions };
-import type { FillProgress, Per, SessionTotals, StackBy, SumsQuery, UsageRanks, UsageStats, UsageSums } from '@harness/protocol/usage';
+import type { FillProgress, Per, SessionTotals, StackBy, SumsQuery, UsageRanks, UsageStats, UsageSums, WordSums, WordsQuery, WordTally } from '@harness/protocol/usage';
 import type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet } from '@harness/protocol/search';
 export { sentFiles, toolSummary } from '@harness/protocol/tools';
 export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, rangeBounds, parseQuery, searchKinds, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
@@ -56,7 +56,7 @@ export type * from './transcript.ts';
 export type { Key, KeyContext };
 export type { ImportPlan };
 export type { ListedSession, LiveEvent, TurnStart, MarkName, MarksView, MarkTarget, NeedsKind, Origin, Project, RegistryProcess, RegistryStatus, RegistryWait, SeenAction, SessionLink, SessionLinks, SessionListEvent, SessionState, SessionStateEvent };
-export type { FillProgress, LimitHitEvent, LimitHitView, LimitView, Per, SessionTotals, StackBy, SumsQuery, UsageStats, UsageSums };
+export type { FillProgress, LimitHitEvent, LimitHitView, LimitView, Per, SessionTotals, StackBy, SumsQuery, UsageStats, UsageSums, WordSums, WordsQuery, WordTally };
 export type { ChatTask, OpenAt, SubagentLane, ToolDetail, ToolFile, ToolResultPart };
 export { z };
 
@@ -102,6 +102,7 @@ export type OutputEvents = {
 export type Away = {
   get(): boolean;
   focused?(): boolean;
+  lastInput?(): number;
   subscribe(listener: (away: boolean) => void): () => void;
 };
 
@@ -140,6 +141,7 @@ export type HarnessEvents = {
 export type Usage = {
   totals(sessionId: string): Promise<SessionTotals>;
   sums(query: SumsQuery): Promise<UsageSums>;
+  wordSums(query: WordsQuery): Promise<WordSums>;
   stats(range: { from: number; to: number }): Promise<UsageStats>;
   heatmap(): Promise<UsageStats['heatmap']>;
   ranks(): Promise<UsageRanks>;
@@ -377,7 +379,7 @@ export function defineShared<const S extends Shared>(shared: S): S {
 export type ModulePlace = 'sidebar' | 'rail' | 'status-line' | 'new-session';
 export type ModuleSize = { width: 1 | 2; height: 1 | 2 };
 export type ModuleProps = { sessionId: string | null; options?: Readonly<Record<string, string>>; size?: ModuleSize };
-export type ModuleOption = { id: string; title: string; values: ReadonlyArray<{ id: string; title: string }>; multi?: boolean };
+export type ModuleOption = { id: string; title: string; values: ReadonlyArray<{ id: string; title: string }>; multi?: boolean; default?: string };
 export type ModuleSpec = { id: string; place: ModulePlace; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] };
 export type RailPartHeight = { min: number; max: number; initial?: number };
 export type RailPartSpec = { id: string; title: string; component: ComponentType<ModuleProps>; height?: RailPartHeight };
@@ -579,6 +581,7 @@ export type ServerApi<S = Shared> = {
   readonly store: ExtensionStore;
   readonly settings: { get<N extends SettingName<S>>(name: N): SettingValue<S, N>; subscribe(listener: () => void): () => void };
   changed(data: DataName<S>, key?: string): void;
+  log?(event: string, data?: Record<string, unknown>): void;
 };
 
 export type SessionTable = { table: string; column: string; keptAfterDelete?: boolean };

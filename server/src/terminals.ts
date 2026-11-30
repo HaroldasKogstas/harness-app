@@ -115,6 +115,8 @@ export async function createTerminals(options: TerminalOptions): Promise<Termina
     live.delete(id);
     holds.delete(id);
     remove.run(id);
+    const owner = item?.view.sessionId;
+    if (owner !== undefined && ![...live.values()].some((other) => other.view.sessionId === owner)) setOpenRow.run(owner, 0);
     changed();
     emit({ type: 'ended', id, sessionId: item?.view.sessionId ?? '', code });
   };
@@ -239,7 +241,7 @@ export async function createTerminals(options: TerminalOptions): Promise<Termina
       const layout = layoutRow.get();
       return {
         terminals: [...live.values()].map((item) => item.view),
-        open: openRows.all().map((row) => String(row.session_id)),
+        open: openRows.all().map((row) => String(row.session_id)).filter((owner) => [...live.values()].some((item) => item.view.sessionId === owner)),
         height: layout?.height == null ? null : Number(layout.height),
         fill: Number(layout?.fill ?? 0) === 1,
         ...(windowsEnd ? { windowsEnd: true } : {}),

@@ -409,6 +409,7 @@ test('the Tab label of a New Session page shows the last part of a Windows folde
 test('the Tab keys and the strip buttons send the Tab messages', () => {
   const engine = startApp([], [], threeTabs);
   const tabMessages = (): ClientMessage[] => engine.sent.filter((message) => message.type.startsWith('tab-'));
+  press(document.body, 'KeyT', { ctrlKey: true });
   press(document.body, 'KeyT', { ctrlKey: true, shiftKey: true });
   press(document.body, 'KeyW', { ctrlKey: true });
   press(document.body, 'F4', { ctrlKey: true });
@@ -422,6 +423,7 @@ test('the Tab keys and the strip buttons send the Tab messages', () => {
   fireEvent.click(screen.getByRole('button', { name: 'New Tab' }));
   expect(tabMessages()).toEqual([
     { type: 'tab-new' },
+    { type: 'tab-reopen-last' },
     { type: 'tab-close', tab: 't1' },
     { type: 'tab-close', tab: 't1' },
     { type: 'tab-activate', tab: 't2' },
@@ -499,15 +501,15 @@ test('a rail part of an Extension is an entry of "Add module" next to the Module
 
   fireEvent.click(await within(rail).findByRole('button', { name: 'Add module' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sample tab' }));
-  expect(engine.sent).toContainEqual({ type: 'settings-change', key: 'railLayout', value: [['sample.greeting', 'sample.tab']] });
-  engine.deliver({ type: 'settings', settings: { ...pageSettings(defaultSettings), railLayout: [['sample.greeting', 'sample.tab']] } });
+  expect(engine.sent).toContainEqual({ type: 'settings-change', key: 'railTree', value: { dir: 'column' as const, items: ['sample.greeting', 'sample.tab'], sizes: [null, null] } });
+  engine.deliver({ type: 'settings', settings: { ...pageSettings(defaultSettings), railLayout: [['sample.greeting']], railTree: { dir: 'column' as const, items: ['sample.greeting', 'sample.tab'], sizes: [null, null] } } });
 
   const part = await within(screen.getByTestId('rail')).findByRole('region', { name: 'Sample tab' });
   expect(await within(part).findByText('Hello from Session session-1')).toBeTruthy();
   expect(within(screen.getByTestId('rail')).getByRole('region', { name: 'Sample greeting' })).toBeTruthy();
   fireEvent.contextMenu(part, { clientX: 3, clientY: 4 });
   fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
-  expect(engine.sent.filter((message) => message.type === 'settings-change' && message.key === 'railLayout').at(-1)).toEqual({ type: 'settings-change', key: 'railLayout', value: [['sample.greeting']] });
+  expect(engine.sent.filter((message) => message.type === 'settings-change' && message.key === 'railTree').at(-1)).toEqual({ type: 'settings-change', key: 'railTree', value: 'sample.greeting' });
 
   fireEvent.click(screen.getByRole('button', { name: 'Hide the Session rail' }));
   expect(engine.sent).toContainEqual({ type: 'rail', hidden: true });
@@ -670,18 +672,18 @@ test('Ctrl with the wheel over a panel zooms only that panel, writes the panel z
     vi.advanceTimersByTime(60);
     fireEvent.wheel(sidebar, { deltaY: -100, ctrlKey: true });
 
-    expect(panel('sidebar')?.style.zoom).toBe('1.25');
+    expect(panel('sidebar')?.style.zoom).toBe('1.1');
     expect(panel('statusLine')?.style.zoom).toBe('1');
-    expect(screen.getByRole('status', { name: 'Zoom' }).textContent).toBe('125%');
+    expect(screen.getByRole('status', { name: 'Zoom' }).textContent).toBe('110%');
     expect(engine.sent.filter((message) => message.type === 'zoom' || (message.type === 'settings-change' && message.key === 'panelZoom'))).toEqual([]);
     act(() => vi.advanceTimersByTime(400));
-    expect(engine.sent.filter((message) => message.type === 'settings-change' && message.key === 'panelZoom')).toEqual([{ type: 'settings-change', key: 'panelZoom', value: { sidebar: 125 } }]);
+    expect(engine.sent.filter((message) => message.type === 'settings-change' && message.key === 'panelZoom')).toEqual([{ type: 'settings-change', key: 'panelZoom', value: { rail: 90, main: 90, sidebar: 110 } }]);
 
     fireEvent.wheel(screen.getByTestId('tab-strip'), { deltaY: 100, ctrlKey: true });
     press(document.body, 'Digit0', { altKey: true, shiftKey: true });
-    expect(panel('sidebar')?.style.zoom).toBe('1');
+    expect(panel('sidebar')?.style.zoom).toBe('0.9');
     act(() => vi.advanceTimersByTime(400));
-    expect(engine.sent.flatMap((message) => (message.type === 'zoom' ? [message.step] : message.type === 'settings-change' && message.key === 'panelZoom' ? [message.value] : []))).toEqual([{ sidebar: 125 }, 'out', 'reset', {}]);
+    expect(engine.sent.flatMap((message) => (message.type === 'zoom' ? [message.step] : message.type === 'settings-change' && message.key === 'panelZoom' ? [message.value] : []))).toEqual([{ rail: 90, main: 90, sidebar: 110 }, 'out', 'reset', { sidebar: 90, rail: 90, main: 90 }]);
   } finally {
     vi.useRealTimers();
   }
@@ -954,7 +956,7 @@ test('the Tab menu is the Session menu with Close, Close other Tabs, Lock Tab, R
   expect(items.slice(0, 7)).toEqual(['Open in new Tab', 'Rename', 'Mark as unread', 'Fork', 'Fork into a new worktree', 'Move to terminal', 'Copy ID']);
   expect(items.slice(-8)).toEqual(['Close', 'Close other Tabs', 'Lock Tab', 'Reopen closed Tab', 'Split right', 'Split down', 'Move to new window', 'Save window as shortcut…']);
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Reopen closed Tab' }));
-  expect(engine.sent).toContainEqual({ type: 'tab-reopen', tab: 'c1' });
+  expect(engine.sent).toContainEqual({ type: 'tab-reopen-last' });
   press(document.body, 'Enter', { altKey: true });
   expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open in new Tab', 'Rename', 'Mark as unread', 'Fork', 'Fork into a new worktree', 'Move to terminal', 'Copy ID', 'Copy resume command', 'Run the Start command']);
   expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Copy resume command' }).getAttribute('title')).toBe('The folder of the Session is not known');
@@ -1522,4 +1524,13 @@ test('Terminal mode of the New Session page shows the command box with the recen
   expect(engine.sent.some((message) => message.type === 'tab-close')).toBe(false);
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Close the Terminal Tab' })).getByRole('button', { name: 'Close the Tab' }));
   expect(engine.sent).toContainEqual({ type: 'tab-close', tab: 't2' });
+});
+
+test('a new UI reports no input until the user gives one, so a reload does not count as a look at the Session in view for its Alert sound', () => {
+  const engine = startApp([]);
+  act(() => (engine as unknown as { onopen?: () => void }).onopen?.());
+  const views = () => engine.sent.filter((message) => message.type === 'window-view');
+  expect(views().at(-1)).toMatchObject({ input: 0 });
+  fireEvent.keyDown(document.body, { key: 'Shift', code: 'ShiftLeft' });
+  expect(views().at(-1)?.input).toBeGreaterThan(0);
 });

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '5e55a0f1-0000-4000-8000-000000000106';
@@ -17,7 +17,7 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 test('the status line shows the name and the folder of the Session of the active Tab, the Git counts follow a file edit, and a new Tab shows dashes', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

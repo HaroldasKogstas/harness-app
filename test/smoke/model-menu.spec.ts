@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { expectItemsVisible } from '../helpers/popups.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
@@ -10,7 +10,7 @@ const shots = path.join(repo, 'test-results', 'round3');
 
 test('the model menu shows the newest model of each family, More models opens the others in place, a pick sends the plain model ID, and the menu stays on screen in the chat view and on the New Session page at each panel zoom', async () => {
   test.setTimeout(240_000);
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

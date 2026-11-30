@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import type { LinesEvent, ListedSession, Origin, SessionList, SessionListEvent, TranscriptEvent, TranscriptFile, TranscriptReader } from '@harness/extension-api';
 import type { Log } from '@harness/protocol/log';
-import { limitKind, noWords, type FillProgress, type SessionTotals, type UsageRanks, type UsageStats, type WordCounts } from '@harness/protocol/usage';
+import { limitKind, noWords, type FillProgress, type SessionTotals, type UsageRanks, type UsageStats, type WordCounts, type WordSums, type WordsQuery } from '@harness/protocol/usage';
 import { readPlanUsageHistory } from '../app-data/plan-usage-history.ts';
 import type { SentPrompts } from '../sent-prompts.ts';
 import { callEach } from '../listeners.ts';
@@ -14,7 +14,7 @@ import type { Reading } from './limits.ts';
 import { costOf } from './prices.ts';
 import { idleGapMs, readAgentType, rowsOf, textOrNull, wordsRule, type LineRows, type TurnOp } from './rows.ts';
 import { createHeatmap, createRanks, createStats } from './stats.ts';
-import { sumRows, type SumRow, type SumsQuery, type UsageSums } from './sums.ts';
+import { sumRows, sumWords, type SumRow, type SumsQuery, type UsageSums, type WordRow } from './sums.ts';
 
 export type UsageRecordOptions = {
   db: DatabaseSync;
@@ -85,6 +85,7 @@ export type UsageRecord = {
   rows(sessionId: string): SessionRows;
   totals(sessionId: string): SessionTotals;
   sums(query: SumsQuery): UsageSums;
+  wordSums(query: WordsQuery): WordSums;
   stats(range: { from: number; to: number }): UsageStats;
   heatmap(): UsageStats['heatmap'];
   ranks(): UsageRanks;
@@ -140,6 +141,9 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
   const insertHit = db.prepare('INSERT INTO usage_limit_hits (session_id, limit_kind, resets_at, device, time) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
   const selectHits = db.prepare('SELECT session_id, limit_kind, resets_at, time FROM usage_limit_hits ORDER BY time, rowid');
   const insertReading = db.prepare('INSERT INTO usage_limit_readings (limit_kind, as_of, source, device, percent, resets_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
+  const selectWordRows = db.prepare(
+    "SELECT 'you' AS who, time, words, chars FROM usage_prompts WHERE time >= ? AND time < ? UNION ALL SELECT 'claude', MIN(time), SUM(words), SUM(chars) FROM usage_reply_texts WHERE time >= ? AND time < ? GROUP BY message_id",
+  );
   const upsertFill = db.prepare('INSERT INTO usage_fills (path, partial_before, words) VALUES (?, ?, ?) ON CONFLICT (path) DO UPDATE SET partial_before = excluded.partial_before, words = excluded.words');
   const markWords = db.prepare('UPDATE usage_fills SET words = ? WHERE path = ?');
   const insertWordFile = db.prepare('INSERT INTO usage_word_files (path, words_rule) VALUES (?, ?) ON CONFLICT (path) DO UPDATE SET words_rule = excluded.words_rule');
@@ -498,6 +502,10 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
         webSearches: Number(row.web_searches),
       }));
       return sumRows(rows, query);
+    },
+    wordSums(query) {
+      const rows: WordRow[] = selectWordRows.all(query.from, query.to, query.from, query.to).map((row) => ({ who: row.who === 'you' ? 'you' : 'claude', time: Number(row.time), words: Number(row.words), chars: Number(row.chars) }));
+      return sumWords(rows, query.per);
     },
     stats: (range) => statsOf(range, options.now?.() ?? Date.now()),
     heatmap: () => heatmapOf(options.now?.() ?? Date.now()),

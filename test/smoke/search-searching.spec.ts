@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const fixtureId = '5ea4c000-0000-4000-8000-0000000000b1';
@@ -9,7 +9,7 @@ const fixtureId = '5ea4c000-0000-4000-8000-0000000000b1';
 type Held = Window & { holdSearch?: boolean; releaseSearch?(): void; sawSearching?: boolean };
 
 test('the Search page shows Searching with the spinner while an answer is late, never "No matches" or the old rows before the answer, and a fast answer never shows it', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     const folder = path.join(path.dirname(instance.dataDir), 'zebra-project');

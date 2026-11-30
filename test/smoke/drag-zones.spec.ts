@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import type { SplitNode } from '@harness/protocol/tab-groups';
 import { sendToServer, snapshotOf } from '../helpers/client.ts';
-import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo, type TestInstance } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const run = promisify(execFile);
@@ -74,7 +74,7 @@ async function layoutOf(instance: TestInstance): Promise<SplitNode> {
 
 test('each empty spot of the top row drags the window and each control there takes its click, in each layout, each Tab design, and a narrow window with its overlays', async () => {
   test.setTimeout(300_000);
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -128,8 +128,9 @@ test('each empty spot of the top row drags the window and each control there tak
     await expect(page.getByTestId('tab-group')).toHaveCount(4);
     await check('four groups');
 
-    await sendToServer(instance, { type: 'settings-change', key: 'zoom', value: 110 });
     await resize(1024, 800);
+    await sendToServer(instance, { type: 'settings-change', key: 'zoom', value: 110 });
+    await expect.poll(async () => Math.abs((await page.evaluate(() => window.innerWidth)) - 1024 / 1.1) < 2).toBe(true);
     await check('four groups, narrow');
     await page.getByRole('button', { name: 'Show the Sidebar' }).click();
     await expect(page.getByTestId('sidebar-overlay')).toBeVisible();

@@ -40,7 +40,8 @@ const stats: StatsServices = {
   usage: {
     totals: (sessionId) => ({ input: sessionId.length, output: 2, cached: 3, total: 5 + sessionId.length, cost: 0.5, noPrice: [], workMs: 7, linesAdded: 1, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }),
     sums: (query) => ({ buckets: [{ start: query.from, stack: query.stackBy, tokens: 9, cost: 0.1 }], projects: [], sessions: [], noPrice: [] }),
-    stats: (range) => ({ ...{ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [], words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }, workMs: range.to - range.from }),
+    wordSums: () => ({ buckets: [] }),
+    stats: (range) => ({ ...{ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [] }, workMs: range.to - range.from }),
     heatmap: () => [],
     ranks: () => ({ models: ['claude-opus-5-5'], projects: [] }),
     partialBefore: () => 42,

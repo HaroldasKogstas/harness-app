@@ -68,7 +68,7 @@ const optionsOf = (name: string): string[] => {
 test('the sections are in the order of the Sections table, and the Sidebar section shows each Sidebar setting with its default and no changed mark', () => {
   setup({}, 'sidebar');
 
-  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Animations', 'New Session', 'Keep going', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Windows', 'Keys', 'Extensions', 'Builds', 'Engine']);
+  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'New Session', 'Keep going', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Windows', 'Keys', 'Extensions', 'Builds', 'Engine']);
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Sidebar');
   expect([value('Grouping'), value('Session sort'), value('Session sort direction'), value('Project sort'), value('Sessions per Project')]).toEqual(['project', 'activity', 'desc', 'name', '5']);
   expect(optionsOf('Session sort direction')).toEqual(['Newest first', 'Oldest first']);
@@ -194,16 +194,16 @@ test('the New Session section picks the default model, effort, and permission mo
   );
   const { rerender } = render(page({}));
 
-  expect(['Default model', 'Default effort', 'Default permission mode'].map((name) => screen.getByRole('combobox', { name }).textContent)).toEqual(['Claude Code setting', 'Claude Code setting', 'Claude Code setting']);
+  expect(['Default model', 'Default effort', 'Default permission mode'].map((name) => screen.getByRole('combobox', { name }).textContent)).toEqual(['Last used', 'Last used', 'Last used']);
   fireEvent.click(screen.getByRole('combobox', { name: 'Default model' }));
   expect(within(screen.getByRole('listbox', { name: 'Default model choices' })).getAllByRole('option').map((option) => option.textContent)).toEqual(['Claude Code setting', 'Last used', 'Opus 5.5', 'Haiku 5.5']);
   fireEvent.click(screen.getByRole('option', { name: 'Haiku 5.5' }));
   fireEvent.click(screen.getByRole('combobox', { name: 'Default effort' }));
   expect(within(screen.getByRole('listbox', { name: 'Default effort choices' })).getAllByRole('option').map((option) => option.textContent)).toEqual(['Claude Code setting', 'Last used', 'low', 'medium', 'high', 'xhigh', 'max']);
-  fireEvent.click(screen.getByRole('option', { name: 'Last used' }));
+  fireEvent.click(screen.getByRole('option', { name: 'high' }));
   expect(onChange.mock.calls).toEqual([
     ['defaultModel', 'claude-haiku-5-5'],
-    ['defaultEffort', 'last-used'],
+    ['defaultEffort', 'high'],
   ]);
   expect(screen.queryByRole('note')).toBeNull();
 
@@ -369,7 +369,7 @@ test('the General section shows the Autostart state of Windows, the Rider path w
   expect(on('Autostart')).toBe(false);
   expect(screen.getByRole('group', { name: 'Autostart' }).textContent).toContain('Turned off in Task Manager');
   expect(screen.getByRole('group', { name: 'Rider path' }).textContent).toContain('No rider64.exe found');
-  expect(value('Zoom')).toBe('100');
+  expect(value('Zoom')).toBe('110');
 
   fireEvent.click(screen.getByRole('switch', { name: 'Autostart' }));
   fireEvent.click(screen.getByRole('button', { name: 'Pick rider64.exe' }));
@@ -380,11 +380,11 @@ test('the General section shows the Autostart state of Windows, the Rider path w
   expect(onChange).toHaveBeenCalledWith('zoom', 125);
 });
 
-test('Reset panel zooms sits next to the Zoom, and it is off while each panel is at 100%', () => {
+test('Reset panel zooms sits next to the Zoom, and it is off while each panel is at its default zoom', () => {
   const { onChange } = setup({ panelZoom: { sidebar: 150, rail: 90 } }, 'general');
 
   fireEvent.click(screen.getByRole('button', { name: 'Reset panel zooms' }));
-  expect(onChange).toHaveBeenCalledWith('panelZoom', {});
+  expect(onChange).toHaveBeenCalledWith('panelZoom', { sidebar: 90, rail: 90, main: 90 });
   cleanup();
   setup({}, 'general');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset panel zooms' }).disabled).toBe(true);

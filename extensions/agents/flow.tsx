@@ -100,16 +100,16 @@ const Box = memo(function Box({ api, placed, now }: { api: Api; placed: Placed; 
       <span className="mt-1 flex min-w-0 gap-1.5">
         {agent.now !== null ? (
           <>
-            <span className="max-w-[45%] flex-none truncate text-acc2" title={agent.now.tool}>
+            <span className="max-w-[45%] flex-none truncate text-acc2" data-hover={agent.now.tool}>
               {agent.now.tool}
             </span>
-            <span className="min-w-0 flex-1 truncate text-text" title={agent.now.label}>
+            <span className="min-w-0 flex-1 truncate text-text" data-hover={agent.now.label}>
               {agent.now.label}
             </span>
             <span className="flex-none text-faint">{formatTook(now - agent.now.at)}</span>
           </>
         ) : (
-          <span className={`min-w-0 flex-1 truncate ${working ? 'text-acc2' : agent.state === 'needs-you' ? 'text-acc' : 'text-faint'}`} title={doing ?? ''}>
+          <span className={`min-w-0 flex-1 truncate ${working ? 'text-acc2' : agent.state === 'needs-you' ? 'text-acc' : 'text-faint'}`} data-hover={doing ?? ''}>
             {doing}
           </span>
         )}

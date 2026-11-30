@@ -191,6 +191,7 @@ export function ChatView({
   sessionId,
   footer,
   banner,
+  cover,
   tail,
   replies,
   headerItems,
@@ -223,6 +224,7 @@ export function ChatView({
   sessionId: string;
   footer?: ReactNode;
   banner?: ReactNode;
+  cover?: ReactNode;
   tail?: ReactNode;
   replies?: { current: string[] };
   headerItems?: ReactNode;
@@ -519,16 +521,19 @@ export function ChatView({
         event.preventDefault();
         drop.current([...event.dataTransfer.files]);
       }}
-      className={`relative flex min-h-0 flex-col ${compact ? 'flex-none' : 'flex-1'}`}
+      className={`relative flex min-h-0 flex-col ${compact ? 'flex-none' : 'flex-1'} ${videoBehind ? 'chat-video' : ''}`}
     >
+      {videoBehind && <ThinkingVideo fit={thinkingVideoFit} className="glyph-water-late" />}
       {dragging && (
         <div data-testid="drop-hint" className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[3px] border-2 border-dashed border-acc bg-glass text-[13px] text-acc2">
           Drop the files to add them to the Draft
         </div>
       )}
-      <ChatHeader header={chat?.header ?? null} view={view} onView={(next) => link.view(sessionId, next)} onFind={() => finder.show()} onBranch={onBranch} items={headerItems} />
-      {banner}
-      {chat !== undefined && strip?.(chat.tasks)}
+      <div className="chat-top relative flex flex-none flex-col">
+        <ChatHeader header={chat?.header ?? null} view={view} onView={(next) => link.view(sessionId, next)} onFind={() => finder.show()} onBranch={onBranch} items={headerItems} />
+        {banner}
+        {chat !== undefined && strip?.(chat.tasks)}
+      </div>
       {finder.open && (
         <div className="relative h-0">
           <FindBar finder={finder} />
@@ -547,7 +552,6 @@ export function ChatView({
         </div>
       )}
       <div className={`relative isolate flex flex-col ${compact ? '' : 'min-h-9 flex-1'}`}>
-        {videoBehind && <ThinkingVideo fit={thinkingVideoFit} className="glyph-water-late -z-10" />}
         <div
           ref={(element) => {
             scroller.current = element;
@@ -589,7 +593,7 @@ export function ChatView({
         )}
       </div>
       {footer !== undefined && (
-        <div className="flex-none px-6 pt-1.5 pb-3.5">
+        <div className="relative flex-none px-6 pt-1.5 pb-3.5">
           <div className={`mx-auto ${column}`}>
             {chat !== undefined && <TaskList sessionId={sessionId} tasks={chat.tasks} running={liveId !== null} docked={overlay?.waiting != null} />}
             {chat !== undefined && <ActivityLine state={activity} phrases={phrases} background={chat.background} actions={taskActions} video={thinkingVideo === 'block'} />}
@@ -597,6 +601,7 @@ export function ChatView({
           </div>
         </div>
       )}
+      {cover}
     </div>
     </ChatContext>
   );

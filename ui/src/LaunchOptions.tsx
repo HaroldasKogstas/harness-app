@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { effortFor, modelName, noModels, type EngineDefaults, type ModelList, type NewSessionState, type WorktreeRow } from '@harness/protocol/launch';
 import { Select, Switch } from './controls.tsx';
 import { Wait } from './Wait.tsx';
@@ -52,23 +52,30 @@ const modes = [
   ['terminal', 'Terminal'],
 ] as const;
 
-function ModeSwitch({ state, onChange }: { state: NewSessionState; onChange(state: NewSessionState): void }) {
+function Choices({ label, choices, picked, onPick }: { label: string; choices: readonly (readonly [string, string])[]; picked: string; onPick(value: string): void }) {
   return (
-    <div role="group" aria-label="New Session kind" className="flex h-8 self-start overflow-hidden rounded-[3px] border border-line2">
-      {modes.map(([mode, label]) => (
+    <div role="group" aria-label={label} className="flex h-8 self-start overflow-hidden rounded-[3px] border border-line2">
+      {choices.map(([value, text]) => (
         <button
-          key={mode}
+          key={value}
           type="button"
-          aria-pressed={state.mode === mode}
-          onClick={() => state.mode !== mode && onChange({ ...state, mode })}
-          className={`px-4 text-[13px] ${state.mode === mode ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-faint hover:text-muted'}`}
+          aria-pressed={picked === value}
+          onClick={() => picked !== value && onPick(value)}
+          className={`px-4 text-[13px] ${picked === value ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-faint hover:text-muted'}`}
         >
-          {label}
+          {text}
         </button>
       ))}
     </div>
   );
 }
+
+export const continuesSession = (state: NewSessionState): boolean => state.mode === 'claude' && state.continue === true && state.folder !== null;
+
+const starts = [
+  ['new', 'New'],
+  ['continue', 'Continue'],
+] as const;
 
 export function LaunchOptions({
   state,
@@ -80,6 +87,7 @@ export function LaunchOptions({
   git = null,
   worktrees = null,
   start = null,
+  continueList,
 }: {
   state: NewSessionState;
   defaults: EngineDefaults;
@@ -90,9 +98,11 @@ export function LaunchOptions({
   git?: boolean | null;
   worktrees?: readonly WorktreeRow[] | null;
   start?: string | null;
+  continueList?: ReactNode;
 }) {
   const [extra, setExtra] = useState('');
   const terminal = state.mode === 'terminal';
+  const continuing = continuesSession(state) && continueList !== undefined;
   const choices = state.folder === null || projects.some((project) => project.path === state.folder) ? projects : [{ path: state.folder, name: state.folder }, ...projects];
   const addExtra = (folder: string): void => {
     const clean = folder.trim();
@@ -100,7 +110,10 @@ export function LaunchOptions({
   };
   return (
     <section aria-label="Launch options" className="flex flex-col gap-2.5 text-[13px]">
-      <ModeSwitch state={state} onChange={onChange} />
+      <div className="flex items-center gap-3">
+        <Choices label="New Session kind" choices={modes} picked={state.mode} onPick={(mode) => onChange({ ...state, mode: mode === 'terminal' ? 'terminal' : 'claude' })} />
+        {!terminal && continueList !== undefined && <Choices label="New or Continue" choices={starts} picked={continuing ? 'continue' : 'new'} onPick={(value) => onChange({ ...state, continue: value === 'continue' })} />}
+      </div>
       <div className="flex items-center gap-2">
         <label htmlFor="launch-folder" className="w-[96px] flex-none text-muted">
           Folder
@@ -127,7 +140,13 @@ export function LaunchOptions({
           </button>
         )}
       </div>
-      {!terminal && (
+      {continuing && (
+        <div className="flex items-start gap-2">
+          <span className="w-[96px] flex-none pt-2 text-muted">Session</span>
+          {continueList}
+        </div>
+      )}
+      {!terminal && !continuing && (
         <>
           <div className="flex items-center gap-2">
             <label htmlFor="launch-name" className="w-[96px] flex-none text-muted">
@@ -167,11 +186,13 @@ export function LaunchOptions({
           </div>
         </>
       )}
-      <div className="flex items-center gap-2">
-        <span className="w-[96px] flex-none text-muted">Worktree</span>
-        <WorktreePicker state={state} git={git} rows={worktrees} existingOnly={terminal} onChange={onChange} />
-      </div>
-      {start !== null && !terminal && (
+      {!continuing && (
+        <div className="flex items-center gap-2">
+          <span className="w-[96px] flex-none text-muted">Worktree</span>
+          <WorktreePicker state={state} git={git} rows={worktrees} existingOnly={terminal} onChange={onChange} />
+        </div>
+      )}
+      {start !== null && !terminal && !continuing && (
         <div className="flex items-center gap-2">
           <span className="w-[96px] flex-none text-muted">Start command</span>
           <Switch label="Start command" checked={state.runStart} onChange={(runStart) => onChange({ ...state, runStart })} className="min-w-0 flex-1">
@@ -181,7 +202,7 @@ export function LaunchOptions({
           </Switch>
         </div>
       )}
-      {!terminal && (
+      {!terminal && !continuing && (
         <div data-testid="engine-defaults" className="min-h-5 font-mono text-[11.5px] text-faint">
           {git === null && state.folder !== null ? <Wait text="Reading the defaults of the Project…" /> : [`model ${modelName(state.model ?? defaults.model ?? 'default', models)}`, `effort ${state.effort ?? effortFor(state.model, defaults, models) ?? 'default'}`, `mode ${state.permissionMode ?? defaults.permissionMode ?? 'default'}`].join(' · ')}
         </div>

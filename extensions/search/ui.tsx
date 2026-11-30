@@ -528,7 +528,7 @@ export default defineUi(shared, (api) => {
         },
       },
       { name: 'everything', title: 'Open the Search page with the Search scope All', keys: { keys: ['Ctrl+Shift+F'], context: 'Whole window' }, run: () => openWith({ scope: [...searchKinds] }) },
-      { name: 'names', title: 'Open the Search page with the Search scope Names', keys: { keys: ['Ctrl+T', 'Ctrl+,'], context: 'Whole window' }, run: () => openWith({ scope: ['name'] }) },
+      { name: 'names', title: 'Open the Search page with the Search scope Names', keys: { keys: ['Ctrl+,'], context: 'Whole window' }, run: () => openWith({ scope: ['name'] }) },
       { name: 'down', title: 'Move down in the results', keys: { keys: ['Down'], context: 'Search page' }, run: () => active?.move(1) },
       { name: 'up', title: 'Move up in the results', keys: { keys: ['Up'], context: 'Search page' }, run: () => active?.move(-1) },
       { name: 'openSelected', title: 'Open the selected result', keys: { keys: ['Enter'], context: 'Search page' }, run: () => active?.open(false) },

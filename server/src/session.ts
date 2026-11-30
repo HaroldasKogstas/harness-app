@@ -6,6 +6,7 @@ const taskKind = (type: string | undefined): TaskKind =>
 const taskOutputBytes = 8192;
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   query,
   type AccountInfo,
@@ -28,7 +29,7 @@ import type { ChatLive } from '@harness/protocol/chat';
 import { liveOf, nextLive, startLive, type LiveState } from './chat/live-turn.ts';
 import { draftText, fileKind, isShell, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { mentionText } from '@harness/protocol/mentions';
-import type { LaunchChange, LaunchOptions } from '@harness/protocol/launch';
+import { permissionModes, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
 import type { FormField, PendingWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
 import type { ContextUsage } from './context.ts';
 import type { Grants } from './grants.ts';
@@ -75,6 +76,7 @@ export type SessionOptions = {
   taskStart?: (sessionId: string, taskId: string) => number;
   onTasks?: (sessionId: string) => void;
   resume?: string;
+  hasTranscript?: (sessionId: string) => boolean;
   resumeAt?: string;
   cut?: number;
   allowedTools?: string[];
@@ -201,6 +203,15 @@ export function toolUseTime(text: string, toolUseId: string): string | null {
   return null;
 }
 
+export function hasTranscript(claudeFolder: string, sessionId: string): boolean {
+  const projects = path.join(claudeFolder, 'projects');
+  try {
+    return fs.readdirSync(projects).some((folder) => fs.existsSync(path.join(projects, folder, `${sessionId}.jsonl`)));
+  } catch {
+    return false;
+  }
+}
+
 export function createSession(options: SessionOptions): Session {
   const sessionId = options.attach ?? options.resume ?? randomUUID();
   const untaken = new Map<string, readonly DraftPart[]>();
@@ -237,6 +248,15 @@ export function createSession(options: SessionOptions): Session {
     callEach(listeners, [message]);
   }
 
+  function reported(mode: string): void {
+    if (view.mode !== mode && (permissionModes as readonly string[]).includes(mode)) emit({ type: 'mode', mode });
+  }
+
+  function asked(mode: PermissionMode): void {
+    startMode = mode;
+    reported(mode);
+  }
+
   function busy(): boolean {
     return view.state === 'running' || pending.size > 0 || tasks > 0;
   }
@@ -244,6 +264,7 @@ export function createSession(options: SessionOptions): Session {
   function end(): void {
     ended = true;
     cut = busy();
+    setLive(null);
     wake?.();
     engine?.close();
   }
@@ -310,7 +331,10 @@ export function createSession(options: SessionOptions): Session {
         options.grants.add(sessionId, kept);
         const mode = kept.flatMap((rule) => (rule.type === 'setMode' ? [rule.mode] : [])).at(-1);
         const added = kept.flatMap((rule) => (rule.type === 'addDirectories' ? rule.directories : [])).filter((folder) => !directories.includes(folder));
-        if (mode !== undefined) storeLaunch({ permissionMode: mode });
+        if (mode !== undefined) {
+          storeLaunch({ permissionMode: mode });
+          asked(mode);
+        }
         if (added.length > 0) {
           directories = [...directories, ...added];
           storeLaunch({ additionalDirectories: directories });
@@ -325,8 +349,10 @@ export function createSession(options: SessionOptions): Session {
         return { behavior: 'deny', message: 'The user approved the plan with a clear context.', interrupt: true };
       }
       const plan = answer.plan === undefined ? input : { ...input, plan: answer.plan };
-      storeLaunch({ permissionMode: answer.approve === 'auto' ? 'acceptEdits' : 'default' });
-      return { behavior: 'allow', updatedInput: plan, updatedPermissions: [{ type: 'setMode', mode: answer.approve === 'auto' ? 'acceptEdits' : 'default', destination: 'session' }] };
+      const mode = answer.approve === 'auto' ? 'acceptEdits' : 'default';
+      storeLaunch({ permissionMode: mode });
+      asked(mode);
+      return { behavior: 'allow', updatedInput: plan, updatedPermissions: [{ type: 'setMode', mode, destination: 'session' }] };
     }
     if ('answers' in answer && toolWaitKind(tool) === 'question') return { behavior: 'allow', updatedInput: { ...input, answers: answer.answers } };
     return { behavior: 'deny', message: 'text' in answer ? answer.text : 'The user did not answer.' };
@@ -368,6 +394,7 @@ export function createSession(options: SessionOptions): Session {
     options.onMessage?.(sessionId, message);
     if ((message.type === 'stream_event' || message.type === 'assistant') && message.parent_tool_use_id === null && view.state !== 'running') begin('');
     setLive(nextLive(live, message, options.cwd));
+    if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') && message.permissionMode !== undefined) reported(message.permissionMode);
     if (message.type === 'system' && message.subtype === 'init' && message.apiKeySource !== 'none') {
       stop(`The Engine uses an API key (apiKeySource: ${message.apiKeySource}), not the plan login. ${signIn}`);
     } else if (message.type === 'stream_event' && message.parent_tool_use_id === null) {
@@ -428,13 +455,14 @@ export function createSession(options: SessionOptions): Session {
   }
 
   async function run(): Promise<void> {
+    const resume = options.resume !== undefined && options.hasTranscript?.(sessionId) !== false ? options.resume : undefined;
     const current = query({
       prompt: input(),
       options: {
         pathToClaudeCodeExecutable: options.enginePath,
         spawnClaudeCodeProcess: (spawnOptions) => (spawned = options.spawn(spawnOptions, sessionId, options.attach !== undefined, () => cut)),
         cwd: options.cwd,
-        ...(options.resume === undefined ? { sessionId } : { resume: options.resume, ...(options.resumeAt === undefined ? {} : { resumeSessionAt: options.resumeAt }) }),
+        ...(resume === undefined ? { sessionId } : { resume, ...(options.resumeAt === undefined ? {} : { resumeSessionAt: options.resumeAt }) }),
         ...(options.allowedTools === undefined || options.allowedTools.length === 0 ? {} : { allowedTools: options.allowedTools }),
         env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }) },
         settingSources: ['user', 'project', 'local'],
@@ -444,7 +472,7 @@ export function createSession(options: SessionOptions): Session {
         ...(options.launch?.model == null ? {} : { model: options.launch.model }),
         ...(options.launch?.effort == null ? {} : { effort: options.launch.effort }),
         ...(options.launch?.additionalDirectories === undefined || options.launch.additionalDirectories.length === 0 ? {} : { additionalDirectories: options.launch.additionalDirectories }),
-        ...(options.launch?.title == null || options.resume !== undefined ? {} : { title: options.launch.title }),
+        ...(options.launch?.title == null || resume !== undefined ? {} : { title: options.launch.title }),
         canUseTool: (tool, input, { signal, suggestions, decisionReason, toolUseID }) => {
           state.waiting(toolWaitKind(tool) ?? 'permission', toolWaitKind(tool) === 'plan' ? firstLine(planOf(input, view.turns.at(-1)?.reply ?? '')) || tool : waitText(tool, input), toolUseID);
           const stopped: PermissionResult = { behavior: 'deny', message: 'The request stopped.' };
@@ -531,6 +559,7 @@ export function createSession(options: SessionOptions): Session {
       if (running === undefined) running = run();
       return true;
     }
+    if (idle && startMode !== undefined && view.mode !== undefined && view.mode !== startMode && view.mode !== 'plan') quiet(engine?.setPermissionMode(startMode));
     if (idle) begin(text);
     if (!harness) options.sentPrompts.record(sessionId, uuid, parts);
     untaken.set(uuid, parts);
@@ -587,12 +616,12 @@ export function createSession(options: SessionOptions): Session {
       return true;
     },
     mode(mode) {
-      startMode = mode;
+      asked(mode);
       quiet(engine?.setPermissionMode(mode));
     },
     change(change) {
       if (change.permissionMode != null) {
-        startMode = change.permissionMode;
+        asked(change.permissionMode);
         quiet(engine?.setPermissionMode(change.permissionMode));
       }
       if (change.model != null) quiet(engine?.setModel(change.model));

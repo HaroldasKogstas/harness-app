@@ -108,12 +108,12 @@ test('text typed in a Session right before a Tab switch stays in its Draft, also
 
     const tab = (index: number): ReturnType<Page['getByTestId']> => page.getByTestId('tab').nth(index);
     await page.keyboard.type('Kept over the switch');
-    await page.keyboard.press('Control+Shift+T');
+    await page.keyboard.press('Control+t');
     await expect(tab(1)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Control+Tab');
     await page.keyboard.type(' and the restart');
     await expect(box).toHaveText('Kept over the switch and the restart');
-    await page.keyboard.press('Control+Shift+T');
+    await page.keyboard.press('Control+t');
     await expect(tab(2)).toHaveAttribute('aria-selected', 'true');
     await restart(loadConfig({ ...process.env, ...instance.env }), 'server');
     await expect(page.getByTestId('reconnecting')).toBeVisible();
@@ -175,7 +175,7 @@ test('a Draft belongs to its Session over a switch in the Tab, a closed Tab, and
     await row(sessionA).click();
     await expect(box()).toHaveText('Draft of A');
 
-    await page().keyboard.press('Control+Shift+T');
+    await page().keyboard.press('Control+t');
     await expect(tab(1)).toHaveAttribute('aria-selected', 'true');
     await page().keyboard.type('New Session draft');
     await page().keyboard.press('Control+Tab');
@@ -184,7 +184,7 @@ test('a Draft belongs to its Session over a switch in the Tab, a closed Tab, and
     await expect(page().getByTestId('tab')).toHaveCount(1);
     await expect(box()).toHaveText('New Session draft');
 
-    await page().keyboard.press('Control+Shift+T');
+    await page().keyboard.press('Control+t');
     await expect(tab(1)).toHaveAttribute('aria-selected', 'true');
     await row(sessionA).click();
     await expect(box()).toHaveText('Draft of A');
@@ -242,7 +242,7 @@ test('text typed at once after a switch to a Tab with an empty Draft is all in t
     const tab = (index: number): ReturnType<Page['getByTestId']> => page.getByTestId('tab').nth(index);
     await expect(box).toBeFocused();
 
-    await page.keyboard.press('Control+Shift+T');
+    await page.keyboard.press('Control+t');
     await expect(tab(1)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.type('Typed at once into a new Tab');
     await expect(box).toHaveText('Typed at once into a new Tab');

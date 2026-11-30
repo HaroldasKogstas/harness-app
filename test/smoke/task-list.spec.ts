@@ -137,7 +137,7 @@ test('while a Turn runs, the Task list card shows each task state as it changes,
     await expect(card.getByTestId('task-count')).toHaveText('0 / 3', { timeout: 15000 });
     await expect.poll(statuses).toEqual(['in_progress: Write the made-up test', 'pending: Fix the made-up clock', 'pending: Run the made-up suite']);
     await expect(chat.getByTestId('activity-text')).toHaveText('Build the made-up app');
-    await expect(activity).toHaveAttribute('title', 'Build the made-up app');
+    await expect(activity).toHaveAttribute('data-hover', 'Build the made-up app');
     const first = await timeOf(chat.getByTestId('activity-time'));
     await expect.poll(() => timeOf(chat.getByTestId('activity-time')), { timeout: 5000 }).toBeGreaterThan(first + 1);
     await expect(chat.getByRole('button', { name: /^Working/ })).not.toContainText('now:');

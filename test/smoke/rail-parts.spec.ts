@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '00000000-0000-4000-8000-000000000000';
 
 test('the Map, the Timeline, and the Modules show by default, "Add module" adds a rail part and Remove takes it out, the Tab strip button hides and shows the whole rail, and all of it stays after a reload', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

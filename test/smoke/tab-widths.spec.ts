@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const idOf = (index: number): string => `5e55a0f1-0000-4000-8000-0000000007${String(index).padStart(2, '0')}`;
@@ -37,7 +37,7 @@ const stripParts = (page: Page): Promise<{ inside: boolean; plusAfterTabs: boole
   });
 
 test('a Tab is as wide as its whole name while all Tabs fit, the widest shrink first down to 120 px when they do not, then the row scrolls, the strip buttons stay, and the name letters show whole at each zoom', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

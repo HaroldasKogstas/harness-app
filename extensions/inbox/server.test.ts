@@ -22,7 +22,7 @@ const T = Date.now() - 10 * 60 * 1000;
 
 const idle: SessionState = { state: 'idle', needs: null, tasks: false, busy: false, turnEnd: null, seenAt: null, viewing: false };
 
-async function setup(options: { past?: (since: number) => LiveEvent[]; store?: ExtensionStore; states?: Map<string, SessionState>; deleted?: Set<string>; hits?: LimitHitView[]; harness?: HarnessEvent[]; readings?: LimitView[]; unimportant?: string[]; elsewhere?: string[]; claudeFolder?: string; statesReady?: Promise<void> } = {}) {
+async function setup(options: { past?: (since: number) => LiveEvent[]; store?: ExtensionStore; states?: Map<string, SessionState>; deleted?: Set<string>; hits?: LimitHitView[]; harness?: HarnessEvent[]; readings?: LimitView[]; unimportant?: string[]; elsewhere?: string[]; claudeFolder?: string; statesReady?: Promise<void>; lastInput?: () => number } = {}) {
   const live = new Set<(event: LiveEvent) => void>();
   const stateListeners = new Set<(event: SessionStateEvent) => void>();
   const states = options.states ?? new Map<string, SessionState>();
@@ -51,7 +51,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     marks: { seen: (sessionId: string, action: string) => marked.push([sessionId, action]), all: () => ({ sessions: Object.fromEntries((options.unimportant ?? []).map((id) => [id, { pinned: false, unimportant: true, archived: false }])), projects: {} }) },
     elsewhere: { get: (sessionId: string) => (options.elsewhere?.includes(sessionId) === true ? { program: 'cli', status: 'busy', waitingFor: null } : null) },
     claudeFolder: options.claudeFolder ?? '',
-    away: { get: () => false },
+    away: { get: () => false, ...(options.lastInput === undefined ? {} : { lastInput: options.lastInput }) },
     changes: { of: changesOf },
     pageStates: { get: async () => kept, set: async (_page: string, value: unknown) => void (kept = value) },
   } as unknown as CoreServices;
@@ -739,4 +739,27 @@ test('Mute keeps its end time in the side store for 1 hour, so it survives a res
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('the second end of one turn at the same moment, as the Engine reports it for a turn that a background task started, makes no second Alert', async () => {
+  const inbox = await setup();
+  const at = Date.now();
+  await inbox.emit(
+    { type: 'finished', sessionId: 's1', at, text: 'The report is back.', tasks: 0, start: 'handback' },
+    { type: 'finished', sessionId: 's1', at, text: '', tasks: 2, start: 'handback' },
+  );
+  expect(((await inbox.half.data.alerts()) as Array<{ text: string }>).map((alert) => alert.text)).toEqual(['The report is back.']);
+});
+
+test('a Session in view counts as seen for an Alert only after an input in a Harness window in the last minute', async () => {
+  let input = Date.now() - 2 * 60 * 1000;
+  const states = new Map<string, SessionState>([['s1', { ...idle, viewing: true }]]);
+  const inbox = await setup({ states, lastInput: () => input });
+  await inbox.emit({ type: 'prompt', sessionId: 's1', at: Date.now(), text: 'Go.' }, { type: 'finished', sessionId: 's1', at: Date.now(), text: 'Done.', tasks: 0, start: 'prompt' });
+  input = Date.now();
+  await inbox.emit({ type: 'prompt', sessionId: 's1', at: Date.now(), text: 'Again.' }, { type: 'finished', sessionId: 's1', at: Date.now(), text: 'Done again.', tasks: 0, start: 'prompt' });
+  expect(((await inbox.half.data.alerts()) as Array<{ text: string; seen: boolean }>).map((alert) => [alert.text, alert.seen])).toEqual([
+    ['Done.', false],
+    ['Done again.', true],
+  ]);
 });

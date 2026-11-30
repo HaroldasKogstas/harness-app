@@ -43,7 +43,7 @@ export function FitRow({ label, forms, labelClassName = 'type-status-label min-w
   return (
     <span ref={row} className={`flex min-w-0 items-baseline gap-2 ${start ? 'justify-start' : 'justify-end'}`}>
       {room - width - rowGap >= labelLeast && <span className={labelClassName}>{label}</span>}
-      <span ref={value} className={`min-w-0 overflow-hidden text-ellipsis ${start ? 'text-left' : 'text-right'} whitespace-pre ${valueClassName}`} style={width > 0 ? { width } : undefined} title={forms[0]?.trim()}>
+      <span ref={value} className={`min-w-0 overflow-hidden text-ellipsis ${start ? 'text-left' : 'text-right'} whitespace-pre ${valueClassName}`} style={width > 0 ? { width } : undefined} data-hover={forms[0]?.trim()}>
         {form.trim()}
       </span>
     </span>
@@ -54,7 +54,7 @@ export function FitText({ forms, className = '' }: FitTextProps) {
   const text = useRef<HTMLSpanElement>(null);
   const { form } = useFit(forms, text, text, className);
   return (
-    <span ref={text} className={`block min-w-0 truncate whitespace-pre ${className}`} title={forms[0]?.trim()}>
+    <span ref={text} className={`block min-w-0 truncate whitespace-pre ${className}`} data-hover={forms[0]?.trim()}>
       {form.trim()}
     </span>
   );

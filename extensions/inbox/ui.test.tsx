@@ -231,7 +231,7 @@ test('the Alert player of the hidden UI plays only the Alerts that come after it
   const api = {
     ...parts,
     name: 'inbox',
-    useData: (name: string) => (name === 'alerts' ? current : name === 'muted' ? null : []),
+    useData: (name: string) => (name === 'alerts' ? current : name === 'muted' ? null : name === 'heard' ? { run: 'r1', seq: 1 } : []),
     useSetting: (name: string) => (name === 'volume' ? 50 : undefined),
     call: async (_action: string, input: { kind: string }) => ({ files: [`C:/sounds/${input.kind}.wav`] }),
     playSound: async (file: string, volume: number) => (played.push([file, volume]), true),
@@ -250,6 +250,37 @@ test('the Alert player of the hidden UI plays only the Alerts that come after it
   await vi.waitFor(() => expect(played).toEqual([['C:/sounds/error.wav', 0.5]]));
 });
 
+test('after a reload, the Alert player plays the recent Alerts that the UI before it did not hear, and reports each decision', async () => {
+  const base: Alert = { run: 'r1', seq: 1, id: 1, kind: 'finished', sessionId: 's1', project: null, name: 's1', text: 'Heard.', at: Date.now(), seen: false, elsewhere: false, unimportant: false, quiet: false, late: false, reminder: false, away: false, focused: true, open: false, target: null };
+  const current: Alert[] = [base, { ...base, seq: 2, id: 2, kind: 'error', text: 'Old.', at: Date.now() - 10 * 60 * 1000 }, { ...base, seq: 3, id: 3, kind: 'question', text: 'During the reload.' }, { ...base, seq: 4, id: 4, text: 'Seen.', seen: true }];
+  const played: string[] = [];
+  const reports: unknown[] = [];
+  const api = {
+    ...parts,
+    name: 'inbox',
+    useData: (name: string) => (name === 'alerts' ? current : name === 'muted' ? null : name === 'heard' ? { run: 'r1', seq: 1 } : []),
+    useSetting: () => undefined,
+    call: async (action: string, input: { kind?: string; seq?: number; result?: string }) => (action === 'alerted' ? (reports.push([input.seq, input.result]), {}) : { files: [`C:/sounds/${input.kind}.wav`] }),
+    playSound: async (file: string) => (played.push(file), true),
+    onMuteToggle: () => () => {},
+    onNotificationClick: () => () => {},
+    notify: () => {},
+    closeNotification: () => {},
+    ...controls,
+  } as unknown as UiApi<typeof shared>;
+  const Player = definition.setup(api).background;
+  if (Player === undefined) throw new Error('The Inbox has no background.');
+  render(<Player />);
+  await vi.waitFor(() => expect(reports).toContainEqual([3, 'played']));
+  expect(played).toEqual(['C:/sounds/question.wav']);
+  expect(reports).toEqual([
+    [2, 'stale'],
+    [3, 'queued'],
+    [4, 'seen'],
+    [3, 'played'],
+  ]);
+});
+
 function player(options: { muted?: number | null; focused?: boolean } = {}) {
   let current: Alert[] = [];
   let viewing: string[] = [];
@@ -258,7 +289,7 @@ function player(options: { muted?: number | null; focused?: boolean } = {}) {
   const api = {
     ...parts,
     name: 'inbox',
-    useData: (name: string) => (name === 'alerts' ? current : name === 'muted' ? (options.muted ?? null) : name === 'viewing' ? viewing : undefined),
+    useData: (name: string) => (name === 'alerts' ? current : name === 'muted' ? (options.muted ?? null) : name === 'viewing' ? viewing : name === 'heard' ? { run: 'r1', seq: 0 } : undefined),
     useSetting: () => undefined,
     call: async (action: string, input: unknown) => (log.push(['call', action, input]), action === 'soundFiles' ? { files: ['C:/sounds/a.wav'] } : {}),
     playSound: async (file: string) => (log.push(['play', file]), true),

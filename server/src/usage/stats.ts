@@ -74,7 +74,6 @@ function limitHistoryOf(rows: Row[]): UsageStats['limitHistory'] {
   return history.sort((a, b) => a.end - b.end || (a.limit < b.limit ? -1 : 1));
 }
 
-const wordsOf = (row: Row | undefined): { words: number; chars: number } => ({ words: Number(row?.words ?? 0), chars: Number(row?.chars ?? 0) });
 
 const quarterHour = 15 * 60 * 1000;
 
@@ -145,8 +144,6 @@ export function createStats(db: DatabaseSync, heatmapOf: (now: number) => UsageS
     'SELECT c.name, s.project, COUNT(*) AS n, SUM(c.lines_added) AS lines_added, SUM(c.lines_removed) AS lines_removed FROM usage_tool_calls c JOIN usage_replies r ON r.message_id = c.message_id LEFT JOIN usage_sessions s ON s.session_id = r.session_id WHERE r.time >= ? AND r.time < ? GROUP BY c.name, s.project',
   );
   const compactions = db.prepare('SELECT trigger, COUNT(*) AS n FROM usage_compactions WHERE time >= ? AND time < ? GROUP BY trigger');
-  const youWords = db.prepare('SELECT COALESCE(SUM(words), 0) AS words, COALESCE(SUM(chars), 0) AS chars FROM usage_prompts WHERE time >= ? AND time < ?');
-  const claudeWords = db.prepare('SELECT COALESCE(SUM(words), 0) AS words, COALESCE(SUM(chars), 0) AS chars FROM usage_reply_texts WHERE time >= ? AND time < ?');
   const apiErrors = db.prepare("SELECT COALESCE(error, 'unknown') AS error, COUNT(*) AS n FROM usage_api_errors WHERE time >= ? AND time < ? GROUP BY 1");
   const hits = db.prepare('SELECT COUNT(*) AS n FROM usage_limit_hits WHERE time >= ? AND time < ?');
   const readings = db.prepare('SELECT limit_kind, percent, resets_at, as_of FROM usage_limit_readings WHERE as_of >= ? AND as_of < ? ORDER BY as_of, rowid');
@@ -255,7 +252,6 @@ export function createStats(db: DatabaseSync, heatmapOf: (now: number) => UsageS
         costliestSession: costliest === null ? null : { sessionId: costliest[0], name: nameOf(costliest[0]), cost: costliest[1] },
       },
       limitHistory: limitHistoryOf(readings.all(range.from, range.to)),
-      words: { you: wordsOf(youWords.get(range.from, range.to)), claude: wordsOf(claudeWords.get(range.from, range.to)) },
     };
   };
 }

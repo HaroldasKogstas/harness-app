@@ -12,7 +12,7 @@ The Search page finds Sessions by their names and by their text. It does everyth
 - **Open it:**
   - Type in the search box at the top of the Sidebar. The first character opens the Search page in the active Tab, with the text in the main box and the focus in that box.
   - Ctrl+Shift+F opens it with the Search scope "All".
-  - Ctrl+T and Ctrl+, open it with "Names", to go to a Session by name.
+  - Ctrl+, opens it with "Names", to go to a Session by name.
   - When the Search page shows, these keys only change its Search scope. The text in the boxes stays.
   - In a Terminal, these three keys go to the program.
 - **State:** a new Search page starts with an empty query, and with the last scope, filters, and sort. The side store keeps this last state in a row, as it keeps the last filters of the other pages ([Settings stores](settings-and-keys.md#settings-stores)). Each Tab also keeps the state of its own Search page, so Back and a restart bring back its query and its scroll position ([Tabs](window.md#tabs)).
@@ -265,14 +265,16 @@ Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) points 5, 7
 
 ### Words block
 
-- **Table:** the Words block of the Stats page has the rows You, Claude, and Total, and the columns Words and Characters. You is the Mine count, Claude the Claude's count, and Total the All count of the word count ([Counting rules](#counting-rules)).
-- **Range:** it uses the range that the Usage and Cost graph picked, and its first line names that range. With "All time", it shows the totals of all Sessions on this PC.
+- **Chart:** the Words block of the Stats page has a bar chart over time, in the style of Usage and Cost. Its controls are in one row: **Range** and **Per**, as Usage and Cost has them, **Count** (Words, Characters, or Messages), and **From** (You, Claude, or All). You is the Mine count, Claude the Claude's count, and All the All count of the word count ([Counting rules](#counting-rules)). With All, each bar stacks You and Claude in two colors, and a legend names them. With You or Claude, each bar has one color. A hover on a bar shows the date and the numbers of the bar.
+- **Totals:** above the chart, the block shows the totals of the range for the picked Count: You, Claude, and All. They do not change with From.
+- **Messages:** a message of You is one Prompt. A message of Claude is one reply message (one `message.id`) with text. A reply message with only thinking or tool calls is not a message here.
+- **Choices:** the block has its own Range and Per, not the range of Usage and Cost. The first time, it shows 30 days, per day, Words, from All. The Stats page keeps the choices of the block with its other choices.
 - **Same numbers:** for one Session, the numbers agree with its Words and Characters Modules, because both sum the same rows of the usage record.
-- **Data:** the usage record keeps one row for each Prompt and each text block of a reply, with its Session, its time, and its words and characters. A range is one sum over the rows in its time span, with an index on the time. The rows are finer than a sum per Session and day, because a copied Prompt or text block needs its own key (`uuid` or `message.id`) to count once.
-- **While the backfill runs:** the block says "Counting: 1,240 of 3,100 Sessions" and shows the counts that it has. Live lines update the counts at once, also during the backfill.
+- **Data:** the usage record keeps one row for each Prompt and each text block of a reply, with its Session, its time, and its words and characters. The chart reads the rows in the time span of the range, with an index on the time, and adds them into the periods of Per in the local time zone. The text blocks of one reply message add up to one row first. On a copy of the real store (3,063 Prompts, 15,795 text blocks), the read of all time took 15 ms. The rows are finer than a sum per Session and day, because a copied Prompt or text block needs its own key (`uuid` or `message.id`) to count once.
+- **While the backfill runs:** the block says "Counting: 1,240 of 3,100 Sessions" and shows the counts that it has. The block reads the counts again when you click Refresh and when the backfill ends.
 - **Cost:** on 2026-11-13, on a copy of the real store (631 Sessions, 902 transcript and Subagent files, 4.8 GB), the word count of all Sessions again took 7.2 s. The process used at most 361 MiB, and the longest stop of the event loop was 34 ms. The full first backfill took 10.2 s, at most 477 MiB, with stops of at most 99 ms. The worker reads each file in parts of 4 MiB, so a large transcript does not fill the memory. The old rule 1 gave Mine 146,281 words and 1,017,636 characters; the new rule gives 122,991 words and 709,526 characters, because 152 app Prompts carried `<system-reminder>` blocks.
 
-Sources: user feedback of 2026-11-12 (item 22 of round 5).
+Sources: user feedback of 2026-11-12 (item 22 of round 5) and of 2026-11-30 (item 13 of batch 6).
 
 ### Other stats
 
@@ -292,7 +294,7 @@ All 13 stats are v1. They use the range of the graph, except the heatmap and the
 | 10 | "Records": biggest day, longest Session, Session with the highest Cost | The biggest day has the most Usage. The longest Session has the most work time. |
 | 11 | Limit history: the highest percent in each 5-hour and weekly Limit window | The Limit readings of the usage record |
 | 12 | Plan value: the Cost of the month next to the monthly plan fee | The Monthly plan fee setting. While it is empty, the stat asks you to set it, with a link to the Stats section of the Settings page. |
-| 13 | Words: the words and characters of You, Claude, and Total | The word count ([Counting rules](#counting-rules)). It is its own block, [Words block](#words-block), not a part of "Other stats". The user asked for it on 2026-11-07 ([#217](https://github.com/HaroldasKogstas/Harness/issues/217)). |
+| 13 | Words: the words, characters, and messages of You, Claude, and All, over time | The word count ([Counting rules](#counting-rules)). It is its own block, [Words block](#words-block), not a part of "Other stats". The user asked for it on 2026-11-07 ([#217](https://github.com/HaroldasKogstas/Harness/issues/217)). |
 
 Sources: [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 10, [#20](https://github.com/HaroldasKogstas/Harness/issues/20) point 7, [#21](https://github.com/HaroldasKogstas/Harness/issues/21) comment of 2026-10-30, [ADR 0007](../../adr/0007-diffs-from-the-transcript.md), [live-state research](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md) section 5.
 

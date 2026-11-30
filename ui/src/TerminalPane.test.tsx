@@ -96,19 +96,17 @@ test('the shell menu takes the focus, Down moves it, Esc and a click outside clo
   expect(screen.queryByRole('menu')).toBeNull();
 });
 
-test('in a Terminal, Ctrl+Shift+T starts a Terminal, Ctrl+F4 closes it, Ctrl+` hides the pane, Ctrl+Tab keeps its window action, and Ctrl+W goes to the program', () => {
+test('in a Terminal, Ctrl+F4 closes it, Ctrl+` hides the pane, Ctrl+Tab keeps its window action, and Ctrl+W goes to the program', () => {
   const tabNext = vi.fn(() => true);
   const tabClose = vi.fn(() => true);
   const { props } = renderPane([terminal('t1', 'Windows PowerShell')], {}, { 'tab.next': tabNext, 'tab.close': tabClose });
   const screenOf = screen.getByLabelText('Screen t1');
 
-  fireEvent.keyDown(screenOf, { code: 'KeyT', ctrlKey: true, shiftKey: true });
   fireEvent.keyDown(screenOf, { code: 'F4', ctrlKey: true });
   fireEvent.keyDown(screenOf, { code: 'Backquote', ctrlKey: true });
   fireEvent.keyDown(screenOf, { code: 'Tab', ctrlKey: true });
   const toProgram = fireEvent.keyDown(screenOf, { code: 'KeyW', ctrlKey: true });
 
-  expect(props.onNew).toHaveBeenCalledTimes(1);
   expect(props.onClose).toHaveBeenCalledWith('t1');
   expect(props.onHide).toHaveBeenCalledTimes(1);
   expect(tabNext).toHaveBeenCalledTimes(1);

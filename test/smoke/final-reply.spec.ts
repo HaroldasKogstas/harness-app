@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = 'c4a7e000-0000-4000-8000-000000000001';
@@ -22,7 +22,7 @@ function withEffort(fixture: string): string {
 }
 
 test('each reply that ends a Turn has a bar and normal text: the Final reply the strong bar, an Interim reply the faint bar; the footer shows the model and the effort; Alt+PageDown and Alt+PageUp go between the Final replies', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

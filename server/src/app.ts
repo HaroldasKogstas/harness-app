@@ -7,12 +7,12 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { SessionList, SessionRegistry, SessionStates } from '@harness/extension-api';
 import { ClientMessage, type LimitHitEvent, type RailState, type ServerMessage } from '@harness/protocol';
 import type { BuildRequest, BuildsList, BuildsView } from '@harness/protocol/builds';
-import { draftAtEnd, draftOwner, draftText, emptyDraft, type Draft, type DraftPart } from '@harness/protocol/draft';
+import { draftAtEnd, draftOwner, draftText, emptyDraft, joinDrafts, type Draft, type DraftPart } from '@harness/protocol/draft';
 import type { Log } from '@harness/protocol/log';
 import type { ExplorerRequest } from '@harness/protocol/programs';
 import type { SentPrompts } from './sent-prompts.ts';
 import { sameToken } from '@harness/protocol/pipe-client';
-import { defaultRailLayout, defaultZoom, offExtensions, pageSettings, Settings, stepZoom } from '@harness/protocol/settings';
+import { defaultRailLayout, offExtensions, pageSettings, Settings, stepZoom } from '@harness/protocol/settings';
 import type { ChatHandle, Chats } from './chat/chats.ts';
 import { isRemotePath } from '@harness/protocol/executables';
 import type { Drafts } from './drafts.ts';
@@ -41,7 +41,7 @@ import { mentionText } from '@harness/protocol/mentions';
 import type { NewSessions } from './new-sessions.ts';
 import type { ProjectViews } from './project-views.ts';
 import type { SessionActions } from './session-actions.ts';
-import { newSessionStateOf, noModels, noProjectSettings, type AccountStatus, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
+import { defaultKeys, newSessionStateOf, noModels, noProjectSettings, type AccountStatus, type DefaultKey, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
 import type { SettingsWatcher } from './settings.ts';
 import type { Tabs, TabStore } from './tabs.ts';
 import type { WindowPresets } from './window-presets.ts';
@@ -220,11 +220,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const changeLaunch = (sessionId: string, change: LaunchChange): void => {
     launches.save(sessionId, { ...launchOf(sessionId), ...change });
     engines.get(sessionId)?.change(change);
-    recordUsed(launchOf(sessionId));
+    recordUsed(launchOf(sessionId), defaultKeys.filter((key) => change[key] !== undefined));
   };
   const guard = (sessionId: string, action: GuardedAction): GuardAnswer => sessionGuard(elsewhere.get(sessionId), options.fallbacks?.all().includes(sessionId) === true, options.imports?.record(sessionId)?.resumeFailed ?? null)(action);
   const notices = new Set<(message: ServerMessage) => void>();
   const notice = (sessionId: string, text: string): void => callEach(notices, [{ type: 'notice', sessionId, text }]);
+  const engineModes = new Map<string, string>();
+  engines.subscribe((sessionId, engine) => {
+    if (engine === null) engineModes.delete(sessionId);
+    const mode = engine?.mode;
+    if (mode === undefined || engineModes.get(sessionId) === mode) return;
+    engineModes.set(sessionId, mode);
+    const picked = launchOf(sessionId).permissionMode;
+    if (picked !== null && picked !== mode) notice(sessionId, `Claude Code changed the permission mode from ${picked} to ${mode}.${mode === 'plan' ? '' : ` At your next Prompt, the Harness asks for ${picked} again.`}`);
+  });
   options.shells?.onDone((sessionId, messages) => {
     const answer = guard(sessionId, 'engine');
     if (answer.on) resumed(sessionId).append(messages);
@@ -255,6 +264,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     drafts.save(to, moved);
     drafts.save(from, emptyDraft);
     callEach(draftListeners, [{ type: 'draft', owner: to, draft: moved }]);
+    callEach(draftListeners, [{ type: 'draft', owner: from, draft: emptyDraft }]);
+  }
+
+  function carryDraft(from: string, to: string): void {
+    const carried = drafts.load(from);
+    if (carried.parts.length === 0) return;
+    const draft = joinDrafts(drafts.load(to), carried);
+    drafts.save(to, draft);
+    drafts.save(from, emptyDraft);
+    callEach(draftListeners, [{ type: 'draft', owner: to, draft }]);
     callEach(draftListeners, [{ type: 'draft', owner: from, draft: emptyDraft }]);
   }
 
@@ -332,11 +351,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const settingsOf = (project: string) => options.projectSettings?.get(project) ?? noProjectSettings;
   const defaultsFor = (project: string): EngineDefaults =>
     resolveDefaults({ project: settingsOf(project), global: settings.current(), lastInProject: options.lastUsed?.get(project) ?? null, lastGlobal: options.lastUsed?.get(null) ?? null, engine: newSessions.defaults(), models: options.models?.get() ?? noModels });
-  const recordUsed = (launch: LaunchOptions, project?: string): void => {
+  const recordUsed = (launch: LaunchOptions, keys: readonly DefaultKey[], project?: string): void => {
     const used = options.lastUsed;
-    if (used === undefined) return;
+    if (used === undefined || keys.length === 0) return;
     const at = Date.now();
-    const picked = { model: launch.model, effort: launch.effort, permissionMode: launch.permissionMode };
+    const picked = Object.fromEntries(keys.map((key) => [key, launch[key]]));
     if (project !== undefined) used.record(project, picked, at);
     else void folderFacts(launch.cwd).then((facts) => used.record(facts.repo ?? launch.cwd, picked, at), () => {});
   };
@@ -473,7 +492,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
     }
     const session = fresh ? engines.start(launch) : tab.sessionId === null ? undefined : resumed(tab.sessionId);
-    if (!fresh && session !== undefined) recordUsed(launchOf(session.id));
+    if (!fresh && session !== undefined) recordUsed(launchOf(session.id), ['model', 'effort']);
     const queues = options.queues;
     if (now && !fresh && session !== undefined && queues !== undefined) {
       queues.sendNow(session.id, undefined, draft.parts);
@@ -489,10 +508,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (fresh && session !== undefined && options.attachments !== undefined) draft = { ...draft, parts: options.attachments.move(owner, session.id, draft.parts) };
     if (session?.send(draft.parts) === true) {
-      returnUntaken(session, owner, reply);
+      returnUntaken(session, fresh ? session.id : owner, reply);
       if (fresh && launch !== undefined) {
         launches.save(session.id, launch);
-        recordUsed(launch, usedProject);
+        recordUsed(launch, defaultKeys, usedProject);
       }
       const described = withoutCommand(draftText(draft.parts));
       if (fresh && launch?.title == null && described !== '') session.generateTitle(described);
@@ -1285,9 +1304,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         tabs.resize(message.split, message.ratio);
       } else if (message.type === 'tab-reopen') {
         tabs.reopen(message.tab);
+      } else if (message.type === 'tab-reopen-last') {
+        tabs.reopenLast();
       } else if (message.type === 'tab-lock') {
         tabs.lock(message.tab, message.locked);
       } else if (message.type === 'open-session') {
+        if (message.draftFrom !== undefined) carryDraft(message.draftFrom, message.sessionId);
         tabs.openSession(message.sessionId, { newTab: message.newTab });
         if (message.front === true) front(store.windowOf(store.all().find((tab) => tab.sessionId === message.sessionId)?.id ?? '') ?? win);
         const at = message.at;
@@ -1299,7 +1321,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'project-order') {
         projectViews.order(message.projects);
       } else if (message.type === 'window-view') {
-        options.seen?.view(ws, { focused: message.focused, away: message.away, window: win });
+        options.seen?.view(ws, { focused: message.focused, away: message.away, window: win, ...(message.input === undefined ? {} : { input: message.input }) });
       } else if (message.type === 'tab-window') {
         store.toNewWindow(message.tab, message.place);
       } else if (message.type === 'window-new') {
@@ -1331,7 +1353,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         options.keepGoing?.set(message.sessionId, message.on);
       } else if (message.type === 'zoom') {
         const next = stepZoom(settings.current().zoom, message.step);
-        settings.change({ zoom: next === defaultZoom ? undefined : next });
+        settings.change({ zoom: next });
       } else if (message.type === 'build-apply') {
         requestBuild({ __host: 'apply', build: message.build });
       } else if (message.type === 'build-roll-back') {

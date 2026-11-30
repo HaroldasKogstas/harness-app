@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { zoomFactor, zoomSteps } from '@harness/protocol/settings';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo, type TestInstance } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 type RunRecord = { dir: string; line?: Record<string, unknown>; ms?: number };
@@ -79,7 +79,7 @@ const fitsCore = (map: Locator): Promise<boolean> =>
 
 test('two running Sessions breathe in the Tabs and the Sidebar, the Work line shows the one spinner, the taskbar icon pulses only while a Session runs, and the Map core shows the model and the effort and fits each name at each rail zoom', async () => {
   test.setTimeout(240_000);
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

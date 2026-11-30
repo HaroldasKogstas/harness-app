@@ -25,7 +25,7 @@ const bigValue = (tall: boolean): string => (tall ? 'text-[16px]' : '');
 function Text({ label, value, title, valueClass = 'type-status-value' }: { label: string; value: ReactNode; title?: string; valueClass?: string }) {
   const tall = use(Tall);
   return (
-    <span className="flex min-w-0 flex-1 flex-col" title={title}>
+    <span className="flex min-w-0 flex-1 flex-col" data-hover={title}>
       <span className={`type-status-label ${fit(tall)}`}>{label}</span>
       <span className={`${valueClass} ${fit(tall)} ${bigValue(tall)}`}>{value}</span>
     </span>
@@ -83,7 +83,7 @@ export default defineUi(shared, (api) => {
         <button type="button" aria-label="Rename" title={guard.on ? 'Rename' : guard.reason} disabled={sessionId === null || !guard.on} onClick={() => setEdit({ text: name ?? '', error: null })}>
           <Icon path={penPath} raised />
         </button>
-        <span className="flex min-w-0 flex-1 flex-col" title={name === null ? undefined : `${name}\n${folder ?? ''}`}>
+        <span className="flex min-w-0 flex-1 flex-col" data-hover={name === null ? undefined : `${name}\n${folder ?? ''}`}>
           <span className="type-status-label flex min-w-0 whitespace-pre">
             {folder === null ? (
               'Session'
@@ -128,7 +128,7 @@ export default defineUi(shared, (api) => {
       if (await api.runCommand('diff-review.uncommitted', { sessionId })) api.openSession(sessionId);
     }
     return (
-      <button type="button" aria-label={`Git ${value}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={`${label}\n${value}`} onClick={() => void open()}>
+      <button type="button" aria-label={`Git ${value}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`${label}\n${value}`} onClick={() => void open()}>
         <Icon path={branchPath} />
         <Text label={label} value={value} />
       </button>
@@ -231,7 +231,7 @@ export default defineUi(shared, (api) => {
       if (sessionId !== null && (await api.runCommand('session-rail.context', { sessionId }))) api.openSession(sessionId);
     }
     return (
-      <button type="button" aria-label={`Context ${shownValue}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={`${label}\n${shownValue}`} onClick={() => void open()}>
+      <button type="button" aria-label={`Context ${shownValue}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`${label}\n${shownValue}`} onClick={() => void open()}>
         <Icon path={contextPath} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={`type-status-label ${fit(tall)}`}>{label}</span>
@@ -268,7 +268,7 @@ export default defineUi(shared, (api) => {
     }
     if (reading.applies === false) {
       return (
-        <button type="button" aria-label={`${short} no limit`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={`No ${short} limit applies now.\nThe usage check of ${new Date(reading.asOf).toLocaleString()} gave no ${short} limit.`} onClick={() => void api.runCommand('stats.open')}>
+        <button type="button" aria-label={`${short} no limit`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`No ${short} limit applies now.\nThe usage check of ${new Date(reading.asOf).toLocaleString()} gave no ${short} limit.`} onClick={() => void api.runCommand('stats.open')}>
           <Icon path={gaugePath} />
           <Text label={short} value="No limit" />
         </button>
@@ -289,7 +289,7 @@ export default defineUi(shared, (api) => {
               : null;
     const title = [`As of ${new Date(reading.asOf).toLocaleString()}`, reading.resetsAt === null ? null : `Resets ${new Date(reading.resetsAt).toLocaleString()}`, forecast].filter((line) => line !== null).join('\n');
     return (
-      <button type="button" aria-label={`${short} ${percent}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title={title} onClick={() => void api.runCommand('stats.open')}>
+      <button type="button" aria-label={`${short} ${percent}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={title} onClick={() => void api.runCommand('stats.open')}>
         <Icon path={gaugePath} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={`type-status-label ${fit(tall)}`}>{label}</span>

@@ -63,6 +63,7 @@ export const NewSessionState = z.object({
   runStart: z.boolean().catch(true),
   mode: z.enum(['claude', 'terminal']).catch('claude'),
   command: z.string().catch(''),
+  continue: z.boolean().optional().catch(undefined),
 });
 
 export type NewSessionState = z.infer<typeof NewSessionState>;

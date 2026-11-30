@@ -216,7 +216,7 @@ export const s1Settings = {
   commitOrder: z.enum(['date', 'topo']).default('date'),
   layout: z.enum(['top-bottom', 'side-by-side']).default('top-bottom'),
   compactBranchLabels: flag(true),
-  fileListMode: z.enum(['list', 'tree', 'combined']).default('combined'),
+  fileListMode: z.enum(['list', 'tree', 'combined']).default('list'),
   localChangesListMode: z.enum(['list', 'tree', 'combined']).default('tree'),
   branchSort: z.enum(['name', 'date']).default('name'),
   remoteBranchSort: z.enum(['name', 'date']).default('name'),

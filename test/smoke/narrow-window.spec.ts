@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '00000000-0000-4000-8000-000000000000';
@@ -15,7 +15,7 @@ async function chatLeft(page: Page): Promise<number> {
 }
 
 test('in a narrow window the rail button opens the Session rail over the chat, the button and Esc close it, and the Sidebar button and the terminal pane still work', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -89,7 +89,7 @@ test('in a narrow window the rail button opens the Session rail over the chat, t
 });
 
 test('a drag of the overlay edge widens the rail until the chat keeps 200 px, the overlay keeps its own width after a reload, and the rail button works at the smallest, the default, and the largest window zoom', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

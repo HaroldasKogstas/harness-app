@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { appUserModelId, startMenuShortcut, toastActivatorClsid } from '../../window/src/identity.ts';
-import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo, type TestInstance } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 function logEvent(instance: TestInstance, part: string, event: string): Record<string, unknown> | undefined {
@@ -17,7 +17,7 @@ function logEvent(instance: TestInstance, part: string, event: string): Record<s
 }
 
 test('the Harness window runs from a numbered build: send a Prompt and see the streamed reply', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

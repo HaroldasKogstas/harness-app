@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '00000000-0000-4000-8000-000000000000';
@@ -49,7 +49,7 @@ test('a drag of the rail edge sets its width, Ctrl+Shift+[ and the Sidebar butto
 });
 
 test('in a 1600 px window the Sidebar edge drags to 1000 px and the rail edge to 900 px, each keeps 360 px for the main area, and a narrow window cuts the shown width but keeps the stored one', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

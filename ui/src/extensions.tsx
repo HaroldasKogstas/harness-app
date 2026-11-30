@@ -31,9 +31,9 @@ import { Shift } from './shift.tsx';
 import { usePanelFactor, Zoomed } from './zoom.tsx';
 import { usePopup } from './popups.ts';
 import { moduleSizes, railColumnLimit, statusRowBreak, type ModuleSizeName } from '@harness/protocol/settings';
-import { nextBelow, useDrag, useFlip } from './drag.ts';
+import { useDrag, useFlip } from './drag.ts';
 import { useInside, zoomOf } from './float.ts';
-import { addColumn, columnsOf, moveElement, placeElement, removeColumn, removeElement, resizePair, type Column, type DropPlace } from './railColumns.ts';
+import { appendLeaf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
 
 export type UiExtensionEntry = { name: string; server?: boolean; load(): Promise<unknown> };
 
@@ -680,7 +680,7 @@ function useModuleMenu() {
   };
 }
 
-const optionDefault = (option: ModuleOption): string | undefined => (option.multi === true ? option.values.map((value) => value.id).join(',') : option.values[0]?.id);
+const optionDefault = (option: ModuleOption): string | undefined => option.default ?? (option.multi === true ? option.values.map((value) => value.id).join(',') : option.values[0]?.id);
 
 export function optionsOf(module: { options?: readonly ModuleOption[] }, chosen: Readonly<Record<string, string>> | undefined): Record<string, string> {
   return Object.fromEntries(
@@ -966,131 +966,148 @@ const noHeights: Readonly<Record<string, number>> = {};
 
 type RailElement = { id: string; module: Extensions['modules'][number]; part?: undefined } | { id: string; part: Extensions['railParts'][number]; module?: undefined };
 
-type RailColumn = Column & { index: number; elements: RailElement[]; shown: boolean };
+type RailBox = { left: number; top: number; width: number; height: number };
 
-function railView(extensions: Extensions, columns: readonly Column[]): RailColumn[] {
-  const seen = new Set<string>();
-  const view = columns.map((column, index) => ({
-    ...column,
-    index,
-    elements: column.items.flatMap((id): RailElement[] => {
-      if (seen.has(id)) return [];
-      seen.add(id);
-      const module = extensions.modules.find((item) => item.place === 'rail' && item.id === id);
-      if (module !== undefined) return [{ id, module }];
-      const part = extensions.railParts.find((item) => item.id === id);
-      return part === undefined ? [] : [{ id, part }];
-    }),
-  }));
-  const some = view.some((column) => column.elements.length > 0 || column.items.length === 0);
-  return view.map((column) => ({ ...column, shown: column.elements.length > 0 || column.items.length === 0 || (!some && column.index === view.length - 1) }));
+type RailPlaceAt = { drop: RailDrop; zone: RailSide; rect: RailBox };
+
+const railRowMin = 160;
+
+const railRowMax = 4000;
+
+const emptyRail: RailNode = { dir: 'column', items: [], sizes: [] };
+
+function railElements(extensions: Extensions): Map<string, RailElement> {
+  const found = new Map<string, RailElement>();
+  for (const part of extensions.railParts) found.set(part.id, { id: part.id, part });
+  for (const module of extensions.modules) if (module.place === 'rail') found.set(module.id, { id: module.id, module });
+  return found;
 }
 
-export function railColumnCount(extensions: Extensions, layout: readonly (readonly string[])[]): number {
-  return railView(extensions, columnsOf(layout, [])).filter((column) => column.shown).length;
+export function railColumnCount(extensions: Extensions, tree: RailNode | null): number {
+  const found = railElements(extensions);
+  return widthCount(tree, (id) => found.has(id));
 }
 
 export function RailPlace({
   extensions,
-  layout: savedLayout,
-  widths: savedWidths = [],
+  tree: savedTree,
   sessionId,
   collapsed,
   onCollapsed,
   focus,
-  onLayout,
-  onWidths,
+  onTree,
   heights: savedHeights = noHeights,
   onHeights,
 }: {
   extensions: Extensions;
-  layout: string[][];
-  widths?: Array<number | null>;
+  tree: RailNode | null;
   sessionId: string | null;
   collapsed: readonly string[];
   onCollapsed(next: string[]): void;
   focus: { id: string; at: number } | null;
-  onLayout?(next: string[][]): void;
-  onWidths?(next: Array<number | null>): void;
+  onTree?(next: RailNode): void;
   heights?: Readonly<Record<string, number>>;
   onHeights?(heights: Record<string, number>): void;
 }) {
   const { shown: railSession, user, keyOf, still } = useShownSession(extensions.link, sessionId);
-  const [layout, setLayout] = useSyncedState(savedLayout, onLayout ?? noChange);
-  const [widths, setWidths] = useSyncedState(savedWidths, onWidths ?? noChange);
+  const [synced, setSynced] = useSyncedState<RailNode | null>(savedTree, (next) => onTree?.(next ?? emptyRail));
   const [heights, setHeights] = useSyncedState<Readonly<Record<string, number>>>(savedHeights, onHeights ?? noChange);
-  const [resized, setResized] = useState<Column[] | null>(null);
-  const [sizes, setSizes] = useState<Record<number, number>>({});
+  const [resized, setResized] = useState<RailNode | null>(null);
+  const [sizes, setSizes] = useState<Record<string, number>>({});
   const [frameWidth, setFrameWidth] = useState<number | null>(null);
   const [dragHeight, setDragHeight] = useState<{ id: string; height: number } | null>(null);
   const [, remeasure] = useReducer((count: number) => count + 1, 0);
   const frame = useRef<HTMLDivElement>(null);
   const sections = useRef(new Map<string, HTMLElement>());
+  const rows = useRef(new Map<string, HTMLElement>());
   const menu = useModuleMenu();
   const factor = usePanelFactor();
-  const editable = onLayout !== undefined;
-  const columns = resized ?? columnsOf(layout, widths);
-  const change = (next: Column[]): void => {
-    const nextLayout = next.map((column) => column.items);
-    const nextWidths = next.every((column) => column.width === null) ? [] : next.map((column) => column.width);
-    if (JSON.stringify(nextLayout) !== JSON.stringify(layout)) setLayout(nextLayout);
-    if (JSON.stringify(nextWidths) !== JSON.stringify(widths)) setWidths(nextWidths);
+  const editable = onTree !== undefined;
+  const found = railElements(extensions);
+  const shows = (id: string): boolean => found.has(id);
+  const tree = tidy(resized ?? synced);
+  const count = widthCount(tree, shows);
+  const change = (next: RailNode | null): void => {
+    if (JSON.stringify(next ?? emptyRail) !== JSON.stringify(tree ?? emptyRail)) setSynced(next ?? emptyRail);
   };
-  const { drag, grip } = useDrag<DropPlace>(
+  const { drag, grip } = useDrag<RailPlaceAt>(
     (id, x, y) => {
       const element = frame.current;
       if (element === null) return null;
       const box = element.getBoundingClientRect();
       if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+      const zoom = zoomOf(element);
+      const local = (rect: RailBox): RailBox => ({ left: (rect.left - box.left) / zoom + element.scrollLeft, top: (rect.top - box.top) / zoom + element.scrollTop, width: rect.width / zoom, height: rect.height / zoom });
+      const accept = (drop: RailDrop, zone: RailSide, rect: RailBox): RailPlaceAt | null => {
+        const next = placeLeaf(tree, id, drop);
+        if (JSON.stringify(next) === JSON.stringify(tree) || widthCount(next, shows) > railColumnLimit) return null;
+        return { drop, zone, rect: local(rect) };
+      };
       for (const edge of element.querySelectorAll<HTMLElement>('[data-drop-edge]')) {
         const zone = edge.getBoundingClientRect();
-        if (x >= zone.left && x <= zone.right) return { fresh: edge.dataset.dropEdge === 'left' ? 0 : columns.length };
+        if (x < zone.left || x > zone.right || y < zone.top || y > zone.bottom) continue;
+        const side = edge.dataset.dropEdge as RailSide;
+        const across = side === 'left' || side === 'right';
+        const width = across ? box.width / (count + 1) : box.width;
+        const height = across ? box.height : box.height / 4;
+        return accept({ edge: side }, side, { left: side === 'right' ? box.right - width : box.left, top: side === 'bottom' ? box.bottom - height : box.top, width, height });
       }
-      const away = (column: HTMLElement): number => {
-        const zone = column.getBoundingClientRect();
-        return Math.max(zone.left - x, x - zone.right, 0);
+      const seen = (item: HTMLElement): RailBox | null => {
+        let { left, top, right, bottom } = item.getBoundingClientRect();
+        for (let parent = item.parentElement; parent !== null && parent !== element.parentElement; parent = parent.parentElement) {
+          if (parent !== element && !/auto|scroll|hidden/.test(getComputedStyle(parent).overflowY)) continue;
+          const clip = parent.getBoundingClientRect();
+          left = Math.max(left, clip.left);
+          top = Math.max(top, clip.top);
+          right = Math.min(right, clip.right);
+          bottom = Math.min(bottom, clip.bottom);
+        }
+        return right > left && bottom > top ? { left, top, width: right - left, height: bottom - top } : null;
       };
-      const column = [...element.querySelectorAll<HTMLElement>('[data-rail-column]')].reduce<HTMLElement | null>((best, item) => (best === null || away(item) < away(best) ? item : best), null);
-      if (column === null) return null;
-      const items = [...column.querySelectorAll<HTMLElement>('[data-drag-item]')].filter((item) => item.dataset.dragItem !== id && !item.hidden);
-      return { column: Number(column.dataset.railColumn), before: nextBelow(items, y)?.dataset.dragItem ?? null };
+      const items = [...element.querySelectorAll<HTMLElement>('[data-drag-item]')].flatMap((item) => {
+        const zone = seen(item);
+        const itemId = item.dataset.dragItem;
+        return zone === null || itemId === undefined ? [] : [{ id: itemId, zone }];
+      });
+      const inside = (zone: RailBox): boolean => x >= zone.left && x <= zone.left + zone.width && y >= zone.top && y <= zone.top + zone.height;
+      if (items.some((item) => item.id === id && inside(item.zone))) return null;
+      const away = ({ zone }: { zone: RailBox }): number => Math.hypot(Math.max(zone.left - x, 0, x - zone.left - zone.width), Math.max(zone.top - y, 0, y - zone.top - zone.height));
+      const target = items.filter((item) => item.id !== id).reduce<{ id: string; zone: RailBox } | null>((best, item) => (best === null || away(item) < away(best) ? item : best), null);
+      if (target === null) return null;
+      const { id: targetId, zone } = target;
+      const side = sideOf((x - zone.left) / zone.width, (y - zone.top) / zone.height);
+      const across = side === 'left' || side === 'right';
+      return accept({ id: targetId, side }, side, { left: side === 'right' ? zone.left + zone.width / 2 : zone.left, top: side === 'bottom' ? zone.top + zone.height / 2 : zone.top, width: across ? zone.width / 2 : zone.width, height: across ? zone.height : zone.height / 2 });
     },
-    (id, place) => change(moveElement(columns, id, place)),
+    (id, place) => change(placeLeaf(tree, id, place.drop)),
   );
-  const fresh = drag?.place != null && 'fresh' in drag.place ? drag.place.fresh : null;
-  const preview = drag?.place != null && fresh === null ? placeElement(columns, drag.id, drag.place) : columns;
-  const moved = JSON.stringify(preview.map((column) => column.items)) !== JSON.stringify(columns.map((column) => column.items));
-  const base = railView(extensions, columns);
-  const view = drag === null ? base : railView(extensions, preview);
-  const shown = view.filter((column) => column.shown);
-  const origin = drag === null ? undefined : base.find((column) => column.elements.some((element) => element.id === drag.id));
-  const modules = base.flatMap((column) => column.elements.flatMap((element) => (element.module === undefined ? [] : [element.module])));
-  const placed = (id: string): boolean => columns.some((column) => column.items.includes(id));
-  const removed = extensions.modules.filter((module) => module.place === 'rail' && !placed(module.id));
-  const removedParts = extensions.railParts.filter((part) => !placed(part.id));
-  const addTo = (index: number) => (event: { clientX: number; clientY: number }) => {
-    const into = (id: string) => () => change(placeElement(columns, id, { column: index, before: null }));
+  const placed = new Set(leavesOf(tree));
+  const removed = extensions.modules.filter((module) => module.place === 'rail' && !placed.has(module.id));
+  const removedParts = extensions.railParts.filter((part) => !placed.has(part.id));
+  const addTo = (path: number[]) => (event: { clientX: number; clientY: number }) => {
+    const into = (id: string) => () => change(appendLeaf(tree, id, path));
     menu.open({ x: event.clientX, y: event.clientY }, removedParts.map((part) => ({ id: part.id, label: part.title, run: into(part.id) })), 'Add module', [removed.map((module) => ({ id: module.id, label: module.title, run: into(module.id) }))]);
   };
-  const removeItem = (id: string) => [{ id: 'remove', label: 'Remove', run: () => change(removeElement(columns, id)) }];
-  const shownKey = shown.map((column) => column.index).join(' ');
-  useFlip(frame, view.map((column) => `${column.index}:${column.elements.map((element) => element.id).join(',')}`).join(' '));
+  const removeItem = (id: string) => [{ id: 'remove', label: 'Remove', run: () => change(removeLeaf(tree, id)) }];
+  const shape = JSON.stringify(tree);
+  useFlip(frame, shape);
   useLayoutEffect(() => {
     const element = frame.current;
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const measure = (): void => {
       setFrameWidth(element.getBoundingClientRect().width);
-      setSizes(Object.fromEntries([...element.querySelectorAll<HTMLElement>('[data-rail-column]')].map((column) => [Number(column.dataset.railColumn), column.getBoundingClientRect().width])));
+      setSizes(Object.fromEntries([...element.querySelectorAll<HTMLElement>('[data-rail-column]')].map((column) => [column.dataset.railColumn ?? '', column.getBoundingClientRect().width])));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     for (const column of element.querySelectorAll('[data-rail-column]')) observer.observe(column);
     measure();
     return () => observer.disconnect();
-  }, [shownKey]);
+  }, [shape]);
   useEffect(() => {
     if (focus !== null) sections.current.get(focus.id)?.scrollIntoView?.({ block: 'nearest' });
   }, [focus]);
+  const modules = leavesOf(tree).flatMap((id) => found.get(id)?.module ?? []);
   const toggle = (id: string, all: boolean): void => {
     if (all) onCollapsed(modules.every((item) => collapsed.includes(item.id)) ? [] : modules.map((item) => item.id));
     else onCollapsed(collapsed.includes(id) ? collapsed.filter((item) => item !== id) : [...collapsed, id]);
@@ -1099,7 +1116,12 @@ export function RailPlace({
     if (element === null) sections.current.delete(id);
     else sections.current.set(id, element);
   };
-  const element = (item: RailElement, hidden: boolean) => {
+  const keepRow = (key: string) => (element: HTMLElement | null) => {
+    if (element === null) rows.current.delete(key);
+    else rows.current.set(key, element);
+  };
+  const dimmed = (id: string) => (drag?.id === id ? { opacity: 0.4 } : undefined);
+  const element = (item: RailElement) => {
     if (item.part !== undefined) {
       const part = item.part;
       const room = part.height;
@@ -1110,12 +1132,11 @@ export function RailPlace({
         <section
           key={part.id}
           ref={keep(part.id)}
-          hidden={hidden}
           aria-label={part.title}
           data-rail-part={part.id}
           data-drag-item={part.id}
           className="pane relative flex flex-none flex-col gap-2 p-3"
-          style={chosen === undefined ? undefined : { height: fit(chosen) }}
+          style={{ ...(chosen === undefined ? {} : { height: fit(chosen) }), ...dimmed(part.id) }}
           onContextMenu={editable ? onMenu((at) => menu.open(at, removeItem(part.id))) : undefined}
         >
           <Shift session={railSession} still={still(part.id)}>
@@ -1150,11 +1171,11 @@ export function RailPlace({
       <section
         key={module.id}
         ref={keep(module.id)}
-        hidden={hidden}
         aria-label={module.title}
         data-module={module.id}
         data-drag-item={module.id}
         className="pane relative flex flex-none flex-col gap-2 p-3"
+        style={dimmed(module.id)}
         onContextMenu={editable ? onMenu((at) => menu.open(at, removeItem(module.id))) : undefined}
       >
         <Shift session={railSession} still={still(module.id)}>
@@ -1177,70 +1198,101 @@ export function RailPlace({
       </section>
     );
   };
-  const kept = origin?.elements.find((item) => item.id === drag?.id);
-  const stacked = frameWidth !== null && shown.length > 1 && frameWidth < shown.length * railColumnMin * factor + (shown.length - 1) * railColumnGap;
-  const lastShown = shown.at(-1)?.index;
   const adds = removed.length + removedParts.length > 0;
-  return (
-    <>
-      <div ref={frame} data-testid="rail-columns" data-stacked={stacked ? '' : undefined} className={`relative flex min-h-0 flex-1 gap-2.5 ${stacked ? 'flex-col overflow-y-auto [scrollbar-gutter:stable]' : ''}`}>
-        {shown.map((column, order) => {
-          const left = shown[order - 1];
-          const pair = left === undefined ? 0 : (sizes[left.index] ?? 0) + (sizes[column.index] ?? 0);
-          const least = railColumnMin * factor;
+  const anyShown = (node: RailNode): boolean => leavesOf(node).some(shows);
+  const stacked = frameWidth !== null && count > 1 && frameWidth < count * railColumnMin * factor + (count - 1) * railColumnGap;
+  const addButton = (path: number[]) =>
+    editable &&
+    drag === null &&
+    adds && (
+      <div className="flex flex-none items-center gap-2">
+        <button type="button" onClick={addTo(path)} className="btn btn-secondary min-w-0 flex-none">
+          Add module
+        </button>
+      </div>
+    );
+  const rowOf = (split: RailSplit, path: number[], bounded: boolean): ReactNode => {
+    const kids = split.items.flatMap((item, index) => (anyShown(item) ? [{ item, index, key: [...path, index].join('.') }] : []));
+    return kids.map(({ item, index, key }, order) => {
+      const left = kids[order - 1];
+      const pair = left === undefined ? 0 : (sizes[left.key] ?? 0) + (sizes[key] ?? 0);
+      const least = railColumnMin * factor;
+      return (
+        <div key={key} data-rail-column={key} style={{ flex: stacked ? 'none' : `${split.sizes[index] ?? 1} 1 0px` }} className="relative flex min-h-0 min-w-0 flex-col">
+          {editable && left !== undefined && !stacked && (
+            <ResizeEdge
+              label={`Width of rail column ${[...path.map((step) => step + 1), order + 1].join('.')}`}
+              side="left"
+              size={Math.round(sizes[key] ?? 0)}
+              limits={{ min: least, max: Math.max(least, pair - least), initial: pair / 2 }}
+              onDrag={(size) => setResized(size === null || tree === null ? null : resizePair(tree, path, left.index, index, pair > 0 ? (pair - size) / pair : null))}
+              onSize={(size) => tree !== null && change(resizePair(tree, path, left.index, index, size === null || pair === 0 ? null : (pair - size) / pair))}
+              className="absolute inset-y-0 -left-2 z-10 w-1.5"
+            />
+          )}
+          {columnOf(item, [...path, index], bounded && !stacked)}
+        </div>
+      );
+    });
+  };
+  const columnOf = (node: RailNode, path: number[], bounded: boolean): ReactNode => {
+    const items = isSplit(node) ? node.items.map((item, index) => ({ item, index, size: node.sizes[index] ?? null })) : [{ item: node, index: -1, size: null }];
+    return (
+      <div className={`flex min-h-0 flex-1 flex-col gap-2 ${bounded ? 'overflow-y-auto [scrollbar-gutter:stable]' : ''}`}>
+        {items.map(({ item, index, size }) => {
+          if (!isSplit(item)) {
+            const shown = found.get(item);
+            return shown === undefined ? null : element(shown);
+          }
+          if (!anyShown(item)) return null;
+          const rowPath = [...path, index];
+          const key = rowPath.join('.');
+          const fixed = stacked ? null : size;
+          const fills = fixed === null && bounded;
           return (
             <div
-              key={column.index}
-              data-rail-column={column.index}
-              style={{ flex: stacked ? 'none' : `${column.width ?? 1} 1 0px` }}
-              className="relative flex min-h-0 min-w-0 flex-col"
-              onContextMenu={editable && columns.length > 1 ? onMenu((at) => menu.open(at, [{ id: 'remove-column', label: 'Remove column', run: () => change(removeColumn(columns, column.index)) }], 'Column menu')) : undefined}
+              key={`row ${key}`}
+              ref={keepRow(key)}
+              data-rail-row={key}
+              style={fixed !== null ? { height: fixed, flex: 'none' } : fills ? { flex: '1 1 auto', minHeight: index === 0 ? `max(${railRowMin}px, 50%)` : railRowMin } : { flex: 'none' }}
+              className={`relative flex min-w-0 ${stacked ? 'flex-col gap-2' : 'gap-2.5'}`}
             >
-              {editable && left !== undefined && !stacked && (
-                <ResizeEdge
-                  label={`Width of rail column ${order + 1}`}
-                  side="left"
-                  size={Math.round(sizes[column.index] ?? 0)}
-                  limits={{ min: least, max: Math.max(least, pair - least), initial: pair / 2 }}
-                  onDrag={(size) => setResized(size === null ? null : resizePair(columns, left.index, column.index, pair > 0 ? (pair - size) / pair : null))}
-                  onSize={(size) => change(resizePair(columns, left.index, column.index, size === null || pair === 0 ? null : (pair - size) / pair))}
-                  className="absolute inset-y-0 -left-2 z-10 w-1.5"
-                />
+              {rowOf(item, rowPath, fixed !== null || fills)}
+              {editable && !stacked && (
+                <div className="absolute inset-x-0 -bottom-2 z-10 h-1.5" onPointerEnter={remeasure} onFocus={remeasure}>
+                  <ResizeEdge
+                    label={`Height of rail row ${rowPath.map((step) => step + 1).join('.')}`}
+                    side="bottom"
+                    size={Math.round(fixed === null ? (rows.current.get(key)?.getBoundingClientRect().height ?? railRowMin * factor) : fixed * factor)}
+                    limits={{ min: railRowMin * factor, max: railRowMax * factor, initial: railRowMin * factor }}
+                    onDrag={(height) => setResized(height === null || tree === null ? null : setSize(tree, path, index, height / factor))}
+                    onSize={(height) => tree !== null && change(setSize(tree, path, index, height === null ? null : Math.round(height / factor)))}
+                    className="h-full w-full"
+                  />
+                </div>
               )}
-              <div className={`flex min-h-0 flex-1 flex-col gap-2 ${stacked ? '' : 'overflow-y-auto [scrollbar-gutter:stable]'}`}>
-                {column.elements.map((item) =>
-                  item.id === drag?.id ? (
-                    <div key="drag-slot" aria-hidden="true" data-testid="drag-slot" data-target={moved ? '' : undefined} className="drag-slot" style={{ height: fresh === null ? drag.height : 0, opacity: fresh === null ? 1 : 0 }} />
-                  ) : (
-                    element(item, false)
-                  ),
-                )}
-                {kept !== undefined && origin?.index === column.index && element(kept, true)}
-                {editable && column.items.length === 0 && <p className="drop-empty flex flex-none items-center justify-center p-3 text-center text-faint">Drag a module here</p>}
-                {editable && drag === null && (adds || (column.index === lastShown && columns.length < railColumnLimit)) && (
-                  <div className="flex flex-none items-center gap-2">
-                    {adds && (
-                      <button type="button" onClick={addTo(column.index)} className="btn btn-secondary min-w-0 flex-none">
-                        Add module
-                      </button>
-                    )}
-                    {column.index === lastShown && columns.length < railColumnLimit && (
-                      <button type="button" aria-label="Add a column" title="Add a column" onClick={() => change(addColumn(columns))} className="btn btn-plain ml-auto w-[34px] flex-none border-line2 px-0">
-                        <Icon name="plus" />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
             </div>
           );
         })}
-        {drag !== null && columns.length < railColumnLimit && (
-          <>
-            <div aria-hidden="true" data-drop-edge="left" data-target={fresh === 0 ? '' : undefined} className="drop-edge left-0" />
-            <div aria-hidden="true" data-drop-edge="right" data-target={fresh !== null && fresh > 0 ? '' : undefined} className="drop-edge right-0" />
-          </>
+        {addButton(path)}
+      </div>
+    );
+  };
+  const root = tree !== null && anyShown(tree) ? tree : null;
+  const preview = drag?.place ?? null;
+  const zones: RailSide[] = count < railColumnLimit ? ['left', 'right', 'top', 'bottom'] : ['top', 'bottom'];
+  return (
+    <>
+      <div ref={frame} data-testid="rail-columns" data-stacked={stacked ? '' : undefined} className={`relative flex min-h-0 flex-1 ${stacked ? 'flex-col overflow-y-auto [scrollbar-gutter:stable]' : 'overflow-clip'}`}>
+        {root !== null && isSplit(root) && root.dir === 'row' ? (
+          <div className={`flex min-w-0 ${stacked ? 'flex-none flex-col gap-2' : 'min-h-0 flex-1 gap-2.5'}`}>{rowOf(root, [], true)}</div>
+        ) : (
+          <div data-rail-column="" className={`relative flex min-w-0 flex-col ${stacked ? 'flex-none' : 'min-h-0 flex-1'}`}>
+            {columnOf(root ?? emptyRail, [], !stacked)}
+          </div>
         )}
+        {drag !== null && zones.map((side) => <div key={side} aria-hidden="true" data-drop-edge={side} data-target={preview !== null && 'edge' in preview.drop && preview.drop.edge === side ? '' : undefined} className="drop-edge" />)}
+        {preview !== null && <div data-testid="drop-preview" data-zone={preview.zone} className="pointer-events-none absolute z-40 rounded-[3px] border border-acc bg-acc/15 motion-safe:transition-all motion-safe:duration-100" style={preview.rect} />}
       </div>
       {menu.menu}
     </>

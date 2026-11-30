@@ -6,8 +6,8 @@ import { shared, type Legend, type Overlap, type PulseView } from './shared.ts';
 
 const pulsePath = 'M3 12h4l3-8 4 16 3-8h4';
 const reducedQuery = '(prefers-reduced-motion: reduce)';
-const sessionDefault = '--acc';
-const allDefault = '--chart-1';
+const sessionDefault = '--model-2';
+const allDefault = '--red';
 const palette = [
   { value: '--acc', name: 'Orange' },
   { value: '--model-2', name: 'Amber' },
@@ -142,7 +142,7 @@ function Cell({ label, value, forms, title, series, color, scale, FitRow }: { la
       <span className="slot-icon" aria-hidden="true">
         <Icon />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col self-stretch py-1" title={title}>
+      <span className="flex min-w-0 flex-1 flex-col self-stretch py-1" data-hover={title}>
         {forms === null ? (
           <span className="flex min-w-0 items-baseline gap-2">
             <span className="type-status-label min-w-0 flex-1 truncate">{label}</span>
@@ -280,7 +280,7 @@ export default defineUi(shared, (api) => {
       });
     };
     return (
-      <div className="flex min-h-[70px] flex-1 flex-col gap-2 font-mono text-[11px] leading-[16px]" title={[...(showSession ? [sessionHint] : []), ...(showAll ? [allHint] : [])].join('\n\n')} onContextMenu={menu}>
+      <div className="flex min-h-[70px] flex-1 flex-col gap-2 font-mono text-[11px] leading-[16px]" data-hover={[...(showSession ? [sessionHint] : []), ...(showAll ? [allHint] : [])].join('\n\n')} onContextMenu={menu}>
         <div className={`flex gap-x-4 gap-y-1 ${legendLayouts[legend]}`}>
           {showSession && <Rate color={sessionColor} name="This Session" tool={tool} rate={session} />}
           {showAll && <Rate color={allColor} name="All Sessions" tool={all === undefined || all.busy === 0 ? null : busyText(all.busy)} rate={all === undefined ? '…' : `${allNow?.rate ?? 0} tok/s`} />}

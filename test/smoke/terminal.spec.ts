@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const shownScreen = (page: Page) => page.locator('[data-testid="terminal"]:visible .xterm-rows');
@@ -12,7 +12,7 @@ async function run(page: Page, command: string): Promise<void> {
 }
 
 test('Ctrl+` opens the terminal pane with a PowerShell with no security policy error, echo runs in two Terminals, and both screens come back after a Tab switch and a reload', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   instance.seedFakeEngine();
   instance.build();
   let harness: HarnessWindow | undefined;
@@ -36,7 +36,7 @@ test('Ctrl+` opens the terminal pane with a PowerShell with no security policy e
     await page.screenshot({ path: path.join(repo, 'test-results', 'terminal-pane-first.png') });
     expect(policyErrors).toEqual([]);
 
-    await page.keyboard.press('Control+Shift+T');
+    await pane.getByRole('button', { name: 'New Terminal', exact: true }).click();
     await expect(pane.getByRole('tab')).toHaveCount(2);
     await run(page, "echo ('second'+'-screen')");
     await expect(shownScreen(page)).toContainText('second-screen');

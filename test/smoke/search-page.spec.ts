@@ -25,7 +25,7 @@ test('typing in the search box opens the Search page, a result opens its Session
     let page = harness.page;
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
     const box = page.getByRole('searchbox', { name: 'Search Sessions' });
-    await expect(page.getByTestId('top-module').locator('kbd')).toHaveText('Ctrl+T');
+    await expect(page.getByTestId('top-module').locator('kbd')).toHaveText('Ctrl+,');
 
     await box.press('z', { timeout: 10000 });
     const main = page.getByRole('searchbox', { name: 'Main box' });

@@ -7,13 +7,14 @@ import type { AppRecords } from '../app-data/app-records.ts';
 import { callEach } from '../listeners.ts';
 import type { CoreSessionStates } from './session-states.ts';
 
-export type WindowView = { focused: boolean; away: boolean; window?: string };
+export type WindowView = { focused: boolean; away: boolean; window?: string; input?: number };
 
 export type Seen = CoreSessionStates & {
   view(window: object, view: WindowView | null): void;
   reload(): void;
   away(): boolean;
   focused(): boolean;
+  lastInput(): number;
   subscribeAway(listener: (away: boolean) => void): () => void;
   mark(sessionId: string, action: SeenAction): void;
 };
@@ -191,6 +192,7 @@ export function openSeen(options: SeenOptions): Seen {
     reload: load,
     away: () => away,
     focused: () => [...windows.values()].some((view) => view.focused),
+    lastInput: () => Math.max(0, ...[...windows.values()].map((view) => view.input ?? 0)),
     subscribeAway(listener) {
       awayListeners.add(listener);
       return () => awayListeners.delete(listener);

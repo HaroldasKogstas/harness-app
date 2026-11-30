@@ -77,14 +77,13 @@ export type TerminalTabProps = {
   onOpen(): void;
   onRunAgain(): void;
   onClose(): void;
-  onNewTab(): void;
   onInput(id: string, data: string): void;
   onResize(id: string, cols: number, rows: number): void;
   onWake(id: string, cols: number, rows: number): void;
   View?: ComponentType<XtermProps>;
 };
 
-export function TerminalTab({ terminal, command, windowsEnd = false, outputs, focus, onOpen, onRunAgain, onClose, onNewTab, onInput, onResize, onWake, View = XtermView }: TerminalTabProps) {
+export function TerminalTab({ terminal, command, windowsEnd = false, outputs, focus, onOpen, onRunAgain, onClose, onInput, onResize, onWake, View = XtermView }: TerminalTabProps) {
   const missing = terminal === undefined;
   const wait = useAnswerWait(terminal === undefined ? null : `${terminal.id}|${terminal.line ?? ''}|${terminal.code ?? ''}`, shellStartMs);
   useEffect(() => {
@@ -98,7 +97,7 @@ export function TerminalTab({ terminal, command, windowsEnd = false, outputs, fo
   };
   const ended = terminal?.code != null;
   const again = command !== '' && (missing || terminal.line === undefined);
-  const handlers: KeyHandlers = { 'terminal.close': () => onClose(), 'terminal.new': () => onNewTab(), 'terminal.hide': () => {} };
+  const handlers: KeyHandlers = { 'terminal.close': () => onClose(), 'terminal.hide': () => {} };
   return (
     <section data-testid="terminal-tab" aria-label="Terminal Tab" className="flex min-h-0 flex-1 flex-col">
       <Zoomed panel="terminal" className="flex min-h-0 flex-1 flex-col">

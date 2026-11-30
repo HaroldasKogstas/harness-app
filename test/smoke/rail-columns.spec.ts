@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '00000000-0000-4000-8000-000000000000';
 
 type Box = { x: number; y: number; width: number; height: number };
+
+type Tree = string | { dir: 'row' | 'column'; items: Tree[]; sizes: Array<number | null> };
 
 async function boxOf(locator: Locator): Promise<Box> {
   const box = await locator.boundingBox();
@@ -19,6 +21,10 @@ const columnOf = (page: Page, name: string): Promise<string | null> =>
   page.getByTestId('rail').getByRole('region', { name }).evaluate((element) => element.closest<HTMLElement>('[data-rail-column]')?.dataset.railColumn ?? null);
 
 const shownColumns = (page: Page): Promise<string[]> => page.getByTestId('rail').locator('[data-rail-column]').evaluateAll((columns) => columns.map((column) => (column as HTMLElement).dataset.railColumn ?? ''));
+
+const leaves = (tree: Tree): string[] => (typeof tree === 'string' ? [tree] : tree.items.flatMap(leaves));
+
+const columnsOf = (tree: Tree | undefined): string[][] => (tree === undefined || typeof tree === 'string' || tree.dir !== 'row' ? [] : tree.items.map(leaves));
 
 async function expectGhostFollows(page: Page, source: Box, grip: Box, to: { x: number; y: number }): Promise<void> {
   const start = { x: grip.x + 30, y: grip.y + grip.height / 2 };
@@ -36,8 +42,8 @@ async function expectGhostFollows(page: Page, source: Box, grip: Box, to: { x: n
   }
 }
 
-test('the rail splits into columns: the Map left and the Modules right, a drag moves a Module between columns and to a new column, a border drag sets the widths, all of it stays after a reload, and the ghost follows the pointer at any rail zoom', async () => {
-  const instance = await createTestInstance();
+test('the rail is a tree of rows and columns: a drag puts a Module under another, makes a new column at an edge and a full-width row at the bottom, a border drag sets the widths, all of it stays after a reload, and the ghost follows the pointer at any rail zoom', async () => {
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -51,7 +57,7 @@ test('the rail splits into columns: the Map left and the Modules right, a drag m
     const map = rail.getByRole('region', { name: 'Map' });
     const context = rail.getByRole('region', { name: 'Context' });
     const contextTitle = context.getByRole('button').first();
-    const settings = (): unknown => (JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')) as { railLayout?: unknown }).railLayout;
+    const settings = (): Tree | undefined => (JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')) as { railTree?: Tree }).railTree;
     const shot = (name: string) => page.screenshot({ path: path.join(repo, 'test-results', name) });
 
     await expect(rail.getByRole('region', { name: 'Environment' })).toContainText('This PC', { timeout: 15000 });
@@ -63,17 +69,15 @@ test('the rail splits into columns: the Map left and the Modules right, a drag m
     await shot('ux3-rail-two-columns.png');
 
     const mapBox = await boxOf(map);
-    const columns = await boxOf(rail.getByTestId('rail-columns'));
-    await expectGhostFollows(page, await boxOf(context), await boxOf(contextTitle), { x: mapBox.x + mapBox.width / 2, y: Math.min(mapBox.y + mapBox.height + 40, columns.y + columns.height - 60) });
-    await expect(page.getByTestId('drag-slot')).toHaveAttribute('data-target', '');
-    expect(await page.getByTestId('drag-slot').evaluate((slot) => slot.closest<HTMLElement>('[data-rail-column]')?.dataset.railColumn)).toBe('0');
-    await expect(context).toBeHidden();
+    await expectGhostFollows(page, await boxOf(context), await boxOf(contextTitle), { x: mapBox.x + mapBox.width / 2, y: mapBox.y + mapBox.height - 20 });
+    await expect(page.getByTestId('drop-preview')).toHaveAttribute('data-zone', 'bottom');
+    await expect(context).toBeVisible();
     await page.waitForTimeout(300);
     await shot('ux3-rail-drag.png');
     await page.mouse.up();
     await expect(page.getByTestId('drag-ghost')).toHaveCount(0);
-    await expect(page.getByTestId('drag-slot')).toHaveCount(0);
-    await expect.poll(settings).toEqual([['lot-map.map', 'session-rail.context', 'flame-chart.flame'], ['session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs']]);
+    await expect(page.getByTestId('drop-preview')).toHaveCount(0);
+    await expect.poll(() => columnsOf(settings())).toEqual([['lot-map.map', 'session-rail.context', 'flame-chart.flame'], ['session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs']]);
     expect(await columnOf(page, 'Context')).toBe('0');
 
     const frame = await boxOf(rail.getByTestId('rail-columns'));
@@ -83,7 +87,7 @@ test('the rail splits into columns: the Map left and the Modules right, a drag m
     await page.mouse.move(frame.x + frame.width - 8, frame.y + frame.height / 2, { steps: 12 });
     await expect(rail.locator('[data-drop-edge="right"]')).toHaveAttribute('data-target', '');
     await page.mouse.up();
-    await expect.poll(settings).toEqual([['lot-map.map', 'flame-chart.flame'], ['session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs'], ['session-rail.context']]);
+    await expect.poll(() => columnsOf(settings())).toEqual([['lot-map.map', 'flame-chart.flame'], ['session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs'], ['session-rail.context']]);
     expect(await shownColumns(page)).toEqual(['0', '1', '2']);
 
     const edge = page.getByRole('separator', { name: 'Width of rail column 2' });
@@ -95,27 +99,42 @@ test('the rail splits into columns: the Map left and the Modules right, a drag m
     await page.mouse.move(at.x + at.width / 2 + 60, at.y + 200, { steps: 6 });
     await page.mouse.up();
     await expect.poll(async () => Math.abs((await boxOf(left)).width - before - 60)).toBeLessThan(2);
-    const widths = await rail.locator('[data-rail-column]').evaluateAll((columns) => columns.map((column) => Math.round(column.getBoundingClientRect().width)));
     await shot('ux3-rail-three-columns.png');
 
+    const environment = rail.getByRole('region', { name: 'Environment' });
+    const envTitle = await boxOf(environment.getByRole('button').first());
+    const whole = await boxOf(rail.getByTestId('rail-columns'));
+    await page.mouse.move(envTitle.x + 30, envTitle.y + envTitle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(whole.x + whole.width / 2, whole.y + whole.height - 6, { steps: 12 });
+    await expect(rail.locator('[data-drop-edge="bottom"]')).toHaveAttribute('data-target', '');
+    await page.mouse.up();
+    await expect.poll(() => settings()).toMatchObject({ dir: 'column', items: [{ dir: 'row' }, 'session-rail.environment'] });
+    await expect.poll(async () => (await boxOf(environment)).width).toBeGreaterThan(whole.width - 30);
+    const widths = await rail.locator('[data-rail-column]').evaluateAll((columns) => columns.map((column) => Math.round(column.getBoundingClientRect().width)));
+    await shot('ux3-rail-bottom-row.png');
+
     await page.reload();
-    await expect(rail.getByRole('region', { name: 'Environment' })).toBeVisible({ timeout: 15000 });
-    expect(await columnOf(page, 'Context')).toBe('2');
+    await expect(environment).toBeVisible({ timeout: 15000 });
+    expect(await columnOf(page, 'Context')).toBe('0.2');
+    expect((await boxOf(environment)).width).toBeGreaterThan(whole.width - 30);
     await expect.poll(() => rail.locator('[data-rail-column]').evaluateAll((columns) => columns.map((column) => Math.round(column.getBoundingClientRect().width)))).toEqual(widths);
 
     const remove = async (name: string): Promise<void> => {
       await rail.getByRole('region', { name }).getByRole('heading', { name }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Remove' }).click();
     };
+    await remove('Environment');
+    await expect(environment).toHaveCount(0);
+    await expect.poll(() => shownColumns(page)).toEqual(['0', '1', '2']);
     await remove('Map');
     await expect(map).toHaveCount(0);
-    expect(await shownColumns(page)).toEqual(['0', '1', '2']);
     await remove('Timeline');
     await expect.poll(() => shownColumns(page)).toEqual(['0', '1']);
     await rail.locator('[data-rail-column="0"]').getByRole('button', { name: 'Add module' }).click();
     await page.getByRole('menu', { name: 'Add module' }).getByRole('menuitem', { name: 'Map' }).click();
     await expect.poll(() => columnOf(page, 'Map')).toBe('0');
-    await expect.poll(settings).toEqual([['session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs', 'lot-map.map'], ['session-rail.context']]);
+    await expect.poll(() => columnsOf(settings())).toEqual([['session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs', 'lot-map.map'], ['session-rail.context']]);
 
     await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: { rail: 150 } });
     await expect.poll(() => rail.locator('[data-panel="rail"]').first().evaluate((element) => element.currentCSSZoom)).toBe(1.5);

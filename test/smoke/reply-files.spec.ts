@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo, type TestInstance } from '../helpers/instance.ts';
 import { solidPng } from '../helpers/png.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
@@ -25,7 +25,7 @@ function writeSession(instance: TestInstance, sessionId: string, folder: string,
 const reply = (uuid: string, content: unknown[], stop: string | null): Record<string, unknown> => ({ uuid, type: 'assistant', message: { id: `msg_${uuid}`, role: 'assistant', model: 'claude-opus-5-5', content, stop_reason: stop } });
 
 test('a reply that names a screenshot in inline code shows its thumbnail, and the path is a link: a click, a double-click, and Enter open the Large view, a right-click opens the Path menu, and a missing path stays plain code', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     fs.mkdirSync(shots, { recursive: true });

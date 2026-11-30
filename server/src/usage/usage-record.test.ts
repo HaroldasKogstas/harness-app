@@ -1037,7 +1037,6 @@ test('the stats give each rule of the other stats over the range, the heatmap an
         { limit: 'five_hour', name: '5-hour limit', end: resetOne, percent: 40 },
         { limit: 'five_hour', name: '5-hour limit', end: resetTwo, percent: 5 },
       ],
-      words: expect.anything(),
     });
   });
 
@@ -1099,9 +1098,9 @@ test('a reply text that a copy carries into a second transcript counts once, and
   expect(again.totals(id(1)).words.claude).toEqual({ words: 0, chars: 0 });
 });
 
-test('the stats give the words and characters of the range', async () => {
+test('the word sums give the words and characters of the range', async () => {
   const record = await startAfter(() => writeLines(transcriptPath(id(1)), wordsSession()));
-  expect(record.stats({ from: time(0), to: time(3) }).words).toEqual({ you: { words: 4, chars: 21 }, claude: { words: 4, chars: 17 } });
+  expect(record.wordSums({ from: time(0), to: time(3), per: 'year' }).buckets).toEqual([{ start: expect.any(Number), you: expect.objectContaining({ words: 4, chars: 21 }), claude: expect.objectContaining({ words: 4, chars: 17 }) }]);
 });
 
 test('a record from before the word counts fills the words one time, with no other change', async () => {
@@ -1136,7 +1135,8 @@ test('your words leave out the system reminders that the app puts into a Prompt,
   );
 
   expect(record.totals(id(1)).words).toEqual({ you: { words: 3, chars: 14 }, claude: { words: 2, chars: 13 } });
-  expect(record.stats({ from: 0, to: time(day) }).words).toEqual(record.totals(id(1)).words);
+  const [bucket] = record.wordSums({ from: 0, to: time(day), per: 'year' }).buckets;
+  expect({ you: { words: bucket?.you.words, chars: bucket?.you.chars }, claude: { words: bucket?.claude.words, chars: bucket?.claude.chars } }).toEqual(record.totals(id(1)).words);
 });
 
 test('a record from an older word rule counts the words again one time', async () => {

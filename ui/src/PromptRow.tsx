@@ -15,20 +15,21 @@ export const nextMode = (mode: string | null): (typeof permissionModes)[number] 
 
 export const tokens = (size: number): string => (size >= 1000 ? `${Math.round(size / 1000)}k` : String(size));
 
-function Frame({ wide = false, onClose, children }: { wide?: boolean; onClose(): void; children: ReactNode }) {
+function Frame({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose(): void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useOpenToRoom(ref);
   usePopup(onClose, () => [ref.current?.parentElement]);
   return (
     <div ref={ref} className={`absolute bottom-full left-0 z-20 mb-1.5 flex flex-col overflow-y-auto rounded-[3px] border border-line2 bg-raised py-1 shadow-(--shadow-float) ${wide ? 'w-64' : 'min-w-56'}`}>
+      <div className="flex-none px-3 pt-0.5 pb-1 text-[12px] text-faint">{title}</div>
       {children}
     </div>
   );
 }
 
-function Menu({ label, options, current, onPick, onClose }: { label: string; options: readonly string[]; current: string; onPick(value: string): void; onClose(): void }) {
+function Menu({ title, label, options, current, onPick, onClose }: { title: string; label: string; options: readonly string[]; current: string; onPick(value: string): void; onClose(): void }) {
   return (
-    <Frame onClose={onClose}>
+    <Frame title={title} onClose={onClose}>
       <div role="listbox" aria-label={label}>
         {options.map((option) => (
           <div
@@ -97,7 +98,7 @@ function ModelMenu({ models, current, onPick, onClose, children }: { models: Mod
     </div>
   );
   return (
-    <Frame wide onClose={onClose}>
+    <Frame title="Model" wide onClose={onClose}>
       <div ref={list} role="listbox" aria-label="Models">
         {models.top.map((model) => row(model, false))}
         {models.more.length > 0 && (
@@ -163,7 +164,7 @@ export function PromptRow({
       {waiting && <Wait text="Reading the model and the mode…" className="absolute inset-y-0 left-0 font-mono text-[11px]" />}
       <span className={place} aria-hidden={waiting || undefined}>
         {chip('mode', 'Permission mode', shown('permissionMode'))}
-        {open === 'mode' && <Menu label="Permission modes" options={permissionModes} current={shown('permissionMode')} onPick={(mode) => pick({ permissionMode: mode as (typeof permissionModes)[number] })} onClose={close} />}
+        {open === 'mode' && <Menu title="Permission mode" label="Permission modes" options={permissionModes} current={shown('permissionMode')} onPick={(mode) => pick({ permissionMode: mode as (typeof permissionModes)[number] })} onClose={close} />}
       </span>
       <span className={place} aria-hidden={waiting || undefined}>
         {chip('model', 'Model', modelName(shown('model'), models))}
@@ -184,7 +185,7 @@ export function PromptRow({
       </span>
       <span className={place} aria-hidden={waiting || undefined}>
         {chip('effort', 'Effort', shown('effort'))}
-        {open === 'effort' && <Menu label="Effort levels" options={effortLevels} current={shown('effort')} onPick={(effort) => pick({ effort: effort as (typeof effortLevels)[number] })} onClose={close} />}
+        {open === 'effort' && <Menu title="Effort" label="Effort levels" options={effortLevels} current={shown('effort')} onPick={(effort) => pick({ effort: effort as (typeof effortLevels)[number] })} onClose={close} />}
       </span>
       <span data-testid="attach-place" className="contents" />
     </div>

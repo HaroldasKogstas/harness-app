@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = 'c4a7e000-0000-4000-8000-0000000000e1';
@@ -36,7 +36,7 @@ function transcript(): string {
 }
 
 test('each sent Prompt has the accent edge of the Final reply, mirrored on its right, whole at each window size and main zoom', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -63,7 +63,7 @@ test('each sent Prompt has the accent edge of the Final reply, mirrored on its r
       }, { width, height });
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
       for (const zoom of [67, 100, 150]) {
-        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? undefined : { main: zoom } });
+        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? {} : { main: zoom } });
         await expect.poll(() => chat.getByTestId('chat-scroll').evaluate((element) => Math.round(element.currentCSSZoom * 100))).toBe(zoom);
         const at = `${width}x${height} at ${zoom} %`;
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -91,7 +91,7 @@ test('each sent Prompt has the accent edge of the Final reply, mirrored on its r
     }
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1400, 800));
-    await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: undefined });
+    await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: {} });
     await chat.getByTestId('prompt').nth(2).evaluate((element) => element.scrollIntoView({ block: 'start' }));
     await chat.getByTestId('chat-scroll').screenshot({ path: path.join(repo, 'test-results', 'a4-prompt-edge-long.png') });
     await chat.getByTestId('chat-scroll').evaluate((element) => {

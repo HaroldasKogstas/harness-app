@@ -10,7 +10,7 @@ import { createGrants, type Grants } from './grants.ts';
 import { migrations } from './migrations.ts';
 import { createSentPrompts, type SentPrompts } from './sent-prompts.ts';
 import { createCoreServices } from './services.ts';
-import { createSession, toolUseTime, type Session, type SessionLaunch, type SessionOptions } from './session.ts';
+import { createSession, hasTranscript, toolUseTime, type Session, type SessionLaunch, type SessionOptions } from './session.ts';
 import type { CoreSessionList } from './sessions/session-list.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 import { openSessionStates, type CoreSessionStates } from './states/session-states.ts';
@@ -165,10 +165,32 @@ describe('engine driver on the fake Engine', () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(seen.find((event) => event.type === 'stopped')).toMatchObject({ reason: expect.stringContaining('The Engine stopped:') });
       expect(seen.some((event) => event.type === 'ready')).toBe(false);
+      expect(current.live()).toBeNull();
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  test('a resume of a Session with no transcript starts the Engine as a new Session with the same ID, so a Prompt that never reached the model can go again', async () => {
+    writeRun();
+    fs.writeFileSync(path.join(claudeDir, 'fake-resume-fails'), '');
+    const id = '5e55a0f1-0000-4000-8000-0000000000da';
+    const current = start(undefined, undefined, { sessionId: id, allowedTools: [] }, { hasTranscript: () => false });
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+    expect(sessionIdOf(spawned[0])).toBe(id);
+    expect(spawned[0]?.args.some((arg) => arg.startsWith('--resume'))).toBe(false);
+    expect(fs.existsSync(transcriptOf(id))).toBe(true);
+  });
+
+  test('hasTranscript finds a transcript of the Session in any Project folder of the Claude folder', () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000db';
+    expect(hasTranscript(claudeDir, id)).toBe(false);
+    fs.mkdirSync(path.join(claudeDir, 'projects', 'C--work-demo'), { recursive: true });
+    expect(hasTranscript(claudeDir, id)).toBe(false);
+    fs.writeFileSync(path.join(claudeDir, 'projects', 'C--work-demo', `${id}.jsonl`), '');
+    expect(hasTranscript(claudeDir, id)).toBe(true);
   });
 
   test('busy is true while a turn runs and false after it', async () => {
@@ -207,6 +229,19 @@ describe('engine driver on the fake Engine', () => {
     expect(spawned[0]?.cwd).toBe(cwd);
     expect([valueOf('--model'), valueOf('--effort'), valueOf('--permission-mode'), valueOf('--add-dir')]).toEqual(['sonnet', 'high', 'acceptEdits', extra]);
     expect(written.join('')).toContain('"title":"Fix the motor"');
+  });
+
+  test('the view has the mode that the Engine reports; when the Engine left the mode of the Session, the next Prompt asks for that mode again', async () => {
+    writeRun((record) => (record.line.type === 'system' && record.line.subtype === 'init' ? { ...record, line: { ...record.line, permissionMode: 'default' } } : record));
+    const current = start(undefined, { model: null, effort: null, permissionMode: 'auto', additionalDirectories: [], title: null });
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+    expect(current.view().mode).toBe('default');
+    expect(written.join('')).not.toContain('"set_permission_mode"');
+    current.send([{ kind: 'text', text: 'Go on' }]);
+    await expect.poll(() => written.join('')).toMatch(/"subtype":"set_permission_mode","mode":"auto"/);
+    current.change({ permissionMode: 'acceptEdits' });
+    expect(current.view().mode).toBe('acceptEdits');
   });
 
   test('a resume does not pass the title of the New Session page again, so a later rename stays', async () => {
@@ -663,7 +698,7 @@ describe('engine driver on the fake Engine', () => {
     await until(current, 'idle');
     store.close();
     store = openSideStore(dataDir, migrations);
-    const services = createCoreServices(noWatcher, noSessions, createSentPrompts(store.db), { list: () => [], subscribe: () => () => {} }, noRegistry, statesFor(), { usage: { totals: () => ({ input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: 0, linesAdded: 0, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), sums: () => ({ buckets: [], projects: [], sessions: [], noPrice: [] }), stats: () => ({ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [], words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), heatmap: () => [], ranks: () => ({ models: [], projects: [] }), partialBefore: () => null, progress: () => ({ filling: false, done: 0, total: 0 }), onChange: () => () => {} }, limits: { latest: () => [], subscribe: () => () => {}, failedAt: () => null, subscribeRun: () => () => {} }, pageStates: { get: async () => null, set: async () => {} }, hits: { list: () => [], subscribe: () => () => {} }, context: { get: async () => null, subscribe: () => () => {} } }, noSeen);
+    const services = createCoreServices(noWatcher, noSessions, createSentPrompts(store.db), { list: () => [], subscribe: () => () => {} }, noRegistry, statesFor(), { usage: { totals: () => ({ input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: 0, linesAdded: 0, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), sums: () => ({ buckets: [], projects: [], sessions: [], noPrice: [] }), wordSums: () => ({ buckets: [] }), stats: () => ({ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [] }), heatmap: () => [], ranks: () => ({ models: [], projects: [] }), partialBefore: () => null, progress: () => ({ filling: false, done: 0, total: 0 }), onChange: () => () => {} }, limits: { latest: () => [], subscribe: () => () => {}, failedAt: () => null, subscribeRun: () => () => {} }, pageStates: { get: async () => null, set: async () => {} }, hits: { list: () => [], subscribe: () => () => {} }, context: { get: async () => null, subscribe: () => () => {} } }, noSeen);
     const model = await services.transcripts.readSession(transcriptOf(current.id));
 
     expect(model.lines.filter((line) => line.type === 'user').map((line) => line.kind)).toEqual(['prompt']);
@@ -682,6 +717,27 @@ describe('engine driver on the fake Engine', () => {
 
     expect(current.view().stopReason).toMatch(/plan login/);
     expect(fs.existsSync(transcriptOf(sessionIdOf(spawned[0])))).toBe(false);
+  });
+
+  test('a logged-off Engine ends the live Turn at once, so no Working timer stays and the Session is not busy', async () => {
+    writeRun((record) => {
+      const response = (record.line.response as { response?: { account?: unknown } } | undefined)?.response;
+      if (response?.account !== undefined) response.account = { tokenSource: 'none', apiKeySource: 'none' };
+      return record;
+    });
+    const current = start();
+    const lives: Array<unknown> = [];
+    current.onLive(() => void lives.push(current.live()));
+
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    expect(current.live()).not.toBeNull();
+    await until(current, 'stopped');
+
+    expect(current.view().stopReason).toMatch(/not on the plan login/);
+    expect(current.live()).toBeNull();
+    expect(lives.at(-1)).toBeNull();
+    expect(current.busy()).toBe(false);
+    expect(current.hold()).toBeNull();
   });
 
   test('the login guard stops the Session when system/init shows an API key source', async () => {

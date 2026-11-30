@@ -3,6 +3,7 @@ import { claudeCodeChoice, effortLevels, lastUsedChoice, permissionModes } from 
 import { ListSort } from './list-sort.ts';
 import { defaultActivityPhrases } from './activity-phrases.ts';
 import { videoFits, waterLooks } from './water-looks.ts';
+import { RailTree } from './rail-tree.ts';
 
 export { videoFits, waterLooks, type VideoFit, type WaterLook } from './water-looks.ts';
 
@@ -21,12 +22,14 @@ export function stepPreviewHeight(height: PreviewHeight, step: 'bigger' | 'small
 
 export const defaultZoom: Zoom = 100;
 
+export const defaultWindowZoom: Zoom = 110;
+
 export const ZoomStep = z.enum(['in', 'out', 'reset']);
 
 export type ZoomStep = z.infer<typeof ZoomStep>;
 
 export function stepZoom(zoom: Zoom, step: ZoomStep): Zoom {
-  if (step === 'reset') return defaultZoom;
+  if (step === 'reset') return defaultWindowZoom;
   const index = zoomSteps.indexOf(zoom) + (step === 'in' ? 1 : -1);
   return zoomSteps[Math.min(Math.max(index, 0), zoomSteps.length - 1)] ?? defaultZoom;
 }
@@ -81,13 +84,25 @@ export const Shell = z.enum(['powershell', 'git-bash', 'cmd']);
 
 export type Shell = z.infer<typeof Shell>;
 
-export const defaultRail = ['session-rail.context', 'session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs'];
+export const defaultRail = [
+  'session-rail.context',
+  'session-rail.mcp',
+  'agents.flow',
+  'session-rail.environment',
+  'session-rail.outputs',
+  'session-rail.tasks',
+  'system-monitor.cpu-panel',
+  'system-monitor.memory-panel',
+  'system-monitor.gpu-panel',
+  'system-monitor.disk-panel',
+  'system-monitor.network-panel',
+];
 
 export const mapPart = 'lot-map.map';
 
 export const flamePart = 'flame-chart.flame';
 
-export const defaultRailLayout = [[mapPart, flamePart], defaultRail];
+export const defaultRailLayout = [[flamePart, 'pulse-line.chart', mapPart], defaultRail];
 
 export const defaultRailParts = ['info', mapPart, flamePart];
 
@@ -100,15 +115,21 @@ export const statusRowBreak = '|';
 export const defaultStatusLine = [
   'status-line.session',
   'status-line.git',
-  'status-line.model',
-  'status-line.memory',
-  'status-line.cost',
-  'status-line.session-clock',
-  'status-line.5-hour',
-  'status-line.weekly',
-  statusRowBreak,
   'status-line.context',
   'status-line.tokens',
+  'status-line.characters',
+  'system-monitor.memory',
+  'system-monitor.cpu',
+  'pulse-line.pulse',
+  statusRowBreak,
+  'status-line.weekly',
+  'status-line.fable',
+  'status-line.session-clock',
+  'status-line.cost',
+  'status-line.words',
+  'system-monitor.disk',
+  'system-monitor.gpu',
+  'pulse-line.pulse-all',
 ];
 
 export const moduleSizes = ['1x1', '2x1', '1x2', '2x2'] as const;
@@ -146,10 +167,10 @@ export const Settings = z.object({
   pipeName: z.string().regex(/^\\\\[.?]\\pipe\\/).optional(),
   claudeFolder: z.string().min(1).optional(),
   extensions: z.record(z.string(), z.boolean()).default({}),
-  zoom: z.literal(zoomSteps).default(defaultZoom),
-  panelZoom: PanelZooms.default({}),
+  zoom: z.literal(zoomSteps).default(defaultWindowZoom),
+  panelZoom: PanelZooms.default({ sidebar: 90, rail: 90, main: 90 }),
   mergeTopBar: z.boolean().default(true),
-  tabDesign: z.enum(tabDesigns).default('classic'),
+  tabDesign: z.enum(tabDesigns).default('top-row'),
   grouping: Grouping.default('project'),
   sessionSort: SessionSort.default({ by: 'activity', direction: 'desc' }),
   projectSort: ProjectSort.default('name'),
@@ -168,20 +189,22 @@ export const Settings = z.object({
   snippetLineNumbers: z.boolean().default(false),
   spellCheck: z.boolean().default(true),
   activityPhrases: z.array(z.string()).default(defaultActivityPhrases),
-  spinnerAnimation: z.enum(liveLooks).default('breath'),
-  runningDotAnimation: z.enum(dotLooks).default('breath'),
-  taskbarAnimation: z.enum(taskbarLooks).default('breath'),
+  spinnerAnimation: z.enum(liveLooks).default('morph'),
+  runningDotAnimation: z.enum(dotLooks).default('morph'),
+  taskbarAnimation: z.enum(taskbarLooks).default('morph'),
   glyphWater: z.boolean().default(true),
   glyphWaterLook: z.enum(waterLooks).default('waves-2'),
   thinkingVideo: z.enum(thinkingVideos).default('background'),
   thinkingVideoFit: z.enum(videoFits).default('fill'),
+  thinkingVideoBacking: z.number().int().min(0).max(100).default(40),
   statusLine: z.array(z.string()).default(defaultStatusLine),
   moduleOptions: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   moduleSizes: z.record(z.string(), z.enum(moduleSizes)).default({}),
   railLayout: RailLayout.default(defaultRailLayout),
-  defaultModel: z.string().min(1).default(claudeCodeChoice),
-  defaultEffort: z.enum([claudeCodeChoice, lastUsedChoice, ...effortLevels]).default(claudeCodeChoice),
-  defaultPermissionMode: z.enum([claudeCodeChoice, lastUsedChoice, ...permissionModes]).default(claudeCodeChoice),
+  railTree: RailTree.optional(),
+  defaultModel: z.string().min(1).default(lastUsedChoice),
+  defaultEffort: z.enum([claudeCodeChoice, lastUsedChoice, ...effortLevels]).default(lastUsedChoice),
+  defaultPermissionMode: z.enum([claudeCodeChoice, lastUsedChoice, ...permissionModes]).default(lastUsedChoice),
   defaultShell: Shell.default('powershell'),
   riderPath: z.string().min(1).nullable().default(null),
   keepGoingMinutes: z.number().int().min(1).max(240).default(10),

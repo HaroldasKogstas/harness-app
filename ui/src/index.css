@@ -101,6 +101,12 @@
   --context-buffer: #403e3b;
   --context-free: #3d3d3d;
   --water-veil: rgba(15, 15, 15, .8);
+  --chat-backing: 40%;
+  --chat-veil: color-mix(in srgb, var(--bg) var(--chat-backing), transparent);
+  --chat-halo: color-mix(in srgb, var(--bg) min(100%, calc(var(--chat-backing) * 2.5)), transparent);
+  --chat-bubble: color-mix(in srgb, var(--bubble) var(--chat-backing), transparent);
+  --chat-well: color-mix(in srgb, var(--well) var(--chat-backing), transparent);
+  --chat-code: color-mix(in srgb, var(--active) var(--chat-backing), transparent);
 }
 
 @theme {
@@ -934,6 +940,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
+    left: 0;
     z-index: 20;
     width: 20px;
     border: 1px dashed var(--line2);
@@ -941,10 +948,24 @@
     background: var(--bg);
   }
 
-  .drop-empty {
-    min-height: 80px;
-    border: 1px dashed var(--line2);
-    border-radius: 3px;
+  .drop-edge[data-drop-edge='right'] {
+    left: auto;
+    right: 0;
+  }
+
+  .drop-edge[data-drop-edge='top'],
+  .drop-edge[data-drop-edge='bottom'] {
+    right: 0;
+    width: auto;
+    height: 20px;
+  }
+
+  .drop-edge[data-drop-edge='top'] {
+    bottom: auto;
+  }
+
+  .drop-edge[data-drop-edge='bottom'] {
+    top: auto;
   }
 
   :root[data-dragging],
@@ -2484,21 +2505,12 @@
     box-shadow: 0 0 72px 48px var(--water-veil);
   }
 
-  [data-backed] > :not([data-row]),
-  [data-backed] > [data-row] > * {
-    position: relative;
+  .chat-video > .chat-top {
+    background: var(--chat-veil);
   }
 
-  [data-backed] > :not([data-row])::before,
-  [data-backed] > [data-row] > ::before {
-    content: '';
-    position: absolute;
-    inset: -4px -8px;
-    z-index: -1;
-    border-radius: 6px;
-    background: var(--bg);
-    box-shadow: 0 0 10px 6px var(--bg);
-    pointer-events: none;
+  .chat-video :is([data-backed], [data-testid='activity-line']) {
+    text-shadow: 0 0 1px var(--chat-halo), 0 0 2px var(--chat-halo), 0 0 4px var(--chat-halo), 0 0 8px var(--chat-halo), 0 0 16px var(--chat-halo);
   }
 
   .glyph-water-late {
@@ -2513,6 +2525,27 @@
 }
 
 @layer utilities {
+  .chat-video .bg-bubble {
+    background-color: var(--chat-bubble);
+  }
+
+  .chat-video :is([data-backed] .bg-field, [data-testid='activity-line']) {
+    background-color: var(--chat-veil);
+  }
+
+  .chat-video :is([data-backed], [data-testid='activity-line']) .text-faint {
+    color: var(--muted);
+  }
+
+  .chat-video .bg-well,
+  .chat-video .markdown .code-block {
+    background-color: var(--chat-well);
+  }
+
+  .chat-video .markdown :not(pre) > code {
+    background-color: var(--chat-code);
+  }
+
   :is(.btn-secondary, .strip-button, .hover-lift, :is(button, input).chip):not(:disabled, [aria-disabled='true']):hover {
     border-color: var(--lift-line);
   }

@@ -35,7 +35,7 @@ The Map is a port of [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Vo
 
 ![The Pulse rail part and the Pulse line Modules of the status line](docs/media/pulse.gif)
 
-The Pulse draws the output of a Session as tokens per second, while Claude thinks, writes, and calls tools. The orange line is this Session, and the blue line is all Sessions.
+The Pulse draws the output of a Session as tokens per second, while Claude thinks, writes, and calls tools. One line is this Session, and the other line is all Sessions.
 
 ### Subagents
 
@@ -44,6 +44,36 @@ The Pulse draws the output of a Session as tokens per second, while Claude think
 The Agents page shows each live Session with its tree of Subagents, and what each one does now. In the chat and on the Timeline, each Subagent has its own row.
 
 The Agents page takes its function from [agent-flow](https://github.com/patoles/agent-flow) by patoles, and the look of its flow graph from [zoetrope](https://github.com/furkankly/zoetrope) by furkankly.
+
+### Visuals
+
+![The New Session page with the background animation, then the Thinking video behind the chat](docs/media/visuals.gif)
+
+The New Session page has a field of code characters with slow waves behind it, and a click drops a ripple. When you send the Prompt, a ring spreads from the Send button. While Claude works, the Thinking video plays a clip of the film Whiplash in code characters behind the chat. The Visuals section of the Settings page has more looks, and turns each one off.
+
+### Stats
+
+![The Stats page with the tokens of each day, stacked by model](docs/media/stats.gif)
+
+The Stats page shows the tokens or the cost of each day, stacked by model. A hover on a day shows the models of that day. The page also shows the Limits, the totals, and your activity by hour.
+
+### The Git page
+
+![The Git page with the commit graph and the diff of a commit](docs/media/git.gif)
+
+The Git page is a Git client in a Tab, in the style of the Fork app: the branches, the commit graph, the files and the diff of each commit, and the local changes with a commit box.
+
+### Search
+
+![The Search page with a query, a Search scope, and a result that opens in the chat](docs/media/search.gif)
+
+Search finds text in the names and the transcripts of all Sessions. The Search scope picks the kinds of text: your Prompts, Claude's replies, thinking, tool calls, tool output, or Subagents. A click on a result opens the Session at the place of the match.
+
+### Your own layout
+
+<img src="docs/media/layout.gif" alt="Modules of the Session rail that move to new places" width="560">
+
+The Modules of the Session rail go where you want them. Drag a Module by its title to a side of another Module, or to an edge of the rail for a new column or a full-width row. Drag a border to set the widths. "Add module" adds a Module to a column.
 
 ## Run it
 

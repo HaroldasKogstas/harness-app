@@ -40,6 +40,7 @@
     "./tabs": "./src/tabs.ts",
     "./taskbar-icon": "./src/taskbar-icon.ts",
     "./tab-groups": "./src/tab-groups.ts",
+    "./rail-tree": "./src/rail-tree.ts",
     "./tools": "./src/tools.ts",
     "./executables": "./src/executables.ts",
     "./terminal-output": "./src/terminal-output.ts",

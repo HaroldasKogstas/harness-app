@@ -81,7 +81,7 @@ const waveField = (look: 'waves-1' | 'waves-2' | 'whiplash'): string => {
     for(int i=0;i<${MAX_DROPS};i++){
       if(i>=count) break;
       vec4 d=drops[i]; float a=time-d.z;
-      if(a<=0.||a>${(reveal ? REVEAL_LIFE : LIFE).toFixed(1)}) continue;
+      if(d.w<=0.||a<=0.||a>${(reveal ? REVEAL_LIFE : LIFE).toFixed(1)}) continue;
       vec2 dp=(p-d.xy)/scale; float dist=length(dp);
       float R=520.*pow(a,.95);
       float sig=4.+42.*min(a,1.3);
@@ -154,7 +154,22 @@ const DRAW = `precision highp float;
     gl_FragColor=vec4(mix(bg,c,ink),1.);
   }`;
 
-type Drop = [x: number, y: number, start: number, strength: number];
+export type Drop = [x: number, y: number, start: number, strength: number];
+
+export function freeSlot(drops: ReadonlyArray<Drop | null>): number {
+  const free = drops.indexOf(null);
+  return free === -1 ? drops.reduce((oldest, drop, slot) => ((drop?.[2] ?? Infinity) < (drops[oldest]?.[2] ?? Infinity) ? slot : oldest), 0) : free;
+}
+
+export function endDrops(drops: Array<Drop | null>, clock: number, life: number): Drop[] {
+  const ended: Drop[] = [];
+  drops.forEach((drop, slot) => {
+    if (drop === null || clock - drop[2] < life) return;
+    ended.push(drop);
+    drops[slot] = null;
+  });
+  return ended;
+}
 type Program = { program: WebGLProgram; uniforms: Map<string, WebGLUniformLocation | null> };
 
 function colorOf(value: string): [number, number, number] {
@@ -222,7 +237,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   let ramp: number[] = [];
   let grid: Grid | null = null;
   let scene: Scene | null = null;
-  let drops: Drop[] = [];
+  const drops: Array<Drop | null> = Array.from({ length: MAX_DROPS }, () => null);
   let baseBoost = 0;
   let clock = 0;
   let last = 0;
@@ -392,20 +407,16 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       return;
     }
-    drops = drops.filter((drop) => {
-      if (clock - drop[2] < life) return true;
-      baseBoost += boostOf(drop, clock);
-      return false;
-    });
+    for (const drop of endDrops(drops, clock, life)) baseBoost += boostOf(drop, clock);
     const data = new Float32Array(MAX_DROPS * 4);
-    drops.forEach((drop, i) => data.set(drop, i * 4));
-    const phase = drops.reduce((sum, drop) => sum + boostOf(drop, clock), clock + baseBoost);
+    drops.forEach((drop, slot) => drop !== null && data.set(drop, slot * 4));
+    const phase = drops.reduce((sum, drop) => sum + (drop === null ? 0 : boostOf(drop, clock)), clock + baseBoost);
     gl.uniform1f(uniform(field, 'time'), clock);
     gl.uniform1f(uniform(field, 'phase'), phase);
     gl.uniform1f(uniform(field, 'scale'), scaleOf());
-    gl.uniform1i(uniform(field, 'count'), drops.length);
+    gl.uniform1i(uniform(field, 'count'), drops.findLastIndex((drop) => drop !== null) + 1);
     gl.uniform4fv(uniform(field, 'drops[0]'), data);
-    if (look === 'whiplash') bindVideo(field, drops.at(-1)?.[2] ?? 0);
+    if (look === 'whiplash') bindVideo(field, Math.max(0, ...drops.map((drop) => drop?.[2] ?? 0)));
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   };
   const render = (dt = 0): void => {
@@ -434,7 +445,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   const rest = (): number => (look === 'video' ? VIDEO_FPS : (scene?.fps ?? REST_FPS));
   const showing = (): boolean => shown && seen && !document.hidden;
   const moving = (): boolean => showing() && !reduce.matches && !lost;
-  const busy = (): boolean => (scene !== null ? scene.busy(clock) : drops.some((drop) => clock - drop[2] < life));
+  const busy = (): boolean => (scene !== null ? scene.busy(clock) : drops.some((drop) => drop !== null && clock - drop[2] < life));
   const halt = (): void => {
     if (raf !== 0) cancelAnimationFrame(raf);
     if (timer !== 0) window.clearTimeout(timer);
@@ -448,7 +459,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
       raf = requestAnimationFrame(tick);
       return;
     }
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     clock += dt;
     last = now;
     lastDraw = now;
@@ -469,9 +480,10 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
       scene.press(px / cellSize[0], py / cellSize[1], clock);
       return true;
     }
-    drops.push([px, py, clock, 1]);
-    const old = drops.length > MAX_DROPS ? drops.shift() : undefined;
-    if (old !== undefined) baseBoost += boostOf(old, clock);
+    const slot = freeSlot(drops);
+    const old = drops[slot] ?? null;
+    if (old !== null) baseBoost += boostOf(old, clock);
+    drops[slot] = [px, py, clock, 1];
     return true;
   };
   const run = (): void => {
@@ -487,10 +499,13 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     last = performance.now();
     raf = requestAnimationFrame(tick);
   };
+  const wake = (): void => {
+    if (raf === 0 || timer !== 0) run();
+  };
   const press = (event: PointerEvent): void => {
     if (still || event.button !== 0 || !moving()) return;
     if (event.target instanceof Element && event.target.closest(CONTROLS) !== null) return;
-    if (dropAt(event.clientX, event.clientY)) run();
+    if (dropAt(event.clientX, event.clientY)) wake();
   };
   const hover = (event: PointerEvent): void => {
     if (still || scene?.point === undefined || !moving()) return;
@@ -498,12 +513,12 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     if (box.width < 1 || box.height < 1) return;
     const inside = event.type !== 'pointerleave';
     scene.point(inside ? ((event.clientX - box.left) * width) / box.width / cellSize[0] : Number.NaN, inside ? ((event.clientY - box.top) * height) / box.height / cellSize[1] : Number.NaN, clock);
-    if (raf === 0 || timer !== 0) run();
+    wake();
   };
   const ringFromTarget = (event: Event): void => {
     if (!moving() || !(event.target instanceof Element)) return;
     const box = event.target.getBoundingClientRect();
-    if (dropAt(box.left + box.width / 2, box.top + box.height / 2)) run();
+    if (dropAt(box.left + box.width / 2, box.top + box.height / 2)) wake();
   };
   const lose = (event: Event): void => {
     event.preventDefault();

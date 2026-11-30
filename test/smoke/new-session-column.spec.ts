@@ -1,11 +1,11 @@
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 test('on the New Session page the Stats summary has the same left and right edges as the form, at each window size and main zoom', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -27,7 +27,7 @@ test('on the New Session page the Stats summary has the same left and right edge
       }, { width, height });
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
       for (const zoom of [67, 100, 150]) {
-        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? undefined : { main: zoom } });
+        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? {} : { main: zoom } });
         await expect.poll(() => page.locator('[data-panel="main"]').evaluate((element) => Math.round((element.currentCSSZoom ?? 1) * 100))).toBe(zoom);
         const at = `${width}x${height} at ${zoom} %`;
         const edges = async (): Promise<number[]> => {

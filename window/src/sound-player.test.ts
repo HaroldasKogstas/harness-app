@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, expect, test, vi } from 'vitest';
-import { createSoundPlayer, longestSoundMs, type PlayerWindow } from './sound-player.ts';
+import { createSoundPlayer, longestSoundMs, stuckMs, type PlayerWindow } from './sound-player.ts';
 
 let tmp: string;
 
@@ -98,4 +98,27 @@ test('a player window whose run fails is closed and logged, and the next sound p
 
   expect(made).toEqual(['made', 'destroyed', 'made']);
   expect(logged).toEqual([expect.stringContaining('Render frame was disposed')]);
+});
+
+test('a player window that never answers is closed and logged after the time limit, so the sounds after it still play', async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-sound-'));
+  const sound = path.join(tmp, 'd.wav');
+  fs.writeFileSync(sound, 'RIFF');
+  const made: string[] = [];
+  const logged: string[] = [];
+  const hung: PlayerWindow = { run: () => new Promise(() => {}), destroy: () => made.push('destroyed') };
+  const fresh: PlayerWindow = { run: async () => true, destroy: () => {} };
+  vi.useFakeTimers();
+  try {
+    const player = createSoundPlayer({ devFile: null, makeWindow: () => (made.push('made'), made.length === 1 ? hung : fresh), log: (line) => logged.push(line) });
+    const first = player.play(sound, 1);
+    const second = player.play(sound, 1);
+    await vi.advanceTimersByTimeAsync(stuckMs);
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(made).toEqual(['made', 'destroyed', 'made']);
+    expect(logged).toEqual([expect.stringContaining('did not end')]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

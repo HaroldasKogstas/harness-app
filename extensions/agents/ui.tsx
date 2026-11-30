@@ -61,7 +61,7 @@ export default defineUi(shared, (api) => {
         {scopes.map((item) => {
           const on = (item.id === 'all') === all;
           return (
-            <button key={item.id} type="button" aria-pressed={on} onClick={() => api.setSetting('flowPart', item.id === 'all' ? 'all' : undefined)} className={`chip h-7 px-2 text-[11.5px] whitespace-nowrap ${on ? 'text-text' : 'text-faint'}`}>
+            <button key={item.id} type="button" aria-pressed={on} onClick={() => api.setSetting('flowPart', item.id === 'all' ? undefined : 'session')} className={`chip h-7 px-2 text-[11.5px] whitespace-nowrap ${on ? 'text-text' : 'text-faint'}`}>
               {item.title}
             </button>
           );
@@ -84,7 +84,7 @@ export default defineUi(shared, (api) => {
   }
 
   function FlowPart({ sessionId }: ModuleProps) {
-    const all = api.useSetting('flowPart') === 'all';
+    const all = api.useSetting('flowPart') !== 'session';
     const tools = <Scope all={all} />;
     if (all) return <AllFlow tools={tools} />;
     if (sessionId === null) return <Framed tools={tools}><p className="text-[12.5px] text-faint">Open a Session to see its agents</p></Framed>;

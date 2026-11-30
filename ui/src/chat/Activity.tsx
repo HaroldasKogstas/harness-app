@@ -242,7 +242,7 @@ export function ActivityLine({ state, phrases, background = [], actions = { open
     </span>
   );
   return wrap(
-    <div data-testid="activity-line" data-state="turn" title={text} className={frame}>
+    <div data-testid="activity-line" data-state="turn" data-hover={text} className={frame}>
       {ring}
       {phrase !== null && (
         <b data-testid="activity-phrase" className="min-w-0 shrink-[1000] truncate font-semibold text-text">

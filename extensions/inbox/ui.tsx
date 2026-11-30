@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { defineUi, type OpenAt, type PageProps } from '@harness/extension-api';
-import { alerts, createAlertQueue, notifies } from './alerts.ts';
-import { blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, shared, soundKinds, type Alert, type Kind, type List, type Row, type SoundKind } from './shared.ts';
+import { catchUpMs, createAlertQueue, notifies, soundDecision } from './alerts.ts';
+import { blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, shared, soundKinds, type Alert, type AlertResult, type Kind, type List, type Row, type SoundKind } from './shared.ts';
 
 const kindViews: Record<Kind, { glyph: string; color: string }> = {
   permission: { glyph: '!', color: 'text-acc' },
@@ -424,6 +424,7 @@ export default defineUi(shared, (api) => {
 
   function AlertPlayer() {
     const list = api.useData('alerts');
+    const heard = api.useData('heard');
     const muted = api.useData('muted') ?? null;
     const viewing = api.useData('viewing');
     const folder = api.useSetting('soundFolder');
@@ -464,25 +465,34 @@ export default defineUi(shared, (api) => {
       [],
     );
     useEffect(() => {
-      if (list === undefined) return;
+      if (list === undefined || heard === undefined) return;
       const top = list.at(-1)?.seq ?? 0;
-      const listRun = list.at(-1)?.run ?? run.current;
-      if (done.current !== null && listRun !== run.current) done.current = 0;
+      const listRun = list.at(-1)?.run ?? run.current ?? heard.run;
+      const catchUp = done.current === null;
+      if (catchUp) {
+        if (listRun !== heard.run) return;
+        done.current = heard.seq;
+      } else if (listRun !== run.current) done.current = 0;
       run.current = listRun;
-      if (done.current !== null) {
-        for (const alert of list) {
-          if (alert.seq <= done.current) continue;
-          const muteNow = settings.current.muted !== null && settings.current.muted > Date.now();
-          if (!muteNow && alerts(alert, (kind) => settings.current.sounds?.[kind] !== false)) queue.enqueue(alert.kind);
-          if (notifies(alert, (kind) => settings.current.notifications?.[kind] !== false)) {
-            const id = alert.sessionId ?? 'limits';
-            shown.current.set(id, alert);
-            api.notify({ id, title: alert.project === null ? alert.name : `${alert.name} · ${alert.project}`, body: alert.text });
-          }
+      const report = (alert: Alert, result: AlertResult, file?: string): void => void api.call('alerted', { run: alert.run, seq: alert.seq, result, ...(file === undefined ? {} : { file }) }).catch(() => {});
+      for (const alert of list) {
+        if (alert.seq <= (done.current ?? 0)) continue;
+        if (catchUp && alert.at < Date.now() - catchUpMs) {
+          report(alert, 'stale');
+          continue;
+        }
+        const muteNow = settings.current.muted !== null && settings.current.muted > Date.now();
+        const result = soundDecision(alert, (kind) => settings.current.sounds?.[kind] !== false, muteNow);
+        const queued = result === 'queued' && queue.enqueue(alert.kind, (played) => report(alert, played.result, played.file));
+        report(alert, result === 'queued' && !queued ? 'merged' : result);
+        if (notifies(alert, (kind) => settings.current.notifications?.[kind] !== false)) {
+          const id = alert.sessionId ?? 'limits';
+          shown.current.set(id, alert);
+          api.notify({ id, title: alert.project === null ? alert.name : `${alert.name} · ${alert.project}`, body: alert.text });
         }
       }
       done.current = Math.max(done.current ?? 0, top);
-    }, [list]);
+    }, [list, heard]);
     return null;
   }
 

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { clipboardText, launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const demoId = 'c4a7e000-0000-4000-8000-000000000001';
@@ -11,7 +11,7 @@ const helloId = '00000000-0000-4000-8000-000000000000';
 const textSize = (locator: Locator): Promise<number> => locator.evaluate((element) => parseFloat(getComputedStyle(element).fontSize) * element.currentCSSZoom);
 
 test('Ctrl+wheel zooms only the panel under the pointer with a percent badge, the zooms stay after a reload, clicks, menus, drags, the chat scroll, and the Terminal still fit, and the reset key resets all', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -115,9 +115,9 @@ test('Ctrl+wheel zooms only the panel under the pointer with a percent badge, th
     expect(await textSize(reply)).toBeCloseTo(chatReply * 1.1, 1);
 
     await page.keyboard.press('Alt+Shift+Digit0');
-    await expect.poll(() => textSize(rowOf(helloId))).toBeCloseTo(rowSize, 1);
-    expect(await textSize(reply)).toBeCloseTo(chatReply, 1);
-    await expect(badge).toHaveText('100%');
+    await expect.poll(() => textSize(rowOf(helloId))).toBeCloseTo(rowSize * 0.9, 1);
+    expect(await textSize(reply)).toBeCloseTo(chatReply * 0.9, 1);
+    await expect(badge).toHaveText('110%');
     await expect.poll(saved).toBeUndefined();
   } finally {
     await harness?.close();

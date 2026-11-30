@@ -5,10 +5,10 @@ test('gives the default of each key that settings.json does not give', () => {
   expect(Settings.parse({})).toEqual({
     port: 47800,
     extensions: {},
-    zoom: 100,
-    panelZoom: {},
+    zoom: 110,
+    panelZoom: { sidebar: 90, rail: 90, main: 90 },
     mergeTopBar: true,
-    tabDesign: 'classic',
+    tabDesign: 'top-row',
     grouping: 'project',
     sessionSort: { by: 'activity', direction: 'desc' },
     projectSort: 'name',
@@ -27,20 +27,21 @@ test('gives the default of each key that settings.json does not give', () => {
     snippetLineNumbers: false,
     spellCheck: true,
     activityPhrases: defaultActivityPhrases,
-    spinnerAnimation: 'breath',
-    runningDotAnimation: 'breath',
-    taskbarAnimation: 'breath',
+    spinnerAnimation: 'morph',
+    runningDotAnimation: 'morph',
+    taskbarAnimation: 'morph',
     glyphWater: true,
     glyphWaterLook: 'waves-2',
     thinkingVideo: 'background',
     thinkingVideoFit: 'fill',
+    thinkingVideoBacking: 40,
     statusLine: defaultStatusLine,
     moduleOptions: {},
     moduleSizes: {},
     railLayout: defaultRailLayout,
-    defaultModel: 'claude-code',
-    defaultEffort: 'claude-code',
-    defaultPermissionMode: 'claude-code',
+    defaultModel: 'last-used',
+    defaultEffort: 'last-used',
+    defaultPermissionMode: 'last-used',
     defaultShell: 'powershell',
     riderPath: null,
     keepGoingMinutes: 10,
@@ -52,7 +53,7 @@ test('gives the default of each key that settings.json does not give', () => {
 });
 
 test('the rail layout is a list of columns, and an old flat list becomes the right column with the Map in a new left column', () => {
-  expect(defaultRailLayout).toEqual([['lot-map.map', 'flame-chart.flame'], defaultRail]);
+  expect(defaultRailLayout).toEqual([['flame-chart.flame', 'pulse-line.chart', 'lot-map.map'], defaultRail]);
   expect(Settings.parse({ railLayout: [['session-rail.mcp'], ['lot-map.map', 'session-rail.context']] }).railLayout).toEqual([['session-rail.mcp'], ['lot-map.map', 'session-rail.context']]);
   expect(Settings.parse({ railLayout: ['session-rail.outputs', 'session-rail.context'] }).railLayout).toEqual([['lot-map.map'], ['session-rail.outputs', 'session-rail.context']]);
   expect(Settings.safeParse({ railLayout: [[], [], [], [], [], [], []] }).success).toBe(false);
@@ -80,10 +81,10 @@ test('the zoom stops at 25% and at 500%', () => {
   expect(stepZoom(500, 'in')).toBe(500);
 });
 
-test('reset goes back to 100% from any step', () => {
-  expect(stepZoom(25, 'reset')).toBe(100);
-  expect(stepZoom(500, 'reset')).toBe(100);
-  expect(stepZoom(100, 'reset')).toBe(100);
+test('reset goes back to the default zoom of 110% from any step', () => {
+  expect(stepZoom(25, 'reset')).toBe(110);
+  expect(stepZoom(500, 'reset')).toBe(110);
+  expect(stepZoom(100, 'reset')).toBe(110);
 });
 
 test('the zoom factor of 33% and 67% is one third and two thirds, as in Chromium', () => {

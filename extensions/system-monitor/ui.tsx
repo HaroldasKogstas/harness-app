@@ -162,7 +162,7 @@ function Facts({ items }: { items: ReadonlyArray<readonly [string, string | null
       {shown.map(([name, value]) => (
         <div key={name} className="flex min-w-0 flex-col">
           <dt className="type-status-label truncate">{name}</dt>
-          <dd className="truncate font-mono text-[12px] text-text" title={value}>
+          <dd className="truncate font-mono text-[12px] text-text" data-hover={value}>
             {value}
           </dd>
         </div>
@@ -259,7 +259,7 @@ export default defineUi(shared, (api) => {
     return api.useSetting(place)?.[part] ?? {};
   }
 
-  const graphOn = (place: Place, view: View): boolean => view.graph ?? place === 'rail';
+  const graphOn = (view: View): boolean => view.graph ?? true;
   const rangeOf = (view: View): number => (ranges.some((range) => range.seconds === view.range) ? (view.range ?? defaultRange) : defaultRange);
 
   function setView(place: Place, part: Part, change: Partial<View>): void {
@@ -279,17 +279,17 @@ export default defineUi(shared, (api) => {
 
   function viewEntries(place: Place, part: Part): MenuEntry[] {
     const view = viewOf(place, part);
-    const on = graphOn(place, view);
+    const on = graphOn(view);
     const range = rangeOf(view);
     const entries: MenuEntry[] = [
-      { id: 'graph', label: 'History graph', checked: on, run: () => setView(place, part, { graph: on === (place === 'rail') ? !on : undefined }) },
+      { id: 'graph', label: 'History graph', checked: on, run: () => setView(place, part, { graph: on ? false : undefined }) },
       {
         id: 'range',
         label: `Range: ${rangeTitle(range)}`,
         items: ranges.map((each) => ({ id: `range-${each.seconds}`, label: each.seconds === defaultRange ? `${each.title} (default)` : each.title, checked: each.seconds === range, run: () => setView(place, part, { range: each.seconds === defaultRange ? undefined : each.seconds }) })),
       },
     ];
-    if (place === 'bottom') entries.push({ id: 'scale', label: 'Scale labels', checked: view.scale ?? true, run: () => setView(place, part, { scale: view.scale === false ? undefined : false }) });
+    if (place === 'bottom') entries.push({ id: 'scale', label: 'Scale labels', checked: view.scale ?? false, run: () => setView(place, part, { scale: view.scale === true ? undefined : true }) });
     if (place === 'rail' && part === 'cpu') {
       const cores = view.cores ?? 'bars';
       const choices = [
@@ -397,7 +397,7 @@ export default defineUi(shared, (api) => {
   function BottomModule({ part, size }: { part: Part; size: ModuleProps['size'] }) {
     const state = useSystem();
     const view = useView('bottom', part);
-    const on = graphOn('bottom', view);
+    const on = graphOn(view);
     const range = rangeOf(view);
     const sample = state?.sample ?? null;
     const shown = sample === null ? null : bottomOf(part, sample, view);
@@ -418,7 +418,7 @@ export default defineUi(shared, (api) => {
       <>
         <Icon part={part} />
         {on ? (
-          <span className="flex min-w-0 flex-1 flex-col self-stretch py-1" title={title} data-testid={`system-${part}`}>
+          <span className="flex min-w-0 flex-1 flex-col self-stretch py-1" data-hover={title} data-testid={`system-${part}`}>
             {shown === null ? (
               <span className="flex min-w-0 items-baseline gap-2">
                 <span className="type-status-label min-w-0 flex-1 truncate">{label}</span>
@@ -427,10 +427,10 @@ export default defineUi(shared, (api) => {
             ) : (
               <api.FitRow label={label} forms={[shown.value, ...shown.short]} valueClassName={valueFont} labelLeast={titles[part].length <= 3 ? 20 : 26} />
             )}
-            <Plot graph={graph} scale={scale} label={`${titles[part]} history`} steps={bottomSteps} labels={view.scale !== false} className="mt-[3px] min-h-0 flex-1" />
+            <Plot graph={graph} scale={scale} label={`${titles[part]} history`} steps={bottomSteps} labels={view.scale === true} className="mt-[3px] min-h-0 flex-1" />
           </span>
         ) : (
-          <span className="flex min-w-0 flex-1 flex-col self-stretch py-1.5" title={title} data-testid={`system-${part}`}>
+          <span className="flex min-w-0 flex-1 flex-col self-stretch py-1.5" data-hover={title} data-testid={`system-${part}`}>
             <span className={`type-status-label ${tall ? 'line-clamp-2 break-words' : 'truncate'}`}>{label}</span>
             {shown === null ? <span className={`${valueClass} truncate`}>{value}</span> : <api.FitText forms={[shown.value, ...shown.short]} className={valueClass} />}
           </span>
@@ -482,7 +482,7 @@ export default defineUi(shared, (api) => {
   function usePanel(part: Part, keys: readonly string[]) {
     const state = useSystem();
     const view = useView('rail', part);
-    const on = graphOn('rail', view);
+    const on = graphOn(view);
     const range = rangeOf(view);
     const series = useSeries(keys, range, state?.sample, on || (part === 'cpu' && view.cores === 'graphs'));
     return { state, sample: state?.sample ?? null, view, on, range, series };
@@ -517,7 +517,7 @@ export default defineUi(shared, (api) => {
     return (
       <div role="group" aria-label="Logical processors" className="grid grid-cols-[repeat(auto-fill,minmax(14px,1fr))] gap-1">
         {each.map((use, index) => (
-          <span key={index} title={`CPU ${index}: ${Math.round(use)}%`} className="relative block h-7 overflow-hidden rounded-[2px] bg-meter">
+          <span key={index} data-hover={`CPU ${index}: ${Math.round(use)}%`} className="relative block h-7 overflow-hidden rounded-[2px] bg-meter">
             <span className="absolute inset-x-0 bottom-0 block" style={{ height: `${Math.min(100, Math.max(0, use))}%`, background: css(colors.cpu) }} />
           </span>
         ))}
@@ -555,7 +555,7 @@ export default defineUi(shared, (api) => {
         ref={canvas}
         role="img"
         aria-label="History of each logical processor"
-        title={hover === null ? undefined : `CPU ${hover}: ${Math.round(each[hover] ?? 0)}%`}
+        data-hover={hover === null ? undefined : `CPU ${hover}: ${Math.round(each[hover] ?? 0)}%`}
         onMouseMove={move}
         onMouseLeave={() => setHover(null)}
         className="block w-full"
@@ -619,7 +619,7 @@ export default defineUi(shared, (api) => {
         <div className="flex flex-col gap-1.5">
           <div role="img" aria-label="How the memory is used" className="flex h-3 overflow-hidden rounded-[2px] bg-meter">
             {parts.map((part) => (
-              <span key={part.name} title={`${part.name}: ${formatBytes(part.value)}`} className="block h-full" style={{ width: `${(part.value / whole) * 100}%`, background: css(part.color) }} />
+              <span key={part.name} data-hover={`${part.name}: ${formatBytes(part.value)}`} className="block h-full" style={{ width: `${(part.value / whole) * 100}%`, background: css(part.color) }} />
             ))}
           </div>
           <Legend items={parts.map((part) => ({ color: part.color, name: part.name, value: formatBytes(part.value) }))} />

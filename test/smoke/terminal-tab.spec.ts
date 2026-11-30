@@ -66,7 +66,7 @@ test('Terminal mode runs a command line in a Terminal Tab that keeps its output 
     await expect(page.getByTestId('run-again')).toHaveCount(0);
 
     await focusScreen(page);
-    await page.keyboard.press('Control+Shift+T');
+    await page.getByRole('button', { name: 'New Tab', exact: true }).click();
     await expect(page.getByRole('tab')).toHaveCount(2);
     await expect(page.getByTestId('new-session')).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeVisible();

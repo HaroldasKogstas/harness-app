@@ -108,6 +108,7 @@ The Session state rules tell each wait, turn end, and error, and its kind ([Need
 
 - At start, and after the engine server was down, the Harness adds the events that it missed from the transcripts, with their real times.
 - An event that is more than 2 minutes old when the Harness finds it does not alert.
+- The engine server keeps the last Alert that the UI decided. When the UI starts again (a reload, a restart of the window shell, or a part of the UI that failed and came back), it plays the Alerts that the UI before it did not decide, if they are at most 2 minutes old. So an Alert that comes while the UI reloads still plays, and an Alert that played does not play again.
 - At the first start, the Inbox fills the last 30 days from the transcripts, because it keeps events for 30 days. None of these events alerts. The events of the first-start fill start read.
 - A hook fails while the engine server restarts ([ADR 0002](../../adr/0002-session-host.md)). The Inbox uses no hooks, so a restart leaves no gap in the events.
 
@@ -214,6 +215,7 @@ An Alert is the sound and the Windows notification that call you to an Alert eve
 
 - An event alerts only if you do not see its Session when the event happens.
 - You see a Session when it shows in the active Tab of a focused Harness window, and you are not away.
+- For an Alert, you see a Session only if you also gave an input in a Harness window in the last minute: a key, a click, a mouse move, or the mouse wheel. A focused window alone does not show that you look at it: you can read your phone, or scroll a page on another screen, and the Harness window keeps the focus. So the Alert plays. Each UI tells the engine server the time of its last input, at most one time in 10 s. A UI that starts or reloads has no input until you give one, so a restart of the window shell does not count as a look. The seen rule of the Sidebar does not use the input.
 - A Session that is open elsewhere (the Claude app or a CLI has it open) always alerts, also when it shows in the active Tab. The Harness cannot tell if you look at it in the other program ([Open elsewhere](sessions.md#open-elsewhere)).
 - Each Alert plays the sound set of its kind, also while you work in another Tab of the Harness.
 - A Windows notification shows only when no Harness window is focused, or when you are away. While you work in the Harness, the sound, the Sidebar, the Tab, and the Inbox count show the event.
@@ -255,8 +257,14 @@ An Alert is the sound and the Windows notification that call you to an Alert eve
 ### Bursts
 
 - Sounds never overlap. An Alert that comes while a sound plays waits for it. A sound stops after 10 s, so a long or stalled file never blocks the next Alert.
+- If the hidden player window does not answer in 15 s, the window shell closes it and plays the next sound in a new player window.
+- The Engine can end one turn two times at the same moment, for example a turn that a background task started. The second end has no text, and it makes no second Finished event, so one sound plays.
 - Waiting Alerts of the same kind play one sound.
 - An event that is more than 2 minutes old when the Harness finds it does not alert ([Missed events](#missed-events)).
+
+### The Alert log
+
+The server log records each Alert, so a sound that you did not hear can be traced. The line `alert` gives the Alert (its number, the event, the kind, and the Session). The line `alert-sound` gives the decision of the UI: `queued`, `merged` (a waiting Alert of the same kind plays the sound), or the reason that no sound plays (`seen`, `muted`, `off`, `late`, `stale`, `unimportant`, `quiet`). After the sound, a second `alert-sound` line gives `played` with the file, `failed`, or `no-file`. Problems of the hidden player window go to the window log (`sound-player`).
 
 ### Reminder
 

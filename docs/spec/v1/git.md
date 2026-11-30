@@ -179,7 +179,7 @@ The Details pane shows the selected commit, Git stash, or pair of commits. A but
 | Tab | Behavior | Slice |
 |---|---|---|
 | Commit | The author with the avatar, the email, and the date with the time zone; the ⌄ after an email opens the colors of the author highlight, as in the Fork app (a click on the color in use removes it), then Copy name, Copy email, and Copy name and email; the committer when it differs; the ref labels, as in the Fork app: gray labels with the mark cells of the commit list, each ref in its own label (no compact upstream box), and as many lines as they need; the full ID with Copy; the parents as links, under the label "Parents" also for one parent, as in the Fork app; and the message. A URL, a commit ID, and an issue ID in the message are links (issue IDs from S4). A hover on a commit ID link shows that commit (S4). Under the message: the changed files, with "Expand All", as in the Fork app. | S1 |
-| Changes | The changed files and the diff of the selected file. File list modes: "List", "Tree", and "Combined" (the default: one list where each file opens its diff in place). A filter box filters the files. A file shows its change kind (added, changed, deleted, renamed, copied, type changed) and then the icon of its file type, and a renamed file shows the old and the new name. A folder of the tree has a yellow folder icon, and each folder has its own row, also a folder with only one folder in it, as in the Fork app. An untracked file has a green "+". | S1 |
+| Changes | The changed files and the diff of the selected file. File list modes: "List" (the default), "Tree", and "Combined" (one list where each file opens its diff in place). A filter box filters the files. A file shows its change kind (added, changed, deleted, renamed, copied, type changed) and then the icon of its file type, and a renamed file shows the old and the new name. A folder of the tree has a yellow folder icon, and each folder has its own row, also a folder with only one folder in it, as in the Fork app. An untracked file has a green "+". | S1 |
 | File Tree | All files of the commit as a tree. A click shows the file: text with syntax colors and line numbers, an image, or the size of a binary file. A Git LFS file shows its real content when the object is on this PC. A file over 2 MB shows its size and "Show anyway". The selection stays when you pick another commit. | S1 |
 
 The file menu of the Commit and Changes tabs has the entries, the order, the groups, and the words of the Fork app: Open, External Diff, Show in File Explorer; Reset File to; Blame/Timeline..., History...; Show in File Tree, Save as...; Copy Path, Copy Full Path. Then the parts of the Harness: Save as Patch..., Copy as Patch, Open This Version, Open in Editor; Claude, Git LFS; Custom commands. The menu of a file in the File Tree tab: Open, Show in File Explorer; Blame/Timeline..., History...; Save as...; Copy Path, Copy Full Path; then Open in Editor and Custom commands. The menu of a folder (in the Changes tab and the File Tree tab): Show in File Explorer; Blame/Timeline... (gray), History... (the history of the folder); Copy Path, Copy Full Path.
@@ -586,9 +586,9 @@ The Git page has its own key context, "Git page". A key of the Fork app stays wh
 | Local Changes view | Alt+3. In a window with only the Git page: Ctrl+1; a second press focuses the commit subject. | Ctrl+1, which is Tab 1 in a window with more Tabs | S1 |
 | All Commits view, then the HEAD commit | Ctrl+0. In a window with only the Git page: also Ctrl+2. | Ctrl+2, which is Tab 2 in a window with more Tabs | S1 |
 | Next and previous Repo tab | Ctrl+PageDown, Ctrl+PageUp. In a window with only the Git page: also Ctrl+Tab and Ctrl+Shift+Tab. | Ctrl+Tab and Ctrl+Shift+Tab, which move between Tabs in a window with more Tabs | S1 |
-| Open a Repo or a folder | Ctrl+O. In a window with only the Git page: Ctrl+T shows the open page in place of a new Repo tab. | Ctrl+T, which is the Search page in a window with more Tabs; Ctrl+O | S1 |
+| Open a Repo or a folder | Ctrl+O. In a window with only the Git page: Ctrl+T shows the open page in place of a new Repo tab. | Ctrl+T, which is a new Tab in a window with more Tabs; Ctrl+O | S1 |
 | Close the Repo tab | Middle-click, ×. In a window with only the Git page: Ctrl+W. On the open page, Ctrl+W goes back to the Repo tab. | Ctrl+W, which closes the Tab in a window with more Tabs | S1 |
-| Reopen the closed Repo tab | The Repo tab menu. In a window with only the Git page: Ctrl+Shift+T. | Ctrl+Shift+T, which is a new Tab in a window with more Tabs | S1 |
+| Reopen the closed Repo tab | The Repo tab menu. In a window with only the Git page: Ctrl+Shift+T. | Ctrl+Shift+T, which opens the last closed Tab again in a window with more Tabs | S1 |
 | Refresh | F5 | F5 | S1 |
 | Search or filter | Ctrl+F | Ctrl+F | S1 |
 | Next and previous hit | F3, Enter; Shift+F3, Shift+Enter | The same | S1 |
@@ -642,7 +642,7 @@ The settings of the page are in the Git section of the Settings page, and in `se
 | `commitOrder` | `date` (`RevisionSortOrder` 1) | The order of the commit list: by date or by topology | S1 |
 | `layout` | `top-bottom` (`RevisionListOrientation` 1) | The commit list above or left of the Details pane | S1 |
 | `compactBranchLabels` | on (`CompactBranchLabels`) | One label for a branch and its upstream | S1 |
-| `fileListMode` | `combined` (`FileListMode` 1) | List, Tree, or Combined in the Details pane | S1 |
+| `fileListMode` | `list` | List, Tree, or Combined in the Details pane | S1 |
 | `localChangesListMode` | `tree` (the Local Changes view of the Fork app of the user, screenshot of 2026-11-16) | List, Tree, or Combined in Local Changes | S1 |
 | `branchSort`, `remoteBranchSort` | `name` (`LocalBranchSortOrder` 1, `RemoteBranchSortOrder` 1) | The order in the Git sidebar | S1 |
 | `tagSort` | `newest` (`TagSortOrder` 2) | The order of the tags | S1 |

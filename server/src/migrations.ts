@@ -135,4 +135,5 @@ export const migrations: Migration[] = [
   { number: 65, sql: 'CREATE TABLE window_presets (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER)' },
   { number: 66, sql: 'ALTER TABLE window_presets ADD COLUMN icon TEXT' },
   { number: 67, sql: ['ALTER TABLE rail_state ADD COLUMN parts_in_layout INTEGER', 'ALTER TABLE rail_state ADD COLUMN status_hidden INTEGER', 'ALTER TABLE tab_windows ADD COLUMN status_hidden INTEGER', 'ALTER TABLE rail_state ADD COLUMN page_rail_hidden INTEGER', 'ALTER TABLE tab_windows ADD COLUMN page_rail_hidden INTEGER'].join('; ') },
+  { number: 68, sql: ['ALTER TABLE tabs ADD COLUMN closed_group TEXT', 'ALTER TABLE tabs ADD COLUMN closed_index INTEGER'].join('; ') },
 ];

@@ -20,6 +20,7 @@ export type KeyContext =
   | 'Terminal'
   | 'Sidebar'
   | 'Sidebar filter'
+  | 'Continue list'
   | 'Menu'
   | 'Pages'
   | 'Search page'
@@ -49,7 +50,8 @@ const coreRows = [
   { action: 'zoom.reset', title: 'Zoom reset', keys: ['Alt+Shift+0'], context: 'Whole window', terminal: 'kept' },
   { action: 'devtools', title: 'DevTools', keys: ['Ctrl+Alt+I'], context: 'Whole window', terminal: 'kept', windowShell: true },
   { action: 'window.hide', title: 'Hide the main window in the tray, or close an extra window', keys: ['Alt+F4'], context: 'Whole window', terminal: 'kept', windowShell: true },
-  { action: 'tab.new', title: 'New Tab, with the New Session page', keys: ['Ctrl+Shift+T'], context: 'Whole window', terminal: { action: 'terminal.new', title: 'New Terminal with the default shell' } },
+  { action: 'tab.new', title: 'New Tab, with the New Session page', keys: ['Ctrl+T'], context: 'Whole window', terminal: 'program' },
+  { action: 'tab.reopen', title: 'Open the last closed Tab again', keys: ['Ctrl+Shift+T'], context: 'Whole window', terminal: 'kept' },
   { action: 'tab.close', title: 'Close the Tab', keys: ['Ctrl+W'], context: 'Whole window', terminal: 'program' },
   { action: 'tab.close', title: 'Close the Tab', keys: ['Ctrl+F4'], context: 'Whole window', terminal: { action: 'terminal.close', title: 'Close that Terminal' } },
   { action: 'tab.next', title: 'Next Tab, in row order', keys: ['Ctrl+Tab', 'Ctrl+Alt+Right'], context: 'Whole window', terminal: 'kept' },
@@ -154,6 +156,9 @@ const coreRows = [
   { action: 'comment.close', title: 'Close the field', keys: ['Esc'], context: 'Diff comment' },
   { action: 'sidebar.rename', title: 'Rename the selected Session in place', keys: ['F2'], context: 'Sidebar' },
   { action: 'filter.clear', title: 'Clear the filter', keys: ['Esc'], context: 'Sidebar filter' },
+  { action: 'continue.up', title: 'Select the Session above', keys: ['Up'], context: 'Continue list' },
+  { action: 'continue.down', title: 'Select the Session below', keys: ['Down'], context: 'Continue list' },
+  { action: 'continue.open', title: 'Continue the selected Session in this Tab', keys: ['Enter'], context: 'Continue list' },
   { action: 'menu.close', title: 'Close the open menu, list, or dialog, the last one first, and do nothing else', keys: ['Esc'], context: 'Menu' },
   { action: 'menu.up', title: 'Focus the item above', keys: ['Up'], context: 'Menu' },
   { action: 'menu.down', title: 'Focus the item below', keys: ['Down'], context: 'Menu' },

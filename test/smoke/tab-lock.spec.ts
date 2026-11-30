@@ -43,7 +43,8 @@ test('the lock button locks a Tab, a page button and New Session then open new T
     await tabs.first().click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Reopen closed Tab' }).click();
     await expect(tabs).toHaveCount(3);
-    await expect(tabs.nth(2).getByRole('button', { name: 'Unlock Tab' })).toBeVisible();
+    await expect(tabs.first().getByRole('button', { name: 'Unlock Tab' })).toBeVisible();
+    await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
   } finally {
     await harness?.close();
     instance.dispose();

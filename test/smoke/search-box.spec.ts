@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const facts = (page: Page) =>
@@ -22,7 +22,7 @@ const facts = (page: Page) =>
   });
 
 test('the placeholder of the Sidebar search box shows whole at the default width, and the key hint goes away before it cuts the placeholder', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -38,7 +38,7 @@ test('the placeholder of the Sidebar search box shows whole at the default width
 
     for (const [zoom, width] of [67, 100, 150].flatMap((zoom) => [220, 320, 480].map((width) => [zoom, width] as const))) {
       if (width === 220) {
-        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? undefined : { sidebar: zoom } });
+        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? {} : { sidebar: zoom } });
         await expect.poll(() => page.locator('[data-panel="sidebar"]').evaluate((element) => Math.round((element.currentCSSZoom ?? 1) * 100))).toBe(zoom);
       }
       await sendToServer(instance, { type: 'rail', sidebarWidth: width });

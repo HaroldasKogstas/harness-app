@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 type Press = { keyCode: string; modifiers: Array<'control' | 'alt' | 'shift'> };
 
 test('the keys of the key map: the Electron default keys do nothing, a key row of the sample Extension runs its command, and Ctrl+Alt+I opens DevTools also when the UI page fails', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

@@ -5,6 +5,8 @@ export type PlayerWindow = { run(script: string): Promise<boolean>; destroy(): v
 
 export const longestSoundMs = 10_000;
 
+export const stuckMs = longestSoundMs + 5_000;
+
 export type SoundPlayerOptions = { devFile: string | null; makeWindow(): PlayerWindow; log?: (line: string) => void };
 
 export function createSoundPlayer(options: SoundPlayerOptions): { play(file: string, volume: number): Promise<boolean>; close(): void } {
@@ -23,12 +25,18 @@ export function createSoundPlayer(options: SoundPlayerOptions): { play(file: str
       return true;
     }
     const current = (window ??= options.makeWindow());
-    return current.run(script(file, volume)).catch((error: unknown) => {
-      options.log?.(`The sound player window failed, so the next sound makes a new one: ${error instanceof Error ? error.message : String(error)}`);
-      current.destroy();
-      if (window === current) window = null;
-      return false;
+    let timer: NodeJS.Timeout | undefined;
+    const stuck = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`The sound did not end in ${stuckMs / 1000} s.`)), stuckMs);
     });
+    return Promise.race([current.run(script(file, volume)), stuck])
+      .finally(() => clearTimeout(timer))
+      .catch((error: unknown) => {
+        options.log?.(`The sound player window failed, so the next sound makes a new one: ${error instanceof Error ? error.message : String(error)}`);
+        current.destroy();
+        if (window === current) window = null;
+        return false;
+      });
   }
 
   return {

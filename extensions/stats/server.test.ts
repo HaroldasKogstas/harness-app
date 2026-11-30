@@ -25,6 +25,7 @@ function fakeCore() {
     usage: {
       totals: vi.fn(async (sessionId: string) => ({ input: 10, output: 5, cached: 85, total: 100, cost: 0.25, noPrice: [], workMs: sessionId.length, linesAdded: 3, linesRemoved: 1 })),
       sums: vi.fn(async () => sums),
+      wordSums: vi.fn(async () => ({ buckets: [] })),
       stats: vi.fn(async (range: { from: number; to: number }) => ({ workMs: range.to - range.from, heatmap: [{ day: 1, tokens: 7 }] })),
       heatmap: vi.fn(async () => [{ day: 1, tokens: 7 }]),
       ranks: async () => ({ models: ['claude-opus-5-5', 'claude-haiku-5-5'], projects: ['C:\\work\\demo'] }),

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 import { choose } from '../helpers/controls.ts';
 
@@ -25,8 +25,8 @@ function writeSession(claudeDir: string): void {
   );
 }
 
-test('Words and Characters join the status line, the Module menu picks Mine or Claude\'s and keeps it, and the Words block of the Stats page gives the same counts', async () => {
-  const instance = await createTestInstance();
+test('Words and Characters join the status line, the Module menu picks Mine or Claude\'s and keeps it, and the Words block of the Stats page gives the same counts in words, characters, and messages', async () => {
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -45,17 +45,17 @@ test('Words and Characters join the status line, the Module menu picks Mine or C
     await page.getByRole('menuitem', { name: 'Characters', exact: true }).click();
     const words = statusLine.getByRole('region', { name: 'Words', exact: true });
     const characters = statusLine.getByRole('region', { name: 'Characters', exact: true });
-    await expect(words).toContainText('3 · 4 · 7', { timeout: 15000 });
-    await expect(characters).toContainText('14 · 21 · 35');
+    await expect(words).toContainText('3 · 7', { timeout: 15000 });
+    await expect(characters).toContainText('14 · 35');
 
     await words.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'Module menu' });
     await expect(menu.getByRole('menuitem', { name: 'Remove' })).toBeVisible();
-    await menu.getByRole('menuitemcheckbox', { name: "Claude's" }).click();
-    await words.click({ button: 'right' });
     await menu.getByRole('menuitemcheckbox', { name: 'Total' }).click();
     await expect(words).toContainText('Words · Mine');
     await expect(words).toContainText('3 words');
+    await characters.click({ button: 'right' });
+    await menu.getByRole('menuitemcheckbox', { name: "Claude's" }).click();
     await characters.click({ button: 'right' });
     await menu.getByRole('menuitemcheckbox', { name: 'Mine' }).click();
     await characters.click({ button: 'right' });
@@ -66,16 +66,15 @@ test('Words and Characters join the status line, the Module menu picks Mine or C
 
     await page.getByTestId('top-module').getByRole('button', { name: /^Stats/ }).click();
     const block = page.getByTestId('page').getByRole('region', { name: 'Words' });
-    await expect(block).toContainText('30 days, the range of Usage and Cost');
-    const rows = (): Promise<string[][]> => block.getByRole('row').evaluateAll((items) => items.map((row) => [...row.children].map((cell) => cell.textContent ?? '')));
-    await expect.poll(rows, { timeout: 15000 }).toEqual([
-      ['', 'Words', 'Characters'],
-      ['You', '3', '14'],
-      ['Claude', '4', '21'],
-      ['Total', '7', '35'],
-    ]);
-    await choose(page.getByTestId('page').getByRole('combobox', { name: 'Range' }), 'all');
-    await expect(block).toContainText('All time, the range of Usage and Cost');
+    const totals = (): Promise<string[]> => block.getByRole('definition').allTextContents();
+    await expect.poll(totals, { timeout: 15000 }).toEqual(['3', '4', '7']);
+    await block.getByRole('radio', { name: 'Characters' }).check();
+    await expect.poll(totals).toEqual(['14', '21', '35']);
+    await block.getByRole('radio', { name: 'Messages' }).check();
+    await expect.poll(totals).toEqual(['1', '1', '2']);
+    await expect(block.getByTestId('words-bar')).toHaveCount(1);
+    await choose(block.getByRole('combobox', { name: 'Range' }), 'all');
+    await expect.poll(totals).toEqual(['1', '1', '2']);
   } finally {
     await harness?.close();
     instance.dispose();

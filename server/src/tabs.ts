@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { closedTabsKept, gitPreset, historySteps, mainWindow, runOwnerPrefix, showsSession, TabPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
+import { gitPreset, lastClosed, closedOf, withClosed, historySteps, mainWindow, runOwnerPrefix, showsSession, TabPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
 import { groupOf, groupsOf, insert, normalize, place, removeTab, renamed, resize, SplitNode, tabOrder, type GroupTarget } from '@harness/protocol/tab-groups';
 import { callEach } from './listeners.ts';
 
@@ -16,6 +16,7 @@ export type Tabs = {
   place(tabId: string, target: GroupTarget): void;
   resize(splitId: string, ratio: number): void;
   reopen(closedId: string): void;
+  reopenLast(): void;
   openSession(sessionId: string, options?: { newTab?: boolean }): void;
   openPage(page: TabPage, options?: { newTab?: boolean }): void;
   runPage(tabId: string, page: TabPage): void;
@@ -58,7 +59,7 @@ const History = z.object({ back: z.array(Step), forward: z.array(Step) });
 
 type History = z.infer<typeof History>;
 
-type Row = { id: string; session_id: string | null; page: string | null; active: number; closed_at: number | null; history: string | null; locked: number; window_id: string | null };
+type Row = { id: string; session_id: string | null; page: string | null; active: number; closed_at: number | null; history: string | null; locked: number; window_id: string | null; closed_group: string | null; closed_index: number | null };
 
 type WindowRowData = { id: string; layout: string | null; preset: string | null; sidebar_hidden: number; rail_hidden: number; status_hidden: number | null; page_rail_hidden: number | null };
 
@@ -87,13 +88,9 @@ function arranged(part: Part, tabs: Tab[], active: string, layout: SplitNode | n
 }
 
 function load(db: DatabaseSync): { parts: Part[]; closed: ClosedTab[]; histories: Map<string, History> } {
-  const rows = db.prepare('SELECT id, session_id, page, active, closed_at, history, locked, window_id FROM tabs ORDER BY position').all() as Row[];
+  const rows = db.prepare('SELECT id, session_id, page, active, closed_at, history, locked, window_id, closed_group, closed_index FROM tabs ORDER BY position').all() as Row[];
   const tabOf = (row: Row): Tab => ({ id: row.id, sessionId: row.session_id, page: parsed(TabPage, row.page), locked: row.locked === 1 });
   const open = rows.filter((row) => row.closed_at === null);
-  const closed = rows
-    .filter((row) => row.closed_at !== null)
-    .map((row): ClosedTab => ({ ...tabOf(row), closedAt: row.closed_at ?? 0 }))
-    .sort((a, b) => b.closedAt - a.closedAt);
   const histories = new Map(rows.flatMap((row) => {
     const history = parsed(History, row.history);
     return history === null ? [] : [[row.id, history] as const];
@@ -112,7 +109,11 @@ function load(db: DatabaseSync): { parts: Part[]; closed: ClosedTab[]; histories
   const active = own.find((row) => row.active === 1)?.id ?? tabs[0]?.id ?? '';
   const saved = db.prepare('SELECT layout FROM tab_layout WHERE id = 1').get() as { layout: string } | undefined;
   const main: Part = { id: mainWindow, tabs, active, layout: { kind: 'group', id: randomUUID(), tabs: [], active: '' }, preset: null, panels: shownPanels };
-  return { parts: [arranged(main, tabs, active, parsed(SplitNode, saved?.layout ?? null), undefined), ...extras], closed, histories };
+  const closed = rows
+    .filter((row) => row.closed_at !== null)
+    .map((row): ClosedTab => ({ ...tabOf(row), closedAt: row.closed_at ?? 0, window: row.window_id !== null && kept.has(row.window_id) ? row.window_id : mainWindow, ...(row.closed_group === null ? {} : { group: row.closed_group }), ...(row.closed_index === null ? {} : { index: row.closed_index }) }))
+    .sort((a, b) => b.closedAt - a.closedAt);
+  return { parts: [arranged(main, tabs, active, parsed(SplitNode, saved?.layout ?? null), undefined), ...extras], closed: withClosed(closed, []), histories };
 }
 
 export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists: (sessionId: string) => boolean = () => true): TabStore {
@@ -124,7 +125,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
   const listeners = new Set<() => void>();
   const fronts = new Set<(window: string) => void>();
   const upsert = db.prepare(
-    'INSERT INTO tabs (id, position, session_id, page, active, closed_at, history, locked, window_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET position = excluded.position, session_id = excluded.session_id, page = excluded.page, active = excluded.active, closed_at = excluded.closed_at, history = excluded.history, locked = excluded.locked, window_id = excluded.window_id',
+    'INSERT INTO tabs (id, position, session_id, page, active, closed_at, history, locked, window_id, closed_group, closed_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET position = excluded.position, session_id = excluded.session_id, page = excluded.page, active = excluded.active, closed_at = excluded.closed_at, history = excluded.history, locked = excluded.locked, window_id = excluded.window_id, closed_group = excluded.closed_group, closed_index = excluded.closed_index',
   );
   const prune = db.prepare('DELETE FROM tabs WHERE id NOT IN (SELECT value FROM json_each(?))');
   const saveLayout = db.prepare('INSERT INTO tab_layout (id, layout) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET layout = excluded.layout');
@@ -142,8 +143,8 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
         return kept === undefined ? null : JSON.stringify(kept);
       };
       let position = 0;
-      for (const part of parts) for (const tab of part.tabs) upsert.run(tab.id, position++, tab.sessionId, page(tab), tab.id === part.active ? 1 : 0, null, history(tab), tab.locked === true ? 1 : 0, part.id === mainWindow ? null : part.id);
-      closed.forEach((tab, index) => upsert.run(tab.id, index, tab.sessionId, page(tab), 0, tab.closedAt, history(tab), tab.locked === true ? 1 : 0, null));
+      for (const part of parts) for (const tab of part.tabs) upsert.run(tab.id, position++, tab.sessionId, page(tab), tab.id === part.active ? 1 : 0, null, history(tab), tab.locked === true ? 1 : 0, part.id === mainWindow ? null : part.id, null, null);
+      closed.forEach((tab, index) => upsert.run(tab.id, index, tab.sessionId, page(tab), 0, tab.closedAt, history(tab), tab.locked === true ? 1 : 0, tab.window === undefined || tab.window === mainWindow ? null : tab.window, tab.group ?? null, tab.index ?? null));
       const kept = [...parts.flatMap((part) => part.tabs), ...closed].map((tab) => tab.id);
       for (const id of histories.keys()) if (!kept.includes(id)) histories.delete(id);
       prune.run(JSON.stringify(kept));
@@ -169,7 +170,8 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     const part = partOf(window);
     const kept = part === undefined ? emptyStates.get(window) : states.get(part);
     if (kept !== undefined && kept.closed === closed) return kept.state;
-    const state: TabsState = part === undefined ? { tabs: [], active: '', closed, layout: { kind: 'group', id: window, tabs: [], active: '' } } : { tabs: part.tabs, active: part.active, closed, layout: part.layout };
+    const own = closedOf(closed, window);
+    const state: TabsState = part === undefined ? { tabs: [], active: '', closed: own, layout: { kind: 'group', id: window, tabs: [], active: '' } } : { tabs: part.tabs, active: part.active, closed: own, layout: part.layout };
     if (part === undefined) emptyStates.set(window, { closed, state });
     else states.set(part, { closed, state });
     return state;
@@ -190,7 +192,8 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       else next[index] = part;
     }
     parts = next;
-    closed = nextClosed;
+    const open = new Set(next.map((part) => part.id));
+    closed = nextClosed === closed && closed.every((tab) => open.has(tab.window ?? mainWindow)) ? closed : withClosed(nextClosed.map((tab) => (open.has(tab.window ?? mainWindow) ? tab : { ...tab, window: mainWindow })), []);
     save();
     callEach(listeners, []);
   }
@@ -273,7 +276,8 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     close(tabId: string) {
       withTab(tabId, (part, tab) => {
         const [, next] = leave(part, tabId);
-        commit([[part.id, next]], [{ ...tab, closedAt: now() }, ...closed].slice(0, closedTabsKept));
+        const group = groupOf(part.layout, tabId);
+        commit([[part.id, next]], withClosed(closed, [{ ...tab, closedAt: now(), window: part.id, ...(group === undefined ? {} : { group: group.id, index: group.tabs.indexOf(tabId) }) }]));
       });
     },
     closeOthers(tabId: string) {
@@ -281,8 +285,11 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       const group = part === undefined ? undefined : groupOf(part.layout, tabId);
       if (part === undefined || group === undefined) return;
       const closedAt = now();
-      const others = part.tabs.filter((tab) => tab.id !== tabId && group.tabs.includes(tab.id)).map((tab, index) => ({ ...tab, closedAt: closedAt + index }));
-      change(part, part.tabs.filter((tab) => !others.some((other) => other.id === tab.id)), tabId, part.layout, [...others.reverse(), ...closed].slice(0, closedTabsKept));
+      const others = group.tabs.flatMap((id, index): ClosedTab[] => {
+        const tab = part.tabs.find((item) => item.id === id);
+        return tab === undefined || id === tabId ? [] : [{ ...tab, closedAt: closedAt + index, window: part.id, group: group.id, index: group.tabs.indexOf(tabId) < index ? 1 : 0 }];
+      });
+      change(part, part.tabs.filter((tab) => !others.some((other) => other.id === tab.id)), tabId, part.layout, withClosed(closed, others.reverse()));
     },
     activate(tabId: string) {
       withTab(tabId, (part) => {
@@ -340,6 +347,17 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
 
   function scoped(window: string): Tabs {
     const own = (): Part | undefined => partOf(window);
+    const reopen = (found: ClosedTab, rest: ClosedTab[]): void => {
+      const part = own();
+      if (part === undefined) return;
+      const { closedAt: _, window: __, group, index, ...kept } = found;
+      const tab = { ...kept, page: freshPage(kept.page) };
+      const other = tab.sessionId === null ? undefined : holder(tab.sessionId);
+      if (other !== undefined) {
+        change(other.part, other.part.tabs, other.tab.id, other.part.layout, rest);
+        if (other.part.id !== part.id) front(other.part.id);
+      } else change(part, [...part.tabs, tab], tab.id, group === undefined ? part.layout : insert(part.layout, tab.id, { group, ...(index === undefined ? {} : { index }) }, randomUUID), rest);
+    };
     return {
       ...global,
       state: () => stateOf(window),
@@ -366,16 +384,13 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
         if (part !== undefined) change(part, part.tabs, part.active, resize(part.layout, splitId, ratio));
       },
       reopen(closedId) {
-        const part = own();
         const found = closed.find((tab) => tab.id === closedId);
-        if (part === undefined || found === undefined) return;
-        const { closedAt: _, ...tab } = found;
-        const rest = closed.filter((item) => item.id !== closedId);
-        const other = tab.sessionId === null ? undefined : holder(tab.sessionId);
-        if (other !== undefined) {
-          change(other.part, other.part.tabs, other.tab.id, other.part.layout, rest);
-          if (other.part.id !== part.id) front(other.part.id);
-        } else change(part, [...part.tabs, tab], tab.id, part.layout, rest);
+        if (found !== undefined) reopen(found, closed.filter((item) => item.id !== closedId));
+      },
+      reopenLast() {
+        const { tab, rest } = lastClosed(closed, window, exists);
+        if (tab !== undefined) reopen(tab, rest);
+        else if (rest.length !== closed.length) commit([], rest);
       },
       openSession(sessionId, options = {}) {
         const part = own();
@@ -431,10 +446,13 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     };
   }
 
+  function freshPage(page: TabPage | null): TabPage | null {
+    const terminal = terminalPageOf(page);
+    return terminal === null ? page : { id: page?.id ?? '', state: { ...terminal, owner: `${runOwnerPrefix}${randomUUID()}` } };
+  }
+
   function freshTab(tab: PresetState['tabs'][number]): Tab {
-    const terminal = terminalPageOf(tab.page);
-    const page = terminal === null ? tab.page : { id: tab.page?.id ?? '', state: { ...terminal, owner: `${runOwnerPrefix}${randomUUID()}` } };
-    return { id: randomUUID(), sessionId: tab.sessionId, page, locked: tab.locked === true };
+    return { id: randomUUID(), sessionId: tab.sessionId, page: freshPage(tab.page), locked: tab.locked === true };
   }
 
   save();
@@ -483,7 +501,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
         const tab = part.tabs.find((item) => item.id === id);
         return tab === undefined ? [] : [{ ...tab, closedAt: closedAt + index }];
       });
-      commit([[part.id, null]], [...gone.reverse(), ...closed].slice(0, closedTabsKept));
+      commit([[part.id, null]], withClosed(closed, gone.reverse()));
     },
     openPreset(preset) {
       const open = parts.find((part) => part.preset === preset.id);

@@ -297,17 +297,41 @@ describe('Terminals of the engine server', () => {
     expect(fs.readFileSync(path.join(outputDir, 's2', `${sleeping}.txt`), 'utf8')).toBe('saved');
   });
 
-  test('the side store keeps the open state of each Session and one height and fill state for all Sessions', async () => {
+  test('the side store keeps the open state of each Session and one height and fill state for all Sessions, and an open pane with no Terminal does not come back', async () => {
     const terminals = await createTerminals({ db: store.db, link: fakeLink().link, folderOf, programFiles: 'C:\\Program Files' });
 
+    const kept = terminals.start('s1', 'powershell', { cols: 80, rows: 20 });
     terminals.setOpen('s1', true);
     terminals.setOpen('s2', true);
     terminals.setOpen('s2', false);
+    terminals.setOpen('s3', true);
     terminals.setLayout({ height: 240 });
     terminals.setLayout({ fill: true });
 
-    const again = await createTerminals({ db: store.db, link: fakeLink().link, folderOf, programFiles: 'C:\\Program Files' });
-    expect(again.state()).toEqual({ terminals: [], open: ['s1'], height: 240, fill: true });
+    const fake = fakeLink();
+    fake.running = [{ terminal: kept, session: 's1', code: null }];
+    const again = await createTerminals({ db: store.db, link: fake.link, folderOf, programFiles: 'C:\\Program Files' });
+    expect(again.state()).toMatchObject({ open: ['s1'], height: 240, fill: true });
+  });
+
+  test('when the last Terminal of a pane ends with code 0 or closes, the pane closes, so it never shows empty', async () => {
+    const fake = fakeLink();
+    const terminals = await createTerminals({ db: store.db, link: fake.link, folderOf, programFiles: 'C:\\Program Files' });
+    const first = terminals.start('s1', 'powershell', { cols: 80, rows: 20 });
+    const second = terminals.start('s1', 'cmd', { cols: 80, rows: 20 });
+    terminals.setOpen('s1', true);
+
+    fake.events.get(first)?.exit(0);
+    expect(terminals.state().open).toEqual(['s1']);
+    terminals.close(second);
+    expect(terminals.state().open).toEqual([]);
+
+    const signIn = terminals.run('s1', { command: 'claude', args: ['auth', 'login'], name: 'Sign in', folder: 'C:\\work\\s1', env: {} }, { cols: 80, rows: 20 });
+    terminals.setOpen('s1', true);
+    fake.events.get(signIn)?.exit(0);
+    expect(terminals.state()).toMatchObject({ terminals: [], open: [] });
+    terminals.start('s1', 'powershell', { cols: 80, rows: 20 });
+    expect(terminals.state().open).toEqual([]);
   });
 
   test('a CLI run starts its command in its own Terminal with its variables, reports its end, never sleeps, comes back after an engine server restart, and not after a Full restart', async () => {

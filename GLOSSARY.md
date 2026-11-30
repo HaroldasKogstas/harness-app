@@ -190,16 +190,24 @@ _Avoid_: table sort, order by
 The page where you set the options of a new Session and write its first prompt. Each new Tab shows it.
 _Avoid_: Harness home, home page, start screen, new chat
 
+**Continue list**:
+The list of the recent Sessions of the picked Project on the New Session page in Continue mode. A click on a row opens that Session in the same Tab, with the Draft of the page.
+_Avoid_: resume list, recent sessions picker
+
 **Glyph water**:
-A field of faint code characters with slow currents, where a click drops a ripple in the accent color. It is the background of the New Session page, the Starting page, a Session that opens, and an empty search result. The Animations section of the Settings page turns it off, and its Glyph water look setting picks the animation.
+A field of faint code characters with slow currents, where a click drops a ripple in the accent color. It is the background of the New Session page, the Starting page, a Session that opens, and an empty search result. The Background animation setting in the Visuals section of the Settings page turns it off, and the Background animation look setting picks the animation.
 _Avoid_: water effect, matrix background, digital rain
 
 **Glyph water look**:
 One of the 12 animations that the Glyph water can show: two forms of the waves, the Whiplash reveal, and nine other animations of code characters. Each one answers a click in its own way.
 _Avoid_: background theme, scene
 
+**Hover card**:
+The hover text of the Harness for a part whose numbers change while the text shows, such as a status line Module. Its text changes in place, so it does not flicker as the hover text of Chromium does.
+_Avoid_: tooltip, toolbar
+
 **Thinking video**:
-A 2 s clip of the film Whiplash, drawn in code characters. It plays in a loop while a Turn runs, behind the chat or in a block above the Activity line. The Animations section of the Settings page sets it.
+A 2 s clip of the film Whiplash, drawn in code characters. It plays in a loop while a Turn runs, behind the chat or in a block above the Activity line. The Visuals section of the Settings page sets it.
 _Avoid_: thinking animation, ASCII video
 
 **Search page**:
@@ -259,7 +267,7 @@ The rail part that shows one Turn as spans on rows over time: the wait for the m
 _Avoid_: flame, flame chart, flame graph
 
 **Session rail**:
-The panel on the right of the chat, with 1 to 6 columns of Modules and rail parts such as the Map. It shows facts about the Session that the Tab shows, such as its context, environment, and background tasks.
+The panel on the right of the chat, with a free layout of rows and columns of Modules and rail parts such as the Map, up to 6 columns side by side. It shows facts about the Session that the Tab shows, such as its context, environment, and background tasks.
 _Avoid_: details panel, side panel, right panel, inspector
 
 **Panel buttons**:

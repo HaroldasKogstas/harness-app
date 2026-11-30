@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo, type TestInstance } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 function addProject(instance: TestInstance, name: string, sessionId: string): string {
@@ -25,7 +25,7 @@ async function pick(scope: ReturnType<Page['getByTestId']>, label: string, optio
 }
 
 test('a global default and a Project default set the Prompt row of the New Session page for each Project, and "Last used" follows a change in the Prompt row of a Session', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -44,7 +44,7 @@ test('a global default and a Project default set the Prompt row of the New Sessi
     await pick(settings, 'Default model', 'Haiku 5.5');
     await pick(settings, 'Default effort', 'Last used');
     await pick(settings, 'Default permission mode', 'plan');
-    await expect.poll(saved).toMatchObject({ defaultModel: 'claude-haiku-5-5', defaultEffort: 'last-used', defaultPermissionMode: 'plan' });
+    await expect.poll(saved).toMatchObject({ defaultModel: 'claude-haiku-5-5', defaultPermissionMode: 'plan' });
 
     await projectMenu(page, 'motor', 'Project settings...');
     const dialog = page.getByRole('dialog', { name: 'Project settings' });

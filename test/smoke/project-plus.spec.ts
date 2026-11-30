@@ -2,13 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '5e55a0f1-0000-4000-8000-0000000000d1';
 
 test('the + on a Project line stays whole on that line at each Sidebar width and zoom, and a click opens a New Session in that Project without a fold', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -29,7 +29,7 @@ test('the + on a Project line stays whole on that line at each Sidebar width and
 
     for (const [zoom, width] of [67, 100, 150].flatMap((zoom) => [220, 320].map((width) => [zoom, width] as const))) {
       if (width === 220) {
-        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? undefined : { sidebar: zoom } });
+        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? {} : { sidebar: zoom } });
         await expect.poll(() => page.locator('[data-panel="sidebar"]').evaluate((element) => Math.round((element.currentCSSZoom ?? 1) * 100))).toBe(zoom);
       }
       await sendToServer(instance, { type: 'rail', sidebarWidth: width });
@@ -64,7 +64,7 @@ test('the + on a Project line stays whole on that line at each Sidebar width and
       if (width === 220 && zoom === 150) await page.getByTestId('sidebar').screenshot({ path: path.join(repo, 'test-results', 'a3-project-plus-220-150.png') });
     }
 
-    await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: undefined });
+    await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: {} });
     await region.getByRole('button', { expanded: true }).waitFor();
     await plus.click();
     await expect(page.getByRole('region', { name: 'Launch options' }).getByRole('combobox', { name: 'Folder' })).toHaveAttribute('data-value', folder);

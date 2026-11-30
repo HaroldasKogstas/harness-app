@@ -40,7 +40,7 @@ test('the line of a running Turn shows the ring, a phrase with an ellipsis, the 
   expect(screen.getByTestId('activity-time').textContent).toBe('4s');
   expect(screen.getByTestId('activity-tokens').textContent).toBe('7.5k tokens');
   expect(order()).toEqual(['spinner', 'activity-phrase', 'activity-turn-time', 'activity-text', 'activity-time', 'activity-tokens']);
-  expect(line.title).toBe('Run npm test');
+  expect(line.getAttribute('data-hover')).toBe('Run npm test');
   expect(screen.getByTestId('activity-text').className).toContain('truncate');
 
   act(() => vi.advanceTimersByTime(3000));

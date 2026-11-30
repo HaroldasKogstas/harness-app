@@ -7,29 +7,12 @@ const flipMs = 150;
 
 type Drag<P> = { id: string; place: P | null; width: number; height: number };
 
-type Box = { left: number; top: number; width: number; height: number };
-
 function shiftOf(element: HTMLElement): { x: number; y: number } {
   const transform = getComputedStyle(element).transform;
   if (transform === '' || transform === 'none' || typeof DOMMatrixReadOnly === 'undefined') return { x: 0, y: 0 };
   const matrix = new DOMMatrixReadOnly(transform);
   const zoom = zoomOf(element);
   return { x: matrix.m41 * zoom, y: matrix.m42 * zoom };
-}
-
-function layoutBox(element: HTMLElement): Box {
-  const box = element.getBoundingClientRect();
-  const shift = shiftOf(element);
-  return { left: box.left - shift.x, top: box.top - shift.y, width: box.width, height: box.height };
-}
-
-export function nextBelow(items: readonly HTMLElement[], y: number): HTMLElement | null {
-  return (
-    items.find((item) => {
-      const box = layoutBox(item);
-      return box.top + box.height / 2 > y;
-    }) ?? null
-  );
 }
 
 function scrollerAt(x: number, y: number): HTMLElement | null {

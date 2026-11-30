@@ -25,6 +25,8 @@ type Stored = { id: number; kind: Kind; session_id: string | null; sessions: str
 
 const minute = 60 * 1000;
 export const lateMs = 2 * minute;
+export const lookMs = minute;
+const sameTurnMs = 1000;
 export const bumpMs = 150;
 export const aliveMs = 5000;
 export const keepMs = 30 * 24 * 60 * minute;
@@ -88,6 +90,7 @@ export default defineServer(
     let changes = 0;
     const run = randomUUID();
     let seq = 0;
+    let heard = 0;
     let muteTimer: NodeJS.Timeout | undefined;
     const muteEndsAt = (until: number): void => {
       clearTimeout(muteTimer);
@@ -141,7 +144,7 @@ export default defineServer(
         name: listed?.name ?? (sessionId === null ? 'Limits' : sessionId.slice(0, 8)),
         text,
         at,
-        seen: sessionId !== null && core.states.state(sessionId).viewing === true,
+        seen: sessionId !== null && core.states.state(sessionId).viewing === true && Date.now() - (core.away.lastInput?.() ?? Date.now()) < lookMs,
         elsewhere: sessionId !== null && core.elsewhere.get(sessionId) !== null,
         unimportant: sessionId !== null && (marks.sessions[sessionId]?.unimportant === true || (project !== null && marks.projects[project.path]?.unimportant === true)),
         quiet: kind === 'finished' && (start === 'scheduled' || start === 'monitor'),
@@ -153,6 +156,7 @@ export default defineServer(
         target,
       });
       if (alerts.length > alertsKept) alerts.shift();
+      api.log?.('alert', { seq, id, kind, session: sessionId, reminder });
       api.changed('alerts');
       if (!reminder && waitKinds.includes(kind) && sessionId !== null) {
         setTimeout(() => later(() => remind(id, kind, sessionId, text)), reminderMs).unref?.();
@@ -258,6 +262,7 @@ export default defineServer(
         const text = event.text === '' ? 'Finished' : event.text;
         const [last] = await store.all<Stored>(`SELECT ${columns} FROM ext_inbox_events WHERE session_id = ? ORDER BY at DESC, id DESC LIMIT 1`, [sessionId]);
         if (last?.kind === 'finished' && last.text.startsWith(text) && Math.abs(last.at - at) < lateMs) return;
+        if (last?.kind === 'finished' && event.text === '' && Math.abs(last.at - at) < sameTurnMs) return;
         const id = await add('finished', sessionId, at, event.tasks > 0 ? `${text} · ${taskText(event.tasks)}` : text, { key: event.key, start: event.start, read, target: event.target });
         if (id !== null && !read && event.target !== undefined) await count(id, sessionId, event.target).catch(failed);
       }
@@ -485,6 +490,7 @@ export default defineServer(
     return {
       data: {
         alerts: () => alerts,
+        heard: () => ({ run, seq: heard }),
         muted: async () => {
           const [mark] = await store.all<{ value: number }>("SELECT value FROM ext_inbox_marks WHERE name = 'mute_until'");
           return mark !== undefined && Number(mark.value) > Date.now() ? Number(mark.value) : null;
@@ -527,6 +533,15 @@ export default defineServer(
           if (until === null) clearTimeout(muteTimer);
           else muteEndsAt(until);
           return { until };
+        },
+        alerted: ({ run: from, seq: number, result, file }) => {
+          if (from === run && number > heard) {
+            heard = number;
+            api.changed('heard');
+          }
+          const alert = alerts.find((item) => item.run === from && item.seq === number);
+          api.log?.('alert-sound', { seq: number, result, ...(alert === undefined ? {} : { id: alert.id, kind: alert.kind, session: alert.sessionId }), ...(file === undefined ? {} : { file }) });
+          return {};
         },
         soundFiles: ({ folder, kind }) => {
           const root = folder ?? path.join(core.claudeFolder, 'sounds');

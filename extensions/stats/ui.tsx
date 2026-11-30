@@ -3,7 +3,8 @@ import { defineUi, sortRows, type PageProps, type SortValue } from '@harness/ext
 import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
 import { Heatmap, tipShift } from './heatmap.tsx';
 import { WordsBlock } from './words.tsx';
-import { Choices, defaultChoices, modelColorCount, pers, ranges, shared, stacks, type Limit, type Stats, type Summary, type Sums } from './shared.ts';
+import { dateValue, perNames, rangeNames, rangeOf, timeOfDate } from './range.ts';
+import { Choices, defaultChoices, defaultWordChoices, modelColorCount, pers, ranges, shared, stacks, type Limit, type Stats, type Summary, type Sums } from './shared.ts';
 
 const chartColorCount = 8;
 const tokenTypes = ['input', 'output', 'cache-reads', 'cache-writes', 'web-searches'];
@@ -12,41 +13,12 @@ const fixedOrders: Partial<Record<Choices['stackBy'], readonly string[]>> = { 't
 const modelVariable = (rank: number): string => (rank < modelColorCount - 1 ? `--model-${rank + 1}` : '--model-other');
 const modelColor = (rank: number, custom: readonly (string | null)[]): string => custom[Math.min(rank, modelColorCount - 1)] ?? `var(${modelVariable(rank)})`;
 
-const rangeNames: Record<(typeof ranges)[number], string> = { today: 'Today', '7d': '7 days', '30d': '30 days', month: 'This month', year: 'This year', all: 'All time', custom: 'Custom' };
-const perNames: Record<(typeof pers)[number], string> = { day: 'Day', week: 'Week', month: 'Month', year: 'Year' };
 const stackNames: Record<(typeof stacks)[number], string> = { model: 'Model', 'model-effort': 'Model and effort', project: 'Project', origin: 'Origin', 'token-type': 'Token type', subagent: 'Main Session and Subagents' };
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const cost = (value: number): string => `$${value.toFixed(2)}`;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const amount = (value: number, measure: Choices['measure']): string => (measure === 'cost' ? cost(value) : compact.format(value));
-
-function startOfDay(time: number): number {
-  const date = new Date(time);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
-function rangeOf(choices: Choices, now: number): { from: number; to: number } {
-  const today = startOfDay(now);
-  const tomorrow = new Date(new Date(today).setDate(new Date(today).getDate() + 1)).getTime();
-  const date = new Date(today);
-  if (choices.range === 'today') return { from: today, to: tomorrow };
-  if (choices.range === '7d') return { from: new Date(date.setDate(date.getDate() - 6)).getTime(), to: tomorrow };
-  if (choices.range === '30d') return { from: new Date(date.setDate(date.getDate() - 29)).getTime(), to: tomorrow };
-  if (choices.range === 'month') return { from: new Date(date.getFullYear(), date.getMonth(), 1).getTime(), to: tomorrow };
-  if (choices.range === 'year') return { from: new Date(date.getFullYear(), 0, 1).getTime(), to: tomorrow };
-  if (choices.range === 'all') return { from: 0, to: tomorrow };
-  const last = new Date(choices.to ?? today);
-  return { from: choices.from ?? today, to: new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1).getTime() };
-}
-
-const rangeName = (choices: Choices): string => (choices.range === 'custom' ? `${new Date(choices.from ?? Date.now()).toLocaleDateString()} to ${new Date(choices.to ?? Date.now()).toLocaleDateString()}` : rangeNames[choices.range]);
-
-const dateValue = (time: number | null): string => {
-  if (time === null) return '';
-  const date = new Date(time);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
 
 const originNames: Record<string, string> = { app: 'App', cli: 'CLI', harness: 'Harness', unknown: 'Unknown' };
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
@@ -81,8 +53,6 @@ function LimitCard({ limit, asOfHover = false }: { limit: Limit; asOfHover?: boo
     </div>
   );
 }
-
-const timeOfDate = (value: string): number | null => (value === '' ? null : new Date(`${value}T00:00:00`).getTime());
 
 function useLoaded<T>(value: T | undefined, round: number): T | undefined {
   const [held, setHeld] = useState<{ round: number; value: T } | null>(null);
@@ -636,7 +606,7 @@ export default defineUi(shared, (api) => {
         </section>
         <Graph choices={choices} range={{ from, to }} sums={sums} ranks={ranks} loading={sumsAt !== sumsKey} partialBefore={loadedFill?.partialBefore ?? null} choose={choose} />
         <Totals sums={sums} loading={sumsAt !== sumsKey} measure={choices.measure} />
-        <WordsBlock words={stats?.words ?? null} loading={statsAt !== statsKey} range={rangeName(choices)} fill={fill} Wait={api.Wait} />
+        <WordsBlock api={api} choices={choices.words ?? defaultWordChoices} choose={(change) => choose({ words: { ...(choices.words ?? defaultWordChoices), ...change } })} fill={fill} round={load.round} />
         <OtherStats stats={stats} loading={statsAt !== statsKey} />
         <button type="button" className="btn btn-secondary self-start" onClick={() => void api.runCommand('storage.open')}>
           Storage page

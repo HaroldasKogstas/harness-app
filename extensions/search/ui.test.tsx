@@ -246,7 +246,7 @@ test('the commands open the page with All or Names, and the Tab label shows the 
   expect(half.commands?.map((command) => [command.name, command.keys?.keys])).toEqual([
     ['open', undefined],
     ['everything', ['Ctrl+Shift+F']],
-    ['names', ['Ctrl+T', 'Ctrl+,']],
+    ['names', ['Ctrl+,']],
     ['down', ['Down']],
     ['up', ['Up']],
     ['openSelected', ['Enter']],

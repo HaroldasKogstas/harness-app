@@ -20,7 +20,7 @@ export const countNames: Record<Count, string> = { mine: 'Mine', claude: "Claude
 
 export const shortCountNames: Record<Count, string> = { mine: 'Me', claude: 'Claude', all: 'All' };
 
-export const countOption = { id: 'count', title: 'Count', multi: true, values: counts.map((id) => ({ id, title: countNames[id] })) };
+export const countOption = { id: 'count', title: 'Count', multi: true, default: 'mine,all', values: counts.map((id) => ({ id, title: countNames[id] })) };
 
 export function countsOf(value: string | undefined): Count[] {
   const on = new Set(value?.split(','));

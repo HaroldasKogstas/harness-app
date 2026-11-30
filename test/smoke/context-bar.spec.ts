@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessions = [
@@ -13,7 +13,7 @@ const sessions = [
 ] as const;
 
 test('the Context Module shows a thin gradient bar across its width, filled to the used percent and full above 100 %, and is far shorter than the old ring, at each rail zoom', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -39,7 +39,7 @@ test('the Context Module shows a thin gradient bar across its width, filled to t
       const bar = context.getByRole('img', { name: `${percent}% used` });
       await expect(bar).toBeVisible({ timeout: 15000 });
       for (const zoom of [67, 100, 150]) {
-        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? undefined : { rail: zoom } });
+        await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: zoom === 100 ? {} : { rail: zoom } });
         await expect.poll(() => context.evaluate((element) => Math.round(element.currentCSSZoom * 100))).toBe(zoom);
         const at = `${percent} % at ${zoom} %`;
         await expect.poll(() => bar.evaluate((element) => Math.round(((element.firstElementChild as HTMLElement).getBoundingClientRect().width / element.getBoundingClientRect().width) * 100)), `fill settles at ${at}`).toBe(Math.min(percent, 100));
@@ -65,7 +65,7 @@ test('the Context Module shows a thin gradient bar across its width, filled to t
         if (percent === 50 && zoom === 100) await page.getByTestId('rail').screenshot({ path: path.join(repo, 'test-results', 'a6-context-bar.png') });
         if (percent === 120 && zoom === 150) await page.getByTestId('rail').screenshot({ path: path.join(repo, 'test-results', 'a6-context-bar-120-150.png') });
       }
-      await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: undefined });
+      await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: {} });
     }
   } finally {
     await harness?.close();

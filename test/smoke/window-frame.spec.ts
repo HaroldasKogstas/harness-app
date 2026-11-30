@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const run = promisify(execFile);
@@ -39,7 +39,7 @@ function overlayOf(harness: HarnessWindow): Promise<{ visible: boolean; start: n
 }
 
 test('the Tab strip is the title bar with the window buttons, the window has no menu and a smallest size, and the zoom keys move the zoom, which stays after a reload and a restart', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   instance.seedFakeEngine();
   instance.build();
   const env = { HARNESS_ENGINE: path.join(repo, 'tools', 'fake-engine.ts') };
@@ -69,16 +69,16 @@ test('the Tab strip is the title bar with the window buttons, the window has no 
 
     await page.keyboard.press('Control+Shift+Period');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.1, 5);
-    expect(savedZoom()).toBe(110);
+    expect(savedZoom()).toBeUndefined();
 
     await page.keyboard.press('Control+Minus');
     await page.waitForTimeout(500);
     expect(await zoomOf(harness)).toBeCloseTo(1.1, 5);
-    expect(savedZoom()).toBe(110);
+    expect(savedZoom()).toBeUndefined();
 
     await page.keyboard.press('Control+Shift+Comma');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1, 5);
-    expect(savedZoom()).toBeUndefined();
+    expect(savedZoom()).toBe(100);
 
     await page.mouse.move(640, (await page.evaluate(() => window.innerHeight)) - 3);
     await page.keyboard.down('Control');
@@ -87,10 +87,9 @@ test('the Tab strip is the title bar with the window buttons, the window has no 
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.1, 5);
 
     await page.keyboard.press('Alt+Shift+Digit0');
-    await expect.poll(() => zoomOf(harness)).toBeCloseTo(1, 5);
+    await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.1, 5);
     expect(savedZoom()).toBeUndefined();
 
-    await page.keyboard.press('Control+Shift+Period');
     await page.keyboard.press('Control+Shift+Period');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.25, 5);
     expect(savedZoom()).toBe(125);

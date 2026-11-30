@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance } from '../helpers/instance.ts';
+import { createTestInstance, oldLook } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '00000000-0000-4000-8000-000000000000';
@@ -10,7 +10,7 @@ const sessionId = '00000000-0000-4000-8000-000000000000';
 const railOrder = (page: Page) => page.getByTestId('rail').locator('section[data-module]').evaluateAll((sections) => sections.map((section) => section.getAttribute('data-module')));
 
 test('a drag moves a status line Module with a ghost and a slot that Esc takes back, a rail Module goes away and comes back at the end, and both layouts stay after a restart', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();
@@ -53,8 +53,8 @@ test('a drag moves a status line Module with a ghost and a slot that Esc takes b
     const order = ['session-rail.context', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs', 'session-rail.environment'];
     await expect.poll(() => railOrder(page)).toEqual(order);
 
-    const saved = (): { statusLine: string[]; railLayout: string[][] } => JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')) as { statusLine: string[]; railLayout: string[][] };
-    await expect.poll(() => saved().railLayout).toEqual([['lot-map.map', 'flame-chart.flame'], order]);
+    const saved = (): { statusLine: string[]; railTree: unknown } => JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')) as { statusLine: string[]; railTree: unknown };
+    await expect.poll(() => saved().railTree).toEqual({ dir: 'row', items: [{ dir: 'column', items: ['lot-map.map', 'flame-chart.flame'], sizes: [null, null] }, { dir: 'column', items: order, sizes: order.map(() => null) }], sizes: [null, null] });
     expect(saved().statusLine.slice(0, 2)).toEqual(['status-line.model', 'status-line.session']);
 
     await harness.close();

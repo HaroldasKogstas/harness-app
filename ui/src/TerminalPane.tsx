@@ -92,7 +92,6 @@ export function TerminalPane({ terminals, height, fill, outputs, focus, show = n
 
   const handlers: KeyHandlers = {
     'terminal.hide': () => onHide(),
-    'terminal.new': () => start(),
     'terminal.close': () => {
       if (shown !== undefined) onClose(shown.id);
     },

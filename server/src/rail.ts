@@ -59,7 +59,7 @@ export function openRailState(db: DatabaseSync): RailStore {
       statusHidden: Number(row?.status_hidden ?? 0) === 1,
       pageHidden: Number(row?.page_rail_hidden ?? 1) === 1,
       parts: [...stored, ...defaultRailParts.filter((id) => !seen.includes(id) && !stored.includes(id))],
-      partsInLayout: Number(row?.parts_in_layout ?? 0) === 1,
+      partsInLayout: row === undefined || Number(row.parts_in_layout ?? 0) === 1,
       columns: widthList(row?.columns ?? '[]'),
       overlayWidth: widthOf(row?.overlay_width),
       heights: heightMap(row?.heights ?? '{}'),

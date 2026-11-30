@@ -19,7 +19,7 @@ import type { LimitReadings } from './usage/limits.ts';
 import type { UsageRecord } from './usage/usage-record.ts';
 
 export type StatsServices = {
-  usage: Pick<UsageRecord, 'totals' | 'sums' | 'stats' | 'heatmap' | 'ranks' | 'partialBefore' | 'progress' | 'onChange'>;
+  usage: Pick<UsageRecord, 'totals' | 'sums' | 'wordSums' | 'stats' | 'heatmap' | 'ranks' | 'partialBefore' | 'progress' | 'onChange'>;
   limits: Pick<LimitReadings, 'latest' | 'subscribe' | 'failedAt' | 'subscribeRun'>;
   pageStates: PageStates;
   hits: { list(): LimitHitView[]; subscribe(listener: (event: LimitHitEvent) => void): () => void };
@@ -114,6 +114,7 @@ export function createCoreServices(
     usage: {
       totals: async (sessionId) => stats.usage.totals(sessionId),
       sums: async (query) => stats.usage.sums(query),
+      wordSums: async (query) => stats.usage.wordSums(query),
       stats: async (range) => stats.usage.stats(range),
       heatmap: async () => stats.usage.heatmap(),
       ranks: async () => stats.usage.ranks(),

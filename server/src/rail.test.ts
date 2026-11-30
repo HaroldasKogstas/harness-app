@@ -19,26 +19,30 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test('a new side store has no old rail parts to move into the layout, so the default rail layout keeps its Pulse and Flow', () => {
+  expect(openRailState(store.db).get().partsInLayout).toBe(true);
+});
+
 test('the side store keeps whether the rail shows and which Modules are collapsed', () => {
   const rail = openRailState(store.db);
   const seen: unknown[] = [];
   rail.subscribe((state) => seen.push(state));
-  expect(rail.get()).toEqual({ hidden: false, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: false, columns: [], overlayWidth: null, heights: {} });
+  expect(rail.get()).toEqual({ hidden: false, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: true, columns: [], overlayWidth: null, heights: {} });
 
   rail.set({ hidden: true });
   rail.set({ collapsed: ['session-rail.outputs'] });
 
-  expect(openRailState(store.db).get()).toEqual({ hidden: true, collapsed: ['session-rail.outputs'], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: false, columns: [], overlayWidth: null, heights: {} });
+  expect(openRailState(store.db).get()).toEqual({ hidden: true, collapsed: ['session-rail.outputs'], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: true, columns: [], overlayWidth: null, heights: {} });
   expect(seen).toEqual([
-    { hidden: true, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: false, columns: [], overlayWidth: null, heights: {} },
-    { hidden: true, collapsed: ['session-rail.outputs'], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: false, columns: [], overlayWidth: null, heights: {} },
+    { hidden: true, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: true, columns: [], overlayWidth: null, heights: {} },
+    { hidden: true, collapsed: ['session-rail.outputs'], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: true, columns: [], overlayWidth: null, heights: {} },
   ]);
 });
 
 test('the side store keeps the widths of the rail and the Sidebar and whether the Sidebar shows, and a null width goes back to the default', () => {
   const rail = openRailState(store.db);
   rail.set({ width: 420, sidebarWidth: 360, sidebarHidden: true, overlayWidth: 330, heights: {} });
-  expect(openRailState(store.db).get()).toEqual({ hidden: false, collapsed: [], width: 420, sidebarWidth: 360, sidebarHidden: true, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: false, columns: [], overlayWidth: 330, heights: {} });
+  expect(openRailState(store.db).get()).toEqual({ hidden: false, collapsed: [], width: 420, sidebarWidth: 360, sidebarHidden: true, statusHidden: false, pageHidden: true, parts: ['info', 'lot-map.map', 'flame-chart.flame'], partsInLayout: true, columns: [], overlayWidth: 330, heights: {} });
 
   rail.set({ width: null });
   expect(openRailState(store.db).get()).toMatchObject({ width: null, sidebarWidth: 360 });

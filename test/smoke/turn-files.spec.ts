@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { solidPng } from '../helpers/png.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = 'c4a7e000-0000-4000-8000-000000000278';
 
 test('a Claude app Turn with two sent images shows both previews after its reply, Ctrl+wheel resizes them and keeps the size, a click shows the full view, and a file link is a link', async () => {
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     const folder = path.join(path.dirname(instance.dataDir), 'work');
@@ -75,7 +75,7 @@ test('a Claude app Turn with two sent images shows both previews after its reply
     await expect(second).toHaveCSS('max-height', '500px');
     expect(await page.evaluate(() => window.devicePixelRatio)).toBe(zoom);
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')).imagePreviewHeight).toBe(500);
-    expect(JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')).zoom).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')).zoom).toBe(100);
 
     await page.reload();
     await sendToServer(instance, { type: 'open-session', sessionId });

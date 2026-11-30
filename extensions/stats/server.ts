@@ -53,6 +53,7 @@ export default defineServer(shared, (api) => {
         const listed = new Set(sessions.list().map((session) => session.sessionId));
         return { ...result, sessions: result.sessions.map((session) => ({ ...session, deleted: !listed.has(session.sessionId) })) };
       },
+      wordSums: (query) => usage.wordSums(query),
       stats: (range) => usage.stats(range),
       session: async ({ sessionId }) => ({ ...(await usage.totals(sessionId)), limits: await limits.latest() }),
       remember: async (choices) => {

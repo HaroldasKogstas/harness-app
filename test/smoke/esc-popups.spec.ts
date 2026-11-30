@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
-import { createTestInstance, repo } from '../helpers/instance.ts';
+import { createTestInstance, oldLook, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const fixtureId = '4e3d0000-0000-4000-8000-0000000000e5';
 
 test('while a Turn runs, Esc closes each open popup and leaves the Turn alone; with no popup open, Esc asks to stop the Turn and Enter stops it', async () => {
   test.setTimeout(240_000);
-  const instance = await createTestInstance();
+  const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
     instance.seedFakeEngine();

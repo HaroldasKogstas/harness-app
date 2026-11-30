@@ -32,13 +32,14 @@ export type SessionView = {
   stopReason: string | null;
   turns: TurnView[];
   waits: PendingWait[];
+  mode?: string;
 };
 
 export type QueueRow = { uuid: string; text: string; later: boolean };
 
 export type ShellRow = { id: string; command: string; folder: string; time: string; output: string; error: boolean };
 
-export type EngineState = Pick<SessionView, 'state' | 'stopReason' | 'waits'>;
+export type EngineState = Pick<SessionView, 'state' | 'stopReason' | 'waits' | 'mode'>;
 
 export type LimitView = {
   limit: string;
@@ -230,8 +231,9 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tab-place'), tab: z.string().min(1), group: z.string().min(1), index: z.number().int().min(0).optional(), side: z.enum(['left', 'right', 'top', 'bottom']).optional() }),
   z.object({ type: z.literal('tab-resize'), split: z.string().min(1), ratio: z.number().min(0).max(1) }),
   z.object({ type: z.literal('tab-reopen'), tab: z.string().min(1) }),
+  z.object({ type: z.literal('tab-reopen-last') }),
   z.object({ type: z.literal('tab-lock'), tab: z.string().min(1), locked: z.boolean() }),
-  z.object({ type: z.literal('open-session'), sessionId: z.string().min(1), newTab: z.boolean().optional(), at: z.string().min(1).optional(), front: z.boolean().optional() }),
+  z.object({ type: z.literal('open-session'), sessionId: z.string().min(1), newTab: z.boolean().optional(), at: z.string().min(1).optional(), front: z.boolean().optional(), draftFrom: z.string().min(1).optional() }),
   z.object({ type: z.literal('tab-window'), tab: z.string().min(1), place: z.object({ x: z.number().int(), y: z.number().int(), width: z.number().int().positive(), height: z.number().int().positive() }).optional() }),
   z.object({ type: z.literal('window-new') }),
   z.object({ type: z.literal('window-close'), window: z.string().min(1).optional() }),
@@ -252,7 +254,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('search-rebuild') }),
   z.object({ type: z.literal('settings-change'), key: z.enum(pageKeys), value: z.unknown().optional() }),
   z.object({ type: z.literal('window-shown'), shown: z.boolean() }),
-  z.object({ type: z.literal('window-view'), focused: z.boolean(), away: z.boolean() }),
+  z.object({ type: z.literal('window-view'), focused: z.boolean(), away: z.boolean(), input: z.number().optional() }),
   z.object({ type: z.literal('session-seen'), sessionId: z.string().min(1), action: z.enum(['read', 'unread', 'completed']) }),
   z.object({ type: z.literal('keep-going'), sessionId: z.string().min(1), on: z.boolean() }),
   z.object({ type: z.literal('set-mark'), target: z.union([z.object({ session: z.string().min(1) }), z.object({ project: z.string().min(1) })]), mark: z.enum(['pinned', 'unimportant', 'archived']), on: z.boolean() }),
@@ -341,7 +343,7 @@ function updateLast(turns: TurnView[], change: (turn: TurnView) => TurnView): Tu
   return last === undefined ? turns : [...turns.slice(0, -1), change(last)];
 }
 
-export type SessionEvent = { type: 'ready' } | { type: 'prompt'; text: string } | { type: 'reply-delta'; text: string } | { type: 'reply-end' } | { type: 'stopped'; reason: string } | { type: 'waits'; waits: PendingWait[] };
+export type SessionEvent = { type: 'ready' } | { type: 'prompt'; text: string } | { type: 'reply-delta'; text: string } | { type: 'reply-end' } | { type: 'stopped'; reason: string } | { type: 'waits'; waits: PendingWait[] } | { type: 'mode'; mode: string };
 
 export function applySessionEvent(view: SessionView, event: SessionEvent): SessionView {
   switch (event.type) {
@@ -357,5 +359,7 @@ export function applySessionEvent(view: SessionView, event: SessionEvent): Sessi
       return { ...view, state: 'stopped', stopReason: event.reason, waits: [] };
     case 'waits':
       return { ...view, waits: event.waits };
+    case 'mode':
+      return { ...view, mode: event.mode };
   }
 }

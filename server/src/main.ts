@@ -73,7 +73,7 @@ import { createSentPrompts } from './sent-prompts.ts';
 import { createCoreServices, recycleBinOf } from './services.ts';
 import { createPrograms } from './programs.ts';
 import { createClaudeAsk } from './claude-ask.ts';
-import { createSession, toolUseTime } from './session.ts';
+import { createSession, hasTranscript, toolUseTime } from './session.ts';
 import { createOutput } from './output.ts';
 import { madeNameList, namingChats, openMadeNames } from './sessions/made-names.ts';
 import { openSessionList } from './sessions/session-list.ts';
@@ -246,6 +246,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
       }
     },
     resume: resume?.sessionId,
+    hasTranscript: (sessionId) => hasTranscript(config.claudeFolder, sessionId),
     resumeAt: resume === undefined ? undefined : rewindPoints.get(resume.sessionId),
     allowedTools: resume?.allowedTools,
     cut: resume?.cut,
@@ -384,7 +385,7 @@ const binHelper =
     ? { command: recycleBinHelper(buildDir), args: [] }
     : { command: process.execPath, args: [process.env.HARNESS_RECYCLE_BIN_HELPER, path.join(config.dataDir, 'fake-recycle-bin')] };
 const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
-  away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused },
+  away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused, lastInput: seen.lastInput },
   elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
   claudeFolder: config.claudeFolder,
   output: { subscribe: output.subscribe },

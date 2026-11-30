@@ -4,6 +4,22 @@ export const ranges = ['today', '7d', '30d', 'month', 'year', 'all', 'custom'] a
 export const pers = ['day', 'week', 'month', 'year'] as const;
 export const stacks = ['model', 'model-effort', 'project', 'origin', 'token-type', 'subagent'] as const;
 
+export const wordCounts = ['words', 'chars', 'messages'] as const;
+export const wordSources = ['you', 'claude', 'all'] as const;
+
+export const WordChoices = z.object({
+  range: z.enum(ranges),
+  from: z.number().nullable(),
+  to: z.number().nullable(),
+  per: z.enum(pers),
+  count: z.enum(wordCounts),
+  source: z.enum(wordSources),
+});
+
+export type WordChoices = z.infer<typeof WordChoices>;
+
+export const defaultWordChoices: WordChoices = { range: '30d', from: null, to: null, per: 'day', count: 'words', source: 'all' };
+
 export const Choices = z.object({
   range: z.enum(ranges),
   from: z.number().nullable(),
@@ -11,6 +27,7 @@ export const Choices = z.object({
   per: z.enum(pers),
   stackBy: z.enum(stacks),
   measure: z.enum(['tokens', 'cost']),
+  words: WordChoices.optional(),
 });
 
 export type Choices = z.infer<typeof Choices>;
@@ -41,6 +58,12 @@ export const Sums = z.object({
 
 export type Sums = z.infer<typeof Sums>;
 
+const WordTally = z.object({ words: z.number(), chars: z.number(), messages: z.number() });
+
+export const WordSums = z.object({ buckets: z.array(z.object({ start: z.number(), you: WordTally, claude: WordTally })) });
+
+export type WordSums = z.infer<typeof WordSums>;
+
 const session = z.object({ sessionId: z.string(), name: z.string().nullable() });
 
 export const Stats = z.object({
@@ -70,7 +93,6 @@ export const Stats = z.object({
     costliestSession: session.extend({ cost: z.number() }).nullable(),
   }),
   limitHistory: z.array(z.object({ limit: z.string(), name: z.string(), end: z.number(), percent: z.number() })),
-  words: z.object({ you: z.object({ words: z.number(), chars: z.number() }), claude: z.object({ words: z.number(), chars: z.number() }) }),
 });
 
 export type Stats = z.infer<typeof Stats>;
@@ -114,6 +136,7 @@ export const shared = defineShared({
   },
   actions: {
     sums: { input: z.object({ from: z.number(), to: z.number(), per: z.enum(pers), stackBy: z.enum(stacks) }), output: Sums },
+    wordSums: { input: z.object({ from: z.number(), to: z.number(), per: z.enum(pers) }), output: WordSums },
     remember: { input: Choices, output: z.object({}) },
     stats: { input: z.object({ from: z.number(), to: z.number() }), output: Stats },
     session: { input: z.object({ sessionId: z.string() }), output: SessionTotals.extend({ limits: z.array(Limit) }) },

@@ -4,6 +4,7 @@ export function StopDialog({ onStop, onClose }: { onStop(): void; onClose(): voi
   return (
     <Dialog
       title="Stop Claude?"
+      inside
       onClose={onClose}
       footer={
         <>

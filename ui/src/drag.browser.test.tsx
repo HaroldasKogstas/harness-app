@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import './index.css';
 import { RailPlace, type Extensions } from './extensions.tsx';
+import { treeOfColumns } from '@harness/protocol/rail-tree';
 import { SessionLayout, Window } from './Window.tsx';
 
 afterEach(cleanup);
@@ -18,15 +19,15 @@ const send = (target: EventTarget, type: string, x: number, y: number): void => 
   target.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, bubbles: true, button: 0 }));
 };
 
-test.each([100, 150] as const)('at a rail zoom of %i%% the ghost keeps its size and follows the pointer, and the drop moves the Module to the other column', async (zoom) => {
+test.each([100, 150] as const)('at a rail zoom of %i%% the ghost keeps its size and follows the pointer, and the drop preview shows the lower half of the Map, and the drop puts the Module under the Map', async (zoom) => {
   await page.viewport(1600, 900);
-  const onLayout = vi.fn();
+  const onTree = vi.fn();
   render(
     <Window panelZooms={{ rail: zoom }}>
       <SessionLayout
         chat={null}
         railColumns={2}
-        rail={<RailPlace extensions={extensions} layout={[['lot-map.map'], ['a.one', 'a.two']]} sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={null} onLayout={onLayout} />}
+        rail={<RailPlace extensions={extensions} tree={treeOfColumns([['lot-map.map'], ['a.one', 'a.two']])} sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={null} onTree={onTree} />}
       />
     </Window>,
   );
@@ -42,7 +43,7 @@ test.each([100, 150] as const)('at a rail zoom of %i%% the ghost keeps its size 
   for (const [dx, dy] of [
     [-40, 30],
     [-120, 60],
-    [map.left + 40 - start.x, map.bottom + 30 - start.y],
+    [map.left + map.width / 2 - start.x, map.bottom - 10 - start.y],
   ] as const) {
     send(window, 'pointermove', start.x + dx, start.y + dy);
     const ghost = screen.getByTestId('drag-ghost').firstElementChild?.getBoundingClientRect();
@@ -51,10 +52,27 @@ test.each([100, 150] as const)('at a rail zoom of %i%% the ghost keeps its size 
     expect(ghost?.width).toBeCloseTo(source.width, 0);
     expect(ghost?.height).toBeCloseTo(source.height, 0);
   }
-  await vi.waitFor(() => expect(screen.getByTestId('drag-slot').closest<HTMLElement>('[data-rail-column]')?.dataset.railColumn).toBe('0'));
-  expect(screen.getByTestId('drag-slot').getBoundingClientRect().height).toBeCloseTo(source.height, 0);
-  send(window, 'pointerup', map.left + 40, map.bottom + 30);
+  await vi.waitFor(() => expect(screen.getByTestId('drop-preview').dataset.zone).toBe('bottom'));
+  const preview = screen.getByTestId('drop-preview').getBoundingClientRect();
+  expect(preview.top).toBeCloseTo(map.top + map.height / 2, 0);
+  expect(preview.left).toBeCloseTo(map.left, 0);
+  expect(preview.width).toBeCloseTo(map.width, 0);
+  send(window, 'pointerup', map.left + map.width / 2, map.bottom - 10);
 
-  expect(onLayout).toHaveBeenLastCalledWith([['lot-map.map', 'a.two'], ['a.one']]);
+  expect(onTree).toHaveBeenLastCalledWith({ dir: 'row', items: [{ dir: 'column', items: ['lot-map.map', 'a.two'], sizes: [null, null] }, 'a.one'], sizes: [null, null] });
   expect(screen.queryByTestId('drag-ghost')).toBeNull();
+});
+
+test('a tall full-width Module under the top row of the rail leaves the top row at least half of the rail height', async () => {
+  await page.viewport(1600, 900);
+  const tall = { modules: [module('a.one', 'One', 1200), module('a.two', 'Two', 300), module('a.three', 'Three', 900)], railParts: [] } as unknown as Extensions;
+  const tree = { dir: 'column' as const, items: [{ dir: 'row' as const, items: ['a.one', 'a.two'], sizes: [null, null] }, 'a.three'], sizes: [null, null] };
+  render(
+    <Window>
+      <SessionLayout chat={null} railColumns={2} rail={<RailPlace extensions={tall} tree={tree} sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={null} onTree={vi.fn()} />} />
+    </Window>,
+  );
+  const frame = screen.getByTestId('rail-columns').getBoundingClientRect();
+  const row = document.querySelector('[data-rail-row="0"]')?.getBoundingClientRect();
+  expect(row?.height ?? 0).toBeGreaterThanOrEqual(frame.height / 2 - 1);
 });

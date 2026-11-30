@@ -80,8 +80,8 @@ test('the chart labels show whole with no overlap at each window width and zoom,
     await page.getByTestId('top-module').getByRole('button', { name: /^Stats/ }).click();
     const stats = page.getByTestId('page');
     const graph = stats.getByRole('region', { name: 'Usage and Cost' });
-    await choose(stats.getByRole('combobox', { name: 'Range' }), 'all');
-    await choose(stats.getByRole('combobox', { name: 'Per' }), 'day');
+    await choose(graph.getByRole('combobox', { name: 'Range' }), 'all');
+    await choose(graph.getByRole('combobox', { name: 'Per' }), 'day');
     await expect.poll(() => graph.getByTestId('slot').count(), { timeout: 20000 }).toBeGreaterThanOrEqual(150);
     await expect(graph.getByTestId('bar')).not.toHaveCount(0);
 
@@ -109,12 +109,12 @@ test('the chart labels show whole with no overlap at each window width and zoom,
     await expect(graph.getByRole('tooltip')).toContainText(new Date().getFullYear().toString());
     await expect(graph.getByRole('tooltip')).toContainText('Total:');
 
-    await choose(stats.getByRole('combobox', { name: 'Range' }), '7d');
+    await choose(graph.getByRole('combobox', { name: 'Range' }), '7d');
     await expect(graph.getByTestId('slot')).toHaveCount(7);
     await expectWholeChart(graph);
     await expect(graph.getByTestId('tick')).toHaveCount(7);
     await graph.screenshot({ path: path.join(repo, 'test-results', 'stats-axis-7d.png') });
-    await choose(stats.getByRole('combobox', { name: 'Range' }), 'today');
+    await choose(graph.getByRole('combobox', { name: 'Range' }), 'today');
     await expect(graph.getByTestId('slot')).toHaveCount(1);
     await expect(graph.getByTestId('tick')).toHaveCount(1);
 
@@ -126,7 +126,7 @@ test('the chart labels show whole with no overlap at each window width and zoom,
     await expect(activity.getByRole('tooltip')).toContainText(/tokens · \$\d+\.\d\d/);
     await activity.screenshot({ path: path.join(repo, 'test-results', 'stats-activity-hover.png') });
 
-    await choose(stats.getByRole('combobox', { name: 'Range' }), 'all');
+    await choose(graph.getByRole('combobox', { name: 'Range' }), 'all');
     const projects = stats.getByRole('table', { name: 'Projects' });
     await projects.getByRole('button', { name: 'Cost' }).click();
     await expect(projects.getByRole('columnheader', { name: /^Cost/ })).toHaveAttribute('aria-sort', 'descending');

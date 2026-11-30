@@ -97,7 +97,6 @@ const empty: Stats = {
   limitHits: 0,
   records: { biggestDay: null, longestSession: null, costliestSession: null },
   limitHistory: [],
-  words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } },
 };
 
 const stats: Stats = {
@@ -127,7 +126,6 @@ const stats: Stats = {
     costliestSession: { sessionId: 'gone', name: 'Gone Session', cost: 12.5 },
   },
   limitHistory: [{ limit: 'five_hour', name: '5-hour limit', end: asOf, percent: 40 }],
-  words: { you: { words: 1200, chars: 6400 }, claude: { words: 34000, chars: 190000 } },
 };
 
 type Limit = typeof fiveHour | typeof weekly | typeof credits;
@@ -156,13 +154,16 @@ function sortApi(start: Record<string, ListSort> = {}) {
   return { SortHeader, useListSort: (list: string) => useSyncExternalStore(subscribe, () => sorts[list] ?? null) };
 }
 
+const wordSums = { buckets: [{ start: daysAgo(0), you: { words: 1200, chars: 6400, messages: 12 }, claude: { words: 34000, chars: 190000, messages: 40 } }] };
+
 type Setup = { state?: Choices | null; lastChoices?: Choices | null; filling?: boolean; limits?: Limit[]; other?: Stats; fee?: number; colors?: Array<string | null>; sumsOf?: (input: { from: number; stackBy: string }) => Sums; sorts?: Record<string, ListSort>; summary?: unknown; initial?: Record<string, unknown> };
 
 const ranks = { models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], projects: ['C:\\work\\demo', 'C:\\work\\other'] };
 
 const text = (element: Element | null | undefined): string => element?.textContent ?? '';
-const valueOf = (name: string): string => (screen.getByRole('combobox', { name }) as HTMLSelectElement).value;
-const checked = (name: string): boolean => (screen.getByRole('radio', { name }) as HTMLInputElement).checked;
+const usage = () => within(screen.getByRole('region', { name: 'Usage and Cost' }));
+const valueOf = (name: string): string => (usage().getByRole('combobox', { name }) as HTMLSelectElement).value;
+const checked = (name: string): boolean => (usage().getByRole('radio', { name }) as HTMLInputElement).checked;
 
 const waitParts = { Wait: ({ text }: { text: string }) => <p role="status">{text}</p> };
 
@@ -194,7 +195,7 @@ function setup({ state = null, lastChoices = null, filling = false, limits = [fi
     useData: (name: string) => useSyncExternalStore(subscribe, () => data[name]),
     call: async (action: string, input: unknown) => {
       calls.push([action, input]);
-      return action === 'sums' ? sumsOf(input as { from: number; stackBy: string }) : action === 'stats' ? other : {};
+      return action === 'sums' ? sumsOf(input as { from: number; stackBy: string }) : action === 'stats' ? other : action === 'wordSums' ? wordSums : {};
     },
     runCommand: async () => true,
     openPage: vi.fn(),
@@ -262,7 +263,7 @@ test('the page shows the Limits first, each with its percent, reset time, "as of
 test('the first time, the graph shows 30 days, per day, stacked by model, in tokens, and later it opens with the last choices', async () => {
   const first = setup();
   expect([valueOf('Range'), valueOf('Per'), valueOf('Stack by'), checked('Tokens')]).toEqual(['30d', 'day', 'model', true]);
-  await waitFor(() => expect(first.calls[0]).toEqual(['sums', expect.objectContaining({ per: 'day', stackBy: 'model' })]));
+  await waitFor(() => expect(first.calls.find(([action]) => action === 'sums')).toEqual(['sums', expect.objectContaining({ per: 'day', stackBy: 'model' })]));
   cleanup();
 
   setup({ lastChoices: { ...defaultChoices, per: 'week', stackBy: 'project', measure: 'cost' } });
@@ -294,7 +295,7 @@ test('each stack has a legend, the Cost switch shows Cost "at API prices", and t
 });
 
 const swatches = (): Record<string, string> =>
-  Object.fromEntries(within(screen.getByRole('list', { name: 'Legend' })).getAllByRole('listitem').map((item) => [text(item), (item.querySelector('[data-testid="swatch"]') as HTMLElement).style.backgroundColor]));
+  Object.fromEntries(within(usage().getByRole('list', { name: 'Legend' })).getAllByRole('listitem').map((item) => [text(item), (item.querySelector('[data-testid="swatch"]') as HTMLElement).style.backgroundColor]));
 
 test('a model has the color of its rank by all-time use in every range, also where another model leads the range: rank 1 and 2 are the two oranges of the theme', async () => {
   const bucket = (stack: string, tokens: number) => ({ start: daysAgo(0), stack, tokens, cost: 0 });
@@ -310,7 +311,7 @@ test('a model has the color of its rank by all-time use in every range, also whe
 
   for (const next of ['today', '7d', '30d', 'all']) {
     range = next;
-    fireEvent.change(screen.getByRole('combobox', { name: 'Range' }), { target: { value: next } });
+    fireEvent.change(usage().getByRole('combobox', { name: 'Range' }), { target: { value: next } });
     const names = leaders[next]?.map((item) => item.stack) ?? [];
     await waitFor(() => expect(Object.keys(swatches()).sort()).toEqual([...names].sort()));
     expect(swatches()).toEqual(Object.fromEntries(names.map((name) => [name, expected[name as keyof typeof expected]])));
@@ -371,15 +372,18 @@ test('while the first-start backfill runs, the page shows its progress', () => {
   expect(text(screen.getAllByRole('status')[0] as HTMLElement)).toContain('The usage record fills: 120 of 560 Sessions');
 });
 
-test('the Words block shows You, Claude, and Total in words and characters for the range of Usage and Cost, and while the backfill runs it shows its progress with the counts that it has', async () => {
+test('the Words block shows the totals of You, Claude, and All for the picked count, stacks You and Claude with All, and shows the progress while the backfill runs', async () => {
   setup({ filling: true });
   const block = screen.getByRole('region', { name: 'Words' });
 
   expect(text(within(block).getByRole('status'))).toBe('Counting: 120 of 560 Sessions');
-  expect(text(block)).toContain('30 days, the range of Usage and Cost');
-  await waitFor(() => expect(within(block).getAllByRole('row').map((row) => [...row.children].map((cell) => text(cell)))).toEqual([['', 'Words', 'Characters'], ['You', '1,200', '6,400'], ['Claude', '34,000', '190,000'], ['Total', '35,200', '196,400']]));
-  fireEvent.change(screen.getByRole('combobox', { name: 'Range' }), { target: { value: 'all' } });
-  expect(text(block)).toContain('All time, the range of Usage and Cost');
+  const totals = (): string[] => within(block).getAllByRole('definition').map(text);
+  await waitFor(() => expect(totals()).toEqual(['1,200', '34,000', '35,200']));
+  expect(within(block).getAllByRole('listitem').map(text)).toEqual(['You', 'Claude']);
+  fireEvent.click(within(block).getByRole('radio', { name: 'Messages' }));
+  fireEvent.click(within(block).getByRole('radio', { name: 'Claude' }));
+  expect(totals()).toEqual(['12', '40', '52']);
+  expect(within(block).getAllByRole('listitem').map(text)).toEqual(['Claude']);
 });
 
 test('the command opens the Stats page, and the page button shows in the top Module of the Sidebar', () => {
@@ -638,7 +642,7 @@ test('each block of the Stats page shows a wait while its data loads and never "
   await act(async () => answer(sums));
   expect(waits('Usage and Cost')).toEqual([]);
   expect(waits('Totals')).toEqual([]);
-  fireEvent.change(screen.getByRole('combobox', { name: 'Range' }), { target: { value: 'all' } });
+  fireEvent.change(usage().getByRole('combobox', { name: 'Range' }), { target: { value: 'all' } });
   expect(waits('Usage and Cost')).toEqual(['Reading the usage…']);
   expect(screen.getAllByTestId('bar').length).toBeGreaterThan(0);
   act(() => setData('limits', []));
