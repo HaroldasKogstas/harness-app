@@ -47,7 +47,7 @@ The Agents page takes its function from [agent-flow](https://github.com/patoles/
 
 ### Visuals
 
-![The New Session page with the background animation, then the Thinking video behind the chat](docs/media/visuals.gif)
+![The New Session page with the background animation, then the Thinking video behind the chat](docs/media/visuals.webp)
 
 The New Session page has a field of code characters with slow waves behind it, and a click drops a ripple. When you send the Prompt, a ring spreads from the Send button. While Claude works, the Thinking video plays a clip of the film Whiplash in code characters behind the chat. The Visuals section of the Settings page has more looks, and turns each one off.
 
