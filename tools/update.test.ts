@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { git as gitOf, updateAvailable } from '@harness/protocol/update';
-import { runUpdate, type Run } from './update.ts';
+import { checkUpdate, git as gitOf } from '@harness/protocol/update';
+import { electronInstaller, runUpdate, type Run } from './update.ts';
 
 let tmp: string;
 let checkout: string;
@@ -20,9 +21,9 @@ function commit(repo: string, file: string, text: string): void {
   git(repo, 'commit', '-q', '-m', `Change ${file}`);
 }
 
-function clone(name: string): string {
+function clone(name: string, branch?: string): string {
   const repo = path.join(tmp, name);
-  git(tmp, 'clone', '-q', 'origin', name);
+  git(tmp, 'clone', '-q', ...(branch === undefined ? [] : ['--branch', branch]), 'origin', name);
   git(repo, 'config', 'user.name', 'Test');
   git(repo, 'config', 'user.email', 'test@example.com');
   git(repo, 'config', 'core.autocrlf', 'false');
@@ -89,6 +90,16 @@ test('a failed npm install stops the update before the build', async () => {
   expect(calls).toEqual(['npm install']);
 });
 
+test('an update after a failed npm install runs npm install again, because the running build is older than the new package-lock.json', async () => {
+  const built = git(checkout, 'rev-parse', 'HEAD');
+  commit(other, 'package-lock.json', '{"new":true}');
+  git(other, 'push', '-q', 'origin', 'master');
+  await runUpdate(checkout, () => ({ ok: false, output: 'npm ERR! made up' }), () => {}, built);
+  const { run, calls } = fakeRun();
+  expect(await runUpdate(checkout, run, () => {}, built)).toEqual({ ok: true, text: 'Build 7 runs.' });
+  expect(calls).toEqual(['npm install', 'npm run apply -- --no-check']);
+});
+
 test('git never asks for credentials, and a git that hangs ends with its process tree at the time limit', async () => {
   expect((await gitOf(checkout, ['-c', 'alias.prompts=!printenv GIT_TERMINAL_PROMPT GCM_INTERACTIVE', 'prompts'])).output).toBe('0\nnever');
 
@@ -114,8 +125,108 @@ test('git never asks for credentials, and a git that hangs ends with its process
 
 test('an update is available when origin/master has commits that the build does not have', async () => {
   const built = git(checkout, 'rev-parse', 'HEAD');
-  expect(await updateAvailable(checkout, built)).toBe(false);
+  expect(await checkUpdate(checkout, built)).toMatchObject({ available: false, channel: { branch: 'master', remote: expect.stringContaining('origin') }, version: { commit: built }, newer: null, error: null });
   commit(other, 'a.txt', 'c');
   git(other, 'push', '-q', 'origin', 'master');
-  expect(await updateAvailable(checkout, built)).toBe(true);
+  expect(await checkUpdate(checkout, built)).toMatchObject({ available: true, newer: { commit: git(other, 'rev-parse', 'HEAD'), count: 1 } });
+});
+
+test('a file that is not tracked never blocks an update, and a changed tracked file blocks it', async () => {
+  const { run, calls } = fakeRun();
+  commit(other, 'a.txt', 'd');
+  git(other, 'push', '-q', 'origin', 'master');
+  fs.writeFileSync(path.join(checkout, 'notes.txt'), 'mine');
+  expect(await runUpdate(checkout, run)).toEqual({ ok: true, text: 'Build 7 runs.' });
+  expect(calls).toEqual(['npm run apply -- --no-check']);
+  expect(git(checkout, 'rev-parse', 'HEAD')).toBe(git(other, 'rev-parse', 'HEAD'));
+});
+
+function release(): string {
+  git(other, 'push', '-q', 'origin', 'master:main', 'master:release');
+  return git(other, 'rev-parse', 'HEAD');
+}
+
+test('a clone of a public remote on main or on release follows origin/release and fast-forwards its own branch', async () => {
+  const first = release();
+  for (const branch of ['main', 'release']) {
+    checkout = clone(branch, branch);
+    expect(await checkUpdate(checkout, first)).toMatchObject({ available: false, channel: { branch: 'release' }, ahead: false, error: null });
+  }
+  commit(other, 'a.txt', 'r2');
+  git(other, 'push', '-q', 'origin', 'master:release');
+  const second = git(other, 'rev-parse', 'HEAD');
+  for (const branch of ['main', 'release']) {
+    checkout = path.join(tmp, branch);
+    expect(await checkUpdate(checkout, first)).toMatchObject({ available: true, newer: { commit: second, count: 1 } });
+    fs.writeFileSync(path.join(checkout, 'untracked.txt'), 'mine');
+    const { run, calls } = fakeRun();
+    const steps: string[] = [];
+    expect(await runUpdate(checkout, run, (step) => steps.push(step))).toEqual({ ok: true, text: 'Build 7 runs.' });
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(second);
+    expect(git(checkout, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
+    expect(calls).toEqual(['npm run apply -- --no-check']);
+    expect(steps).toEqual(['fetch', 'build']);
+  }
+});
+
+test('a clone with one branch on main and a shallow clone of release fetch release by name and fast-forward to it', async () => {
+  release();
+  git(tmp, 'clone', '-q', '--single-branch', '--branch', 'main', 'origin', 'single');
+  git(tmp, 'clone', '-q', '--depth', '1', '--branch', 'release', pathToFileURL(path.join(tmp, 'origin')).href, 'shallow');
+  commit(other, 'a.txt', 'r3');
+  git(other, 'push', '-q', 'origin', 'master:release');
+  const newest = git(other, 'rev-parse', 'HEAD');
+  for (const [name, branch] of [['single', 'main'], ['shallow', 'release']] as const) {
+    checkout = path.join(tmp, name);
+    const built = git(checkout, 'rev-parse', 'HEAD');
+    expect(await checkUpdate(checkout, built)).toMatchObject({ available: true, channel: { branch: 'release' }, newer: { commit: newest, count: 1 }, error: null });
+    const { run } = fakeRun();
+    expect(await runUpdate(checkout, run)).toEqual({ ok: true, text: 'Build 7 runs.' });
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(newest);
+    expect(git(checkout, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
+  }
+});
+
+test('a remote with no release branch keeps the rules of master, also when an old origin/release is left in the clone', async () => {
+  git(checkout, 'update-ref', 'refs/remotes/origin/release', 'HEAD');
+  expect(await checkUpdate(checkout, git(checkout, 'rev-parse', 'HEAD'))).toMatchObject({ available: false, channel: { branch: 'master' }, error: null });
+  expect(git(checkout, 'for-each-ref', 'refs/remotes/origin/release')).toBe('');
+});
+
+test('a clone that is ahead of release has no update, a clone that left the line of release is refused, and a changed tracked file blocks', async () => {
+  const first = release();
+  checkout = clone('ahead', 'main');
+  commit(other, 'a.txt', 'main only');
+  git(other, 'push', '-q', 'origin', 'master:main');
+  git(checkout, 'pull', '-q', 'origin', 'main');
+  const ahead = git(checkout, 'rev-parse', 'HEAD');
+  expect(await checkUpdate(checkout, ahead)).toMatchObject({ available: false, ahead: true, error: null, newer: null });
+  const { run, calls } = fakeRun();
+  expect(await runUpdate(checkout, run)).toEqual({ ok: false, text: 'This version is newer than the release, so there is nothing to update.' });
+
+  checkout = clone('left', 'release');
+  commit(checkout, 'mine.txt', 'mine');
+  git(other, 'push', '-q', 'origin', `${first}:refs/heads/release`, '--force');
+  git(other, 'push', '-q', 'origin', 'master:release');
+  const left = git(checkout, 'rev-parse', 'HEAD');
+  expect(await checkUpdate(checkout, left)).toMatchObject({ available: false, error: expect.stringContaining('cannot update') });
+  expect((await runUpdate(checkout, run)).text).toContain('commits that the release branch does not have');
+
+  checkout = clone('changed', 'release');
+  fs.writeFileSync(path.join(checkout, 'a.txt'), 'edited');
+  expect((await runUpdate(checkout, run)).text).toContain('has local changes');
+  expect(calls).toEqual([]);
+});
+
+test('the update runs the Electron install when the binary is missing or is not the version of the package', () => {
+  const dir = path.join(checkout, 'node_modules', 'electron');
+  fs.mkdirSync(path.join(dir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'electron', version: '45.2.1' }));
+  fs.writeFileSync(path.join(dir, 'install.js'), '');
+  expect(electronInstaller(checkout)).toBe('node_modules/electron/install.js');
+  fs.writeFileSync(path.join(dir, 'dist', 'electron.exe'), '');
+  fs.writeFileSync(path.join(dir, 'dist', 'version'), '45.1.0');
+  expect(electronInstaller(checkout)).toBe('node_modules/electron/install.js');
+  fs.writeFileSync(path.join(dir, 'dist', 'version'), '45.2.1\n');
+  expect(electronInstaller(checkout)).toBeNull();
 });

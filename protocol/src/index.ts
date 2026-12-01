@@ -249,6 +249,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('zoom'), step: ZoomStep }),
   z.object({ type: z.literal('build-apply'), build: z.number().int().positive() }),
   z.object({ type: z.literal('build-update') }),
+  z.object({ type: z.literal('build-update-check') }),
   z.object({ type: z.literal('build-roll-back') }),
   z.object({ type: z.literal('restart'), parts: z.array(z.enum(['window', 'server'])) }),
   z.object({ type: z.literal('search-rebuild') }),

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { boxHeight, boxWidth, fitLayout, layout, listLayout, smallBoxHeight } from './layout.ts';
+import { boxHeight, boxWidth, fitLayout, layout, listBoxWidth, listLayout, smallBoxHeight } from './layout.ts';
 import type { Agent, FlowSession } from './shared.ts';
 
 const agent = (id: string, parent: string | null): Agent => ({ id, parent, name: id, type: null, model: null, effort: null, state: 'running', detail: null, now: null, tokens: null, uses: 0, calls: [], startedAt: 0 });
@@ -47,17 +47,17 @@ test('the row width of the Sessions follows the shape of the canvas, so fit all 
   expect(fitLayout(many, { width: 3000, height: 400 }).width).toBeGreaterThan(1800);
 });
 
-test('the list layout for the narrow panel stacks the boxes, indents each child under its parent, and fills the room it gets', () => {
-  const placed = listLayout([session('s', [agent('s', null), agent('a', 's'), agent('b', 's'), agent('c', 'a')]), session('t', [agent('t', null)])], 400);
+test('the list layout for the narrow panel stacks the boxes, indents each child under its parent, and gives each box the same fixed width at each level', () => {
+  const placed = listLayout([session('s', [agent('s', null), agent('a', 's'), agent('b', 's'), agent('c', 'a')]), session('t', [agent('t', null)])]);
   const box = (id: string) => placed.boxes.find((item) => item.agent.id === id)!;
   expect(placed.boxes.map((item) => item.agent.id)).toEqual(['s', 'a', 'c', 'b', 't']);
   expect([box('s').x, box('a').x, box('c').x, box('b').x]).toEqual([0, 28, 56, 28]);
-  expect(placed.width).toBe(400);
-  expect(placed.boxes.every((item) => item.x + item.width === 400 || item.agent.id === 't')).toBe(true);
+  expect(placed.boxes.every((item) => item.width === listBoxWidth)).toBe(true);
+  expect(placed.width).toBe(listBoxWidth + 2 * 28);
   const ys = placed.boxes.map((item) => item.y);
   expect(ys.every((y, index) => index === 0 || y >= ys[index - 1]! + smallBoxHeight)).toBe(true);
   const edge = placed.edges.find((item) => item.id === 's>b')!;
   expect(edge.to).toEqual({ x: box('b').x, y: box('b').y + smallBoxHeight / 2 });
   expect(placed.edges.every((item) => item.from.x < box(item.target).x)).toBe(true);
-  expect(listLayout([session('s', [agent('s', null)])], 100).width).toBe(230);
+  expect(listLayout([session('s', [agent('s', null)])]).width).toBe(listBoxWidth);
 });

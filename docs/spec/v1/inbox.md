@@ -280,13 +280,15 @@ Sources: [#21](https://github.com/HaroldasKogstas/Harness/issues/21) points 1, 2
 
 A Sound set is the audio files that the Harness picks from for one kind of Alert.
 
-- **Folder:** the Harness reads `~/.claude/sounds`. The Sound folder setting changes the folder.
-- **General set:** the audio files at the top of the folder. Today these are your 3 files, `00 General_Message1.wav` (1.39 s), `00 General_Message2.wav` (1.73 s), and `00 General_Message3.wav` (1.84 s), all 32 kHz mono.
-- **One subfolder per Alert kind:** `permission`, `question`, `plan`, `finished`, `error`, and `limit`. An empty or missing subfolder uses the General set. So all Alerts sound as they do today until you add files.
-- **Pick:** a random file of the set, never the same file twice in a row, as your hook does now. A file that does not play is skipped.
+- **Folder:** the Harness reads `~/.claude/sounds`. The Sound folder setting changes the folder. The folder does not have to exist.
+- **General set:** the audio files at the top of the folder.
+- **One subfolder per Alert kind:** `permission`, `question`, `plan`, `finished`, `error`, and `limit`. An empty or missing subfolder uses the General set.
+- **Built-in sounds:** each build ships 3 sounds, Message 1, Message 2, and Message 3 (32 kHz mono WAV files, 1.4 to 1.9 s), in `server\sounds` of the build. When the folder of the kind and the General set have no files, the set of the kind is the built-in sounds. So a new PC with no sound folder plays a sound for each Alert.
+- **Sound of a kind:** each Alert kind plays Random (the default), one built-in sound, or one audio file that you chose. Random plays a file of the Sound set of the kind. A named sound plays that file each time. When the file is gone, the kind plays Random, and its row in Settings says that the file is missing.
+- **Pick:** Random takes a random file of the set, never the same file twice in a row. A file that does not play is skipped.
 - **Formats:** wav, mp3, ogg, flac, and m4a. Other files in the folder are not part of a set.
 - **Volume:** one volume setting for all sounds. The default is 100%.
-- **Settings:** the "Inbox and sounds" section of the Settings page has the sound folder and the volume. For each Alert kind, it has the sound switch, the Windows notification switch, the file count, Play, and Open folder ([Settings](settings-and-keys.md#settings)).
+- **Settings:** the "Audio" section of the Settings page has the sound folder, the volume, and Mute sounds. For each Alert kind, it has the sound switch, the sound of the kind, Play, Open folder, and the Windows notification switch ([Settings](settings-and-keys.md#settings)). The list of the sound of a kind has Random with its file count, each built-in sound, each file of the folder of the kind and of the top of the sound folder, and "Choose a file…". "Choose a file…" opens a file dialog for wav, mp3, ogg, flac, and m4a files. Play plays the sound of the row: a random file of the set for Random.
 - **Open folder:** when the subfolder of the kind is missing, Open folder makes it, then opens it.
 - **No Project sounds in v1.** The trained voice (Later) can say the Project and what it needs.
 

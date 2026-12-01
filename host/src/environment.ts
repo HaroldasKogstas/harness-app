@@ -57,8 +57,8 @@ export function buildEnvironment(registry: RegistryEnvironment, base: Environmen
   return env;
 }
 
-function queryRegistry(key: string): Array<RegistryValue & { key: string }> {
-  const out = execFileSync(systemTool('reg.exe'), ['query', key, '/s'], { encoding: 'utf8', windowsHide: true });
+export function queryRegistry(key: string): Array<RegistryValue & { key: string }> {
+  const out = execFileSync(systemTool('cmd.exe'), ['/d', '/c', 'chcp', '65001', '>nul', '&', systemTool('reg.exe'), 'query', key, '/s'], { encoding: 'utf8', windowsHide: true });
   const rows: Array<RegistryValue & { key: string }> = [];
   let current = key;
   for (const line of out.split(/\r?\n/)) {

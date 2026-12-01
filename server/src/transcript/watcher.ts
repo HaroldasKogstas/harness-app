@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { LinesEvent, TranscriptEvent, TranscriptFile } from '@harness/extension-api';
+import { compareText } from '@harness/protocol/list-sort';
 import { callEach } from '../listeners.ts';
 import type { SentPrompts } from '../sent-prompts.ts';
 import { createReading, readBuffer } from './lines.ts';
@@ -302,7 +303,7 @@ export function watchTranscripts(options: TranscriptWatcherOptions): TranscriptW
     const found = new Set(files);
     const stats = await statsOf(files);
     const born = (file: string): number => stats.get(file)?.birthtimeMs ?? 0;
-    for (const full of [...files].sort((a, b) => born(a) - born(b) || a.localeCompare(b))) {
+    for (const full of [...files].sort((a, b) => born(a) - born(b) || compareText(a, b))) {
       const file = classify(projects, full);
       const stat = stats.get(full);
       if (file === null || stat === undefined) continue;

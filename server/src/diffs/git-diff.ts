@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseGitDiff, type FileChange } from '@harness/protocol/diffs';
+import { compareText } from '@harness/protocol/list-sort';
 import { oneRunAtATime } from '../git/one-run.ts';
 import { listBytes, quietDiff, runGit, type GitOptions } from '../worktrees.ts';
 import { diffHunks, lineCounts } from './lines.ts';
@@ -105,7 +106,7 @@ async function readGitDiff(folder: string, kind: GitDiffKind): Promise<FileChang
       continue;
     }
   }
-  return files.sort((a, b) => a.path.localeCompare(b.path));
+  return files.sort((a, b) => compareText(a.path, b.path));
 }
 
 export async function gitBaseText(folder: string, kind: GitDiffKind, file: string): Promise<string | null> {

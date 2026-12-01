@@ -42,7 +42,7 @@ import type { ChatTask, OpenAt, SubagentLane, ToolDetail, ToolFile, ToolResultPa
 import type { DiffCounts, DiffHunk, FileChange, SessionChanges, TurnChange } from '@harness/protocol/diffs';
 export { countsOf, parseGitDiff } from '@harness/protocol/diffs';
 export { limitName } from '@harness/protocol/usage';
-export { sortRows, ListSort, type SortValue } from '@harness/protocol/list-sort';
+export { sortRows, ListSort, compareText, compareTextLoose, compareTextNatural, type SortValue } from '@harness/protocol/list-sort';
 export { showsInExplorer } from '@harness/protocol/executables';
 export { skippedFileEvent, skippedFolders } from '@harness/protocol/file-events';
 export { commentsPrompt, isOutdated, parseCommentsPrompt, type DiffComment, type DiffSide } from '@harness/protocol/diff-comments';
@@ -326,6 +326,7 @@ export type CoreServices = {
   output: OutputEvents;
   elsewhere: { get(sessionId: string): Elsewhere | null };
   claudeFolder: string;
+  builtInSounds: string;
   away: Away;
   marks: Marks;
   search: Search;

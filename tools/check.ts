@@ -11,6 +11,7 @@ const steps: Array<[string, string[]]> = [
   ['Import rules', [path.join(root, 'tools', 'check-imports.ts')]],
   ['Style rules', [path.join(root, 'tools', 'check-style.ts')]],
   ['Process rules', [path.join(root, 'tools', 'check-processes.ts')]],
+  ['Sort rules', [path.join(root, 'tools', 'check-sort.ts')]],
   ['Vitest', [vitest, 'run']],
 ];
 

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, expect, test } from 'vitest';
+import { compareText } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import { createScan, findRepos } from './scan.ts';
 import { tables } from './tables.ts';
@@ -33,7 +34,7 @@ afterEach(() => {
 test('the scan finds each folder with a .git folder or file down to the depth, also inside a repository, and skips hidden and package folders', async () => {
   const root = tree();
   const names = (found: string[]) => found.map((folder) => path.relative(root, folder));
-  expect(names(await findRepos([root], 2))).toEqual(['one', path.join('one', 'nested'), path.join('two', 'linked')].sort((a, b) => a.localeCompare(b)));
+  expect(names(await findRepos([root], 2))).toEqual(['one', path.join('one', 'nested'), path.join('two', 'linked')].sort(compareText));
   expect(names(await findRepos([root], 3))).toContain(path.join('deep', 'er', 'est'));
   expect(names(await findRepos([root], 1))).toEqual(['one']);
 });

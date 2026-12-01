@@ -81,6 +81,7 @@ function guardedCore(core: CoreServices, onError: (error: unknown) => void): Cor
     output: { subscribe: wrap(core.output.subscribe) },
     elsewhere: core.elsewhere,
     claudeFolder: core.claudeFolder,
+    builtInSounds: core.builtInSounds,
     away: { ...core.away, subscribe: wrap(core.away.subscribe) },
     marks: { ...core.marks, subscribe: wrap(core.marks.subscribe) },
     sessionFiles: core.sessionFiles,

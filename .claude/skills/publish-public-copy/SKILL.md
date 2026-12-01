@@ -24,9 +24,10 @@ A random ID, a time zone, and a common word are not personal. Leave them.
 7. **Read:** read the diff of step 3 yourself for what no list knows: a real name as the example of a test, a Prompt pasted as sample text, a path, an image with real data. The step is done when each changed file is read, or is named as safe by its kind, such as a lock file.
 8. **Replace:** replace each find with made-up data on a feature branch, pass the merge gate, merge, and go back to step 5. The audit is done when steps 5 to 7 give no find.
 9. **Push:** when the user asked to publish, run `npm run public -- --push`. Then `git ls-remote` of the public repo gives the commit of `refs/public/main` for `main`. When the user asked only for an audit, stop before this step.
-10. **Report:** each find with its replacement, and the pushed commit with its count of files.
+10. **Release:** only when the user asks for a release, run `npm run public -- --release`. It moves the branch `release` of the public repo to the pushed snapshot, and each public app offers it in Settings > Updates. It says the old commit, the new commit, and the subject. It refuses when no snapshot was pushed, and it never moves `release` backward. `npm run public -- --push --release` does steps 9 and 10 in one run. The README installs with `git clone --branch release`. So while the public repo has no branch `release` (`git ls-remote` shows only `main`), tell the user before the push that the install of the README fails until the first release, and ask if this publish is also the first release.
+11. **Report:** each find with its replacement, the pushed commit with its count of files, and the move of `release`.
 
 ## Rules
 
-- The public repo gets commits only from `npm run public -- --push`. `master`, each other branch, the history, and the issues stay in this repo.
+- The public repo gets commits only from `npm run public -- --push`, and `release` moves only through `npm run public -- --release`. `master`, each other branch, the history, and the issues stay in this repo.
 - A find that a pushed commit already holds stays in the history of the public repo. Before the next push, tell the user what it is and which commit holds it.

@@ -6,7 +6,7 @@ import { appendApply, buildFolder, explorerHelper, readCurrent, startCommand, wr
 import { loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import { keyMap, keyOf } from '@harness/protocol/keys';
 import { createLineSplitter } from '@harness/protocol/lines';
-import { createLog, type Log } from '@harness/protocol/log';
+import { createLog, keepRunning, type Log } from '@harness/protocol/log';
 import { hostLine, parseHostLine, type PipeMessage } from '@harness/protocol/pipe';
 import { connectHost, readToken, serverReady } from '@harness/protocol/pipe-client';
 import { defaultSettings, defaultWindowZoom, Settings, waterLooks, zoomFactor, type WaterLook } from '@harness/protocol/settings';
@@ -285,6 +285,7 @@ function guard(window: BrowserWindow): void {
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const log = createLog(config.logsDir, 'window');
+  keepRunning(log);
   if (config.settingsProblem !== null) log('settings-defaults', { problem: config.settingsProblem });
   log('started', { electron: process.versions.electron });
   nativeTheme.themeSource = 'dark';
@@ -789,7 +790,7 @@ async function main(): Promise<void> {
         const product = explorerPlace(all, screen.getCursorScreenPoint(), found);
         if (!devWindows) return product;
         const others = all.filter((display) => display.id !== screen.getPrimaryDisplay().id);
-        const bounds = owner.getBounds();
+        const bounds = (owner.isDestroyed() ? window : owner).getBounds();
         const used = explorerPlace(others.length === 0 ? all : others, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }, found);
         log('explorer-product-place', { product, used });
         return used;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { defineUi, type OpenAt, type PageProps } from '@harness/extension-api';
+import { defineUi, type OpenAt, type PageProps, type SelectOption } from '@harness/extension-api';
 import { catchUpMs, createAlertQueue, notifies, soundDecision } from './alerts.ts';
-import { blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, shared, soundKinds, type Alert, type AlertResult, type Kind, type List, type Row, type SoundKind } from './shared.ts';
+import { audioTypes, blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, shared, soundKinds, type Alert, type AlertResult, type BuiltInSound, type Kind, type List, type Row, type SoundKind } from './shared.ts';
 
 const kindViews: Record<Kind, { glyph: string; color: string }> = {
   permission: { glyph: '!', color: 'text-acc' },
@@ -52,10 +52,22 @@ const filtersOf = (state: unknown): Filters | null => {
   return parsed.success ? parsed.data : null;
 };
 
+const randomPick = ':random';
+
+const choosePick = ':choose';
+
+const fileName = (file: string): string => file.split(/[\\/]/).pop() ?? file;
+
+function randomDetail(files: readonly string[], builtIn: readonly BuiltInSound[]): string {
+  if (files.length === 0) return 'No files';
+  const shipped = files.every((file) => builtIn.some((sound) => sound.file === file));
+  return shipped ? `${files.length} built-in ${files.length === 1 ? 'sound' : 'sounds'}` : `${files.length} ${files.length === 1 ? 'file' : 'files'}`;
+}
+
 export default defineUi(shared, (api) => {
   function openPlace(place: string): void {
     if (/^https?:\/\//.test(place)) window.open(place, '_blank');
-    else if (place === 'builds') api.openSettings('builds');
+    else if (place === 'builds' || place === 'updates') api.openSettings(place);
     else if (place === 'settings') api.openPage('settings');
     else api.openPath(place);
   }
@@ -431,8 +443,9 @@ export default defineUi(shared, (api) => {
     const volume = api.useSetting('volume');
     const sounds = api.useSetting('sounds');
     const notifications = api.useSetting('notifications');
-    const settings = useRef({ folder, volume, sounds, notifications, muted });
-    settings.current = { folder, volume, sounds, notifications, muted };
+    const picks = api.useSetting('soundPicks');
+    const settings = useRef({ folder, volume, sounds, notifications, picks, muted });
+    settings.current = { folder, volume, sounds, notifications, picks, muted };
     const shown = useRef(new Map<string, Alert>());
     useEffect(
       () =>
@@ -459,7 +472,7 @@ export default defineUi(shared, (api) => {
     const queue = useMemo(
       () =>
         createAlertQueue({
-          files: async (kind) => (await api.call('soundFiles', { folder: settings.current.folder ?? null, kind })).files,
+          files: async (kind) => (await api.call('soundFiles', { folder: settings.current.folder ?? null, kind, pick: settings.current.picks?.[kind] ?? null })).files,
           play: (file) => api.playSound(file, (settings.current.volume ?? 100) / 100),
         }),
       [],
@@ -500,31 +513,58 @@ export default defineUi(shared, (api) => {
     const folder = api.useSetting('soundFolder') ?? null;
     const sounds = api.useSetting('sounds');
     const notifications = api.useSetting('notifications');
+    const picks = api.useSetting('soundPicks');
     const volume = api.useSetting('volume') ?? 100;
-    const [files, setFiles] = useState<string[] | null>(null);
+    const pick = picks?.[kind] ?? null;
+    const [choices, setChoices] = useState<{ builtIn: BuiltInSound[]; files: string[]; random: string[]; picked: { files: string[]; missing: boolean } } | null>(null);
     useEffect(() => {
-      api.call('soundFiles', { folder, kind }).then(
-        (answer) => setFiles(answer.files),
-        () => setFiles([]),
-      );
-    }, [folder, kind]);
+      api.call('soundChoices', { folder, kind, pick }).then(setChoices, () => setChoices({ builtIn: [], files: [], random: [], picked: { files: [], missing: false } }));
+    }, [folder, kind, pick]);
+    const setPick = (next: string | null): void => {
+      const others = Object.fromEntries(Object.entries(picks ?? {}).filter(([name]) => name !== kind));
+      const value = next === null ? others : { ...others, [kind]: next };
+      api.setSetting('soundPicks', Object.keys(value).length === 0 ? undefined : value);
+    };
+    const choose = (): void => void api.openDialog({ filters: [{ name: 'Audio files', extensions: [...audioTypes] }] }).then((file) => file !== null && setPick(file));
+    const options: Array<SelectOption> =
+      choices === null
+        ? []
+        : [
+            { value: randomPick, label: 'Random', detail: randomDetail(choices.random, choices.builtIn) },
+            ...choices.builtIn.map((sound, index) => ({ value: sound.id, label: sound.name, detail: 'Built-in', line: index === 0 })),
+            ...choices.files.map((file, index) => ({ value: file, label: fileName(file), detail: 'Sound folder', line: index === 0 })),
+            ...(pick === null || choices.builtIn.some((sound) => sound.id === pick) || choices.files.includes(pick) ? [] : [{ value: pick, label: fileName(pick), detail: choices.picked.missing ? 'Missing' : 'Your file', line: true }]),
+            { value: choosePick, label: 'Choose a file…', line: true },
+          ];
+    const playable = choices?.picked.files ?? [];
     return (
       <tr data-testid="sound-kind" data-kind={kind}>
         <td className="py-1 pr-3">{kindNames[kind]}</td>
         <td className="pr-3">
           <api.Checkbox label={`${kindNames[kind]} sound`} checked={sounds?.[kind] !== false} onChange={(on) => api.setSetting('sounds', { ...sounds, [kind]: on })} />
         </td>
-        <td className="pr-3">
-          <api.Checkbox label={`${kindNames[kind]} Windows notification`} checked={notifications?.[kind] !== false} onChange={(on) => api.setSetting('notifications', { ...notifications, [kind]: on })} />
+        <td className="py-1 pr-3">
+          {choices === null ? (
+            <api.Wait text="Reading the files…" />
+          ) : (
+            <div className="flex flex-col gap-0.5">
+              <api.Select label={`${kindNames[kind]} sound file`} value={pick ?? randomPick} options={options} onChange={(value) => (value === choosePick ? choose() : setPick(value === randomPick ? null : value))} className="w-56" />
+              {choices.picked.missing && <span className="text-red">The file is missing, so Random plays.</span>}
+            </div>
+          )}
         </td>
-        <td className="pr-3 text-muted">{files === null ? <api.Wait text="Reading the files…" /> : `${files.length} ${files.length === 1 ? 'file' : 'files'}`}</td>
-        <td className="flex gap-1.5">
-          <button type="button" className="btn btn-secondary" disabled={files === null || files.length === 0} onClick={() => files !== null && files.length > 0 && void api.playSound(files[Math.floor(Math.random() * files.length)] ?? '', volume / 100)}>
-            Play
-          </button>
-          <api.BusyButton className="btn btn-secondary" onClick={() => api.call('openFolder', { folder, kind }).then((answer) => api.openPath(answer.path))}>
-            Open folder
-          </api.BusyButton>
+        <td className="pr-3">
+          <span className="flex gap-1.5">
+            <button type="button" className="btn btn-secondary" disabled={playable.length === 0} onClick={() => playable.length > 0 && void api.playSound(playable[Math.floor(Math.random() * playable.length)] ?? '', volume / 100)}>
+              Play
+            </button>
+            <api.BusyButton className="btn btn-secondary" onClick={() => api.call('openFolder', { folder, kind }).then((answer) => api.openPath(answer.path))}>
+              Open folder
+            </api.BusyButton>
+          </span>
+        </td>
+        <td>
+          <api.Checkbox label={`${kindNames[kind]} Windows notification`} checked={notifications?.[kind] !== false} onChange={(on) => api.setSetting('notifications', { ...notifications, [kind]: on })} />
         </td>
       </tr>
     );
@@ -539,19 +579,23 @@ export default defineUi(shared, (api) => {
           Sound folder
           <input className="field h-7 flex-1" aria-label="Sound folder" placeholder="sounds in the Claude folder" defaultValue={folder ?? ''} onBlur={(event) => api.setSetting('soundFolder', event.target.value.trim() === '' ? undefined : event.target.value.trim())} />
         </label>
-        <label className="flex items-center gap-2">
-          Volume
-          <api.Range label="Volume" min={0} max={100} value={volume} onChange={(next) => api.setSetting('volume', next === 100 ? undefined : next)} />
-          <span className="text-muted">{volume}%</span>
-        </label>
-        <table>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-2">
+            Volume
+            <api.Range label="Volume" min={0} max={100} value={volume} onChange={(next) => api.setSetting('volume', next === 100 ? undefined : next)} />
+            <span className="text-muted">{volume}%</span>
+          </label>
+          <MuteButton />
+        </div>
+        <p className="text-muted">Random plays a file of the folder of the kind in the sound folder, else a file at the top of the sound folder, else a built-in sound.</p>
+        <table className="w-max">
           <thead>
             <tr className="text-left text-muted">
               <th className="pr-3 font-normal">Alert</th>
               <th className="pr-3 font-normal">Sound</th>
-              <th className="pr-3 font-normal">Windows notification</th>
-              <th className="pr-3 font-normal">Files</th>
-              <th className="font-normal" />
+              <th className="pr-3 font-normal">File</th>
+              <th className="pr-3 font-normal" />
+              <th className="font-normal">Windows notification</th>
             </tr>
           </thead>
           <tbody>
@@ -567,7 +611,7 @@ export default defineUi(shared, (api) => {
   return {
     background: AlertPlayer,
     windowBackground: MuteLink,
-    settings: { title: 'Inbox and sounds', names: ['Sound folder', 'Volume', 'Sound', 'Windows notification', 'Play', 'Open folder', 'Mute sounds'], component: SoundSection },
+    settings: { title: 'Audio', names: ['Audio', 'Sound folder', 'Volume', 'Sound', 'Built-in sound', 'Random', 'Choose a file', 'Windows notification', 'Play', 'Open folder', 'Mute sounds'], component: SoundSection },
     pages: [{ id: 'main', title: 'Inbox', component: InboxPage, button: { count: 'unread', preview: Preview }, label: (state: unknown) => chipNames[(filtersOf(state) ?? defaultFilters).chip] }],
   };
 });

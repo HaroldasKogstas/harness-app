@@ -120,10 +120,10 @@ export async function createTestInstance(options: { claudeFolder?: string; setti
     async quit(options = {}) {
       const config = loadConfig({ HARNESS_DATA_DIR: dataDir });
       await quitHost(config);
-      const logs = fs.existsSync(config.logsDir) ? fs.readdirSync(config.logsDir).filter((name) => name.startsWith('host') || (name.startsWith('server') && !name.startsWith('server-console'))) : [];
+      const logs = fs.existsSync(config.logsDir) ? fs.readdirSync(config.logsDir).filter((name) => name.startsWith('host') || name.startsWith('window') || (name.startsWith('server') && !name.startsWith('server-console'))) : [];
       const lines = logs.flatMap((name) => fs.readFileSync(path.join(config.logsDir, name), 'utf8').split('\n').map((line) => `${name}: ${line}`));
       for (const line of lines) if (line.includes('"stop-limit"')) process.stderr.write(`Session host: ${line}\n`);
-      const thrown = lines.filter((line) => line.includes('"uncaught-exception"') || line.includes('"unhandled-rejection"'));
+      const thrown = lines.filter((line) => line.includes('"uncaught-exception"') || line.includes('"unhandled-rejection"')).map((line) => line.replaceAll('\\n', '\n'));
       if (thrown.length > 0 && options.thrownErrors !== 'allowed') throw new Error(`The test instance logged ${thrown.length} error(s) that nothing handled:\n${thrown.join('\n')}`);
     },
     dispose() {

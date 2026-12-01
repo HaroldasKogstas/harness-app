@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { systemTool } from '@harness/protocol/config';
 import { describe, expect, test } from 'vitest';
-import { buildEnvironment, freshEnvironment, keptEnvironment } from './environment.ts';
+import { buildEnvironment, freshEnvironment, keptEnvironment, queryRegistry } from './environment.ts';
 
 describe('buildEnvironment', () => {
   test('expands the registry values as Explorer does, and the user Path follows the system Path', () => {
@@ -52,4 +54,15 @@ test('the fresh environment is read again only after the keep time, so a burst o
   expect(environment()).toEqual({ READ: '1' });
   clock = 10_000;
   expect(environment()).toEqual({ READ: '2' });
+});
+
+test('reads a registry value with letters that the code page of the console does not have, as a user name on a PC with another language', () => {
+  const key = `HKCU\\Software\\HarnessTest-${process.pid}-${Date.now()}`;
+  const reg = (args: string[]): string => execFileSync(systemTool('reg.exe'), args, { encoding: 'utf8', windowsHide: true });
+  reg(['add', key, '/v', 'USERPROFILE', '/t', 'REG_SZ', '/d', 'C:\\Users\\Žukas Ąžuolas', '/f']);
+  try {
+    expect(queryRegistry(key)).toEqual([{ key: key.replace('HKCU', 'HKEY_CURRENT_USER'), name: 'USERPROFILE', type: 'REG_SZ', value: 'C:\\Users\\Žukas Ąžuolas' }]);
+  } finally {
+    reg(['delete', key, '/f']);
+  }
 });

@@ -160,7 +160,7 @@ function Cell({ label, value, forms, title, series, color, scale, FitRow }: { la
   );
 }
 
-const sessionHint = 'Pulse\nOutput tokens per second of this Session and its subagents: the text, the shown thinking, and the tool input as they stream, and the live estimate of hidden thinking. Output that the Harness learns only later, such as a reply of a subagent, draws from the time when it comes. A value never changes after it shows. The label says what the Session does: waiting until the model shows work, thinking, or the tool that runs.';
+const sessionHint = 'Pulse\nOutput tokens per second of this Session and its subagents: the text, the shown thinking, and the tool input as they stream, and the live estimate of hidden thinking. Output that the Harness learns only later, such as a reply of a subagent, goes evenly into the time that it covers, so that part of the line rises when it comes. The label says what the Session does: waiting until the model shows work, thinking, or the tool that runs.';
 const allHint = 'Pulse · all\nOutput tokens per second of all Sessions together, with the same rules as the Pulse line of a Session. The label gives the number of busy Sessions.';
 const busyText = (count: number): string => `${count} busy`;
 

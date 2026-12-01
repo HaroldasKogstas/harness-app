@@ -1,5 +1,6 @@
 import { showsRunning, type ListedSession, type SessionState } from '@harness/protocol/sessions';
 import type { FilterMode, SessionSort } from '@harness/protocol/settings';
+import { compareTextLoose } from '@harness/protocol/list-sort';
 
 export type SessionKeys = {
   activity(session: ListedSession): number | null;
@@ -33,7 +34,7 @@ export function filterByState(sessions: readonly ListedSession[], states: Readon
   });
 }
 
-const byText = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base' });
+const byText = (a: string, b: string): number => compareTextLoose(a, b);
 
 export function compareSessions(sort: SessionSort, keys: SessionKeys): (a: ListedSession, b: ListedSession) => number {
   const sign = sort.direction === 'asc' ? 1 : -1;

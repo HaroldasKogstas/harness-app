@@ -1,4 +1,5 @@
 import type { z } from '@harness/extension-api';
+import { compareText } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import type { GitPart, Stats } from '../shared.ts';
 
@@ -61,12 +62,12 @@ export function createStatsCounter(range: { from: number | null; to: number | nu
       rest = '';
       return {
         total,
-        authors: [...authors.values()].sort((a, b) => b.commits - a.commits || a.name.localeCompare(b.name)),
+        authors: [...authors.values()].sort((a, b) => b.commits - a.commits || compareText(a.name, b.name)),
         weekdays,
         hours,
         files: [...files.entries()]
           .map(([path, changes]) => ({ path, changes }))
-          .sort((a, b) => b.changes - a.changes || a.path.localeCompare(b.path))
+          .sort((a, b) => b.changes - a.changes || compareText(a.path, b.path))
           .slice(0, shownFiles),
         days: [...days.entries()].map(([day, commits]) => ({ day, commits })).sort((a, b) => a.day - b.day),
       };

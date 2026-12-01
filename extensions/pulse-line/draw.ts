@@ -8,7 +8,7 @@ const sampleStep = 1.5;
 const gridMs = 250;
 export const nearPx = 4;
 export const padSamples = 3;
-export const lagMs = 750;
+export const lagMs = 1500;
 
 export type PulseLine = { series: PulseView | null; color: string };
 

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import { KeyMap } from './keys.tsx';
 import { DateFilter, ProjectFilter } from './filters.tsx';
@@ -60,6 +60,8 @@ test('the Project list takes the focus, Esc closes it, and its chip closes it to
 });
 
 test('the date filter offers the ranges of the Stats graph, and Custom shows the from and to days', () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 20, 12) });
+  onTestFinished(() => void vi.useRealTimers());
   const onChange = vi.fn();
   const { rerender } = render(<DateFilter value={{ range: 'all', from: null, to: null }} onChange={onChange} />);
   fireEvent.click(screen.getByRole('combobox', { name: 'Date range' }));

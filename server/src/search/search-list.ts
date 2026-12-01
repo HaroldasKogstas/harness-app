@@ -1,5 +1,6 @@
 import type { ListedSession, MarksView } from '@harness/protocol/sessions';
 import { parseQuery, searchPartSize, type SearchList, type SearchListRequest, type SearchResult } from '@harness/protocol/search';
+import { compareTextLoose } from '@harness/protocol/list-sort';
 import type { SearchIndex } from './search-index.ts';
 
 export type SearchListOptions = {
@@ -10,7 +11,7 @@ export type SearchListOptions = {
   size: (file: string) => number;
 };
 
-const byText = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base' });
+const byText = (a: string, b: string): number => compareTextLoose(a, b);
 
 const nameOf = (result: SearchResult): string => result.name ?? result.sessionId.slice(0, 8);
 

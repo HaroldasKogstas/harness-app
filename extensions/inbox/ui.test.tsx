@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { BusyButtonProps, PageProps, UiApi, CheckProps, RangeProps } from '@harness/extension-api';
+import type { BusyButtonProps, PageProps, UiApi, CheckProps, RangeProps, SelectProps } from '@harness/extension-api';
 import { defaultFilters, type Alert, type List, type Row, type shared } from './shared.ts';
 import definition, { dayLabel, openAt } from './ui.tsx';
 
@@ -28,7 +28,19 @@ const fakeCheck = (type: 'checkbox' | 'radio') =>
 
 const FakeRange = ({ label, value, min, max, onChange }: RangeProps) => <input type="range" aria-label={label} value={value} min={min} max={max} onChange={(event) => onChange(Number(event.target.value))} />;
 
-const controls = { Checkbox: fakeCheck('checkbox'), Range: FakeRange, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
+function FakeSelect({ label, value, options, onChange }: SelectProps) {
+  return (
+    <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.detail === undefined ? option.label : `${option.label} · ${option.detail}`}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const controls = { Checkbox: fakeCheck('checkbox'), Range: FakeRange, Select: FakeSelect, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
 
 const now = Date.now();
 const day = 24 * 60 * 60 * 1000;
@@ -366,23 +378,32 @@ test('while sounds are muted the tray gets the mute mark and no sound plays, but
   vi.restoreAllMocks();
 });
 
-test('the Inbox and sounds section shows, for each Alert kind, the switches, the file count, Play, and Open folder; Mute sounds is a button of the page header', async () => {
+test('the Audio section shows, for each Alert kind, the sound switch, the pick, Play, Open folder, and the notification switch; a missing file says so, and Choose a file sets the pick', async () => {
   const calls: Array<[string, unknown]> = [];
   const opened: string[] = [];
+  const played: string[] = [];
   const set: unknown[] = [];
+  const builtIn = [{ id: 'message-1', name: 'Message 1', file: 'C:/b/message-1.wav' }];
   const api = {
     ...parts,
     name: 'inbox',
     useData: () => undefined,
-    useSetting: (name: string) => (name === 'sounds' ? { error: false } : undefined),
+    useSetting: (name: string) => (name === 'sounds' ? { error: false } : name === 'soundPicks' ? { finished: 'message-1', limit: 'C:/gone.wav' } : undefined),
     setSetting: (name: string, value: unknown) => set.push([name, value]),
-    call: async (action: string, input: { kind?: string }) => (calls.push([action, input]), action === 'soundFiles' ? { files: input.kind === 'error' ? ['C:/s/error/x.wav'] : ['C:/s/a.wav', 'C:/s/b.wav'] } : { path: `C:/s/${input.kind}` }),
+    call: async (action: string, input: { kind?: string; pick?: string | null }) => {
+      calls.push([action, input]);
+      if (action === 'openFolder') return { path: `C:/s/${input.kind}` };
+      const random = input.kind === 'error' ? ['C:/s/error/x.wav'] : ['C:/s/a.wav'];
+      return { builtIn, files: random, random, picked: input.pick === 'message-1' ? { files: ['C:/b/message-1.wav'], missing: false } : { files: random, missing: input.pick === 'C:/gone.wav' } };
+    },
     openPath: (file: string) => opened.push(file),
-    playSound: async () => true,
+    openDialog: async () => 'C:/mine/ding.mp3',
+    playSound: async (file: string) => (played.push(file), true),
     ...controls,
   } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
-  expect(half.settings?.title).toBe('Inbox and sounds');
+  expect(half.settings?.title).toBe('Audio');
+  expect(['audio', 'sound', 'notification'].every((word) => half.settings?.names.some((name) => name.toLowerCase().includes(word)))).toBe(true);
   const Section = half.settings?.component;
   if (Section === undefined) throw new Error('The Inbox has no settings section.');
   await act(async () => {
@@ -390,14 +411,25 @@ test('the Inbox and sounds section shows, for each Alert kind, the switches, the
   });
   const rows = screen.getAllByTestId('sound-kind');
   expect(rows.map((row) => row.dataset.kind)).toEqual(['permission', 'question', 'plan', 'finished', 'error', 'limit']);
-  const error = rows[4] as HTMLElement;
-  expect(within(error).getByText('1 file')).toBeTruthy();
-  expect((within(error).getByRole('checkbox', { name: 'Error sound' }) as HTMLInputElement).checked).toBe(false);
-  expect((within(error).getByRole('checkbox', { name: 'Error Windows notification' }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(within(error).getByRole('checkbox', { name: 'Error sound' }));
-  fireEvent.click(within(rows[2] as HTMLElement).getByRole('button', { name: 'Open folder' }));
+  const [plan, finished, error, limit] = [rows[2], rows[3], rows[4], rows[5]] as HTMLElement[];
+  expect((within(error!).getByRole('combobox', { name: 'Error sound file' }) as HTMLSelectElement).value).toBe(':random');
+  expect((within(finished!).getByRole('combobox', { name: 'Finished sound file' }) as HTMLSelectElement).value).toBe('message-1');
+  expect(within(limit!).getByText('The file is missing, so Random plays.')).toBeTruthy();
+  expect(within(limit!).getByRole('option', { name: 'gone.wav · Missing' })).toBeTruthy();
+  expect((within(error!).getByRole('checkbox', { name: 'Error sound' }) as HTMLInputElement).checked).toBe(false);
+  expect((within(error!).getByRole('checkbox', { name: 'Error Windows notification' }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(within(finished!).getByRole('button', { name: 'Play' }));
+  fireEvent.click(within(error!).getByRole('checkbox', { name: 'Error sound' }));
+  fireEvent.change(within(error!).getByRole('combobox', { name: 'Error sound file' }), { target: { value: ':choose' } });
+  fireEvent.change(within(finished!).getByRole('combobox', { name: 'Finished sound file' }), { target: { value: ':random' } });
+  fireEvent.click(within(plan!).getByRole('button', { name: 'Open folder' }));
   await vi.waitFor(() => expect(opened).toEqual(['C:/s/plan']));
-  expect(set).toEqual([['sounds', { error: true }]]);
+  expect(played).toEqual(['C:/b/message-1.wav']);
+  expect(set).toEqual([
+    ['sounds', { error: true }],
+    ['soundPicks', { limit: 'C:/gone.wav' }],
+    ['soundPicks', { finished: 'message-1', limit: 'C:/gone.wav', error: 'C:/mine/ding.mp3' }],
+  ]);
   expect(calls).toContainEqual(['openFolder', { folder: null, kind: 'plan' }]);
 });
 
@@ -409,7 +441,7 @@ test('the Inbox shows a wait while the events load and never "No events." before
     name: 'inbox',
     useData: (name: string) => (name === 'changes' ? 0 : name === 'last' ? null : undefined),
     useSetting: () => undefined,
-    call: (action: string) => (action === 'list' ? new Promise((resolve) => answers.push(resolve)) : action === 'soundFiles' ? new Promise(() => {}) : Promise.resolve({})),
+    call: (action: string) => (action === 'list' ? new Promise((resolve) => answers.push(resolve)) : action === 'soundChoices' ? new Promise(() => {}) : Promise.resolve({})),
     useSearchBox: () => () => {},
     usePopup: () => {},
     ProjectFilter: () => <button type="button">All Projects</button>,

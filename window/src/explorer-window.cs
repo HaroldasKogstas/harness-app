@@ -40,6 +40,7 @@ static class ExplorerWindow
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point point, uint flags);
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
@@ -59,6 +60,10 @@ static class ExplorerWindow
     const int ShellListMs = 500;
     const int OldWindowMs = 2500;
     const int NewWindowMs = 3500;
+    const int ShownMs = 2000;
+    const int SettleMs = 2000;
+    const int SteadyMs = 600;
+    const int MostFixes = 4;
 
     [STAThread]
     static int Main(string[] args)
@@ -99,31 +104,86 @@ static class ExplorerWindow
             output.Flush();
             return 0;
         }
-        var placement = new Placement { Length = Marshal.SizeOf(typeof(Placement)) };
-        GetWindowPlacement(found, ref placement);
-        output.WriteLine(string.Format(CultureInfo.InvariantCulture, "{{\"found\":true,\"how\":\"{0}\",\"width\":{1},\"height\":{2},\"dpi\":{3},\"minimized\":{4},\"ms\":{5}}}", how, placement.Normal.Right - placement.Normal.Left, placement.Normal.Bottom - placement.Normal.Top, GetDpiForWindow(found), IsIconic(found) ? "true" : "false", clock.ElapsedMilliseconds));
+        var shown = Stopwatch.StartNew();
+        while (!IsWindowVisible(found) && IsWindow(found) && shown.ElapsedMilliseconds < ShownMs) Thread.Sleep(20);
+        Rect normal = NormalOf(found);
+        output.WriteLine(string.Format(CultureInfo.InvariantCulture, "{{\"found\":true,\"how\":\"{0}\",\"width\":{1},\"height\":{2},\"dpi\":{3},\"visible\":{4},\"minimized\":{5},\"ms\":{6}}}", how, normal.Right - normal.Left, normal.Bottom - normal.Top, GetDpiForWindow(found), Flag(IsWindowVisible(found)), Flag(IsIconic(found)), clock.ElapsedMilliseconds));
         output.Flush();
         string line = Console.In.ReadLine();
         if (line == null) return 0;
         string[] parts = line.Trim().Split(' ');
-        if (parts.Length != 4) return 2;
-        int x = int.Parse(parts[0], CultureInfo.InvariantCulture);
-        int y = int.Parse(parts[1], CultureInfo.InvariantCulture);
-        int width = int.Parse(parts[2], CultureInfo.InvariantCulture);
-        int height = int.Parse(parts[3], CultureInfo.InvariantCulture);
-        Place(found, x, y, width, height, front);
-        if (front)
+        int x = 0, y = 0, width = 0, height = 0;
+        if (parts.Length != 4 || !Whole(parts[0], out x) || !Whole(parts[1], out y) || !Whole(parts[2], out width) || !Whole(parts[3], out height))
         {
-            for (int attempt = 0; attempt < 3 && GetForegroundWindow() != found; attempt++)
-            {
-                SetForegroundWindow(found);
-                Thread.Sleep(50);
-            }
+            Console.Error.WriteLine("The place line must hold four integers: x y width height.");
+            return 3;
         }
-        GetWindowPlacement(found, ref placement);
-        output.WriteLine(string.Format(CultureInfo.InvariantCulture, "{{\"done\":true,\"front\":{0},\"minimized\":{1},\"x\":{2},\"y\":{3},\"width\":{4},\"height\":{5}}}", GetForegroundWindow() == found ? "true" : "false", IsIconic(found) ? "true" : "false", placement.Normal.Left, placement.Normal.Top, placement.Normal.Right - placement.Normal.Left, placement.Normal.Bottom - placement.Normal.Top));
+        bool minimize = !front && (IsIconic(found) || !IsWindowVisible(found));
+        int fixes = Settle(found, x, y, width, height, front, minimize);
+        normal = NormalOf(found);
+        output.WriteLine(string.Format(CultureInfo.InvariantCulture, "{{\"done\":true,\"ok\":{0},\"front\":{1},\"visible\":{2},\"minimized\":{3},\"fixes\":{4},\"ms\":{5},\"x\":{6},\"y\":{7},\"width\":{8},\"height\":{9}}}", Flag(Right(found, x, y, width, height, front, minimize)), Flag(IsWindowVisible(found) && !IsIconic(found) && GetForegroundWindow() == found), Flag(IsWindowVisible(found)), Flag(IsIconic(found)), fixes, clock.ElapsedMilliseconds, normal.Left, normal.Top, normal.Right - normal.Left, normal.Bottom - normal.Top));
         output.Flush();
         return 0;
+    }
+
+    static string Flag(bool value)
+    {
+        return value ? "true" : "false";
+    }
+
+    static bool Whole(string text, out int value)
+    {
+        return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+    }
+
+    static Rect WorkOffset()
+    {
+        var primary = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        GetMonitorInfo(MonitorFromPoint(new Point(), 1), ref primary);
+        return new Rect { Left = primary.Work.Left - primary.Monitor.Left, Top = primary.Work.Top - primary.Monitor.Top };
+    }
+
+    static Rect NormalOf(IntPtr hwnd)
+    {
+        var placement = new Placement { Length = Marshal.SizeOf(typeof(Placement)) };
+        GetWindowPlacement(hwnd, ref placement);
+        Rect offset = WorkOffset();
+        return new Rect { Left = placement.Normal.Left + offset.Left, Top = placement.Normal.Top + offset.Top, Right = placement.Normal.Right + offset.Left, Bottom = placement.Normal.Bottom + offset.Top };
+    }
+
+    static bool At(Rect rect, int x, int y, int width, int height)
+    {
+        return Math.Abs(rect.Left - x) <= 2 && Math.Abs(rect.Top - y) <= 2 && Math.Abs(rect.Right - rect.Left - width) <= 2 && Math.Abs(rect.Bottom - rect.Top - height) <= 2;
+    }
+
+    static bool Right(IntPtr hwnd, int x, int y, int width, int height, bool front, bool minimize)
+    {
+        if (!IsWindow(hwnd) || !IsWindowVisible(hwnd)) return false;
+        Rect rect;
+        GetWindowRect(hwnd, out rect);
+        if (front) return !IsIconic(hwnd) && At(rect, x, y, width, height) && GetForegroundWindow() == hwnd;
+        if (IsIconic(hwnd) != minimize || GetForegroundWindow() == hwnd) return false;
+        return At(minimize ? NormalOf(hwnd) : rect, x, y, width, height);
+    }
+
+    static int Settle(IntPtr hwnd, int x, int y, int width, int height, bool front, bool minimize)
+    {
+        Place(hwnd, x, y, width, height, front);
+        if (front) SetForegroundWindow(hwnd);
+        int fixes = 0;
+        var clock = Stopwatch.StartNew();
+        var steady = Stopwatch.StartNew();
+        while (IsWindow(hwnd) && clock.ElapsedMilliseconds < SettleMs && steady.ElapsedMilliseconds < SteadyMs)
+        {
+            Thread.Sleep(50);
+            if (Right(hwnd, x, y, width, height, front, minimize)) continue;
+            steady.Restart();
+            if (fixes == MostFixes) continue;
+            fixes++;
+            Place(hwnd, x, y, width, height, front);
+            if (front && GetForegroundWindow() != hwnd) SetForegroundWindow(hwnd);
+        }
+        return fixes;
     }
 
     static string Plain(string folder)
@@ -136,30 +196,19 @@ static class ExplorerWindow
     static void Place(IntPtr hwnd, int x, int y, int width, int height, bool front)
     {
         bool minimized = IsIconic(hwnd);
-        if (minimized || IsZoomed(hwnd))
+        bool hidden = !IsWindowVisible(hwnd);
+        if (minimized || hidden || IsZoomed(hwnd))
         {
-            var primary = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
-            GetMonitorInfo(MonitorFromPoint(new Point(), 1), ref primary);
-            int dx = primary.Work.Left - primary.Monitor.Left;
-            int dy = primary.Work.Top - primary.Monitor.Top;
+            Rect offset = WorkOffset();
             var placement = new Placement { Length = Marshal.SizeOf(typeof(Placement)) };
             GetWindowPlacement(hwnd, ref placement);
             placement.Flags = 0;
-            placement.ShowCmd = front ? (minimized ? ShowRestore : ShowNormal) : (minimized ? ShowMinNoActivate : ShowNoActivate);
-            placement.Normal = new Rect { Left = x - dx, Top = y - dy, Right = x - dx + width, Bottom = y - dy + height };
+            placement.ShowCmd = front ? (minimized ? ShowRestore : ShowNormal) : (minimized || hidden ? ShowMinNoActivate : ShowNoActivate);
+            placement.Normal = new Rect { Left = x - offset.Left, Top = y - offset.Top, Right = x - offset.Left + width, Bottom = y - offset.Top + height };
             SetWindowPlacement(hwnd, ref placement);
-            if (IsIconic(hwnd)) return;
         }
         else
         {
-            SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, NoZOrder | NoActivate);
-        }
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            Thread.Sleep(80);
-            Rect rect;
-            GetWindowRect(hwnd, out rect);
-            if (Math.Abs(rect.Left - x) <= 2 && Math.Abs(rect.Top - y) <= 2 && Math.Abs(rect.Right - rect.Left - width) <= 2 && Math.Abs(rect.Bottom - rect.Top - height) <= 2) return;
             SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, NoZOrder | NoActivate);
         }
     }

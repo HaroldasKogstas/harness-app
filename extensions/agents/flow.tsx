@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { SessionState, UiApi } from '@harness/extension-api';
-import { clockOf, formatTokens, formatTook, kindParts } from './format.ts';
+import { clockOf, formatTokens, formatTook } from './format.ts';
 import { fitLayout, listLayout, type Edge, type Placed } from './layout.ts';
 import { tickSpan, type Agent, type AgentState, type Call, type FlowSession, type shared } from './shared.ts';
 
@@ -56,19 +56,17 @@ function openFrom(api: Api, sessionId: string, event: ReactMouseEvent): void {
   api.openSession(sessionId, { newTab: event.ctrlKey || event.metaKey || event.button === 1 });
 }
 
-const kindShare = 0.5;
-const monoChar = 6.25;
-const boxChrome = 50;
-
-function Kind({ agent, width }: { agent: Agent; width: number }) {
-  const { type, model, effort } = kindParts(agent, Math.floor(((width - boxChrome) * kindShare) / monoChar));
-  const parts = [type, model, effort].filter((part) => part !== null);
+function Kind({ agent }: { agent: Agent }) {
+  const parts = [agent.type, agent.model, agent.effort].filter((part) => part !== null);
   if (parts.length === 0) return null;
+  const title = [agent.type, agent.model, agent.effort === null ? null : `${agent.effort} effort`].filter((part) => part !== null).join(' · ');
   return (
-    <span data-kind className="flex max-w-[50%] min-w-0 flex-none whitespace-pre text-faint" title={[agent.type, agent.model, agent.effort === null ? null : `${agent.effort} effort`].filter((part) => part !== null).join(' · ')}>
-      {type !== null && <span className="min-w-0 truncate">{type}</span>}
-      {model !== null && <span className={type === null ? 'min-w-0 truncate' : 'flex-none'}>{`${type === null ? '' : ' · '}${model}`}</span>}
-      {effort !== null && <span className="flex-none">{`${parts.length > 1 ? ' · ' : ''}${effort}`}</span>}
+    <span data-kind className="contents whitespace-pre text-faint">
+      {parts.map((part, index) => (
+        <span key={index} data-kind-part={index === 0 && agent.type !== null ? 'type' : 'value'} title={title} className={`${index === 0 ? 'ml-auto' : ''} ${index === 0 && agent.type !== null ? 'min-w-[4ch] shrink-[10000] truncate' : 'flex-none'}`}>
+          {`${index === 0 ? '' : ' · '}${part}`}
+        </span>
+      ))}
     </span>
   );
 }
@@ -92,10 +90,10 @@ const Box = memo(function Box({ api, placed, now }: { api: Api; placed: Placed; 
       className={`absolute flex flex-col overflow-visible rounded-[6px] border bg-glass px-3 pt-2.5 pb-2 text-left font-mono text-[11px] leading-[17px] hover:bg-hover ${working ? 'border-[var(--acc-line)]' : agent.state === 'needs-you' ? 'border-acc' : 'border-line2'} ${dim ? 'opacity-55' : ''}`}
     >
       {working && <span aria-hidden className="pointer-events-none absolute inset-[-1px] rounded-[inherit] shadow-[var(--glow-row)]" style={{ animation: 'prompt-breathe 1.6s ease-in-out infinite alternate' }} />}
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 items-center">
         {agent.state === 'error' ? <span className="dot" style={{ background: 'var(--red)' }} /> : <api.StateDot state={dotState(agent.state)} />}
-        <span className={`min-w-0 flex-1 truncate font-sans text-[13px] ${sub ? 'text-muted' : 'text-text'}`}>{agent.name}</span>
-        <Kind agent={agent} width={placed.width} />
+        <span className={`mx-2 max-w-fit min-w-0 flex-[1_1_18ch] truncate font-sans text-[13px] ${sub ? 'text-muted' : 'text-text'}`}>{agent.name}</span>
+        <Kind agent={agent} />
       </span>
       <span className="mt-1 flex min-w-0 gap-1.5">
         {agent.now !== null ? (
@@ -180,8 +178,9 @@ function Canvas({ width, height, list, tools, onSize, children }: { width: numbe
     if (element === null || mode === null || width === 0 || element.clientWidth === 0) return;
     const across = (element.clientWidth - pad * 2) / width;
     const k = clamp(mode === 'all' ? Math.min(across, (element.clientHeight - pad * 2) / height) : across, minZoom, 1);
-    setView({ k, x: (element.clientWidth - width * k) / 2, y: mode === 'all' ? Math.max(pad, (element.clientHeight - height * k) / 2) : pad });
-  }, [width, height, pad]);
+    setView({ k, x: mode === 'all' ? (element.clientWidth - width * k) / 2 : pad, y: mode === 'all' ? Math.max(pad, (element.clientHeight - height * k) / 2) : pad });
+    if (list) fitting.current = null;
+  }, [width, height, pad, list]);
 
   useLayoutEffect(fit, [fit]);
 
@@ -351,7 +350,7 @@ export function FlowView({ api, sessions, list = false, tools }: { api: Api; ses
   const reduced = reducedMotion();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const onSize = useCallback((next: { width: number; height: number }) => setSize((old) => (old !== null && Math.abs(old.width - next.width) < 1 && Math.abs(old.height - next.height) < 1 ? old : next)), []);
-  const placed = list ? listLayout(sessions, size === null ? null : size.width - 24) : fitLayout(sessions, size);
+  const placed = list ? listLayout(sessions) : fitLayout(sessions, size);
   if (sessions.length === 0) {
     const empty = (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 rounded-[6px] border border-line bg-well p-3 text-center">

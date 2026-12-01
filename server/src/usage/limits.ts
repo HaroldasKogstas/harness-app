@@ -1,6 +1,7 @@
 import type { LimitView } from '@harness/protocol';
 import type { Log } from '@harness/protocol/log';
 import { limitKind, limitName } from '@harness/protocol/usage';
+import { compareText } from '@harness/protocol/list-sort';
 import { callEach } from '../listeners.ts';
 import type { UsageRecord } from './usage-record.ts';
 import type { UsageRun } from './usage-run.ts';
@@ -206,7 +207,7 @@ export function openLimitReadings(options: LimitReadingsOptions): LimitReadings 
   watchResets();
 
   return {
-    latest: () => [...newest.values()].sort((a, b) => a.limit.localeCompare(b.limit)).map(view),
+    latest: () => [...newest.values()].sort((a, b) => compareText(a.limit, b.limit)).map(view),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

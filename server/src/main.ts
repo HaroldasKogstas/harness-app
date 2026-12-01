@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyKeepRules, buildFolder, engineCopy, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
+import { applyKeepRules, buildFolder, builtInSounds, engineCopy, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
 import { childEnvironment } from '@harness/protocol/environment';
 import { isShell } from '@harness/protocol/draft';
 import { ConfigError, defaultClaudeFolder, loadConfig, type HarnessConfig } from '@harness/protocol/config';
@@ -36,7 +36,7 @@ import { readAccount } from './account.ts';
 import { createFallbacks, type Fallbacks } from './fallbacks.ts';
 import { openRailState } from './rail.ts';
 import { openPanes } from './panes.ts';
-import { permissionModes } from '@harness/protocol/launch';
+import { fileLinkPrompt, permissionModes } from '@harness/protocol/launch';
 import { createEngineFacts } from './engine-facts.ts';
 import { createShutdown } from './shutdown.ts';
 import { callEach } from './listeners.ts';
@@ -249,6 +249,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
     hasTranscript: (sessionId) => hasTranscript(config.claudeFolder, sessionId),
     resumeAt: resume === undefined ? undefined : rewindPoints.get(resume.sessionId),
     allowedTools: resume?.allowedTools,
+    appendSystemPrompt: settings.current().fileLinkPrompt ? fileLinkPrompt : undefined,
     cut: resume?.cut,
     records,
     onTurnEdge: (sessionId, edge) => {
@@ -388,6 +389,7 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
   away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused, lastInput: seen.lastInput },
   elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
   claudeFolder: config.claudeFolder,
+  builtInSounds: builtInSounds(buildDir),
   output: { subscribe: output.subscribe },
   liveEvents: { subscribe: seen.subscribeEvents, past: (since) => readPastEvents(path.join(config.claudeFolder, 'projects'), since, [...sentPrompts.all()]) },
   marks: { all: marks.all, guard: marks.guard, set: marks.set, seen: seen.mark, subscribe: marks.subscribe },
@@ -665,6 +667,7 @@ const server = await startEngineServer({
   keepGoing,
   restart: (part) => link?.send({ __host: 'restart', part }),
   update: () => link?.send({ __host: 'update' }),
+  updateCheck: () => link?.send({ __host: 'update-check' }),
   projectSettings: openProjectSettings(sideStore.db),
   recentCommands: openRecentCommands(sideStore.db),
   lastUsed: openLastUsed(sideStore.db),

@@ -156,6 +156,8 @@ export const thinkingVideos = ['off', 'background', 'block'] as const;
 
 export type ThinkingVideo = (typeof thinkingVideos)[number];
 
+export const backingShapes = ['box', 'halo'] as const;
+
 export { defaultActivityPhrases };
 
 export const defaultKeepGoingPrompt = 'Keep going. Continue the work that is left. If you wait for something, start the wait again. If all work is done, or if you need the user, say so in one line and turn Keep going off with: npm run keep-going -- off';
@@ -185,6 +187,7 @@ export const Settings = z.object({
   proseWidth: ProseWidth.default('text'),
   imagePreviewHeight: z.literal(previewHeights).default(400),
   chatWrap: z.boolean().default(true),
+  fileLinkPrompt: z.boolean().default(true),
   snippetWrap: z.boolean().default(false),
   snippetLineNumbers: z.boolean().default(false),
   spellCheck: z.boolean().default(true),
@@ -197,6 +200,7 @@ export const Settings = z.object({
   thinkingVideo: z.enum(thinkingVideos).default('background'),
   thinkingVideoFit: z.enum(videoFits).default('fill'),
   thinkingVideoBacking: z.number().int().min(0).max(100).default(40),
+  thinkingVideoBackingShape: z.enum(backingShapes).default('box'),
   statusLine: z.array(z.string()).default(defaultStatusLine),
   moduleOptions: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   moduleSizes: z.record(z.string(), z.enum(moduleSizes)).default({}),

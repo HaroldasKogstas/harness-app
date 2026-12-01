@@ -1,11 +1,11 @@
-const barePath = /(?<![\w:\\/.~-])[A-Za-z]:[\\/][^\s<>"'`|*?]*/g;
+const barePath = /(?<![\w:\\/.~%$-])(?:[A-Za-z]:[\\/]|(?:%[A-Za-z_]\w*%|\$env:[A-Za-z_]\w*)(?![\w%]))[^\s<>"'`|*?]*/gi;
 
 const bareName = /(?<![\w:\\/.~@#-])[\w-][\w.-]*\.[A-Za-z]\w*(?![\w\\/@-])/g;
 
 export function barePathsOf(text: string): Array<{ index: number; text: string }> {
   return [...text.matchAll(barePath)].flatMap((match) => {
     const value = match[0].replace(/[.,;:!?)\]}]+$/, '');
-    return /^[A-Za-z]:[\\/][^\\/]/.test(value) ? [{ index: match.index, text: value }] : [];
+    return /^(?:[A-Za-z]:[\\/][^\\/]|%[A-Za-z_]\w*%(?:[\\/]|$)|\$env:[A-Za-z_]\w*(?:[\\/]|$))/i.test(value) ? [{ index: match.index, text: value }] : [];
   });
 }
 

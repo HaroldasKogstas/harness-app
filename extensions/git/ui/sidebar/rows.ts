@@ -1,4 +1,4 @@
-import type { z } from '@harness/extension-api';
+import { compareTextNatural, type z } from '@harness/extension-api';
 import type { Refs } from '../../shared.ts';
 
 export type RefsData = z.infer<typeof Refs>;
@@ -37,9 +37,7 @@ export const newest = 20;
 type Leaf = { name: string; ref: string; sha: string; time: number; branch: Branch | null };
 type Folder = { name: string; path: string; time: number; folders: Folder[]; leaves: Leaf[] };
 
-const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
-
-const byName = (a: { name: string }, b: { name: string }): number => collator.compare(a.name, b.name);
+const byName = (a: { name: string }, b: { name: string }): number => compareTextNatural(a.name, b.name);
 const byTime = (a: { time: number; name: string }, b: { time: number; name: string }): number => b.time - a.time || byName(a, b);
 
 export function buildTree(leaves: readonly Leaf[], sort: 'name' | 'date'): Folder {

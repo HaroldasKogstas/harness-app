@@ -1,7 +1,7 @@
 import { defineServer } from '@harness/extension-api';
 import { busyOf, flowing, historyMs, nextPulse, seriesOf, startPulse, step, sumOf, type PulseEvent, type PulseState } from './pulse.ts';
 import { shared } from './shared.ts';
-import { replyOf, type ReplyFile } from './replies.ts';
+import { repliesOf, type ReplyFile } from './replies.ts';
 
 const keptFiles = 2000;
 
@@ -38,13 +38,13 @@ export default defineServer(shared, (api) => {
     if (event.type === 'gone') files.delete(event.file.path);
     if (event.type !== 'lines' || (event.file.kind !== 'transcript' && event.file.kind !== 'subagent')) return;
     const now = Date.now();
-    const file = files.get(event.file.path) ?? { message: null, counted: 0, last: null };
+    const file = files.get(event.file.path) ?? { message: null, counted: 0, asked: null, from: null };
     files.delete(event.file.path);
     files.set(event.file.path, file);
     if (files.size > keptFiles) files.delete(files.keys().next().value ?? event.file.path);
-    const reply = replyOf(file, event.lines, now - historyMs);
+    const replies = repliesOf(file, event.lines, now - historyMs);
     if (event.file.kind === 'transcript' && streamed.has(event.file.sessionId)) return;
-    if (reply !== null) take(event.file.sessionId, { kind: 'reply', at: now, tokens: reply.tokens, covers: reply.covers });
+    for (const reply of replies) take(event.file.sessionId, { kind: 'reply', at: now, ...reply });
   });
   api.core.states.subscribe((event) => {
     if (event.type !== 'session-state') return;

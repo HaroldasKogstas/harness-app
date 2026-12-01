@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { defineUi, sortRows, type PageProps, type SortValue } from '@harness/extension-api';
+import { compareText, defineUi, sortRows, type PageProps, type SortValue } from '@harness/extension-api';
 import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
 import { Heatmap, tipShift } from './heatmap.tsx';
 import { WordsBlock } from './words.tsx';
@@ -113,10 +113,10 @@ export default defineUi(shared, (api) => {
     const byModel = choices.stackBy === 'model' || byEffort;
     const keyOf = (name: string): string => (byEffort ? seriesOfEffort(name).model : name);
     const order = byModel ? (ranks?.models ?? []) : choices.stackBy === 'project' ? (ranks?.projects ?? []) : (fixedOrders[choices.stackBy] ?? []);
-    const extra = [...new Set(buckets.map((bucket) => keyOf(bucket.stack)))].filter((name) => !order.includes(name)).sort((a, b) => a.localeCompare(b));
+    const extra = [...new Set(buckets.map((bucket) => keyOf(bucket.stack)))].filter((name) => !order.includes(name)).sort(compareText);
     const rankOf = (name: string): number => (order.includes(keyOf(name)) ? order.indexOf(keyOf(name)) : order.length + extra.indexOf(keyOf(name)));
     const named = (byModel ? modelColorCount : chartColorCount) - 1;
-    const names = [...new Set(buckets.map((bucket) => bucket.stack))].sort((a, b) => rankOf(a) - rankOf(b) || (byEffort ? effortRank(a) - effortRank(b) || a.localeCompare(b) : 0));
+    const names = [...new Set(buckets.map((bucket) => bucket.stack))].sort((a, b) => rankOf(a) - rankOf(b) || (byEffort ? effortRank(a) - effortRank(b) || compareText(a, b) : 0));
     const shown = names.some((name) => rankOf(name) >= named) ? [...names.filter((name) => rankOf(name) < named), 'Other'] : names;
     const seriesOf = (stack: string): string => (shown.includes(stack) ? stack : 'Other');
     const colorOf = (name: string): string => {

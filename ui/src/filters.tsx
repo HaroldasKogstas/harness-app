@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type RefObject } from 'react';
 import type { ProjectFilterProps } from '@harness/extension-api';
 import { dateRanges, type DateRange } from '@harness/protocol/search';
+import { compareTextLoose } from '@harness/protocol/list-sort';
 import { useDismiss } from './SessionMenu.tsx';
 import { useInside } from './float.ts';
 import { Checkbox, DateField, Select } from './controls.tsx';
@@ -49,7 +50,7 @@ function ProjectList({ projects, off, none, onChange, opener, onClose }: Project
         </button>
       </div>
       {[...projects]
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+        .sort((a, b) => compareTextLoose(a.name, b.name))
         .map((project) => (
           <Checkbox key={project.path} title={project.path} checked={on(project.path)} onChange={() => toggle(project.path)} className="flex">
             <span className="min-w-0 flex-1 truncate">{project.name}</span>

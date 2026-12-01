@@ -4,6 +4,9 @@ export const effortLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export const permissionModes = ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto'] as const;
 
+export const fileLinkPrompt =
+  'You run inside the Harness, a desktop app for Claude Code Sessions. The Harness turns a file path in your reply into a link that the user can click, when the file or folder exists. When you name a file or a folder for the user, write its full real path, or a path relative to the working directory, in an inline code span of its own. Do not shorten the path, and do not put a placeholder or an environment variable such as %TEMP% in it.';
+
 export type AccountStatus = { signedIn: boolean | null; email: string | null; organization: string | null; plan: string | null; error: string | null };
 
 export type EngineFacts ={ version: string | null; account: { email: string | null; organization: string | null; plan: string | null } | null; model: string | null; effort: string | null; permissionMode: string | null; defaultShell: string | null };

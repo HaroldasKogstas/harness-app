@@ -231,7 +231,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const liveLooks = useMemo(() => ({ spinner: settings.spinnerAnimation, dot: settings.runningDotAnimation }), [settings.spinnerAnimation, settings.runningDotAnimation]);
   useEffect(() => {
     document.documentElement.style.setProperty('--chat-backing', `${settings.thinkingVideoBacking}%`);
-  }, [settings.thinkingVideoBacking]);
+    document.documentElement.dataset.chatBacking = settings.thinkingVideoBackingShape;
+  }, [settings.thinkingVideoBacking, settings.thinkingVideoBackingShape]);
   const listSorts = useMemo<ListSorts>(() => ({ sorts: settings.listSorts, set: (list, sort) => post({ type: 'settings-change', key: 'listSorts', value: { ...settings.listSorts, [list]: sort } }) }), [settings.listSorts]);
   const [zoomBadge, showZoomBadge] = useZoomBadge();
   const windowZoom = useRef<Zoom>(defaultWindowZoom);
@@ -1816,6 +1817,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               onApply={(build) => post({ type: 'build-apply', build })}
               onRollBack={() => post({ type: 'build-roll-back' })}
               onUpdate={() => post({ type: 'build-update' })}
+              onUpdateCheck={() => post({ type: 'build-update-check' })}
               builtIn={entries.map((entry) => ({ name: entry.name, server: entry.server === true }))}
               onRestart={(parts) => post({ type: 'restart', parts })}
               onRebuildIndex={() => post({ type: 'search-rebuild' })}

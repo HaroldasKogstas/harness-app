@@ -5,11 +5,30 @@ import { z } from 'zod';
 import { systemTool } from './config.ts';
 import { replaceFile } from './files.ts';
 
+const Version = z.object({ commit: z.string(), date: z.string() });
+
+export type Version = z.infer<typeof Version>;
+
+export const UpdateStep = z.enum(['fetch', 'packages', 'build', 'switch']);
+
+export type UpdateStep = z.infer<typeof UpdateStep>;
+
+export const UpdateChannel = z.object({ branch: z.string(), remote: z.string() });
+
+export type UpdateChannel = z.infer<typeof UpdateChannel>;
+
 export const UpdateState = z.object({
   available: z.boolean(),
   running: z.boolean(),
   checkedAt: z.string().nullable(),
   last: z.object({ ok: z.boolean(), text: z.string(), time: z.string() }).nullable(),
+  checking: z.boolean().optional(),
+  channel: UpdateChannel.nullable().optional(),
+  version: Version.nullable().optional(),
+  newer: Version.extend({ count: z.number().int() }).nullable().optional(),
+  ahead: z.boolean().optional(),
+  error: z.string().nullable().optional(),
+  step: UpdateStep.nullable().optional(),
 });
 
 export type UpdateState = z.infer<typeof UpdateState>;
@@ -17,6 +36,14 @@ export type UpdateState = z.infer<typeof UpdateState>;
 export const noUpdate: UpdateState = { available: false, running: false, checkedAt: null, last: null };
 
 export const updateEveryMs = 15 * 60_000;
+
+export const stepLine = (step: UpdateStep): string => `Update step: ${step}`;
+
+export const stepOf = (text: string): UpdateStep | null => {
+  const found = [...text.matchAll(/^Update step: (\w+)\r?$/gm)].at(-1)?.[1];
+  const step = UpdateStep.safeParse(found);
+  return step.success ? step.data : null;
+};
 
 const updateFile = (dataDir: string): string => path.join(dataDir, 'builds', 'update.json');
 
@@ -42,7 +69,7 @@ export function git(repo: string, args: string[], limitMs = 5 * 60_000): Promise
     let late = false;
     const child = execFile('git', args, { cwd: repo, env, encoding: 'utf8', windowsHide: true }, (error, stdout, stderr) => {
       clearTimeout(timer);
-      resolve({ ok: error === null, output: late ? `git ${args[0] ?? ''} did not end in ${limitMs / 1000} s.` : `${stdout}${stderr}`.trim() });
+      resolve({ ok: error === null, output: late ? `git ${args[0] ?? ''} did not end in ${limitMs / 1000} s.` : `${stdout}${stderr}`.trim() || (error?.message ?? '') });
     });
     const timer = setTimeout(() => {
       late = true;
@@ -51,18 +78,67 @@ export function git(repo: string, args: string[], limitMs = 5 * 60_000): Promise
   });
 }
 
-export async function updateAvailable(checkout: string, commit: string): Promise<boolean> {
-  if (!(await git(checkout, ['fetch', '--quiet', 'origin'])).ok) return false;
-  const count = await git(checkout, ['rev-list', '--count', `${commit}..origin/master`]);
-  return count.ok && Number(count.output) > 0;
+const plainRemote = (url: string): string => url.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1');
+
+async function fetchChannel(checkout: string): Promise<{ ok: true; channel: UpdateChannel; target: string } | { ok: false; text: string }> {
+  const listed = await git(checkout, ['ls-remote', 'origin', 'refs/heads/release']);
+  if (!listed.ok) return { ok: false, text: `git could not reach the remote: ${listed.output}` };
+  const release = listed.output !== '';
+  if (!release) await git(checkout, ['update-ref', '-d', 'refs/remotes/origin/release']);
+  const fetched = await git(checkout, ['fetch', '--quiet', 'origin', ...(release ? ['+refs/heads/release:refs/remotes/origin/release'] : [])]);
+  if (!fetched.ok) return { ok: false, text: `git fetch failed: ${fetched.output}` };
+  const remote = await git(checkout, ['remote', 'get-url', 'origin']);
+  const branch = release ? 'release' : 'master';
+  return { ok: true, channel: { branch, remote: remote.ok ? plainRemote(remote.output) : 'origin' }, target: `origin/${branch}` };
 }
 
-export async function updateRefusal(checkout: string): Promise<string | null> {
-  if ((await git(checkout, ['status', '--porcelain'])).output !== '') return `The checkout ${checkout} has local changes. Commit or remove them, then update again.`;
-  const branch = (await git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD'])).output;
-  if (branch !== 'master') return `The checkout ${checkout} is on ${branch}, not on master.`;
-  const fetched = await git(checkout, ['fetch', '--quiet', 'origin']);
-  if (!fetched.ok) return `git fetch failed: ${fetched.output}`;
-  if (!(await git(checkout, ['merge-base', '--is-ancestor', 'HEAD', 'origin/master'])).ok) return 'master has commits that origin/master does not have, so it cannot fast-forward.';
-  return null;
+async function versionOf(checkout: string, commit: string): Promise<Version | null> {
+  const shown = await git(checkout, ['log', '-1', '--format=%H %cI', commit, '--']);
+  const [full, date] = shown.output.split(' ');
+  return shown.ok && full !== undefined && date !== undefined ? { commit: full, date } : null;
+}
+
+const count = async (checkout: string, range: string): Promise<number> => {
+  const counted = await git(checkout, ['rev-list', '--count', range]);
+  return counted.ok ? Number(counted.output) : 0;
+};
+
+const leftText = async (checkout: string, branch: string): Promise<string> =>
+  (await git(checkout, ['rev-parse', '--is-shallow-repository'])).output === 'true'
+    ? `This copy is a shallow clone, and git cannot find where it joins the ${branch} branch, so it cannot update. Clone the Harness again with git clone --branch release.`
+    : `This copy has commits that the ${branch} branch does not have, so it cannot update. Remove them, or clone the Harness again.`;
+
+export type UpdateCheck = Pick<UpdateState, 'available' | 'channel' | 'version' | 'newer' | 'ahead' | 'error'>;
+
+export async function checkUpdate(checkout: string, commit: string): Promise<UpdateCheck> {
+  const version = await versionOf(checkout, commit);
+  const found = await fetchChannel(checkout);
+  if (!found.ok) return { available: false, version, newer: null, ahead: false, error: found.text };
+  const behind = await count(checkout, `${commit}..${found.target}`);
+  const ahead = await count(checkout, `${found.target}..${commit}`);
+  const left = found.channel.branch === 'release' && behind > 0 && ahead > 0;
+  const newest = behind > 0 ? await versionOf(checkout, found.target) : null;
+  return {
+    available: behind > 0 && !left,
+    channel: found.channel,
+    version,
+    newer: newest === null ? null : { ...newest, count: behind },
+    ahead: behind === 0 && ahead > 0,
+    error: left ? await leftText(checkout, found.channel.branch) : null,
+  };
+}
+
+export async function updateTarget(checkout: string): Promise<{ ok: true; target: string } | { ok: false; text: string }> {
+  if ((await git(checkout, ['status', '--porcelain', '--untracked-files=no'])).output !== '') return { ok: false, text: `The checkout ${checkout} has local changes. Commit or remove them, then update again.` };
+  const found = await fetchChannel(checkout);
+  if (!found.ok) return found;
+  if (found.channel.branch === 'master') {
+    const branch = (await git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD'])).output;
+    if (branch !== 'master') return { ok: false, text: `The checkout ${checkout} is on ${branch}, not on master.` };
+    if (!(await git(checkout, ['merge-base', '--is-ancestor', 'HEAD', 'origin/master'])).ok) return { ok: false, text: 'master has commits that origin/master does not have, so it cannot fast-forward.' };
+    return { ok: true, target: found.target };
+  }
+  if ((await git(checkout, ['merge-base', '--is-ancestor', 'HEAD', found.target])).ok) return { ok: true, target: found.target };
+  if ((await git(checkout, ['merge-base', '--is-ancestor', found.target, 'HEAD'])).ok) return { ok: false, text: 'This version is newer than the release, so there is nothing to update.' };
+  return { ok: false, text: await leftText(checkout, 'release') };
 }

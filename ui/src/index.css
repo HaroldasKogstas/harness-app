@@ -2509,8 +2509,29 @@
     background: var(--chat-veil);
   }
 
-  .chat-video :is([data-backed], [data-testid='activity-line']) {
+  [data-chat-backing='halo'] .chat-video :is([data-backed], [data-testid='activity-line']) {
     text-shadow: 0 0 1px var(--chat-halo), 0 0 2px var(--chat-halo), 0 0 4px var(--chat-halo), 0 0 8px var(--chat-halo), 0 0 16px var(--chat-halo);
+  }
+
+  [data-chat-backing='box'] .chat-video [data-backed] [data-testid='reply'] {
+    position: relative;
+  }
+
+  [data-chat-backing='box'] .chat-video [data-backed] [data-testid='reply']::after {
+    content: '';
+    position: absolute;
+    inset: -6px -10px;
+    z-index: -1;
+    border: 1px solid var(--line2);
+    border-radius: 3px;
+    background: var(--chat-bubble);
+    pointer-events: none;
+  }
+
+  [data-chat-backing='box'] .chat-video [data-backed] :is([data-testid='first-row'], [data-testid='prompt-time'], [data-testid='turn-footer'] > span:first-child, [data-testid='interrupt'] > span, [data-testid='tasks'] > span, [data-testid='child'] > span:first-of-type, [data-testid='hooks'] > span, [data-testid='compaction'] > button > span, [data-testid='gap'] > span:last-child, [data-testid='shell'] > span:last-child, [data-testid='command'] button > span) {
+    border-radius: 2px;
+    background: var(--chat-bubble);
+    box-shadow: 0 0 0 4px var(--chat-bubble);
   }
 
   .glyph-water-late {

@@ -80,6 +80,7 @@ export type SessionOptions = {
   resumeAt?: string;
   cut?: number;
   allowedTools?: string[];
+  appendSystemPrompt?: string;
   records: Pick<TurnRecords, 'start' | 'tool' | 'end'>;
   onCut: (sessionId: string) => void;
   onGone?: (sessionId: string) => void;
@@ -464,6 +465,7 @@ export function createSession(options: SessionOptions): Session {
         cwd: options.cwd,
         ...(resume === undefined ? { sessionId } : { resume, ...(options.resumeAt === undefined ? {} : { resumeSessionAt: options.resumeAt }) }),
         ...(options.allowedTools === undefined || options.allowedTools.length === 0 ? {} : { allowedTools: options.allowedTools }),
+        ...(options.appendSystemPrompt === undefined ? {} : { extraArgs: { 'append-system-prompt': options.appendSystemPrompt } }),
         env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }) },
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,

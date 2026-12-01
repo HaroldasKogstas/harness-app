@@ -567,6 +567,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
             for (const waiter of [...uiWaiters]) waiter(message.error);
             break;
           case 'apply':
+            updates.switching();
             void enqueue(() => apply(message.build)).then((result) => socket.write(hostLine(result)));
             break;
           case 'roll-back':

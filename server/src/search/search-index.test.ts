@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Worker } from 'node:worker_threads';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { searchKinds } from '@harness/protocol/search';
+import { compareText } from '@harness/protocol/list-sort';
 import { openSearchIndex, type IndexProgress, type SearchIndex } from './search-index.ts';
 
 const workers = vi.hoisted((): Worker[] => []);
@@ -226,7 +227,7 @@ describe('the first build of Sessions of each kind', () => {
       rowsOf(at.dataDir, sessionId)
         .filter(([, , kind]) => kind === 'name')
         .map(([uuid, , , text]) => [uuid, text])
-        .toSorted((a, b) => String(a[1]).localeCompare(String(b[1])));
+        .toSorted((a, b) => compareText(String(a[1]), String(b[1])));
 
     expect(names(ids.kinds)).toEqual([
       [null, 'Fix the parser'],

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { flowing, historyMs, nextPulse, seriesOf, startPulse, step, sumOf, type PulseEvent, type PulseSeries, type PulseState } from './pulse.ts';
-import { replyOf } from './replies.ts';
+import { repliesOf } from './replies.ts';
 
 const run = (events: PulseEvent[], at = 0): PulseState => events.reduce(nextPulse, startPulse(at));
 const sum = (values: number[]): number => values.reduce((total, value) => total + value, 0);
@@ -34,59 +34,27 @@ describe('the rate rule of the Pulse line', () => {
     ]);
   });
 
-  it('draws each thinking estimate over the time since the estimate before, from the time when it comes', () => {
-    const state = run([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 400, tokens: 50 }, { kind: 'estimate', at: 1600, tokens: 150 }]);
-    const series = seriesOf(state, 4000);
-    expect(tokensOf(series)).toBeCloseTo(200, 0);
-    expect(series.rates[0]).toBe(0);
-    expect(series.rates[8]).toBeCloseTo(125, 0);
+  it('puts each thinking estimate into the time since the estimate before, and the first one into at most 1.2 s after its block opens', () => {
+    const state = run([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 400, tokens: 50 }, { kind: 'estimate', at: 1600, tokens: 150 }, { kind: 'estimate', at: 5000, tokens: 120 }], -1000);
+    const series = seriesOf(state, 6000);
+    const at = (time: number): number => pointsOf(series).get(time) ?? Number.NaN;
+    expect(tokensOf(series)).toBeCloseTo(320, 0);
+    expect(at(0)).toBe(0);
+    expect(at(1500)).toBeCloseTo(125, 0);
+    expect(at(4000)).toBeCloseTo(120 / 3.4, 0);
+    expect(at(5500)).toBe(0);
   });
 
-  it('draws a reply line of a subagent from the time when it lands, over the time that it covers, with a falling shape, and changes no drawn step', () => {
-    const before = run([{ kind: 'tool', at: 0, name: 'Agent', id: 'a' }]);
-    const shown = seriesOf(before, 10_000);
-    const after = nextPulse(before, { kind: 'reply', at: 10_000, tokens: 600, covers: 6000 });
-    expect(seriesOf(after, 10_000).rates).toEqual(shown.rates);
-    const later = seriesOf(after, 17_000);
-    expect(later.rates.slice(0, shown.rates.length)).toEqual(shown.rates);
-    expect(tokensOf(later)).toBeCloseTo(600, 0);
-    const at = (time: number): number => pointsOf(later).get(time) ?? Number.NaN;
-    expect(at(11_000)).toBeGreaterThan(at(13_000));
-    expect(at(13_000)).toBeGreaterThan(at(15_500));
-    expect(at(15_500)).toBeGreaterThan(0);
-  });
-
-  it('never changes a value that it has shown: estimates, an exact count, a reply line, and the end only add to the time after them', () => {
-    const events: PulseEvent[] = [{ kind: 'running', at: 0 }, { kind: 'message', at: 400 }, { kind: 'thinking', at: 500, open: true }];
-    for (let at = 900; at < 3000; at += 1150) events.push({ kind: 'estimate', at, tokens: 120 });
-    events.push({ kind: 'thinking', at: 3000, open: false });
-    for (let at = 3100; at < 6000; at += 70) events.push({ kind: 'chars', at, chars: 11 });
-    events.push({ kind: 'tool', at: 6100, name: 'Bash' }, { kind: 'tokens', at: 6200, tokens: 2000, thinking: 1300 }, { kind: 'reply', at: 7000, tokens: 450, covers: 9000 }, { kind: 'tool', at: 9000, name: null });
-    events.push({ kind: 'message', at: 9500 });
-    for (let at = 9600; at < 12_000; at += 40) events.push({ kind: 'chars', at, chars: 30 });
-    events.push({ kind: 'tokens', at: 12_100, tokens: 300 }, { kind: 'reply', at: 12_300, tokens: 90, covers: 400 }, { kind: 'reply', at: 12_310, tokens: 900, covers: 60_000 }, { kind: 'end', at: 12_500 });
-    const checks = [2000, 4000, 6150, 6600, 7001, 8000, 10_500, 12_200, 12_305, 12_400, 14_000, 20_000, 40_000, 50_000];
-    let state = startPulse(0);
-    let index = 0;
-    const shown: PulseSeries[] = [];
-    for (const check of checks) {
-      while (index < events.length && (events[index]?.at ?? Infinity) <= check) state = nextPulse(state, events[index++] as PulseEvent);
-      shown.push(seriesOf(state, check));
-    }
-    shown.forEach((earlier, at) => {
-      for (const later of shown.slice(at + 1)) {
-        const points = pointsOf(later);
-        const first = later.end - (later.rates.length - 1) * later.step;
-        for (const [time, rate] of pointsOf(earlier)) if (points.has(time) && time > first) expect(points.get(time)).toBe(rate);
-        for (const span of earlier.spans) {
-          const same = later.spans.find((each) => each.from === span.from && each.label === span.label);
-          if (same === undefined && later.end - historyMs > span.from) continue;
-          expect(same).toBeDefined();
-          if (span.to !== null) expect(same?.to).toBe(span.to);
-          else expect(same?.to ?? Infinity).toBeGreaterThanOrEqual(earlier.end);
-        }
-      }
-    });
+  it('puts a reply of a subagent evenly into the time that it covers, at the mean rate, and keeps only the share of the history', () => {
+    const before = run([{ kind: 'tool', at: 0, name: 'Agent', id: 'a' }], 0);
+    const series = seriesOf(nextPulse(before, { kind: 'reply', at: 10_000, tokens: 600, from: 4000, to: 10_000 }), 10_250);
+    const at = (time: number): number => pointsOf(series).get(time) ?? Number.NaN;
+    expect(tokensOf(series)).toBeCloseTo(600, 0);
+    for (const time of [4500, 7000, 10_000]) expect(at(time)).toBeCloseTo(100, 0);
+    expect(at(4000)).toBe(0);
+    const long = seriesOf(run([{ kind: 'reply', at: 90_000, tokens: 6000, from: 30_000, to: 90_000 }], 90_000), 90_250);
+    expect(Math.max(...long.rates)).toBeCloseTo(100, 0);
+    expect(long.rates[1]).toBeCloseTo(100, 0);
   });
 
   it('names what the Session does while it gives no output: waiting until the model shows work, thinking, the tool that runs, and nothing at the end', () => {
@@ -141,6 +109,10 @@ describe('the rate rule of the Pulse line', () => {
     expect(after([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'thinking', at: 50, open: false }, { kind: 'chars', at: 100, chars: 40 }, { kind: 'tokens', at: 200, tokens: 60 }])).toBeCloseTo(50, 0);
     expect(after([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 500, tokens: 300 }, { kind: 'thinking', at: 900, open: false }, { kind: 'tokens', at: 1000, tokens: 420, thinking: 400 }])).toBeCloseTo(100, 0);
     expect(after([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 500, tokens: 600 }, { kind: 'thinking', at: 900, open: false }, { kind: 'tokens', at: 1000, tokens: 420, thinking: 400 }])).toBeCloseTo(0);
+    const tail = run([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 1000, tokens: 100 }, { kind: 'thinking', at: 2000, open: false }, { kind: 'chars', at: 3000, chars: 40 }, { kind: 'tokens', at: 4000, tokens: 310, thinking: 300 }]);
+    const points = pointsOf(seriesOf(tail, 5000));
+    expect(points.get(2000)).toBeCloseTo(100, 0);
+    expect(points.get(2750)).toBe(0);
   });
 
   it('keeps 30 s of history and drops the older buckets and spans', () => {
@@ -152,27 +124,30 @@ describe('the rate rule of the Pulse line', () => {
 
   it('adds the lines of all Sessions, and counts the busy ones', () => {
     const one = run([{ kind: 'running', at: 0 }, { kind: 'message', at: 0 }, { kind: 'chars', at: 100, chars: 40 }]);
-    const two = run([{ kind: 'reply', at: 600, tokens: 20, covers: 0 }, { kind: 'chars', at: 700, chars: 20 }], 500);
+    const two = run([{ kind: 'reply', at: 600, tokens: 20, from: 600, to: 600 }, { kind: 'chars', at: 700, chars: 20 }], 500);
     const all = sumOf([one, two], 2000);
     expect(sum(all.rates)).toBeCloseTo(sum(seriesOf(one, 2000).rates) + sum(seriesOf(two, 2000).rates));
     expect(all.busy).toBe(1);
     expect(sumOf([], 1000).rates.every((rate) => rate === 0)).toBe(true);
   });
 
-  it('stays flowing while the Session is busy, and for the history after its last event or the end of its last stretch', () => {
+  it('stays flowing while the Session is busy, and for the history after its last event', () => {
     const ended = run([{ kind: 'tool', at: 0, name: 'Bash' }, { kind: 'end', at: 2000 }]);
     expect(flowing(run([{ kind: 'tool', at: 0, name: 'Bash' }]), 120_000)).toBe(true);
     expect(flowing(ended, 2000 + historyMs)).toBe(true);
     expect(flowing(ended, 2001 + historyMs)).toBe(false);
-    expect(flowing(run([{ kind: 'reply', at: 0, tokens: 100, covers: 10_000 }]), 10_000 + historyMs)).toBe(true);
   });
 
-  it('reads the exact count of each reply line of a transcript once, as the increase of its message, with the time since the line before', () => {
-    const file = { message: null, counted: 0, last: null };
+  it('reads the exact count of each message of a transcript once, as the increase of the message, over the time from the user line before it to its newest line', () => {
+    const file = { message: null, counted: 0, asked: null, from: null };
     const line = (type: string, second: number, messageId?: string, tokens?: number) => ({ type, timestamp: new Date(second * 1000).toISOString(), ...(messageId === undefined ? {} : { messageId, usage: { output_tokens: tokens } }) });
-    expect(replyOf(file, [line('user', 10)], 0)).toBeNull();
-    expect(replyOf(file, [line('attachment', 14), line('assistant', 14, 'm1', 200), line('assistant', 15, 'm1', 200)], 0)).toEqual({ tokens: 200, covers: 5000 });
-    expect(replyOf(file, [line('assistant', 16, 'm1', 250), line('user', 17), line('assistant', 20, 'm2', 0)], 0)).toEqual({ tokens: 50, covers: 5000 });
-    expect(replyOf({ message: null, counted: 0, last: null }, [line('assistant', 1, 'm1', 300), line('assistant', 50, 'm2', 40)], 30_000)).toEqual({ tokens: 40, covers: 49_000 });
+    expect(repliesOf(file, [line('user', 10)], 0)).toEqual([]);
+    expect(repliesOf(file, [line('attachment', 14), line('assistant', 14, 'm1', 200), line('user', 14.5), line('assistant', 15, 'm1', 200)], 0)).toEqual([{ tokens: 200, from: 10_000, to: 15_000 }]);
+    expect(repliesOf(file, [line('assistant', 16, 'm1', 250), line('user', 17), line('assistant', 20, 'm2', 30), line('user', 21), line('assistant', 23, 'm3', 60)], 0)).toEqual([
+      { tokens: 50, from: 10_000, to: 16_000 },
+      { tokens: 30, from: 17_000, to: 20_000 },
+      { tokens: 60, from: 21_000, to: 23_000 },
+    ]);
+    expect(repliesOf({ message: null, counted: 0, asked: null, from: null }, [line('user', 1), line('assistant', 2, 'm1', 300), line('user', 3), line('assistant', 50, 'm2', 40)], 30_000)).toEqual([{ tokens: 40, from: 3000, to: 50_000 }]);
   });
 });

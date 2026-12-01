@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitReadResult, z } from '@harness/extension-api';
+import { compareText } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
 import type { CommitBox, GitPart } from '../../shared.ts';
 
@@ -48,7 +49,7 @@ export function authorList(output: string): string[] {
     const name = line.trim();
     if (name !== '' && name !== '<>') counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+  return [...counts].sort((a, b) => b[1] - a[1] || compareText(a[0], b[0])).map(([name]) => name);
 }
 
 const textOf = (result: GitReadResult): string | null => (result.ok ? result.stdout : null);

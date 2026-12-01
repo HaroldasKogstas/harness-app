@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { compareText } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
 import { s4Titles, type GitPart, type Step } from '../../shared.ts';
 import { gitignoreTemplates } from './gitignore-templates.ts';
@@ -107,7 +108,7 @@ export function createRepoSettings(git: GitServer): RepoSettingsPart {
           changedAll();
         }
       },
-      gitignoreTemplates: () => ({ names: Object.keys(gitignoreTemplates).sort((a, b) => a.localeCompare(b)) }),
+      gitignoreTemplates: () => ({ names: Object.keys(gitignoreTemplates).sort(compareText) }),
       gitignoreAdd: async ({ repo, name }) => {
         const text = gitignoreTemplates[name];
         if (text === undefined) return { error: `No template named ${name}.` };

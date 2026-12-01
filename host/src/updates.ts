@@ -1,15 +1,25 @@
 import { spawn } from 'node:child_process';
 import { buildFolder, readBuildInfo, readCurrent } from '@harness/protocol/builds';
-import { readUpdate, updateAvailable, writeUpdate, type UpdateState } from '@harness/protocol/update';
+import { checkUpdate, readUpdate, stepOf, writeUpdate, type UpdateState } from '@harness/protocol/update';
 
 export type UpdateCommand = (checkout: string) => { command: string; args: string[] };
 
-export type Updates = { state(): UpdateState; check(): Promise<void>; run(): void };
+export type Updates = { state(): UpdateState; check(): Promise<void>; run(): void; switching(): void };
+
+export const failureText = (output: string): string =>
+  output
+    .split(/\r?\n/)
+    .filter((line) => stepOf(line) === null && !line.startsWith('> '))
+    .join('\n')
+    .trim()
+    .split('\n')
+    .slice(-20)
+    .join('\n');
 
 const npmUpdate: UpdateCommand = () => ({ command: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', 'npm run update'] });
 
 export function createUpdates(options: { dataDir: string; env: Record<string, string | undefined>; command?: UpdateCommand; log(event: string, fields?: Record<string, unknown>): void; send(state: UpdateState): void }): Updates {
-  let state: UpdateState = { ...readUpdate(options.dataDir), running: false };
+  let state: UpdateState = { ...readUpdate(options.dataDir), running: false, checking: false, step: null };
   let checking = false;
   const change = (next: Partial<UpdateState>): void => {
     state = { ...state, ...next };
@@ -25,42 +35,52 @@ export function createUpdates(options: { dataDir: string; env: Record<string, st
       return null;
     }
   };
+  const check = async (): Promise<void> => {
+    if (checking || state.running) return;
+    checking = true;
+    change({ checking: true });
+    try {
+      const from = source();
+      const found = from === null ? { available: false, error: 'The current build does not name its source checkout, so the Harness cannot look for updates.' } : await checkUpdate(from.checkout, from.commit);
+      change({ ...found, checking: false, checkedAt: new Date().toISOString() });
+    } finally {
+      checking = false;
+      if (state.checking === true) change({ checking: false });
+    }
+  };
   const finish = (ok: boolean, text: string): void => {
     options.log('update-done', { ok });
-    change({ running: false, available: ok ? false : state.available, last: { ok, text, time: new Date().toISOString() } });
+    const installed = ok && state.newer ? { version: { commit: state.newer.commit, date: state.newer.date } } : {};
+    change({ ...installed, running: false, step: null, available: ok ? false : state.available, newer: ok ? null : state.newer, last: { ok, text, time: new Date().toISOString() } });
   };
   return {
     state: () => state,
-    async check() {
-      if (checking) return;
-      checking = true;
-      try {
-        const from = source();
-        const available = from !== null && (await updateAvailable(from.checkout, from.commit));
-        change({ available, checkedAt: new Date().toISOString() });
-      } finally {
-        checking = false;
-      }
+    check,
+    switching() {
+      if (state.running) change({ step: 'switch' });
     },
     run() {
       if (state.running) return;
       const from = source();
       if (from === null) return finish(false, 'The current build does not name its source checkout. Run npm run build in the checkout one time.');
-      change({ running: true });
+      change({ running: true, step: 'fetch' });
       options.log('update-started', { checkout: from.checkout });
       const env = Object.fromEntries(Object.entries(options.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
       const { command, args } = (options.command ?? npmUpdate)(from.checkout);
       const child = spawn(command, args, { cwd: from.checkout, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       let output = '';
       const keep = (chunk: Buffer): void => {
-        output = `${output}${chunk.toString('utf8')}`.slice(-20_000);
+        const text = chunk.toString('utf8');
+        output = `${output}${text}`.slice(-20_000);
+        const step = stepOf(text);
+        if (step !== null && step !== state.step && state.step !== 'switch') change({ step });
       };
       child.stdout.on('data', keep);
       child.stderr.on('data', keep);
       child.once('error', (error) => (output = `${output}The update did not start: ${error.message}`));
       child.once('close', (code) => {
         if (code === 0) finish(true, `Updated to build ${readCurrent(options.dataDir)?.current ?? '?'}.`);
-        else finish(false, output.trim().split(/\r?\n/).slice(-20).join('\n'));
+        else finish(false, failureText(output));
       });
     },
   };

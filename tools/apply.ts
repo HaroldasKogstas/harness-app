@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readCurrent, writeCurrent } from '@harness/protocol/builds';
 import { loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import { awaitApplied, connectHost, type Applied } from '@harness/protocol/pipe-client';
+import { stopInsidePackage } from './app-package.ts';
 import { makeBuild, realSource } from './build.ts';
 
 export type { Applied };
@@ -29,6 +30,7 @@ export async function applyOrMakeCurrent(config: HarnessConfig, build: number): 
 }
 
 if (import.meta.main) {
+  stopInsidePackage('apply');
   const config = loadConfig(process.env);
   if (!process.argv.includes('--no-check') && spawnSync('npm', ['run', 'check'], { stdio: 'inherit', shell: true }).status !== 0) {
     process.stdout.write('npm run check failed, so nothing changed.\n');

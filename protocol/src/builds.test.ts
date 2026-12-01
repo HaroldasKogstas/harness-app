@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { compareTextNumeric } from './list-sort.ts';
 import { appendApply, applyKeepRules, changedParts, installWindowApp, pendingStage, readApplies, readCurrent, startCommand, switchWindow, windowStage, writeCurrent, writeRunning, type ApplyResult } from './builds.ts';
 
 let dataDir: string;
@@ -51,7 +52,7 @@ test('with no build, a part does not start, and the error says to run npm run bu
 });
 
 function folders(dir: string): string[] {
-  return fs.existsSync(dir) ? fs.readdirSync(dir).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [];
+  return fs.existsSync(dir) ? fs.readdirSync(dir).sort(compareTextNumeric) : [];
 }
 
 test('the keep rules keep the last 10 builds', () => {

@@ -86,7 +86,10 @@ export function showInExplorer(options: ShowOptions): void {
   const child = spawn(options.helper, [target.folder, target.tail, options.front ? 'front' : 'back'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const timer = setTimeout(() => child.kill(), helperMs);
   child.on('error', (error) => options.log('explorer-failed', { error: error.message }));
-  child.on('exit', () => clearTimeout(timer));
+  child.on('exit', (code, signal) => {
+    clearTimeout(timer);
+    if (code !== 0) options.log('explorer-helper-ended', { code, signal });
+  });
   child.stdin.on('error', () => {});
   child.stdout.setEncoding('utf8').on(
     'data',
@@ -103,7 +106,7 @@ export function showInExplorer(options: ShowOptions): void {
         if (place === null) child.stdin.end();
         else child.stdin.end(`${place.x} ${place.y} ${place.width} ${place.height}\n`);
       } else if (message.found === false) options.log('explorer-not-found', { folder: target.folder });
-      else if (message.done === true) options.log('explorer-placed', message);
+      else if (message.done === true) options.log(message.ok === false ? 'explorer-not-placed' : 'explorer-placed', message);
     }),
   );
 }

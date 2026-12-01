@@ -287,7 +287,7 @@ The words and characters of a Session or a range, in three counts: Mine (the tex
 _Avoid_: text stats, word total
 
 **Pulse line**:
-The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), drawn from the time when it comes. A value never changes after it shows. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together, and the Pulse rail part draws both lines in a larger chart, with a soft band over each time of waiting, thinking, or a tool call.
+The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), put evenly into the time that it covers. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together, and the Pulse rail part draws both lines in a larger chart, with a soft band over each time of waiting, thinking, or a tool call.
 _Avoid_: tokens graph, speed meter, ECG
 
 **System monitor**:
@@ -467,8 +467,12 @@ The sound and the Windows notification that call you to an Inbox event.
 _Avoid_: notification (alone), ping, chime, SFX
 
 **Sound set**:
-The audio files that the Harness picks from for one kind of Alert. The General set serves each kind that has no files of its own.
+The audio files that the Harness picks from for one kind of Alert. The General set serves each kind that has no files of its own. When the sound folder has no files, the built-in sounds are the set.
 _Avoid_: sound pack, playlist, SFX
+
+**Built-in sound**:
+One of the Alert sounds that each build ships, such as Message 1. A new PC with no sound folder plays them.
+_Avoid_: default sound, stock sound
 
 **Away**:
 The state of the user when Windows is locked, or when the mouse and keys have not moved for some minutes. While you are away, you see no Session.

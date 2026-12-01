@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { makePublicCopy, previewRef, publicRef, scanFile } from './public.ts';
+import { makePublicCopy, previewRef, publicRef, releasePublicCopy, releaseRef, scanFile } from './public.ts';
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true }).trim();
@@ -64,4 +64,42 @@ test('npm run public makes a commit with the tracked files of master and no priv
   expect(await run(true)).toMatchObject({ ok: true });
   expect(git(remote, 'rev-list', '--count', 'main')).toBe('2');
   expect(git(remote, 'rev-list', '--all', '--objects')).not.toContain(git(checkout, 'rev-parse', 'HEAD~3:notes.txt'));
+});
+
+test('the release step points release of the remote at the last pushed snapshot, records it, refuses with no snapshot, and never moves release backward', async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-public-'));
+  git(tmp, 'init', '-q', '--bare', '-b', 'main', 'public');
+  git(tmp, 'init', '-q', '-b', 'master', 'checkout');
+  const checkout = path.join(tmp, 'checkout');
+  const remote = path.join(tmp, 'public');
+  for (const [key, value] of [['user.name', 'Private Name'], ['user.email', 'private@example.com'], ['core.autocrlf', 'false']]) git(checkout, 'config', key!, value!);
+  const commit = (file: string): void => {
+    fs.writeFileSync(path.join(checkout, file), file);
+    git(checkout, 'add', '--', file);
+    git(checkout, 'commit', '-q', '-m', `Add ${file}`);
+  };
+  const publish = () => makePublicCopy(checkout, { remote, name: 'Public Name', email: 'public@example.com', deny: ['secret-game'] }, new Set(), true, new Date('2026-01-02T10:00:00Z'));
+  const release = () => releasePublicCopy(checkout, remote);
+
+  commit('a.txt');
+  expect(await release()).toMatchObject({ ok: false, text: expect.stringContaining('No pushed snapshot') });
+  expect(git(remote, 'for-each-ref')).toBe('');
+
+  await publish();
+  const first = git(checkout, 'rev-parse', publicRef);
+  expect(await release()).toEqual({ ok: true, text: `Made release at ${first.slice(0, 8)} (Harness snapshot 2026-01-02).` });
+  expect(git(remote, 'rev-parse', 'release')).toBe(first);
+  expect(git(checkout, 'rev-parse', releaseRef)).toBe(first);
+  expect((await release()).text).toContain('already at');
+
+  commit('b.txt');
+  await publish();
+  const second = git(checkout, 'rev-parse', publicRef);
+  expect(git(remote, 'rev-parse', 'release')).toBe(first);
+  expect(await release()).toEqual({ ok: true, text: `Moved release from ${first.slice(0, 8)} to ${second.slice(0, 8)} (Harness snapshot 2026-01-02).` });
+  expect(git(remote, 'rev-parse', 'release')).toBe(second);
+
+  git(checkout, 'update-ref', publicRef, first);
+  expect(await release()).toMatchObject({ ok: false, text: expect.stringContaining('never moves release backward') });
+  expect(git(remote, 'rev-parse', 'release')).toBe(second);
 });

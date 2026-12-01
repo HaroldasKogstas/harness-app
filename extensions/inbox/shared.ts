@@ -100,6 +100,12 @@ export const Alert = z.object({
 
 export type Alert = z.infer<typeof Alert>;
 
+export const audioTypes = ['wav', 'mp3', 'ogg', 'flac', 'm4a'] as const;
+
+export const BuiltInSound = z.object({ id: z.string(), name: z.string(), file: z.string() });
+
+export type BuiltInSound = z.infer<typeof BuiltInSound>;
+
 export const alertResults = ['queued', 'merged', 'muted', 'off', 'seen', 'late', 'unimportant', 'quiet', 'stale', 'played', 'failed', 'no-file'] as const;
 
 export type AlertResult = (typeof alertResults)[number];
@@ -110,6 +116,7 @@ export const shared = defineShared({
     volume: z.number().int().min(0).max(100).optional(),
     sounds: z.object(Object.fromEntries(soundKinds.map((kind) => [kind, z.boolean()])) as Record<SoundKind, z.ZodBoolean>).partial().optional(),
     notifications: z.object(Object.fromEntries(soundKinds.map((kind) => [kind, z.boolean()])) as Record<SoundKind, z.ZodBoolean>).partial().optional(),
+    soundPicks: z.object(Object.fromEntries(soundKinds.map((kind) => [kind, z.string().min(1)])) as Record<SoundKind, z.ZodString>).partial().optional(),
   },
   data: {
     alerts: { scope: 'all', schema: z.array(Alert) },
@@ -127,7 +134,8 @@ export const shared = defineShared({
     markAll: { input: z.object({}), output: z.object({}) },
     markEvent: { input: z.object({ id: z.number().int(), read: z.boolean() }), output: z.object({}) },
     readNewestLimit: { input: z.object({}), output: z.object({}) },
-    soundFiles: { input: z.object({ folder: z.string().nullable(), kind: z.enum(soundKinds) }), output: z.object({ files: z.array(z.string()) }) },
+    soundFiles: { input: z.object({ folder: z.string().nullable(), kind: z.enum(soundKinds), pick: z.string().nullable().optional() }), output: z.object({ files: z.array(z.string()), missing: z.boolean() }) },
+    soundChoices: { input: z.object({ folder: z.string().nullable(), kind: z.enum(soundKinds), pick: z.string().nullable().optional() }), output: z.object({ builtIn: z.array(BuiltInSound), files: z.array(z.string()), random: z.array(z.string()), picked: z.object({ files: z.array(z.string()), missing: z.boolean() }) }) },
     openFolder: { input: z.object({ folder: z.string().nullable(), kind: z.enum(soundKinds) }), output: z.object({ path: z.string() }) },
     alerted: { input: z.object({ run: z.string(), seq: z.number().int(), result: z.enum(alertResults), file: z.string().optional() }), output: z.object({}) },
     mute: { input: z.object({ on: z.boolean(), minutes: z.number().positive().nullable().optional() }), output: z.object({ until: z.number().nullable() }) },

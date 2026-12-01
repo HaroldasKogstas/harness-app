@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
-import definition, { harnessRow, tables } from './server.ts';
+import definition, { builtInSoundsIn, harnessRow, soundsFor, tables } from './server.ts';
 import { defaultFilters, type Filters, type List } from './shared.ts';
 
 function memoryStore(): ExtensionStore {
@@ -22,7 +22,7 @@ const T = Date.now() - 10 * 60 * 1000;
 
 const idle: SessionState = { state: 'idle', needs: null, tasks: false, busy: false, turnEnd: null, seenAt: null, viewing: false };
 
-async function setup(options: { past?: (since: number) => LiveEvent[]; store?: ExtensionStore; states?: Map<string, SessionState>; deleted?: Set<string>; hits?: LimitHitView[]; harness?: HarnessEvent[]; readings?: LimitView[]; unimportant?: string[]; elsewhere?: string[]; claudeFolder?: string; statesReady?: Promise<void>; lastInput?: () => number } = {}) {
+async function setup(options: { past?: (since: number) => LiveEvent[]; store?: ExtensionStore; states?: Map<string, SessionState>; deleted?: Set<string>; hits?: LimitHitView[]; harness?: HarnessEvent[]; readings?: LimitView[]; unimportant?: string[]; elsewhere?: string[]; claudeFolder?: string; builtInSounds?: string; statesReady?: Promise<void>; lastInput?: () => number } = {}) {
   const live = new Set<(event: LiveEvent) => void>();
   const stateListeners = new Set<(event: SessionStateEvent) => void>();
   const states = options.states ?? new Map<string, SessionState>();
@@ -51,6 +51,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     marks: { seen: (sessionId: string, action: string) => marked.push([sessionId, action]), all: () => ({ sessions: Object.fromEntries((options.unimportant ?? []).map((id) => [id, { pinned: false, unimportant: true, archived: false }])), projects: {} }) },
     elsewhere: { get: (sessionId: string) => (options.elsewhere?.includes(sessionId) === true ? { program: 'cli', status: 'busy', waitingFor: null } : null) },
     claudeFolder: options.claudeFolder ?? '',
+    builtInSounds: options.builtInSounds ?? '',
     away: { get: () => false, ...(options.lastInput === undefined ? {} : { lastInput: options.lastInput }) },
     changes: { of: changesOf },
     pageStates: { get: async () => kept, set: async (_page: string, value: unknown) => void (kept = value) },
@@ -603,8 +604,8 @@ test('each Harness event of the core makes one Harness row with its place, also 
   await inbox.harness({ kind: 'updated', ok: true, detail: 'Updated to build 13.', at: at + 6 });
   await inbox.harness({ kind: 'updated', ok: false, detail: 'npm install failed.', at: at + 7 });
   expect((await inbox.events({ chip: 'other' })).list.map((row) => [row.text, row.target, row.name, row.unread])).toEqual([
-    ['The update failed: npm install failed.', 'builds', 'Harness', false],
-    ['Updated to build 13.', 'builds', 'Harness', false],
+    ['The update failed: npm install failed.', 'updates', 'Harness', false],
+    ['Updated to build 13.', 'updates', 'Harness', false],
     ['A field is new.', 'C:/data/logs', 'Harness', false],
     ['The engine server crashed and restarted. The engine server ended with code 1.', 'C:/data/logs', 'Harness', false],
     ['Build 12 failed and rolled back: The UI did not load.', 'builds', 'Harness', false],
@@ -704,20 +705,34 @@ test('an open wait that you have not seen alerts one more time after 10 minutes,
   }
 });
 
-test('the Sound set of a kind is its subfolder, else the General set at the top of the folder, with only the audio formats', async () => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-sounds-'));
+test('the pick of a kind: Random takes the kind folder, else the top of the sound folder, else the built-in sounds; a named sound plays alone, and a missing one falls back to Random', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-sounds-'));
   try {
-    for (const name of ['00 General_Message1.wav', 'b.mp3', 'notes.txt']) fs.writeFileSync(path.join(folder, name), 'x');
-    fs.mkdirSync(path.join(folder, 'error'));
-    fs.writeFileSync(path.join(folder, 'error', 'oops.ogg'), 'x');
+    const folder = path.join(base, 'sounds');
+    const own = path.join(base, 'mine', 'chime.mp3');
+    const shipped = path.join(base, 'shipped');
+    for (const file of [path.join(folder, 'a.wav'), path.join(folder, 'b.mp3'), path.join(folder, 'notes.txt'), path.join(folder, 'error', 'oops.ogg'), own, path.join(shipped, 'message-1.wav'), path.join(shipped, 'message-2.wav')]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'x');
+    }
     fs.mkdirSync(path.join(folder, 'plan'));
-    const inbox = await setup({ claudeFolder: path.dirname(folder) });
-    expect(await inbox.half.actions.soundFiles({ folder, kind: 'error' })).toEqual({ files: [path.join(folder, 'error', 'oops.ogg')] });
-    expect(await inbox.half.actions.soundFiles({ folder, kind: 'plan' })).toEqual({ files: [path.join(folder, '00 General_Message1.wav'), path.join(folder, 'b.mp3')] });
-    fs.mkdirSync(path.join(path.dirname(folder), 'sounds'), { recursive: true });
-    expect(await inbox.half.actions.soundFiles({ folder: null, kind: 'limit' })).toEqual({ files: [] });
+    const builtIn = builtInSoundsIn(shipped);
+    expect(builtIn.map((sound) => [sound.id, sound.name])).toEqual([
+      ['message-1', 'Message 1'],
+      ['message-2', 'Message 2'],
+    ]);
+    const shippedFiles = builtIn.map((sound) => sound.file);
+    expect(soundsFor(folder, 'error', null, builtIn)).toEqual({ files: [path.join(folder, 'error', 'oops.ogg')], missing: false });
+    expect(soundsFor(folder, 'plan', null, builtIn)).toEqual({ files: [path.join(folder, 'a.wav'), path.join(folder, 'b.mp3')], missing: false });
+    expect(soundsFor(path.join(base, 'none'), 'plan', null, builtIn)).toEqual({ files: shippedFiles, missing: false });
+    expect(soundsFor(folder, 'error', 'message-2', builtIn)).toEqual({ files: [path.join(shipped, 'message-2.wav')], missing: false });
+    expect(soundsFor(folder, 'error', own, builtIn)).toEqual({ files: [own], missing: false });
+    expect(soundsFor(folder, 'plan', path.join(base, 'mine', 'gone.wav'), builtIn)).toEqual({ files: [path.join(folder, 'a.wav'), path.join(folder, 'b.mp3')], missing: true });
+    expect(soundsFor(path.join(base, 'none'), 'plan', 'message-9', builtIn)).toEqual({ files: shippedFiles, missing: true });
+    const inbox = await setup({ claudeFolder: path.join(base, 'claude'), builtInSounds: shipped });
+    expect(await inbox.half.actions.soundFiles({ folder: null, kind: 'limit' })).toEqual({ files: shippedFiles, missing: false });
   } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });
 

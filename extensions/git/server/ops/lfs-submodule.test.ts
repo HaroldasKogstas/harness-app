@@ -68,9 +68,10 @@ test('the pointer parser reads the Git LFS pointers of a cat-file batch and skip
   expect([...parsePointers(batch)]).toEqual([['1'.repeat(40), { oid: 'a'.repeat(64), size: 1234 }]]);
 });
 
-test('the prune plan lists each object of the dry run, and the lock list comes from the JSON of git lfs locks', () => {
+test('the prune plan lists the summary first and then each object of the dry run, in each order that git-lfs prints them, and the lock list comes from the JSON of git lfs locks', () => {
   const oid = 'b'.repeat(64);
   expect(parsePruneItems(`2 files would be pruned (9 B)\n${oid.slice(0, 12)} (4 B)\r\n${'c'.repeat(12)} (5 B)\n${'c'.repeat(12)} (5 B)\nhint: x\n`)).toEqual(['2 files would be pruned (9 B)', `${'b'.repeat(12)} (4 B)`, `${'c'.repeat(12)} (5 B)`]);
+  expect(parsePruneItems(`${'d'.repeat(12)} (6 B)\n${'e'.repeat(12)} (2 B)\r\n2 files would be pruned (8 B)\n`)).toEqual(['2 files would be pruned (8 B)', `${'d'.repeat(12)} (6 B)`, `${'e'.repeat(12)} (2 B)`]);
   const json = JSON.stringify([{ id: '7', path: 'Assets/Hero.psd', owner: { name: 'Ana' }, locked_at: '2026-11-14T10:00:00Z' }]);
   expect(parseLocks(`hint: something\n${json}\n`)).toEqual([{ id: '7', path: 'Assets/Hero.psd', owner: 'Ana', time: Date.parse('2026-11-14T10:00:00Z') }]);
   expect(parseLocks('Locking failed\n')).toBeNull();

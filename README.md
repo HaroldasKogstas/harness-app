@@ -80,7 +80,7 @@ The Modules of the Session rail go where you want them. Drag a Module by its tit
 You need Windows 11, [Node.js 26](https://nodejs.org), Git, and Claude Code with a sign-in to your Claude plan (`claude auth login`). The Harness runs on the plan login. It does not use an API key.
 
 ```powershell
-git clone https://github.com/HaroldasKogstas/harness-app
+git clone --branch release https://github.com/HaroldasKogstas/harness-app
 cd harness-app
 npm install
 node node_modules/electron/install.js
@@ -90,6 +90,20 @@ npm start
 
 - `npm run build` makes a numbered build in `%LOCALAPPDATA%\Harness`, and `npm start` starts it. The first start adds a Start menu shortcut.
 - A closed window hides to the tray. `npm run quit` stops all parts.
+- Use a normal terminal: PowerShell or Windows Terminal from the Start menu. A shell of the Claude desktop app runs inside its app package, so the commands stop there.
+
+## Update it
+
+Open Settings > Updates and click Check for updates. When a new version is ready, click Update now. The Harness gets the new version from the `release` branch, builds it, and switches to it. Your Sessions keep working.
+
+An older install has no Updates section. Update it one time by hand, in the folder of the clone:
+
+```powershell
+git pull origin release
+npm install
+node node_modules/electron/install.js
+npm run apply -- --no-check
+```
 
 ## Change it
 
@@ -107,12 +121,13 @@ The Harness takes ideas from these projects, and code from two of them.
 |---|---|
 | The Map | A port of [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin, with its MIT license. |
 | The Agents page | The function of [agent-flow](https://github.com/patoles/agent-flow) by patoles, and the look of the flow graph of [zoetrope](https://github.com/furkankly/zoetrope) by furkankly. It uses no code of them. |
-| The Glyph water | It imitates the digital water animation that the Claude Code desktop app had on its home screen. Its WebGL layout comes from [claude-code-water](https://github.com/traddmccorkle/claude-code-water) by Tradd McCorkle, with its MIT license. |
+| The Glyph water | It is inspired by the digital water animation that the Claude Code desktop app had on its home screen. Its WebGL layout comes from [claude-code-water](https://github.com/traddmccorkle/claude-code-water) by Tradd McCorkle, with its MIT license. |
 | The Git page | The features and the behavior of the [Fork](https://git-fork.com) Git client. |
 | The status line | The widgets of [ccstatusline](https://github.com/sirmalloc/ccstatusline) by sirmalloc. |
 | Split views of Tabs | The editor splits of JetBrains Rider. |
 | The chat view, the Sidebar, the Session rail, and the Prompt box | The Claude Code desktop app and the Claude Code CLI of Anthropic. |
 | The Thinking video | A short clip of the film Whiplash (2014). |
+| The built-in Alert sounds | Three sounds from the game Stronghold Crusader (2002) by Firefly Studios. |
 
 A survey of other tools gave more ideas:
 

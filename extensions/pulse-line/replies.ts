@@ -1,25 +1,29 @@
-export type ReplyFile = { message: string | null; counted: number; last: number | null };
+export type ReplyFile = { message: string | null; counted: number; asked: number | null; from: number | null };
 
-export type Reply = { tokens: number; covers: number };
+export type Reply = { tokens: number; from: number; to: number };
 
 type Line = { type: string; timestamp?: string; messageId?: string; usage?: Readonly<Record<string, unknown>> };
 
-export function replyOf(file: ReplyFile, lines: readonly Line[], since: number): Reply | null {
-  const before = file.last;
-  let first: number | null = null;
-  let tokens = 0;
+export function repliesOf(file: ReplyFile, lines: readonly Line[], since: number): Reply[] {
+  const replies: Array<Reply & { message: string }> = [];
   for (const line of lines) {
     const time = line.timestamp === undefined ? Number.NaN : Date.parse(line.timestamp);
     if (Number.isNaN(time)) continue;
-    first ??= time;
-    file.last = Math.max(file.last ?? time, time);
+    if (line.type === 'user') file.asked = time;
     const count = line.usage?.output_tokens;
     if (line.type !== 'assistant' || line.messageId === undefined || typeof count !== 'number') continue;
-    const counted = line.messageId === file.message ? file.counted : 0;
-    if (count > counted && time > since) tokens += count - counted;
-    file.message = line.messageId;
-    file.counted = Math.max(counted, count);
+    if (line.messageId !== file.message) {
+      file.message = line.messageId;
+      file.counted = 0;
+      file.from = file.asked ?? time;
+    }
+    const tokens = time > since ? Math.max(0, count - file.counted) : 0;
+    file.counted = Math.max(file.counted, count);
+    const last = replies.at(-1);
+    if (last?.message === line.messageId) {
+      last.tokens += tokens;
+      last.to = Math.max(last.to, time);
+    } else if (tokens > 0) replies.push({ message: line.messageId, tokens, from: file.from ?? time, to: time });
   }
-  if (tokens === 0 || file.last === null) return null;
-  return { tokens, covers: file.last - (before ?? first ?? file.last) };
+  return replies.map(({ tokens, from, to }) => ({ tokens, from, to }));
 }

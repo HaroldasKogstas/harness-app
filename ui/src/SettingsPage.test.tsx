@@ -37,18 +37,19 @@ function setup(settings: Partial<PageSettings> = {}, section: string | null = nu
   const onRestart = vi.fn();
   const onRebuildIndex = vi.fn();
   const onUpdate = vi.fn();
+  const onUpdateCheck = vi.fn();
   function Host() {
     const [open, setOpen] = useState(section);
     return (
       <KeyMap rows={[...keyMap, extensionRow]} runCommand={() => {}}>
         <PagePart>
-          <SettingsPage settings={{ ...defaults, ...settings }} rows={[...keyMap, extensionRow]} builds={builds} extensionSections={[feeSection]} section={open} onSection={setOpen} onChange={onChange} onApply={onApply} onRollBack={onRollBack} onUpdate={onUpdate} builtIn={builtIn} onRestart={onRestart} onRebuildIndex={onRebuildIndex} engine={engine} account={account} onAccountRead={onAccountRead} onDialog={onDialog} general={{ autostart: general.autostart, onAutostart, riderFound: general.riderFound, onPickRider }} />
+          <SettingsPage settings={{ ...defaults, ...settings }} rows={[...keyMap, extensionRow]} builds={builds} extensionSections={[feeSection]} section={open} onSection={setOpen} onChange={onChange} onApply={onApply} onRollBack={onRollBack} onUpdate={onUpdate} onUpdateCheck={onUpdateCheck} builtIn={builtIn} onRestart={onRestart} onRebuildIndex={onRebuildIndex} engine={engine} account={account} onAccountRead={onAccountRead} onDialog={onDialog} general={{ autostart: general.autostart, onAutostart, riderFound: general.riderFound, onPickRider }} />
         </PagePart>
       </KeyMap>
     );
   }
   render(<Host />);
-  return { onChange, onApply, onRollBack, onDialog, onAutostart, onPickRider, onRestart, onRebuildIndex, onUpdate, onAccountRead };
+  return { onChange, onApply, onRollBack, onDialog, onAutostart, onPickRider, onRestart, onRebuildIndex, onUpdate, onUpdateCheck, onAccountRead };
 }
 
 const sections = (): string[] => within(screen.getByRole('navigation', { name: 'Sections' })).getAllByRole('button').map((button) => button.textContent ?? '');
@@ -68,7 +69,7 @@ const optionsOf = (name: string): string[] => {
 test('the sections are in the order of the Sections table, and the Sidebar section shows each Sidebar setting with its default and no changed mark', () => {
   setup({}, 'sidebar');
 
-  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'New Session', 'Keep going', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Windows', 'Keys', 'Extensions', 'Builds', 'Engine']);
+  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'New Session', 'Keep going', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Sidebar');
   expect([value('Grouping'), value('Session sort'), value('Session sort direction'), value('Project sort'), value('Sessions per Project')]).toEqual(['project', 'activity', 'desc', 'name', '5']);
   expect(optionsOf('Session sort direction')).toEqual(['Newest first', 'Oldest first']);
@@ -276,22 +277,29 @@ test('the Builds section lists each build with its branch, commit, time, and sta
   expect(onRollBack).toHaveBeenCalledTimes(1);
 });
 
-test('the Builds section shows the time of the last update check, the last update result, and an Update button that is on only when an update is ready', () => {
-  const update = { available: true, running: false, checkedAt: '2026-11-09T10:00:00.000Z', last: { ok: true, text: 'Updated to build 3.', time: '2026-11-09T09:00:00.000Z' } };
-  const { onUpdate } = setup({}, 'builds', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update });
-  const section = within(screen.getByRole('region', { name: 'Update' }));
-  expect(section.getByText(`Last check: ${new Date(update.checkedAt).toLocaleString()}.`, { exact: false })).toBeTruthy();
-  expect(section.getByText('Updated to build 3.')).toBeTruthy();
-  fireEvent.click(section.getByRole('button', { name: 'Update Harness' }));
+test('the Updates section shows the version, where updates come from, the last check and update, and Update now only when an update is ready', () => {
+  const update = { available: true, running: false, checkedAt: '2026-11-09T10:00:00.000Z', last: { ok: true, text: 'Updated to build 3.', time: '2026-11-09T09:00:00.000Z' }, channel: { branch: 'release', remote: 'https://example.com/harness-app' }, newer: { commit: 'c0ffee4aaaa', date: '2026-11-09T08:00:00.000Z', count: 2 } };
+  const { onUpdate, onUpdateCheck } = setup({}, 'updates', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update });
+  expect(screen.getByText('Updates come from the release branch of https://example.com/harness-app.')).toBeTruthy();
+  expect(screen.getByText(`Last check: ${new Date(update.checkedAt).toLocaleString()}.`)).toBeTruthy();
+  expect(screen.getByText('Updated to build 3.')).toBeTruthy();
+  expect(screen.getByText('A new version is ready', { exact: false }).textContent).toContain('c0ffee4 from');
+  fireEvent.click(screen.getByRole('button', { name: 'Update now' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
   expect(onUpdate).toHaveBeenCalledTimes(1);
+  expect(onUpdateCheck).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Filter settings' }), { target: { value: 'update' } });
+  expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Updates']);
+  expect(screen.getByRole('button', { name: 'Check for updates' })).toBeTruthy();
   cleanup();
 
-  setup({}, 'builds', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update: { ...update, available: false, running: true } });
-  expect((screen.getByRole('button', { name: 'Updating…' }) as HTMLButtonElement).disabled).toBe(true);
+  setup({}, 'updates', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update: { ...update, available: false, running: true, step: 'build' as const } });
+  expect((screen.getByRole('button', { name: 'Updating: build…' }) as HTMLButtonElement).disabled).toBe(true);
   cleanup();
 
-  setup({}, 'builds', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update: { ...update, available: false } });
-  expect((screen.getByRole('button', { name: 'Update Harness' }) as HTMLButtonElement).disabled).toBe(true);
+  setup({}, 'updates', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update: { ...update, available: false, newer: null } });
+  expect((screen.getByRole('button', { name: 'Update now' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('You have the newest version.')).toBeTruthy();
 });
 
 test('while a request runs, the section says so and sends no other request; then it shows the result of the last apply', () => {

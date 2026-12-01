@@ -66,7 +66,7 @@ export function createCoreServices(
   registry: SessionRegistry,
   states: SessionStates,
   stats: StatsServices,
-  seen: { away: Away; marks: Marks; rewindPoint?: (sessionId: string) => string | undefined; search?: Search; sessionFiles?: CoreServices['sessionFiles']; deletes?: CoreServices['deletes']; place?: SessionPlace; mcp?: McpServers; tasks?: BackgroundTasks; contextDetail?: (sessionId: string) => Promise<ContextDetail | null>; worktrees?: Worktrees; harnessData?: HarnessData; folderSizes?: FolderSizes; imports?: CoreServices['imports']; liveEvents?: LiveEvents; output?: OutputEvents; recycleBin?: RecycleBin; programs?: Programs; claude?: ClaudeAsk; riderDiff?: (name: string, left: DiffSide, right: DiffSide) => Promise<string | null>; elsewhere?: CoreServices['elsewhere']; claudeFolder?: string; operations?: Operations; system?: SystemStats },
+  seen: { away: Away; marks: Marks; rewindPoint?: (sessionId: string) => string | undefined; search?: Search; sessionFiles?: CoreServices['sessionFiles']; deletes?: CoreServices['deletes']; place?: SessionPlace; mcp?: McpServers; tasks?: BackgroundTasks; contextDetail?: (sessionId: string) => Promise<ContextDetail | null>; worktrees?: Worktrees; harnessData?: HarnessData; folderSizes?: FolderSizes; imports?: CoreServices['imports']; liveEvents?: LiveEvents; output?: OutputEvents; recycleBin?: RecycleBin; programs?: Programs; claude?: ClaudeAsk; riderDiff?: (name: string, left: DiffSide, right: DiffSide) => Promise<string | null>; elsewhere?: CoreServices['elsewhere']; claudeFolder?: string; builtInSounds?: string; operations?: Operations; system?: SystemStats },
 ): CoreServices {
   const { locks, ...operations } = seen.operations ?? createOperations();
   const read: CoreServices['transcripts']['readSession'] = (file, options) => {
@@ -105,6 +105,7 @@ export function createCoreServices(
     output: seen.output ?? { subscribe: () => () => {} },
     elsewhere: seen.elsewhere ?? { get: () => null },
     claudeFolder: seen.claudeFolder ?? '',
+    builtInSounds: seen.builtInSounds ?? '',
     away: seen.away,
     marks: seen.marks,
     search: seen.search ?? noSearch,

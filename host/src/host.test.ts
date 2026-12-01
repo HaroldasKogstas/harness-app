@@ -1216,15 +1216,17 @@ describe('Update', () => {
     await started(false);
     const window = await connect(token());
     window.send(hostLine({ __host: 'watch' }));
-    expect(await stateOf(window)).toEqual({ available: false, running: false, checkedAt: null, last: null });
+    expect(await stateOf(window)).toEqual({ available: false, running: false, checkedAt: null, last: null, checking: false, step: null });
 
     window.send(hostLine({ __host: 'update-check' }));
-    expect(await stateOf(window)).toMatchObject({ available: false, checkedAt: expect.any(String) });
+    expect(await stateOf(window)).toMatchObject({ checking: true, checkedAt: null });
+    expect(await stateOf(window)).toMatchObject({ available: false, checking: false, checkedAt: expect.any(String), channel: { branch: 'master' }, error: null });
     fs.writeFileSync(path.join(other, 'a.txt'), 'b');
     git(other, 'commit', '-q', '-am', 'Second');
     git(other, 'push', '-q', 'origin', 'master');
     window.send(hostLine({ __host: 'update-check' }));
-    expect(await stateOf(window)).toMatchObject({ available: true });
+    await stateOf(window);
+    expect(await stateOf(window)).toMatchObject({ available: true, newer: { commit: git(other, 'rev-parse', 'HEAD'), count: 1 } });
     expect(JSON.parse(fs.readFileSync(path.join(config.dataDir, 'builds', 'update.json'), 'utf8'))).toMatchObject({ available: true });
   });
 
@@ -1249,7 +1251,8 @@ describe('Update', () => {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       expect(sockets).toHaveLength(1);
       for (const socket of sockets) socket.destroy();
-      expect(await stateOf(window)).toMatchObject({ available: false, checkedAt: expect.any(String) });
+      expect(await stateOf(window)).toMatchObject({ checking: true });
+      expect(await stateOf(window)).toMatchObject({ available: false, checking: false, checkedAt: expect.any(String), error: expect.stringContaining('git could not reach the remote') });
     } finally {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1265,13 +1268,14 @@ describe('Update', () => {
     await stateOf(window);
 
     window.send(hostLine({ __host: 'update' }));
-    expect(await stateOf(window)).toMatchObject({ running: true });
-    expect(await stateOf(window)).toMatchObject({ running: false, last: { ok: true, text: 'Updated to build 1.' } });
+    expect(await stateOf(window)).toMatchObject({ running: true, step: 'fetch' });
+    expect(await stateOf(window)).toMatchObject({ running: false, step: null, last: { ok: true, text: 'Updated to build 1.' } });
     expect(fs.readFileSync(path.join(repo, 'ran.txt'), 'utf8')).toBe('yes');
 
-    script = "console.log('npm install failed:'); console.log('npm ERR! made up'); process.exitCode = 1";
+    script = "console.log('Update step: packages'); setTimeout(() => { console.log('npm install failed:'); console.log('npm ERR! made up'); process.exitCode = 1 }, 300)";
     window.send(hostLine({ __host: 'update' }));
-    expect(await stateOf(window)).toMatchObject({ running: true });
+    expect(await stateOf(window)).toMatchObject({ running: true, step: 'fetch' });
+    expect(await stateOf(window)).toMatchObject({ running: true, step: 'packages' });
     expect(await stateOf(window)).toMatchObject({ running: false, last: { ok: false, text: 'npm install failed:\nnpm ERR! made up' } });
   });
 });

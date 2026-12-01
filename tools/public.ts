@@ -8,6 +8,8 @@ export const publicRef = 'refs/public/main';
 
 export const previewRef = 'refs/public/preview';
 
+export const releaseRef = 'refs/public/release';
+
 export type PublicSettings = { remote: string; name: string; email: string; deny: string[] };
 
 export type Hit = { file: string; line: number; what: string };
@@ -103,6 +105,24 @@ export async function makePublicCopy(checkout: string, settings: PublicSettings,
   return moved.ok ? { ok: true, text: `Pushed ${about} to ${settings.remote}.` } : { ok: false, text: `Pushed ${about}, but git update-ref failed:\n${moved.output}` };
 }
 
+export async function releasePublicCopy(checkout: string, remote: string): Promise<{ ok: boolean; text: string }> {
+  const last = await git(checkout, ['rev-parse', '-q', '--verify', publicRef]);
+  if (!last.ok || !sha.test(last.output)) return { ok: false, text: `No pushed snapshot exists on ${publicRef}, so release cannot move. Run npm run public -- --push first.` };
+  const commit = last.output;
+  const listed = await git(checkout, ['ls-remote', remote, 'refs/heads/release']);
+  if (!listed.ok) return { ok: false, text: `git ls-remote failed:\n${listed.output}` };
+  const old = listed.output.split(/\s/)[0] ?? '';
+  const subject = (await git(checkout, ['log', '-1', '--format=%s', commit])).output;
+  const about = `${commit.slice(0, 8)} (${subject})`;
+  if (old === commit) return { ok: true, text: `release is already at ${about}.` };
+  if (old !== '' && !(await git(checkout, ['merge-base', '--is-ancestor', old, commit])).ok) return { ok: false, text: `release is at ${old.slice(0, 8)}, which is not an older snapshot of ${about}. The release step never moves release backward or forces it.` };
+  const pushed = await git(checkout, ['push', '-q', '--no-verify', remote, `${commit}:refs/heads/release`]);
+  if (!pushed.ok) return { ok: false, text: `The push of release failed:\n${pushed.output}` };
+  const kept = await git(checkout, ['update-ref', releaseRef, commit]);
+  const moved = old === '' ? `Made release at ${about}.` : `Moved release from ${old.slice(0, 8)} to ${about}.`;
+  return kept.ok ? { ok: true, text: moved } : { ok: false, text: `${moved} But git update-ref failed:\n${kept.output}` };
+}
+
 export function readPublicSettings(file: string): PublicSettings | string {
   let value: unknown;
   try {
@@ -118,7 +138,14 @@ export function readPublicSettings(file: string): PublicSettings | string {
 if (import.meta.main) {
   const config = loadConfig(process.env);
   const settings = readPublicSettings(path.join(config.dataDir, 'public.json'));
-  const result = typeof settings === 'string' ? { ok: false, text: settings } : await makePublicCopy(path.resolve(import.meta.dirname, '..'), settings, sessionIdsOf(config.claudeFolder), process.argv.includes('--push'), new Date());
+  const checkout = path.resolve(import.meta.dirname, '..');
+  const push = process.argv.includes('--push');
+  const release = process.argv.includes('--release');
+  let result = typeof settings === 'string' ? { ok: false, text: settings } : release && !push ? { ok: true, text: '' } : await makePublicCopy(checkout, settings, sessionIdsOf(config.claudeFolder), push, new Date());
+  if (result.ok && release && typeof settings !== 'string') {
+    const moved = await releasePublicCopy(checkout, settings.remote);
+    result = { ok: moved.ok, text: [result.text, moved.text].filter((text) => text !== '').join('\n') };
+  }
   process.stdout.write(`${result.text}\n`);
   process.exit(result.ok ? 0 : 1);
 }

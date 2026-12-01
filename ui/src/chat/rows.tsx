@@ -211,9 +211,9 @@ export function Notice({ item }: { item: ChatNotice }) {
 
 export function Interrupt({ item }: { item: ChatInterrupt }) {
   return (
-    <div className="flex items-center gap-1.5 font-mono text-[11.5px] text-faint">
+    <div data-testid="interrupt" className="flex items-center gap-1.5 font-mono text-[11.5px] text-faint">
       <Icon name="stop" className="size-[11px] text-red" />
-      {`Interrupted by you${item.time === null ? '' : ` · ${formatTime(item.time)}`}`}
+      <span>{`Interrupted by you${item.time === null ? '' : ` · ${formatTime(item.time)}`}`}</span>
     </div>
   );
 }

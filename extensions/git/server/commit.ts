@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { parseGitDiff, type GitBlob, type GitReadKind, type z } from '@harness/extension-api';
+import { compareTextLoose, parseGitDiff, type GitBlob, type GitReadKind, type z } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import type { BlobRef, ChangedFile, CommitDetails, DiffSpec, FileDiff, GitPart, RefLabel, TreeEntry } from '../shared.ts';
 
@@ -381,7 +381,7 @@ export function createCommit(git: GitServer): CommitPart {
       for (let at = 0; at + 2 < parts.length; at += 3) if (parts[at + 2] === 'lfs') lfs.add(parts[at] as string);
       for (const entry of entries) entry.lfs = lfs.has(entry.path);
     }
-    entries.sort((a, b) => Number(b.type === 'tree') - Number(a.type === 'tree') || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    entries.sort((a, b) => Number(b.type === 'tree') - Number(a.type === 'tree') || compareTextLoose(a.name, b.name));
     return { entries };
   }
 

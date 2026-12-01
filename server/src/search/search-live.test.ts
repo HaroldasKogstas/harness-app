@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { searchKinds } from '@harness/protocol/search';
+import { compareText } from '@harness/protocol/list-sort';
 import { migrations } from '../migrations.ts';
 import { openSideStore, type SideStore } from '../side-store.ts';
 import { watchTranscripts, type TranscriptWatcher, type TranscriptWatcherOptions } from '../transcript/watcher.ts';
@@ -68,7 +69,7 @@ function start(options: Partial<TranscriptWatcherOptions> = {}): Promise<SearchI
 
 const noEvents: TranscriptEvents = { subscribe: () => () => {} };
 
-const sorted = (rows: Row[]): Row[] => rows.toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+const sorted = (rows: Row[]): Row[] => rows.toSorted((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
 
 function changeOf(index: SearchIndex, session: string): Promise<void> {
   return new Promise((resolve) => {

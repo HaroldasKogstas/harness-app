@@ -38,6 +38,7 @@ npm workspaces, all TypeScript, except the Recycle Bin helper, the process helpe
 
 - `npm run build`: make the next numbered build, with its Node and Engine copies, and make it the current build. If the window shell does not run, the build also puts its window shell into `window\`. A Harness that runs keeps its build until `npm run quit`.
 - `npm start`: start `window\Harness.exe` of the data folder. It runs the current build. Its first start writes the Start menu shortcut.
+- `npm run build`, `npm start`, `npm run apply`, and `npm run update` stop with no change inside an app package (`tools/app-package.ts`), such as a shell of the Claude desktop app: Windows would put the data folder into the folder of the package.
 - `npm run quit`: stop the Engines, the engine server, and the Session host at once, and then the window shell. A closed window hides to the tray and stops nothing.
 - `npm run apply`: check, build, and switch the running Harness to the new build with the smallest restart. A bad build rolls back to the last good build. A Session inside the Harness uses it to run its own change; the `harness-dev-loop` skill holds the recipe.
 - `npm run restart -- <server|window|all>`: ask the Session host to restart the engine server (the Engines keep running), the window shell, or all parts, and return at once. `all` is a Full restart: it waits until no Session is busy, and the window shows the busy Sessions.
@@ -49,7 +50,7 @@ npm workspaces, all TypeScript, except the Recycle Bin helper, the process helpe
 - `npm run test:live -- recycle-bin`: only the real Recycle Bin helper. It uses no tokens. It moves temp files to the real Recycle Bin, finds them there through the Shell, and restores them. It needs one free drive letter for a `subst` drive. Never point the helper at a real file.
 - `npm run check` never moves a file to the real Recycle Bin: the build test gives the real helper an empty list. Tests of the engine server use the fake helper (`tools/fake-recycle-bin.ts`), which moves files into a bin folder of the test.
 - `npm run fixture -- <file.jsonl> <path in test/fixtures>`: copy a transcript or a recorded run, with all text and each ID replaced.
-- `npm run public`: scan the tracked files of `master` and make a preview commit of the public copy, on the local ref `refs/public/preview`. With `-- --push` it pushes the commit to the public repo and records it on `refs/public/main`: push only when the user asks, because a pushed commit stays public. [Public copy](#public-copy) gives its rules.
+- `npm run public`: scan the tracked files of `master` and make a preview commit of the public copy, on the local ref `refs/public/preview`. With `-- --push` it pushes the commit to the public repo and records it on `refs/public/main`: push only when the user asks, because a pushed commit stays public. With `-- --release` it points the branch `release` of the public repo at the commit of `refs/public/main` and records it on `refs/public/release`; it never moves `release` backward and never forces. `-- --push --release` does both in order. Release only when the user asks. [Public copy](#public-copy) gives its rules.
 - Merge gate: `npm run check` and `npm run smoke` pass before each merge into `master`.
 
 ## Test instances
@@ -75,6 +76,7 @@ The repo has a public copy. `npm run public` gives it the tracked files of `mast
 - **The scan:** `npm run public` stops when a tracked file holds a term of the deny list, a key, or the ID of a real Session, and it names the file and the line. Replace the data in that file. The deny list is `deny` in `public.json` of the data folder, with the public repo (`remote`) and the author of the commits (`name`, `email`).
 - **Private:** the history, the issues, and the `research/*` and `prototype/*` branches. They can hold real data.
 - **Publish:** features go only into this repo. The public repo gets one snapshot commit for each publish, in a Session that the user starts for it. The `publish-public-copy` skill holds the recipe.
+- **Release:** a publish puts the snapshot on `main` of the public repo. The public app follows the branch `release`, not `main` (Settings > Updates). So a publish has two steps: `npm run public -- --push` puts the snapshot on `main`, and `npm run public -- --release` moves `release` to it when the user wants public users to get it.
 
 ## Git
 

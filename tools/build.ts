@@ -9,6 +9,7 @@ import {
   applyKeepRules,
   buildFolder,
   buildNumbers,
+  builtInSounds,
   compileHelper,
   engineCopy,
   explorerHelper,
@@ -26,6 +27,7 @@ import {
   type BuildInfo,
 } from '@harness/protocol/builds';
 import { loadConfig } from '@harness/protocol/config';
+import { stopInsidePackage } from './app-package.ts';
 import { harnessIco, harnessInfo, stampHarnessExe, writeAppIcons } from './harness-icon.ts';
 
 export type BuildSource = {
@@ -316,6 +318,7 @@ export async function writeParts(dir: string): Promise<void> {
   });
   fs.copyFileSync(path.join(repo, 'window', 'src', 'starting.html'), path.join(dir, 'window', 'starting.html'));
   fs.copyFileSync(path.join(repo, 'window', 'src', 'rescue.html'), path.join(dir, 'window', 'rescue.html'));
+  fs.cpSync(path.join(repo, 'extensions', 'inbox', 'sounds'), builtInSounds(dir), { recursive: true });
   writeAppIcons(path.join(dir, 'window', 'icons'));
   const app = { name: 'harness', productName: 'Harness', private: true, type: 'module', main: 'main.js' };
   fs.writeFileSync(path.join(dir, 'window', 'package.json'), JSON.stringify(app, null, 2));
@@ -361,6 +364,7 @@ export function realSource(): BuildSource {
 }
 
 if (import.meta.main) {
+  stopInsidePackage('build');
   const config = loadConfig(process.env);
   const { number, installed } = await makeBuild(config.dataDir, realSource());
   const dir = buildFolder(config.dataDir, number);

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { BuildsView } from '@harness/protocol/builds';
+import type { UpdateState, UpdateStep } from '@harness/protocol/update';
 import { sortRows, type SortValue } from '@harness/protocol/list-sort';
-import { claudeCodeChoice, lastUsedChoice, noModels, type AccountStatus, type DefaultKey, type EngineFacts, type ModelList } from '@harness/protocol/launch';
+import { claudeCodeChoice, fileLinkPrompt, lastUsedChoice, noModels, type AccountStatus, type DefaultKey, type EngineFacts, type ModelList } from '@harness/protocol/launch';
 import type { DialogKind } from '@harness/protocol/terminals';
 import type { AutostartState } from '@harness/protocol';
 import { mouseRows, type KeyContext, type KeyRow, type TerminalRule } from '@harness/protocol/keys';
@@ -27,7 +28,7 @@ export type GeneralFacts = { autostart: AutostartState | null | undefined; onAut
 
 const noGeneral: GeneralFacts = { autostart: null, onAutostart: () => {}, riderFound: null, onPickRider: () => {} };
 
-type Section = { id: string; name: string; rows?(settings: PageSettings, change: Change, general: GeneralFacts): Row[]; extension?: Extensions['settingsSections'][number] };
+type Section = { id: string; name: string; names?: string[]; rows?(settings: PageSettings, change: Change, general: GeneralFacts): Row[]; extension?: Extensions['settingsSections'][number] };
 
 const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session view', 'Chat view', 'Find bar', 'Diff pane', 'Diff comment', 'Terminal', 'Sidebar', 'Sidebar filter', 'Continue list', 'Menu', 'Pages', 'Search page', 'Git page', 'Image preview'];
 
@@ -443,6 +444,13 @@ const sections: Section[] = [
       simple(settings, change, 'snippetWrap', 'Wrap long lines in snippets', (value, set) => <Switch name="Wrap long lines in snippets" on={value} onChange={set} />),
       simple(settings, change, 'snippetLineNumbers', 'Line numbers in snippets', (value, set) => <Switch name="Line numbers in snippets" on={value} onChange={set} />),
       simple(settings, change, 'spellCheck', 'Spell check', (value, set) => <Switch name="Spell check" on={value} onChange={set} />),
+      simple(settings, change, 'fileLinkPrompt', 'Tell Claude how to name a file', (value, set) => (
+        <>
+          <Switch name="Tell Claude how to name a file" on={value} onChange={set} />
+          <span className="text-muted">Adds these lines to the system prompt of each new and each resumed Session of the Harness, so that the files that Claude names become links. A Session that runs gets the change at its next start. A Session that has Turns can keep its old system prompt until its next compaction.</span>
+          <span className="text-muted italic">{fileLinkPrompt}</span>
+        </>
+      )),
       simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} />),
     ],
   },
@@ -483,6 +491,9 @@ const sections: Section[] = [
           <Range label="Thinking video backing" min={0} max={100} step={5} value={value} onChange={set} className="w-[240px]" />
           <span data-testid="thinking-video-backing" className="font-mono text-[11.5px] text-muted">{value}%</span>
         </>
+      )),
+      simple(settings, change, 'thinkingVideoBackingShape', 'Thinking video backing shape', (value, set) => (
+        <Select name="Thinking video backing shape" value={value} choices={[['box', 'Box behind each reply'], ['halo', 'Halo around the letters']]} onChange={set} />
       )),
     ],
   },
@@ -546,6 +557,7 @@ const sections: Section[] = [
   { id: 'windows', name: 'Windows' },
   { id: 'keys', name: 'Keys' },
   { id: 'extensions', name: 'Extensions' },
+  { id: 'updates', name: 'Updates', names: ['Updates', 'Check for updates', 'Update now', 'Version'] },
   { id: 'builds', name: 'Builds' },
   { id: 'engine', name: 'Engine' },
 ];
@@ -707,8 +719,61 @@ const buildColumns: Array<[string, string, 'asc' | 'desc', (build: BuildsView['b
   ['mark', 'Mark', 'asc', (build) => markOf(build) || null],
 ];
 
-function Builds({ view, onApply, onRollBack, onUpdate }: { view: BuildsView; onApply(build: number): void; onRollBack(): void; onUpdate(): void }) {
-  const { builds, last, running, update } = view;
+const stepNames: Record<UpdateStep, string> = { fetch: 'download', packages: 'packages', build: 'build', switch: 'switch' };
+
+const versionText = (version: { commit: string; date: string }): string => `${version.commit.slice(0, 7)} from ${new Date(version.date).toLocaleString()}`;
+
+function Updates({ view, onUpdate, onCheck }: { view: BuildsView; onUpdate(): void; onCheck(): void }) {
+  const { builds, running } = view;
+  const update: UpdateState = view.update ?? { available: false, running: false, checkedAt: null, last: null };
+  const current = builds.find((build) => build.current);
+  const version = update.version != null && (current === undefined || current.commit === update.version.commit) ? versionText(update.version) : current === undefined ? 'unknown' : `${current.commit.slice(0, 7)}, built ${new Date(current.time).toLocaleString()}`;
+  const checking = update.checking === true;
+  const result = checking
+    ? null
+    : update.error != null
+      ? `The check failed: ${update.error}`
+      : update.available
+        ? update.newer != null
+          ? `A new version is ready: ${versionText(update.newer)}, with ${update.newer.count} ${update.newer.count === 1 ? 'change' : 'changes'}.`
+          : 'A new version is ready.'
+        : update.ahead === true
+          ? `This version is newer than the ${update.channel?.branch ?? 'update'} branch.`
+          : update.checkedAt === null
+            ? null
+            : 'You have the newest version.';
+  return (
+    <div className="flex flex-col gap-3">
+      <section aria-label="Version" className="flex flex-col gap-1">
+        <p>Version: {version}.</p>
+        <p className="text-muted">{update.channel != null ? `Updates come from the ${update.channel.branch} branch of ${update.channel.remote}.` : 'Updates come from the git remote of the folder that the Harness was built from.'}</p>
+      </section>
+      <section aria-label="Check" className="flex flex-col gap-1">
+        {checking && <Wait text="Looking for a new version." delay={0} />}
+        {result !== null && <p className={update.error != null ? 'text-acc' : ''}>{result}</p>}
+        <p className="text-muted">{update.checkedAt === null ? 'No check yet.' : `Last check: ${new Date(update.checkedAt).toLocaleString()}.`}</p>
+        <div className="flex gap-2">
+          <BusyButton busy={checking} busyText="Checking…" className="btn btn-secondary" disabled={update.running} onClick={onCheck}>
+            Check for updates
+          </BusyButton>
+          <BusyButton busy={update.running} busyText={update.step != null ? `Updating: ${stepNames[update.step]}…` : 'Updating…'} className="btn btn-primary" disabled={!update.available || running !== null || checking} onClick={onUpdate}>
+            Update now
+          </BusyButton>
+        </div>
+        <p className="text-muted">Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy.</p>
+      </section>
+      {update.last !== null && (
+        <section aria-label="Last update" className="flex flex-col gap-1">
+          <h3 className="text-muted">Last update</h3>
+          {update.last.ok ? <p>{update.last.text}</p> :<pre className="max-h-48 overflow-auto rounded border border-line2 p-2 text-xs text-acc">{update.last.text}</pre>}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Builds({ view, onApply, onRollBack }: { view: BuildsView; onApply(build: number): void; onRollBack(): void }) {
+  const { builds, last, running } = view;
   const lastGood = builds.find((build) => build.lastGood);
   const sorted = sortRows(builds, useListSort('settings.builds'), Object.fromEntries(buildColumns.map(([id, , , value]) => [id, value])));
   return (
@@ -719,18 +784,6 @@ function Builds({ view, onApply, onRollBack, onUpdate }: { view: BuildsView; onA
           <h3 className="text-muted">Last apply</h3>
           <p>{last.ok ? `Build ${last.build} runs.` : `Build ${last.build} failed: ${last.error ?? 'no error text'} Build ${last.running} runs again.`}</p>
           {!last.ok && last.log !== '' && <pre className="max-h-48 overflow-auto rounded border border-line2 p-2 text-xs text-muted">{last.log}</pre>}
-        </section>
-      )}
-      {update !== undefined && (
-        <section aria-label="Update" className="flex flex-col gap-1">
-          <h3 className="text-muted">Update</h3>
-          <p>
-            {update.running ? 'The update runs.' : update.available ? 'origin/master has a newer version.' : 'No newer version on origin/master.'} {update.checkedAt === null ? 'No check yet.' : `Last check: ${new Date(update.checkedAt).toLocaleString()}.`}
-          </p>
-          {update.last !== null && <pre className={`max-h-48 overflow-auto rounded border border-line2 p-2 text-xs ${update.last.ok ? 'text-muted' : 'text-acc'}`}>{update.last.text}</pre>}
-          <BusyButton busy={update.running} busyText="Updating…" className="btn btn-secondary self-start" disabled={!update.available || running !== null} onClick={onUpdate}>
-            Update Harness
-          </BusyButton>
         </section>
       )}
       {lastGood !== undefined && (
@@ -784,6 +837,7 @@ type PageProps = {
   onApply(build: number): void;
   onRollBack(): void;
   onUpdate?(): void;
+  onUpdateCheck?(): void;
   engine?: EngineFacts | null;
   account?: AccountStatus | null;
   accountRound?: number;
@@ -824,7 +878,7 @@ function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { setting
   );
 }
 
-export function SettingsPage({ settings, rows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null }: PageProps) {
+export function SettingsPage({ settings, rows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null }: PageProps) {
   const general = { ...generalFacts, onRebuildIndex };
   const [filter, setFilter] = useState('');
   const searchBox = useSearchBox();
@@ -836,6 +890,7 @@ export function SettingsPage({ settings, rows, builds, extensionSections, sectio
       ? [{ section: open, rows: open?.rows?.(settings, onChange, general) ?? [] }]
       : all.flatMap((item) => {
           if (item.extension !== undefined) return item.extension.names.some((name) => name.toLowerCase().includes(query)) ? [{ section: item, rows: [] }] : [];
+          if (item.names !== undefined) return item.names.some((name) => name.toLowerCase().includes(query)) ? [{ section: item, rows: [] }] : [];
           const found = (item.rows?.(settings, onChange, general) ?? []).filter((row) => row.name.toLowerCase().includes(query));
           return found.length === 0 ? [] : [{ section: item, rows: found }];
         });
@@ -889,8 +944,10 @@ export function SettingsPage({ settings, rows, builds, extensionSections, sectio
                   <Keys rows={rows} />
                 ) : item.id === 'extensions' && query === '' ? (
                   <ExtensionSwitches settings={settings} builtIn={builtIn} onChange={onChange} onRestart={onRestart} />
+                ) : item.id === 'updates' ? (
+                  <Updates view={builds} onUpdate={onUpdate} onCheck={onUpdateCheck} />
                 ) : item.id === 'builds' && query === '' ? (
-                  <Builds view={builds} onApply={onApply} onRollBack={onRollBack} onUpdate={onUpdate} />
+                  <Builds view={builds} onApply={onApply} onRollBack={onRollBack} />
                 ) : (
                   found.map((row) => <SettingRow key={row.name} row={row} />)
                 )}

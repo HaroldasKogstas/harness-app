@@ -35,14 +35,38 @@ const codeText = (raw: string): string => {
 const unquoted = (text: string): string => /^(["'])(.+)\1$/.exec(text)?.[2] ?? text;
 
 function withLine(text: string): RefTarget {
-  const match = /^(.+?):(\d+)(?::\d+)?$/.exec(text);
+  const match = /^(.+?):(\d+)(?:[:-]\d+)?$/.exec(text);
   return match === null || /^[A-Za-z]$/.test(match[1] ?? '') ? { path: text, line: null } : { path: match[1] ?? text, line: Number(match[2]) };
+}
+
+export type Env = Readonly<Record<string, string | undefined>>;
+
+const envPath = /^(?:%([A-Za-z_]\w*)%|\$env:([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*))(?=[\\/]|$)(.*)$/i;
+const bashPath = /^\/(?:([A-Za-z])|(tmp))(?=\/|$)(.*)$/;
+
+function valueOf(env: Env, name: string): string | undefined {
+  const upper = name.toUpperCase();
+  return Object.entries(env).find(([key]) => key.toUpperCase() === upper)?.[1];
+}
+
+function expanded(body: string, home: string, env: Env): string | null | undefined {
+  const named = envPath.exec(body);
+  if (named !== null) {
+    const bash = named[3] ?? named[4];
+    const name = named[1] ?? named[2] ?? bash ?? '';
+    const value = valueOf(env, name) ?? (bash !== undefined && name === 'HOME' ? home : undefined);
+    return value !== undefined && drivePath.test(value) ? path.win32.join(value, named[5] ?? '') : null;
+  }
+  const bash = bashPath.exec(body);
+  if (bash === null || (bash[1] !== undefined && bash[3] === '')) return undefined;
+  const base = bash[1] !== undefined ? `${bash[1].toUpperCase()}:\\` : valueOf(env, 'TEMP');
+  return base !== undefined && drivePath.test(base) ? path.win32.join(base, bash[3] ?? '') : null;
 }
 
 function pathLike(key: string): boolean {
   const body = withLine(unquoted(key.trim())).path;
   if (body.length > 400 || /[\n<>|*?"]/.test(body) || /^\.+$/.test(body) || (/:\/\//.test(body) && !/^file:\/\/\//i.test(body))) return false;
-  if (drivePath.test(body) || /^file:/i.test(body) || /^~([\\/]|$)/.test(body)) return true;
+  if (drivePath.test(body) || /^file:/i.test(body) || /^~([\\/]|$)/.test(body) || envPath.test(body)) return true;
   if (/[\\/]/.test(body)) return true;
   return !/\s/.test(body) && (/\.[A-Za-z][\w-]*$/.test(body) || /^\.[\w-]+$/.test(body));
 }
@@ -55,7 +79,7 @@ export function refsOf(text: string): FileRef[] {
       const key = codeText(match[2] ?? '');
       return pathLike(key) ? [{ key, via: 'code' }] : [];
     }),
-    ...bareRefsOf(plain.replace(codeSpan, ' ').replace(markdownLink, ' ')).map((bare): FileRef => ({ key: bare.text, via: drivePath.test(bare.text) ? 'text' : 'name' })),
+    ...bareRefsOf(plain.replace(codeSpan, ' ').replace(markdownLink, ' ')).map((bare): FileRef => ({ key: bare.text, via: drivePath.test(bare.text) || /^[%$]/.test(bare.text) ? 'text' : 'name' })),
   ];
   return refs.filter((ref, index) => refs.findIndex((other) => other.key === ref.key && other.via === ref.via) === index);
 }
@@ -77,16 +101,16 @@ export function localPathOf(href: string, folder: string | null): string | null 
   return isRemotePath(resolved) || !drivePath.test(resolved) ? null : resolved;
 }
 
-export function targetsOf(key: string, folders: readonly (string | null)[], home = os.homedir()): RefTarget[] {
+export function targetsOf(key: string, folders: readonly (string | null)[], home = os.homedir(), env: Env = process.env): RefTarget[] {
   const { path: body, line } = withLine(unquoted(key.trim()));
-  const tilde = /^~([\\/]|$)/.test(body) ? path.win32.join(home, body.slice(1)) : null;
-  const paths = tilde !== null ? [localPathOf(tilde, null)] : drivePath.test(body) || /^file:/i.test(body) ? [localPathOf(body, null)] : (folders.length === 0 ? [null] : folders).map((folder) => localPathOf(body, folder));
+  const fixed = /^~([\\/]|$)/.test(body) ? path.win32.join(home, body.slice(1)) : expanded(body, home, env);
+  const paths = fixed === null ? [] : fixed !== undefined ? [localPathOf(fixed, null)] : drivePath.test(body) || /^file:/i.test(body) ? [localPathOf(body, null)] : (folders.length === 0 ? [null] : folders).map((folder) => localPathOf(body, folder));
   return [...new Set(paths.flatMap((item) => (item === null ? [] : [item])))].map((item) => ({ path: item, line }));
 }
 
 function bareName(key: string): RefTarget | null {
   const name = withLine(unquoted(key.trim()));
-  return /[\\/:]/.test(name.path) || name.path.startsWith('~') ? null : name;
+  return /[\\/:]/.test(name.path) || /^[~%$]/.test(name.path) ? null : name;
 }
 
 export function namedTarget(key: string, touched: (name: string) => readonly string[]): RefTarget | null {

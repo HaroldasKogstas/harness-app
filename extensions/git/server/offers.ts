@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compareText } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import type { GitPart } from '../shared.ts';
 import { forkAppRepos } from './fork-app.ts';
@@ -31,7 +32,7 @@ export function createOffers(git: GitServer): OffersPart {
     }
     const groups = await Promise.all(
       [...projects.values()]
-        .sort((one, two) => one.name.localeCompare(two.name))
+        .sort((one, two) => compareText(one.name, two.name))
         .map(async (project): Promise<OfferRow[]> => {
           const folders = await core.worktrees.folders(project.path);
           if (folders.length === 0) return [];

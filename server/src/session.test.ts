@@ -530,6 +530,31 @@ describe('engine driver on the fake Engine', () => {
     expect(Object.keys(options?.env ?? {}).map((name) => name.toUpperCase())).not.toContain('PATH');
   });
 
+  test('appends the text to the system prompt of a new and a resumed Session, and keeps the default system prompt', async () => {
+    writeRun();
+    const current = start(undefined, undefined, undefined, { appendSystemPrompt: 'Name each file with its full path.' });
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+    await current.close();
+
+    const next = start(undefined, undefined, { sessionId: current.id, allowedTools: [] }, { appendSystemPrompt: 'Name each file with its full path.' });
+    next.send([{ kind: 'text', text: 'Again' }]);
+    await until(next, 'idle');
+
+    for (const options of spawned) expect(options.args.slice(-2)).toEqual(['--append-system-prompt', 'Name each file with its full path.']);
+    expect(spawned[1]?.args).toEqual(expect.arrayContaining([`--resume=${current.id}`]));
+    const inits = fs
+      .readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { request?: { subtype?: string; systemPrompt?: unknown; appendSystemPrompt?: unknown } })
+      .flatMap((line) => (line.request?.subtype === 'initialize' ? [{ systemPrompt: line.request.systemPrompt, appendSystemPrompt: line.request.appendSystemPrompt }] : []));
+    expect(inits).toEqual([
+      { systemPrompt: [''], appendSystemPrompt: undefined },
+      { systemPrompt: [''], appendSystemPrompt: undefined },
+    ]);
+  });
+
   test('tells the engine server the Session ID when the Session starts, before its Engine runs', async () => {
     writeRun();
     const current = start();

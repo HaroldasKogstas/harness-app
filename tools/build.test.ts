@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import * as ResEdit from 'resedit';
 import { iconPixels } from '../window/src/tray-icon.ts';
 import { harnessIco } from './harness-icon.ts';
-import { buildNumbers, explorerHelper, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, systemStatsHelper } from '@harness/protocol/builds';
+import { buildNumbers, builtInSounds, explorerHelper, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, systemStatsHelper } from '@harness/protocol/builds';
 import { bundlePart, copyNodePty, extensionList, installWindow, makeBuild, writeParts, type BuildSource } from './build.ts';
 
 let tmp: string;
@@ -416,6 +416,7 @@ test('the build compiles the Recycle Bin helper, the process helper, the folder 
   expect(systemStatsHelper(dir)).toBe(path.join(dir, 'server', 'system-stats.exe'));
   expect(explorerHelper(dir)).toBe(path.join(dir, 'server', 'explorer-window.exe'));
   expect(spawnSync(explorerHelper(dir), [], { encoding: 'utf8', windowsHide: true })).toMatchObject({ status: 2, stderr: expect.stringContaining('Use: explorer-window') });
+  expect(fs.readdirSync(builtInSounds(dir))).toEqual(['message-1.wav', 'message-2.wav', 'message-3.wav']);
   const sampler = spawn(systemStatsHelper(dir), [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   let output = '';
   const first = await new Promise<string>((resolve) => sampler.stdout.setEncoding('utf8').on('data', (text: string) => (output += text).includes('\n') && resolve(output)));

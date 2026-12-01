@@ -132,6 +132,7 @@ export type EngineServerOptions = {
   imports?: { record(sessionId: string): ImportedRecord | null; resumeFailed(sessionId: string, reason: string | null): void; engineVersion: string };
   riderFound?: () => string | null;
   update?(): void;
+  updateCheck?(): void;
   restart?(part: 'window' | 'server'): void;
   rebuildIndex?(): void;
   rail?: RailStore;
@@ -1360,6 +1361,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         requestBuild({ __host: 'roll-back' });
       } else if (message.type === 'build-update') {
         options.update?.();
+      } else if (message.type === 'build-update-check') {
+        options.updateCheck?.();
       } else if (message.type === 'restart') {
         for (const part of message.parts) options.restart?.(part);
       } else if (message.type === 'search-rebuild') {

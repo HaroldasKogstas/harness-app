@@ -11,16 +11,6 @@ export function formatTokens(tokens: number): string {
   return `${(tokens / 1_000_000).toFixed(1)}M tok`;
 }
 
-export type KindParts = { type: string | null; model: string | null; effort: string | null };
-
-const kindLength = (parts: ReadonlyArray<string | null>): number => parts.filter((part) => part !== null).join(' · ').length;
-
-export function kindParts(kind: KindParts, chars: number): KindParts {
-  if (kindLength([kind.type, kind.model, kind.effort]) <= chars) return kind;
-  if (kind.type === null) return kind;
-  return { ...kind, model: null };
-}
-
 export function clockOf(at: number): string {
   const date = new Date(at);
   return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, '0')).join(':');

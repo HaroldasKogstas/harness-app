@@ -1,8 +1,8 @@
-import { countsOf, defineServer, limitName, sortRows, type DiffCounts, type ListSort, type SortValue, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
+import { compareText, countsOf, defineServer, limitName, sortRows, type DiffCounts, type ListSort, type SortValue, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { alertKinds, blockKinds, muteForever, soundKinds, type Alert, type SoundKind, chipKinds, Filters, kindNames, otherKinds, shared, waitKinds, type Kind, type List, type Row } from './shared.ts';
+import { alertKinds, audioTypes, blockKinds, muteForever, soundKinds, type Alert, type BuiltInSound, type SoundKind, chipKinds, Filters, kindNames, otherKinds, shared, waitKinds, type Kind, type List, type Row } from './shared.ts';
 
 const eventSorts: Record<string, (row: Row) => SortValue> = { time: (row) => row.at, session: (row) => row.name, project: (row) => row.project?.name ?? null, kind: (row) => kindNames[row.kind] };
 
@@ -49,7 +49,7 @@ export function harnessRow(event: HarnessEvent): { text: string; key: string; ta
     case 'rolled-back':
       return { text: `Build ${event.build} failed and rolled back: ${event.detail}`, key: `rolled-back:${event.build}:${event.at}`, target: 'builds' };
     case 'updated':
-      return { text: event.ok ? event.detail : `The update failed: ${event.detail}`, key: `updated:${event.at}`, target: 'builds' };
+      return { text: event.ok ? event.detail : `The update failed: ${event.detail}`, key: `updated:${event.at}`, target: 'updates' };
     case 'crashed':
       return { text: `The ${event.part} crashed and restarted. ${event.detail}`, key: `crashed:${event.part}:${event.at}`, target: place };
     case 'settings':
@@ -64,7 +64,7 @@ export function harnessRow(event: HarnessEvent): { text: string; key: string; ta
 export const reminderMs = 10 * 60 * 1000;
 export const muteMs = 60 * 60 * 1000;
 const alertsKept = 50;
-const audio = /\.(wav|mp3|ogg|flac|m4a)$/i;
+const audio = new RegExp(`\\.(${audioTypes.join('|')})$`, 'i');
 
 export function soundFilesIn(folder: string): string[] {
   try {
@@ -76,6 +76,31 @@ export function soundFilesIn(folder: string): string[] {
   } catch {
     return [];
   }
+}
+
+const soundName = (id: string): string => (id.charAt(0).toUpperCase() + id.slice(1)).replace(/[-_]+/g, ' ');
+
+export function builtInSoundsIn(folder: string): BuiltInSound[] {
+  return soundFilesIn(folder).map((file) => {
+    const id = path.parse(file).name;
+    return { id, name: soundName(id), file };
+  });
+}
+
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function soundsFor(root: string, kind: SoundKind, pick: string | null, builtIn: readonly BuiltInSound[]): { files: string[]; missing: boolean } {
+  const named = pick === null ? null : (builtIn.find((sound) => sound.id === pick)?.file ?? (path.isAbsolute(pick) && audio.test(pick) && isFile(pick) ? pick : null));
+  if (named !== null) return { files: [named], missing: false };
+  const own = soundFilesIn(path.join(root, kind));
+  const top = own.length > 0 ? own : soundFilesIn(root);
+  return { files: top.length > 0 ? top : builtIn.map((sound) => sound.file), missing: pick !== null };
 }
 
 const taskText = (tasks: number): string => (tasks === 1 ? '1 task runs' : `${tasks} tasks run`);
@@ -483,7 +508,7 @@ export default defineServer(
         waiting,
         list,
         more: rest.length > limit,
-        projects: [...projects.values()].map((project) => ({ path: project.path, name: project.name, sessions: project.sessions.size })).sort((a, b) => a.name.localeCompare(b.name)),
+        projects: [...projects.values()].map((project) => ({ path: project.path, name: project.name, sessions: project.sessions.size })).sort((a, b) => compareText(a.name, b.name)),
       };
     }
 
@@ -543,10 +568,11 @@ export default defineServer(
           api.log?.('alert-sound', { seq: number, result, ...(alert === undefined ? {} : { id: alert.id, kind: alert.kind, session: alert.sessionId }), ...(file === undefined ? {} : { file }) });
           return {};
         },
-        soundFiles: ({ folder, kind }) => {
+        soundFiles: ({ folder, kind, pick }) => soundsFor(folder ?? path.join(core.claudeFolder, 'sounds'), kind, pick ?? null, builtInSoundsIn(core.builtInSounds)),
+        soundChoices: ({ folder, kind, pick }) => {
           const root = folder ?? path.join(core.claudeFolder, 'sounds');
-          const own = soundFilesIn(path.join(root, kind));
-          return { files: own.length > 0 ? own : soundFilesIn(root) };
+          const builtIn = builtInSoundsIn(core.builtInSounds);
+          return { builtIn, files: [...soundFilesIn(path.join(root, kind)), ...soundFilesIn(root)], random: soundsFor(root, kind, null, builtIn).files, picked: soundsFor(root, kind, pick ?? null, builtIn) };
         },
         readNewestLimit: async () => {
           await store.run("UPDATE ext_inbox_events SET start_read = 1 WHERE id = (SELECT MAX(id) FROM ext_inbox_events WHERE session_id IS NULL AND kind = 'limit')");

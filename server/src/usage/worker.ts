@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { TranscriptFile } from '@harness/extension-api';
+import { compareText } from '@harness/protocol/list-sort';
 import { createReading, readBuffer } from '../transcript/lines.ts';
 import { readAgentType, rowsOf } from './rows.ts';
 import type { FillJob, FromFillWorker } from './usage-record.ts';
@@ -44,7 +45,7 @@ function sessionsOf(projects: string): Session[] {
       }
     }
   }
-  return [...sessions.values()].sort((a, b) => a.born - b.born || (a.main?.path ?? '').localeCompare(b.main?.path ?? ''));
+  return [...sessions.values()].sort((a, b) => a.born - b.born || compareText(a.main?.path ?? '', b.main?.path ?? ''));
 }
 
 function readFile(file: TranscriptFile): string | undefined {

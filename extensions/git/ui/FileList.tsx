@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react';
 import type { DiffControls, DiffFile, DiffViewProps, MenuEntry, z } from '@harness/extension-api';
+import { compareTextLoose } from '@harness/extension-api';
 import type { BlobRef, ChangedFile, DiffSpec, FileDiff } from '../shared.ts';
 import type { GitUi, RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
@@ -416,11 +417,11 @@ export function treeRows(files: readonly Changed[], closed: ReadonlySet<string>)
   }
   const rows: TreeRow[] = [];
   const walk = (folder: Folder, depth: number): void => {
-    for (const child of [...folder.folders.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))) {
+    for (const child of [...folder.folders.values()].sort((a, b) => compareTextLoose(a.name, b.name))) {
       rows.push({ kind: 'folder', path: child.path, name: child.name, depth, files: child.count });
       if (!closed.has(child.path)) walk(child, depth + 1);
     }
-    for (const file of [...folder.files].sort((a, b) => baseName(a.path).localeCompare(baseName(b.path), undefined, { sensitivity: 'base' }))) rows.push({ kind: 'file', file, depth });
+    for (const file of [...folder.files].sort((a, b) => compareTextLoose(baseName(a.path), baseName(b.path)))) rows.push({ kind: 'file', file, depth });
   };
   walk(root, 0);
   return rows;

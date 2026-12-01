@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { defineUi, sortRows, type PageProps, type SortValue } from '@harness/extension-api';
+import { compareTextLoose, defineUi, sortRows, type PageProps, type SortValue } from '@harness/extension-api';
 import { DiskUse, HarnessData } from './disk-ui.tsx';
 import { defaultFilters, origins, shared, type Filters, type HarnessSizes, type Row } from './shared.ts';
 import { size } from './size.ts';
@@ -108,7 +108,7 @@ export default defineUi(shared, (api) => {
     };
     const shown = rows === null ? [] : shownRows(rows, current, now);
     const sorted = sortRows(shown, api.useListSort('storage.sessions'), sessionSorts);
-    const projects = [...new Map((rows ?? []).flatMap((row) => (row.project === null ? [] : [[row.project.path, row.project.name] as const]))).entries()].sort((a, b) => a[1].localeCompare(b[1], undefined, { sensitivity: 'base' }));
+    const projects = [...new Map((rows ?? []).flatMap((row) => (row.project === null ? [] : [[row.project.path, row.project.name] as const]))).entries()].sort((a, b) => compareTextLoose(a[1], b[1]));
 
     const startDelete = (): void => {
       const ids = shown.filter((row) => selected.has(row.sessionId)).map((row) => row.sessionId);

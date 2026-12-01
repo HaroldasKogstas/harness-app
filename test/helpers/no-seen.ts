@@ -1,11 +1,12 @@
 import type { Away, CoreServices, Marks, Search } from '@harness/extension-api';
 
-export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: CoreServices['sessionFiles']; deletes: CoreServices['deletes']; worktrees: CoreServices['worktrees']; harnessData: CoreServices['harnessData']; folderSizes: CoreServices['folderSizes']; imports: CoreServices['imports']; changes: CoreServices['changes']; liveEvents: CoreServices['liveEvents']; output: CoreServices['output']; elsewhere: CoreServices['elsewhere']; claudeFolder: string; repos: CoreServices['repos']; recycleBin: CoreServices['recycleBin']; repoLocks: CoreServices['repoLocks']; programs: CoreServices['programs']; claude: CoreServices['claude']; system: CoreServices['system'] } = {
+export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: CoreServices['sessionFiles']; deletes: CoreServices['deletes']; worktrees: CoreServices['worktrees']; harnessData: CoreServices['harnessData']; folderSizes: CoreServices['folderSizes']; imports: CoreServices['imports']; changes: CoreServices['changes']; liveEvents: CoreServices['liveEvents']; output: CoreServices['output']; elsewhere: CoreServices['elsewhere']; claudeFolder: string; builtInSounds: string; repos: CoreServices['repos']; recycleBin: CoreServices['recycleBin']; repoLocks: CoreServices['repoLocks']; programs: CoreServices['programs']; claude: CoreServices['claude']; system: CoreServices['system'] } = {
   away: { get: () => false, subscribe: () => () => {} },
   liveEvents: { subscribe: () => () => {}, past: async () => [] },
   output: { subscribe: () => () => {} },
   elsewhere: { get: () => null },
   claudeFolder: '',
+  builtInSounds: '',
   repos: { read: async () => ({ ok: false, reason: 'no-git', code: null, stderr: '' }), stream: () => ({ done: Promise.resolve({ ok: false, reason: 'no-git', code: null, stderr: '' }), cancel: () => {} }), watch: () => ({ stop: () => {}, now: async () => {}, show: () => {} }), run: async () => Promise.reject(new Error('No git in this test.')), cancel: async () => {}, operations: () => [], subscribeOperations: () => () => {}, prompts: () => [], subscribePrompts: () => () => {}, answer: async () => {}, blobUrl: () => '' },
   recycleBin: { move: async (paths) => ({ moved: [], refused: paths.map((file) => ({ path: file, reason: 'No Recycle Bin in this test.' })) }) },
   repoLocks: { check: async () => null, remove: async () => ({ error: 'No git in this test.' }) },

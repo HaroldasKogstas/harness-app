@@ -1,4 +1,5 @@
 import type { Per, StackBy, SumsQuery, UsageSums, WordSums } from '@harness/protocol/usage';
+import { compareText } from '@harness/protocol/list-sort';
 import { costParts, type PricedReply } from './prices.ts';
 
 export type { Per, StackBy, SumsQuery, UsageSums } from '@harness/protocol/usage';
@@ -74,9 +75,9 @@ export function sumRows(rows: readonly SumRow[], query: SumsQuery): UsageSums {
     sessions.set(row.sessionId, { ...session, tokens: session.tokens + (whole?.tokens ?? 0), cost: session.cost + (whole?.cost ?? 0), last: Math.max(session.last, row.time) });
   }
   return {
-    buckets: [...buckets.values()].sort((a, b) => a.start - b.start || a.stack.localeCompare(b.stack)),
-    projects: [...projects].map(([project, sum]) => ({ project, ...sum })).sort((a, b) => (a.project ?? '').localeCompare(b.project ?? '')),
-    sessions: [...sessions].map(([sessionId, sum]) => ({ sessionId, ...sum })).sort((a, b) => a.sessionId.localeCompare(b.sessionId)),
+    buckets: [...buckets.values()].sort((a, b) => a.start - b.start || compareText(a.stack, b.stack)),
+    projects: [...projects].map(([project, sum]) => ({ project, ...sum })).sort((a, b) => compareText(a.project ?? '', b.project ?? '')),
+    sessions: [...sessions].map(([sessionId, sum]) => ({ sessionId, ...sum })).sort((a, b) => compareText(a.sessionId, b.sessionId)),
     noPrice: [...noPrice].sort(),
   };
 }

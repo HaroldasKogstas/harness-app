@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { skippedFileEvent, skippedFolders, type ExtensionStore, type FolderSizes } from '@harness/extension-api';
+import { compareText, skippedFileEvent, skippedFolders, type ExtensionStore, type FolderSizes } from '@harness/extension-api';
 import type { DiskView, FolderRow } from './shared.ts';
 
 export const tables = [
@@ -293,7 +293,7 @@ export function createDiskUse(options: DiskOptions): DiskUse {
             size: folder.size,
             maker: key(folder.path) === key(project.path) ? null : made.has(key(folder.path)) ? 'harness' : isInside(folder.path, path.join(project.path, '.claude', 'worktrees')) ? 'app' : 'you',
           }))
-          .sort((a, b) => (a.maker === null ? -1 : b.maker === null ? 1 : a.path.localeCompare(b.path)));
+          .sort((a, b) => (a.maker === null ? -1 : b.maker === null ? 1 : compareText(a.path, b.path)));
         const outer = projects.find((other) => other.path !== project.path && isInside(project.path, other.path) && walked.has(key(other.path)));
         return { path: project.path, name: project.name, folderSize: row?.size ?? null, walkedAt: row?.walked_at ?? null, sessionSize: sessionSize.get(key(project.path)) ?? 0, insideOf: outer?.path ?? null, folders };
       });

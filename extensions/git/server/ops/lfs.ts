@@ -65,12 +65,14 @@ export const prunePlanArgs = [
 ];
 
 export function parsePruneItems(output: string): string[] {
-  const items: string[] = [];
+  const summaries: string[] = [];
+  const objects: string[] = [];
   for (const line of output.split(/[\r\n]+/)) {
     const text = line.trim();
-    if ((/^[0-9a-f]{12} \(.+\)$/.test(text) || /^\d+ files? would be pruned/.test(text)) && !items.includes(text)) items.push(text);
+    const list = /^\d+ files? would be pruned/.test(text) ? summaries : /^[0-9a-f]{12} \(.+\)$/.test(text) ? objects : null;
+    if (list !== null && !list.includes(text)) list.push(text);
   }
-  return items;
+  return [...summaries, ...objects];
 }
 
 export function parseLocks(output: string): Lock[] | null {

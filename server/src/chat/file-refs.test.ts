@@ -39,3 +39,37 @@ test('a reference resolves against a drive, the home folder, the Session folder,
   for (const [key, targets] of cases) expect([key, targetsOf(key, folders, 'C:\\Users\\made-up')]).toEqual([key, targets]);
   expect(targetsOf('a.png', [null])).toEqual([]);
 });
+
+test('a reply names a file with an environment variable, a Git Bash path, or a line range, and a price or a slash command names none', () => {
+  const cases: Array<[string, string[]]> = [
+    ['Saved to `%TEMP%\\review.md`, `$env:TEMP\\b.md`, `${HOME}/c.md`, and `$HOME/d.md`.', ['code %TEMP%\\review.md', 'code $env:TEMP\\b.md', 'code ${HOME}/c.md', 'code $HOME/d.md']],
+    ['Git Bash: `/c/work/demo/a.ts` and `/tmp/out.log`; lines `a.ts:10-20`.', ['code /c/work/demo/a.ts', 'code /tmp/out.log', 'code a.ts:10-20']],
+    ['Plain: %TEMP%\\review.md, $Env:LOCALAPPDATA\\x\\y.log. And %TEMP%.', ['text %TEMP%\\review.md', 'text $Env:LOCALAPPDATA\\x\\y.log', 'text %TEMP%']],
+    ['Not paths: 50%, 10%/20%, $20/mo, $HOME/x, /c/work/a.ts, %1%, %TEMP%x.', []],
+  ];
+  for (const [text, keys] of cases) expect([text, keysOf(text)]).toEqual([text, keys]);
+});
+
+test('an environment variable, a Git Bash path, or /tmp resolves with the given environment, and a name that is not set gives no target', () => {
+  const env = { temp: 'C:\\Users\\made-up\\AppData\\Local\\Temp', LOCALAPPDATA: 'C:\\Users\\made-up\\AppData\\Local', REL: 'relative\\x', SHARE: '\\\\server\\share' };
+  const home = 'C:\\Users\\made-up';
+  const cases: Array<[string, Array<{ path: string; line: number | null }>]> = [
+    ['%TEMP%\\review.md', [{ path: 'C:\\Users\\made-up\\AppData\\Local\\Temp\\review.md', line: null }]],
+    ['%TEMP%', [{ path: 'C:\\Users\\made-up\\AppData\\Local\\Temp', line: null }]],
+    ['$env:LOCALAPPDATA/x/y.log:12', [{ path: 'C:\\Users\\made-up\\AppData\\Local\\x\\y.log', line: 12 }]],
+    ['${TEMP}/a.md', [{ path: 'C:\\Users\\made-up\\AppData\\Local\\Temp\\a.md', line: null }]],
+    ['$HOME/notes/a.md', [{ path: 'C:\\Users\\made-up\\notes\\a.md', line: null }]],
+    ['/c/work/demo/a.ts:10-20', [{ path: 'C:\\work\\demo\\a.ts', line: 10 }]],
+    ['/D/', [{ path: 'D:\\', line: null }]],
+    ['/tmp/out.log', [{ path: 'C:\\Users\\made-up\\AppData\\Local\\Temp\\out.log', line: null }]],
+    ['"%TEMP%\\a b.md"', [{ path: 'C:\\Users\\made-up\\AppData\\Local\\Temp\\a b.md', line: null }]],
+    ['%MISSING%\\a.md', []],
+    ['%HOME%\\a.md', []],
+    ['%REL%\\a.md', []],
+    ['%SHARE%\\a.md', []],
+    ['/c', []],
+    ['/mnt/c/work/a.ts', []],
+    ['/usr/bin/env', []],
+  ];
+  for (const [key, targets] of cases) expect([key, targetsOf(key, ['C:\\work\\demo'], home, env)]).toEqual([key, targets]);
+});

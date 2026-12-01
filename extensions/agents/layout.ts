@@ -1,6 +1,6 @@
 import type { Agent, FlowSession } from './shared.ts';
 
-export const boxWidth = 272;
+export const boxWidth = 320;
 export const boxHeight = 168;
 const siblingGap = 28;
 const levelGap = 64;
@@ -9,7 +9,7 @@ const rowWidths = [1200, 1800, 2400, 3600, 4800];
 const wrap = 4;
 
 export const smallBoxHeight = 124;
-const smallBoxWidth = { min: 230, max: 640 };
+export const listBoxWidth = 440;
 const indent = 28;
 const spine = 14;
 const listGap = 12;
@@ -98,17 +98,17 @@ export function layout(sessions: readonly FlowSession[], rowWidth = 2400): Layou
   return { boxes, edges, width, height: boxes.length === 0 ? 0 : y + rowHeight };
 }
 
-export function listLayout(sessions: readonly FlowSession[], room: number | null): Layout {
+export function listLayout(sessions: readonly FlowSession[]): Layout {
   const boxes: Placed[] = [];
   const edges: Edge[] = [];
   const roots = sessions.filter((session) => session.agents.length > 0).map((session) => ({ session, root: treeOf(session) }));
   const deepest = (node: Node): number => Math.max(0, ...node.children.map((child) => deepest(child) + 1));
   const depth = Math.max(0, ...roots.map(({ root }) => deepest(root)));
-  const width = Math.max(smallBoxWidth.min + depth * indent, Math.min(smallBoxWidth.max + depth * indent, room ?? 0));
+  const width = listBoxWidth + depth * indent;
   let y = 0;
   for (const { session, root } of roots) {
     const place = (node: Node, level: number): void => {
-      const box = { sessionId: session.sessionId, agent: node.agent, x: level * indent, y, depth: level, width: width - level * indent, height: smallBoxHeight };
+      const box = { sessionId: session.sessionId, agent: node.agent, x: level * indent, y, depth: level, width: listBoxWidth, height: smallBoxHeight };
       boxes.push(box);
       y += smallBoxHeight + listGap;
       for (const child of node.children) {

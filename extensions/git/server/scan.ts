@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compareText } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import type { GitPart } from '../shared.ts';
 import { repoIdOf } from './repos.ts';
@@ -45,7 +46,7 @@ export async function findRepos(roots: readonly string[], depth: number, onFound
     );
     queue = [...next.flat(), ...queue];
   }
-  return found.sort((a, b) => a.localeCompare(b));
+  return found.sort(compareText);
 }
 
 const isRepo = (folder: string): boolean => fs.existsSync(path.join(folder, '.git'));
@@ -100,7 +101,7 @@ export function createScan(git: GitServer): ScanPart {
         const rows = [...paths]
           .filter(([repo]) => !gone.has(repo))
           .map(([repo, folder]) => ({ path: folder, name: names.get(repo) ?? (path.basename(folder) || folder), valid: isRepo(folder), recent: recent.has(repo) }))
-          .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+          .sort((a, b) => compareText(a.name, b.name) || compareText(a.path, b.path));
         return { rows, done: job.done, error: job.error };
       },
     },

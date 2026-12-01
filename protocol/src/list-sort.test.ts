@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { sortRows } from './list-sort.ts';
 
 const rows = [
@@ -21,4 +21,28 @@ test('text sorts by name with no regard to case and with numbers in order, numbe
   expect(names(sortRows(rows, { by: 'tokens', direction: 'desc' }, columns))).toEqual(['Alpha', 'gamma 10', 'gamma 9', 'beta']);
   expect(names(sortRows(rows, { by: 'last', direction: 'desc' }, columns))).toEqual(['gamma 10', 'Alpha', 'gamma 9', 'beta']);
   expect(names(sortRows(rows, { by: 'last', direction: 'asc' }, columns))).toEqual(['gamma 9', 'Alpha', 'gamma 10', 'beta']);
+});
+
+test('the compare functions sort in the English order also on a PC with the Lithuanian language', async () => {
+  const Real = Intl.Collator;
+  const realCompare = String.prototype.localeCompare;
+  const words = ['zebras', 'žuvis', 'z.log', 'šuo', 'saulė', 'y.log', 'yla', 'xenon', 'x.log', 'ąžuolas', 'avis'];
+  vi.spyOn(Intl, 'Collator').mockImplementation(function (locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions) {
+    return new Real(locales ?? 'lt', options);
+  } as typeof Intl.Collator);
+  vi.spyOn(String.prototype, 'localeCompare').mockImplementation(function (this: string, that: string, locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions) {
+    return realCompare.call(this, that, locales ?? 'lt', options);
+  });
+  try {
+    expect(['z.log', 'y.log', 'x.log'].sort((a, b) => a.localeCompare(b))).toEqual(['y.log', 'x.log', 'z.log']);
+    vi.resetModules();
+    const { compareText, compareTextLoose, compareTextNatural, sortRows: sortFresh } = await import('./list-sort.ts');
+    const english = ['avis', 'ąžuolas', 'saulė', 'šuo', 'x.log', 'xenon', 'y.log', 'yla', 'z.log', 'zebras', 'žuvis'];
+    expect([...words].sort(compareText)).toEqual(english);
+    expect([...words].sort(compareTextLoose)).toEqual(english);
+    expect([...words].sort(compareTextNatural)).toEqual(english);
+    expect(sortFresh(words.map((name) => ({ name })), { by: 'name', direction: 'asc' }, { name: (row: { name: string }) => row.name }).map((row) => row.name)).toEqual(english);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

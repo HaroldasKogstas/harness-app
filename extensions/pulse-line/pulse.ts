@@ -3,9 +3,6 @@ export const historyMs = 30_000;
 
 const size = historyMs / step;
 const seriesWindow = 2;
-const shortestMs = 1000;
-const longestMs = 30_000;
-const flatMs = 3000;
 const firstEstimateMs = 1200;
 
 export const waitingLabel = 'waiting';
@@ -21,13 +18,13 @@ export type PulseEvent = { at: number } & (
   | { kind: 'tokens'; tokens: number; thinking?: number }
   | { kind: 'tool'; name: string | null; id?: string }
   | { kind: 'thinking'; open: boolean }
-  | { kind: 'reply'; tokens: number; covers: number }
+  | { kind: 'reply'; tokens: number; from: number; to: number }
   | { kind: 'end' }
 );
 
 export type Span = { from: number; to: number | null; label: string };
 
-type Message = { chars: number; counted: number; hidden: boolean; estimated: number; estimatedAt: number | null; hiddenAt: number | null };
+type Message = { chars: number; counted: number; hidden: boolean; estimated: number; estimatedAt: number | null; hiddenAt: number | null; hiddenFrom: number | null; hiddenEnd: number | null };
 
 export type PulseState = {
   start: number;
@@ -46,7 +43,7 @@ export type PulseSeries = { step: number; end: number; rates: number[]; spans: S
 
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
 
-const newMessage = (): Message => ({ chars: 0, counted: 0, hidden: false, estimated: 0, estimatedAt: null, hiddenAt: null });
+const newMessage = (): Message => ({ chars: 0, counted: 0, hidden: false, estimated: 0, estimatedAt: null, hiddenAt: null, hiddenFrom: null, hiddenEnd: null });
 
 export function startPulse(at: number): PulseState {
   return { start: Math.floor(at / step) * step, tokens: [0], ratio: 4, turn: false, work: false, message: null, thinking: null, tools: [], spans: [], last: -Infinity };
@@ -71,19 +68,23 @@ function withLabel(state: PulseState, at: number, label: string | null): PulseSt
   return { ...state, spans: label === null ? spans : [...spans, { from: at, to: null, label }] };
 }
 
-export function stretch(state: PulseState, at: number, count: number, covers: number): PulseState {
+export function stretch(state: PulseState, from: number, to: number, count: number): PulseState {
   if (!(count > 0)) return state;
-  const length = clamp(covers, shortestMs, longestMs);
-  const share = (part: number): number => (length > flatMs ? 1.5 * part - (part * part) / 2 : part);
-  const end = at + length;
-  const last = Math.floor((end - state.start) / step);
-  const tokens = [...state.tokens, ...new Array<number>(Math.max(0, last + 1 - state.tokens.length)).fill(0)];
-  for (let index = indexOf(state, at); index <= last; index++) {
-    const from = Math.max(at, state.start + index * step);
-    const to = Math.min(end, state.start + (index + 1) * step);
-    if (to > from) tokens[index] = (tokens[index] ?? 0) + count * (share((to - at) / length) - share((from - at) / length));
+  const oldest = state.start - Math.max(0, size - state.tokens.length) * step;
+  const start = Math.max(oldest, Math.min(state.start, Math.floor(from / step) * step));
+  const tokens = [...new Array<number>((state.start - start) / step).fill(0), ...state.tokens];
+  const last = Math.floor((to - start) / step);
+  while (tokens.length <= last) tokens.push(0);
+  if (to <= from) {
+    if (last >= 0) tokens[last] = (tokens[last] ?? 0) + count;
+    return { ...state, start, tokens };
   }
-  return { ...state, tokens, last: Math.max(state.last, end) };
+  for (let index = Math.max(0, Math.floor((from - start) / step)); index <= last; index++) {
+    const low = Math.max(from, start + index * step);
+    const high = Math.min(to, start + (index + 1) * step);
+    if (high > low) tokens[index] = (tokens[index] ?? 0) + (count * (high - low)) / (to - from);
+  }
+  return { ...state, start, tokens };
 }
 
 function working(state: PulseState, at: number): PulseState {
@@ -102,8 +103,8 @@ function measure(state: PulseState, at: number, chars: number): PulseState {
 
 function estimate(state: PulseState, at: number, count: number): PulseState {
   const message = state.message ?? newMessage();
-  const covers = message.estimatedAt === null ? firstEstimateMs : at - message.estimatedAt;
-  return working(stretch({ ...state, message: { ...message, estimated: message.estimated + count, estimatedAt: at } }, at, count, covers), at);
+  const from = message.estimatedAt ?? Math.max(message.hiddenAt ?? -Infinity, at - firstEstimateMs);
+  return working(stretch({ ...state, message: { ...message, estimated: message.estimated + count, estimatedAt: at, hiddenFrom: message.hiddenFrom ?? from } }, from, at, count), at);
 }
 
 function exact(state: PulseState, at: number, count: number, thinking: number | undefined): PulseState {
@@ -112,8 +113,7 @@ function exact(state: PulseState, at: number, count: number, thinking: number | 
   const hiddenTokens = hidden ? clamp(thinking ?? count - message.counted, 0, count) : 0;
   const shown = count - hiddenTokens;
   const ratio = message.chars >= 200 && shown > 0 ? (state.ratio + clamp(message.chars / shown, 2, 6)) / 2 : state.ratio;
-  const covers = at - (message.estimatedAt ?? message.hiddenAt ?? at);
-  return stretch({ ...state, ratio, message: null, thinking: null }, at, hiddenTokens - message.estimated, covers);
+  return stretch({ ...state, ratio, message: null, thinking: null }, message.hiddenFrom ?? message.hiddenAt ?? at, message.hiddenEnd ?? at, hiddenTokens - message.estimated);
 }
 
 function next(state: PulseState, event: PulseEvent): PulseState {
@@ -136,7 +136,7 @@ function next(state: PulseState, event: PulseEvent): PulseState {
       if (event.open) return withLabel({ ...state, turn: true, thinking: { text: false }, message: { ...message, estimatedAt: null, hiddenAt: message.hiddenAt ?? at } }, at, state.work ? thinkingLabel : waitingLabel);
       if (state.thinking === null) return state;
       const hidden = !state.thinking.text;
-      return withLabel({ ...state, thinking: null, message: { ...message, hidden: message.hidden || hidden } }, at, labelOf(state) === thinkingLabel ? null : labelOf(state));
+      return withLabel({ ...state, thinking: null, message: { ...message, hidden: message.hidden || hidden, hiddenEnd: hidden ? at : message.hiddenEnd } }, at, labelOf(state) === thinkingLabel ? null : labelOf(state));
     }
     case 'tool': {
       if (event.name !== null) return withLabel({ ...state, turn: true, tools: [...state.tools, { id: event.id ?? null, name: event.name }] }, at, event.name);
@@ -144,7 +144,7 @@ function next(state: PulseState, event: PulseEvent): PulseState {
       return withLabel({ ...state, tools, work: tools.length > 0 && state.work }, at, tools.at(-1)?.name ?? (state.turn ? waitingLabel : null));
     }
     case 'reply':
-      return stretch(state, at, event.tokens, event.covers);
+      return stretch(state, event.from, event.to, event.tokens);
     case 'end':
       return withLabel({ ...state, turn: false, work: false, message: null, thinking: null, tools: [] }, at, null);
   }

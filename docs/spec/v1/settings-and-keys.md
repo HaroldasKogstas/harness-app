@@ -47,7 +47,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 1, 2
 ## Settings page
 
 - **Place:** a page in a Tab, in place of its Session ([Tabs](window.md#tabs)). The Settings page, its Builds list, and its Extension switches are part of the core ([Core](architecture.md#core)).
-- **Layout:** a list of sections is on the left, and the settings of one section are on the right. A filter box at the top finds a setting by name in all sections, as in Rider.
+- **Layout:** a list of sections is on the left, and the settings of one section are on the right. A filter box at the top finds a setting by name in all sections, as in Rider. It also finds the Updates section by the names of its parts: Updates, Check for updates, Update now, and Version.
   - In a narrow page (below 640 px), a Section menu above the settings takes the place of the list of sections.
   - **Rows:** each row has the name, the control, and, when the value is changed, Reset. The three parts never overlap, at each width down to the smallest Tab group and at each zoom. One rule of the shared row part gives this, so a new row follows it too: the control shrinks first, and a gallery of option tiles uses fewer columns. In a row below 544 px, the control goes under the name, and Reset stays next to the name.
 - **Changes:** each change writes `settings.json`. There is no Save or Apply button. A change that needs a restart says so and offers the restart.
@@ -77,13 +77,14 @@ The core sections come first, then one section for each Extension, then the syst
 | 8 | Terminal | Core |
 | 9 | Status line and rail | Core: the frames of the status line and the rail |
 | 10 | Search | Core: the search index |
-| 11 | Inbox and sounds | Extension `inbox` |
+| 11 | Audio | Extension `inbox` |
 | 12 | Stats | Extension `stats` |
 | 13 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
 | 14 | Keys | System |
 | 15 | Extensions | System |
-| 16 | Builds | System |
-| 17 | Engine | System |
+| 16 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
+| 17 | Builds | System |
+| 18 | Engine | System |
 
 Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to 5, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) point 5, [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Core, Extensions, What an Extension adds).
 
@@ -114,6 +115,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Chat | Wrap long lines in snippets | On, Off. The Wrap button in the head line of each snippet sets it too, for all snippets at once ([Chat view](session-view.md#chat-view)). | Off | `settings.json` (`snippetWrap`) |
 | Chat | Line numbers in snippets | On, Off. The Line numbers button in the head line of each snippet sets it too, for all snippets at once. | Off | `settings.json` (`snippetLineNumbers`) |
 | Chat | Spell check | On, Off. The language is US English only. | On | `settings.json` |
+| Chat | Tell Claude how to name a file | On, Off. On: the Harness adds the file link text to the system prompt of each new and each resumed Session of the Harness, so that the files that Claude names become links ([Engine start](architecture.md#engine-start)). The row shows the text. A Session that runs gets the change at its next start. A Session that has Turns can keep its old system prompt until its next compaction. | On | `settings.json` (`fileLinkPrompt`) |
 | Chat | Activity phrases | A text area with one phrase per line, and Reset to default. An empty list turns the phrases off ([Activity line](session-view.md#activity-line)). | The list in `protocol/src/activity-phrases.ts`, a tracked file of the repo. `npm run phrases` reads `activityPhrases` of `settings.json` in the data folder, writes it to that file, and commits only that file, so the list of this PC becomes the default list. It exists only in the source, so the app has no button for it. | `settings.json` (`activityPhrases`, a list of strings) |
 | Visuals | Tab design | 1 · Classic, 2 · Top row, 3 · Icons in a row, 4 · One line, 5 · Marks first, 6 · State edge. Six tiles, each with the real Tab part in the expanded and the squished form ([The Tab label](window.md#the-tab-label)). | 2 · Top row | `settings.json` (`tabDesign`) |
 | Visuals | Merge the top bar into the Tab row | On, Off. On: while more than one Tab group shows, the logo, the Sidebar button, the rail button, and the window buttons share the row of the Tab strips, and the top bar has no row of its own ([Window layout](window.md#window-layout)). Off: the top bar is a full-width row. | On | `settings.json` (`mergeTopBar`) |
@@ -125,6 +127,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Visuals | Thinking video | Off, Behind the chat, Above the Activity line ([Activity line](session-view.md#activity-line)). The row shows a small live preview while it is not Off. | Behind the chat | `settings.json` (`thinkingVideo`) |
 | Visuals | Thinking video fit | Fill the area, Show the whole clip, Match the width, Match the height: the size of the clip behind the chat ([Activity line](session-view.md#activity-line)). | Fill the area | `settings.json` (`thinkingVideoFit`) |
 | Visuals | Thinking video backing | A slider from 0% to 100% in steps of 5%, with the value next to it: the opacity of the backing of the bubbles, the code blocks, the tool output, and the other filled parts of the chat, while the clip shows behind the chat. The soft edge around the text of the chat has two and a half times that opacity, at most 100% ([Activity line](session-view.md#activity-line)). | 40% | `settings.json` (`thinkingVideoBacking`) |
+| Visuals | Thinking video backing shape | Box behind each reply, Halo around the letters. The shape of the backing behind the text of the chat while the clip shows behind the chat ([Activity line](session-view.md#activity-line)). | Box behind each reply | `settings.json` (`thinkingVideoBackingShape`) |
 | New Session | Default model | Claude Code setting, Last used, or one model of the model picker of the Prompt row. A model that the picker no longer lists says "Not available now" ([New Session defaults](window.md#new-session-defaults)). | Last used | `settings.json` (`defaultModel`) |
 | New Session | Default effort | Claude Code setting, Last used, low, medium, high, xhigh, max | Last used | `settings.json` (`defaultEffort`) |
 | New Session | Default permission mode | Claude Code setting, Last used, default, acceptEdits, bypassPermissions, plan, dontAsk, auto | Last used | `settings.json` (`defaultPermissionMode`) |
@@ -138,15 +141,18 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Status line and rail | Module sizes | You change them in the Module menu of each status line Module: 1×1, 2×1 (wide), 1×2 (tall), or 2×2. The page has one Reset for all. | 1×1 | `settings.json` (`moduleSizes`, only the sizes that differ from the default) |
 | Status line and rail | Rail layout | You change it in place. The page has a Reset, which clears both keys. A flat list of Modules from an older build becomes the right column, with the Map in a new left column. | Two columns: the Timeline, the Pulse, and the Map, then Context, MCP servers, Flow, Environment, Outputs, Background tasks, CPU, RAM, GPU, Disk, and Network ([Rows and columns](window.md#rows-and-columns)) | `settings.json` (`railTree`, a tree of rows and columns; while it is not set, `railLayout`, a list of columns) |
 | Search | Rebuild index | An action ([Search index](search-and-stats.md#search-index)) | - | - |
-| Inbox and sounds | Sound folder | A folder | `~/.claude/sounds` | `settings.json` |
-| Inbox and sounds | Volume | One volume for all sounds | 100% | `settings.json` |
-| Inbox and sounds | Sound, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
-| Inbox and sounds | Windows notification, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
-| Inbox and sounds | For each kind: the file count, Play, and Open folder | Display and actions | - | - |
+| Audio | Sound folder | A folder | `~/.claude/sounds` | `settings.json` |
+| Audio | Volume | One volume for all sounds | 100% | `settings.json` |
+| Audio | Mute sounds | An action: it mutes the sounds for 1 hour, or turns them on, as the Mute button of the top row does | - | - |
+| Audio | Sound, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
+| Audio | Sound of each of the 6 Alert kinds | Random, a built-in sound, or an audio file ([Sound sets](inbox.md#sound-sets)) | Random | `settings.json` (`soundPicks`: a built-in sound by its name, such as `message-1`, or the full path of a file) |
+| Audio | Windows notification, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
+| Audio | For each kind: Play and Open folder | Actions | - | - |
 | Stats | Monthly plan fee | An amount in USD | Empty. The "plan value" stat asks you to set it. | `settings.json` |
 | Stats | Model colors | A color for each model rank 1 to 8 and for "Other", by all-time use. Each has a Reset. Only hex colors. | Empty: the colors of the theme ([Usage and Cost graph](search-and-stats.md#usage-and-cost-graph)) | `settings.json` |
 | Keys | The [key map](#key-map), read-only. `/help` links here. | - | - | The code |
 | Extensions | One switch for each Extension | On, Off | All on | `settings.json` |
+| Updates | The version that runs, where updates come from, Check for updates, Update now, and the result of the last check and of the last update | Actions | - | `builds\update.json` |
 | Builds | The Builds list, with Apply and Roll back | Actions | - | `builds\<n>\` and `builds\current.json` |
 | Engine | The Engine section, read-only, with 3 buttons ([Engine section](#engine-section)) | - | - | Claude Code's files, read only |
 

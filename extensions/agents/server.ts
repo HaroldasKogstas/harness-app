@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { defineServer, type LinesEvent, type ListedSession, type SessionState } from '@harness/extension-api';
+import { compareText, defineServer, type LinesEvent, type ListedSession, type SessionState } from '@harness/extension-api';
 import { applyEvent, buildTrack, describe, isLive, viewOf, type Look, type Meta, type SessionTrack } from './tracker.ts';
 import { modelName, shared, type Blip } from './shared.ts';
 
@@ -93,7 +93,7 @@ export default defineServer(shared, (api) => {
     return [...ids]
       .filter((id) => isLive(core.states.state(id), running.has(id)))
       .flatMap((id) => core.sessions.get(id) ?? [])
-      .sort((a, b) => (a.created ?? 0) - (b.created ?? 0) || a.sessionId.localeCompare(b.sessionId));
+      .sort((a, b) => (a.created ?? 0) - (b.created ?? 0) || compareText(a.sessionId, b.sessionId));
   };
 
   const load = (listed: ListedSession): Kept => {
