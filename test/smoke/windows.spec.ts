@@ -28,6 +28,8 @@ test('the Harness - Git shortcut opens a window with only the Git page, Move to 
     await page.waitForURL(origin);
     await expect(tabsOf(page)).toHaveText(['New Session']);
     await expect.poll(() => fs.existsSync(path.join(shortcuts, 'Harness - Git.lnk'))).toBe(true);
+    const main = await app.evaluate(({ shell }, file) => shell.readShortcutLink(file), path.join(shortcuts, 'Harness.lnk'));
+    expect(main.args ?? '').toBe('');
     const git = await app.evaluate(({ shell }, file) => shell.readShortcutLink(file), path.join(shortcuts, 'Harness - Git.lnk'));
     expect(git.args).toBe('--window=git');
 

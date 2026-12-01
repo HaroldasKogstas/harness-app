@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import type { TabsState } from '@harness/protocol/tabs';
 import { KeyMap } from './keys.tsx';
-import { TabStrip, tabForm, type TabLabel } from './TabStrip.tsx';
+import { TabStrip, tabForm, worktreeTail, type TabLabel } from './TabStrip.tsx';
 
 const state: TabsState = {
   tabs: [
@@ -164,4 +164,12 @@ test('the hover of a Tab label shows the longer text of a short name, else the n
   renderStrip({ labelOf: (tab) => (tab.sessionId === 's1' ? { project: 'the-motor', name: 'Make the beam…', longName: '/grill-with-docs Make the beam brighter and wider' } : labelOf(tab)) });
   expect(screen.getByText('Make the beam…').getAttribute('title')).toBe('/grill-with-docs Make the beam brighter and wider');
   expect(screen.getByText('Chat view mockups').getAttribute('title')).toBe('Chat view mockups');
+});
+
+test('the worktree part of a Tab leaves out a start that repeats the Project name, so the end of the worktree name stays readable', () => {
+  expect(worktreeTail('demo-game', 'demo-game-worktree-03')).toBe('worktree-03');
+  expect(worktreeTail('Demo-Game', 'demo-game_worktree-03')).toBe('worktree-03');
+  expect(worktreeTail('demo', 'demographics')).toBe('demographics');
+  expect(worktreeTail('demo-game', 'demo-game')).toBe('demo-game');
+  expect(worktreeTail('demo-game', 'fix-the-build')).toBe('fix-the-build');
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawChart, drawPulse, nearPx, padSamples, rateAt, sampleTimes, stretchesOf } from './draw.ts';
+import { drawChart, drawPulse, markRows, nearPx, padSamples, rateAt, sampleTimes, stretchesOf } from './draw.ts';
 import { nextPulse, seriesOf, startPulse, type PulseEvent } from './pulse.ts';
 import type { PulseView } from './shared.ts';
 
@@ -153,6 +153,22 @@ describe('the scale of a Pulse Module', () => {
     const { canvas, calls } = fakeCanvas(300, 30);
     drawn(() => drawPulse(canvas, series, '--acc', 19_500));
     expect(calls.filter((call) => call.name === 'fillText').map((call) => call.args[0])).toEqual(['400 tok/s']);
+  });
+});
+
+describe('the rows of the counts of the Pulse marks', () => {
+  it('places each count from the oldest mark, so a new mark never moves an older count, and a count never covers an older tick', () => {
+    const marks = [
+      { x: 100, wide: 30 },
+      { x: 110, wide: 30 },
+      { x: 112, wide: 30 },
+      { x: 113, wide: 30 },
+      { x: 140, wide: 30 },
+      { x: 200, wide: 30 },
+    ];
+    const rows = markRows(marks);
+    expect(rows).toEqual([0, 1, 2, -1, -1, 0]);
+    expect(markRows([...marks, { x: 205, wide: 30 }]).slice(0, marks.length)).toEqual(rows);
   });
 });
 

@@ -63,6 +63,10 @@ export function builtInSounds(buildDir: string): string {
   return path.join(buildDir, 'server', 'sounds');
 }
 
+export function harnessPlugin(buildDir: string): string {
+  return path.join(buildDir, 'plugin');
+}
+
 export function compileHelper(source: string, file: string, references: readonly string[] = []): void {
   const csc = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   const result = spawnSync(csc, ['/nologo', '/target:exe', '/optimize+', '/warnaserror+', ...references.map((name) => `/r:${name}`), `/out:${file}`, source], {

@@ -9,6 +9,7 @@ export type FileMenuRun = {
   editor(path: string, line: number | null): Promise<string | null> | null;
   attach(sessionId: string, path: string): void;
   copy(text: string): void;
+  copyFile(path: string): Promise<string | null> | null;
   show(path: string): Promise<string | null> | null;
 };
 
@@ -36,8 +37,10 @@ export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun): MenuIt
     {
       id: 'file.copy',
       label: 'Copy',
-      run: () => null,
+      clickRuns: true,
+      run: () => run.copyFile(target.path),
       items: [
+        { id: 'file.copy-file', label: target.isFolder === true ? 'Folder' : 'File', run: () => run.copyFile(target.path) },
         { id: 'file.copy-path', label: 'Absolute path', run: () => (run.copy(target.path), null) },
         { id: 'file.copy-relative', label: 'Relative path', ...(relative === null ? { off: 'The file is on another drive than the Session folder' } : {}), run: () => (relative !== null && run.copy(relative), null) },
         { id: 'file.copy-name', label: 'Filename', run: () => (run.copy(name), null) },

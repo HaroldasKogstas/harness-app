@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyKeepRules, buildFolder, builtInSounds, engineCopy, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
+import { applyKeepRules, buildFolder, builtInSounds, engineCopy, harnessPlugin, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
 import { childEnvironment } from '@harness/protocol/environment';
 import { isShell } from '@harness/protocol/draft';
 import { ConfigError, defaultClaudeFolder, loadConfig, type HarnessConfig } from '@harness/protocol/config';
@@ -15,6 +15,7 @@ import { openAppRecords } from './app-data/app-records.ts';
 import { appDataFolder } from './app-data/place.ts';
 import { followAppRewinds } from './app-data/rewinds.ts';
 import { startEngineServer } from './app.ts';
+import { findSessions, harnessServer, openToolSessions, quietTools, type AgentToolDeps } from './agent-tools.ts';
 import { readBuilds, watchBuilds } from './builds.ts';
 import { chatRuns, openChats } from './chat/chats.ts';
 import { openContext } from './context.ts';
@@ -88,7 +89,7 @@ import { readPastEvents } from './states/past-events.ts';
 import { openSeen } from './states/seen.ts';
 import { openMarks } from './marks.ts';
 import { createDeletes } from './deletes.ts';
-import { createMoves } from './moves.ts';
+import { createMoves, moveTargetOf } from './moves.ts';
 import { copiedPartOf } from './copied-part.ts';
 import { sessionGuard } from '@harness/protocol/sessions';
 import { openRewindPoints, rewindTargets } from './rewind.ts';
@@ -98,6 +99,9 @@ import { hideGitStatusOnce, openWindowPresets } from './window-presets.ts';
 import { watchTranscripts } from './transcript/watcher.ts';
 import { continueText, openLimitWaits } from './usage/limit-waits.ts';
 import { engineAncestor, openKeepGoing, sessionIdle, sessionWait, shutdownBlock, stoppedText, tickMs } from './keep-going.ts';
+import { fullMargin, openKeepWarm, stoppedText as keepWarmStoppedText } from './keep-warm.ts';
+import { contextOf, type ContextSize } from './context-size.ts';
+import { fileMemo } from './file-memo.ts';
 import { limitHitOf, openLimitReadings, readingsOfRateLimit } from './usage/limits.ts';
 import { openUsageRecord } from './usage/usage-record.ts';
 import { openProjectSettings } from './project-settings.ts';
@@ -205,6 +209,30 @@ const taskStart = (sessionId: string, taskId: string): number => {
   return Number(taskStartOf.get(sessionId, taskId)?.started_at);
 };
 const output = createOutput();
+const pluginFolder = [harnessPlugin(buildDir), path.join(buildDir, '..', 'plugin')].find((folder) => fs.existsSync(folder));
+const toolSessions = openToolSessions(sideStore.db);
+const agentToolDeps: AgentToolDeps = {
+  start: (input, caller) => server.startSession(input, caller),
+  transcriptOf: (folder, sessionId) => path.join(config.claudeFolder, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`),
+  find: (input) =>
+    findSessions(input, {
+      search: (query) => searchIndex.search(query),
+      sessions: sessionList,
+      sentPrompts: (sessionId) => new Set(sentPrompts.of(sessionId)),
+      building: () => {
+        const progress = searchIndex.progress();
+        return progress.building ? `The search index still builds (${progress.done} of ${progress.total} Sessions), so some hits can be missing.` : null;
+      },
+    }),
+  keepWarm: (input) => keepWarm.request(input),
+  keepGoing: (input) => keepGoing.request({ ...input, pid: process.pid }),
+  move: (sessionId, target) => {
+    const found = moveTargetOf(target, sessionList.list());
+    if ('error' in found) return found;
+    const refused = moves.whenIdle(sessionId, found.folder);
+    return refused === null ? found : { error: refused };
+  },
+};
 const engines = createEngines(({ launch, attach, resume }) =>
   createSession({
     enginePath,
@@ -250,12 +278,14 @@ const engines = createEngines(({ launch, attach, resume }) =>
     resumeAt: resume === undefined ? undefined : rewindPoints.get(resume.sessionId),
     allowedTools: resume?.allowedTools,
     appendSystemPrompt: settings.current().fileLinkPrompt ? fileLinkPrompt : undefined,
+    ...(settings.current().harnessCommands ? { plugin: pluginFolder, tools: { server: (sessionId: string) => harnessServer(agentToolDeps, sessionId), quiet: quietTools } } : {}),
     cut: resume?.cut,
     records,
     onTurnEdge: (sessionId, edge) => {
       queues.edge(sessionId, edge);
       keepGoing.edge(sessionId, edge);
-      madeNames.want(sessionId, edge === 'end' ? 'turn-end' : 'reply');
+      if (!keepWarm.quiet(sessionId)) madeNames.want(sessionId, edge === 'end' ? 'turn-end' : 'reply');
+      keepWarm.edge(sessionId, edge);
     },
     onLaunchChange: (sessionId, change) => launches.save(sessionId, { ...sessionLaunch(launches, newSessions, sessionId), ...change }),
     onCommands: (commands) => commandList.set(commands),
@@ -273,7 +303,10 @@ const engines = createEngines(({ launch, attach, resume }) =>
     states: states.harness,
     spawn: hostSpawner(config.pipeName, token, record, (pid) => owned.add(pid)),
     onStart: (sessionId) => sessionList.recordOrigin(sessionId, 'harness'),
-    onMessage: (sessionId, message) => output.message(sessionId, message),
+    onMessage: (sessionId, message) => {
+      output.message(sessionId, message);
+      if (message.type === 'result') keepWarm.result(sessionId, message.usage, message.is_error || message.subtype !== 'success');
+    },
     onRateLimit: (info, sessionId) => {
       limits.add(readingsOfRateLimit(info, Date.now()));
       const hit = limitHitOf(info, sessionId, Date.now());
@@ -504,11 +537,12 @@ try {
 } catch (error) {
   log('attachments-sweep-failed', { error: String(error) });
 }
-const sessionRefusal = (sessionId: string): string | null => {
+const sessionHeld = (sessionId: string): string | null => {
   const answer = sessionGuard(elsewhere.get(sessionId), fallbacks?.all().includes(sessionId) === true)('delete');
-  if (!answer.on) return answer.reason;
-  return engines.get(sessionId)?.busy() === true || states.state(sessionId).busy ? 'The Session is busy' : null;
+  return answer.on ? null : answer.reason;
 };
+const sessionBusy = (sessionId: string): boolean => engines.get(sessionId)?.busy() === true || states.state(sessionId).busy;
+const sessionRefusal = (sessionId: string): string | null => sessionHeld(sessionId) ?? (sessionBusy(sessionId) ? 'The Session is busy' : null);
 const deletes = createDeletes({
   db: sideStore.db,
   claudeFolder: config.claudeFolder,
@@ -526,7 +560,21 @@ const moves = createMoves({
   claudeFolder: config.claudeFolder,
   helper: binHelper,
   sessions: sessionList,
-  refusal: sessionRefusal,
+  refusal: sessionHeld,
+  busy: sessionBusy,
+  idle: (sessionId) => {
+    const engine = engines.get(sessionId);
+    return sessionIdle(engine !== undefined && engine.view().state !== 'stopped' && engine.busy(), states.state(sessionId));
+  },
+  changes: (listener) => {
+    const stopEngines = engines.subscribe((sessionId) => listener(sessionId));
+    const stopStates = states.subscribe((event) => event.type === 'session-state' && listener(event.sessionId));
+    return () => {
+      stopEngines();
+      stopStates();
+    };
+  },
+  notice: (sessionId, text) => server.notice(sessionId, text),
   stopEngine: (sessionId) => engines.stop(sessionId),
 });
 const cleanup = (): void => {
@@ -558,22 +606,24 @@ rewound = (moves) => {
   panes.moved(moves);
   fallbacks?.moved(moves);
 };
+const idleNow = (sessionId: string): boolean => {
+  const engine = engines.get(sessionId);
+  return sessionIdle(engine !== undefined && engine.view().state !== 'stopped' && engine.busy(), states.state(sessionId));
+};
+const blockedNow = (sessionId: string): string | null => {
+  const held = shutdownBlock(shutdown);
+  if (held !== null) return held;
+  const answer = sessionGuard(elsewhere.get(sessionId), fallbacks?.all().includes(sessionId) === true, imports.record(sessionId)?.resumeFailed ?? null)('engine');
+  if (!answer.on) return answer.reason;
+  if (sessionList.get(sessionId) === undefined && engines.get(sessionId) === undefined) return 'The Session has no transcript yet';
+  return sessionWait((engines.get(sessionId)?.view().waits.length ?? 0) > 0, states.state(sessionId));
+};
 const keepGoing = openKeepGoing({
   db: sideStore.db,
   settings: () => ({ minutes: settings.current().keepGoingMinutes, prompt: settings.current().keepGoingPrompt }),
   readings: () => limits.latest(),
-  idle: (sessionId) => {
-    const engine = engines.get(sessionId);
-    return sessionIdle(engine !== undefined && engine.view().state !== 'stopped' && engine.busy(), states.state(sessionId));
-  },
-  blocked: (sessionId) => {
-    const held = shutdownBlock(shutdown);
-    if (held !== null) return held;
-    const answer = sessionGuard(elsewhere.get(sessionId), fallbacks?.all().includes(sessionId) === true, imports.record(sessionId)?.resumeFailed ?? null)('engine');
-    if (!answer.on) return answer.reason;
-    if (sessionList.get(sessionId) === undefined && engines.get(sessionId) === undefined) return 'The Session has no transcript yet';
-    return sessionWait((engines.get(sessionId)?.view().waits.length ?? 0) > 0, states.state(sessionId));
-  },
+  idle: idleNow,
+  blocked: blockedNow,
   send: (sessionId, text) => server.resume(sessionId, text, 'harness'),
   onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-going', sessionId, detail: stoppedText }),
   known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
@@ -584,9 +634,30 @@ const keepGoing = openKeepGoing({
   },
 });
 engines.subscribe((sessionId) => keepGoing.touch(sessionId));
+const cacheMemo = fileMemo<ContextSize | null>(50, null);
+const keepWarm = openKeepWarm({
+  db: sideStore.db,
+  settings: () => ({ hours: settings.current().keepWarmHours, minutes: settings.current().keepWarmMinutes }),
+  readings: () => limits.latest(),
+  idle: idleNow,
+  blocked: (sessionId) => {
+    const reason = blockedNow(sessionId);
+    return reason === null ? null : `${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
+  },
+  cache: async (sessionId) => {
+    const file = sessionList.get(sessionId)?.file;
+    const [facts, view] = await Promise.all([file === undefined ? null : cacheMemo(file, () => contextOf(file)), context.get(sessionId)]);
+    return { at: facts?.cacheAt ?? null, full: view !== null && view.length !== null && view.point !== null && view.length + fullMargin >= view.point };
+  },
+  send: (sessionId, text) => server.resume(sessionId, text, 'harness'),
+  onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-warm', sessionId, detail: keepWarmStoppedText }),
+  known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
+  nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
+});
 const riderFound = (): string | null => findRider({ programFiles: [process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'], localAppData: process.env.LOCALAPPDATA ?? '' });
 const server = await startEngineServer({
   log,
+  toolSessions,
   riderFound,
   rail: openRailState(sideStore.db),
   panes,
@@ -665,6 +736,7 @@ const server = await startEngineServer({
   limits,
   limitHits,
   keepGoing,
+  keepWarm,
   restart: (part) => link?.send({ __host: 'restart', part }),
   update: () => link?.send({ __host: 'update' }),
   updateCheck: () => link?.send({ __host: 'update-check' }),
@@ -746,6 +818,7 @@ openLimitWaits({
 server.continueCuts(attached);
 void sessionList.ready.then(() => tabs.dropGone());
 setInterval(() => keepGoing.tick(), tickMs).unref();
+setInterval(() => void keepWarm.tick(), tickMs).unref();
 await shells.reattach();
 setInterval(() => {
   endLooseRuns(tabs.pages(), terminals);

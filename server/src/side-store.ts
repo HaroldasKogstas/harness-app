@@ -97,7 +97,9 @@ export const sessionTables: SessionTable[] = [
   { table: 'rewind_points', column: 'session_id' },
   { table: 'deleted_sessions', column: 'session_id' },
   { table: 'keep_going', column: 'session_id' },
+  { table: 'keep_warm', column: 'session_id' },
   { table: 'made_names', column: 'session_id' },
+  { table: 'tool_sessions', column: 'session_id' },
 ];
 
 export function addSessionTables(tables: readonly SessionTable[]): void {

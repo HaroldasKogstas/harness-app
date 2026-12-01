@@ -1,0 +1,7 @@
+{
+  "name": "harness",
+  "displayName": "Harness",
+  "version": "1.0.0",
+  "description": "Commands of the Harness for agents: start a Session, find a Session, and run a batch of work as the overseer.",
+  "author": { "name": "Harness" }
+}

@@ -4,7 +4,7 @@ import type { BuildsView } from '@harness/protocol/builds';
 import { draftOwner, draftText, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { keyMap } from '@harness/protocol/keys';
 import { effortFor, effortLevels, newSessionStateOf, NewSessionState, noModels, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type LaunchChange, type ModelList, type ProjectSettings, type SessionFacts, type WorktreeRow } from '@harness/protocol/launch';
-import { keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
+import { findMoveTarget, keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
 import { ElsewhereBanner, programName } from './ElsewhereBanner.tsx';
 import { guardOf, setGuardState } from './session-actions.ts';
 import { trayState } from './tray.ts';
@@ -71,9 +71,13 @@ import { PromptBox, saveDrafts, type PromptBoxProps } from './PromptBox.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { isLive, StateDot, TasksIcon } from './StateDot.tsx';
 import { KeepGoingMark } from './KeepGoingMark.tsx';
+import { KeepWarmMark } from './KeepWarmMark.tsx';
+import { CacheNotice } from './CacheNotice.tsx';
+import { keepWarmForm, keepWarmText, parseKeepWarm, type KeepWarmView } from '@harness/protocol/keep-warm';
 import { useSyncedState } from './synced.ts';
 import { TabStrip, tabDrop, type TabLabel, type TabMarks } from './TabStrip.tsx';
 import { Page, SessionLayout, TerminalPlace, TitleLead, Window } from './Window.tsx';
+import { LogoUpdateProvider, UpdateFailedBar } from './UpdateLogo.tsx';
 import { narrowestMain, sidebarFits, useInnerWidth } from './resize.tsx';
 import { partsIntoLayout } from './railColumns.ts';
 import { appendLeaf, leavesOf, treeOfColumns, type RailNode } from '@harness/protocol/rail-tree';
@@ -333,6 +337,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [projectViews, setProjectViews] = useState<Record<string, ProjectView>>({});
   const [marks, setMarks] = useState<MarksView>({ sessions: {}, projects: {} });
   const [keepGoing, setKeepGoing] = useState<Record<string, KeepGoingView>>({});
+  const [keepWarm, setKeepWarm] = useState<Record<string, KeepWarmView>>({});
   const [projectMenu, setProjectMenu] = useState<{ project: string; at: { x: number; y: number } } | null>(null);
   const [sidebarFilter, setSidebarFilter] = useState('');
   const [engineDefaults, setEngineDefaults] = useState<EngineDefaults>({ model: null, effort: null, permissionMode: null });
@@ -356,7 +361,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [upToEdit, setUpToEdit] = useState<string | null>(null);
   const [infoWords, setInfoWords] = useState<{ sessionId: string; words: WordCounts } | null>(null);
   const [deleting, setDeleting] = useState<{ id: number; sessionIds: string[]; plan: DeletePlan | null } | null>(null);
-  const [moving, setMoving] = useState<string | null>(null);
+  const [moving, setMoving] = useState<{ sessionId: string; folder: string | null } | null>(null);
   const [stopAsk, setStopAsk] = useState<string | null>(null);
   const [presets, setPresets] = useState<WindowPreset[]>([]);
   const [ownPreset, setOwnPreset] = useState<string | null>(null);
@@ -497,6 +502,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         setProjectViews(message.projectViews);
         setMarks(message.marks);
         setKeepGoing(message.keepGoing ?? {});
+        setKeepWarm(message.keepWarm ?? {});
         setEngineDefaults(message.engineDefaults);
         setModels(message.models ?? noModels);
         setAsks(message.asks);
@@ -555,6 +561,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'project-views') setProjectViews(message.views);
       if (message.type === 'marks') setMarks(message.marks);
       if (message.type === 'keep-going') setKeepGoing(message.sessions);
+      if (message.type === 'keep-warm') setKeepWarm(message.sessions);
       if (message.type === 'session-words') setInfoWords({ sessionId: message.sessionId, words: message.words });
       if (message.type === 'notice') notice(message.sessionId, message.text);
       if (message.type === 'delete-plan') {
@@ -887,10 +894,31 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       post({ type: 'keep-going', sessionId, on: arg === 'on' });
       notice(owner, arg === 'on' ? 'Keep going is on.' : 'Keep going is off.');
     },
+    'sessions.keep-warm': (arg, owner) => {
+      if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
+      const args = parseKeepWarm(arg);
+      if (args === null) return notice(owner, keepWarmForm);
+      if (args.action === 'off') {
+        post({ type: 'keep-warm', sessionId, on: false });
+        return notice(owner, 'Keep warm is off.');
+      }
+      if (arg === '' && keepWarm[sessionId] !== undefined) return notice(owner, keepWarmText(keepWarm[sessionId]));
+      const hours = (args.ms ?? settings.keepWarmHours * 3_600_000) / 3_600_000;
+      const minutes = args.minutes ?? settings.keepWarmMinutes;
+      post({ type: 'keep-warm', sessionId, on: true, hours, minutes });
+      notice(owner, `Keep warm is on until ${new Date(Date.now() + hours * 3_600_000).toLocaleString([], hours > 20 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })}, with a ping each ${minutes} minutes while the Session is idle.`);
+    },
     'sessions.rename': (arg, owner) => {
       if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
       if (arg === '') return startRename(sessionId, activeTab?.id ?? null);
       void renameSession(sessionId, arg).then((error) => error !== null && notice(owner, error));
+    },
+    'sessions.move': (arg, owner) => {
+      if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
+      if (arg === '') return setMoving({ sessionId, folder: null });
+      const target = findMoveTarget(arg, projects);
+      if ('error' in target) return notice(owner, target.error);
+      void moveRequest(sessionId, target.folder, true).then((error) => notice(owner, error ?? `The Session moved to ${target.name === target.folder ? target.folder : `${target.name} (${target.folder})`}.`));
     },
   };
   function startRename(id: string, tabId: string | null): void {
@@ -1039,7 +1067,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     }
     const listed = sessions.get(tab.sessionId);
     if (listed === undefined && !sessionsReady) return savedNames[tab.sessionId] ?? { project: null, name: '…' };
-    return { project: listed?.project?.name ?? null, name: listed?.name ?? tab.sessionId.slice(0, 8), ...(listed?.longName === undefined ? {} : { longName: listed.longName }) };
+    const worktree = listed?.worktree == null ? undefined : listed.worktree.split(/[/\\]/).filter(Boolean).at(-1);
+    return { project: listed?.project?.name ?? null, name: listed?.name ?? tab.sessionId.slice(0, 8), ...(listed?.longName === undefined ? {} : { longName: listed.longName }), ...(worktree === undefined ? {} : { worktree }) };
   };
 
   const closeAsking = (tabIds: readonly string[], close: () => void): void => {
@@ -1104,8 +1133,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
 
   const engine = sessionId === null ? undefined : engines[sessionId];
   useEffect(() => setStopAsk(null), [sessionId, turnRuns]);
-  const lastReply = sessionId === null ? null : (facts[sessionId]?.context?.lastReplyAt ?? null);
-  const resumeCold = lastReply !== null && Date.now() - lastReply > 60 * 60 * 1000 && engine?.state !== 'running';
+  const cacheOf = (id: string | null, running: boolean): number | null => {
+    if (id === null || running) return null;
+    const times = [facts[id]?.context?.cacheAt ?? facts[id]?.context?.lastReplyAt ?? null, keepWarm[id]?.cacheAt ?? null].filter((time) => time !== null);
+    return times.length === 0 ? null : Math.max(...times);
+  };
+  const cacheAt = cacheOf(sessionId, engine?.state === 'running');
   const wait = engine?.waits[0];
   const lockedBy = sessionId === null ? undefined : elsewhere[sessionId];
   const cannotResume = sessionId === null ? null : (sessions.get(sessionId)?.imported?.resumeFailed ?? null);
@@ -1114,17 +1147,14 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     post({ type: 'open-session', sessionId: id, newTab: options.newTab, at: to !== undefined && 'target' in to ? to.target : undefined });
   };
 
-  const moveCall = useCallback(
-    (folder: string | null, run: boolean): Promise<string | null> =>
-      new Promise((resolve) => {
-        const call = actionResults.current.size + Date.now();
-        actionResults.current.set(call, resolve);
-        if (moving === null) resolve('No Session to move.');
-        else if (run && folder !== null) post({ type: 'move-run', id: call, sessionId: moving, folder });
-        else post({ type: 'move-check', id: call, sessionId: moving, folder });
-      }),
-    [moving],
-  );
+  const moveRequest = (id: string, folder: string | null, run: boolean): Promise<string | null> =>
+    new Promise((resolve) => {
+      const call = actionResults.current.size + Date.now();
+      actionResults.current.set(call, resolve);
+      if (run && folder !== null) post({ type: 'move-run', id: call, sessionId: id, folder });
+      else post({ type: 'move-check', id: call, sessionId: id, folder });
+    });
+  const moveCall = useCallback((folder: string | null, run: boolean): Promise<string | null> => (moving === null ? Promise.resolve('No Session to move.') : moveRequest(moving.sessionId, folder, run)), [moving]);
   const moveCheck = useCallback((folder: string | null) => moveCall(folder, false), [moveCall]);
 
   const sessionAction = (action: 'open-in-app' | 'show-in-explorer', id: string): Promise<string | null> =>
@@ -1273,6 +1303,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             ...markItems({ session: target.sessionId }, ['pinned', 'unimportant', 'archived']),
             ...seenItems(target.sessionId),
             { id: 'keep-going', label: 'Keep going', checked: keepGoing[target.sessionId] !== undefined, run: () => (post({ type: 'keep-going', sessionId: target.sessionId ?? '', on: keepGoing[target.sessionId ?? ''] === undefined }), null) },
+            { id: 'keep-warm', label: 'Keep warm', checked: keepWarm[target.sessionId] !== undefined, run: () => (post({ type: 'keep-warm', sessionId: target.sessionId ?? '', on: keepWarm[target.sessionId ?? ''] === undefined }), null) },
             { id: 'fork', label: 'Fork', run: (event) => (post({ type: 'fork', source: target.sessionId ?? '', start: { kind: 'end' }, tab: event.ctrlKey ? 'new' : 'here' }), null) },
             {
               id: 'fork-worktree',
@@ -1306,7 +1337,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   { id: 'copy-path', label: 'Copy file path', run: copy(listed.file) },
                   { id: 'show-in-explorer', label: 'Show in Explorer', run: () => sessionAction('show-in-explorer', listed.sessionId) },
                   { id: 'open-in-app', label: 'Open in the Claude app', run: () => sessionAction('open-in-app', listed.sessionId) },
-                  { id: 'move-to-project', label: 'Move to Project…', ...offOf(deleteGuard(listed.sessionId)), run: () => (setMoving(listed.sessionId), null) },
+                  { id: 'move-to-project', label: 'Move to Project…', ...offOf(deleteGuard(listed.sessionId)), run: () => (setMoving({ sessionId: listed.sessionId, folder: null }), null) },
                   {
                     id: 'info',
                     label: 'Info',
@@ -1464,10 +1495,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               />
   );
   const viewOf = (tab: Tab | undefined, focused: boolean) => {
-    if (focused) return { sessionId, page, terminalTab, draftTab, engine, wait, lockedBy, cannotResume, resumeCold, inFallback, paneOpen, paneFill, sidePane, sessionPane, terminalPane, sessionTerminals, box, pasteSlot, cardHandlers, replies };
+    if (focused) return { sessionId, page, terminalTab, draftTab, engine, wait, lockedBy, cannotResume, cacheAt, inFallback, paneOpen, paneFill, sidePane, sessionPane, terminalPane, sessionTerminals, box, pasteSlot, cardHandlers, replies };
     const id = tab?.sessionId ?? null;
     const tabEngine = id === null ? undefined : engines[id];
-    const repliedAt = id === null ? null : (facts[id]?.context?.lastReplyAt ?? null);
     return {
       sessionId: id,
       page: tab?.page ?? null,
@@ -1477,7 +1507,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       wait: tabEngine?.waits[0],
       lockedBy: id === null ? undefined : elsewhere[id],
       cannotResume: id === null ? null : (sessions.get(id)?.imported?.resumeFailed ?? null),
-      resumeCold: repliedAt !== null && Date.now() - repliedAt > 60 * 60 * 1000 && tabEngine?.state !== 'running',
+      cacheAt: cacheOf(id, tabEngine?.state === 'running'),
       inFallback: false,
       paneOpen: false,
       paneFill: false,
@@ -1490,7 +1520,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     };
   };
   const held = new Map((tabs?.tabs ?? []).flatMap((tab) => (tab.sessionId === null ? [] : [[tab.sessionId, tab.id] as const])));
-  const tabFacts = JSON.stringify([...(tabs?.tabs ?? []), ...(tabs?.closed ?? [])].map((tab) => [labelOf(tab), tab.sessionId === null || tab.page !== null ? null : [states[tab.sessionId] ?? null, elsewhere[tab.sessionId] ?? null, fallbacks.includes(tab.sessionId), keepGoing[tab.sessionId] ?? null]]));
+  const tabFacts = JSON.stringify([...(tabs?.tabs ?? []), ...(tabs?.closed ?? [])].map((tab) => [labelOf(tab), tab.sessionId === null || tab.page !== null ? null : [states[tab.sessionId] ?? null, elsewhere[tab.sessionId] ?? null, fallbacks.includes(tab.sessionId), keepGoing[tab.sessionId] ?? null, keepWarm[tab.sessionId] ?? null]]));
   const tabLabel = useMemo(() => labelOf, [tabFacts]);
   const activeLabel = activeTab === undefined ? null : tabLabel(activeTab);
   const activeIcon = windowIcon(activeTab?.page == null ? null : extensions.pages.find((item) => item.id === activeTab.page?.id)?.icon, presets.find((preset) => preset.id === ownPreset)?.icon);
@@ -1515,7 +1545,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             ? {}
             : {
                 dot: isLive(states[tab.sessionId]) ? <StateDot state={states[tab.sessionId]} tasks={false} /> : null,
-                icons: states[tab.sessionId]?.tasks === true || elsewhere[tab.sessionId] !== undefined || fallbacks.includes(tab.sessionId) || keepGoing[tab.sessionId] !== undefined ? (
+                icons: states[tab.sessionId]?.tasks === true || elsewhere[tab.sessionId] !== undefined || fallbacks.includes(tab.sessionId) || keepGoing[tab.sessionId] !== undefined || keepWarm[tab.sessionId] !== undefined ? (
                   <>
                     {states[tab.sessionId]?.tasks === true && <TasksIcon />}
                     {(elsewhere[tab.sessionId] !== undefined || fallbacks.includes(tab.sessionId)) && (
@@ -1524,6 +1554,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                       </span>
                     )}
                     <KeepGoingMark view={keepGoing[tab.sessionId]} />
+                    <KeepWarmMark view={keepWarm[tab.sessionId]} />
                   </>
                 ) : undefined,
               },
@@ -1632,6 +1663,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         'sounds.mute': () => requestMute('toggle'),
       }}
     >
+      <LogoUpdateProvider view={builds} onUpdate={() => post({ type: 'build-update' })} onOpenUpdates={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'updates' } } })}>
       <Window
         logoDot={logoDot}
         logoIcon={activeIcon}
@@ -1668,6 +1700,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                 {settingsNotice ?? extensionNotice}
               </p>
             )}
+            <UpdateFailedBar />
             {problems.map((problem, index) => (
               <p key={index} role="alert" className="rounded-[3px] border border-red px-4 py-2 text-red">
                 {problem}
@@ -1715,9 +1748,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               onRename={finishRename}
               inTerminal={new Set(fallbacks)}
               keepGoing={keepGoing}
+              keepWarm={keepWarm}
               view={settings}
               marks={marks}
               onPinOrder={(ids) => post({ type: 'pin-order', sessions: ids })}
+              onMoveDrop={(id, folder) => setMoving({ sessionId: id, folder })}
               onProjectMenu={(project, at) => setProjectMenu({ project, at })}
               onNewSessionHere={(project) => post({ type: 'tab-new-session', folder: project })}
               onProjectOrder={(projects) => {
@@ -1771,7 +1806,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             }
             render={(group, focused) => {
               const activeTab = tabs.tabs.find((tab) => tab.id === group.active);
-              const { sessionId, page, terminalTab, draftTab, engine, wait, lockedBy, cannotResume, resumeCold, inFallback, paneOpen, paneFill, sidePane, sessionPane, terminalPane, sessionTerminals, box, pasteSlot, cardHandlers, replies } = viewOf(activeTab, focused);
+              const { sessionId, page, terminalTab, draftTab, engine, wait, lockedBy, cannotResume, cacheAt, inFallback, paneOpen, paneFill, sidePane, sessionPane, terminalPane, sessionTerminals, box, pasteSlot, cardHandlers, replies } = viewOf(activeTab, focused);
               const railProps = {
                 railShown: !railHidden && !split,
                 overlay: railOverlay && !split,
@@ -1923,7 +1958,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                       handlers={cardHandlers}
                       items={[
                         ...(asks[activeTab.id] === undefined ? [] : [<AskCard key="ask" ask={asks[activeTab.id] as Ask} onAnswer={(yes, wait) => post({ type: 'ask-answer', tab: activeTab.id, yes, ...(wait === true ? { wait } : {}) })} />]),
-                        ...(resumeCold ? [<p key="resume" data-testid="resume-warning" className="rounded-[3px] border border-line2 bg-raised px-3 py-1.5 text-[12.5px] text-muted">This Session last replied more than 1 hour ago. The next Prompt reads its {tokens(facts[sessionId]?.context?.size ?? 0)} tokens of context with no cache.</p>] : []),
+                        ...(cacheAt === null ? [] : [<CacheNotice key={`cache-${sessionId}`} cacheAt={cacheAt} size={facts[sessionId]?.context?.size ?? 0} warm={keepWarm[sessionId]} onKeepWarm={() => post({ type: 'keep-warm', sessionId, on: true })} />]),
                         ...(cuts[sessionId] === undefined ? [] : [<ContinueBanner key="continue" cutAt={cuts[sessionId]} answer={`${notices[sessionId]?.length ?? 0}|${engine?.state ?? ''}|${asks[activeTab.id]?.kind ?? ''}|${reconnecting}`} onContinue={() => post({ type: 'continue', sessionId })} />]),
                         ...(limitNotices[sessionId]?.asked === true || (states[sessionId]?.limitWait !== undefined && limitNotices[sessionId]?.waited !== states[sessionId]?.limitWait)
                           ? [<LimitNotice key="limit" name={states[sessionId]?.limitName ?? null} resetsAt={states[sessionId]?.limitWait ?? null} onWait={() => setLimitNotices((current) => ({ ...current, [sessionId]: { asked: false, waited: states[sessionId]?.limitWait ?? null } }))} />]
@@ -2030,6 +2065,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           />
         )}
       </Window>
+      </LogoUpdateProvider>
       {zoomBadge}
       {menu !== null && menuOf(menu).length > 0 && <SessionMenu groups={menuOf(menu)} at={menu.at} onClose={() => setMenu(null)} />}
       <LargeViewHost />
@@ -2049,6 +2085,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             editor: (file, line) => pathAction('open-in-editor', file, line),
             attach: (id, file) => post({ type: 'attach-mention', sessionId: id, path: file }),
             copy: copyText,
+            copyFile: (file) => bridge()?.copyFile?.(file) ?? Promise.resolve('Copy needs the Harness window.'),
             show: (file) => pathAction('show-in-explorer', file, null),
           })}
           at={fileMenu.at}
@@ -2096,8 +2133,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           onClose={() => setShortcutFor(null)}
         />
       )}
-      {moving !== null && sessions.get(moving) !== undefined && (
-        <MoveDialog key={moving} session={sessions.get(moving) as ListedSession} projects={projects} check={moveCheck} onMove={(folder) => moveCall(folder, true)} {...(bridge()?.pickFolder === undefined ? {} : { onBrowse: bridge()?.pickFolder })} onClose={() => setMoving(null)} />
+      {moving !== null && sessions.get(moving.sessionId) !== undefined && (
+        <MoveDialog key={`${moving.sessionId}:${moving.folder ?? ''}`} session={sessions.get(moving.sessionId) as ListedSession} projects={projects} target={moving.folder} check={moveCheck} onMove={(folder) => moveCall(folder, true)} {...(bridge()?.pickFolder === undefined ? {} : { onBrowse: bridge()?.pickFolder })} onClose={() => setMoving(null)} />
       )}
       {deleting !== null && <DeleteConfirm plan={deleting.plan} onConfirm={() => post({ type: 'delete-run', id: deleting.id, sessionIds: deleting.sessionIds })} onClose={() => setDeleting(null)} />}
       {rewindMenu !== null && (

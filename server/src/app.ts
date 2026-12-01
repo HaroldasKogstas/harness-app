@@ -47,8 +47,9 @@ import type { Tabs, TabStore } from './tabs.ts';
 import type { WindowPresets } from './window-presets.ts';
 import type { Marks } from './marks.ts';
 import type { KeepGoing } from './keep-going.ts';
+import type { KeepWarm } from './keep-warm.ts';
 import type { Deletes } from './deletes.ts';
-import type { Moves } from './moves.ts';
+import { moveTargetOf, type Moves } from './moves.ts';
 import { noWords, type WordCounts } from '@harness/protocol/usage';
 import type { Seen } from './states/seen.ts';
 import type { FolderTrust } from './trust.ts';
@@ -59,6 +60,7 @@ import type { OpenElsewhere } from './elsewhere.ts';
 import type { Shutdown } from './shutdown.ts';
 import { folderFacts, makeWorktree, shortName, type WorktreeRecord } from './worktrees.ts';
 import { withoutCommand } from './sessions/facts.ts';
+import { cappedMode, startRefusal, trustRefusal, type NewSessionInput, type Started, type ToolSessions } from './agent-tools.ts';
 import { gitWorktrees } from './git/git-facts.ts';
 import type { ProjectSettingsStore } from './project-settings.ts';
 import type { LastUsedStore } from './last-used.ts';
@@ -76,7 +78,7 @@ import { emptyTerminals } from '@harness/protocol/terminals';
 import { serveGitBlob } from './git/blob.ts';
 import type { GitHelper } from './git/helper.ts';
 
-export type EngineServer = { port: number; continueCuts(attached: ReadonlySet<string>): void; resume(sessionId: string, text?: string, from?: 'harness'): void; close(): Promise<void> };
+export type EngineServer = { port: number; continueCuts(attached: ReadonlySet<string>): void; resume(sessionId: string, text?: string, from?: 'harness'): void; notice(sessionId: string, text: string): void; startSession(input: NewSessionInput, caller: string): Promise<Started | { refused: string }>; close(): Promise<void> };
 
 export type EngineServerOptions = {
   port: number;
@@ -126,6 +128,7 @@ export type EngineServerOptions = {
   limits: Pick<LimitReadings, 'latest' | 'subscribe' | 'windowShown'>;
   limitHits: { subscribe(listener: (event: LimitHitEvent) => void): () => void };
   keepGoing?: Pick<KeepGoing, 'set' | 'views' | 'subscribe' | 'request'>;
+  keepWarm?: Pick<KeepWarm, 'set' | 'views' | 'subscribe'>;
   terminals?: Terminals;
   dialogs?: Dialogs;
   fallbacks?: Fallbacks;
@@ -149,6 +152,7 @@ export type EngineServerOptions = {
   startLimitMs?: number;
   testSlowMs?: number;
   sessionsReady?: Promise<void>;
+  toolSessions?: ToolSessions;
 };
 
 const chatFileMax = 50 * 1024 * 1024;
@@ -541,6 +545,59 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
   }
 
+  let toolStarts = 0;
+
+  async function startSession(input: NewSessionInput, caller: string): Promise<Started | { refused: string }> {
+    const toolSessions = options.toolSessions;
+    if (toolSessions === undefined) return { refused: 'This engine server starts no Sessions for tools.' };
+    const refusal = startRefusal({ fromTool: toolSessions.fromTool(caller), working: toolStarts + toolSessions.all().filter((id) => engines.get(id)?.busy() === true).length });
+    if (refusal !== null) return { refused: refusal };
+    toolStarts += 1;
+    try {
+      return await startToolSession(toolSessions, input, caller);
+    } finally {
+      toolStarts -= 1;
+    }
+  }
+
+  async function startToolSession(toolSessions: ToolSessions, input: NewSessionInput, caller: string): Promise<Started | { refused: string }> {
+    const callerLaunch = launchOf(caller);
+    const target = input.folder === undefined || input.folder.trim() === '' ? { folder: callerLaunch.cwd, name: callerLaunch.cwd } : moveTargetOf(input.folder, sessions.list());
+    if ('error' in target) return { refused: target.error };
+    const folder = path.resolve(target.folder);
+    if (!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return { refused: `The folder ${folder} does not exist. Give a folder that exists, or the name of a Project of the Sidebar.` };
+    const facts = await folderFacts(folder);
+    const project = facts.repo ?? folder;
+    if (folderTrust.needsAsk(folder, project)) return { refused: trustRefusal(project) };
+    if (input.worktree === true && !facts.git) return { refused: `${folder} is not a git repo, so it cannot have a worktree. Call new_session without worktree.` };
+    const state = { ...newSessionStateOf(undefined), folder, name: input.name ?? '', model: input.model ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null };
+    const resolved = newSessions.launchOf(state, defaultsFor(project));
+    let launch: LaunchOptions = { ...resolved, permissionMode: cappedMode(engines.get(caller)?.view().mode ?? callerLaunch.permissionMode, resolved.permissionMode) };
+    const notes: string[] = [];
+    let place: { folder: string; branch: string } | null = null;
+    if (input.worktree === true) {
+      try {
+        place = await makeWorktree(folder, shortName(input.name ?? input.prompt, randomBytes(3).toString('hex')));
+      } catch (error) {
+        return { refused: `The worktree failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      launch = { ...launch, cwd: place.folder };
+      if (facts.unity) notes.push('This is a Unity Project: the new worktree makes Unity import the full Library again.');
+    }
+    const session = engines.start(launch);
+    toolSessions.mark(session.id, caller);
+    if (!session.send([{ kind: 'text', text: input.prompt }])) return { refused: 'The Engine did not take the Prompt. Try again.' };
+    launches.save(session.id, launch);
+    if (launch.title == null) session.generateTitle(withoutCommand(input.prompt));
+    if (place !== null) worktrees.record(place.folder, place.branch, session.id);
+    if (settingsOf(project).startCommand !== null) {
+      notes.push('The Start command of the Project runs now.');
+      void runStartIn(launch.cwd).then((done) => notice(session.id, done.text));
+    }
+    if (input.openTab !== false) tabs.openBeside(session.id, caller);
+    return { sessionId: session.id, name: launch.title, folder: launch.cwd, worktree: place?.branch ?? null, notes };
+  }
+
   const failFork = (tabs: Tabs, error: unknown): void => setAsk(tabs.state().active, { ask: { kind: 'error', text: `The Fork failed: ${error instanceof Error ? error.message : String(error)}` }, answered: [], run: () => {} });
 
   async function forkIntoWorktree(tabs: Tabs, message: Extract<ClientMessage, { type: 'fork' }>, answered: Array<'trust' | 'unity'>): Promise<void> {
@@ -868,6 +925,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       presets: options.presets?.list() ?? [],
       panes: options.panes?.all() ?? {},
       keepGoing: options.keepGoing?.views() ?? {},
+      keepWarm: options.keepWarm?.views() ?? {},
     });
     for (const terminal of options.terminals?.state().terminals ?? []) send({ type: 'terminal-output', id: terminal.id, data: options.terminals?.output(terminal.id) ?? '', replay: true });
     const unsubscribers = [
@@ -911,6 +969,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       projectViews.subscribe((views) => send({ type: 'project-views', views })),
       options.marks?.subscribe((marks) => send({ type: 'marks', marks })) ?? (() => {}),
       options.keepGoing?.subscribe((views) => send({ type: 'keep-going', sessions: views })) ?? (() => {}),
+      options.keepWarm?.subscribe((views) => send({ type: 'keep-warm', sessions: views })) ?? (() => {}),
       (() => {
         const sendBuilds = (): void => send({ type: 'builds', builds: buildsView() });
         buildWatchers.add(sendBuilds);
@@ -1352,6 +1411,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         options.marks?.set(message.target, message.mark, message.on);
       } else if (message.type === 'keep-going') {
         options.keepGoing?.set(message.sessionId, message.on);
+      } else if (message.type === 'keep-warm') {
+        options.keepWarm?.set(message.sessionId, message.on, message.hours, message.minutes);
       } else if (message.type === 'zoom') {
         const next = stepZoom(settings.current().zoom, message.step);
         settings.change({ zoom: next });
@@ -1453,6 +1514,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   return {
     port,
+    notice,
     continueCuts(attached) {
       options.queues.release(attached);
       void Promise.resolve(registry.ready).then(() => {
@@ -1468,6 +1530,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       });
     },
     resume: goOn,
+    startSession,
     async close() {
       stopBuilds?.();
       for (const client of wss.clients) client.terminate();

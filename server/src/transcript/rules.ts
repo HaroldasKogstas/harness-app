@@ -1,8 +1,11 @@
 import type { LineKind, Turn, TranscriptLine } from '@harness/extension-api';
+import { isPingContent } from '@harness/protocol/keep-warm';
 
 type RuleLine = Pick<TranscriptLine, 'kind' | 'stopReason' | 'content'>;
 
 export const turnStarts = new Set<LineKind>(['prompt', 'peer', 'cross-session', 'scheduled', 'auto-continuation', 'coordinator', 'user']);
+
+export const isPingLine = (line: { kind: LineKind; content?: unknown }): boolean => (line.kind === 'prompt' || line.kind === 'user') && isPingContent(line.content);
 
 export const lostParent = (line: Pick<TranscriptLine, 'parent' | 'isSidechain'>, has: (uuid: string) => boolean): boolean =>
   line.isSidechain !== true && line.parent !== null && !has(line.parent);

@@ -56,13 +56,14 @@ export function harnessRow(event: HarnessEvent): { text: string; key: string; ta
       return { text: event.detail, key: `settings:${event.at}:${event.detail}`, target: 'settings' };
     case 'keep-going':
       return { text: event.detail, key: `keep-going:${event.sessionId}:${event.at}`, target: null };
+    case 'keep-warm':
+      return { text: event.detail, key: `keep-warm:${event.sessionId}:${event.at}`, target: null };
     default:
       return { text: event.detail, key: `format-changed:${event.format}:${event.at}`, target: place };
   }
 }
 
 export const reminderMs = 10 * 60 * 1000;
-export const muteMs = 60 * 60 * 1000;
 const alertsKept = 50;
 const audio = new RegExp(`\\.(${audioTypes.join('|')})$`, 'i');
 
@@ -317,7 +318,7 @@ export default defineServer(
 
     async function harness(event: HarnessEvent): Promise<void> {
       const row = harnessRow(event);
-      await add('harness', event.kind === 'keep-going' ? event.sessionId : null, event.at, row.text, { key: row.key, target: row.target });
+      await add('harness', event.kind === 'keep-going' || event.kind === 'keep-warm' ? event.sessionId : null, event.at, row.text, { key: row.key, target: row.target });
     }
 
     async function follow(sessionId: string, state: SessionState): Promise<void> {
@@ -551,7 +552,7 @@ export default defineServer(
           return { path: made };
         },
         mute: async ({ on, minutes }) => {
-          const until = !on ? null : minutes === null ? muteForever : Date.now() + (minutes === undefined ? muteMs : minutes * 60_000);
+          const until = !on ? null : minutes === null || minutes === undefined ? muteForever : Date.now() + minutes * 60_000;
           if (until === null) await store.run("DELETE FROM ext_inbox_marks WHERE name = 'mute_until'");
           else await store.run("INSERT INTO ext_inbox_marks (name, value) VALUES ('mute_until', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", [until]);
           api.changed('muted');

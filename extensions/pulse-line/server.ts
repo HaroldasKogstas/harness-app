@@ -44,7 +44,9 @@ export default defineServer(shared, (api) => {
     if (files.size > keptFiles) files.delete(files.keys().next().value ?? event.file.path);
     const replies = repliesOf(file, event.lines, now - historyMs);
     if (event.file.kind === 'transcript' && streamed.has(event.file.sessionId)) return;
-    for (const reply of replies) take(event.file.sessionId, { kind: 'reply', at: now, ...reply });
+    if (replies.length === 0) return;
+    const tokens = replies.reduce((total, reply) => total + reply.tokens, 0);
+    take(event.file.sessionId, { kind: 'reply', at: now, tokens, from: Math.min(...replies.map((reply) => reply.from)), to: Math.max(...replies.map((reply) => reply.to)) });
   });
   api.core.states.subscribe((event) => {
     if (event.type !== 'session-state') return;

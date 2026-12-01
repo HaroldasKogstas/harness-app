@@ -34,27 +34,64 @@ describe('the rate rule of the Pulse line', () => {
     ]);
   });
 
-  it('puts each thinking estimate into the time since the estimate before, and the first one into at most 1.2 s after its block opens', () => {
-    const state = run([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 400, tokens: 50 }, { kind: 'estimate', at: 1600, tokens: 150 }, { kind: 'estimate', at: 5000, tokens: 120 }], -1000);
-    const series = seriesOf(state, 6000);
+  it('draws each thinking estimate from the time when it comes, at the rate of the time since the estimate before, and the first one at the rate of 1.2 s', () => {
+    const state = run([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 400, tokens: 60 }, { kind: 'estimate', at: 1600, tokens: 150 }, { kind: 'estimate', at: 5000, tokens: 170 }], -1000);
+    const series = seriesOf(state, 7000);
     const at = (time: number): number => pointsOf(series).get(time) ?? Number.NaN;
-    expect(tokensOf(series)).toBeCloseTo(320, 0);
-    expect(at(0)).toBe(0);
-    expect(at(1500)).toBeCloseTo(125, 0);
-    expect(at(4000)).toBeCloseTo(120 / 3.4, 0);
-    expect(at(5500)).toBe(0);
+    expect(at(250)).toBe(0);
+    expect(at(1500)).toBeCloseTo(50, 0);
+    expect(at(2500)).toBeCloseTo(125, 0);
+    expect(at(4000)).toBe(0);
+    expect(at(6000)).toBeCloseTo(50, 0);
+    expect(at(7000)).toBe(0);
   });
 
-  it('puts a reply of a subagent evenly into the time that it covers, at the mean rate, and keeps only the share of the history', () => {
+  it('never changes a value that it has shown: an exact count, a reply, and the end only add a spike and a mark at the time when they come', () => {
+    const events: PulseEvent[] = [{ kind: 'running', at: 0 }, { kind: 'message', at: 400 }, { kind: 'thinking', at: 500, open: true }, { kind: 'estimate', at: 1500, tokens: 80 }, { kind: 'estimate', at: 2500, tokens: 90 }, { kind: 'thinking', at: 3000, open: false }];
+    for (let at = 3100; at < 6000; at += 70) events.push({ kind: 'chars', at, chars: 11 });
+    events.push({ kind: 'tool', at: 6100, name: 'Bash' }, { kind: 'tokens', at: 6200, tokens: 2000, thinking: 1300 }, { kind: 'reply', at: 7000, tokens: 450, from: 1000, to: 6900 }, { kind: 'tool', at: 9000, name: null });
+    events.push({ kind: 'message', at: 9500 });
+    for (let at = 9600; at < 12_000; at += 40) events.push({ kind: 'chars', at, chars: 30 });
+    events.push({ kind: 'tokens', at: 12_100, tokens: 300 }, { kind: 'reply', at: 12_300, tokens: 90, from: 12_300, to: 12_300 }, { kind: 'end', at: 12_500 });
+    const checks = [1200, 2000, 2600, 4000, 6150, 6210, 6600, 7010, 8000, 10_500, 12_200, 12_310, 12_400, 14_000, 20_000];
+    let state = startPulse(0);
+    let index = 0;
+    const shown: PulseSeries[] = [];
+    for (const check of checks) {
+      while (index < events.length && (events[index]?.at ?? Infinity) <= check) state = nextPulse(state, events[index++] as PulseEvent);
+      shown.push(seriesOf(state, check));
+    }
+    shown.forEach((earlier, at) => {
+      for (const later of shown.slice(at + 1)) {
+        const points = pointsOf(later);
+        for (const [time, rate] of pointsOf(earlier)) if (points.has(time)) expect(points.get(time)).toBe(rate);
+        expect(later.marks).toEqual(expect.arrayContaining(earlier.marks));
+        for (const span of earlier.spans) {
+          const same = later.spans.find((each) => each.from === span.from && each.label === span.label);
+          expect(same).toBeDefined();
+          if (span.to !== null) expect(same?.to).toBe(span.to);
+          else expect(same?.to ?? Infinity).toBeGreaterThanOrEqual(earlier.end);
+        }
+      }
+    });
+    expect(shown.at(-1)?.marks).toEqual([
+      { at: 6200, tokens: 1130 },
+      { at: 7000, tokens: 450 },
+      { at: 12_300, tokens: 90 },
+    ]);
+  });
+
+  it('shows a late count as one short spike at the time when it comes, as high as its mean rate, and one mark with its count', () => {
     const before = run([{ kind: 'tool', at: 0, name: 'Agent', id: 'a' }], 0);
-    const series = seriesOf(nextPulse(before, { kind: 'reply', at: 10_000, tokens: 600, from: 4000, to: 10_000 }), 10_250);
-    const at = (time: number): number => pointsOf(series).get(time) ?? Number.NaN;
-    expect(tokensOf(series)).toBeCloseTo(600, 0);
-    for (const time of [4500, 7000, 10_000]) expect(at(time)).toBeCloseTo(100, 0);
-    expect(at(4000)).toBe(0);
-    const long = seriesOf(run([{ kind: 'reply', at: 90_000, tokens: 6000, from: 30_000, to: 90_000 }], 90_000), 90_250);
-    expect(Math.max(...long.rates)).toBeCloseTo(100, 0);
-    expect(long.rates[1]).toBeCloseTo(100, 0);
+    const series = seriesOf(nextPulse(before, { kind: 'reply', at: 10_100, tokens: 600, from: 4000, to: 10_000 }), 12_000);
+    const points = [...pointsOf(series)].filter(([, rate]) => rate > 0);
+    expect(points).toEqual([
+      [10_250, 100],
+      [10_500, 100],
+    ]);
+    expect(series.marks).toEqual([{ at: 10_100, tokens: 600 }]);
+    const quick = seriesOf(run([{ kind: 'reply', at: 500, tokens: 40, from: 500, to: 500 }]), 2000);
+    expect(Math.max(...quick.rates)).toBe(40);
   });
 
   it('names what the Session does while it gives no output: waiting until the model shows work, thinking, the tool that runs, and nothing at the end', () => {
@@ -103,30 +140,28 @@ describe('the rate rule of the Pulse line', () => {
     expect(next.tokens[5]).toBeCloseTo(10);
   });
 
-  it('draws the hidden thinking that the estimates did not give from the exact count on, and nothing when all output streamed', () => {
-    const after = (events: PulseEvent[]): number => tokensOf(seriesOf(run(events), 20_000)) - tokensOf(seriesOf(run(events.slice(0, -1)), 20_000));
-    expect(after([{ kind: 'message', at: 0 }, { kind: 'chars', at: 100, chars: 40 }, { kind: 'tokens', at: 200, tokens: 60 }])).toBeCloseTo(0);
-    expect(after([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'thinking', at: 50, open: false }, { kind: 'chars', at: 100, chars: 40 }, { kind: 'tokens', at: 200, tokens: 60 }])).toBeCloseTo(50, 0);
-    expect(after([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 500, tokens: 300 }, { kind: 'thinking', at: 900, open: false }, { kind: 'tokens', at: 1000, tokens: 420, thinking: 400 }])).toBeCloseTo(100, 0);
-    expect(after([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 500, tokens: 600 }, { kind: 'thinking', at: 900, open: false }, { kind: 'tokens', at: 1000, tokens: 420, thinking: 400 }])).toBeCloseTo(0);
-    const tail = run([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 1000, tokens: 100 }, { kind: 'thinking', at: 2000, open: false }, { kind: 'chars', at: 3000, chars: 40 }, { kind: 'tokens', at: 4000, tokens: 310, thinking: 300 }]);
-    const points = pointsOf(seriesOf(tail, 5000));
-    expect(points.get(2000)).toBeCloseTo(100, 0);
-    expect(points.get(2750)).toBe(0);
+  it('shows the hidden thinking that the estimates did not give as a mark at the exact count, and nothing when all output streamed', () => {
+    const marks = (events: PulseEvent[]): PulseSeries['marks'] => seriesOf(run(events), 20_000).marks;
+    expect(marks([{ kind: 'message', at: 0 }, { kind: 'chars', at: 100, chars: 40 }, { kind: 'tokens', at: 200, tokens: 60 }])).toEqual([]);
+    expect(marks([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'thinking', at: 50, open: false }, { kind: 'chars', at: 100, chars: 40 }, { kind: 'tokens', at: 200, tokens: 60 }])).toEqual([{ at: 200, tokens: 50 }]);
+    expect(marks([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 500, tokens: 300 }, { kind: 'thinking', at: 900, open: false }, { kind: 'tokens', at: 1000, tokens: 420, thinking: 400 }])).toEqual([{ at: 1000, tokens: 100 }]);
+    expect(marks([{ kind: 'message', at: 0 }, { kind: 'thinking', at: 0, open: true }, { kind: 'estimate', at: 500, tokens: 600 }, { kind: 'thinking', at: 900, open: false }, { kind: 'tokens', at: 1000, tokens: 420, thinking: 400 }])).toEqual([]);
   });
 
-  it('keeps 30 s of history and drops the older buckets and spans', () => {
+  it('keeps 30 s of history and drops the older buckets, marks, and spans', () => {
     const state = run([{ kind: 'tool', at: 0, name: 'Bash' }, { kind: 'tool', at: 100, name: null }, { kind: 'chars', at: 0, chars: 40 }, { kind: 'end', at: 200 }, { kind: 'chars', at: historyMs + 5000, chars: 4 }]);
     expect(state.tokens).toHaveLength(historyMs / step);
     expect(sum(state.tokens)).toBeCloseTo(1);
     expect(state.spans).toEqual([]);
+    expect(run([{ kind: 'reply', at: 100, tokens: 50, from: 0, to: 100 }, { kind: 'chars', at: historyMs + 5000, chars: 4 }]).marks).toEqual([]);
   });
 
-  it('adds the lines of all Sessions, and counts the busy ones', () => {
+  it('adds the lines and the marks of all Sessions, and counts the busy ones', () => {
     const one = run([{ kind: 'running', at: 0 }, { kind: 'message', at: 0 }, { kind: 'chars', at: 100, chars: 40 }]);
     const two = run([{ kind: 'reply', at: 600, tokens: 20, from: 600, to: 600 }, { kind: 'chars', at: 700, chars: 20 }], 500);
     const all = sumOf([one, two], 2000);
     expect(sum(all.rates)).toBeCloseTo(sum(seriesOf(one, 2000).rates) + sum(seriesOf(two, 2000).rates));
+    expect(all.marks).toEqual([{ at: 600, tokens: 20 }]);
     expect(all.busy).toBe(1);
     expect(sumOf([], 1000).rates.every((rate) => rate === 0)).toBe(true);
   });

@@ -68,9 +68,10 @@ static class ExplorerWindow
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "copy") return CopyToClipboard(args[1]);
         if (args.Length != 3)
         {
-            Console.Error.WriteLine("Use: explorer-window <folder> <explorer arguments> <front|back>");
+            Console.Error.WriteLine("Use: explorer-window <folder> <explorer arguments> <front|back>, or explorer-window copy <path>");
             return 2;
         }
         SetProcessDpiAwarenessContext(new IntPtr(-4));
@@ -123,6 +124,23 @@ static class ExplorerWindow
         normal = NormalOf(found);
         output.WriteLine(string.Format(CultureInfo.InvariantCulture, "{{\"done\":true,\"ok\":{0},\"front\":{1},\"visible\":{2},\"minimized\":{3},\"fixes\":{4},\"ms\":{5},\"x\":{6},\"y\":{7},\"width\":{8},\"height\":{9}}}", Flag(Right(found, x, y, width, height, front, minimize)), Flag(IsWindowVisible(found) && !IsIconic(found) && GetForegroundWindow() == found), Flag(IsWindowVisible(found)), Flag(IsIconic(found)), fixes, clock.ElapsedMilliseconds, normal.Left, normal.Top, normal.Right - normal.Left, normal.Bottom - normal.Top));
         output.Flush();
+        return 0;
+    }
+
+    static int CopyToClipboard(string file)
+    {
+        if (!File.Exists(file) && !Directory.Exists(file)) return 1;
+        var data = new System.Windows.Forms.DataObject();
+        data.SetFileDropList(new System.Collections.Specialized.StringCollection { file });
+        data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(1)));
+        try
+        {
+            System.Windows.Forms.Clipboard.SetDataObject(data, true, 10, 100);
+        }
+        catch (ExternalException)
+        {
+            return 1;
+        }
         return 0;
     }
 

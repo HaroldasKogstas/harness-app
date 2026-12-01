@@ -10,6 +10,7 @@ import path from 'node:path';
 import {
   query,
   type AccountInfo,
+  type McpSdkServerConfigWithInstance,
   type ModelInfo,
   type PermissionMode,
   type ElicitationRequest,
@@ -29,6 +30,7 @@ import type { ChatLive } from '@harness/protocol/chat';
 import { liveOf, nextLive, startLive, type LiveState } from './chat/live-turn.ts';
 import { draftText, fileKind, isShell, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { mentionText } from '@harness/protocol/mentions';
+import { isKeepWarmPing } from '@harness/protocol/keep-warm';
 import { permissionModes, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
 import type { FormField, PendingWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
 import type { ContextUsage } from './context.ts';
@@ -39,6 +41,7 @@ import type { SlashCommand } from '@harness/protocol/slash';
 import { toolWaitKind, type HarnessStateInput } from './states/session-states.ts';
 import { callEach } from './listeners.ts';
 import { targetOf, waitText } from './wait-text.ts';
+import { harnessServerName } from './agent-tools.ts';
 
 export type DialogChange = { kind: 'reload' } | { kind: 'mcp'; server: string } | { kind: 'login' };
 
@@ -81,6 +84,8 @@ export type SessionOptions = {
   cut?: number;
   allowedTools?: string[];
   appendSystemPrompt?: string;
+  plugin?: string;
+  tools?: { server: (sessionId: string) => McpSdkServerConfigWithInstance; quiet: readonly string[] };
   records: Pick<TurnRecords, 'start' | 'tool' | 'end'>;
   onCut: (sessionId: string) => void;
   onGone?: (sessionId: string) => void;
@@ -374,7 +379,7 @@ export function createSession(options: SessionOptions): Session {
 
   function begin(text: string): void {
     emit({ type: 'prompt', text });
-    state.prompt();
+    state.prompt(isKeepWarmPing(text));
     setLive(startLive(Date.now()));
     options.records.start(sessionId);
   }
@@ -465,6 +470,8 @@ export function createSession(options: SessionOptions): Session {
         cwd: options.cwd,
         ...(resume === undefined ? { sessionId } : { resume, ...(options.resumeAt === undefined ? {} : { resumeSessionAt: options.resumeAt }) }),
         ...(options.allowedTools === undefined || options.allowedTools.length === 0 ? {} : { allowedTools: options.allowedTools }),
+        ...(options.plugin === undefined ? {} : { plugins: [{ type: 'local' as const, path: options.plugin }], pluginDelivery: 'initialize' as const }),
+        ...(options.tools === undefined ? {} : { mcpServers: { [harnessServerName]: options.tools.server(sessionId) } }),
         ...(options.appendSystemPrompt === undefined ? {} : { extraArgs: { 'append-system-prompt': options.appendSystemPrompt } }),
         env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }) },
         settingSources: ['user', 'project', 'local'],
@@ -476,6 +483,7 @@ export function createSession(options: SessionOptions): Session {
         ...(options.launch?.additionalDirectories === undefined || options.launch.additionalDirectories.length === 0 ? {} : { additionalDirectories: options.launch.additionalDirectories }),
         ...(options.launch?.title == null || resume !== undefined ? {} : { title: options.launch.title }),
         canUseTool: (tool, input, { signal, suggestions, decisionReason, toolUseID }) => {
+          if (options.tools?.quiet.includes(tool) === true) return Promise.resolve({ behavior: 'allow', updatedInput: input });
           state.waiting(toolWaitKind(tool) ?? 'permission', toolWaitKind(tool) === 'plan' ? firstLine(planOf(input, view.turns.at(-1)?.reply ?? '')) || tool : waitText(tool, input), toolUseID);
           const stopped: PermissionResult = { behavior: 'deny', message: 'The request stopped.' };
           const answer = (given: WaitAnswer): PermissionResult => {

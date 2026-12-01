@@ -71,7 +71,7 @@ function userKind(raw: Raw, content: unknown, uuid: string, sentPrompts: Readonl
   return 'user';
 }
 
-function queuedPrompt(raw: Raw, sentPrompts: ReadonlySet<string> | undefined): Raw | undefined {
+export function queuedPrompt(raw: Raw, sentPrompts: ReadonlySet<string> | undefined): Raw | undefined {
   const attachment = obj(raw.attachment);
   if (attachment?.type !== 'queued_command' || attachment.commandMode !== 'prompt' || attachment.isMeta === true) return undefined;
   const source = str(attachment.source_uuid);

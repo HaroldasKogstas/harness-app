@@ -21,6 +21,7 @@ const bridge: Bridge = {
   pathOf: (file) => webUtils.getPathForFile(file) || null,
   thumbnail: (file, width) => ipcRenderer.invoke('thumbnail', file, width) as Promise<string | null>,
   copyImage: (file) => ipcRenderer.invoke('copy-image', file) as Promise<boolean>,
+  copyFile: (file) => ipcRenderer.invoke('copy-file', file) as Promise<string | null>,
   saveImage: (file) => ipcRenderer.invoke('save-image', file) as Promise<string | null>,
   setTray(state) {
     ipcRenderer.send('tray-state', state);

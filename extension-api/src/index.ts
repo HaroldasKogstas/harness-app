@@ -131,6 +131,7 @@ export type HarnessEvent = (
   | { kind: 'crashed'; part: string; detail: string }
   | { kind: 'settings'; detail: string }
   | { kind: 'keep-going'; sessionId: string; detail: string }
+  | { kind: 'keep-warm'; sessionId: string; detail: string }
 ) & { at: number; place?: string };
 
 export type HarnessEvents = {

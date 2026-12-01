@@ -1,5 +1,5 @@
 import type { TranscriptLine } from '@harness/extension-api';
-import { callsOf, lostParent, newestUnder, replyGroupOf, type GroupLine, type GroupLookup } from '../transcript/rules.ts';
+import { callsOf, isPingLine, lostParent, newestUnder, replyGroupOf, type GroupLine, type GroupLookup } from '../transcript/rules.ts';
 
 export type Facts = {
   hasLines: boolean;
@@ -18,7 +18,7 @@ export type Facts = {
   copiedFrom: { sessionId: string; point: string } | null;
 };
 
-type Node = { parent: string | null; order: number; sidechain: boolean; weight: 'prompt' | 'reply' | null; messageId?: string; command?: string; results?: string[]; aside?: true };
+type Node = { parent: string | null; order: number; sidechain: boolean; weight: 'prompt' | 'reply' | null; messageId?: string; command?: string; results?: string[]; aside?: true; ping?: true };
 
 export type Tree = {
   nodes: Map<string, Node>;
@@ -179,6 +179,7 @@ function add(tree: Tree, line: Read['lines'][number]): boolean {
     for (const id of node.results) push(tree.resultLines, id, line.uuid);
   }
   if (line.kind === 'attachment' || line.kind === 'queued-prompt' || line.kind === 'meta') node.aside = true;
+  if (line.kind === 'prompt' || line.kind === 'user' ? isPingLine(line) : parent !== null && tree.nodes.get(parent)?.ping === true) node.ping = true;
   tree.nodes.set(line.uuid, node);
   tree.order.push(line.uuid);
   if (parent !== null) {
@@ -203,7 +204,7 @@ export function fold(facts: Facts, tree: Tree, read: Read, sessionId: string): v
     const time = Date.parse(line.timestamp ?? '');
     if (Number.isFinite(time)) {
       facts.created ??= time;
-      facts.lastActivity = time;
+      if (tree.nodes.get(line.uuid)?.ping !== true) facts.lastActivity = time;
     }
     facts.entrypoint ??= line.entrypoint ?? null;
     facts.startCwd ??= line.cwd ?? null;

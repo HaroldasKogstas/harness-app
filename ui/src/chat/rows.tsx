@@ -14,6 +14,7 @@ import type {
   ChatToolCall,
   ChatForkMark,
   ChatForks,
+  ChatKeepWarm,
 } from '@harness/protocol/chat';
 import type { ForkStart } from '@harness/protocol/launch';
 import { copyText } from '../bridge.ts';
@@ -281,6 +282,17 @@ export function ForkMark({ row }: { row: ChatForkMark }) {
       <button type="button" {...link(row.source, row.at === null ? undefined : { kind: 'message', uuid: row.at })} className="flex-none text-acc2 hover:underline">
         Open the source here
       </button>
+    </div>
+  );
+}
+
+export function KeepWarm({ row }: { row: ChatKeepWarm }) {
+  const cold = row.cacheRead !== null && row.cacheWrite !== null && row.cacheWrite > row.cacheRead;
+  const result = row.cacheRead === null ? 'waits for the reply' : cold ? 'the cache was cold' : `${formatTokens(row.cacheRead)} tokens from the cache`;
+  return (
+    <div data-testid="keep-warm-row" className="flex items-center gap-1.5 font-mono text-[11.5px] text-faint">
+      <Icon name="flame" className={`size-[11px] ${cold ? 'text-red' : 'text-acc2'}`} />
+      <span>{['Keep warm', ...(row.time === null ? [] : [formatTime(row.time)]), result].join(' · ')}</span>
     </div>
   );
 }

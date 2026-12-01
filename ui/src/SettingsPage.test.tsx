@@ -69,7 +69,7 @@ const optionsOf = (name: string): string[] => {
 test('the sections are in the order of the Sections table, and the Sidebar section shows each Sidebar setting with its default and no changed mark', () => {
   setup({}, 'sidebar');
 
-  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'New Session', 'Keep going', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
+  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'New Session', 'Keep going', 'Keep warm', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Sidebar');
   expect([value('Grouping'), value('Session sort'), value('Session sort direction'), value('Project sort'), value('Sessions per Project')]).toEqual(['project', 'activity', 'desc', 'name', '5']);
   expect(optionsOf('Session sort direction')).toEqual(['Newest first', 'Oldest first']);

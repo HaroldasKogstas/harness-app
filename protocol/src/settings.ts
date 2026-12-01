@@ -164,6 +164,14 @@ export const defaultKeepGoingPrompt = 'Keep going. Continue the work that is lef
 
 export const keepGoingMinuteChoices = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240] as const;
 
+export const updateChecks = ['day', 'week', 'month', 'never'] as const;
+
+export type UpdateCheckPeriod = (typeof updateChecks)[number];
+
+export const keepWarmHourChoices = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 48, 72, 168] as const;
+
+export const keepWarmMinuteChoices = [5, 10, 15, 20, 30, 40, 45, 50, 55, 58, 59] as const;
+
 export const Settings = z.object({
   port: z.number().int().min(1).max(65535).default(47800),
   pipeName: z.string().regex(/^\\\\[.?]\\pipe\\/).optional(),
@@ -188,6 +196,7 @@ export const Settings = z.object({
   imagePreviewHeight: z.literal(previewHeights).default(400),
   chatWrap: z.boolean().default(true),
   fileLinkPrompt: z.boolean().default(true),
+  harnessCommands: z.boolean().default(true),
   snippetWrap: z.boolean().default(false),
   snippetLineNumbers: z.boolean().default(false),
   spellCheck: z.boolean().default(true),
@@ -213,8 +222,12 @@ export const Settings = z.object({
   riderPath: z.string().min(1).nullable().default(null),
   keepGoingMinutes: z.number().int().min(1).max(240).default(10),
   keepGoingPrompt: z.string().trim().min(1).default(defaultKeepGoingPrompt),
+  keepWarmHours: z.number().int().min(1).max(168).default(10),
+  keepWarmMinutes: z.number().int().min(1).max(59).default(55),
   sessionNames: z.boolean().default(true),
   sessionNameModel: z.string().trim().min(1).default('haiku'),
+  updateCheck: z.enum(updateChecks).default('day'),
+  updateCheckAtStart: z.boolean().default(true),
   extensionSettings: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
 });
 

@@ -81,7 +81,9 @@ function addRows(sessionId: string, origin: string): void {
   run("INSERT INTO stashes (owner, parts) VALUES (?, '[]')", sessionId);
   run("INSERT INTO accepted_processes (session_id, pid, proc_start) VALUES (?, 1, '1')", sessionId);
   run('INSERT INTO keep_going (session_id, set_at) VALUES (?, 1)', sessionId);
+  run('INSERT INTO keep_warm (session_id, until_at, minutes, set_at) VALUES (?, 1, 55, 1)', sessionId);
   run("INSERT INTO made_names (session_id, name) VALUES (?, 'Made')", sessionId);
+  run("INSERT INTO tool_sessions (session_id, parent_id, started_at) VALUES (?, 'parent', 1)", sessionId);
 }
 
 test('the list of per-Session tables holds every table with a session_id or an owner column, except the list record of each transcript file', () => {

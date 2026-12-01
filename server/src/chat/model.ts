@@ -2,6 +2,7 @@ import type { ContentBlock, LineKind, SessionModel, SidePath, Subagent, Transcri
 import type {
   ChatChild,
   ChatChildSession,
+  ChatKeepWarm,
   ChatModel,
   ChatPrompt,
   ChatRow,
@@ -23,6 +24,7 @@ import { listReads, listTools, nextTasks } from './task-list.ts';
 import { promptImages } from './tool-detail.ts';
 import { touchedFilesOf, turnFilesOf, workFoldersOf, type Touched, type WorkFolder } from './turn-files.ts';
 import { needsSignIn } from '../sign-in.ts';
+import { isPingLine } from '../transcript/rules.ts';
 
 type Entry = { line: TranscriptLine; block?: ContentBlock; index: number; gap: number | null };
 type Part = { start: TranscriptLine; lines: TranscriptLine[] };
@@ -437,6 +439,13 @@ function partsOf(start: TranscriptLine, lines: readonly TranscriptLine[]): Part[
 function turnRows(context: Context, turn: Turn, lines: readonly TranscriptLine[]): ChatRow[] {
   const [first, ...rest] = lines;
   if (first === undefined) return [];
+  if (isPingLine(first) && !rest.some((line) => line.kind === 'prompt' || line.kind === 'queued-prompt')) {
+    const usage = rest.findLast((line) => line.kind === 'reply' && line.usage !== undefined && line.model !== '<synthetic>')?.usage;
+    const count = (value: unknown): number | null => (typeof value === 'number' ? value : null);
+    const row: ChatKeepWarm = { kind: 'keep-warm', id: first.uuid, time: first.timestamp ?? null, cacheRead: count(usage?.cache_read_input_tokens), cacheWrite: count(usage?.cache_creation_input_tokens) };
+    for (const line of lines) aim(context, line.uuid, { row: row.id, open: false });
+    return [row];
+  }
   const opened = first.kind !== 'reply' && first.kind !== 'api-error';
   const opener = opened ? rowOf(first) : null;
   const rows: ChatRow[] = opener === null ? [] : [opener];

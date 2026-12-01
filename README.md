@@ -75,6 +75,20 @@ Search finds text in the names and the transcripts of all Sessions. The Search s
 
 The Modules of the Session rail go where you want them. Drag a Module by its title to a side of another Module, or to an edge of the rail for a new column or a full-width row. Drag a border to set the widths. "Add module" adds a Module to a column.
 
+### Commands for agents
+
+The Harness gives Claude commands and tools that act on the Harness. They ship with the app.
+
+- `/harness:new-session [Project or folder] [task]`: Claude starts a new Session with a Prompt that stands alone, and answers with its link.
+- `/harness:find-session [what to find]`: Claude finds a past Session or message, and answers with a link that opens that place.
+- `/harness:overseer [subagent model] [minimum effort]`: Claude runs a batch of work as the overseer, with build agents in their own worktrees.
+- `/keep-warm`: the Harness keeps the prompt cache of the Session warm with a ping.
+- `/move`: the Harness moves the Session to another Project.
+
+Claude also has the tools `keep_warm`, `keep_going`, and `move_session`, which do the same as `/keep-warm`, `/keep-going`, and `/move` for the Session that calls them.
+
+Settings > Chat > "Harness commands for Claude" turns the commands and the tools of Claude off.
+
 ## Run it
 
 You need Windows 11, [Node.js 26](https://nodejs.org), Git, and Claude Code with a sign-in to your Claude plan (`claude auth login`). The Harness runs on the plan login. It does not use an API key.
@@ -94,7 +108,9 @@ npm start
 
 ## Update it
 
-Open Settings > Updates and click Check for updates. When a new version is ready, click Update now. The Harness gets the new version from the `release` branch, builds it, and switches to it. Your Sessions keep working.
+The Harness checks for updates by itself, at each start and every 24 hours (Settings > Updates). When a new version is ready, the logo at the top left becomes an Update button. Click it to update.
+
+You can also open Settings > Updates and click Check for updates. When a new version is ready, click Update now. The Harness gets the new version from the `release` branch, builds it, and switches to it. Your Sessions keep working.
 
 An older install has no Updates section. Update it one time by hand, in the folder of the clone:
 

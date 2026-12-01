@@ -24,6 +24,7 @@
     "./file-events": "./src/file-events.ts",
     "./tray": "./src/tray.ts",
     "./update": "./src/update.ts",
+    "./keep-warm": "./src/keep-warm.ts",
     "./keys": "./src/keys.ts",
     "./launch": "./src/launch.ts",
     "./mentions": "./src/mentions.ts",

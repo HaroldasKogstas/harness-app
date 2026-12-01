@@ -99,7 +99,7 @@ export const moreWidth = (hidden: number): number => borders + 8 + textWidth(`+$
 
 const markIcon = (mark: Mark): SidebarIconName => (mark === 'worktree' ? 'folder' : mark);
 
-export function RefChip({ chip, color, shrink = false, onMenu, onOpen }: { chip: Chip; color: number | null; shrink?: boolean; onMenu?(event: MouseEvent): void; onOpen?(): void }) {
+export function RefChip({ chip, color, shrink = false, found = null, onMenu, onOpen }: { chip: Chip; color: number | null; shrink?: boolean; found?: string | null; onMenu?(event: MouseEvent): void; onOpen?(): void }) {
   const border = color === null ? 'border-faint' : lane(graphBorder, color);
   const fill = color === null ? 'bg-line2' : lane(graphFill, color);
   return (
@@ -126,11 +126,17 @@ export function RefChip({ chip, color, shrink = false, onMenu, onOpen }: { chip:
       {chip.text !== '' && (
         <span className={`flex min-w-0 items-center gap-1 px-1.5 whitespace-nowrap text-text ${fill} ${chip.current ? 'font-bold' : ''}`}>
           {chip.current && chip.label.kind !== 'head' && <SidebarIcon name="check" className="size-[11px] [stroke-width:2.2]" />}
-          <span className="min-w-0 truncate">{chip.text}</span>
+          <span className="min-w-0 truncate">{foundParts(chip.text, found).map((part, index) => (index % 2 === 1 ? <mark key={index} data-testid="ref-found" className="bg-transparent font-bold text-acc2">{part}</mark> : part))}</span>
         </span>
       )}
     </span>
   );
+}
+
+export function foundParts(text: string, found: string | null): string[] {
+  const at = found === null || found === '' ? -1 : text.toLowerCase().indexOf(found);
+  if (found === null || at === -1) return [text];
+  return [text.slice(0, at), text.slice(at, at + found.length), text.slice(at + found.length)];
 }
 
 const markNames: Record<Mark, string> = {

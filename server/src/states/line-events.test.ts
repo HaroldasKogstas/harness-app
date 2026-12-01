@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import type { LiveEvent, TranscriptLine } from '@harness/extension-api';
+import { keepWarmPing } from '@harness/protocol/keep-warm';
 import { createLineEvents } from './line-events.ts';
 
 type Line = Omit<TranscriptLine, 'sidePath'>;
@@ -79,4 +80,15 @@ test('the text of an AskUserQuestion call and of an ExitPlanMode call give the r
     }),
   );
   expect([events.callText('q1'), events.callText('x1'), events.callText('b1')]).toEqual(['Which file?', 'Fix the parser.', 'Bash: npm test']);
+});
+
+test('a Keep warm ping and its reply give no Prompt and no Finished event, so the ping makes no Alert and no Inbox event', () => {
+  expect(run([line('prompt', { content: keepWarmPing }), reply('ok'), line('prompt', { uuid: 'p9', content: 'Go on.' }), reply('Done.', 'end_turn', { uuid: 'r9' })])).toEqual([
+    { type: 'prompt', text: 'Go on.', key: 'p9' },
+    { type: 'finished', text: 'Done.', tasks: 0, start: 'prompt', key: 'r9', target: 'p9' },
+  ]);
+});
+
+test('a Keep warm ping that ends with an API error gives no Error event, so it makes no Inbox row and no Alert', () => {
+  expect(run([line('prompt', { content: keepWarmPing }), line('api-error', { error: 'server_error', content: [{ type: 'text', text: 'API Error: 500' }] })])).toEqual([]);
 });

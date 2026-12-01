@@ -232,7 +232,7 @@ Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 20 a
 ### Place
 
 - **A page in a Tab:** the Stats page shows all stats. The Stats button in the top Module of the Sidebar and `/stats` open it ([Sidebar](window.md#sidebar)). A click on the 5-hour or the Weekly Module opens it, and so does a click on a Limit event of the Inbox. It has no key.
-- **Order:** the Limits come first, then the Activity block, then the Usage and Cost graph with its totals table, then the other stats. A link opens the Storage page.
+- **Order:** the Limits come first, then the Activity block, then the Usage and Cost graph, then the [Words block](#words-block), then the totals table of Usage and Cost, then the other stats. A link opens the Storage page.
 - **Activity block:** it shows the Usage and the Cost of today and of this week, the activity heatmap, and the current streak, the longest streak, and the active days. The totals and the heatmap are the same part with the same data as in the [Stats summary](#stats-summary). The block does not show the Limits again. The user asked for it on 2026-11-12.
 - **This PC only:** one sentence on the page tells that Usage and Cost come from the transcripts on this PC, and that the Limits count all Claude use: claude.ai, the phone app, and other PCs.
 - **Limits:** each Limit shows its percent used, its reset time, its "as of" time, and its burn forecast. The usage-credit spend shows when credits are on. [Limits](#limits) has the rules.

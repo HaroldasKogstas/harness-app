@@ -1,11 +1,11 @@
 import { expect, test, vi } from 'vitest';
 import { fileMenuGroups, relativePath, type FileMenuRun } from './fileMenu.ts';
 
-const run = (): FileMenuRun => ({ copyImage: vi.fn(() => null), saveImage: vi.fn(() => null), open: vi.fn(() => null), editor: vi.fn(() => null), attach: vi.fn(), copy: vi.fn(), show: vi.fn(() => null) });
+const run = (): FileMenuRun => ({ copyImage: vi.fn(() => null), saveImage: vi.fn(() => null), open: vi.fn(() => null), editor: vi.fn(() => null), attach: vi.fn(), copy: vi.fn(), copyFile: vi.fn(() => null), show: vi.fn(() => null) });
 
 const labels = (groups: ReturnType<typeof fileMenuGroups>): string[][] => groups.map((group) => group.map((item) => (item.items === undefined ? item.label : `${item.label} ▸ ${item.items.map((sub) => sub.label).join(', ')}`)));
 
-const copy = 'Copy ▸ Absolute path, Relative path, Filename';
+const copy = 'Copy ▸ File, Absolute path, Relative path, Filename';
 
 test('an image preview has Copy image and Save image, then Attach as context and Copy, then Show in Explorer', () => {
   const groups = fileMenuGroups({ path: 'C:\\work\\out\\a.png', image: true, preview: true, sessionId: 's1', folder: 'C:\\work' }, run());
@@ -20,7 +20,7 @@ test('a file link, also a link to an image, has Attach as context and Copy, then
   expect(labels(fileMenuGroups({ path: 'C:\\work\\a.png', image: true, preview: false, sessionId: 's1', folder: 'C:\\work' }, run()))).toEqual(expected);
 });
 
-test('the items run their action with the path: Copy gives the absolute path, the path from the Session folder, and the file name', () => {
+test('the items run their action with the path: Copy and File copy the file, and the other Copy items give the absolute path, the path from the Session folder, and the file name', () => {
   const calls = run();
   const groups = fileMenuGroups({ path: 'C:\\work\\out\\a.png', image: true, preview: false, sessionId: 's1', folder: 'C:\\work\\demo' }, calls);
   const items = groups.flat().flatMap((item) => [item, ...(item.items ?? [])]);
@@ -28,6 +28,8 @@ test('the items run their action with the path: Copy gives the absolute path, th
 
   expect(vi.mocked(calls.attach).mock.calls).toEqual([['s1', 'C:\\work\\out\\a.png']]);
   expect(vi.mocked(calls.copy).mock.calls).toEqual([['C:\\work\\out\\a.png'], ['..\\out\\a.png'], ['a.png']]);
+  expect(vi.mocked(calls.copyFile).mock.calls).toEqual([['C:\\work\\out\\a.png'], ['C:\\work\\out\\a.png']]);
+  expect(groups.flat().find((item) => item.id === 'file.copy')?.clickRuns).toBe(true);
   expect(vi.mocked(calls.open).mock.calls).toEqual([['C:\\work\\out\\a.png']]);
   expect(vi.mocked(calls.editor).mock.calls).toEqual([['C:\\work\\out\\a.png', null]]);
   expect(vi.mocked(calls.show).mock.calls).toEqual([['C:\\work\\out\\a.png']]);
@@ -40,7 +42,7 @@ test('a file with a line opens Rider at the line, and a folder has no Rider item
   void lined.flat().flatMap((item) => item.items ?? []).find((item) => item.id === 'file.editor')?.run({ ctrlKey: false });
 
   expect(vi.mocked(calls.editor).mock.calls).toEqual([['C:\\work\\a.ts', 42]]);
-  expect(labels(fileMenuGroups({ path: 'C:\\work\\.playwright-mcp', image: false, preview: false, sessionId: 's1', folder: 'C:\\work', isFolder: true }, calls))).toEqual([['Attach as context', 'Copy ▸ Absolute path, Relative path, Filename'], ['Open in ▸ Default app'], ['Show in Explorer']]);
+  expect(labels(fileMenuGroups({ path: 'C:\\work\\.playwright-mcp', image: false, preview: false, sessionId: 's1', folder: 'C:\\work', isFolder: true }, calls))).toEqual([['Attach as context', 'Copy ▸ Folder, Absolute path, Relative path, Filename'], ['Open in ▸ Default app'], ['Show in Explorer']]);
 });
 
 test('a relative path needs the same drive', () => {

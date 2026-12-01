@@ -8,6 +8,7 @@ import { pageKeys, TranscriptView, ZoomStep, type PageSettings, type Zoom } from
 import { ForkStart, LaunchChange, ProjectSettings, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type ModelList, type SessionFacts, type WorktreeRow } from './launch.ts';
 import { TabPage, type TabsState, type WindowInfo, type WindowPreset } from './tabs.ts';
 import type { SlashCommand } from './slash.ts';
+import type { KeepWarmView } from './keep-warm.ts';
 import type { HistoryEntry, SearchEntry } from './history.ts';
 import type { MentionItem } from './mentions.ts';
 import { WaitAnswer, type PendingWait } from './waits.ts';
@@ -91,6 +92,7 @@ export type ServerMessage =
       rail: RailState;
       panes?: Record<string, PaneState>;
       keepGoing?: Record<string, KeepGoingView>;
+      keepWarm?: Record<string, KeepWarmView>;
       windows?: WindowInfo[];
       presets?: WindowPreset[];
     }
@@ -99,6 +101,7 @@ export type ServerMessage =
   | { type: 'presets'; presets: WindowPreset[] }
   | { type: 'preset-saved'; id: number; preset: { id: string; name: string } | null }
   | { type: 'keep-going'; sessions: Record<string, KeepGoingView> }
+  | { type: 'keep-warm'; sessions: Record<string, KeepWarmView> }
   | { type: 'cuts'; cuts: Record<string, number> }
   | { type: 'sessions-ready' }
   | { type: 'queue'; sessionId: string; rows: QueueRow[] }
@@ -258,6 +261,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('window-view'), focused: z.boolean(), away: z.boolean(), input: z.number().optional() }),
   z.object({ type: z.literal('session-seen'), sessionId: z.string().min(1), action: z.enum(['read', 'unread', 'completed']) }),
   z.object({ type: z.literal('keep-going'), sessionId: z.string().min(1), on: z.boolean() }),
+  z.object({ type: z.literal('keep-warm'), sessionId: z.string().min(1), on: z.boolean(), hours: z.number().min(1 / 60).max(168).optional(), minutes: z.number().int().min(1).max(59).optional() }),
   z.object({ type: z.literal('set-mark'), target: z.union([z.object({ session: z.string().min(1) }), z.object({ project: z.string().min(1) })]), mark: z.enum(['pinned', 'unimportant', 'archived']), on: z.boolean() }),
   z.object({ type: z.literal('chat-open'), chat: z.number().int(), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('chat-close'), chat: z.number().int() }),
@@ -310,6 +314,7 @@ export type Bridge = {
   pathOf(file: File): string | null;
   thumbnail?(file: string, width: number): Promise<string | null>;
   copyImage?(file: string): Promise<boolean>;
+  copyFile?(file: string): Promise<string | null>;
   saveImage?(file: string): Promise<string | null>;
   setTray(state: TrayState): void;
   onOpenSession(listener: (sessionId: string) => void): () => void;

@@ -18,7 +18,7 @@ import { freshEnvironment, keptEnvironment } from './environment.ts';
 import { createJobs, serverLimits, type Jobs } from './jobs.ts';
 import { createTerminals } from './terminals.ts';
 import { createUpdates, type UpdateCommand } from './updates.ts';
-import { updateEveryMs } from '@harness/protocol/update';
+import { checkDue, readUpdateRule, updateTickMs } from '@harness/protocol/update';
 
 export type Host = { close(): Promise<void> };
 
@@ -493,6 +493,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   async function stopAll(windowMessage: 'quit-window' | 'restart-window', cut?: string[]): Promise<void> {
     const windowRuns = watchers.size > 0;
     const swap = windowMessage === 'restart-window' && pendingStage(config.dataDir) !== null;
+    if (windowMessage === 'restart-window' && processEnv.HARNESS_DATA_DIR === undefined) updates.restarting();
     await stopChildren(cut);
     const closed = new Promise<void>((resolve) => pipe.close(() => resolve()));
     const message = swap && windowRuns ? 'replace-window' : windowMessage;
@@ -756,8 +757,11 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   log('listening', { pipe: config.pipeName, node: process.version, exe: process.execPath, main: process.argv[1] });
   if (options.server !== null) serverChild = startServer(options.server(serverBuild));
   if (processEnv.HARNESS_DATA_DIR === undefined) {
-    checkUpdate();
-    setInterval(checkUpdate, updateEveryMs).unref();
+    const checkWhenDue = (start: boolean): void => {
+      if (checkDue(readUpdateRule(config.settingsFile), updates.state(), Date.now(), start)) checkUpdate();
+    };
+    checkWhenDue(updates.fresh());
+    setInterval(() => checkWhenDue(false), updateTickMs).unref();
   }
   return { close };
 }

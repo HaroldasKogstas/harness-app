@@ -46,6 +46,7 @@
   --shadow-float: 0 6px 18px rgba(0, 0, 0, .5);
   --shadow-find: 0 10px 30px rgba(0, 0, 0, .5);
   --glow-logo: 0 0 18px -4px rgba(245, 115, 59, .33);
+  --glow-update: 0 0 20px 2px rgba(245, 115, 59, .75);
   --glow-button: 0 0 18px -6px rgba(245, 115, 59, .46);
   --glow-count: 0 0 10px rgba(245, 115, 59, .33);
   --glow-edge: 0 0 22px -8px rgba(245, 115, 59, .41);
@@ -816,6 +817,107 @@
     right: -3px;
     bottom: -3px;
     outline: 2px solid var(--bg);
+  }
+
+  .logo-search::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    padding: 2px;
+    border-radius: 5px;
+    background: conic-gradient(from var(--logo-sweep), transparent 0 45%, var(--acc2) 85%, transparent 100%);
+    mask: linear-gradient(black, black) content-box exclude, linear-gradient(black, black);
+    pointer-events: none;
+    animation: logo-sweep 1.4s linear infinite;
+  }
+
+  .logo-update {
+    cursor: pointer;
+  }
+
+  .logo-update::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--glow-update);
+    opacity: 0;
+    pointer-events: none;
+    animation: logo-pulse 30s ease-in-out 1s infinite;
+  }
+
+  .logo-update:hover::before,
+  .logo-update:focus-visible::before {
+    opacity: 1;
+    animation: none;
+  }
+
+  .logo-note {
+    position: absolute;
+    top: 50%;
+    left: calc(100% + 8px);
+    z-index: 40;
+    translate: 0 -50%;
+    padding: 3px 8px;
+    border: 1px solid var(--line2);
+    border-radius: 3px;
+    background: var(--raised);
+    box-shadow: var(--shadow-float);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: logo-note 4s ease-out forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .logo-search::after {
+      animation: none;
+      background: var(--acc-line);
+    }
+
+    .logo-update::before {
+      animation: none;
+      opacity: .7;
+    }
+
+    .logo-note {
+      animation: none;
+    }
+  }
+
+  @keyframes logo-sweep {
+    to {
+      --logo-sweep: 360deg;
+    }
+  }
+
+  @keyframes logo-pulse {
+    0%,
+    5%,
+    100% {
+      opacity: 0;
+    }
+
+    2.5% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes logo-note {
+    0% {
+      opacity: 0;
+    }
+
+    8%,
+    75% {
+      opacity: 1;
+    }
+
+    100% {
+      opacity: 0;
+    }
   }
 
   .live-still::before {
@@ -1977,6 +2079,10 @@
     border-color: var(--acc-line);
   }
 
+  .field[aria-invalid='true'] {
+    border-color: var(--red);
+  }
+
   .field:disabled {
     opacity: .45;
   }
@@ -2323,6 +2429,40 @@
     padding-right: 2ch;
     background: var(--well);
     box-shadow: -12px 0 0 var(--well);
+  }
+
+  .numbered-area {
+    padding-left: calc(var(--gutter, 1ch) + 2ch + 10px);
+  }
+
+  .numbered-lines {
+    position: absolute;
+    top: 1px;
+    left: 1px;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+    color: transparent;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+  }
+
+  .numbered-lines > div {
+    padding: 6px 10px;
+  }
+
+  .numbered-lines > div > div {
+    position: relative;
+    padding-left: calc(var(--gutter, 1ch) + 2ch);
+  }
+
+  .numbered-lines [data-number]::before {
+    content: attr(data-number);
+    position: absolute;
+    left: 0;
+    width: var(--gutter, 1ch);
+    text-align: right;
+    color: var(--faint);
   }
 
   .markdown :is(.hljs-comment, .hljs-quote) {
@@ -2698,6 +2838,12 @@
 }
 
 @property --prompt-sweep {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --logo-sweep {
   syntax: '<angle>';
   inherits: false;
   initial-value: 0deg;

@@ -8,7 +8,8 @@ const sampleStep = 1.5;
 const gridMs = 250;
 export const nearPx = 4;
 export const padSamples = 3;
-export const lagMs = 1500;
+export const lagMs = 750;
+const markRowPx = 11;
 
 export type PulseLine = { series: PulseView | null; color: string };
 
@@ -23,6 +24,21 @@ export function valueAt(series: PulseView | null, time: number): { rate: number;
   if (series === null) return { rate: 0, state: null };
   const span = series.spans.find((each) => each.from <= time && (each.to === null || time < each.to));
   return { rate: Math.round(rateAt(series, time)), state: span?.label ?? null };
+}
+
+export function markRows(marks: ReadonlyArray<{ x: number; wide: number }>, count = 3): number[] {
+  const edges = new Array<number>(count).fill(-Infinity);
+  return marks.map(({ x, wide }) => {
+    const row = edges.findIndex((edge) => x - 3 - wide >= edge + 4);
+    for (let below = 0; below <= Math.max(0, row); below++) edges[below] = x;
+    return row;
+  });
+}
+
+export function formatTokens(count: number): string {
+  if (count < 1000) return String(Math.round(count));
+  if (count < 999_950) return `${(count / 1000).toFixed(1)}k`;
+  return `${(count / 1_000_000).toFixed(1)}M`;
 }
 
 export function rateAt(series: PulseView, time: number): number {
@@ -128,7 +144,7 @@ function drawLines(canvas: HTMLCanvasElement, lines: readonly PulseLine[], overl
         top = Math.max(top, Math.ceil(rate / 30) * 30);
       }
     }
-    if (chart && series.spans.some((span) => (span.to ?? Infinity) >= from)) moving = true;
+    if (series.marks.some((mark) => mark.at >= from) || (chart && series.spans.some((span) => (span.to ?? Infinity) >= from))) moving = true;
   }
   top = 4 * (chartSteps.find((each) => each * 4 >= top) ?? Math.ceil(top / 4000) * 1000);
   const left = chart ? Math.ceil(context.measureText(String(top)).width) + 6 : 0;
@@ -226,6 +242,41 @@ function drawLines(canvas: HTMLCanvasElement, lines: readonly PulseLine[], overl
     context.beginPath();
     context.arc(right, endY, lineWidth * 1.3, 0, Math.PI * 2);
     context.fill();
+  }
+
+  if (chart || tall) {
+    const key = (mark: { at: number; tokens: number }): string => `${mark.at}:${mark.tokens}`;
+    const own = new Set((lines[0]?.series?.marks ?? []).map(key));
+    const marks = lines
+      .flatMap((line, index) => (line.series?.marks ?? []).filter((mark) => index === 0 || !own.has(key(mark))).map((mark) => ({ ...mark, accent: paint(line.color) })))
+      .sort((a, b) => a.at - b.at);
+    context.font = font;
+    context.textAlign = 'right';
+    context.textBaseline = 'top';
+    context.lineWidth = 1.5;
+    const labels = marks.map((mark) => {
+      const text = `+${formatTokens(mark.tokens)}`;
+      return { text, x: xOf(mark.at), wide: context.measureText(text).width };
+    });
+    const rows = markRows(labels);
+    for (const [index, mark] of marks.entries()) {
+      const { text, wide } = labels[index] ?? { text: '', wide: 0 };
+      const row = rows[index] ?? -1;
+      const x = Math.round(xOf(mark.at)) + 0.5;
+      const start = x - 3 - wide;
+      if (x < left || x > right + 1) continue;
+      context.globalAlpha = 0.9 * Math.min(1, (x - left) / 24);
+      context.strokeStyle = mark.accent;
+      context.fillStyle = mark.accent;
+      context.beginPath();
+      context.moveTo(x, pad);
+      context.lineTo(x, pad + 6 + Math.max(0, row) * markRowPx);
+      context.stroke();
+      if (row < 0 || start < left) continue;
+      context.globalAlpha = 0.9 * Math.min(1, (start - left) / 24);
+      context.fillText(text, x - 3, pad + row * markRowPx);
+    }
+    context.globalAlpha = 1;
   }
 
   return moving;

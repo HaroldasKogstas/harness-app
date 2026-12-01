@@ -287,7 +287,7 @@ The words and characters of a Session or a range, in three counts: Mine (the tex
 _Avoid_: text stats, word total
 
 **Pulse line**:
-The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), put evenly into the time that it covers. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together, and the Pulse rail part draws both lines in a larger chart, with a soft band over each time of waiting, thinking, or a tool call.
+The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), as a short spike with a mark of its count at the time when it comes. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together, and the Pulse rail part draws both lines in a larger chart, with a soft band over each time of waiting, thinking, or a tool call.
 _Avoid_: tokens graph, speed meter, ECG
 
 **System monitor**:
@@ -355,6 +355,26 @@ _Avoid_: quota, rate limit, session limit
 **Keep going**:
 A switch of a Session. While it is on and the Session is idle for the idle time, the engine server sends the keep-going Prompt, so a Session that waits never stands still. It waits for a Limit reset, and it turns itself off after 3 Turns in a row that call no tool.
 _Avoid_: auto-continue, watchdog, keep-alive
+
+**Harness plugin**:
+The Claude Code plugin `harness` that ships in each build and that each Engine of the Harness loads. Its skills are the commands `/harness:new-session`, `/harness:find-session`, and `/harness:overseer`.
+_Avoid_: harness skills, built-in skills
+
+**Harness tool**:
+A tool of the MCP server `harness` that the engine server gives to each of its Engines, such as `new_session` and `find_sessions`. A tool acts on the Harness for the Session that calls it.
+_Avoid_: agent API, Harness MCP
+
+**Tool Session**:
+A Session that the tool `new_session` started. It cannot start a Session itself.
+_Avoid_: child Session, spawned Session
+
+**Keep warm**:
+A switch of a Session with an end time and an interval. While it is on and the Session is idle, the engine server sends a short ping before the 1-hour prompt cache ends, so the next Prompt reads the context from the cache. A ping never goes out on a cold cache, and two cold pings in a row turn it off.
+_Avoid_: keep-alive, heartbeat
+
+**Cache clock**:
+The time when the last request of the main thread of a Session went to the model. The 1-hour prompt cache of the Session counts from it.
+_Avoid_: last reply time
 
 ### Storage
 

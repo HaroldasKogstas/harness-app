@@ -5,6 +5,7 @@ import { narrowestChat, narrowestMain, overlayLimits, railFit, railLimits, Resiz
 import type { PanelZooms, TaskbarLook } from '@harness/protocol/settings';
 import { LogoDot } from './StateDot.tsx';
 import { LogoMark } from './AppIcons.tsx';
+import { UpdateLogoButton, UpToDateNote, useLogoUpdate } from './UpdateLogo.tsx';
 import type { AppIcon } from '@harness/protocol/app-icons';
 import { NoPanelZoom, PanelZoomsContext, Zoomed } from './zoom.tsx';
 import { usePopup } from './popups.ts';
@@ -13,12 +14,23 @@ import { RailTopContext, useRailWidth } from './railHead.tsx';
 const gap = 10;
 
 export function TitleLead({ sidebarHidden = false, onSidebarToggle, drag = false, logoDot = null, logoIcon = 'harness' }: { sidebarHidden?: boolean; onSidebarToggle?(): void; drag?: boolean; logoDot?: TaskbarLook | null; logoIcon?: AppIcon }) {
+  const update = useLogoUpdate();
+  const marks = (
+    <>
+      {logoDot !== null && <LogoDot look={logoDot} />}
+      {update?.upToDate === true && <UpToDateNote />}
+    </>
+  );
   return (
     <span data-testid="title-lead" className={drag ? 'title-bar flex flex-none items-center self-stretch pr-5' : 'contents'}>
-      <span data-testid="logo" data-icon={logoIcon} className="logo flex-none">
-        <LogoMark icon={logoIcon} />
-        {logoDot !== null && <LogoDot look={logoDot} />}
-      </span>
+      {update !== null && (update.ready || update.running) ? (
+        <UpdateLogoButton update={update}>{marks}</UpdateLogoButton>
+      ) : (
+        <span data-testid="logo" data-icon={logoIcon} className={`logo flex-none${update?.searching === true ? ' logo-search' : ''}`}>
+          <LogoMark icon={logoIcon} />
+          {marks}
+        </span>
+      )}
       {onSidebarToggle !== undefined && (
         <button type="button" aria-label={sidebarHidden ? 'Show the Sidebar' : 'Hide the Sidebar'} title={sidebarHidden ? 'Show the Sidebar (Ctrl+Shift+[)' : 'Hide the Sidebar (Ctrl+Shift+[)'} aria-pressed={!sidebarHidden} onClick={onSidebarToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
           <Icon name="sidebar" />

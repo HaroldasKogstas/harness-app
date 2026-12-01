@@ -26,12 +26,12 @@ const moveIn =
 export const menuKeys: KeyHandlers = {
   'menu.up': moveIn((index, count) => (index <= 0 ? count - 1 : index - 1)),
   'menu.down': moveIn((index, count) => (index + 1) % count),
-  'menu.first': moveIn(() => 0),
-  'menu.last': moveIn((_index, count) => count - 1),
+  'menu.first': (event) => (event.target instanceof HTMLInputElement ? false : moveIn(() => 0)(event)),
+  'menu.last': (event) => (event.target instanceof HTMLInputElement ? false : moveIn((_index, count) => count - 1)(event)),
 };
 
 export function typeAhead(event: KeyboardEvent<HTMLElement>): void {
-  if (event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey || event.key.trim() === '') return;
+  if (event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey || event.key.trim() === '' || event.target instanceof HTMLInputElement) return;
   const items = itemsOf(event.target instanceof Element ? event.target.closest('[role="menu"]') : event.currentTarget);
   const at = items.indexOf(document.activeElement as HTMLElement);
   const letter = event.key.toLowerCase();
@@ -81,7 +81,7 @@ export function useDismiss(onClose: () => void, { opener, keys: more = {}, modal
   return { box, ref };
 }
 
-type ShownItem = MenuItem & { hint?: string; heading?: boolean; icon?: ReactNode; icons?: ShownItem[]; groups?: ShownItem[][] };
+type ShownItem = MenuItem & { hint?: string; row?: ReactNode; heading?: boolean; icon?: ReactNode; icons?: ShownItem[]; groups?: ShownItem[][] };
 
 export function entryItem(entry: MenuEntry): ShownItem {
   return {
@@ -200,7 +200,7 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
           else if (openId !== null) later(null, 250);
         }}
         onClick={(event) => {
-          if (sub === undefined) return void picker.pick(item, key, event.ctrlKey);
+          if (sub === undefined || item.clickRuns === true) return void picker.pick(item, key, event.ctrlKey);
           if (item.off !== undefined) return;
           window.clearTimeout(timer.current);
           setOpen({ id: item.id, focus: event.detail === 0 });
@@ -223,7 +223,9 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
             {index > 0 && <div role="separator" className="my-1 h-px flex-none bg-line [@media(max-height:720px)]:my-0.5" />}
             {group.map((item) => (
               <Fragment key={item.id}>
-                {item.heading === true ? (
+                {item.row !== undefined ? (
+                  item.row
+                ) : item.heading === true ? (
                   <div className="truncate px-2.5 pt-1 pb-0.5 text-[12px] text-faint">{item.label}</div>
                 ) : item.icons !== undefined ? (
                   <div role="group" aria-label={item.label} className="flex items-center gap-0.5 px-1.5 py-0.5">
@@ -249,7 +251,7 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
   );
 }
 
-export function SessionMenu({ groups, at, onClose, label = 'Session menu' }: { groups: Array<Array<MenuItem & { hint?: string }>>; at: { x: number; y: number }; onClose(): void; label?: string }) {
+export function SessionMenu({ groups, at, onClose, label = 'Session menu' }: { groups: Array<Array<MenuItem & { hint?: string; row?: ReactNode }>>; at: { x: number; y: number }; onClose(): void; label?: string }) {
   const { box, ref } = useDismiss(onClose, { keys: menuTreeKeys });
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

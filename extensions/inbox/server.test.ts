@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
 import definition, { builtInSoundsIn, harnessRow, soundsFor, tables } from './server.ts';
-import { defaultFilters, type Filters, type List } from './shared.ts';
+import { defaultFilters, muteForever, type Filters, type List } from './shared.ts';
 
 function memoryStore(): ExtensionStore {
   const db = new DatabaseSync(':memory:');
@@ -736,12 +736,12 @@ test('the pick of a kind: Random takes the kind folder, else the top of the soun
   }
 });
 
-test('Mute keeps its end time in the side store for 1 hour, so it survives a restart, and Open folder makes the subfolder of a kind', async () => {
+test('Mute with no time mutes until you turn the sounds on and keeps it in the side store, so it survives a restart, and Open folder makes the subfolder of a kind', async () => {
   const store = memoryStore();
   const first = await setup({ store });
   expect(await first.half.data.muted()).toBeNull();
   const { until } = await first.half.actions.mute({ on: true });
-  expect(until).toBeGreaterThan(Date.now() + 59 * 60 * 1000);
+  expect(until).toBe(muteForever);
   const again = await setup({ store });
   expect(await again.half.data.muted()).toBe(until);
   await again.half.actions.mute({ on: false });

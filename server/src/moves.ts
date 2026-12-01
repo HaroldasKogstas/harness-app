@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDrivePath } from '@harness/protocol/executables';
-import type { ListedSession, SessionListEvent } from '@harness/protocol/sessions';
+import { findMoveTarget, type ListedSession, type MoveTarget, type SessionListEvent } from '@harness/protocol/sessions';
 import { longFolder, projectFolderName } from './imports/imports.ts';
 import { moveToRecycleBin, type RecycleBinHelper } from './recycle-bin.ts';
 
@@ -11,7 +11,16 @@ export type MoveResult = { folder: string; left: string[] };
 export type Moves = {
   check(sessionId: string, folder: string | null): string | null;
   run(sessionId: string, folder: string): Promise<MoveResult>;
+  whenIdle(sessionId: string, folder: string): string | null;
 };
+
+export function moveTargetOf(value: string, sessions: readonly ListedSession[]): MoveTarget {
+  const projects = new Map<string, { path: string; name: string }>();
+  for (const session of sessions) if (session.project !== null && !session.project.folderGone) projects.set(session.project.path, { path: session.project.path, name: session.project.name });
+  return findMoveTarget(value, [...projects.values()]);
+}
+
+export const movedText = (result: MoveResult): string => `The Session moved to ${result.folder}.${result.left.length > 0 ? ` The Recycle Bin did not take its old Session folder, so it stays: ${result.left.join(', ')}` : ''}`;
 
 export type MovesOptions = {
   db: DatabaseSync;
@@ -24,6 +33,10 @@ export type MovesOptions = {
     relist(sessionId: string): void;
   };
   refusal(sessionId: string): string | null;
+  busy(sessionId: string): boolean;
+  idle(sessionId: string): boolean;
+  changes(listener: (sessionId: string) => void): () => void;
+  notice(sessionId: string, text: string): void;
   stopEngine(sessionId: string): Promise<void>;
   listedMs?: number;
 };
@@ -63,12 +76,12 @@ export function createMoves(options: MovesOptions): Moves {
   const updateLaunch = db.prepare('UPDATE session_launch SET options = ? WHERE session_id = ?');
   const carrySkip = db.prepare('INSERT INTO usage_skips (path, size) SELECT ?, size FROM usage_skips WHERE path = ? ON CONFLICT (path) DO UPDATE SET size = excluded.size');
 
-  function check(sessionId: string, folder: string | null): string | null {
+  function check(sessionId: string, folder: string | null, busyOk = false): string | null {
     const listed = options.sessions.get(sessionId);
     if (listed === undefined) return 'The Session is not in the Session list.';
     if (listed.origin === 'app') return 'The Claude app keeps its own record of the folder of this Session, and the Harness does not change that record.';
     if (listed.worktree !== null) return 'The Session runs in a git worktree, and its work is on the branch of that worktree.';
-    const refused = options.refusal(sessionId);
+    const refused = options.refusal(sessionId) ?? (!busyOk && options.busy(sessionId) ? 'The Session is busy' : null);
     if (refused !== null) return refused;
     if (folder === null) return null;
     if (!isDrivePath(folder)) return 'Pick a folder on a drive of this PC.';
@@ -183,18 +196,39 @@ export function createMoves(options: MovesOptions): Moves {
     return { folder, left };
   }
 
+  async function run(sessionId: string, folder: string): Promise<MoveResult> {
+    if (running.has(sessionId)) throw new Error('A move of this Session runs.');
+    const refused = check(sessionId, path.resolve(folder));
+    if (refused !== null) throw new Error(refused);
+    running.add(sessionId);
+    try {
+      return await move(sessionId, path.resolve(folder));
+    } finally {
+      running.delete(sessionId);
+    }
+  }
+
+  const wishes = new Map<string, string>();
+  const settle = (sessionId: string): void => {
+    const folder = wishes.get(sessionId);
+    if (folder === undefined || !options.idle(sessionId)) return;
+    wishes.delete(sessionId);
+    void run(sessionId, folder).then(
+      (result) => options.notice(sessionId, movedText(result)),
+      (error: unknown) => options.notice(sessionId, error instanceof Error ? error.message : String(error)),
+    );
+  };
+  options.changes(settle);
+
   return {
     check: (sessionId, folder) => (running.has(sessionId) ? 'A move of this Session runs.' : check(sessionId, folder === null ? null : path.resolve(folder))),
-    async run(sessionId, folder) {
-      if (running.has(sessionId)) throw new Error('A move of this Session runs.');
-      const refused = check(sessionId, path.resolve(folder));
-      if (refused !== null) throw new Error(refused);
-      running.add(sessionId);
-      try {
-        return await move(sessionId, path.resolve(folder));
-      } finally {
-        running.delete(sessionId);
-      }
+    run,
+    whenIdle(sessionId, folder) {
+      const refused = running.has(sessionId) ? 'A move of this Session runs.' : check(sessionId, path.resolve(folder), true);
+      if (refused !== null) return refused;
+      wishes.set(sessionId, path.resolve(folder));
+      queueMicrotask(() => settle(sessionId));
+      return null;
     },
   };
 }

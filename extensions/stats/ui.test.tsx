@@ -255,7 +255,7 @@ test('the page shows the Limits first, each with its percent, reset time, "as of
   expect(text(within(limits).getByRole('group', { name: 'Weekly limit' }))).toContain('44% at the reset');
   expect(text(within(limits).getByRole('group', { name: 'Usage credits' }))).toContain('25%');
   expect(text(screen.getByText(/come from the transcripts on this PC/))).toMatch(/claude\.ai, the phone app, and other PCs/);
-  expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Limits', 'Activity', 'Usage and Cost', 'Totals', 'Words', 'Other stats']);
+  expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Limits', 'Activity', 'Usage and Cost', 'Words', 'Totals', 'Other stats']);
   expect(screen.getByRole('button', { name: 'Storage page' })).toBeTruthy();
   await waitFor(() => expect(screen.getAllByTestId('bar')).toHaveLength(2));
 });

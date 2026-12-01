@@ -34,6 +34,7 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   imagePreviewHeight: 400,
   chatWrap: true,
   fileLinkPrompt: true,
+  harnessCommands: true,
   snippetWrap: false,
   snippetLineNumbers: false,
   spellCheck: true,
@@ -58,8 +59,12 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   riderPath: null,
   keepGoingMinutes: 10,
   keepGoingPrompt: defaultKeepGoingPrompt,
+  keepWarmHours: 10,
+  keepWarmMinutes: 55,
   sessionNames: true,
   sessionNameModel: 'haiku',
+  updateCheck: 'day',
+  updateCheckAtStart: true,
   extensionSettings: {},
 });
 

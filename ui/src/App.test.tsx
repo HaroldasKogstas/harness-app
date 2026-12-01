@@ -873,6 +873,7 @@ test('a right-click on a Sidebar row opens the Session menu with its items in or
     ['Unimportant', 'false'],
     ['Archive', 'false'],
     ['Keep going', 'false'],
+    ['Keep warm', 'false'],
   ]);
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Copy ID' }));
   expect(copy).toHaveBeenLastCalledWith('s2');
@@ -1267,7 +1268,7 @@ test('/stop and /exit during a Turn ask in a local notice, not in a native dialo
 
 test('the Prompt row shows the mode, model, and effort of the Session, its keys and commands change only this Session, the model menu has the cache note for a large context, and an old last reply shows the resume cost warning', async () => {
   const engine = startApp([]);
-  engine.deliver({ type: 'session-facts', sessionId: 'session-1', launch: { model: 'opus', effort: null, permissionMode: 'default', fastMode: false }, context: { size: 182_000, lastReplyAt: Date.now() - 2 * 60 * 60 * 1000 } });
+  engine.deliver({ type: 'session-facts', sessionId: 'session-1', launch: { model: 'opus', effort: null, permissionMode: 'default', fastMode: false }, context: { size: 182_000, lastReplyAt: Date.now() - 2 * 60 * 60 * 1000, cacheAt: Date.now() - 2 * 60 * 60 * 1000 } });
   const box = await boxOf();
 
   expect(screen.getByTestId('prompt-row').textContent).toBe('defaultOpus 5.5xhigh');
@@ -1391,7 +1392,7 @@ test('a Session that opens while its Turn runs asks for its model and effort at 
 test('the New Session page in a Tab that still holds a Session has no cache note in the model menu, and its defaults line names the model', async () => {
   render(<App extensions={[]} />);
   FakeEngineServer.current.snapshot([], 100, { tabs: [{ id: 't1', sessionId: 'session-1', page: { id: 'new-session', state: {} } }], active: 't1', closed: [] });
-  FakeEngineServer.current.deliver({ type: 'session-facts', sessionId: 'session-1', launch: { model: 'opus', effort: null, permissionMode: 'default', fastMode: false }, context: { size: 408_000, lastReplyAt: Date.now() } });
+  FakeEngineServer.current.deliver({ type: 'session-facts', sessionId: 'session-1', launch: { model: 'opus', effort: null, permissionMode: 'default', fastMode: false }, context: { size: 408_000, lastReplyAt: Date.now(), cacheAt: Date.now() } });
   await boxOf();
 
   fireEvent.click(screen.getByRole('button', { name: /^Model:/ }));

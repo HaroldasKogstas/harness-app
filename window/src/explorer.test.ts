@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { defaultSize, explorerPlace, explorerTarget, type ExplorerDisplay } from './explorer.ts';
+import { copyFile, defaultSize, explorerPlace, explorerTarget, type ExplorerDisplay } from './explorer.ts';
 
 const main: ExplorerDisplay = { workArea: { x: 0, y: 0, width: 2400, height: 1300 }, physical: { x: 0, y: 0, width: 2400, height: 1300 }, scaleFactor: 1 };
 const left: ExplorerDisplay = { workArea: { x: -2000, y: -200, width: 2000, height: 1200 }, physical: { x: -3000, y: -300, width: 3000, height: 1800 }, scaleFactor: 1.5 };
@@ -46,6 +46,21 @@ test('the window shell opens only an existing local path: a file to select, or a
     expect(explorerTarget({ mode: 'select', path: '\\\\server\\share\\a.txt' })).toMatch(/full local path/);
     expect(explorerTarget({ mode: 'select', path: 'C:\\a"b.txt' })).toMatch(/full local path/);
     expect(explorerTarget({ mode: 'run', path: file })).toBe('The request is not valid.');
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('a file copy in a test writes one line to the dev clipboard file and never starts the helper, and a missing or remote path gives a notice', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-copy-file-'));
+  const file = path.join(folder, 'a b.txt');
+  const board = path.join(folder, 'dev-clipboard.txt');
+  fs.writeFileSync(file, 'x');
+  try {
+    expect(await copyFile(file, path.join(folder, 'no-helper.exe'), board)).toBeNull();
+    expect(fs.readFileSync(board, 'utf8')).toBe(`file: ${file}`);
+    expect(await copyFile(path.join(folder, 'gone.txt'), null, board)).toBe(`This path is not there: ${path.join(folder, 'gone.txt')}`);
+    expect(await copyFile('\\\\server\\share\\a.txt', null, board)).toMatch(/full local path/);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }

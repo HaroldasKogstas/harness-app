@@ -10,6 +10,7 @@ import {
   buildFolder,
   buildNumbers,
   builtInSounds,
+  harnessPlugin,
   compileHelper,
   engineCopy,
   explorerHelper,
@@ -319,6 +320,7 @@ export async function writeParts(dir: string): Promise<void> {
   fs.copyFileSync(path.join(repo, 'window', 'src', 'starting.html'), path.join(dir, 'window', 'starting.html'));
   fs.copyFileSync(path.join(repo, 'window', 'src', 'rescue.html'), path.join(dir, 'window', 'rescue.html'));
   fs.cpSync(path.join(repo, 'extensions', 'inbox', 'sounds'), builtInSounds(dir), { recursive: true });
+  fs.cpSync(path.join(repo, 'plugin'), harnessPlugin(dir), { recursive: true });
   writeAppIcons(path.join(dir, 'window', 'icons'));
   const app = { name: 'harness', productName: 'Harness', private: true, type: 'module', main: 'main.js' };
   fs.writeFileSync(path.join(dir, 'window', 'package.json'), JSON.stringify(app, null, 2));
@@ -334,7 +336,7 @@ export async function writeParts(dir: string): Promise<void> {
   compileHelper(path.join(repo, 'server', 'src', 'folder-sizes.cs'), folderSizeHelper(dir));
   compileHelper(path.join(repo, 'server', 'src', 'git', 'git-helper.cs'), gitHelper(dir));
   compileHelper(path.join(repo, 'server', 'src', 'system-stats.cs'), systemStatsHelper(dir), ['System.Management.dll']);
-  compileHelper(path.join(repo, 'window', 'src', 'explorer-window.cs'), explorerHelper(dir));
+  compileHelper(path.join(repo, 'window', 'src', 'explorer-window.cs'), explorerHelper(dir), ['System.Windows.Forms.dll']);
 }
 
 function electronDist(): string {

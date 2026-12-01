@@ -68,6 +68,8 @@ export type ChatForkMark = { kind: 'fork-mark'; id: string; source: string; name
 
 export type ChatForks = { kind: 'forks'; id: string; forks: Array<{ sessionId: string; name: string }> };
 
+export type ChatKeepWarm = { kind: 'keep-warm'; id: string; time: string | null; cacheRead: number | null; cacheWrite: number | null };
+
 export type ChatFocus = { id: number; row: string; offset: number | null; open: boolean; folds?: string[]; mark?: string };
 
 export type FindHit = { target: string; row: string; mark: string; you?: true };
@@ -135,6 +137,7 @@ export type ChatRow =
   | ChatSidePath
   | ChatForkMark
   | ChatForks
+  | ChatKeepWarm
   | ChatLine;
 
 export type ChatModel = { start: string | null; version: string | null; branch: string | null; rows: ChatRow[]; tasks: ChatTask[] };

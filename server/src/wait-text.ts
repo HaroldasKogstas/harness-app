@@ -1,4 +1,4 @@
-const targetKeys = ['command', 'file_path', 'path', 'url', 'pattern', 'query', 'plan'];
+const targetKeys = ['command', 'file_path', 'path', 'url', 'pattern', 'query', 'plan', 'folder'];
 
 const firstLine = (value: string): string => value.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 

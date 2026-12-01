@@ -5,9 +5,9 @@ import { Dialog } from './Dialog.tsx';
 import type { ProjectChoice } from './LaunchOptions.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 
-export function MoveDialog({ session, projects, check, onBrowse, onMove, onClose }: { session: ListedSession; projects: readonly ProjectChoice[]; check(folder: string | null): Promise<string | null>; onBrowse?(start?: string | null): Promise<string | null>; onMove(folder: string): Promise<string | null>; onClose(): void }) {
+export function MoveDialog({ session, projects, target = null, check, onBrowse, onMove, onClose }: { session: ListedSession; projects: readonly ProjectChoice[]; target?: string | null; check(folder: string | null): Promise<string | null>; onBrowse?(start?: string | null): Promise<string | null>; onMove(folder: string): Promise<string | null>; onClose(): void }) {
   const current = session.project?.path ?? null;
-  const [folder, setFolder] = useState<string | null>(() => projects.find((project) => project.path !== current)?.path ?? null);
+  const [folder, setFolder] = useState<string | null>(() => target ?? projects.find((project) => project.path !== current)?.path ?? null);
   const [refused, setRefused] = useState<string | null | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

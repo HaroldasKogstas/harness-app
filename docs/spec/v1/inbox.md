@@ -246,10 +246,11 @@ An Alert is the sound and the Windows notification that call you to an Alert eve
 
 ### Mute
 
-- "Mute sounds" is in the tray menu, on the Inbox page, and as the Mute button in the top row of each window. It mutes the sounds for 1 hour, or until you turn it off.
-- The Mute button is a speaker, left of the status line button. A click mutes the sounds for 1 hour. While sounds are muted, it shows a crossed speaker and the time left in short form ("58m", "4h"), and its hint says until when, for example "Sounds muted until 22:47. Click to turn sounds on." A click then turns the sounds on at once.
-- A right-click on the Mute button, or the menu key, gives the times: 15 minutes, 1 hour, 4 hours, and "Until I turn them on". While sounds are muted, the menu also has "Turn sounds on".
-- The key row "Mute sounds" (`sounds.mute`) has no default key. Its key mutes for 1 hour, or turns the sounds on.
+- "Mute sounds" is in the tray menu, on the Inbox page, and as the Mute button in the top row of each window. Each plain mute action (a click on the Mute button, the tray item, the button of the Inbox page, the Audio section of the Settings page, and the key `sounds.mute`) mutes the sounds until you turn them on. Only the right-click menu of the Mute button gives a time.
+- The Mute button is a speaker, left of the status line button. A click mutes the sounds until you turn them on: the button shows the crossed speaker with no time, and its hint says "Sounds are muted. Click to turn sounds on." While sounds are muted for a time, it shows the crossed speaker and the time left in short form ("58m", "4h", "30h"), and its hint says until when, for example "Sounds muted until 22:47. Click to turn sounds on." (with the date when the end is not today). A click while sounds are muted turns them on at once.
+- A right-click on the Mute button, or the menu key, gives the times: 15 minutes, 1 hour, 4 hours, "Mute for [ ] hours", and "Until I turn them on". While sounds are muted, the menu also has "Turn sounds on".
+- "Mute for [ ] hours" has a small field "Hours" and a Mute button. Enter or Mute mutes for that number of hours. It takes a number above 0 up to 999, also a part of an hour with a point or a comma ("1.5", "0,5"). A bad value gets a red border and mutes nothing. The menu stays open while you type, and Up, Down, and Esc still work in it.
+- The key row "Mute sounds" (`sounds.mute`) has no default key. Its key mutes the sounds until you turn them on, or turns them on.
 - The Mute button, the tray item, the mute mark, and the Inbox page show the same state, in each window. When the time ends, all of them change by themselves.
 - While sounds are muted, the tray icon has a mute mark. Mute stops each sound of the Harness. Windows notifications still show, with no sound of their own.
 - Mute is state, not a setting. The side store keeps it, so it survives a restart.

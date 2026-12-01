@@ -1,8 +1,25 @@
 import fsp from 'node:fs/promises';
 
-export type ContextSize = { size: number; lastReplyAt: number | null };
+export type ContextSize = { size: number; lastReplyAt: number | null; cacheAt: number | null };
 
 const tailBytes = 4 * 1024 * 1024;
+
+function requestAt(lines: readonly string[], reply: number): number | null {
+  for (let index = reply - 1; index >= 0; index--) {
+    const line = lines[index]?.trim() ?? '';
+    if (!line.startsWith('{') || !line.includes('"user"')) continue;
+    let parsed: { type?: string; isSidechain?: boolean; timestamp?: string };
+    try {
+      parsed = JSON.parse(line) as typeof parsed;
+    } catch {
+      continue;
+    }
+    if (parsed.type !== 'user' || parsed.isSidechain === true) continue;
+    const time = Date.parse(parsed.timestamp ?? '');
+    return Number.isFinite(time) ? time : null;
+  }
+  return null;
+}
 
 export async function contextOf(file: string): Promise<ContextSize | null> {
   let text: string;
@@ -33,7 +50,8 @@ export async function contextOf(file: string): Promise<ContextSize | null> {
     const usage = parsed.message?.usage;
     if (parsed.type !== 'assistant' || parsed.isSidechain === true || usage === undefined || parsed.message?.model === '<synthetic>') continue;
     const time = Date.parse(parsed.timestamp ?? '');
-    return { size: (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0), lastReplyAt: Number.isFinite(time) ? time : null };
+    const lastReplyAt = Number.isFinite(time) ? time : null;
+    return { size: (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0), lastReplyAt, cacheAt: requestAt(lines, index) ?? lastReplyAt };
   }
-  return { size: 0, lastReplyAt: null };
+  return { size: 0, lastReplyAt: null, cacheAt: null };
 }

@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads';
 import { expect, test } from 'vitest';
 import { createSearchParser, planLog, searchArgs, type LogQuery, type Ref } from './log.ts';
 import { bisectStepsLeft, parseBisectRefs } from './ops/bisect.ts';
@@ -30,6 +31,38 @@ test('the search parser gives each hit with its files when the output comes in p
     ['b'.repeat(40), ['README.md']],
     ['c'.repeat(40), []],
   ]);
+});
+
+test('a message search also finds a commit by the names of its branches, remote branches, and tags', async () => {
+  const sha = (char: string): string => char.repeat(40);
+  const shaRefs: Ref[] = [
+    { name: 'refs/heads/main', short: 'main', kind: 'branch', sha: sha('a'), current: true, upstream: null },
+    { name: 'refs/heads/dev', short: 'dev', kind: 'branch', sha: sha('b'), current: false, upstream: 'refs/remotes/origin/dev' },
+    { name: 'refs/remotes/origin/dev', short: 'origin/dev', kind: 'remote', sha: sha('b'), current: false, upstream: null },
+    { name: 'refs/tags/v1-devkit', short: 'v1-devkit', kind: 'tag', sha: sha('c'), current: false, upstream: null },
+  ];
+  const plan = planLog(shaRefs, sha('a'), query({}));
+  const commit = (id: string, parent: string, subject: string): string => [sha(id), parent === '' ? '' : sha(parent), 'Demo', 'demo@example.com', '1700000000', subject, ''].join('\0') + '\0';
+  const worker = new Worker(new URL('./log-worker.ts', import.meta.url));
+  try {
+    const answers = new Map<number, (value: unknown) => void>();
+    worker.on('message', (message: { type: string; ask?: number; value?: unknown }) => {
+      if (message.type === 'answer' && message.ask !== undefined) answers.get(message.ask)?.(message.value);
+    });
+    const ask = (ask: number, text: string, scope: 'all' | 'branch' = 'all'): Promise<unknown> =>
+      new Promise((resolve) => {
+        answers.set(ask, resolve);
+        worker.postMessage({ type: 'search', id: 'log', ask, kind: 'message', text, scope });
+      });
+    worker.postMessage({ type: 'start', id: 'log', head: plan.head, upstream: plan.upstream, stashes: [], labels: plan.labels, tips: plan.shas, collapsed: [], lost: false });
+    worker.postMessage({ type: 'text', id: 'log', text: commit('a', 'b', 'Fix the build') + commit('b', 'c', 'Add the menu') + commit('c', 'd', 'Add devices') + commit('d', '', 'Start') });
+    worker.postMessage({ type: 'end', id: 'log' });
+    expect(await ask(1, 'DEV')).toEqual({ rows: [1, 2], shas: [sha('b'), sha('c')] });
+    expect(await ask(2, 'origin/')).toEqual({ rows: [1], shas: [sha('b')] });
+    expect(await ask(3, 'dev', 'branch')).toEqual({ rows: [1, 2], shas: [sha('b'), sha('c')] });
+  } finally {
+    await worker.terminate();
+  }
 });
 
 test('the bisect state reads the bisect refs and the steps that are left', () => {

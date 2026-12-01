@@ -605,8 +605,8 @@ export default defineUi(shared, (api) => {
           )}
         </section>
         <Graph choices={choices} range={{ from, to }} sums={sums} ranks={ranks} loading={sumsAt !== sumsKey} partialBefore={loadedFill?.partialBefore ?? null} choose={choose} />
-        <Totals sums={sums} loading={sumsAt !== sumsKey} measure={choices.measure} />
         <WordsBlock api={api} choices={choices.words ?? defaultWordChoices} choose={(change) => choose({ words: { ...(choices.words ?? defaultWordChoices), ...change } })} fill={fill} round={load.round} />
+        <Totals sums={sums} loading={sumsAt !== sumsKey} measure={choices.measure} />
         <OtherStats stats={stats} loading={statsAt !== statsKey} />
         <button type="button" className="btn btn-secondary self-start" onClick={() => void api.runCommand('storage.open')}>
           Storage page

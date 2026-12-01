@@ -4,7 +4,7 @@ import type { LinesEvent, ListedSession, LiveEvent, NeedsKind, RegistryProcess, 
 import type { AppRecords } from '../app-data/app-records.ts';
 import { callEach } from '../listeners.ts';
 import { createReading, readBuffer } from '../transcript/lines.ts';
-import { callsOf, createTurnStepper, toolUsesOf, type TurnStepper } from '../transcript/rules.ts';
+import { callsOf, createTurnStepper, isPingLine, toolUsesOf, type TurnStepper } from '../transcript/rules.ts';
 import { wholeLines, type TranscriptWatcher } from '../transcript/watcher.ts';
 import { createLineEvents, type LineEvents } from './line-events.ts';
 
@@ -12,7 +12,7 @@ export type WaitKind = Extract<NeedsKind, 'permission' | 'question' | 'plan'>;
 
 export type HarnessStateInput = {
   sent(text: string, key?: string): void;
-  prompt(): void;
+  prompt(quiet?: boolean): void;
   waiting(kind: WaitKind, detail: string | null, target?: string): void;
   answered(outcome?: string | null): void;
   result(outcome: 'done' | 'error' | 'limit' | 'stopped', at: number, text?: string): void;
@@ -48,9 +48,10 @@ type Tail = {
   recent: Set<string>;
   events: LineEvents;
   ending: number | null;
+  quiet: boolean;
 };
 
-type Harness = { running: boolean; wait: { kind: WaitKind; detail: string | null } | null; error: boolean; cutOff: boolean; tasks: number; turnEnd: number | null; limitWait: number | null; limitName: string | null };
+type Harness = { running: boolean; wait: { kind: WaitKind; detail: string | null } | null; error: boolean; cutOff: boolean; tasks: number; turnEnd: number | null; limitWait: number | null; limitName: string | null; quiet: boolean };
 
 const tailBytes = 256 * 1024;
 
@@ -167,6 +168,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
   function close(sessionId: string, tail: Tail, at: number): void {
     tail.stepper.close();
     tell(tail.events.end(at), sessionId);
+    if (tail.quiet) return;
     tail.turnEnd = at;
     emit({ type: 'turn-finished', sessionId, at });
   }
@@ -199,10 +201,12 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
       if (step.move === 'open') {
         tail.error = false;
         tail.cutOff = false;
+        tail.quiet = isPingLine(line);
       }
       if (step.move !== 'end') continue;
-      if (step.endedBy === 'api-error') tail.error = true;
+      if (step.endedBy === 'api-error' && !tail.quiet) tail.error = true;
       tail.unanswered.clear();
+      if (tail.quiet) continue;
       tail.turnEnd = Number.isFinite(time) ? time : Date.now();
       emit({ type: 'turn-finished', sessionId, at: tail.turnEnd });
     }
@@ -222,6 +226,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     recent: new Set(),
     events: createLineEvents(path.basename(file, '.jsonl')),
     ending: null,
+    quiet: false,
   });
 
   async function readMore(sessionId: string, tail: Tail, from: number | 'tail'): Promise<void> {
@@ -341,7 +346,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     const update = (change: (state: Harness) => void): void => {
       let state = harnesses.get(sessionId);
       if (state === undefined) {
-        state = { running: false, wait: null, error: false, cutOff: false, tasks: 0, turnEnd: tails.get(sessionId)?.turnEnd ?? null, limitWait: null, limitName: null };
+        state = { running: false, wait: null, error: false, cutOff: false, tasks: 0, turnEnd: tails.get(sessionId)?.turnEnd ?? null, limitWait: null, limitName: null, quiet: false };
         harnesses.set(sessionId, state);
       }
       change(state);
@@ -350,9 +355,9 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     const tell = (event: LiveEvent): void => callEach(liveListeners, [event]);
     return {
       sent: (text, key) => tell({ type: 'prompt', sessionId, at: now(), text, ...(key === undefined ? {} : { key }) }),
-      prompt: () =>
+      prompt: (quiet = false) =>
         update((state) => {
-          Object.assign(state, { running: true, wait: null, error: false, cutOff: false, limitWait: null, limitName: null });
+          Object.assign(state, { running: true, wait: null, error: false, cutOff: false, limitWait: null, limitName: null, quiet });
         }),
       waiting: (kind, detail, target) => {
         tell({ type: 'wait', sessionId, at: now(), kind, text: detail ?? kind, ...(target === undefined ? {} : { target }) });
@@ -367,10 +372,13 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
         });
       },
       result: (outcome, at, text = '') => {
-        if (outcome === 'done') tell({ type: 'finished', sessionId, at, text, tasks: harnesses.get(sessionId)?.tasks ?? 0, start: tails.get(sessionId)?.events.start() ?? 'unknown', ...(tails.get(sessionId)?.events.turn() == null ? {} : { target: tails.get(sessionId)?.events.turn() as string }) });
-        if (outcome === 'error') tell({ type: 'error', sessionId, at, text: text === '' ? 'The turn ended with an error.' : text });
+        const quiet = harnesses.get(sessionId)?.quiet === true;
+        if (outcome === 'done' && !quiet) tell({ type: 'finished', sessionId, at, text, tasks: harnesses.get(sessionId)?.tasks ?? 0, start: tails.get(sessionId)?.events.start() ?? 'unknown', ...(tails.get(sessionId)?.events.turn() == null ? {} : { target: tails.get(sessionId)?.events.turn() as string }) });
+        if (outcome === 'error' && !quiet) tell({ type: 'error', sessionId, at, text: text === '' ? 'The turn ended with an error.' : text });
         update((state) => {
-          Object.assign(state, { running: false, wait: null, error: outcome === 'error', turnEnd: at });
+          Object.assign(state, { running: false, wait: null, error: outcome === 'error' && !quiet, quiet: false });
+          if (quiet) return;
+          state.turnEnd = at;
           emit({ type: 'turn-finished', sessionId, at });
         });
       },

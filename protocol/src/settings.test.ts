@@ -24,6 +24,7 @@ test('gives the default of each key that settings.json does not give', () => {
     imagePreviewHeight: 400,
     chatWrap: true,
     fileLinkPrompt: true,
+    harnessCommands: true,
     snippetWrap: false,
     snippetLineNumbers: false,
     spellCheck: true,
@@ -48,8 +49,12 @@ test('gives the default of each key that settings.json does not give', () => {
     riderPath: null,
     keepGoingMinutes: 10,
     keepGoingPrompt: defaultKeepGoingPrompt,
+    keepWarmHours: 10,
+    keepWarmMinutes: 55,
     sessionNames: true,
     sessionNameModel: 'haiku',
+    updateCheck: 'day',
+    updateCheckAtStart: true,
     extensionSettings: {},
   });
 });

@@ -69,7 +69,7 @@ const coreRows = [
   { action: 'tab.newTerminal', title: 'New Terminal Tab: a new Tab with the New Session page in Terminal mode', keys: [], context: 'Whole window', terminal: 'kept' },
   { action: 'window.new', title: 'New window, with one Tab with the New Session page', keys: [], context: 'Whole window', terminal: 'kept' },
   { action: 'window.save', title: 'Save the window as a shortcut: a window preset and a .lnk file', keys: [], context: 'Whole window', terminal: 'kept' },
-  { action: 'sounds.mute', title: 'Mute sounds: mute them for 1 hour, or turn them on', keys: [], context: 'Whole window', terminal: 'kept' },
+  { action: 'sounds.mute', title: 'Mute sounds: mute them until you turn them on, or turn them on', keys: [], context: 'Whole window', terminal: 'kept' },
   { action: 'settings.open', title: 'The Settings page', keys: ['Ctrl+Alt+S'], context: 'Whole window', terminal: 'kept' },
   { action: 'session.rename', title: 'Rename the Session in the label of the active Tab', keys: ['F2'], context: 'Whole window', terminal: 'program' },
   { action: 'session.nextNeedsYou', title: 'Open the next Session that needs you, the longest wait first', keys: ['Ctrl+Shift+F12', 'Alt+Shift+PageDown'], context: 'Whole window', terminal: 'kept' },

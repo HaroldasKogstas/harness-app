@@ -1,5 +1,5 @@
 import type { ContentBlock, LiveEvent, TranscriptLine, TurnStart } from '@harness/extension-api';
-import { createTurnStepper } from '../transcript/rules.ts';
+import { createTurnStepper, isPingLine } from '../transcript/rules.ts';
 import { waitText } from '../wait-text.ts';
 
 type Line = Omit<TranscriptLine, 'sidePath'>;
@@ -49,6 +49,7 @@ export function createLineEvents(sessionId: string): LineEvents {
   let start: TurnStart = 'unknown';
   let turn: string | null = null;
   let reply = '';
+  let quiet = false;
 
   const finished = (at: number, key?: string): LiveEvent => ({ type: 'finished', sessionId, at, text: reply, tasks: 0, start, ...(key === undefined ? {} : { key }), ...(turn === null ? {} : { target: turn }) });
 
@@ -58,7 +59,8 @@ export function createLineEvents(sessionId: string): LineEvents {
       const parsed = Date.parse(line.timestamp ?? '');
       const at = Number.isFinite(parsed) ? parsed : Date.now();
       const events: LiveEvent[] = [];
-      if (line.kind === 'prompt') events.push({ type: 'prompt', sessionId, at, text: firstLine(textOf(line.content)), key: line.uuid });
+      const ping = isPingLine(line);
+      if (line.kind === 'prompt' && !ping) events.push({ type: 'prompt', sessionId, at, text: firstLine(textOf(line.content)), key: line.uuid });
       if (line.kind === 'command') events.push({ type: 'prompt', sessionId, at, text: commandOf(textOf(line.content)), key: line.uuid });
       starts.set(line.uuid, startOf(line));
       const moves = stepper.step(line);
@@ -66,6 +68,7 @@ export function createLineEvents(sessionId: string): LineEvents {
       if (opened !== undefined && opened.move === 'open') {
         start = starts.get(opened.lines[0] ?? '') ?? 'unknown';
         turn = opened.lines[0] ?? null;
+        quiet = ping;
         starts.clear();
         calls.clear();
         reply = '';
@@ -80,15 +83,15 @@ export function createLineEvents(sessionId: string): LineEvents {
       }
       for (const move of moves) {
         if (move.move !== 'end') continue;
-        if (move.endedBy === 'reply') events.push(finished(at, line.uuid));
-        if (move.endedBy === 'api-error') events.push({ type: 'error', sessionId, at, text: firstLine(textOf(line.content)) || `API error: ${String(line.error ?? line.apiErrorStatus ?? 'unknown')}`, key: line.uuid });
+        if (move.endedBy === 'reply' && !quiet) events.push(finished(at, line.uuid));
+        if (move.endedBy === 'api-error' && !quiet) events.push({ type: 'error', sessionId, at, text: firstLine(textOf(line.content)) || `API error: ${String(line.error ?? line.apiErrorStatus ?? 'unknown')}`, key: line.uuid });
       }
       return events;
     },
     end(at) {
       if (!stepper.isOpen()) return null;
       stepper.close();
-      return finished(at);
+      return quiet ? null : finished(at);
     },
     cut(at) {
       if (!stepper.isOpen()) return null;

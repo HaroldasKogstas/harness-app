@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { systemTool } from './config.ts';
 import { replaceFile } from './files.ts';
+import { Settings, type UpdateCheckPeriod } from './settings.ts';
 
 const Version = z.object({ commit: z.string(), date: z.string() });
 
@@ -29,13 +30,37 @@ export const UpdateState = z.object({
   ahead: z.boolean().optional(),
   error: z.string().nullable().optional(),
   step: UpdateStep.nullable().optional(),
+  restartAt: z.string().nullable().optional(),
 });
 
 export type UpdateState = z.infer<typeof UpdateState>;
 
 export const noUpdate: UpdateState = { available: false, running: false, checkedAt: null, last: null };
 
-export const updateEveryMs = 15 * 60_000;
+export const updateTickMs = 60_000;
+
+export const retryMs = 60 * 60_000;
+
+const periodMs: Record<Exclude<UpdateCheckPeriod, 'never'>, number> = { day: 24 * 60 * 60_000, week: 7 * 24 * 60 * 60_000, month: 30 * 24 * 60 * 60_000 };
+
+const UpdateRule = Settings.pick({ updateCheck: true, updateCheckAtStart: true });
+
+export type UpdateRule = z.infer<typeof UpdateRule>;
+
+export function readUpdateRule(settingsFile: string): UpdateRule {
+  try {
+    const parsed = UpdateRule.safeParse(JSON.parse(fs.readFileSync(settingsFile, 'utf8')));
+    if (parsed.success) return parsed.data;
+  } catch {}
+  return UpdateRule.parse({});
+}
+
+export function checkDue(rule: UpdateRule, state: Pick<UpdateState, 'checkedAt' | 'error'>, now: number, start: boolean): boolean {
+  if (start && rule.updateCheckAtStart) return true;
+  if (rule.updateCheck === 'never') return false;
+  if (state.checkedAt == null) return true;
+  return now - Date.parse(state.checkedAt) >= (state.error != null ? retryMs : periodMs[rule.updateCheck]);
+}
 
 export const stepLine = (step: UpdateStep): string => `Update step: ${step}`;
 

@@ -4,7 +4,9 @@ import { checkUpdate, readUpdate, stepOf, writeUpdate, type UpdateState } from '
 
 export type UpdateCommand = (checkout: string) => { command: string; args: string[] };
 
-export type Updates = { state(): UpdateState; check(): Promise<void>; run(): void; switching(): void };
+export type Updates = { state(): UpdateState; check(): Promise<void>; run(): void; switching(): void; restarting(): void; fresh(): boolean };
+
+const restartMs = 10 * 60_000;
 
 export const failureText = (output: string): string =>
   output
@@ -58,6 +60,15 @@ export function createUpdates(options: { dataDir: string; env: Record<string, st
     check,
     switching() {
       if (state.running) change({ step: 'switch' });
+    },
+    restarting() {
+      change({ restartAt: new Date().toISOString() });
+    },
+    fresh() {
+      if (state.restartAt == null) return true;
+      const recent = Date.now() - Date.parse(state.restartAt) < restartMs;
+      change({ restartAt: null });
+      return !recent;
     },
     run() {
       if (state.running) return;

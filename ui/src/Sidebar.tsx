@@ -4,6 +4,8 @@ import type { KeepGoingView, ListedSession, MarksView, Origin, ProjectView, Sess
 import { defaultSettings, flairOn, type PageSettings } from '@harness/protocol/settings';
 import { Icon } from './icons.tsx';
 import { KeepGoingMark } from './KeepGoingMark.tsx';
+import { KeepWarmMark } from './KeepWarmMark.tsx';
+import type { KeepWarmView } from '@harness/protocol/keep-warm';
 import { useKeyPart } from './keys.tsx';
 import { isLive, StateDot } from './StateDot.tsx';
 import { compareSessions, filterByState, filterSessions, filterText, projectName, rowName, sortProjects, stateKinds, type SessionKeys } from './sidebarView.ts';
@@ -18,6 +20,8 @@ const defaultView: SidebarView = defaultSettings;
 const noMarks: MarksView = { sessions: {}, projects: {} };
 
 const noKeepGoing: Readonly<Record<string, KeepGoingView>> = {};
+
+const noKeepWarm: Readonly<Record<string, KeepWarmView>> = {};
 
 const noMark: SessionMarks = { pinned: false, unimportant: false, archived: false };
 
@@ -79,10 +83,12 @@ type Props = {
   onProjectOrder?(projects: string[]): void;
   marks?: MarksView;
   onPinOrder?(sessionIds: string[]): void;
+  onMoveDrop?(sessionId: string, folder: string): void;
   onProjectMenu?(project: string, at: { x: number; y: number }): void;
   onNewSessionHere?(project: string): void;
   inTerminal?: ReadonlySet<string>;
   keepGoing?: Readonly<Record<string, KeepGoingView>>;
+  keepWarm?: Readonly<Record<string, KeepWarmView>>;
   loading?: boolean;
   filter?: string;
 };
@@ -203,7 +209,7 @@ function Header({ name, title, count, open, dim, onClick, onContextMenu, onNew, 
 
 const noTerminal: ReadonlySet<string> = new Set();
 
-type RowActions = { open(sessionId: string, newTab: boolean): void; menu(sessionId: string, at: { x: number; y: number }): void; rename(sessionId: string, name: string | null): void; dragPin(sessionId: string | null): void; dropPin(sessionId: string): void };
+type RowActions = { open(sessionId: string, newTab: boolean): void; menu(sessionId: string, at: { x: number; y: number }): void; rename(sessionId: string, name: string | null): void; dragPin(sessionId: string | null): void; dropPin(sessionId: string): void; dragSession(session: ListedSession | null): void; press(): void };
 
 type RowProps = {
   session: ListedSession;
@@ -223,23 +229,27 @@ type RowProps = {
   inNest: boolean;
   mark: string;
   keepGoing: KeepGoingView | undefined;
+  keepWarm: KeepWarmView | undefined;
   actions: RowActions;
 };
 
-const SessionRow = memo(function SessionRow({ session, state, view, now, active, otherTab, selected, editing, terminal, flat, archived, dim, pin, pinDrag, inNest, mark, keepGoing, actions }: RowProps) {
+const SessionRow = memo(function SessionRow({ session, state, view, now, active, otherTab, selected, editing, terminal, flat, archived, dim, pin, pinDrag, inNest, mark, keepGoing, keepWarm, actions }: RowProps) {
   const flairs = flairsOf(session, view, flat, archived);
   return (
     <div
       role="option"
       aria-selected={selected}
       data-session={session.sessionId}
-      draggable={pin}
+      draggable={!editing}
       onDragStart={(event) => {
-        if (!pin) return;
-        event.dataTransfer.setData('text/plain', session.sessionId);
-        actions.dragPin(session.sessionId);
+        event.dataTransfer.setData('application/x-harness-session', session.sessionId);
+        if (pin) actions.dragPin(session.sessionId);
+        actions.dragSession(session);
       }}
-      onDragEnd={() => actions.dragPin(null)}
+      onDragEnd={() => {
+        actions.dragPin(null);
+        actions.dragSession(null);
+      }}
       onDragOver={(event) => {
         if (pinDrag) event.preventDefault();
       }}
@@ -250,8 +260,8 @@ const SessionRow = memo(function SessionRow({ session, state, view, now, active,
         actions.dropPin(session.sessionId);
         actions.dragPin(null);
       }}
-      onMouseDown={(event) => {
-        if (!pin) event.preventDefault();
+      onMouseDown={() => {
+        if (!pin) actions.press();
       }}
       onClick={(event) => actions.open(session.sessionId, event.ctrlKey)}
       onContextMenu={(event) => {
@@ -282,6 +292,7 @@ const SessionRow = memo(function SessionRow({ session, state, view, now, active,
         </span>
       )}
       <KeepGoingMark view={keepGoing} />
+      <KeepWarmMark view={keepWarm} />
       {flairs.map((flair) => (
         <span key={flair.name} data-testid={`flair-${flair.name}`} title={flair.text} className={`flair flair-${flair.name} ${flair.harness === true ? 'flair-harness' : ''}`}>
           {flair.text}
@@ -320,10 +331,12 @@ export function Sidebar({
   onProjectOrder = () => {},
   marks = noMarks,
   onPinOrder = () => {},
+  onMoveDrop,
   onProjectMenu,
   onNewSessionHere,
   inTerminal = noTerminal,
   keepGoing = noKeepGoing,
+  keepWarm = noKeepWarm,
   loading = false,
   filter = '',
 }: Props) {
@@ -343,6 +356,9 @@ export function Sidebar({
   const [selected, setSelected] = useState<string | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
   const [draggedPin, setDraggedPin] = useState<string | null>(null);
+  const [draggedSession, setDraggedSession] = useState<ListedSession | null>(null);
+  const [moveOver, setMoveOver] = useState<string | null>(null);
+  const pressed = useRef(false);
   const latest = useRef({ onOpen, onMenu, onRename, dropPin: (_target: string): void => {} });
   const limit = sidebarView.sessionsPerProject === 'all' ? Infinity : sidebarView.sessionsPerProject;
   const compare = compareSessions(sidebarView.sessionSort, keys);
@@ -401,6 +417,7 @@ export function Sidebar({
     paths.splice(paths.indexOf(target) + (projectPaths.indexOf(dragged) < projectPaths.indexOf(target) ? 1 : 0), 0, dragged);
     onProjectOrder(paths);
   };
+  const moveTarget = (path: string | null): path is string => draggedSession !== null && onMoveDrop !== undefined && path !== null && path !== '' && path !== (draggedSession.project?.path ?? '');
   const dropPin = (target: string): void => {
     if (draggedPin === null || draggedPin === target) return;
     const order = pinned.map((session) => session.sessionId);
@@ -416,6 +433,14 @@ export function Sidebar({
       rename: (sessionId, name) => latest.current.onRename(sessionId, name),
       dragPin: setDraggedPin,
       dropPin: (sessionId) => latest.current.dropPin(sessionId),
+      dragSession: (session) => {
+        setDraggedSession(session);
+        if (session === null) setMoveOver(null);
+      },
+      press: () => {
+        pressed.current = true;
+        setTimeout(() => (pressed.current = false));
+      },
     }),
     [],
   );
@@ -475,6 +500,7 @@ export function Sidebar({
         inNest={inNest}
         mark={sessionMark}
         keepGoing={keepGoing[session.sessionId]}
+        keepWarm={keepWarm[session.sessionId]}
         actions={actions}
       />
     );
@@ -508,7 +534,14 @@ export function Sidebar({
       aria-label="Sessions"
       tabIndex={0}
       onFocus={(event) => {
-        if (event.target === event.currentTarget) setSelected(activeSessionId !== null && visible.includes(activeSessionId) ? activeSessionId : (visible[0] ?? null));
+        if (event.target !== event.currentTarget) return;
+        if (pressed.current) {
+          const back = event.relatedTarget;
+          const list = event.currentTarget;
+          setTimeout(() => (back instanceof HTMLElement ? back.focus() : list.blur()));
+          return;
+        }
+        setSelected(activeSessionId !== null && visible.includes(activeSessionId) ? activeSessionId : (visible[0] ?? null));
       }}
       onBlur={() => setSelected(null)}
       className="flex flex-col gap-2 outline-none"
@@ -525,15 +558,28 @@ export function Sidebar({
             data-pinned-project={module.pinnedProject || undefined}
             onDragOver={(event) => {
               if (dragged !== null && path !== null) event.preventDefault();
+              if (!moveTarget(path)) return;
+              event.preventDefault();
+              setMoveOver(path);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMoveOver((over) => (over === path ? null : over));
             }}
             onDrop={(event) => {
               if (path === null) return;
               event.preventDefault();
+              if (draggedSession !== null) {
+                if (moveTarget(path)) onMoveDrop?.(draggedSession.sessionId, path);
+                setDraggedSession(null);
+                setMoveOver(null);
+                return;
+              }
               dropProject(path);
               setDragged(null);
             }}
-            className={`pane flex-none px-1.5 pb-1.5 ${module.flat && module.key === 'project:' ? 'pt-1.5' : 'pt-0.5'}`}
+            className={`pane relative flex-none px-1.5 pb-1.5 ${module.flat && module.key === 'project:' ? 'pt-1.5' : 'pt-0.5'}`}
           >
+            {moveOver === path && path !== null && <div data-testid="move-drop" className="pointer-events-none absolute inset-0 z-10 rounded-[3px] border border-acc bg-acc/15" />}
             {module.key === 'pinned' || module.key === 'archived' ? (
               <div className="flex h-[30px] items-center px-0.5 font-mono text-[11px] text-faint">{module.name}</div>
             ) : (

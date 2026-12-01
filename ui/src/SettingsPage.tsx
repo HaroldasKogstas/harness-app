@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { BuildsView } from '@harness/protocol/builds';
 import type { UpdateState, UpdateStep } from '@harness/protocol/update';
 import { sortRows, type SortValue } from '@harness/protocol/list-sort';
@@ -6,7 +6,7 @@ import { claudeCodeChoice, fileLinkPrompt, lastUsedChoice, noModels, type Accoun
 import type { DialogKind } from '@harness/protocol/terminals';
 import type { AutostartState } from '@harness/protocol';
 import { mouseRows, type KeyContext, type KeyRow, type TerminalRule } from '@harness/protocol/keys';
-import { defaultSettings, dotLooks, flairNames, flairOn, isDefault, keepGoingMinuteChoices, liveLooks, previewHeights, tabDesigns, taskbarLooks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type WaterLook, type Zoom } from '@harness/protocol/settings';
+import { defaultSettings, dotLooks, flairNames, flairOn, isDefault, keepGoingMinuteChoices, keepWarmHourChoices, keepWarmMinuteChoices, liveLooks, previewHeights, tabDesigns, taskbarLooks, updateChecks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type UpdateCheckPeriod, type WaterLook, type Zoom } from '@harness/protocol/settings';
 import { Spinner } from './Spinner.tsx';
 import { GlyphWater, ThinkingVideo } from './GlyphWater.tsx';
 import { RunningDot, TasksIcon } from './StateDot.tsx';
@@ -52,6 +52,12 @@ function Switch({ name, on, onChange }: { name: string; on: boolean; onChange(on
 
 const phrasesOf = (text: string): string[] => text.split('\n').map((line) => line.trim()).filter((line) => line !== '');
 
+function numberedLines(text: string): { count: number; rows: { line: string; number: number | null }[] } {
+  let count = 0;
+  const rows = text.split('\n').map((line) => ({ line, number: line.trim() === '' ? null : ++count }));
+  return { count, rows };
+}
+
 function useTypedText(stored: string, matches: (text: string) => boolean) {
   const [text, setText] = useState(stored);
   const [typing, setTyping] = useState(false);
@@ -69,18 +75,48 @@ function useTypedText(stored: string, matches: (text: string) => boolean) {
 
 function PhraseList({ value, onChange }: { value: readonly string[]; onChange(value: string[]): void }) {
   const { setText, ...typed } = useTypedText(value.join('\n'), (text) => JSON.stringify(phrasesOf(text)) === JSON.stringify(value));
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [box, setBox] = useState({ top: 0, width: 0, height: 0 });
+  const measure = (): void => {
+    const element = area.current;
+    if (element === null) return;
+    const next = { top: element.scrollTop, width: element.clientWidth, height: element.clientHeight };
+    setBox((current) => (current.top === next.top && current.width === next.width && current.height === next.height ? current : next));
+  };
+  useLayoutEffect(measure);
+  useEffect(() => {
+    if (area.current === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(area.current);
+    return () => observer.disconnect();
+  }, []);
+  const lines = numberedLines(typed.value);
+  const gutter = `${String(Math.max(lines.count, 1)).length}ch`;
   return (
     <span className="flex items-start gap-2">
-      <textarea
-        aria-label="Activity phrases"
-        spellCheck={false}
-        className="h-48 w-72 resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 font-mono text-[12px] leading-[18px] text-text outline-none focus:border-acc-line"
-        {...typed}
-        onChange={(event) => {
-          setText(event.target.value);
-          onChange(phrasesOf(event.target.value));
-        }}
-      />
+      <span className="relative flex" style={{ '--gutter': gutter } as CSSProperties}>
+        <textarea
+          ref={area}
+          aria-label="Activity phrases"
+          spellCheck={false}
+          className="numbered-area h-48 w-72 resize-y rounded-[3px] border border-line2 bg-well py-1.5 pr-2.5 font-mono text-[12px] leading-[18px] text-text outline-none focus:border-acc-line"
+          {...typed}
+          onScroll={measure}
+          onChange={(event) => {
+            setText(event.target.value);
+            onChange(phrasesOf(event.target.value));
+          }}
+        />
+        <div aria-hidden="true" className="numbered-lines font-mono text-[12px] leading-[18px]" style={{ width: box.width, height: box.height }}>
+          <div style={{ transform: `translateY(${-box.top}px)` }}>
+            {lines.rows.map(({ line, number }, index) => (
+              <div key={index} data-number={number ?? undefined}>
+                {line === '' ? ' ' : line}
+              </div>
+            ))}
+          </div>
+        </div>
+      </span>
       <button type="button" className="btn btn-secondary" disabled={isDefault('activityPhrases', value)} onClick={() => onChange([...defaultSettings.activityPhrases])}>
         Reset to default
       </button>
@@ -451,6 +487,12 @@ const sections: Section[] = [
           <span className="text-muted italic">{fileLinkPrompt}</span>
         </>
       )),
+      simple(settings, change, 'harnessCommands', 'Harness commands for Claude', (value, set) => (
+        <>
+          <Switch name="Harness commands for Claude" on={value} onChange={set} />
+          <span className="text-muted">Gives each new and each resumed Session of the Harness the commands /harness:new-session, /harness:find-session, and /harness:overseer, and the Harness tools new_session, find_sessions, keep_warm, keep_going, and move_session. A Session that runs gets the change at its next start.</span>
+        </>
+      )),
       simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} />),
     ],
   },
@@ -517,6 +559,21 @@ const sections: Section[] = [
     ],
   },
   {
+    id: 'keep-warm',
+    name: 'Keep warm',
+    rows: (settings, change) => [
+      simple(settings, change, 'keepWarmHours', 'How long Keep warm lasts', (value, set) => (
+        <Select name="How long Keep warm lasts" value={value} choices={keepWarmHourChoices.map((hours): [number, string] => [hours, hours === 1 ? '1 hour' : `${hours} hours`])} onChange={set} />
+      )),
+      simple(settings, change, 'keepWarmMinutes', 'Time between two Keep warm pings', (value, set) => (
+        <>
+          <Select name="Time between two Keep warm pings" value={value} choices={keepWarmMinuteChoices.map((minutes): [number, string] => [minutes, `${minutes} minutes`])} onChange={set} />
+          <span className="text-muted">The cache lasts 1 hour, and a ping that comes after the hour reads the whole context with no cache, so 55 minutes leaves a safe margin.</span>
+        </>
+      )),
+    ],
+  },
+  {
     id: 'session-names',
     name: 'Session names',
     rows: (settings, change) => [
@@ -557,7 +614,7 @@ const sections: Section[] = [
   { id: 'windows', name: 'Windows' },
   { id: 'keys', name: 'Keys' },
   { id: 'extensions', name: 'Extensions' },
-  { id: 'updates', name: 'Updates', names: ['Updates', 'Check for updates', 'Update now', 'Version'] },
+  { id: 'updates', name: 'Updates', names: ['Updates', 'Check for updates', 'Check at startup', 'Update now', 'Version'] },
   { id: 'builds', name: 'Builds' },
   { id: 'engine', name: 'Engine' },
 ];
@@ -719,15 +776,23 @@ const buildColumns: Array<[string, string, 'asc' | 'desc', (build: BuildsView['b
   ['mark', 'Mark', 'asc', (build) => markOf(build) || null],
 ];
 
-const stepNames: Record<UpdateStep, string> = { fetch: 'download', packages: 'packages', build: 'build', switch: 'switch' };
+export const stepNames: Record<UpdateStep, string> = { fetch: 'download', packages: 'packages', build: 'build', switch: 'switch' };
 
-const versionText = (version: { commit: string; date: string }): string => `${version.commit.slice(0, 7)} from ${new Date(version.date).toLocaleString()}`;
+export const versionText = (version: { commit: string; date: string }): string => `${version.commit.slice(0, 7)} from ${new Date(version.date).toLocaleString()}`;
 
-function Updates({ view, onUpdate, onCheck }: { view: BuildsView; onUpdate(): void; onCheck(): void }) {
-  const { builds, running } = view;
-  const update: UpdateState = view.update ?? { available: false, running: false, checkedAt: null, last: null };
+export const updateNowText = 'Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy.';
+
+export function runningVersion({ builds, update }: BuildsView): string {
   const current = builds.find((build) => build.current);
-  const version = update.version != null && (current === undefined || current.commit === update.version.commit) ? versionText(update.version) : current === undefined ? 'unknown' : `${current.commit.slice(0, 7)}, built ${new Date(current.time).toLocaleString()}`;
+  return update?.version != null && (current === undefined || current.commit === update.version.commit) ? versionText(update.version) : current === undefined ? 'unknown' : `${current.commit.slice(0, 7)}, built ${new Date(current.time).toLocaleString()}`;
+}
+
+const updateCheckLabels: Record<UpdateCheckPeriod, string> = { day: 'Every 24 hours', week: 'Every week', month: 'Every month', never: 'Never' };
+
+function Updates({ view, settings, change, onUpdate, onCheck }: { view: BuildsView; settings: PageSettings; change: Change; onUpdate(): void; onCheck(): void }) {
+  const { running } = view;
+  const update: UpdateState = view.update ?? { available: false, running: false, checkedAt: null, last: null };
+  const version = runningVersion(view);
   const checking = update.checking === true;
   const result = checking
     ? null
@@ -744,6 +809,10 @@ function Updates({ view, onUpdate, onCheck }: { view: BuildsView; onUpdate(): vo
             : 'You have the newest version.';
   return (
     <div className="flex flex-col gap-3">
+      <section aria-label="Automatic checks" className="flex flex-col gap-1">
+        <SettingRow row={simple(settings, change, 'updateCheck', 'Check for updates', (value, set) => <Select name="Check for updates" value={value} choices={updateChecks.map((period): [UpdateCheckPeriod, string] => [period, updateCheckLabels[period]])} onChange={set} />)} />
+        <SettingRow row={simple(settings, change, 'updateCheckAtStart', 'Check at startup', (value, set) => <Switch name="Check at startup" on={value} onChange={set} />)} />
+      </section>
       <section aria-label="Version" className="flex flex-col gap-1">
         <p>Version: {version}.</p>
         <p className="text-muted">{update.channel != null ? `Updates come from the ${update.channel.branch} branch of ${update.channel.remote}.` : 'Updates come from the git remote of the folder that the Harness was built from.'}</p>
@@ -760,7 +829,7 @@ function Updates({ view, onUpdate, onCheck }: { view: BuildsView; onUpdate(): vo
             Update now
           </BusyButton>
         </div>
-        <p className="text-muted">Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy.</p>
+        <p className="text-muted">{updateNowText}</p>
       </section>
       {update.last !== null && (
         <section aria-label="Last update" className="flex flex-col gap-1">
@@ -945,7 +1014,7 @@ export function SettingsPage({ settings, rows, builds, extensionSections, sectio
                 ) : item.id === 'extensions' && query === '' ? (
                   <ExtensionSwitches settings={settings} builtIn={builtIn} onChange={onChange} onRestart={onRestart} />
                 ) : item.id === 'updates' ? (
-                  <Updates view={builds} onUpdate={onUpdate} onCheck={onUpdateCheck} />
+                  <Updates view={builds} settings={settings} change={onChange} onUpdate={onUpdate} onCheck={onUpdateCheck} />
                 ) : item.id === 'builds' && query === '' ? (
                   <Builds view={builds} onApply={onApply} onRollBack={onRollBack} />
                 ) : (

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import type { LinesEvent, TranscriptFile } from '@harness/extension-api';
+import { isPingLine } from '../transcript/rules.ts';
 
 type Raw = Readonly<Record<string, unknown>>;
 type Line = LinesEvent['lines'][number];
@@ -122,6 +123,18 @@ function cacheWrites(usage: Raw): [number, number] {
   return [count(split.ephemeral_5m_input_tokens), count(split.ephemeral_1h_input_tokens)];
 }
 
+const pingLines = new Set<string>();
+
+function pingLine(line: Line): boolean {
+  if (line.isSidechain === true) return false;
+  if (line.kind === 'prompt' || line.kind === 'user' || line.kind === 'queued-prompt' || line.kind === 'command') {
+    if (!isPingLine(line)) return false;
+  } else if (line.parent == null || !pingLines.has(line.parent)) return false;
+  if (pingLines.size > 10_000) pingLines.clear();
+  pingLines.add(line.uuid);
+  return true;
+}
+
 export function rowsOf(lines: readonly Line[], file: TranscriptFile, agentType: string | null): LineRows {
   const rows: LineRows = { replies: [], toolCalls: [], changedLines: [], prompts: [], texts: [], compactions: [], apiErrors: [], turns: [] };
   const { sessionId } = file;
@@ -129,6 +142,7 @@ export function rowsOf(lines: readonly Line[], file: TranscriptFile, agentType: 
   let output: { time: number } | undefined;
   for (const line of lines) {
     if (line.forkedFrom !== undefined) continue;
+    const ping = pingLine(line);
     const time = timeOf(line);
     const op = file.kind === 'transcript' && time !== null ? turnOp(line, sessionId, time, command) : null;
     if (op !== null && output !== undefined && time !== null && line.kind === 'command-output') {
@@ -148,7 +162,7 @@ export function rowsOf(lines: readonly Line[], file: TranscriptFile, agentType: 
       for (const block of Array.isArray(line.content) ? line.content : []) {
         if (block.type === 'tool_use' && typeof block.id === 'string') rows.toolCalls.push({ toolUseId: block.id, messageId, name: textOrNull(block.name) ?? '' });
       }
-      if (file.kind === 'transcript' && line.isSidechain !== true) {
+      if (file.kind === 'transcript' && line.isSidechain !== true && !ping) {
         for (const value of textsOf(line.content)) rows.texts.push({ messageId, key: createHash('sha1').update(value).digest('hex').slice(0, 16), sessionId, time: timeOf(line), ...countText(value) });
       }
       const usage = line.usage ?? {};
@@ -174,7 +188,7 @@ export function rowsOf(lines: readonly Line[], file: TranscriptFile, agentType: 
       const toolUseId = Array.isArray(line.content) ? line.content.find((block) => block.type === 'tool_result')?.tool_use_id : undefined;
       const [added, removed] = changedLines(line.toolUseResult);
       if (typeof toolUseId === 'string') rows.changedLines.push({ toolUseId, added, removed });
-    } else if ((line.kind === 'prompt' || line.kind === 'queued-prompt') && file.kind === 'transcript') {
+    } else if ((line.kind === 'prompt' || line.kind === 'queued-prompt') && file.kind === 'transcript' && !ping) {
       rows.prompts.push({ uuid: line.uuid, sessionId, time: timeOf(line), ...promptWords(line.content) });
     } else if (line.kind === 'compaction') {
       rows.compactions.push({ uuid: line.uuid, sessionId, time: timeOf(line), trigger: textOrNull(line.compactMetadata?.trigger) });

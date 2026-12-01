@@ -39,6 +39,7 @@ The side store keeps the data of the other areas, such as the Marks, Tabs, Draft
 | The last scope, filters, and sort of the Search page | [Search page](search-and-stats.md#search-page) |
 | The last export folder | [Export and import](sessions.md#export-and-import) |
 | The Keep going switch of each Session | [Keep going](session-view.md#keep-going) |
+| The Keep warm switch of each Session, with its end time and interval | [Keep warm](session-view.md#keep-warm) |
 
 The audio player keeps no speed or volume. Each play starts at 1x ([Prompt box](session-view.md#prompt-box)).
 
@@ -47,7 +48,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 1, 2
 ## Settings page
 
 - **Place:** a page in a Tab, in place of its Session ([Tabs](window.md#tabs)). The Settings page, its Builds list, and its Extension switches are part of the core ([Core](architecture.md#core)).
-- **Layout:** a list of sections is on the left, and the settings of one section are on the right. A filter box at the top finds a setting by name in all sections, as in Rider. It also finds the Updates section by the names of its parts: Updates, Check for updates, Update now, and Version.
+- **Layout:** a list of sections is on the left, and the settings of one section are on the right. A filter box at the top finds a setting by name in all sections, as in Rider. It also finds the Updates section by the names of its parts: Updates, Check for updates, Check at startup, Update now, and Version.
   - In a narrow page (below 640 px), a Section menu above the settings takes the place of the list of sections.
   - **Rows:** each row has the name, the control, and, when the value is changed, Reset. The three parts never overlap, at each width down to the smallest Tab group and at each zoom. One rule of the shared row part gives this, so a new row follows it too: the control shrinks first, and a gallery of option tiles uses fewer columns. In a row below 544 px, the control goes under the name, and Reset stays next to the name.
 - **Changes:** each change writes `settings.json`. There is no Save or Apply button. A change that needs a restart says so and offers the restart.
@@ -73,18 +74,19 @@ The core sections come first, then one section for each Extension, then the syst
 | 4 | Visuals | Core: the look of the window and each animation |
 | 5 | New Session | Core |
 | 6 | Keep going | Core |
-| 7 | Session names | Core |
-| 8 | Terminal | Core |
-| 9 | Status line and rail | Core: the frames of the status line and the rail |
-| 10 | Search | Core: the search index |
-| 11 | Audio | Extension `inbox` |
-| 12 | Stats | Extension `stats` |
-| 13 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
-| 14 | Keys | System |
-| 15 | Extensions | System |
-| 16 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
-| 17 | Builds | System |
-| 18 | Engine | System |
+| 7 | Keep warm | Core |
+| 8 | Session names | Core |
+| 9 | Terminal | Core |
+| 10 | Status line and rail | Core: the frames of the status line and the rail |
+| 11 | Search | Core: the search index |
+| 12 | Audio | Extension `inbox` |
+| 13 | Stats | Extension `stats` |
+| 14 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
+| 15 | Keys | System |
+| 16 | Extensions | System |
+| 17 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
+| 18 | Builds | System |
+| 19 | Engine | System |
 
 Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to 5, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) point 5, [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Core, Extensions, What an Extension adds).
 
@@ -116,7 +118,8 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Chat | Line numbers in snippets | On, Off. The Line numbers button in the head line of each snippet sets it too, for all snippets at once. | Off | `settings.json` (`snippetLineNumbers`) |
 | Chat | Spell check | On, Off. The language is US English only. | On | `settings.json` |
 | Chat | Tell Claude how to name a file | On, Off. On: the Harness adds the file link text to the system prompt of each new and each resumed Session of the Harness, so that the files that Claude names become links ([Engine start](architecture.md#engine-start)). The row shows the text. A Session that runs gets the change at its next start. A Session that has Turns can keep its old system prompt until its next compaction. | On | `settings.json` (`fileLinkPrompt`) |
-| Chat | Activity phrases | A text area with one phrase per line, and Reset to default. An empty list turns the phrases off ([Activity line](session-view.md#activity-line)). | The list in `protocol/src/activity-phrases.ts`, a tracked file of the repo. `npm run phrases` reads `activityPhrases` of `settings.json` in the data folder, writes it to that file, and commits only that file, so the list of this PC becomes the default list. It exists only in the source, so the app has no button for it. | `settings.json` (`activityPhrases`, a list of strings) |
+| Chat | Harness commands for Claude | On, Off. On: each new and each resumed Session of the Harness gets the Harness plugin (the commands `/harness:new-session`, `/harness:find-session`, and `/harness:overseer`) and the Harness tools `new_session`, `find_sessions`, `keep_warm`, `keep_going`, and `move_session` ([Harness commands](architecture.md#harness-commands)). A Session that runs gets the change at its next start. | On | `settings.json` (`harnessCommands`) |
+| Chat | Activity phrases | A text area with one phrase per line, and Reset to default. A number column at the left gives each phrase its number, at the first line of the phrase, in the style of the line numbers of a snippet. A long phrase that wraps has one number, and an empty line has no number, because the save drops it. The numbers are not part of the text, so a copy does not hold them. An empty list turns the phrases off ([Activity line](session-view.md#activity-line)). | The list in `protocol/src/activity-phrases.ts`, a tracked file of the repo. `npm run phrases` reads `activityPhrases` of `settings.json` in the data folder, writes it to that file, and commits only that file, so the list of this PC becomes the default list. It exists only in the source, so the app has no button for it. | `settings.json` (`activityPhrases`, a list of strings) |
 | Visuals | Tab design | 1 · Classic, 2 · Top row, 3 · Icons in a row, 4 · One line, 5 · Marks first, 6 · State edge. Six tiles, each with the real Tab part in the expanded and the squished form ([The Tab label](window.md#the-tab-label)). | 2 · Top row | `settings.json` (`tabDesign`) |
 | Visuals | Merge the top bar into the Tab row | On, Off. On: while more than one Tab group shows, the logo, the Sidebar button, the rail button, and the window buttons share the row of the Tab strips, and the top bar has no row of its own ([Window layout](window.md#window-layout)). Off: the top bar is a full-width row. | On | `settings.json` (`mergeTopBar`) |
 | Visuals | Spinner animation | A gallery of the 12 animations of the [animation library](window.md#motion): Breathing dot, Ripple, Orbit, Wave, Equalizer, Arc, Morph, Heartbeat, Scan line, Radar, Ember, Icon frame. Each cell shows the live animation at 8, 12, 14, and 20 px, its name, and a radio mark on the chosen one. A click chooses it, and the arrow keys move the choice in the grid of up to 4 columns (Home and End go to the first and the last). Each spinner of the app and of the Extensions changes at once. | Morph | `settings.json` (`spinnerAnimation`) |
@@ -133,6 +136,8 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | New Session | Default permission mode | Claude Code setting, Last used, default, acceptEdits, bypassPermissions, plan, dontAsk, auto | Last used | `settings.json` (`defaultPermissionMode`) |
 | Keep going | Idle time before a keep-going Prompt | 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, or 240 minutes ([Keep going](session-view.md#keep-going)) | 10 minutes | `settings.json` (`keepGoingMinutes`) |
 | Keep going | Keep-going Prompt | A text area. An empty text brings back the default. | "Keep going. Continue the work that is left. If you wait for something, start the wait again. If all work is done, or if you need the user, say so in one line and turn Keep going off with: npm run keep-going -- off" | `settings.json` (`keepGoingPrompt`) |
+| Keep warm | How long Keep warm lasts | 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 48, 72, or 168 hours ([Keep warm](session-view.md#keep-warm)) | 10 hours | `settings.json` (`keepWarmHours`) |
+| Keep warm | Time between two Keep warm pings | 5, 10, 15, 20, 30, 40, 45, 50, 55, 58, or 59 minutes. The hint says why 55 is the default. | 55 minutes | `settings.json` (`keepWarmMinutes`) |
 | Session names | Name a Session that has no name | On, Off. While it is on, the Harness makes a name with a short Claude call for a Session that has no usable name ([Session names](sessions.md#session-names)). Off makes no new names. The names that it made stay. | On | `settings.json` (`sessionNames`) |
 | Session names | Model for Session names | Haiku, Sonnet, Opus. A hand edit can give a full model ID. | Haiku | `settings.json` (`sessionNameModel`) |
 | Terminal | Default shell | Windows PowerShell, Git Bash, Command Prompt | Windows PowerShell | `settings.json` |
@@ -143,7 +148,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Search | Rebuild index | An action ([Search index](search-and-stats.md#search-index)) | - | - |
 | Audio | Sound folder | A folder | `~/.claude/sounds` | `settings.json` |
 | Audio | Volume | One volume for all sounds | 100% | `settings.json` |
-| Audio | Mute sounds | An action: it mutes the sounds for 1 hour, or turns them on, as the Mute button of the top row does | - | - |
+| Audio | Mute sounds | An action: it mutes the sounds until you turn them on, or turns them on, as a click on the Mute button of the top row does | - | - |
 | Audio | Sound, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
 | Audio | Sound of each of the 6 Alert kinds | Random, a built-in sound, or an audio file ([Sound sets](inbox.md#sound-sets)) | Random | `settings.json` (`soundPicks`: a built-in sound by its name, such as `message-1`, or the full path of a file) |
 | Audio | Windows notification, for each of the 6 Alert kinds | On, Off | All on | `settings.json` |
@@ -152,6 +157,8 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Stats | Model colors | A color for each model rank 1 to 8 and for "Other", by all-time use. Each has a Reset. Only hex colors. | Empty: the colors of the theme ([Usage and Cost graph](search-and-stats.md#usage-and-cost-graph)) | `settings.json` |
 | Keys | The [key map](#key-map), read-only. `/help` links here. | - | - | The code |
 | Extensions | One switch for each Extension | On, Off | All on | `settings.json` |
+| Updates | Check for updates: how often the Harness checks by itself ([Update](architecture.md#update)) | Every 24 hours, Every week, Every month, Never | Every 24 hours | `settings.json` (`updateCheck`: `day`, `week`, `month`, or `never`) |
+| Updates | Check at startup: one check at each start of the Session host, separate from the periodic checks | On, Off | On | `settings.json` (`updateCheckAtStart`) |
 | Updates | The version that runs, where updates come from, Check for updates, Update now, and the result of the last check and of the last update | Actions | - | `builds\update.json` |
 | Builds | The Builds list, with Apply and Roll back | Actions | - | `builds\<n>\` and `builds\current.json` |
 | Engine | The Engine section, read-only, with 3 buttons ([Engine section](#engine-section)) | - | - | Claude Code's files, read only |

@@ -1,3 +1,5 @@
+import { isDrivePath } from './executables.ts';
+
 export const origins = ['app', 'cli', 'rider', 'harness'] as const;
 
 export type Origin = (typeof origins)[number];
@@ -142,4 +144,19 @@ export function keepGoingText(view: KeepGoingView | undefined): string {
   if (view.next === null) return 'Keep going is on. The Session works now.';
   if (view.limit !== null) return `Keep going is on and waits for the reset of the ${view.limit}. The next keep-going Prompt comes at ${clockOf(view.next)}.`;
   return `Keep going is on. The next keep-going Prompt comes at ${clockOf(view.next)}.`;
+}
+
+export type MoveTarget = { folder: string; name: string } | { error: string };
+
+export function findMoveTarget(value: string, projects: readonly { path: string; name: string }[]): MoveTarget {
+  const text = value.trim().replace(/^"(.*)"$/, '$1');
+  if (isDrivePath(text)) return { folder: text, name: projects.find((project) => project.path.toLowerCase() === text.toLowerCase())?.name ?? text };
+  const wanted = text.toLowerCase();
+  const whole = projects.filter((project) => project.name.toLowerCase() === wanted);
+  const fits = whole.length > 0 ? whole : projects.filter((project) => project.name.toLowerCase().includes(wanted));
+  const [only] = fits;
+  if (fits.length === 1 && only !== undefined) return { folder: only.path, name: only.name };
+  if (fits.length === 0) return { error: `No Project has the name ${text}. Type the name of a Project of the Sidebar, or a folder path.` };
+  const names = fits.map((project) => (fits.filter((other) => other.name === project.name).length > 1 ? `${project.name} (${project.path})` : project.name));
+  return { error: `More than one Project fits ${text}: ${names.join(', ')}. Type more of the name, or the folder path.` };
 }

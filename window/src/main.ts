@@ -34,7 +34,7 @@ import { boundsKey, extraBounds, placeIcon, presetAppId, presetOf, readWindowsFi
 import { appIconFile, appIconOf, appIcons, type AppIcon } from '@harness/protocol/app-icons';
 import { createCrashNotices } from './crash-notices.ts';
 import { createImageJobs } from './images.ts';
-import { explorerPlace, showInExplorer } from './explorer.ts';
+import { copyFile, explorerPlace, showInExplorer } from './explorer.ts';
 import { folderPicks, startFolder } from './folder-pick.ts';
 
 let harnessOrigin: string | null = null;
@@ -83,6 +83,19 @@ function writePresetShortcut(shortcut: { preset: string; name: string; folder: s
     const file = path.join(shortcut.folder, `${shortcutName(shortcut.name)}.lnk`);
     const written = shell.writeShortcutLink(file, fs.existsSync(file) ? 'replace' : 'create', { target: process.execPath, args: `--window=${shortcut.preset}`, appUserModelId: presetAppId(shortcut.preset), description: shortcut.name, icon: shortcut.icon, iconIndex: 0 });
     return written ? { file } : { error: `Windows did not write ${file}.` };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function writeHarnessShortcut(folder: string, dataDir: string, icon: string): { file: string; kept: boolean } | { error: string } {
+  if (!shortcutAllowed(process.env, dataDir, folder)) return { error: 'A test instance writes shortcuts only into its own data folder.' };
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+    const file = path.join(folder, 'Harness.lnk');
+    if (fs.existsSync(file)) return { file, kept: true };
+    const written = shell.writeShortcutLink(file, 'create', { target: process.execPath, appUserModelId, description: 'Harness', icon, iconIndex: 0 });
+    return written ? { file, kept: false } : { error: `Windows did not write ${file}.` };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -311,6 +324,10 @@ async function main(): Promise<void> {
     log('git-shortcut', writeShortcut({ preset: gitPreset.id, name: gitPreset.name, folder: shortcutsAt() }));
     updateWindowsFile(windowsFile, (current) => ({ ...current, gitShortcut: true }));
   } else if (readWindowsFile(windowsFile).shortcuts?.[gitPreset.id] === undefined) updateWindowsFile(windowsFile, (current) => withShortcut(current, gitPreset.id, gitShortcut));
+  if (readWindowsFile(windowsFile).harnessShortcut !== true) {
+    log('harness-shortcut', writeHarnessShortcut(shortcutsAt(), config.dataDir, iconFile('harness')));
+    updateWindowsFile(windowsFile, (current) => ({ ...current, harnessShortcut: true }));
+  }
   const updateShortcuts = (): void => {
     const recorded = readWindowsFile(windowsFile).shortcuts ?? {};
     const kept = Object.fromEntries(
@@ -776,6 +793,10 @@ async function main(): Promise<void> {
     updateShortcuts();
   });
   ipcMain.handle('shortcut-folder', shortcutsAt);
+  ipcMain.handle('copy-file', (_event, file: unknown) => {
+    const current = readCurrent(config.dataDir)?.current;
+    return copyFile(file, current === undefined ? null : explorerHelper(buildFolder(config.dataDir, current)), devClipboardFile);
+  });
   ipcMain.on('show-in-explorer', (event, request: unknown) => {
     const owner = ownerOf(event.sender);
     const current = readCurrent(config.dataDir)?.current;

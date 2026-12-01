@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDrivePath, isRemotePath } from '@harness/protocol/executables';
@@ -61,6 +61,19 @@ export function explorerTarget(request: unknown): Target | string {
   if (!stat.isDirectory()) return `This path is not a folder: ${target}`;
   const folder = plainFolder(target);
   return { folder, tail: /\s/.test(folder) ? `"${folder}"` : folder };
+}
+
+export function copyFile(file: unknown, helper: string | null, devClipboardFile: string | null): Promise<string | null> {
+  if (typeof file !== 'string' || isRemotePath(file) || !isDrivePath(file) || /["\u0000-\u001f]/.test(file)) return Promise.resolve('The Harness copies only a full local path with no quote.');
+  if (!fs.existsSync(file)) return Promise.resolve(`This path is not there: ${file}`);
+  if (devClipboardFile !== null) {
+    fs.writeFileSync(devClipboardFile, `file: ${file}`);
+    return Promise.resolve(null);
+  }
+  if (helper === null || !fs.existsSync(helper)) return Promise.resolve('Copy needs the Explorer window helper of the current build.');
+  return new Promise((resolve) => {
+    execFile(helper, ['copy', file], { windowsHide: true, timeout: helperMs }, (error) => resolve(error === null ? null : 'Windows did not take the file on the clipboard.'));
+  });
 }
 
 export type ShowOptions = {

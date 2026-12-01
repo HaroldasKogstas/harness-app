@@ -8,7 +8,37 @@ import { Icon } from './icons.tsx';
 import { menuKeys, typeAhead, useDismiss } from './SessionMenu.tsx';
 import { useCloseOnLeave, useInside } from './float.ts';
 
-export type TabLabel = { project: string | null; name: string; longName?: string };
+export type TabLabel = { project: string | null; name: string; longName?: string; worktree?: string };
+
+export function worktreeTail(project: string, worktree: string): string {
+  const rest = worktree.slice(project.length);
+  const tail = rest.replace(/^[-_. ]+/, '');
+  return worktree.toLowerCase().startsWith(project.toLowerCase()) && tail !== '' && tail !== rest ? tail : worktree;
+}
+
+function ProjectLine({ label, className }: { label: TabLabel; className: string }) {
+  if (label.project === null) return null;
+  if (label.worktree === undefined) {
+    return (
+      <small title={label.project} className={`${className} truncate`}>
+        {label.project}
+      </small>
+    );
+  }
+  return (
+    <small title={`Project: ${label.project}\nWorktree: ${label.worktree}`} className={className}>
+      <span className="flex min-w-0">
+        <span className="min-w-0 truncate">{label.project}</span>
+        <span aria-hidden="true" className="mx-1 flex-none opacity-60">
+          ·
+        </span>
+        <span data-testid="tab-worktree" className="max-w-full min-w-0 flex-none truncate">
+          {worktreeTail(label.project, label.worktree)}
+        </span>
+      </span>
+    </small>
+  );
+}
 
 export type TabMarks = { dot?: ReactNode; icons?: ReactNode };
 
@@ -67,11 +97,7 @@ export function TabFace({ label, marks, locked, editing = false, still = false, 
           {marks.icons}
         </span>
       )}
-      {label.project !== null && (
-        <small title={label.project} className="tab-project truncate font-mono text-[10px] leading-[1.4] text-faint">
-          {label.project}
-        </small>
-      )}
+      <ProjectLine label={label} className="tab-project font-mono text-[10px] leading-[1.4] text-faint" />
       {editing ? (
         <span className="tab-name flex items-center">
           <RenameField name={label.name} onDone={onRename} />
@@ -181,14 +207,10 @@ const hiddenTab: CSSProperties = { position: 'absolute', top: 0, left: 0, visibi
 
 const insideWindow = (event: { clientX: number; clientY: number }): boolean => event.clientX >= 0 && event.clientY >= 0 && event.clientX < window.innerWidth && event.clientY < window.innerHeight;
 
-function Label({ label }: { label: TabLabel }) {
+function Label({ label, projectTone }: { label: TabLabel; projectTone: string }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col text-left text-[12.5px] leading-[1.4]">
-      {label.project !== null && (
-        <small title={label.project} className="truncate font-mono text-[10px] text-faint">
-          {label.project}
-        </small>
-      )}
+      <ProjectLine label={label} className={`font-mono text-[10px] ${projectTone}`} />
       <span title={label.longName ?? label.name} className="truncate">
         {label.name}
       </span>
@@ -196,29 +218,42 @@ function Label({ label }: { label: TabLabel }) {
   );
 }
 
-function TabListMenu({ state, labelOf, onActivate, onReopen, onSaveWindow, opener, onClose }: Pick<Props, 'state' | 'labelOf' | 'onActivate' | 'onReopen' | 'onSaveWindow'> & { opener: RefObject<HTMLElement | null>; onClose(): void }) {
+function TabListMenu({ state, labelOf, stateOf, onActivate, onReopen, onSaveWindow, opener, onClose }: Pick<Props, 'state' | 'labelOf' | 'onActivate' | 'onReopen' | 'onSaveWindow'> & { stateOf(tab: Tab): TabMarks; opener: RefObject<HTMLElement | null>; onClose(): void }) {
   const { box, ref } = useDismiss(onClose, { opener, keys: menuKeys });
   useInside(box);
   useCloseOnLeave(box, onClose);
-  const item = (tab: Tab, onPick: () => void) => (
-    <button
-      key={tab.id}
-      type="button"
-      role="menuitem"
-      onClick={() => {
-        onClose();
-        onPick();
-      }}
-      className="flex w-full items-center rounded-[3px] px-2 py-1 text-muted outline-none hover:bg-hover hover:text-text focus:bg-hover"
-    >
-      <Label label={labelOf(tab)} />
-    </button>
-  );
+  const item = (tab: Tab, closed: boolean, onPick: () => void) => {
+    const active = !closed && tab.id === state.active;
+    const dot = closed ? undefined : stateOf(tab).dot;
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        role="menuitem"
+        data-closed={closed || undefined}
+        data-active={active || undefined}
+        onClick={() => {
+          onClose();
+          onPick();
+        }}
+        className={`group flex w-full items-center gap-2 rounded-[3px] px-2 py-1 outline-none ${active ? 'bg-tint text-text shadow-[inset_2px_0_0_var(--acc)] hover:bg-[var(--tint-hover)] focus:bg-[var(--tint-hover)]' : closed ? 'text-muted hover:bg-hover hover:text-text focus:bg-hover focus:text-text' : 'text-text hover:bg-hover focus:bg-hover'}`}
+      >
+        <span aria-hidden={closed || undefined} className={`flex w-3 flex-none justify-center ${closed ? 'text-faint group-hover:text-muted group-focus:text-muted' : ''}`}>
+          {closed ? <Icon name="rewind" className="size-3" /> : dot}
+        </span>
+        <Label label={labelOf(tab)} projectTone={active ? 'text-acc' : 'text-faint'} />
+      </button>
+    );
+  };
   return (
     <div ref={ref} role="menu" aria-label="Tab list" onKeyDown={typeAhead} className="absolute top-[40px] right-0 z-50 flex max-h-[70vh] w-[280px] flex-col gap-0.5 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-1 shadow-[var(--shadow-float)]">
-      {state.tabs.map((tab) => item(tab, () => onActivate(tab.id)))}
-      {state.closed.length > 0 && <p className="type-module-title px-2 pt-2 pb-1 text-faint">Closed Tabs</p>}
-      {state.closed.map((tab) => item(tab, () => onReopen(tab.id)))}
+      {state.tabs.map((tab) => item(tab, false, () => onActivate(tab.id)))}
+      {state.closed.length > 0 && (
+        <div role="group" aria-label="Closed Tabs" className="-mx-1 mt-1 -mb-1 flex flex-col gap-0.5 border-t border-line bg-well px-1 pb-1">
+          <p className="type-module-title px-2 pt-2 pb-1 text-faint">Closed Tabs</p>
+          {state.closed.map((tab) => item(tab, true, () => onReopen(tab.id)))}
+        </div>
+      )}
       {onSaveWindow !== undefined && (
         <button
           type="button"
@@ -236,7 +271,7 @@ function TabListMenu({ state, labelOf, onActivate, onReopen, onSaveWindow, opene
   );
 }
 
-function TabList(props: Pick<Props, 'state' | 'labelOf' | 'onActivate' | 'onReopen' | 'onSaveWindow'>) {
+function TabList(props: Pick<Props, 'state' | 'labelOf' | 'onActivate' | 'onReopen' | 'onSaveWindow'> & { stateOf(tab: Tab): TabMarks }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -375,7 +410,7 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
       <button type="button" aria-label="New Tab" onClick={onNew} className="no-drag strip-button ml-1.5">
         <Icon name="plus" />
       </button>
-      <TabList state={state} labelOf={labelOf} onActivate={onActivate} onReopen={onReopen} {...(onSaveWindow === undefined ? {} : { onSaveWindow })} />
+      <TabList state={state} labelOf={labelOf} stateOf={stateOf} onActivate={onActivate} onReopen={onReopen} {...(onSaveWindow === undefined ? {} : { onSaveWindow })} />
     </>
   );
 }

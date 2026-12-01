@@ -8,7 +8,7 @@ import { ChatContext, type FileActions, type SignInActions } from './context.ts'
 import { formatStart, originText } from './format.ts';
 import { useChat, type ChatLink } from './link.ts';
 import { Prompt } from './Prompt.tsx';
-import { Child, Command, Compaction, ForkHere, ForkMark, Forks, Gap, Hooks, Interrupt, Message, Notice, Report, Shell } from './rows.tsx';
+import { Child, Command, Compaction, ForkHere, ForkMark, Forks, Gap, Hooks, Interrupt, KeepWarm, Message, Notice, Report, Shell } from './rows.tsx';
 import { foldsOf, foldTable, useFocusFold, useFold } from './folds.ts';
 import { useKeyPart } from '../keys.tsx';
 import { zoomOf } from '../float.ts';
@@ -181,6 +181,8 @@ function Row({ row, live, overlay }: { row: ChatRow; live: boolean; overlay: Cha
       return <ForkMark row={row} />;
     case 'forks':
       return <Forks row={row} />;
+    case 'keep-warm':
+      return <KeepWarm row={row} />;
     default:
       return null;
   }

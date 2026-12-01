@@ -7,14 +7,14 @@ type Scope = 'all' | 'branch';
 type Query = { text: string; kind: Kind; scope: Scope };
 
 const kinds: ReadonlyArray<{ value: Kind; label: string }> = [
-  { value: 'message', label: 'Message' },
+  { value: 'message', label: 'Message or ref' },
   { value: 'author', label: 'Author' },
   { value: 'sha', label: 'Commit ID' },
   { value: 'path', label: 'File path' },
   { value: 'diff', label: 'Diff content' },
 ];
 
-const placeholders: Record<Kind, string> = { message: 'Commit message', author: 'Author name or email', sha: 'Commit ID', path: 'A part of a file path', diff: 'Text of an added or removed line' };
+const placeholders: Record<Kind, string> = { message: 'Commit message, branch, or tag', author: 'Author name or email', sha: 'Commit ID', path: 'A part of a file path', diff: 'Text of an added or removed line' };
 
 const scopes: ReadonlyArray<{ value: Scope; label: string }> = [
   { value: 'all', label: 'All commits' },
@@ -25,9 +25,9 @@ const slow = (kind: Kind): boolean => kind === 'path' || kind === 'diff';
 
 const sameQuery = (a: Query | null, b: Query): boolean => a !== null && a.text === b.text && a.kind === b.kind && a.scope === b.scope;
 
-type Marks = { files: Record<string, string[]>; commit: string | null };
+type Marks = { files: Record<string, string[]>; commit: string | null; found: string | null };
 
-let marks: Marks = { files: {}, commit: null };
+let marks: Marks = { files: {}, commit: null, found: null };
 const listeners = new Set<() => void>();
 const setMarks = (patch: Partial<Marks>): void => {
   marks = { ...marks, ...patch };
@@ -41,6 +41,10 @@ const slash = (path: string): string => path.replaceAll('\\', '/').toLowerCase()
 
 export function setSearchCommit(sha: string | null): void {
   if (marks.commit !== sha) setMarks({ commit: sha });
+}
+
+export function useSearchFound(): string | null {
+  return useSyncExternalStore(subscribe, () => marks.found);
 }
 
 export function useSearchMark(path: string): boolean {
@@ -148,7 +152,7 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
   useEffect(() => {
     if (hits === null || hits === undefined) return;
     onHits(hits.shas.filter((sha) => !removed.has(sha)));
-    setMarks({ files: hits.files ?? {} });
+    setMarks({ files: hits.files ?? {}, found: searched.current?.kind === 'message' ? searched.current.text.trim().toLowerCase() : null });
     const first = hits.shas[0];
     if (!go.current || first === undefined) {
       if (hits.done) go.current = false;
@@ -170,7 +174,7 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
   useEffect(
     () => () => {
       onHits([]);
-      setMarks({ files: {} });
+      setMarks({ files: {}, found: null });
       if (running.current !== null) void api.call('cancelJob', { job: running.current });
     },
     [],

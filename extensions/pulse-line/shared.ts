@@ -4,6 +4,7 @@ const Series = z.object({
   step: z.number(),
   end: z.number(),
   rates: z.array(z.number()),
+  marks: z.array(z.object({ at: z.number(), tokens: z.number() })),
   spans: z.array(z.object({ from: z.number(), to: z.number().nullable(), label: z.string() })),
   busy: z.number(),
 });

@@ -96,7 +96,7 @@ function search(snapshot: Snapshot, question: Extract<LogQuestion, { type: 'sear
   const hit = (row: Row): boolean => {
     if (question.kind === 'sha') return row.sha.startsWith(text);
     if (question.kind === 'author') return row.author.toLowerCase().includes(text) || row.email.toLowerCase().includes(text);
-    return row.subject.toLowerCase().includes(text) || row.body.toLowerCase().includes(text);
+    return row.subject.toLowerCase().includes(text) || row.body.toLowerCase().includes(text) || (snapshot.labels.get(row.sha) ?? []).some((label) => label.kind !== 'head' && label.kind !== 'stash' && label.name.toLowerCase().includes(text));
   };
   snapshot.rows.forEach((row, index) => {
     if ((question.scope === 'all' || row.onHead) && hit(row)) rows.push(index);

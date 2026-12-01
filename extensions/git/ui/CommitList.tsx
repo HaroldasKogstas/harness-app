@@ -5,7 +5,7 @@ import type { RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
 import { Graph, graphColumns, lane, laneBg, laneText, laneWidth, nodeX, type LogRow } from './Graph.tsx';
 import { chipGap, chipWidth, fitChips, moreWidth, RefChip, refChips, textWidth } from './refLabels.tsx';
-import { SearchBar, setSearchCommit } from './SearchBar.tsx';
+import { SearchBar, setSearchCommit, useSearchFound } from './SearchBar.tsx';
 import { commitMenu } from './commit-menu.ts';
 import { defaultView, rowMenu, type MenuContext } from './sidebar/menus.ts';
 import type { Row as SidebarRow } from './sidebar/rows.ts';
@@ -148,7 +148,7 @@ export function showCommit(region: RegionProps, sha: string): void {
   region.setPage({ view: 'commits', commit: sha, commits: [] });
 }
 
-function Labels({ row, compact, refs, room, onMenu, onOpen }: { row: LogRow; compact: boolean; refs: z.infer<typeof Refs> | null | undefined; room: number; onMenu(label: Label, event: MouseEvent): void; onOpen(label: Label): void }) {
+function Labels({ row, compact, refs, room, found, onMenu, onOpen }: { row: LogRow; compact: boolean; refs: z.infer<typeof Refs> | null | undefined; room: number; found: string | null; onMenu(label: Label, event: MouseEvent): void; onOpen(label: Label): void }) {
   if (row.refs.length === 0) return null;
   const chips = refChips(row.refs, refs, compact);
   const named = chips.findIndex((chip) => chip.text !== '');
@@ -162,7 +162,7 @@ function Labels({ row, compact, refs, room, onMenu, onOpen }: { row: LogRow; com
   return (
     <span style={{ maxWidth: Math.max(0, room), gap: chipGap }} className="flex min-w-0 flex-none items-center overflow-hidden">
       {chips.slice(0, count).map((chip, index) => (
-        <RefChip key={`${chip.label.kind}:${chip.label.name}:${chip.text === ''}`} chip={chip} color={row.color} shrink={index === named} onMenu={(event) => onMenu(chip.label, event)} onOpen={() => onOpen(chip.label)} />
+        <RefChip key={`${chip.label.kind}:${chip.label.name}:${chip.text === ''}`} chip={chip} color={row.color} shrink={index === named} found={found} onMenu={(event) => onMenu(chip.label, event)} onOpen={() => onOpen(chip.label)} />
       ))}
       {rest.length > 0 && (
         <span data-testid="ref-more" title={rest.map((chip) => chip.label.name).join('\n')} className="inline-flex h-[18px] flex-none items-center rounded-[3px] border border-line2 px-1 text-[12px] leading-none font-normal text-muted">
@@ -212,6 +212,7 @@ export function CommitList(region: RegionProps) {
   const [hover, setHover] = useState<Hover | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [hits, setHits] = useState<ReadonlySet<string>>(new Set());
+  const found = useSearchFound();
   const [drag, setDrag] = useState<Partial<Record<ColumnName, number | null>>>({});
   const anchor = useRef<number | null>(null);
   const cursor = useRef<number | null>(null);
@@ -658,7 +659,7 @@ export function CommitList(region: RegionProps) {
               lost
             </span>
           )}
-          <Labels row={row} compact={compact} refs={refsData} room={room} onMenu={(label, event) => labelMenu(row, label, event)} onOpen={openLabel} />
+          <Labels row={row} compact={compact} refs={refsData} room={room} found={hits.has(row.sha) ? found : null} onMenu={(label, event) => labelMenu(row, label, event)} onOpen={openLabel} />
           <span className="min-w-0 truncate">
             {subjectParts(row.subject, marks?.trackers ?? []).map((part, at) =>
               part.kind === 'link' ? (

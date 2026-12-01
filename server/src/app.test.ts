@@ -26,6 +26,7 @@ import { createShutdown, type Shutdown } from './shutdown.ts';
 import type { PipeMessage } from '@harness/protocol/pipe';
 import { createForks } from './fork.ts';
 import { openLaunchStore } from './launch-store.ts';
+import { openToolSessions } from './agent-tools.ts';
 import { createQueueStore } from './queue.ts';
 import { createQueues, type Queues } from './queues.ts';
 import { openFolderTrust } from './trust.ts';
@@ -73,6 +74,7 @@ let sessions: SessionList & { emit(event: SessionListEvent): void };
 let registry: SessionRegistry & { change(processes: RegistryProcess[]): void };
 let queues: Queues | undefined;
 let shutdown: Shutdown | undefined;
+let liveEngines: ReturnType<typeof createEngines> | undefined;
 const toHost: PipeMessage[] = [];
 
 function memoryList(listed: ListedSession[]): SessionList & { emit(event: SessionListEvent): void } {
@@ -229,6 +231,7 @@ async function start(): Promise<EngineServer> {
       },
     }),
   );
+  liveEngines = engines;
   shutdown = createShutdown({ engines: { ids: () => Object.keys(engines.states()), hold: (sessionId) => engines.get(sessionId)?.hold() ?? null, waiting: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0, stop: (sessionId) => engines.stop(sessionId), subscribe: (listener) => engines.subscribe((sessionId) => listener(sessionId)) }, toHost: (message) => void toHost.push(message) });
   settings = watchSettings(settingsFile());
   const states = openSessionStates({ transcripts: { ready: Promise.resolve(), subscribe: () => () => {} }, sessions: { ready: Promise.resolve(), list: () => [] }, registry });
@@ -240,7 +243,7 @@ async function start(): Promise<EngineServer> {
   search = openSearchIndex({ dataDir: path.join(tmp, 'data'), claudeFolder: path.join(tmp, 'claude'), log: () => {}, transcripts: { subscribe: () => () => {} } });
   chats = openChats({ ...chatFakes(), sessions, transcripts: { readSession, subscribe: () => () => {} }, search });
   const turnRecords = createTurnRecords(store.db);
-  server = await startEngineServer({ port: 0, seen: seenFake, marks: marksFake, token, uiDir: path.join(tmp, 'ui'), engines, tabs: openTabs(store.db), projectViews: openProjectViews(store.db), sessionActions, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }), launches: openLaunchStore(store.db), grants, forks: createForks({ claudeFolder: path.join(tmp, 'claude'), db: store.db, sessions, readSession, launches: openLaunchStore(store.db), grants, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }) }), renames: createRenames({ claudeFolder: path.join(tmp, 'claude'), sessions }), folderTrust: openFolderTrust({ db: store.db, configFile: path.join(tmp, 'claude', '.claude.json') }), worktrees: openWorktreeRecord(store.db), sessionFolders: openSessionFolders(store.db), elsewhere: openElsewhere({ registry, owned: () => new Set([4242]), accepted: openAcceptedProcesses(store.db) }), queues: queues ?? createQueues({ store: createQueueStore(store.db), sessions: engines }), drafts: createDrafts(store.db), stashes: createStashes(store.db, { unsent: () => {} }), attachments: createAttachments(path.join(tmp, 'data')), settings, extensions, sessions, registry, states, chats, limits: fakeLimits, limitHits: fakeHits, builds: fakeBuilds, shutdown, records: turnRecords, cuts: createCuts(turnRecords), onCutOff: () => {}, ...extra } as EngineServerOptions);
+  server = await startEngineServer({ port: 0, seen: seenFake, marks: marksFake, token, uiDir: path.join(tmp, 'ui'), engines, tabs: openTabs(store.db), projectViews: openProjectViews(store.db), sessionActions, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }), launches: openLaunchStore(store.db), grants, forks: createForks({ claudeFolder: path.join(tmp, 'claude'), db: store.db, sessions, readSession, launches: openLaunchStore(store.db), grants, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }) }), renames: createRenames({ claudeFolder: path.join(tmp, 'claude'), sessions }), folderTrust: openFolderTrust({ db: store.db, configFile: path.join(tmp, 'claude', '.claude.json') }), worktrees: openWorktreeRecord(store.db), sessionFolders: openSessionFolders(store.db), elsewhere: openElsewhere({ registry, owned: () => new Set([4242]), accepted: openAcceptedProcesses(store.db) }), queues: queues ?? createQueues({ store: createQueueStore(store.db), sessions: engines }), drafts: createDrafts(store.db), stashes: createStashes(store.db, { unsent: () => {} }), attachments: createAttachments(path.join(tmp, 'data')), settings, extensions, sessions, registry, states, chats, limits: fakeLimits, limitHits: fakeHits, builds: fakeBuilds, shutdown, records: turnRecords, cuts: createCuts(turnRecords), onCutOff: () => {}, toolSessions: openToolSessions(store.db), ...extra } as EngineServerOptions);
   return server;
 }
 
@@ -532,6 +535,7 @@ describe('engine server', () => {
       rail: { hidden: false, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info'], partsInLayout: true, columns: [], overlayWidth: null, heights: {} },
       panes: {},
       keepGoing: {},
+      keepWarm: {},
       windows: [],
       presets: [],
     });
@@ -843,6 +847,53 @@ describe('engine server', () => {
     await expect.poll(() => client.messages.filter((message) => message.type === 'path-kind' || message.type === 'session-action-result').length).toBe(4);
     expect(client.messages.filter((message) => message.type === 'path-kind').sort((a, b) => (a.type === 'path-kind' && b.type === 'path-kind' ? a.id - b.id : 0))).toEqual([{ type: 'path-kind', id: 1, folder: true }, { type: 'path-kind', id: 2, folder: false }]);
     expect(asked).toEqual([`rider 7 ${file}`, `explorer path ${file}`]);
+  });
+
+  test('new_session starts a Session with a mode no wider than the caller, with a Tab that does not take the active place; a tool Session cannot start one; an untrusted folder gets a refusal', async () => {
+    const engine = await start();
+    const { port } = engine;
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const launches = openLaunchStore(store?.db as NonNullable<typeof store>['db']);
+    launches.save('caller', { cwd: path.join(tmp, 'project'), model: null, effort: null, permissionMode: 'acceptEdits', additionalDirectories: [], title: null });
+    const active = (await snapshotOf(port)).tabs.active;
+
+    const started = await engine.startSession({ prompt: 'Fix the build', name: 'Fix the build', permissionMode: 'bypassPermissions' }, 'caller');
+    if ('refused' in started) throw new Error(started.refused);
+    expect(started.folder).toBe(path.join(tmp, 'project'));
+    expect(launches.get(started.sessionId)?.permissionMode).toBe('acceptEdits');
+    await engineState(client, started.sessionId, 'idle');
+    const tabs = (await snapshotOf(port)).tabs;
+    expect(tabs.active).toBe(active);
+    expect(tabs.tabs.some((tab) => tab.sessionId === started.sessionId)).toBe(true);
+
+    const chained = await engine.startSession({ prompt: 'Start one more' }, started.sessionId);
+    expect('refused' in chained && chained.refused).toContain('cannot start a Session');
+
+    const folder = path.join(tmp, 'mcp-project');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, '.mcp.json'), '{}');
+    const engines = spawnedArgs.length;
+    const untrusted = await engine.startSession({ prompt: 'Fix the build', folder }, 'caller');
+    expect('refused' in untrusted && untrusted.refused).toContain('is not trusted yet');
+    expect(spawnedArgs.length).toBe(engines);
+  });
+
+  test('two new_session calls at 9 working tool Sessions: one starts, the other gets the limit refusal', async () => {
+    const engine = await start();
+    const db = store?.db as NonNullable<typeof store>['db'];
+    const launches = openLaunchStore(db);
+    for (const caller of ['caller-a', 'caller-b']) launches.save(caller, { cwd: path.join(tmp, 'project'), model: null, effort: null, permissionMode: 'default', additionalDirectories: [], title: null });
+    const marks = openToolSessions(db);
+    const working = new Set(Array.from({ length: 9 }, (_, index) => `w${index}`));
+    for (const id of working) marks.mark(id, 'caller-a');
+    const live = liveEngines as NonNullable<typeof liveEngines>;
+    const get = live.get.bind(live);
+    live.get = ((id: string) => (working.has(id) ? { busy: () => true } : get(id))) as typeof live.get;
+
+    const results = await Promise.all([engine.startSession({ prompt: 'Fix the build' }, 'caller-a'), engine.startSession({ prompt: 'Fix the tests' }, 'caller-b')]);
+    expect(results.filter((result) => !('refused' in result))).toHaveLength(1);
+    expect(results.flatMap((result) => ('refused' in result ? [result.refused] : []))).toEqual([expect.stringContaining('the limit is 10')]);
   });
 
   test('the first send in a folder with project MCP servers asks for trust; Cancel keeps the Draft and starts nothing; Trust starts the Session and the side store keeps the answer', async () => {

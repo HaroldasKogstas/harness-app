@@ -7,7 +7,7 @@ import { areaOf, restoreWindow, WindowState, type Rect } from './placement.ts';
 
 export const windowMin = { width: 1024, height: 640 };
 
-const WindowsFile = z.object({ bounds: z.record(z.string(), WindowState).catch({}).optional(), gitShortcut: z.boolean().optional(), shortcuts: z.record(z.string(), z.array(z.string())).catch({}).optional() });
+const WindowsFile = z.object({ bounds: z.record(z.string(), WindowState).catch({}).optional(), gitShortcut: z.boolean().optional(), harnessShortcut: z.boolean().optional(), shortcuts: z.record(z.string(), z.array(z.string())).catch({}).optional() });
 
 export type WindowsFile = z.infer<typeof WindowsFile>;
 

@@ -24,6 +24,7 @@ export type Tabs = {
   lock(tabId: string, locked: boolean): void;
   setPageState(tabId: string, state: unknown): void;
   hold(tabId: string, sessionId: string): void;
+  openBeside(sessionId: string, near: string): void;
   follow(tabId: string, sessionId: string): void;
   back(): void;
   forward(): void;
@@ -326,6 +327,15 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     },
     hold(tabId: string, sessionId: string) {
       withTab(tabId, (part) => change(part, replaced(part, tabId, { sessionId, page: null }), part.active));
+    },
+    openBeside(sessionId: string, near: string) {
+      if (holder(sessionId) !== undefined) return;
+      const found = holder(near);
+      const part = found?.part ?? mainPart();
+      const tab: Tab = { id: randomUUID(), sessionId, page: null, locked: false };
+      const tabs = [...part.tabs, tab];
+      const home = groupOf(part.layout, found?.tab.id ?? part.active)?.id;
+      change(part, tabs, part.active, normalize(part.layout, tabs.map((item) => item.id), part.active, home, randomUUID));
     },
     gone,
     dropGone() {

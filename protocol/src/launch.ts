@@ -137,7 +137,7 @@ export type LaunchOptions = {
 
 export type SessionFacts = {
   launch: { model: string | null; effort: string | null; permissionMode: string | null; fastMode: boolean };
-  context: { size: number; lastReplyAt: number | null } | null;
+  context: { size: number; lastReplyAt: number | null; cacheAt: number | null } | null;
 };
 
 export const emptyNewSession: NewSessionState = { folder: null, name: '', extraFolders: [], model: null, effort: null, permissionMode: null, worktree: false, worktreeFolder: null, runStart: true, mode: 'claude', command: '' };

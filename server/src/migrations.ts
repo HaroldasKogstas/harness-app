@@ -136,4 +136,6 @@ export const migrations: Migration[] = [
   { number: 66, sql: 'ALTER TABLE window_presets ADD COLUMN icon TEXT' },
   { number: 67, sql: ['ALTER TABLE rail_state ADD COLUMN parts_in_layout INTEGER', 'ALTER TABLE rail_state ADD COLUMN status_hidden INTEGER', 'ALTER TABLE tab_windows ADD COLUMN status_hidden INTEGER', 'ALTER TABLE rail_state ADD COLUMN page_rail_hidden INTEGER', 'ALTER TABLE tab_windows ADD COLUMN page_rail_hidden INTEGER'].join('; ') },
   { number: 68, sql: ['ALTER TABLE tabs ADD COLUMN closed_group TEXT', 'ALTER TABLE tabs ADD COLUMN closed_index INTEGER'].join('; ') },
+  { number: 69, sql: 'CREATE TABLE keep_warm (session_id TEXT PRIMARY KEY, until_at INTEGER NOT NULL, minutes INTEGER NOT NULL, set_at INTEGER NOT NULL)' },
+  { number: 70, sql: 'CREATE TABLE tool_sessions (session_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, started_at INTEGER NOT NULL)' },
 ];

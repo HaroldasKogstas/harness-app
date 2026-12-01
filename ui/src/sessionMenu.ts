@@ -1,9 +1,9 @@
-export type MenuItem = { id: string; label: string; off?: string; checked?: boolean; items?: MenuItem[]; run(event: { ctrlKey: boolean }): Promise<string | null> | null };
+export type MenuItem = { id: string; label: string; off?: string; checked?: boolean; items?: MenuItem[]; clickRuns?: boolean; run(event: { ctrlKey: boolean }): Promise<string | null> | null };
 
 const slots = [
   ['open-new-tab', 'rename'],
   ['pin', 'unimportant', 'archive'],
-  ['mark-read', 'mark-completed', 'stop-turn', 'keep-going'],
+  ['mark-read', 'mark-completed', 'stop-turn', 'keep-going', 'keep-warm'],
   ['fork', 'fork-worktree', 'show-in-fork-tree', 'move-to-terminal', 'move-to-project'],
   ['copy-id', 'copy-resume', 'copy-path', 'show-in-explorer', 'open-in-app', 'open-session', 'run-start'],
   ['export', 'info'],

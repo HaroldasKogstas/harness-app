@@ -399,7 +399,7 @@ export default defineUi(shared, (api) => {
   function MuteButton() {
     const muted = api.useData('muted') ?? null;
     return (
-      <api.BusyButton aria-pressed={muted !== null} className="btn btn-secondary" title={muted === null ? 'Mute the sounds for 1 hour' : muted >= muteForever ? 'Muted until you turn the sounds on' : `Muted until ${timeOf(muted)}`} onClick={() => api.call('mute', { on: muted === null })}>
+      <api.BusyButton aria-pressed={muted !== null} className="btn btn-secondary" title={muted === null ? 'Mute the sounds until you turn them on' : muted >= muteForever ? 'Muted until you turn the sounds on' : `Muted until ${dateOf(muted)} ${timeOf(muted)}`} onClick={() => api.call('mute', { on: muted === null })}>
         Mute sounds
       </api.BusyButton>
     );
