@@ -1,5 +1,16 @@
 import { defineShared, z } from '@harness/extension-api';
 
+const UsageView = z.enum(['five-hour', 'fable-five-hour', 'weekly', 'fable-weekly']);
+
+export type UsageView = z.output<typeof UsageView>;
+
+export const usageViews: ReadonlyArray<{ id: UsageView; limit: string; name: string }> = [
+  { id: 'five-hour', limit: 'five_hour', name: '5-hour' },
+  { id: 'fable-five-hour', limit: 'five_hour_fable', name: 'Fable 5-hour' },
+  { id: 'weekly', limit: 'seven_day', name: 'Weekly' },
+  { id: 'fable-weekly', limit: 'seven_day_fable', name: 'Fable weekly' },
+];
+
 export const shared = defineShared({
   data: {
     session: { scope: 'session', schema: z.object({ name: z.string().nullable(), folder: z.string().nullable() }).nullable() },
@@ -58,4 +69,9 @@ export const shared = defineShared({
     },
     usageRun: { scope: 'all', schema: z.object({ failedAt: z.number().nullable() }) },
   },
+  settings: {
+    usageOff: z.array(UsageView).optional(),
+  },
 });
+
+export type LimitReading = z.output<typeof shared.data.limits.schema>[number];

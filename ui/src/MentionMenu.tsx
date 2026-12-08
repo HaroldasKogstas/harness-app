@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Draft, DraftPart } from '@harness/protocol/draft';
 import type { MentionItem } from '@harness/protocol/mentions';
+import { useRoomAbove } from './float.ts';
 
 export type MentionQuery = { query: string; range: string; from: number };
 
@@ -86,11 +87,13 @@ export function mentioned(draft: Draft, query: MentionQuery, item: MentionItem):
 
 export function MentionMenu({ rows, selected, onPick }: { rows: readonly MentionItem[]; selected: number; onPick(index: number): void }) {
   const list = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  useRoomAbove(frame);
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [selected, rows]);
   return (
-    <div className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
+    <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
       <div ref={list} role="listbox" aria-label="Files and folders" className="min-h-0 overflow-y-auto py-1">
         {rows.map((row, index) => (
           <div

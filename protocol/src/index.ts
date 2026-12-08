@@ -8,7 +8,8 @@ import { pageKeys, TranscriptView, ZoomStep, type PageSettings, type Zoom } from
 import { ForkStart, LaunchChange, ProjectSettings, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type ModelList, type SessionFacts, type WorktreeRow } from './launch.ts';
 import { TabPage, type TabsState, type WindowInfo, type WindowPreset } from './tabs.ts';
 import type { SlashCommand } from './slash.ts';
-import type { KeepWarmView } from './keep-warm.ts';
+import type { KeepWarmView, WarmCandidate } from './keep-warm.ts';
+import type { SideChatView } from './side-chat.ts';
 import type { HistoryEntry, SearchEntry } from './history.ts';
 import type { MentionItem } from './mentions.ts';
 import { WaitAnswer, type PendingWait } from './waits.ts';
@@ -102,6 +103,8 @@ export type ServerMessage =
   | { type: 'preset-saved'; id: number; preset: { id: string; name: string } | null }
   | { type: 'keep-going'; sessions: Record<string, KeepGoingView> }
   | { type: 'keep-warm'; sessions: Record<string, KeepWarmView> }
+  | { type: 'side-chat'; sessionId: string; chat: SideChatView }
+  | { type: 'keep-warm-list'; sessions: WarmCandidate[] }
   | { type: 'cuts'; cuts: Record<string, number> }
   | { type: 'sessions-ready' }
   | { type: 'queue'; sessionId: string; rows: QueueRow[] }
@@ -261,7 +264,12 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('window-view'), focused: z.boolean(), away: z.boolean(), input: z.number().optional() }),
   z.object({ type: z.literal('session-seen'), sessionId: z.string().min(1), action: z.enum(['read', 'unread', 'completed']) }),
   z.object({ type: z.literal('keep-going'), sessionId: z.string().min(1), on: z.boolean() }),
-  z.object({ type: z.literal('keep-warm'), sessionId: z.string().min(1), on: z.boolean(), hours: z.number().min(1 / 60).max(168).optional(), minutes: z.number().int().min(1).max(59).optional() }),
+  z.object({ type: z.literal('keep-warm'), sessionId: z.string().min(1), on: z.boolean(), hours: z.number().min(1 / 60).max(168).optional(), minutes: z.number().int().min(1).max(59).optional(), all: z.literal(true).optional() }),
+  z.object({ type: z.literal('side-load'), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal('side-ask'), sessionId: z.string().min(1), question: z.string().trim().min(1).max(20_000) }),
+  z.object({ type: z.literal('side-stop'), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal('side-clear'), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal('keep-warm-list') }),
   z.object({ type: z.literal('set-mark'), target: z.union([z.object({ session: z.string().min(1) }), z.object({ project: z.string().min(1) })]), mark: z.enum(['pinned', 'unimportant', 'archived']), on: z.boolean() }),
   z.object({ type: z.literal('chat-open'), chat: z.number().int(), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('chat-close'), chat: z.number().int() }),

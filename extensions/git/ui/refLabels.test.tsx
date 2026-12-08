@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { z } from '@harness/extension-api';
 import type { Refs } from '../shared.ts';
-import { chipWidth, fitChips, hostOf, refChips } from './refLabels.tsx';
+import { chipWidth, fitChips, hostOf, refChips, withPlaces } from './refLabels.tsx';
 
 type RefsData = z.infer<typeof Refs>;
 
@@ -55,4 +55,21 @@ test('a row shows the labels that fit whole and a count for the rest, and the fi
   expect(fitChips([300, 60], 100, more)).toBe(1);
   const width = chipWidth({ label: { kind: 'branch', name: 'dev', current: true }, text: 'dev', marks: ['github'], current: true, title: '' }, (text) => text.length * 10);
   expect(width).toBe(2 + 18 + 12 + 15 + 30);
+});
+
+test('each other worktree gets a place chip right after the branch that it has checked out, or at the front when its HEAD is detached, and the open worktree gets none', () => {
+  const tree = (path: string, branch: string | null, sha: string, main = false) => ({ path, branch, sha, main, missing: false });
+  const withTrees: RefsData = {
+    ...refs,
+    worktrees: [tree('C:\\work\\demo-game', 'dev', 'a', true), tree('C:\\work\\demo-game-worktree-02', 'main', 'a'), tree('C:\\work\\demo-game-worktree-03', null, 'a'), tree('C:\\work\\other', 'x', 'b')],
+  };
+  const labels = [
+    { kind: 'branch' as const, name: 'dev', current: true },
+    { kind: 'branch' as const, name: 'main', current: false },
+    { kind: 'tag' as const, name: 'v1', current: false },
+  ];
+  const texts = (here: string | null) => withPlaces(refChips(labels, withTrees, false), 'a', withTrees, here).map((chip) => `${chip.label.kind}:${chip.text}`);
+  expect(texts('C:/work/demo-game/')).toEqual(['place:worktree-03', 'branch:dev', 'branch:main', 'place:worktree-02', 'tag:v1']);
+  expect(texts('C:\\work\\demo-game-worktree-02')).toEqual(['place:worktree-03', 'branch:dev', 'place:demo-game', 'branch:main', 'tag:v1']);
+  expect(texts(null)).toEqual(['branch:dev', 'branch:main', 'tag:v1']);
 });

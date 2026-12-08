@@ -21,6 +21,8 @@ export type SessionListOptions = {
   appRecordsWaitMs?: number;
   forkLinks?: (sessionId: string) => { source: string; forkPoint: string | null } | null;
   imports?: { record(sessionId: string): ImportedRecord | null; link(sessionId: string): SessionLink | null };
+  moved?: (sessionId: string, folder: string) => void;
+  goneMs?: number;
   log?: Log;
 };
 
@@ -30,6 +32,7 @@ export type CoreSessionList = SessionList & {
   recordOrigin(sessionId: string, origin: Origin): void;
   olderFiles(sessionId: string): string[];
   relist(sessionId: string): void;
+  removing(files: readonly string[]): () => void;
   nameless(sessionId: string): boolean;
   close(): Promise<void>;
 };
@@ -40,6 +43,7 @@ export type FromWorker = { type: 'session'; file: string; facts: Facts; to: numb
 
 const flushMs = 1000;
 const appRecordsWaitMs = 3000;
+const goneMs = 2000;
 const originNames = new Set<string>(origins);
 
 
@@ -67,6 +71,8 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
   const gone = new Map<string, boolean>();
   const knownOrigins = new Map<string, { origin: Origin; device: string | null }>();
   const newOrigins = new Set<string>();
+  const held = new Map<string, { file: string; listed: ListedSession; relocated: string | null; timer: NodeJS.Timeout }>();
+  const dropping = new Set<string>();
   let flushTimer: NodeJS.Timeout | undefined;
   let jobs = Promise.resolve();
   let reading = false;
@@ -202,6 +208,17 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     relist(entry);
   }
 
+  function relocated(entry: Entry, before: string | null | undefined): void {
+    const folder = entry.facts.relocatedCwd;
+    if (before !== undefined && folder !== null && folder !== before) options.moved?.(entry.sessionId, folder);
+  }
+
+  function follow(before: string | null, entry: Entry): SessionListEvent {
+    relocated(entry, before);
+    entry.listed = listedOf(entry);
+    return entry.listed === null ? { type: 'session-removed', sessionId: entry.sessionId } : { type: 'session-changed', session: entry.listed };
+  }
+
   function relist(entry: Entry): void {
     const before = entry.listed;
     const after = listedOf(entry);
@@ -209,7 +226,14 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     if (after === null) {
       if (before !== null) emit({ type: 'session-removed', sessionId: entry.sessionId });
     } else if (before === null) {
-      emit({ type: 'session-added', session: after });
+      const left = held.get(entry.sessionId);
+      if (left === undefined) {
+        emit({ type: 'session-added', session: after });
+        return;
+      }
+      clearTimeout(left.timer);
+      held.delete(entry.sessionId);
+      emit(follow(left.relocated, entry));
     } else if (JSON.stringify(before) !== JSON.stringify(after)) {
       emit({ type: 'session-changed', session: after });
     }
@@ -247,9 +271,11 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     const waiting = entry.waiting;
     entry.waiting = null;
     if (message.type === 'skipped') return;
+    const before = entry.listed === null ? undefined : entry.facts.relocatedCwd;
     entry.facts = message.facts;
     entry.tree = message.tree ?? null;
     entry.to = message.to;
+    relocated(entry, before);
     changed(entry);
     for (const event of waiting) handle(event);
   }
@@ -292,6 +318,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       entry.waiting.push(event);
       return;
     }
+    const before = entry.listed === null ? undefined : entry.facts.relocatedCwd;
     if (event.from === 0) {
       entry.facts = emptyFacts();
       entry.tree = createTree();
@@ -305,10 +332,12 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     }
     fold(entry.facts, entry.tree, event, entry.sessionId);
     entry.to = event.to;
+    relocated(entry, before);
     changed(entry);
   }
 
   function remove(file: string): void {
+    const dropped = dropping.delete(file);
     const entry = entries.get(file);
     if (entry === undefined) return;
     entries.delete(file);
@@ -318,8 +347,21 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     reads.delete(file);
     save(file);
     if (entry.listed === null) return;
-    const kept = rest.find((item) => item.listed !== null)?.listed;
-    emit(kept == null ? { type: 'session-removed', sessionId: entry.sessionId } : { type: 'session-changed', session: kept });
+    const kept = rest.find((item) => item.listed !== null);
+    if (kept !== undefined) {
+      emit(follow(entry.facts.relocatedCwd, kept));
+      return;
+    }
+    if (dropped) {
+      emit({ type: 'session-removed', sessionId: entry.sessionId });
+      return;
+    }
+    const timer = setTimeout(() => {
+      held.delete(entry.sessionId);
+      if (!closed) emit({ type: 'session-removed', sessionId: entry.sessionId });
+    }, options.goneMs ?? goneMs);
+    timer.unref();
+    held.set(entry.sessionId, { file: entry.file, listed: entry.listed, relocated: entry.facts.relocatedCwd, timer });
   }
 
   function onTranscript(event: TranscriptEvent): void {
@@ -378,7 +420,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     db.prepare('INSERT INTO session_list_folders (path) VALUES (?) ON CONFLICT (path) DO NOTHING').run(projects);
   }
 
-  const listed = (): ListedSession[] => [...entries.values()].flatMap((entry) => (entry.listed === null ? [] : [entry.listed]));
+  const listed = (): ListedSession[] => [...[...entries.values()].flatMap((entry) => (entry.listed === null ? [] : [entry.listed])), ...[...held.values()].map((item) => item.listed)];
 
   const filled = db.prepare('SELECT path FROM session_list_folders WHERE path = ?').get(projects) !== undefined && load();
   const unsubscribe = options.transcripts.subscribe(onTranscript);
@@ -413,7 +455,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
   return {
     ready,
     list: listed,
-    get: (sessionId) => bySession.get(sessionId)?.[0]?.listed ?? undefined,
+    get: (sessionId) => bySession.get(sessionId)?.[0]?.listed ?? held.get(sessionId)?.listed ?? undefined,
     links(transcriptId) {
       const sessionId = sessionOf(transcriptId);
       const sessions = listed();
@@ -437,6 +479,24 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     relist(sessionId) {
       for (const entry of entries.values()) if (entry.sessionId === sessionId) relist(entry);
     },
+    removing(files) {
+      for (const file of files) dropping.add(file);
+      return () => {
+        for (const file of files) {
+          if (fs.existsSync(file)) {
+            dropping.delete(file);
+            continue;
+          }
+          const sessionId = path.basename(file, '.jsonl');
+          const item = held.get(sessionId);
+          if (item?.file !== file) continue;
+          clearTimeout(item.timer);
+          held.delete(sessionId);
+          dropping.delete(file);
+          emit({ type: 'session-removed', sessionId });
+        }
+      };
+    },
     nameless(sessionId) {
       const entry = bySession.get(sessionId)?.[0];
       return entry !== undefined && namelessOf(entry.facts);
@@ -447,6 +507,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     },
     async close() {
       closed = true;
+      for (const item of held.values()) clearTimeout(item.timer);
       unsubscribe();
       unsubscribeApp?.();
       await worker?.terminate();

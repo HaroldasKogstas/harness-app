@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { compareText, defineUi, sortRows, type PageProps, type SortValue } from '@harness/extension-api';
-import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { colorsVersion, compareText, defineUi, onColors, sortRows, type PageProps, type SortValue } from '@harness/extension-api';
+import { fullLabel, needsYear, sharedStarts, slotsOf, tickLabel, ticksOf, type ChartFirst } from './axis.ts';
 import { Heatmap, tipShift } from './heatmap.tsx';
 import { WordsBlock } from './words.tsx';
 import { dateValue, perNames, rangeNames, rangeOf, timeOfDate } from './range.ts';
@@ -106,8 +106,9 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function Graph({ choices, range, sums, ranks, loading, partialBefore, choose }: { choices: Choices; range: { from: number; to: number }; sums: Sums | null; ranks: { models: string[]; projects: string[] } | undefined; loading: boolean; partialBefore: number | null; choose(change: Partial<Choices>): void }) {
+  function Graph({ choices, range, also, sums, ranks, loading, partialBefore, choose }: { choices: Choices; range: { from: number; to: number }; also: number[]; sums: Sums | null; ranks: { models: string[]; projects: string[] } | undefined; loading: boolean; partialBefore: number | null; choose(change: Partial<Choices>): void }) {
     const custom = api.useSetting('modelColors') ?? [];
+    useSyncExternalStore(onColors, colorsVersion);
     const buckets = sums?.buckets ?? [];
     const byEffort = choices.stackBy === 'model-effort';
     const byModel = choices.stackBy === 'model' || byEffort;
@@ -127,7 +128,7 @@ export default defineUi(shared, (api) => {
       return shadeOf(modelColor(rank, custom), share, toward);
     };
     const valueOf = (item: { tokens: number; cost: number }): number => (choices.measure === 'cost' ? item.cost : item.tokens);
-    const slots = slotsOf([...new Set(buckets.map((bucket) => bucket.start))], range, choices.per);
+    const slots = slotsOf([...new Set(buckets.map((bucket) => bucket.start)), ...also], range, choices.per);
     const columns = slots.map((start) => {
       const parts = new Map<string, number>();
       for (const bucket of buckets) if (bucket.start === start) parts.set(seriesOf(bucket.stack), (parts.get(seriesOf(bucket.stack)) ?? 0) + valueOf(bucket));
@@ -531,6 +532,9 @@ export default defineUi(shared, (api) => {
     const [sumsAt, setSumsAt] = useState<string | null>(null);
     const [statsAt, setStatsAt] = useState<string | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
+    const wordChoices = choices.words ?? defaultWordChoices;
+    const [wordsFirst, setWordsFirst] = useState<ChartFirst | null>(null);
+    const [usageFirst, setUsageFirst] = useState<ChartFirst | null>(null);
 
     useEffect(() => {
       let current = true;
@@ -539,6 +543,7 @@ export default defineUi(shared, (api) => {
         (result) => {
           if (!current) return;
           setSums(result);
+          setUsageFirst({ range: choices.range, per: choices.per, first: result.buckets[0]?.start ?? null });
           setSumsAt(sumsKey);
         },
         (error: unknown) => {
@@ -604,8 +609,8 @@ export default defineUi(shared, (api) => {
             </p>
           )}
         </section>
-        <Graph choices={choices} range={{ from, to }} sums={sums} ranks={ranks} loading={sumsAt !== sumsKey} partialBefore={loadedFill?.partialBefore ?? null} choose={choose} />
-        <WordsBlock api={api} choices={choices.words ?? defaultWordChoices} choose={(change) => choose({ words: { ...(choices.words ?? defaultWordChoices), ...change } })} fill={fill} round={load.round} />
+        <Graph choices={choices} range={{ from, to }} also={sharedStarts(choices, wordsFirst)} sums={sums} ranks={ranks} loading={sumsAt !== sumsKey} partialBefore={loadedFill?.partialBefore ?? null} choose={choose} />
+        <WordsBlock api={api} choices={wordChoices} choose={(change) => choose({ words: { ...wordChoices, ...change } })} fill={fill} round={load.round} also={sharedStarts(wordChoices, usageFirst)} onFirst={setWordsFirst} />
         <Totals sums={sums} loading={sumsAt !== sumsKey} measure={choices.measure} />
         <OtherStats stats={stats} loading={statsAt !== statsKey} />
         <button type="button" className="btn btn-secondary self-start" onClick={() => void api.runCommand('storage.open')}>

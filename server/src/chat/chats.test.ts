@@ -126,6 +126,33 @@ test('a lane follows its Subagent file live, and an update holds the latest task
   await vi.waitFor(() => expect(lane()).toMatchObject({ uses: 2, ms: 5000, running: true, now: 'Glob Glob' }), { timeout: 5000 });
 });
 
+test('an open chat goes on when the transcript moves to another Project folder: it keeps its rows, gets no empty update, and shows the lines of the moved file', async () => {
+  fs.copyFileSync(fixture, transcript());
+  await start();
+  const updates: ChatUpdate[] = [];
+  chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+  const before = fs.readFileSync(transcript(), 'utf8');
+  const gone = new Promise<void>((resolve) => {
+    const off = watcher.subscribe((event) => {
+      if (event.type !== 'gone') return;
+      off();
+      resolve();
+    });
+  });
+
+  fs.rmSync(transcript());
+  await gone;
+  const moved = path.join(claudeFolder, 'projects', 'C--work-demo-worktree-02', `${sessionId}.jsonl`);
+  fs.mkdirSync(path.dirname(moved), { recursive: true });
+  fs.writeFileSync(moved, `${before}${line({ type: 'relocated', sessionId, relocatedCwd: 'C:\\work\\demo-worktree-02' })}${line({ ...newPrompt, cwd: 'C:\\work\\demo-worktree-02' })}`);
+
+  await vi.waitFor(() => expect(updates.at(-1)?.order.at(-1)).toBe('c-p5'), { timeout: 5000 });
+  expect(updates.every((update) => update.order.length >= 8)).toBe(true);
+  expect(updates.slice(1).flatMap((update) => update.rows.map((row) => row.id))).not.toContain('c-p1');
+  expect(updates.at(-1)?.header?.project?.path).toBe('C:\\work\\demo-worktree-02');
+});
+
 test('a new Harness Session that has no transcript lines yet gets a Harness header with no rows, not the notice of an unknown Session', async () => {
   await start(undefined, undefined, (id) => id === sessionId);
   const updates: ChatUpdate[] = [];

@@ -4,13 +4,14 @@ import type { Refs, RepoView, Tracker } from '../shared.ts';
 import type { RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
 import { Graph, graphColumns, lane, laneBg, laneText, laneWidth, nodeX, type LogRow } from './Graph.tsx';
-import { chipGap, chipWidth, fitChips, moreWidth, RefChip, refChips, textWidth } from './refLabels.tsx';
+import { chipGap, chipWidth, fitChips, moreWidth, RefChip, refChips, stashChip, textWidth, withPlaces, type ChipLabel } from './refLabels.tsx';
 import { SearchBar, setSearchCommit, useSearchFound } from './SearchBar.tsx';
 import { commitMenu } from './commit-menu.ts';
 import { defaultView, rowMenu, type MenuContext } from './sidebar/menus.ts';
 import type { Row as SidebarRow } from './sidebar/rows.ts';
 import { checkoutRef } from './branch/actions.tsx';
 import { dropStashes, renameStash, stashMenu } from './stash/actions.tsx';
+import { worktreeMenu } from './worktree/actions.tsx';
 import { bisectMenu } from './bisect/actions.tsx';
 import { commitDrag } from './rebase/actions.tsx';
 import { AvatarPicture } from './github/Picture.tsx';
@@ -148,9 +149,10 @@ export function showCommit(region: RegionProps, sha: string): void {
   region.setPage({ view: 'commits', commit: sha, commits: [] });
 }
 
-function Labels({ row, compact, refs, room, found, onMenu, onOpen }: { row: LogRow; compact: boolean; refs: z.infer<typeof Refs> | null | undefined; room: number; found: string | null; onMenu(label: Label, event: MouseEvent): void; onOpen(label: Label): void }) {
-  if (row.refs.length === 0) return null;
-  const chips = refChips(row.refs, refs, compact);
+function Labels({ row, compact, refs, here, room, found, onMenu, onOpen }: { row: LogRow; compact: boolean; refs: z.infer<typeof Refs> | null | undefined; here: string | null; room: number; found: string | null; onMenu(label: ChipLabel, event: MouseEvent): void; onOpen(label: ChipLabel): void }) {
+  const stash = row.kind === 'stash' ? stashChip(row.sha, refs) : null;
+  const chips = [...(stash === null ? [] : [stash]), ...withPlaces(refChips(row.refs, refs, compact), row.sha, refs, here)];
+  if (chips.length === 0) return null;
   const named = chips.findIndex((chip) => chip.text !== '');
   const count = fitChips(
     chips.map((chip) => chipWidth(chip, textWidth)),
@@ -518,10 +520,12 @@ export function CommitList(region: RegionProps) {
     else setPage({ repo: result.repo, name: folder.split(/[\\/]/).pop() ?? folder, view: 'commits', commit: null, commits: [] });
   };
 
-  const labelMenu = (row: LogRow, label: Label, event: MouseEvent): void => {
+  const labelMenu = (row: LogRow, label: ChipLabel, event: MouseEvent): void => {
     if (repo === null) return;
     let groups: MenuEntry[][];
-    if (label.kind === 'stash') groups = stashMenu(region, row.sha);
+    const place = label.kind === 'place' ? refsData?.worktrees.find((item) => item.path === label.name) : undefined;
+    if (label.kind === 'place') groups = place === undefined ? [] : worktreeMenu(region, place, false, refsData?.worktrees.find((item) => item.main && !item.missing)?.path ?? null);
+    else if (label.kind === 'stash') groups = stashMenu(region, row.sha);
     else if (label.kind === 'head') groups = commitMenu(region, [row.sha], row);
     else {
       const context: MenuContext = { api, repo, path: repoData?.path ?? repo, view: view ?? defaultView, patchView: setView, openWorktree: (folder) => void openWorktree(folder), region };
@@ -532,8 +536,9 @@ export function CommitList(region: RegionProps) {
     if (groups.length > 0) api.openMenu({ label: 'Ref menu', at: { x: event.clientX, y: event.clientY }, groups });
   };
 
-  const openLabel = (label: Label): void => {
-    if (label.kind === 'branch') void checkoutRef(region, `refs/heads/${label.name}`, 'local');
+  const openLabel = (label: ChipLabel): void => {
+    if (label.kind === 'place') void openWorktree(label.name);
+    else if (label.kind === 'branch') void checkoutRef(region, `refs/heads/${label.name}`, 'local');
     else if (label.kind === 'remote') void checkoutRef(region, `refs/remotes/${label.name}`, 'remote');
     else if (label.kind === 'tag') void checkoutRef(region, `refs/tags/${label.name}`, 'tag');
   };
@@ -659,7 +664,7 @@ export function CommitList(region: RegionProps) {
               lost
             </span>
           )}
-          <Labels row={row} compact={compact} refs={refsData} room={room} found={hits.has(row.sha) ? found : null} onMenu={(label, event) => labelMenu(row, label, event)} onOpen={openLabel} />
+          <Labels row={row} compact={compact} refs={refsData} here={repoData?.path ?? null} room={room} found={hits.has(row.sha) ? found : null} onMenu={(label, event) => labelMenu(row, label, event)} onOpen={openLabel} />
           <span className="min-w-0 truncate">
             {subjectParts(row.subject, marks?.trackers ?? []).map((part, at) =>
               part.kind === 'link' ? (

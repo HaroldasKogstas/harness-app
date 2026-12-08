@@ -19,6 +19,7 @@ import {
   type UserDialogResult,
   type PermissionResult,
   type PermissionUpdate,
+  type Options,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
@@ -42,6 +43,8 @@ import { toolWaitKind, type HarnessStateInput } from './states/session-states.ts
 import { callEach } from './listeners.ts';
 import { targetOf, waitText } from './wait-text.ts';
 import { harnessServerName } from './agent-tools.ts';
+import { noSideQuestions } from '@harness/protocol/side-chat';
+import { SideRefused, type SideAnswer, type SidePair } from './side-chat.ts';
 
 export type DialogChange = { kind: 'reload' } | { kind: 'mcp'; server: string } | { kind: 'login' };
 
@@ -117,6 +120,7 @@ export type Session = {
   untaken(): DraftPart[];
   generateTitle(description: string): void;
   rewindFiles(promptUuid: string): Promise<string | null>;
+  askSide(question: string, history: readonly SidePair[], signal: AbortSignal): Promise<SideAnswer>;
   live(): ChatLive | null;
   onLive(listener: () => void): () => void;
   subscribe(listener: (event: SessionEvent) => void): () => void;
@@ -131,7 +135,14 @@ export type Session = {
   close(requested?: boolean): Promise<void>;
 };
 
+export const engineSources = (plugin: string | undefined): Pick<Options, 'plugins' | 'pluginDelivery' | 'settingSources'> => ({
+  ...(plugin === undefined ? {} : { plugins: [{ type: 'local', path: plugin }], pluginDelivery: 'initialize' }),
+  settingSources: ['user', 'project', 'local'],
+});
+
 const signIn = 'Sign in with `claude auth login`.';
+
+type SideAsker = { askSideQuestion?(question: string, options: { history?: SidePair[]; signal?: AbortSignal }): Promise<SideAnswer> };
 
 const firstLine = (value: string): string => value.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 
@@ -470,11 +481,10 @@ export function createSession(options: SessionOptions): Session {
         cwd: options.cwd,
         ...(resume === undefined ? { sessionId } : { resume, ...(options.resumeAt === undefined ? {} : { resumeSessionAt: options.resumeAt }) }),
         ...(options.allowedTools === undefined || options.allowedTools.length === 0 ? {} : { allowedTools: options.allowedTools }),
-        ...(options.plugin === undefined ? {} : { plugins: [{ type: 'local' as const, path: options.plugin }], pluginDelivery: 'initialize' as const }),
+        ...engineSources(options.plugin),
         ...(options.tools === undefined ? {} : { mcpServers: { [harnessServerName]: options.tools.server(sessionId) } }),
         ...(options.appendSystemPrompt === undefined ? {} : { extraArgs: { 'append-system-prompt': options.appendSystemPrompt } }),
         env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }) },
-        settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
         enableFileCheckpointing: true,
         ...(startMode === undefined ? {} : { permissionMode: startMode }),
@@ -658,6 +668,14 @@ export function createSession(options: SessionOptions): Session {
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
+    },
+    async askSide(question, history, signal) {
+      if (running === undefined) running = run();
+      const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
+      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) throw new SideRefused('The Engine did not start, so it cannot answer.');
+      const asker = engine as unknown as SideAsker;
+      if (typeof asker.askSideQuestion !== 'function') throw new SideRefused(noSideQuestions);
+      return asker.askSideQuestion(question, { history: [...history], signal });
     },
     interrupt() {
       if (view.state !== 'running') return;

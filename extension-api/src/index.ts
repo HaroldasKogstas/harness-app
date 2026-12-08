@@ -36,6 +36,7 @@ export type { OpenFileOptions, SaveFileOptions };
 import type { FillProgress, Per, SessionTotals, StackBy, SumsQuery, UsageRanks, UsageStats, UsageSums, WordSums, WordsQuery, WordTally } from '@harness/protocol/usage';
 import type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet } from '@harness/protocol/search';
 export { sentFiles, toolSummary } from '@harness/protocol/tools';
+export { colorsVersion, onColors } from '@harness/protocol/color-scheme';
 export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, rangeBounds, parseQuery, searchKinds, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
 export type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet };
 import type { ChatTask, OpenAt, SubagentLane, ToolDetail, ToolFile, ToolResultPart } from '@harness/protocol/chat';
@@ -53,6 +54,7 @@ export type { SystemDisk, SystemGpu, SystemHistory, SystemNetwork, SystemSample,
 import type { TranscriptReader } from './transcript.ts';
 
 export type * from './transcript.ts';
+export { colorEntry, colorName, colorPalette, ColorSchema, cssColor, hexOf, type ColorEntryOptions } from './colors.ts';
 export type { Key, KeyContext };
 export type { ImportPlan };
 export type { ListedSession, LiveEvent, TurnStart, MarkName, MarksView, MarkTarget, NeedsKind, Origin, Project, RegistryProcess, RegistryStatus, RegistryWait, SeenAction, SessionLink, SessionLinks, SessionListEvent, SessionState, SessionStateEvent };
@@ -458,6 +460,7 @@ export type SelectValue = string | number | boolean | null;
 export type SelectOption<V extends SelectValue = string> = { value: V; label: string; detail?: string; off?: string | null; title?: string; line?: boolean };
 export type SelectProps<V extends SelectValue = string> = { label: string; value: V; options: ReadonlyArray<SelectOption<V>>; onChange(value: V): void; disabled?: boolean; title?: string; shown?: ReactNode; listLabel?: string; id?: string; className?: string };
 export type CheckProps = { checked: boolean; onChange(checked: boolean): void; label?: string; disabled?: boolean; name?: string; title?: string; className?: string; children?: ReactNode };
+export type ColorPickerProps = { title: string; value: string; fallback: string; onChange(value: string): void };
 export type RangeProps = { label: string; value: number; min: number; max: number; step?: number; onChange(value: number): void; disabled?: boolean; className?: string };
 export type DateFieldProps = { label: string; value: string; onChange(value: string): void; disabled?: boolean; className?: string };
 export type DialogProps = { title: string; onClose(): void; footer?: ReactNode; wide?: boolean; children: ReactNode };
@@ -529,6 +532,7 @@ export type UiApi<S = Shared> = {
   DateFilter: ComponentType<{ value: DateRange; onChange(value: DateRange): void }>;
   Select<V extends SelectValue>(props: SelectProps<V>): ReactNode;
   Checkbox: ComponentType<CheckProps>;
+  ColorPicker: ComponentType<ColorPickerProps>;
   Radio: ComponentType<CheckProps>;
   Switch: ComponentType<CheckProps>;
   Range: ComponentType<RangeProps>;

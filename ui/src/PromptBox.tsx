@@ -1,6 +1,8 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cleanHidden, draftAtEnd, draftText, isLongPaste, isShell, lineFeeds, pasteLabel, withLineFeeds, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { FileStrip } from './chat/FileStrip.tsx';
+import { PathStrip } from './chat/PathPreview.tsx';
+import { picturePathsOf } from '@harness/protocol/file-refs';
 import { Icon } from './icons.tsx';
 import { ChatContext } from './chat/context.ts';
 import { useKeyPart } from './keys.tsx';
@@ -22,6 +24,7 @@ export function saveDrafts(): void {
 
 const blank = (draft: Draft): boolean => /^!?$/.test(draftText(draft.parts).trim()) && !draft.parts.some((part) => part.kind === 'file');
 const typingMs = 600;
+const typedText = (draft: Draft): string => draft.parts.map((part) => (part.kind === 'text' ? part.text : '\n')).join('');
 export const escEscMs = 500;
 
 type Atom = { node: Node; units: number };
@@ -77,6 +80,65 @@ function paintCommands(root: HTMLElement, commands: readonly MenuCommand[], on: 
   if (ranges.length === 0) painted.delete(root);
   else painted.set(root, ranges);
   repaint();
+}
+
+type PictureRange = { key: string; range: Range };
+
+function pictureRanges(root: HTMLElement, keys: ReadonlySet<string>): PictureRange[] {
+  if (keys.size === 0) return [];
+  const atoms = atomsOf(root);
+  const text = atoms.map((atom) => (atom.node.nodeType === Node.TEXT_NODE ? (atom.node.textContent ?? '') : atom.node.nodeName === 'BR' ? '\n' : '￼')).join('');
+  const place = (at: number, end: boolean): [Node, number] | null => {
+    let left = at;
+    for (const atom of atoms) {
+      if (atom.node.nodeType === Node.TEXT_NODE && (end ? left <= atom.units : left < atom.units)) return [atom.node, left];
+      left -= atom.units;
+    }
+    return null;
+  };
+  return picturePathsOf(text).flatMap((item) => {
+    if (!keys.has(item.text)) return [];
+    const from = place(item.index, false);
+    const to = place(item.index + item.text.length, true);
+    if (from === null || to === null) return [];
+    const range = document.createRange();
+    range.setStart(...from);
+    range.setEnd(...to);
+    return [{ key: item.text, range }];
+  });
+}
+
+const pictured = new Map<HTMLElement, PictureRange[]>();
+
+function paintPictures(root: HTMLElement, keys: ReadonlySet<string>): void {
+  if (typeof CSS === 'undefined' || !('highlights' in CSS)) return;
+  const ranges = pictureRanges(root, keys);
+  if (ranges.length === 0 && !pictured.has(root)) return;
+  if (ranges.length === 0) pictured.delete(root);
+  else pictured.set(root, ranges);
+  const all = [...pictured.values()].flat().map((item) => item.range);
+  if (all.length === 0) CSS.highlights.delete('prompt-picture');
+  else CSS.highlights.set('prompt-picture', new Highlight(...all));
+}
+
+function pictureAt(root: HTMLElement, x: number, y: number): string | null {
+  for (const item of pictured.get(root) ?? []) {
+    for (const rect of item.range.getClientRects()) {
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return item.key;
+    }
+  }
+  return null;
+}
+
+function markPath(root: HTMLElement | null, key: string | null): void {
+  if (typeof CSS === 'undefined' || !('highlights' in CSS)) return;
+  CSS.highlights.delete('prompt-path');
+  if (root === null || key === null) return;
+  const ranges = pictureRanges(root, new Set([key])).map((item) => item.range);
+  if (ranges.length === 0) return;
+  const highlight = new Highlight(...ranges);
+  highlight.priority = 1;
+  CSS.highlights.set('prompt-path', highlight);
 }
 
 function chipOf(id: number, text: string): HTMLElement {
@@ -228,6 +290,7 @@ export type PromptBoxProps = {
   readOnly?: string | null;
   running?: boolean;
   spellCheck?: boolean;
+  pathPreviews?: boolean;
   card?: boolean;
   onSend(draft: Draft): void;
   onStop?(): void;
@@ -257,9 +320,10 @@ export type PromptBoxProps = {
   onMentions?(): void;
   pasteInto?: { current: ((text: string) => void) | null };
   instead?: { label: string; off: string | null; run(): void };
+  side?: ReactNode;
 };
 
-export function PromptBox({ draft, readOnly = null, running = false, spellCheck = true, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, row, onRowKey, history: given = null, onUnsent: sendUnsent = () => {}, searchEntries = null, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, onAttach, onPickFiles }: PromptBoxProps) {
+export function PromptBox({ draft, readOnly = null, running = false, spellCheck = true, pathPreviews = false, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, row, onRowKey, history: given = null, onUnsent: sendUnsent = () => {}, searchEntries = null, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, side, onAttach, onPickFiles }: PromptBoxProps) {
   const editor = useRef<HTMLDivElement>(null);
   const popups = useRef<HTMLDivElement>(null);
   const shellOn = useRef(false);
@@ -267,6 +331,9 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const [fileList, setFileList] = useState<FilePart[]>([]);
   const [shell, setShell] = useState(false);
   const [uploads, setUploads] = useState(0);
+  const [pathText, setPathText] = useState('');
+  const pictures = useRef<ReadonlySet<string>>(new Set());
+  const [hotPath, setHotPath] = useState<string | null>(null);
 
   function readBox(root: HTMLElement, withCursor = true): Draft {
     const read = readDraft(root, withCursor);
@@ -284,6 +351,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   function renderBox(root: HTMLElement, all: Draft): void {
     setFiles(all.parts.filter((part): part is FilePart => part.kind === 'file'));
     const draft = { ...all, parts: all.parts.filter((part) => part.kind !== 'file') };
+    setPathText(typedText(draft));
     const first = draft.parts[0];
     const on = isShell(draft.parts);
     shellOn.current = on;
@@ -295,7 +363,21 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
 
   function paint(): void {
     const root = editor.current;
-    if (root !== null) paintCommands(root, commands, !shellOn.current);
+    if (root === null) return;
+    paintCommands(root, commands, !shellOn.current);
+    paintPictures(root, pictures.current);
+  }
+
+  function showPictures(keys: ReadonlySet<string>): void {
+    pictures.current = keys;
+    const root = editor.current;
+    if (root !== null) paintPictures(root, keys);
+  }
+
+  function hoverText(x: number, y: number): void {
+    const root = editor.current;
+    if (root === null) return;
+    setHotPath(pictured.has(root) ? pictureAt(root, x, y) : null);
   }
 
   function typed(): void {
@@ -355,6 +437,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       record.index = record.drafts.length - 1;
     }
     record.at = typing ? now : 0;
+    setPathText(typedText(next));
     paint();
     setEmpty(blank(next));
     const slash = menuQuery(next);
@@ -538,6 +621,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       if (root === null) return;
       painted.delete(root);
       repaint();
+      paintPictures(root, new Set());
     };
   }, []);
 
@@ -798,6 +882,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       )}
       {uploads > 0 && <Wait text="Attaching the files…" className="font-mono text-[11.5px]" />}
       <FileStrip files={fileList} onRemove={removeFile} />
+      {pathPreviews && <PathStrip text={pathText} hot={hotPath} onHover={(key) => markPath(editor.current, key)} onPictures={showPictures} />}
       <div className="flex items-end gap-2">
         {shell && (
           <span data-testid="shell-label" className="self-start py-1.5 font-mono text-[14px] font-bold text-acc">
@@ -813,6 +898,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           spellCheck={spellCheck}
           suppressContentEditableWarning
           onInput={typed}
+          onMouseMove={(event) => hoverText(event.clientX, event.clientY)}
+          onMouseLeave={() => setHotPath(null)}
           onBeforeInput={(event) => {
             const type = (event.nativeEvent as InputEvent).inputType;
             if (type === 'historyUndo' || type === 'historyRedo') {
@@ -856,6 +943,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
         )}
         {row}
         <span className="flex-1" />
+        {side}
         {instead !== undefined ? (
           <button type="button" disabled={instead.off !== null} title={instead.off ?? undefined} onClick={instead.run} className="btn btn-primary">
             {instead.label}

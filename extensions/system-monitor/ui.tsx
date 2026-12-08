@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { defineUi, seriesOf, shownNetworks, type MenuEntry, type ModuleProps, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample } from '@harness/extension-api';
+import { colorEntry, cssColor, defineUi, seriesOf, shownNetworks, type MenuEntry, type ModuleProps, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample } from '@harness/extension-api';
 import { coreCell, coreColumns, drawCores, drawGraph, drawGrid, drawScale, type Graph, type GraphLine, type Scale } from './draw.ts';
 import { formatBytes, formatCount, formatDuration, formatGiB, formatPercent, formatRate, formatSpeed, niceTop, rateText, shortRate } from './format.ts';
 import { appendSample, highest, lastOf } from './series.ts';
-import { defaultRange, ranges, shared, type Part, type View } from './shared.ts';
+import { defaultRange, parts, ranges, shared, type Part, type View } from './shared.ts';
 
 type Place = 'bottom' | 'rail';
 
-const colors: Record<Part, string> = { cpu: '--chart-1', memory: '--model-5', gpu: '--green', network: '--model-4', disk: '--model-2' };
+const defaultColors: Record<Part, string> = { cpu: '--chart-1', memory: '--model-5', gpu: '--green', network: '--model-4', disk: '--lime' };
+const colorSettings = { cpu: 'cpuColor', memory: 'memoryColor', gpu: 'gpuColor', network: 'networkColor', disk: 'diskColor' } as const satisfies Record<Part, string>;
 const sentColor = '--model-7';
 const modifiedColor = '--acc2';
 const standbyColor = '--model-3';
@@ -23,7 +24,7 @@ const reducedQuery = '(prefers-reduced-motion: reduce)';
 const graphPoints = 300;
 const bottomSteps = 150;
 const dash = '—';
-const css = (name: string): string => `var(${name})`;
+const css = cssColor;
 const rangeTitle = (seconds: number): string => ranges.find((range) => range.seconds === seconds)?.title ?? `${seconds} s`;
 const celsius = (value: number | undefined): string | null => (value === undefined ? null : `${Math.round(value)}°C`);
 
@@ -277,6 +278,17 @@ export default defineUi(shared, (api) => {
     return [];
   }
 
+  function useColors(): Record<Part, string> {
+    const cpu = api.useSetting('cpuColor') ?? defaultColors.cpu;
+    const memory = api.useSetting('memoryColor') ?? defaultColors.memory;
+    const gpu = api.useSetting('gpuColor') ?? defaultColors.gpu;
+    const network = api.useSetting('networkColor') ?? defaultColors.network;
+    const disk = api.useSetting('diskColor') ?? defaultColors.disk;
+    return useMemo(() => ({ cpu, memory, gpu, network, disk }), [cpu, memory, gpu, network, disk]);
+  }
+
+  const setColor = (part: Part, value: string): void => api.setSetting(colorSettings[part], value === defaultColors[part] ? undefined : value);
+
   function viewEntries(place: Place, part: Part): MenuEntry[] {
     const view = viewOf(place, part);
     const on = graphOn(view);
@@ -308,12 +320,13 @@ export default defineUi(shared, (api) => {
         items: devices.map((each) => ({ id: `device-${each.id ?? 'default'}`, label: each.name, checked: each.id === device || (each.id === undefined && !devices.some((other) => other.id === device)), run: () => setView(place, part, { device: each.id }) })),
       });
     }
+    entries.push(colorEntry({ id: 'color', label: 'Color', value: api.getSetting(colorSettings[part]) ?? defaultColors[part], fallback: defaultColors[part], onPick: (value) => setColor(part, value), onOther: () => api.openSettings(api.name) }));
     return entries;
   }
 
   type Bottom = { label: string; wide: string; value: string; short: string[]; hover: string; lines: GraphLine[]; top: number | null; unit: Unit };
 
-  function bottomOf(part: Part, sample: SystemSample, view: View): Bottom {
+  function bottomOf(part: Part, sample: SystemSample, view: View, colors: Record<Part, string>): Bottom {
     if (part === 'cpu') {
       const cpu = sample.cpu;
       return {
@@ -400,7 +413,8 @@ export default defineUi(shared, (api) => {
     const on = graphOn(view);
     const range = rangeOf(view);
     const sample = state?.sample ?? null;
-    const shown = sample === null ? null : bottomOf(part, sample, view);
+    const colors = useColors();
+    const shown = sample === null ? null : bottomOf(part, sample, view, colors);
     const keys = useMemo(() => (shown?.lines ?? []).map((line) => line.key), [shown?.lines.map((line) => line.key).join('\n')]);
     const series = useSeries(keys, range, sample, on);
     const top = shown?.top ?? niceTop(series === null ? 0 : highest(series, keys), 1000);
@@ -513,23 +527,23 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function CoreBars({ each }: { each: readonly number[] }) {
+  function CoreBars({ each, color }: { each: readonly number[]; color: string }) {
     return (
       <div role="group" aria-label="Logical processors" className="grid grid-cols-[repeat(auto-fill,minmax(14px,1fr))] gap-1">
         {each.map((use, index) => (
           <span key={index} data-hover={`CPU ${index}: ${Math.round(use)}%`} className="relative block h-7 overflow-hidden rounded-[2px] bg-meter">
-            <span className="absolute inset-x-0 bottom-0 block" style={{ height: `${Math.min(100, Math.max(0, use))}%`, background: css(colors.cpu) }} />
+            <span className="absolute inset-x-0 bottom-0 block" style={{ height: `${Math.min(100, Math.max(0, use))}%`, background: css(color) }} />
           </span>
         ))}
       </div>
     );
   }
 
-  function CoreGraphs({ series, count, range, each }: { series: SystemHistory | null; count: number; range: number; each: readonly number[] }) {
+  function CoreGraphs({ series, count, range, each, color }: { series: SystemHistory | null; count: number; range: number; each: readonly number[]; color: string }) {
     const canvas = useRef<HTMLCanvasElement | null>(null);
     const [width, setWidth] = useState(0);
     const [hover, setHover] = useState<number | null>(null);
-    const draw = useMemo(() => (element: HTMLCanvasElement, time: number) => drawCores(element, series, count, range * 1000, colors.cpu, time), [series, count, range]);
+    const draw = useMemo(() => (element: HTMLCanvasElement, time: number) => drawCores(element, series, count, range * 1000, color, time), [series, count, range, color]);
     useLoop(canvas, draw, series, range * 1000);
     useEffect(() => {
       const element = canvas.current;
@@ -568,6 +582,7 @@ export default defineUi(shared, (api) => {
     const count = latest?.cpu?.each?.length ?? 0;
     const keys = useMemo(() => ['cpu', ...Array.from({ length: count }, (_, index) => `cpu.${index}`)], [count]);
     const { state, sample, view, on, range, series } = usePanel('cpu', keys);
+    const colors = useColors();
     const cpu = sample?.cpu;
     if (cpu === undefined) return <Waiting state={state} />;
     const cores = view.cores ?? 'bars';
@@ -576,8 +591,8 @@ export default defineUi(shared, (api) => {
       <div className="flex flex-col gap-3" data-testid="system-cpu-panel">
         <Head big={formatPercent(cpu.use, 0)} sub={cpu.name ?? 'CPU'} part="cpu" title={cpu.name} />
         {on && <PanelGraph series={series} lines={[{ key: 'cpu', color: colors.cpu }]} range={range} top={100} name="CPU history" unit="percent" />}
-        {cores === 'bars' && each.length > 0 && <CoreBars each={each} />}
-        {cores === 'graphs' && each.length > 0 && <CoreGraphs series={series} count={each.length} range={range} each={each} />}
+        {cores === 'bars' && each.length > 0 && <CoreBars each={each} color={colors.cpu} />}
+        {cores === 'graphs' && each.length > 0 && <CoreGraphs series={series} count={each.length} range={range} each={each} color={colors.cpu} />}
         <Facts
           items={[
             ['Speed', cpu.ghz === undefined ? null : `${cpu.ghz.toFixed(2)} GHz`],
@@ -599,6 +614,7 @@ export default defineUi(shared, (api) => {
   function MemoryPanel() {
     const keys = useMemo(() => ['memory'], []);
     const { state, sample, on, range, series } = usePanel('memory', keys);
+    const colors = useColors();
     const memory = sample?.memory;
     if (memory === undefined) return <Waiting state={state} />;
     const modified = memory.modified ?? 0;
@@ -644,6 +660,7 @@ export default defineUi(shared, (api) => {
     const ids = (latest?.gpus ?? []).map((gpu) => gpu.id).join('\n');
     const keys = useMemo(() => (ids === '' ? [] : ids.split('\n').map((id) => `gpu.${id}`)), [ids]);
     const { state, sample, on, range, series } = usePanel('gpu', keys);
+    const colors = useColors();
     const { folded, toggle } = useFolds();
     const gpus = sample?.gpus;
     if (gpus === undefined) return sample === null ? <Waiting state={state} /> : <p className="text-[12px] text-muted">Windows shows no GPU.</p>;
@@ -704,6 +721,7 @@ export default defineUi(shared, (api) => {
     const ids = (latest?.networks ?? []).map((network) => network.id).join('\n');
     const keys = useMemo(() => (ids === '' ? [] : ids.split('\n').flatMap((id) => [`net.${id}.received`, `net.${id}.sent`])), [ids]);
     const { state, sample, on, range, series } = usePanel('network', keys);
+    const colors = useColors();
     const { folded, toggle } = useFolds();
     const networks = sample?.networks === undefined ? undefined : [...sample.networks].sort((a, b) => Number(b.hardware) - Number(a.hardware));
     if (networks === undefined) return sample === null ? <Waiting state={state} /> : <p className="text-[12px] text-muted">No network adapter is up.</p>;
@@ -748,6 +766,7 @@ export default defineUi(shared, (api) => {
     const ids = (latest?.disks ?? []).map((disk) => disk.id).join('\n');
     const keys = useMemo(() => (ids === '' ? [] : ids.split('\n').map((id) => `disk.${id}`)), [ids]);
     const { state, sample, on, range, series } = usePanel('disk', keys);
+    const colors = useColors();
     const { folded, toggle } = useFolds();
     const disks = sample?.disks;
     if (disks === undefined) return sample === null ? <Waiting state={state} /> : <p className="text-[12px] text-muted">Windows shows no disk.</p>;
@@ -809,10 +828,24 @@ export default defineUi(shared, (api) => {
 
   const panels: Record<Part, () => ReactNode> = { cpu: CpuPanel, memory: MemoryPanel, gpu: GpuPanel, network: NetworkPanel, disk: DiskPanel };
 
+  const colorTitle = (part: Part): string => `${titles[part]} color`;
+
+  function SystemSettings() {
+    const colors = useColors();
+    return (
+      <>
+        {parts.map((part) => (
+          <api.ColorPicker key={part} title={colorTitle(part)} value={colors[part]} fallback={defaultColors[part]} onChange={(value) => setColor(part, value)} />
+        ))}
+      </>
+    );
+  }
+
   return {
     modules: [
       ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: part, place: 'status-line' as const, title: titles[part], component: bottom(part), menu: () => viewEntries('bottom', part) })),
       ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: `${part}-panel`, place: 'rail' as const, title: titles[part], component: panels[part], header: header(part) })),
     ],
+    settings: { title: 'System monitor', names: parts.map(colorTitle), component: SystemSettings },
   };
 });

@@ -5,6 +5,7 @@ import { openDialog } from '../dialog/host.tsx';
 import { GitDialog } from '../dialog/GitDialog.tsx';
 import { BranchPicker, ChangesChoicePicker, OperationFailure, RefCombo, useSettingChoice, type ChangesChoice } from '../dialog/parts.tsx';
 import { plans3 } from '../dialog/plans.ts';
+import { nameWarning, refNameProblem, type NameAnswer } from '../../ref-names.ts';
 import { confirm, type ConfirmPlan } from '../confirm.tsx';
 import { setQuickLaunch } from '../QuickLaunch.tsx';
 import { branchSettings, changeCount, folderCompletion, knownOf, remoteOf, remoteSha, spaced, useKnownInfo, useKnownRefs, type RefsData } from './state.ts';
@@ -42,16 +43,14 @@ export async function openWorktreeTab(region: RegionProps, folder: string): Prom
 }
 
 function useNameCheck(api: GitUi, repo: string, name: string, kind: 'branch' | 'tag', skip = false): string | null {
-  const [error, setError] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<NameAnswer | null>(null);
+  const local = skip || name === '' ? null : refNameProblem(name);
   useEffect(() => {
-    if (skip || name === '') {
-      setError(null);
-      return;
-    }
+    if (skip || name === '' || local !== null) return;
     let live = true;
     const timer = setTimeout(() => {
       api.call('refNameCheck', { repo, name, kind }).then(
-        (result) => live && setError(result.error),
+        (result) => live && setAnswer({ name, error: result.error }),
         () => {},
       );
     }, 150);
@@ -59,8 +58,8 @@ function useNameCheck(api: GitUi, repo: string, name: string, kind: 'branch' | '
       live = false;
       clearTimeout(timer);
     };
-  }, [api, repo, name, kind, skip]);
-  return error;
+  }, [api, repo, name, kind, skip, local]);
+  return skip ? null : nameWarning(name, answer);
 }
 
 function NameField({ api, repo, label, value, onChange, kind, error, completion = false }: { api: GitUi; repo: string; label: string; value: string; onChange(value: string): void; kind: 'branch' | 'tag'; error: string | null; completion?: boolean }) {

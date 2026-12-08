@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { UiApi } from '@harness/extension-api';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { colorsVersion, onColors, type UiApi } from '@harness/extension-api';
 import { angleOf, formatTook, idleRadius } from './format.ts';
 import { reducedMotion } from './flow.tsx';
 import type { Blip, shared } from './shared.ts';
@@ -143,6 +143,7 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
   const spots = useRef<Spot[]>([]);
   const [hover, setHover] = useState<{ spot: Spot; x: number; y: number } | null>(null);
   const hoverId = hover?.spot.blip.sessionId ?? null;
+  const scheme = useSyncExternalStore(onColors, colorsVersion);
 
   useEffect(() => {
     const element = canvas.current;
@@ -177,7 +178,7 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
       cancelAnimationFrame(frame);
       clearInterval(timer);
     };
-  }, [blips, hoverId]);
+  }, [blips, hoverId, scheme]);
 
   const find = (clientX: number, clientY: number): { spot: Spot; x: number; y: number } | null => {
     const box = canvas.current?.getBoundingClientRect();

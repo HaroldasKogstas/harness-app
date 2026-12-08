@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { draftText } from '@harness/protocol/draft';
 import type { HistoryScope, SearchEntry } from '@harness/protocol/history';
+import { useRoomAbove } from './float.ts';
 import { Wait } from './Wait.tsx';
 
 export const searchScopes: ReadonlyArray<{ scope: HistoryScope; label: string }> = [
@@ -53,6 +54,8 @@ export function HistorySearch({
   loading?: boolean;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  useRoomAbove(frame);
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [selected, rows]);
@@ -73,7 +76,7 @@ export function HistorySearch({
     </div>
   );
   return (
-    <div className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-80 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
+    <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-80 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
       <div ref={list} role="listbox" aria-label="Prompt history" className="min-h-0 overflow-y-auto py-1">
         {loading && <Wait text="Reading the Prompt history…" className="px-3 py-1 text-[13px]" />}
         {[...rows.entries()].reverse().map(([index, entry]) => row(index, draftText(entry.parts).replace(/\s+/g, ' '), entry.unsent))}

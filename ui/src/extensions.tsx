@@ -21,6 +21,7 @@ import type { AppIcon } from '@harness/protocol/app-icons';
 import type { MenuItem as SessionMenuItem } from './sessionMenu.ts';
 import { DateFilter, ProjectFilter } from './filters.tsx';
 import { Checkbox, DateField, Radio, Range, Select, Switch } from './controls.tsx';
+import { ColorPicker } from './ColorPicker.tsx';
 import { SortHeader, SortMenu, useListSort } from './sortable.tsx';
 import { DeleteConfirm } from './DeleteConfirm.tsx';
 import { useSyncedState } from './synced.ts';
@@ -30,7 +31,7 @@ import { Boundary, DataError } from './boundary.tsx';
 import { Shift } from './shift.tsx';
 import { usePanelFactor, Zoomed } from './zoom.tsx';
 import { usePopup } from './popups.ts';
-import { moduleSizes, railColumnLimit, statusRowBreak, type ModuleSizeName } from '@harness/protocol/settings';
+import { moduleSizes, railColumnLimit, statusRowBreak, statusRowLimit, type ModuleSizeName } from '@harness/protocol/settings';
 import { useDrag, useFlip } from './drag.ts';
 import { useInside, zoomOf } from './float.ts';
 import { appendLeaf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
@@ -287,6 +288,7 @@ export async function loadExtensions(
             DateFilter,
             Select,
             Checkbox,
+            ColorPicker,
             Radio,
             Switch,
             Range,
@@ -615,6 +617,14 @@ export function PageButtons({ extensions, open, onOpen, onSession }: { extension
   );
 }
 
+export function TopSettingsButton({ open, onOpen }: { open: boolean; onOpen(id: string, newTab: boolean): void }) {
+  return (
+    <button type="button" data-testid="top-settings" aria-label="Settings" title="Settings" className="btn btn-plain no-drag w-[34px] flex-none px-0" {...pageClick(onOpen, settingsPage, open)}>
+      <Icon name="gear" />
+    </button>
+  );
+}
+
 export function ExtensionSection({ section }: { section: Extensions['settingsSections'][number] }) {
   return (
     <Boundary fallback={(error) => <ExtensionError extension={section.extension} error={error} />}>
@@ -707,7 +717,6 @@ const noChange = (): void => {};
 const noOptions: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
 const statusColumns = 8;
-const statusRows = 2;
 
 type StatusModule = Extensions['modules'][number];
 
@@ -725,8 +734,8 @@ const sizeOf = (name: ModuleSizeName): ModuleSize => ({ width: name.startsWith('
 
 const cellsOf = (at: number, span: number, height: number): number[] => Array.from({ length: span * height }, (_, index) => at + Math.floor(index / span) * statusColumns + (index % span));
 
-function placeRows(rows: ReadonlyArray<readonly string[]>, modules: Extensions['modules'], sizes: Sizes): { placed: StatusSpot[]; free: number[] } {
-  const taken = new Array<boolean>(statusColumns * statusRows).fill(false);
+function placeRows(rows: ReadonlyArray<readonly string[]>, modules: Extensions['modules'], sizes: Sizes, count = rows.length): { placed: StatusSpot[]; free: number[] } {
+  const taken = new Array<boolean>(statusColumns * count).fill(false);
   const placed: StatusSpot[] = [];
   rows.forEach((ids, row) => {
     const end = row === rows.length - 1 ? taken.length : (row + 1) * statusColumns;
@@ -734,8 +743,10 @@ function placeRows(rows: ReadonlyArray<readonly string[]>, modules: Extensions['
     for (const id of ids) {
       const module = modules.find((item) => item.place === 'status-line' && item.id === id);
       if (module === undefined || placed.some((item) => item.module === module)) continue;
-      const { width: span, height } = sizeOf(sizes[module.id] ?? defaultSizeOf(module));
-      const fits = (at: number): boolean => (at % statusColumns) + span <= statusColumns && Math.floor(at / statusColumns) + height <= statusRows && cellsOf(at, span, height).every((cell) => taken[cell] === false);
+      const stored = sizeOf(sizes[module.id] ?? defaultSizeOf(module));
+      const span = stored.width;
+      const height = count === 1 ? 1 : stored.height;
+      const fits = (at: number): boolean => (at % statusColumns) + span <= statusColumns && Math.floor(at / statusColumns) + height <= count && cellsOf(at, span, height).every((cell) => taken[cell] === false);
       let at = cursor;
       while (at < end && !fits(at)) at++;
       if (at >= end) continue;
@@ -747,10 +758,12 @@ function placeRows(rows: ReadonlyArray<readonly string[]>, modules: Extensions['
   return { placed, free: taken.flatMap((used, at) => (used ? [] : [at])) };
 }
 
-export function statusRowsOf(layout: readonly string[], modules: Extensions['modules'], sizes: Sizes = noSizes): string[] {
-  const split = layout.indexOf(statusRowBreak);
-  if (split >= 0) return [...layout.slice(0, split), statusRowBreak, ...layout.slice(split + 1).filter((id) => id !== statusRowBreak)];
-  const { placed } = placeRows([layout], modules, sizes);
+const rowListsOf = (layout: readonly string[]): string[][] => layout.reduce<string[][]>((rows, id) => (id === statusRowBreak ? [...rows, []] : [...rows.slice(0, -1), [...(rows.at(-1) ?? []), id]]), [[]]);
+
+const joinRows = (rows: ReadonlyArray<readonly string[]>): string[] => rows.flatMap((ids, row) => (row === 0 ? [...ids] : [statusRowBreak, ...ids]));
+
+function oldRows(layout: readonly string[], modules: Extensions['modules'], sizes: Sizes): string[][] {
+  const { placed } = placeRows([layout], modules, sizes, 2);
   const rows: string[][] = [[], []];
   let row = 0;
   for (const id of layout) {
@@ -758,25 +771,59 @@ export function statusRowsOf(layout: readonly string[], modules: Extensions['mod
     if (spot !== undefined) row = Math.floor(spot.at / statusColumns);
     rows[row]?.push(id);
   }
-  return [...(rows[0] ?? []), statusRowBreak, ...(rows[1] ?? [])];
+  return rows;
 }
 
-export function placeStatusLine(layout: readonly string[], modules: Extensions['modules'], sizes: Sizes = noSizes): { placed: StatusSpot[]; free: number[] } {
-  const rows = statusRowsOf(layout, modules, sizes);
-  const split = rows.indexOf(statusRowBreak);
-  return placeRows([rows.slice(0, split), rows.slice(split + 1)], modules, sizes);
+function dropRow(rows: readonly string[][], row: number, modules: Extensions['modules'], sizes: Sizes): string[][] {
+  let next = rows.filter((_, index) => index !== row).map((ids) => [...ids]);
+  const order = Array.from({ length: rows.length }, (_, step) => [row - step - 1, row + step]).flat().filter((index) => index >= 0 && index < next.length);
+  const appended = (target: number, id: string): string[][] => next.map((ids, index) => (index === target ? [...ids, id] : ids));
+  for (const id of rows[row] ?? []) {
+    if (!modules.some((item) => item.place === 'status-line' && item.id === id)) {
+      next = appended(order[0] ?? 0, id);
+      continue;
+    }
+    const before = placeRows(next, modules, sizes).placed.length;
+    const target = order.find((index) => {
+      const placed = placeRows(appended(index, id), modules, sizes).placed;
+      return placed.length === before + 1 && placed.some((spot) => spot.module.id === id);
+    });
+    if (target !== undefined) next = appended(target, id);
+  }
+  return next;
+}
+
+export function statusRowsOf(layout: readonly string[], modules: Extensions['modules'], sizes: Sizes = noSizes, count = 2): string[] {
+  let rows = layout.includes(statusRowBreak) ? rowListsOf(layout) : oldRows(layout, modules, sizes);
+  while (rows.length < count) rows = [...rows, []];
+  while (rows.length > Math.max(1, count)) rows = dropRow(rows, rows.length - 1, modules, sizes);
+  return joinRows(rows);
+}
+
+export function placeStatusLine(layout: readonly string[], modules: Extensions['modules'], sizes: Sizes = noSizes, count = 2): { placed: StatusSpot[]; free: number[] } {
+  return placeRows(rowListsOf(statusRowsOf(layout, modules, sizes, count)), modules, sizes);
+}
+
+export function addStatusRow(layout: readonly string[], at: number): string[] {
+  const rows = rowListsOf(layout);
+  return joinRows([...rows.slice(0, at), [], ...rows.slice(at)]);
+}
+
+export function removeStatusRow(layout: readonly string[], modules: Extensions['modules'], sizes: Sizes, row: number): string[] {
+  const rows = rowListsOf(layout);
+  return rows.length < 2 ? [...layout] : joinRows(dropRow(rows, row, modules, sizes));
 }
 
 export function addToRow(layout: readonly string[], id: string, row: number): string[] {
   const rest = layout.filter((item) => item !== id);
-  const at = row === 0 ? rest.indexOf(statusRowBreak) : rest.length;
+  const at = rest.flatMap((item, index) => (item === statusRowBreak ? [index] : []))[row] ?? rest.length;
   return [...rest.slice(0, at), id, ...rest.slice(at)];
 }
 
-export function resizeInLayout(saved: readonly string[], modules: Extensions['modules'], sizes: Sizes, id: string, size: ModuleSizeName): string[] {
-  const layout = statusRowsOf(saved, modules, sizes);
+export function resizeInLayout(saved: readonly string[], modules: Extensions['modules'], sizes: Sizes, id: string, size: ModuleSizeName, count = 2): string[] {
+  const layout = statusRowsOf(saved, modules, sizes, count);
   const next = { ...sizes, [id]: size };
-  const shown = placeStatusLine(layout, modules, sizes).placed;
+  const shown = placeStatusLine(layout, modules, sizes, count).placed;
   const before = shown.find((item) => item.module.id === id);
   if (before === undefined) return layout;
   const rest = layout.filter((item) => item !== id);
@@ -784,7 +831,7 @@ export function resizeInLayout(saved: readonly string[], modules: Extensions['mo
   let nearest = Infinity;
   for (let index = 0; index <= rest.length; index++) {
     const candidate = [...rest.slice(0, index), id, ...rest.slice(index)];
-    const placed = placeStatusLine(candidate, modules, next).placed;
+    const placed = placeStatusLine(candidate, modules, next, count).placed;
     const spot = placed.find((item) => item.module.id === id);
     if (spot === undefined) continue;
     const distance = (shown.length - placed.length) * 100 + Math.abs((spot.at % statusColumns) - (before.at % statusColumns)) + Math.abs(Math.floor(spot.at / statusColumns) - Math.floor(before.at / statusColumns));
@@ -796,7 +843,7 @@ export function resizeInLayout(saved: readonly string[], modules: Extensions['mo
   return best;
 }
 
-function statusPlace(grid: HTMLElement | null, layout: readonly string[], modules: Extensions['modules'], sizes: Sizes, id: string, x: number, y: number): string[] | null {
+function statusPlace(grid: HTMLElement | null, layout: readonly string[], modules: Extensions['modules'], sizes: Sizes, count: number, id: string, x: number, y: number): string[] | null {
   if (grid === null) return null;
   const box = grid.getBoundingClientRect();
   if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
@@ -805,19 +852,21 @@ function statusPlace(grid: HTMLElement | null, layout: readonly string[], module
   const gapX = (Number.parseFloat(style.columnGap) || 0) * zoom;
   const gapY = (Number.parseFloat(style.rowGap) || 0) * zoom;
   const cellX = (box.width - gapX * (statusColumns - 1)) / statusColumns;
-  const cellY = (box.height - gapY * (statusRows - 1)) / statusRows;
-  const shown = placeStatusLine(layout, modules, sizes).placed.length;
+  const cellY = (box.height - gapY * (count - 1)) / count;
+  const pointerRow = Math.min(count - 1, Math.floor((y - box.top) / (cellY + gapY)));
+  const shown = placeStatusLine(layout, modules, sizes, count).placed.length;
   const rest = layout.filter((item) => item !== id);
   let best: string[] | null = null;
   let nearest = Infinity;
   for (let index = 0; index <= rest.length; index++) {
     const candidate = [...rest.slice(0, index), id, ...rest.slice(index)];
-    const placed = placeStatusLine(candidate, modules, sizes).placed;
+    const placed = placeStatusLine(candidate, modules, sizes, count).placed;
     const spot = placed.find((item) => item.module.id === id);
     if (spot === undefined || placed.length < shown) continue;
     const middleX = box.left + (spot.at % statusColumns) * (cellX + gapX) + (spot.span * cellX + (spot.span - 1) * gapX) / 2;
     const middleY = box.top + Math.floor(spot.at / statusColumns) * (cellY + gapY) + (spot.height * cellY + (spot.height - 1) * gapY) / 2;
-    const distance = Math.hypot(middleX - x, middleY - y);
+    const top = Math.floor(spot.at / statusColumns);
+    const distance = Math.hypot(middleX - x, middleY - y) + (pointerRow >= top && pointerRow < top + spot.height ? 0 : box.width + box.height);
     if (distance < nearest || (distance === nearest && sameIds(candidate, layout))) {
       best = candidate;
       nearest = distance;
@@ -835,6 +884,8 @@ export function StatusLine({
   onOptions,
   sizes: savedSizes = noSizes,
   onSizes,
+  rows: savedRows = 2,
+  onRows,
 }: {
   extensions: Extensions;
   layout: string[];
@@ -844,21 +895,24 @@ export function StatusLine({
   onOptions?(next: Record<string, Record<string, string>>): void;
   sizes?: Sizes;
   onSizes?(next: Record<string, ModuleSizeName>): void;
+  rows?: number;
+  onRows?(next: number): void;
 }) {
   const { shown, user, keyOf, still } = useShownSession(extensions.link, sessionId);
   const [stored, setLayout] = useSyncedState(saved, onLayout ?? noChange);
   const [sizes, setSizes] = useSyncedState<Sizes>(savedSizes, onSizes ?? noChange);
-  const layout = statusRowsOf(stored, extensions.modules, sizes);
+  const [rows, setRows] = useSyncedState(savedRows, onRows ?? noChange);
+  const layout = statusRowsOf(stored, extensions.modules, sizes, rows);
   const grid = useRef<HTMLElement | null>(null);
   const menu = useModuleMenu();
   const { drag, grip } = useDrag<string[]>(
-    (id, x, y) => statusPlace(grid.current, layout, extensions.modules, sizes, id, x, y),
+    (id, x, y) => statusPlace(grid.current, layout, extensions.modules, sizes, rows, id, x, y),
     (_id, next) => {
       if (!sameIds(next, layout)) setLayout(next);
     },
   );
-  const { placed, free } = placeStatusLine(layout, extensions.modules, sizes);
-  const view = drag?.place == null ? { placed, free } : placeStatusLine(drag.place, extensions.modules, sizes);
+  const { placed, free } = placeStatusLine(layout, extensions.modules, sizes, rows);
+  const view = drag?.place == null ? { placed, free } : placeStatusLine(drag.place, extensions.modules, sizes, rows);
   useFlip(grid, view.placed.map((item) => `${item.module.id}@${item.at}:${item.span}x${item.height}`).join(' '));
   const editable = onLayout !== undefined;
   const removed = extensions.modules.filter((module) => module.place === 'status-line' && !placed.some((item) => item.module === module));
@@ -899,10 +953,31 @@ export function StatusLine({
   };
   const resize = (module: StatusModule, size: ModuleSizeName): void => {
     const next = Object.fromEntries(Object.entries({ ...sizes, [module.id]: size }).filter(([id, item]) => item !== defaultSizeOf(extensions.modules.find((known) => known.id === id) ?? module)));
-    const moved = resizeInLayout(layout, extensions.modules, sizes, module.id, size);
+    const moved = resizeInLayout(layout, extensions.modules, sizes, module.id, size, rows);
     if (!sameIds(moved, layout)) setLayout(moved);
     setSizes(next);
   };
+  const rowItems = (row: number): MenuItem[] => {
+    const full = rows >= statusRowLimit ? { off: `The status line has at most ${statusRowLimit} rows` } : {};
+    const addRow = (at: number): void => {
+      setLayout(addStatusRow(layout, at));
+      setRows(rows + 1);
+    };
+    return [
+      { id: 'row-above', label: 'Add a row above', ...full, run: () => addRow(row) },
+      { id: 'row-below', label: 'Add a row below', ...full, run: () => addRow(row + 1) },
+      {
+        id: 'row-remove',
+        label: 'Remove this row',
+        ...(rows <= 1 ? { off: 'The last row stays. The status line button in the top row hides the status line' } : {}),
+        run: () => {
+          setLayout(removeStatusRow(layout, extensions.modules, sizes, row));
+          setRows(rows - 1);
+        },
+      },
+    ];
+  };
+  const slotMenu = (at: number) => (point: At): void => menu.open(point, rowItems(Math.floor(at / statusColumns)), 'Module menu', [removed.map((module) => ({ id: module.id, label: module.title, run: () => setLayout(addToRow(layout, module.id, Math.floor(at / statusColumns))) }))]);
   const sizeItems = (module: StatusModule): MenuItem[] => {
     const shown = sizes[module.id] ?? defaultSizeOf(module);
     return moduleSizes.map((size) => ({ id: `size-${size}`, label: size === defaultSizeOf(module) ? `${sizeLabels[size]} (default)` : sizeLabels[size], checked: size === shown, run: () => resize(module, size) }));
@@ -924,12 +999,12 @@ export function StatusLine({
           className="slot relative"
           style={gridOf(view.placed.find((item) => item.module === module)?.at ?? at, span, height)}
           {...(editable ? grip(module.id) : {})}
-          onContextMenu={editable ? onMenu((point) => menu.open(point, [{ id: 'remove', label: 'Remove', run: () => setLayout(layout.filter((item) => item !== module.id)) }], 'Module menu', [optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry), sizeItems(module)])) : undefined}
+          onContextMenu={editable ? onMenu((point) => menu.open(point, [{ id: 'remove', label: 'Remove', run: () => setLayout(layout.filter((item) => item !== module.id)) }], 'Module menu', [optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry), sizeItems(module), rowItems(Math.floor(at / statusColumns))])) : undefined}
         >
           <Shift session={shown} still={still(module.id)}>
             <DataUse value={user(module.id)}>
               <Boundary key={keyOf(module.id)} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} oneLine onRetry={retry} />}>
-                <module.component sessionId={shown} options={optionsOf(module, options[module.id])} size={sizeOf(sizes[module.id] ?? defaultSizeOf(module))} />
+                <module.component sessionId={shown} options={optionsOf(module, options[module.id])} size={{ width: span, height }} />
               </Boundary>
             </DataUse>
           </Shift>
@@ -947,8 +1022,9 @@ export function StatusLine({
           className="slot slot-empty"
           style={gridOf(at, 1)}
           onClick={(event) => {
-            if (editable) menu.open({ x: event.clientX, y: event.clientY }, removed.map((module) => ({ id: module.id, label: module.title, run: () => setLayout(addToRow(layout, module.id, Math.floor(at / statusColumns))) })));
+            if (editable) slotMenu(at)({ x: event.clientX, y: event.clientY });
           }}
+          onContextMenu={editable ? onMenu(slotMenu(at)) : undefined}
         >
           <span className="slot-icon slot-icon-empty" />
           <span className="flex min-w-0 flex-1 flex-col">

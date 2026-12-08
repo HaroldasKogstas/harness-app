@@ -1,5 +1,6 @@
-import { memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatPrompt } from '@harness/protocol/chat';
+import { picturePathsOf } from '@harness/protocol/file-refs';
 import { pasteLabel } from '@harness/protocol/draft';
 import { parseCommentsPrompt, type DiffComment } from '@harness/protocol/diff-comments';
 import { copyText } from '../bridge.ts';
@@ -10,6 +11,7 @@ import { ChatContext } from './context.ts';
 import { FileStrip } from './FileStrip.tsx';
 import { LazyImage } from './LazyImage.tsx';
 import { openImages } from './previews.tsx';
+import { PathPreview } from './PathPreview.tsx';
 import { ForkHere } from './rows.tsx';
 import { commandMarks, MarkedText } from '../SlashMenu.tsx';
 
@@ -43,6 +45,35 @@ function CommentBlocks({ comments }: { comments: readonly DiffComment[] }) {
   );
 }
 
+type PictureMarks = { shown: ReadonlySet<string>; hot: string | null; hover(key: string | null): void; show(key: string): void };
+
+function PathText({ text, at, marks, paths, previews, pictures }: { text: string; at: number; marks: ReadonlyArray<readonly [number, number]>; paths: boolean; previews: boolean; pictures: PictureMarks }) {
+  const found = paths ? picturePathsOf(text) : [];
+  if (found.length === 0) return <MarkedText text={text} marks={marks} at={at} />;
+  const nodes: ReactNode[] = [];
+  let from = 0;
+  for (const item of found) {
+    const end = item.index + item.text.length;
+    const shown = pictures.shown.has(item.text);
+    nodes.push(
+      <MarkedText key={`text-${from}`} text={text.slice(from, item.index)} marks={marks} at={at + from} />,
+      <span
+        key={`name-${end}`}
+        data-testid="picture-path"
+        data-shown={shown || undefined}
+        {...(shown ? { onMouseEnter: () => pictures.hover(item.text), onMouseLeave: () => pictures.hover(null) } : {})}
+        className={shown ? (pictures.hot === item.text ? 'rounded-[2px] bg-acc text-on-grad' : 'text-acc') : ''}
+      >
+        <MarkedText text={item.text} marks={marks} at={at + item.index} />
+      </span>,
+    );
+    if (previews) nodes.push(<PathPreview key={`path-${end}`} path={item.text} look="inline" hot={pictures.hot === item.text} onHover={pictures.hover} onShown={pictures.show} />);
+    from = end;
+  }
+  if (from < text.length) nodes.push(<MarkedText key={`text-${from}`} text={text.slice(from)} marks={marks} at={at + from} />);
+  return <>{nodes}</>;
+}
+
 const promptImageUrl = (sessionId: string, line: string, index: number): string => `/prompt-media?session=${encodeURIComponent(sessionId)}&line=${encodeURIComponent(line)}&index=${index}`;
 
 function PromptImages({ sessionId, prompt }: { sessionId: string; prompt: ChatPrompt }) {
@@ -63,18 +94,25 @@ function PromptImages({ sessionId, prompt }: { sessionId: string; prompt: ChatPr
 
 export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
   const comments = parseCommentsPrompt(prompt.text);
-  const { rewind, sessionId, commands } = useContext(ChatContext);
+  const { rewind, sessionId, commands, files } = useContext(ChatContext);
   const marks = useMemo(() => (comments !== null || commands === undefined ? [] : commandMarks(prompt.text, commands)), [comments !== null, commands, prompt.text]);
   const [full, setFull] = useFold('long-prompt', prompt.id);
   const [folds, setFolds] = useState(false);
   const text = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
+  const segments = segmentsOf(prompt.text, prompt.pastes);
+  const previews = files?.pathPreviews === true && comments === null;
+  const pictures = previews ? [...new Set(segments.flatMap((segment) => (segment.kind === 'text' ? picturePathsOf(segment.text).map((item) => item.text) : [])))] : [];
+  const folded = folds && !full;
+  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  const [hot, setHot] = useState<string | null>(null);
+  const pictureMarks: PictureMarks = { shown, hot, hover: setHot, show: (key) => setShown((before) => (before.has(key) ? before : new Set([...before, key]))) };
 
   useLayoutEffect(() => {
     const element = text.current;
     if (element === null || content.current === null || full) return;
-    const measure = (): void => setFolds(element.scrollHeight > element.clientHeight + 1);
+    const measure = (): void => setFolds((was) => element.scrollHeight > element.clientHeight + 1 || (was && pictures.length > 0));
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     observer?.observe(element);
@@ -90,10 +128,10 @@ export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
         <div className={`min-w-0 rounded-[3px] border border-line2 bg-bubble px-3.5 py-2.5 ${prompt.text === '' && (prompt.images ?? 0) > 0 ? 'hidden' : ''}`}>
           <div ref={text} data-testid="prompt-text" className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh] overflow-hidden'}`}>
             <div ref={content}>
-              {comments !== null ? <CommentBlocks comments={comments} /> : segmentsOf(prompt.text, prompt.pastes).map((segment, index) =>
+              {comments !== null ? <CommentBlocks comments={comments} /> : segments.map((segment, index) =>
                 segment.kind === 'text' ? (
                   <span key={index}>
-                    <MarkedText text={segment.text} marks={marks} at={segment.at} />
+                    <PathText text={segment.text} marks={marks} at={segment.at} paths={previews} previews={previews && !folded} pictures={pictureMarks} />
                   </span>
                 ) : open.has(segment.id) ? (
                   <span key={index}>{segment.text}</span>
@@ -105,7 +143,14 @@ export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
               )}
             </div>
           </div>
-          {folds && !full && (
+          {folded && pictures.length > 0 && (
+            <div data-testid="path-previews" className="mt-1.5 flex flex-wrap gap-1.5 empty:hidden">
+              {pictures.map((key) => (
+                <PathPreview key={key} path={key} hot={hot === key} onHover={setHot} onShown={pictureMarks.show} />
+              ))}
+            </div>
+          )}
+          {folded && (
             <button type="button" onClick={() => setFull(true)} className="mt-1.5 font-mono text-[11.5px] text-acc2">
               Show the full Prompt
             </button>

@@ -7,6 +7,7 @@ import type { MenuCommand } from '../SlashMenu.tsx';
 
 export type FileActions = {
   previewHeight: number;
+  pathPreviews?: boolean;
   resize(step: 'bigger' | 'smaller'): void;
   open(path: string): void;
   show(path: string): void;

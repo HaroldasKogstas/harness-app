@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 
-function play(element: Element): void {
+export function play(element: Element): void {
   if (element.hasAttribute('data-impulse')) {
     element.removeAttribute('data-impulse');
     void element.getBoundingClientRect();

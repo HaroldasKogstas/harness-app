@@ -9,6 +9,7 @@ export * from './schemas/s2.ts';
 export * from './schemas/s3.ts';
 export * from './schemas/s4.ts';
 export * from './steps.ts';
+export * from './ref-names.ts';
 
 export const shared = defineShared({
   settings: { ...s1Settings, ...s2Settings, ...s3Settings, ...s4Settings },

@@ -6,7 +6,7 @@ import { systemTool } from './config.ts';
 import { replaceFile } from './files.ts';
 import { Settings, type UpdateCheckPeriod } from './settings.ts';
 
-const Version = z.object({ commit: z.string(), date: z.string() });
+const Version = z.object({ commit: z.string(), date: z.string(), number: z.string().optional() });
 
 export type Version = z.infer<typeof Version>;
 
@@ -14,7 +14,7 @@ export const UpdateStep = z.enum(['fetch', 'packages', 'build', 'switch']);
 
 export type UpdateStep = z.infer<typeof UpdateStep>;
 
-export const UpdateChannel = z.object({ branch: z.string(), remote: z.string() });
+export const UpdateChannel = z.object({ branch: z.string(), remote: z.string(), notes: z.string().optional() });
 
 export type UpdateChannel = z.infer<typeof UpdateChannel>;
 
@@ -114,13 +114,32 @@ async function fetchChannel(checkout: string): Promise<{ ok: true; channel: Upda
   if (!fetched.ok) return { ok: false, text: `git fetch failed: ${fetched.output}` };
   const remote = await git(checkout, ['remote', 'get-url', 'origin']);
   const branch = release ? 'release' : 'master';
-  return { ok: true, channel: { branch, remote: remote.ok ? plainRemote(remote.output) : 'origin' }, target: `origin/${branch}` };
+  const repo = remote.ok ? githubRepo(remote.output) : null;
+  return { ok: true, channel: { branch, remote: remote.ok ? plainRemote(remote.output) : 'origin', ...(repo === null ? {} : { notes: `https://github.com/${repo}/blob/${branch}/CHANGELOG.md` }) }, target: `origin/${branch}` };
+}
+
+export function githubRepo(remote: string): string | null {
+  const found = /^(?:https?:\/\/(?:[^/@]*@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(remote.trim());
+  return found === null ? null : `${found[1]}/${found[2]}`;
+}
+
+export async function numberOf(checkout: string, commit: string): Promise<string | undefined> {
+  const shown = await git(checkout, ['show', `${commit}:package.json`]);
+  if (!shown.ok) return undefined;
+  try {
+    const version: unknown = (JSON.parse(shown.output) as { version?: unknown }).version;
+    return typeof version === 'string' && version !== '' ? version : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function versionOf(checkout: string, commit: string): Promise<Version | null> {
   const shown = await git(checkout, ['log', '-1', '--format=%H %cI', commit, '--']);
   const [full, date] = shown.output.split(' ');
-  return shown.ok && full !== undefined && date !== undefined ? { commit: full, date } : null;
+  if (!shown.ok || full === undefined || date === undefined) return null;
+  const number = await numberOf(checkout, full);
+  return number === undefined ? { commit: full, date } : { commit: full, date, number };
 }
 
 const count = async (checkout: string, range: string): Promise<number> => {

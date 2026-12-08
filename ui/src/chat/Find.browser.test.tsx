@@ -201,6 +201,28 @@ test('the find text of a search hit applies one time: a later visit of the Tab m
   expect(jumps).toEqual([]);
 });
 
+test('a new query starts at the first hit at or below the top of the view, not at the first hit of the Session, and the count shows its true number', async () => {
+  const long: ChatRow[] = Array.from({ length: 40 }, (_, at) => ({ kind: 'prompt', id: `p${at}`, text: at % 20 === 0 || at === 39 ? `Find the zebra ${at}` : `Line ${at}`, time: null, pastes: [] }));
+  const found: FindHit[] = ['p0', 'p20', 'p39'].map((row) => ({ target: row, row, mark: row, you: true }));
+  const focuses = Object.fromEntries(found.map((hit) => [hit.target, { row: hit.row, offset: null, open: false, folds: [] }]));
+  const { jumps } = renderChat(found, undefined, long, focuses);
+  const scroller = screen.getByTestId('chat-scroll');
+  await vi.waitFor(() => expect(document.querySelector('[data-row="p15"]')).not.toBeNull());
+  scroller.scrollTop += document.querySelector('[data-row="p15"]')!.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  scroller.focus();
+
+  await userEvent.keyboard('{Control>}f{/Control}');
+  await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Find in this Session' })));
+  await userEvent.keyboard('zebra');
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 3'));
+  expect(jumps).toEqual(['p20']);
+  await userEvent.keyboard('{Enter}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('3 of 3'));
+  await userEvent.keyboard('{Enter}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 3'));
+});
+
 test('the nearest hit after a change of the scope is the first hit at or below the top of the view; a hit that is not loaded counts as above or below by its place in the list', () => {
   expect(nearestHit([0, 2, 5], 3)).toBe(2);
   expect(nearestHit([0, 2, 5], 2)).toBe(1);

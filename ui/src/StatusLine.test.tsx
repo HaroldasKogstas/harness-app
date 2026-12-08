@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ModuleProps } from '@harness/extension-api';
-import { addToRow, placeStatusLine, resizeInLayout, StatusLine, statusRowsOf, type Extensions } from './extensions.tsx';
+import { defaultStatusLine } from '@harness/protocol/settings';
+import { addStatusRow, addToRow, placeStatusLine, removeStatusRow, resizeInLayout, StatusLine, statusRowsOf, type Extensions } from './extensions.tsx';
 
 afterEach(cleanup);
 
@@ -60,6 +61,45 @@ test('each Module renders in its own error boundary', () => {
 test('addToRow puts an ID at the end of its row, and keeps the IDs that it does not know', () => {
   expect(addToRow(['a', 'off.x', '|', 'b'], 'c', 0)).toEqual(['a', 'off.x', 'c', '|', 'b']);
   expect(addToRow(['a', 'off.x', '|', 'b'], 'a', 1)).toEqual(['off.x', '|', 'b', 'a']);
+  expect(addToRow(['a', '|', '|', 'b'], 'c', 1)).toEqual(['a', '|', 'c', '|', 'b']);
+});
+
+test('the stored list gives as many rows as the setting: the default list keeps each Module in its place, more rows are empty, and fewer rows move Modules up from the last row', () => {
+  const known = defaultStatusLine.filter((id) => id !== '|').map((id) => module(id, 1));
+  const spots = (layout: readonly string[], count: number, sizes: Record<string, '1x1' | '2x1' | '1x2' | '2x2'> = {}) => placeStatusLine(layout, known, sizes, count).placed.map((spot) => `${spot.module.id}@${spot.at}`);
+  const today = placeStatusLine(defaultStatusLine, known).placed.map((spot) => `${spot.module.id}@${spot.at}`);
+
+  expect(today.slice(0, 1).concat(today.slice(8, 9))).toEqual(['status-line.session@0', 'status-line.weekly@8']);
+  expect(spots(defaultStatusLine, 2)).toEqual(today);
+  expect(statusRowsOf(defaultStatusLine, known, {}, 4)).toEqual([...defaultStatusLine, '|', '|']);
+  expect(spots(defaultStatusLine, 4)).toEqual(today);
+  expect(placeStatusLine(defaultStatusLine, known, {}, 4).free).toEqual(Array.from({ length: 16 }, (_, index) => index + 16));
+  expect(statusRowsOf(defaultStatusLine, known, {}, 1)).toEqual(defaultStatusLine.slice(0, 8));
+
+  const ones = Array.from({ length: 6 }, (_, index) => module(`x.m${index}`, 1));
+  const few = ['x.m0', '|', 'x.m1', 'x.m2', '|', 'x.m3', 'off.x'];
+  expect(statusRowsOf(few, ones, {}, 2)).toEqual(['x.m0', '|', 'x.m1', 'x.m2', 'x.m3', 'off.x']);
+  expect(statusRowsOf(few, ones, {}, 1)).toEqual(['x.m0', 'x.m1', 'x.m2', 'x.m3', 'off.x']);
+  const tall = placeStatusLine(['x.m0', '|', 'x.m1'], ones, { 'x.m0': '1x2' }, 1).placed;
+  expect(tall.map((spot) => `${spot.module.id}@${spot.at}:${spot.height}`)).toEqual(['x.m0@0:1', 'x.m1@1:1']);
+  expect(spots(defaultStatusLine, 2, { 'status-line.session': '1x2' }).slice(0, 2)).toEqual(['status-line.session@0', 'status-line.git@1']);
+});
+
+test('a removed row moves its Modules to the free slots of the nearest rows, the row above first, and only a Module with no free slot in any row leaves the list', () => {
+  const ones = Array.from({ length: 16 }, (_, index) => module(`x.m${index}`, 1));
+  const ids = ones.map((item) => item.id);
+  const full = [...ids.slice(0, 8), '|', 'x.m8', 'x.m9', '|', 'x.m10', 'x.m11', 'off.x'];
+
+  expect(removeStatusRow(full, ones, {}, 2)).toEqual([...ids.slice(0, 8), '|', 'x.m8', 'x.m9', 'x.m10', 'x.m11', 'off.x']);
+  expect(removeStatusRow(full, ones, {}, 1)).toEqual([...ids.slice(0, 8), '|', 'x.m10', 'x.m11', 'off.x', 'x.m8', 'x.m9']);
+  expect(removeStatusRow(full, ones, {}, 0)).toEqual(['x.m8', 'x.m9', ...ids.slice(0, 6), '|', 'x.m10', 'x.m11', 'off.x', 'x.m6', 'x.m7']);
+  expect(removeStatusRow([...ids.slice(0, 8), '|', ...ids.slice(8, 16), '|'], ones, {}, 0)).toEqual([...ids.slice(8, 16), '|', ...ids.slice(0, 8)]);
+  expect(removeStatusRow([...ids.slice(0, 8), '|', ...ids.slice(8, 16)], ones, {}, 0)).toEqual(ids.slice(8, 16));
+  expect(statusRowsOf([...ids.slice(0, 8), '|', ...ids.slice(8, 15), '|', 'x.m15'], ones, {}, 2)).toEqual([...ids.slice(0, 8), '|', ...ids.slice(8, 16)]);
+  expect(removeStatusRow(['x.m0'], ones, {}, 0)).toEqual(['x.m0']);
+  expect(addStatusRow(['x.m0', '|', 'x.m1'], 1)).toEqual(['x.m0', '|', '|', 'x.m1']);
+  expect(addStatusRow(['x.m0', '|', 'x.m1'], 0)).toEqual(['|', 'x.m0', '|', 'x.m1']);
+  expect(addStatusRow(['x.m0'], 1)).toEqual(['x.m0', '|']);
 });
 
 function editable(layout: string[]) {
@@ -76,7 +116,7 @@ test('a right-click on a Module opens its menu with Remove, and an empty slot ad
   expect(onLayout).toHaveBeenLastCalledWith(['x.wide', 'off.gone', '|']);
 
   fireEvent.click(screen.getAllByRole('button', { name: 'Add a module' })[0] as HTMLElement);
-  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['x.one', 'x.other', 'x.words']);
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['x.one', 'x.other', 'x.words', 'Add a row above', 'Add a row below', 'Remove this row']);
   fireEvent.click(screen.getByRole('menuitem', { name: 'x.words' }));
   expect(onLayout).toHaveBeenLastCalledWith(['x.wide', 'off.gone', 'x.words', '|']);
 });
@@ -103,6 +143,9 @@ test('a Module that declares options gets their values, and its menu holds each 
     ['2×1 (wide)', 'false'],
     ['1×2 (tall)', 'false'],
     ['2×2 (wide and tall)', 'false'],
+    ['Add a row above', null],
+    ['Add a row below', null],
+    ['Remove this row', null],
     ['Remove', null],
   ]);
   fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Mine' }));
@@ -116,7 +159,7 @@ test('a Module that declares options gets their values, and its menu holds each 
   expect(onOptions).toHaveBeenLastCalledWith({ 'x.gone': { a: 'b' } });
 
   fireEvent.contextMenu(screen.getByRole('region', { name: 'x.one' }), { clientX: 4, clientY: 5 });
-  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Remove']);
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Add a row above', 'Add a row below', 'Remove this row', 'Remove']);
   expect(screen.getAllByRole('menuitemcheckbox')).toHaveLength(4);
 });
 
@@ -232,7 +275,7 @@ test('a pointer drag moves a Module to the place nearest the pointer, with a gho
 
   drag(screen.getByRole('region', { name: 'x.wide' }), { x: 250, y: 25 }, { x: 750, y: 75 });
   fireEvent.pointerUp(window, { pointerId: 1, clientX: 750, clientY: 75 });
-  expect(onLayout).toHaveBeenLastCalledWith(['x.other', 'x.one', 'x.wide', '|']);
+  expect(onLayout).toHaveBeenLastCalledWith(['x.other', 'x.one', '|', 'x.wide']);
 
   drag(screen.getByRole('region', { name: 'x.one' }), { x: 250, y: 25 }, { x: 50, y: 25 });
   fireEvent.keyDown(window, { key: 'Escape' });
@@ -255,5 +298,5 @@ test('a Module that does not fit in the free slots stays in the "Add module" lis
 
   expect(screen.queryByRole('region', { name: 'x.big' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Add a module' }));
-  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['x.big']);
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['x.big', 'Add a row above', 'Add a row below', 'Remove this row']);
 });

@@ -285,3 +285,41 @@ test('the Activity line above the Prompt box keeps the chat view at the end when
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(row?.getBoundingClientRect().top).toBe(top);
 });
+
+test('a Keep warm row after the running Turn adds no second starting Turn, and the running Turn keeps its live reply', async () => {
+  await page.viewport(1280, 800);
+  let listener: ((update: ChatUpdate) => void) | undefined;
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [] }) };
+  render(
+    <div style={{ display: 'flex', height: '600px', width: '900px' }}>
+      <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} />
+    </div>,
+  );
+  const [prompt, turn] = rowsOf(1) as [ChatRow, ChatRow & { kind: 'turn' }];
+  const rows: ChatRow[] = [prompt, { ...turn, reply: '', end: null }, { kind: 'warm-switch', id: 'warm-switch-1', at: Date.now(), on: true, until: Date.now() + 3_600_000, minutes: 55, cause: 'you' }];
+  const live = { startedAt: Date.now(), outputTokens: 10, now: null, reply: 'The made-up streamed reply.', toolSeconds: null, waiting: null, activity: null };
+  act(() => listener?.({ header, rows, order: rows.map((row) => row.id), live, focus: null, view: 'verbose', width: 'text' }));
+  await vi.waitFor(() => screen.getByText('The made-up streamed reply.'));
+  expect(screen.getAllByTestId('turn')).toHaveLength(1);
+  expect(screen.getByTestId('warm-switch-row')).toBeTruthy();
+});
+
+test('in the Normal view, a notice that comes while a Turn runs with no reply sits inside that Turn, also when a hidden Keep warm row comes after the Turn', async () => {
+  await page.viewport(1280, 800);
+  let listener: ((update: ChatUpdate) => void) | undefined;
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [] }) };
+  const [prompt, turn] = rowsOf(1) as [ChatRow, ChatRow & { kind: 'turn' }];
+  const rows: ChatRow[] = [prompt, { ...turn, reply: '', end: null }, { kind: 'warm-switch', id: 'warm-switch-2', at: Date.now(), on: true, until: Date.now() + 3_600_000, minutes: 55, cause: 'you' }];
+  const live = { startedAt: Date.now(), outputTokens: 10, now: null, reply: '', toolSeconds: null, waiting: null, activity: null };
+  const view = (notices: { id: number; text: string; warm?: true }[]) => (
+    <div style={{ display: 'flex', height: '600px', width: '900px' }}>
+      <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} notices={notices} />
+    </div>
+  );
+  const { rerender } = render(view([]));
+  act(() => listener?.({ header, rows, order: rows.map((row) => row.id), live, focus: null, view: 'normal', width: 'text' }));
+  await vi.waitFor(() => screen.getByTestId('turn'));
+  rerender(view([{ id: 7_001, text: 'Keep warm is on until 12:00.', warm: true }]));
+  const notice = await vi.waitFor(() => screen.getByTestId('local-notice'));
+  expect(notice.closest('[data-testid="turn"]')).not.toBeNull();
+});

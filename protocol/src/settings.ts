@@ -102,7 +102,7 @@ export const mapPart = 'lot-map.map';
 
 export const flamePart = 'flame-chart.flame';
 
-export const defaultRailLayout = [[flamePart, 'pulse-line.chart', mapPart], defaultRail];
+export const defaultRailLayout = [[flamePart, 'pulse-line.chart', mapPart, 'status-line.usage'], defaultRail];
 
 export const defaultRailParts = ['info', mapPart, flamePart];
 
@@ -111,6 +111,8 @@ export const railColumnLimit = 6;
 export const RailLayout = z.union([z.array(z.array(z.string())).max(railColumnLimit), z.array(z.string()).transform((flat) => [[mapPart], flat])]);
 
 export const statusRowBreak = '|';
+
+export const statusRowLimit = 8;
 
 export const defaultStatusLine = [
   'status-line.session',
@@ -152,6 +154,10 @@ export const tabDesigns = ['classic', 'top-row', 'icon-row', 'one-line', 'marks-
 
 export type TabDesign = (typeof tabDesigns)[number];
 
+export const ColorScheme = z.object({ on: z.boolean().default(false), hue: z.number().int().min(0).max(359).default(0), colors: z.record(z.string(), z.string().regex(/^#[0-9a-f]{6}$/)).default({}) });
+
+export type ColorScheme = z.infer<typeof ColorScheme>;
+
 export const thinkingVideos = ['off', 'background', 'block'] as const;
 
 export type ThinkingVideo = (typeof thinkingVideos)[number];
@@ -181,6 +187,7 @@ export const Settings = z.object({
   panelZoom: PanelZooms.default({ sidebar: 90, rail: 90, main: 90 }),
   mergeTopBar: z.boolean().default(true),
   tabDesign: z.enum(tabDesigns).default('top-row'),
+  colorScheme: ColorScheme.default({ on: false, hue: 0, colors: {} }),
   grouping: Grouping.default('project'),
   sessionSort: SessionSort.default({ by: 'activity', direction: 'desc' }),
   projectSort: ProjectSort.default('name'),
@@ -194,6 +201,7 @@ export const Settings = z.object({
   defaultTranscriptView: TranscriptView.default('normal'),
   proseWidth: ProseWidth.default('text'),
   imagePreviewHeight: z.literal(previewHeights).default(400),
+  pathPreviews: z.boolean().default(true),
   chatWrap: z.boolean().default(true),
   fileLinkPrompt: z.boolean().default(true),
   harnessCommands: z.boolean().default(true),
@@ -211,6 +219,7 @@ export const Settings = z.object({
   thinkingVideoBacking: z.number().int().min(0).max(100).default(40),
   thinkingVideoBackingShape: z.enum(backingShapes).default('box'),
   statusLine: z.array(z.string()).default(defaultStatusLine),
+  statusLineRows: z.number().int().min(1).max(statusRowLimit).default(2),
   moduleOptions: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   moduleSizes: z.record(z.string(), z.enum(moduleSizes)).default({}),
   railLayout: RailLayout.default(defaultRailLayout),

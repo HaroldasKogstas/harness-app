@@ -1,4 +1,4 @@
-import { defineShared, SystemHistorySchema, SystemStateSchema, z } from '@harness/extension-api';
+import { ColorSchema, defineShared, SystemHistorySchema, SystemStateSchema, z } from '@harness/extension-api';
 
 export const ranges = [
   { seconds: 10, title: '10 s' },
@@ -31,5 +31,10 @@ export const shared = defineShared({
     bottom: z.record(z.string(), View).optional(),
     rail: z.record(z.string(), View).optional(),
     folded: z.array(z.string()).optional(),
+    cpuColor: ColorSchema.optional(),
+    memoryColor: ColorSchema.optional(),
+    gpuColor: ColorSchema.optional(),
+    networkColor: ColorSchema.optional(),
+    diskColor: ColorSchema.optional(),
   },
 });

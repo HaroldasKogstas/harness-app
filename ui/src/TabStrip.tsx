@@ -40,7 +40,7 @@ function ProjectLine({ label, className }: { label: TabLabel; className: string 
   );
 }
 
-export type TabMarks = { dot?: ReactNode; icons?: ReactNode };
+export type TabMarks = { dot?: ReactNode; icons?: ReactNode; warm?: ReactNode; lit?: ReactNode };
 
 export type TabForm = 'expanded' | 'squished';
 
@@ -107,6 +107,7 @@ export function TabFace({ label, marks, locked, editing = false, still = false, 
           {label.name}
         </span>
       )}
+      {!editing && marks.warm}
       {(!editing || locked) && (
         <Control
           {...(still ? {} : { type: 'button' as const, onClick: onLock, onMouseDown: (event: { stopPropagation(): void }) => event.stopPropagation() })}
@@ -224,7 +225,7 @@ function TabListMenu({ state, labelOf, stateOf, onActivate, onReopen, onSaveWind
   useCloseOnLeave(box, onClose);
   const item = (tab: Tab, closed: boolean, onPick: () => void) => {
     const active = !closed && tab.id === state.active;
-    const dot = closed ? undefined : stateOf(tab).dot;
+    const marks = closed ? undefined : stateOf(tab);
     return (
       <button
         key={tab.id}
@@ -239,9 +240,10 @@ function TabListMenu({ state, labelOf, stateOf, onActivate, onReopen, onSaveWind
         className={`group flex w-full items-center gap-2 rounded-[3px] px-2 py-1 outline-none ${active ? 'bg-tint text-text shadow-[inset_2px_0_0_var(--acc)] hover:bg-[var(--tint-hover)] focus:bg-[var(--tint-hover)]' : closed ? 'text-muted hover:bg-hover hover:text-text focus:bg-hover focus:text-text' : 'text-text hover:bg-hover focus:bg-hover'}`}
       >
         <span aria-hidden={closed || undefined} className={`flex w-3 flex-none justify-center ${closed ? 'text-faint group-hover:text-muted group-focus:text-muted' : ''}`}>
-          {closed ? <Icon name="rewind" className="size-3" /> : dot}
+          {closed ? <Icon name="rewind" className="size-3" /> : marks?.dot}
         </span>
         <Label label={labelOf(tab)} projectTone={active ? 'text-acc' : 'text-faint'} />
+        {marks?.lit}
       </button>
     );
   };

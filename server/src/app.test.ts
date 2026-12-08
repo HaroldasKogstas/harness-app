@@ -30,6 +30,7 @@ import { openToolSessions } from './agent-tools.ts';
 import { createQueueStore } from './queue.ts';
 import { createQueues, type Queues } from './queues.ts';
 import { openFolderTrust } from './trust.ts';
+import { emptySideChat } from '@harness/protocol/side-chat';
 import { gitEnv, openSessionFolders, openWorktreeRecord } from './worktrees.ts';
 import { createNewSessions } from './new-sessions.ts';
 import { openProjectViews } from './project-views.ts';
@@ -1153,6 +1154,36 @@ describe('engine server', () => {
     await engineState(client, id, 'idle');
   });
 
+  test('side-ask to a Session with no Engine in an untrusted folder asks for trust and starts no Engine before Trust', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000f3';
+    const folder = path.join(tmp, 'mcp-side-project');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, '.mcp.json'), '{}');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'mcp-side-project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const asked: string[] = [];
+    extra = { sideChat: { view: () => emptySideChat, ask: async (_sessionId, question, run) => {
+          asked.push(question);
+          await run([], new AbortController().signal).catch(() => null);
+        }, stop: () => {}, clear: () => {}, subscribe: () => () => {} } };
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: 'acceptEdits', additionalDirectories: [], title: null });
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: id }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId).toBe(id);
+    const tab = (await snapshotOf(port)).tabs.active;
+    spawnedArgs.length = 0;
+
+    client.socket.send(JSON.stringify({ type: 'side-ask', sessionId: id, question: 'Which file?' }));
+
+    expect(await client.next('ask')).toEqual({ type: 'ask', tab, ask: { kind: 'trust', project: folder } });
+    expect(spawnedArgs).toEqual([]);
+    expect(asked).toEqual([]);
+    client.socket.send(JSON.stringify({ type: 'ask-answer', tab, yes: true }));
+    await expect.poll(() => spawnedArgs[0]).toEqual(expect.arrayContaining([`--resume=${id}`]));
+    await expect.poll(() => asked[0]).toBe('Which file?');
+  });
+
   test('session-send during a Quit starts no Engine and sends nothing: the Prompt goes to the Queue', async () => {
     const id = '5e55a0f1-0000-4000-8000-0000000000f2';
     const folder = path.join(tmp, 'project');
@@ -2112,6 +2143,50 @@ describe('engine server', () => {
     expect((await get(`${path.join(folder, 'out')}\\..\\secret.txt`)).status).toBe(404);
     expect((await get(path.join(folder, 'out'))).status).toBe(404);
     expect((await get(path.join(folder, 'gone.png'))).status).toBe(404);
+    expect((await get(big)).status).toBe(413);
+  });
+
+  test('a folder-facts question asks an Engine for its commands only in a folder that needs no Folder trust ask', async () => {
+    const asked: string[] = [];
+    extra = { wantCommands: (folder) => void asked.push(folder) };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const hooked = path.join(tmp, 'hooked-project');
+    const plain = path.join(tmp, 'plain-project');
+    fs.mkdirSync(path.join(hooked, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(hooked, '.claude', 'settings.json'), '{"hooks":{}}');
+    fs.mkdirSync(plain);
+    for (const folder of [hooked, plain]) {
+      client.socket.send(JSON.stringify({ type: 'folder-facts', folder }));
+      await expect.poll(() => client.messages.some((m) => m.type === 'folder-facts' && m.folder === folder)).toBe(true);
+    }
+    await expect.poll(() => asked.includes(plain)).toBe(true);
+    expect(asked).toEqual([plain]);
+  });
+
+  test('the path-preview route gives a picture on a drive letter only with the token, and refuses a UNC path, a folder, a missing file, another file type, and a file over 50 MB', async () => {
+    const folder = path.join(tmp, 'pictures with spaces');
+    fs.mkdirSync(path.join(folder, 'dir.png'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'Screen shot 1.png'), 'made-up image');
+    fs.writeFileSync(path.join(folder, 'notes.txt'), 'made-up text');
+    const big = path.join(folder, 'big.png');
+    fs.closeSync(fs.openSync(big, 'w'));
+    fs.truncateSync(big, 50 * 1024 * 1024 + 1);
+    const { port } = await start();
+    const url = (target: string): string => `/path-preview?path=${encodeURIComponent(target)}`;
+    const get = (target: string) => request(port, good(port), 'GET', url(target));
+
+    const shot = await get(path.join(folder, 'Screen shot 1.png'));
+    expect([shot.status, shot.headers['content-type'], shot.body, decodeURIComponent(String(shot.headers['x-harness-path']))]).toEqual([200, 'image/png', 'made-up image', path.join(folder, 'Screen shot 1.png')]);
+    expect((await request(port, { Host: `127.0.0.1:${port}` }, 'GET', url(path.join(folder, 'Screen shot 1.png')))).status).toBe(403);
+    expect(shot.headers['cache-control']).toBe('no-cache');
+    const tag = String(shot.headers.etag);
+    const again = (): Promise<Reply> => request(port, { ...good(port), 'If-None-Match': tag }, 'GET', url(path.join(folder, 'Screen shot 1.png')));
+    expect((await again()).status).toBe(304);
+    fs.writeFileSync(path.join(folder, 'Screen shot 1.png'), 'a newer made-up image');
+    expect([(await again()).status, (await again()).body]).toEqual([200, 'a newer made-up image']);
+    for (const target of ['\\\\server\\share\\x.png', '//server/share/x.png', `\\\\?\\${path.join(folder, 'Screen shot 1.png')}`, path.join(folder, 'dir.png'), path.join(folder, 'gone.png'), path.join(folder, 'notes.txt')]) expect((await get(target)).status).toBe(404);
     expect((await get(big)).status).toBe(413);
   });
 

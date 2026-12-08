@@ -63,7 +63,7 @@ test('two branches that cross in date order keep their lanes', () => {
   ]);
 });
 
-test('two roots end their lanes, and the HEAD lane waits in the first column with no line above its commit', () => {
+test('two roots end their lanes, and the HEAD commit takes its column as each other commit does, with the first color', () => {
   expect(
     graph(
       [
@@ -74,7 +74,112 @@ test('two roots end their lanes, and the HEAD lane waits in the first column wit
       ],
       'main',
     ),
-  ).toEqual(['other node 1 c1: 1>1outc1', 'main node 0 c0: 1>1|c1 0>0outc0', 'root2 node 1 c1: 0>0|c0 1>1inc1', 'root1 node 0 c0: 0>0inc0']);
+  ).toEqual(['other node 0 c1: 0>0outc1', 'main node 1 c0: 0>0|c1 1>1outc0', 'root2 node 0 c1: 0>0inc1 1>0|c0', 'root1 node 0 c0: 0>0inc0']);
+});
+
+test('a line that ends between two lines moves each line right of it one column to the left in the lower half of the row', () => {
+  expect(
+    graph([
+      ['a3', ['a2']],
+      ['b2', ['a2']],
+      ['c2', ['c1']],
+      ['a2', ['a1']],
+      ['c1', ['a1']],
+      ['a1', []],
+    ]),
+  ).toEqual([
+    'a3 node 0 c0: 0>0outc0',
+    'b2 node 1 c1: 0>0|c0 1>1outc1',
+    'c2 node 2 c2: 0>0|c0 1>1|c1 2>2outc2',
+    'a2 node 0 c0: 0>0inc0 1>0inc1 2>1|c2 0>0outc0',
+    'c1 node 1 c2: 0>0|c0 1>1inc2 1>1outc2',
+    'a1 node 0 c0: 0>0inc0 1>0inc2',
+  ]);
+});
+
+test('a root between two lines closes its column, and a merge edge goes to the new column of its lane', () => {
+  expect(
+    graph([
+      ['x', ['x0']],
+      ['y1', ['y']],
+      ['z', ['z0']],
+      ['y', []],
+      ['w', ['w0']],
+    ]).slice(3),
+  ).toEqual(['y node 1 c1: 0>0|c0 1>1inc1 2>1|c2', 'w node 2 c3: 0>0|c0 1>1|c2 2>2outc3']);
+  expect(
+    graph([
+      ['a', ['m']],
+      ['b', ['m']],
+      ['r', ['r0']],
+      ['m', ['p', 'r0']],
+    ]).at(-1),
+  ).toBe('m node 0 c0: 0>0inc0 1>0inc1 2>1|c2 0>0outc0 0>1outc2');
+});
+
+function randomHistory(seed: number, count: number, width: number): Array<[string, string[]]> {
+  let state = seed;
+  const random = (): number => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+  let next = 0;
+  const id = (): string => `c${next++}`;
+  const pending: string[] = [id()];
+  const rows: Array<[string, string[]]> = [];
+  while (pending.length > 0) {
+    const at = Math.floor(random() * pending.length);
+    const sha = pending[at] as string;
+    const roll = random();
+    const other = pending[(at + 1 + Math.floor(random() * (pending.length - 1))) % pending.length] as string;
+    if (rows.length >= count || (roll < 0.08 && pending.length > 1)) {
+      pending.splice(at, 1);
+      rows.push([sha, rows.length >= count || roll < 0.02 || other === sha ? [] : [other]]);
+    } else if (roll < 0.16 && pending.length > 2) {
+      const parents = [id(), other, ...(roll < 0.1 ? [pending[(at + 2) % pending.length] as string] : [])].filter((parent, index, list) => parent !== sha && list.indexOf(parent) === index);
+      pending[at] = parents[0] as string;
+      rows.push([sha, parents]);
+    } else {
+      pending[at] = id();
+      rows.push([sha, [pending[at] as string]]);
+      if (roll > 0.8 && pending.length < width) pending.push(id());
+    }
+  }
+  return rows;
+}
+
+test('no row has an empty column left of a used column, the lines keep their order, and each line keeps its color', () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const history = randomHistory(seed, 300, 12);
+    const head = seed % 2 === 0 ? (history[Math.floor(history.length / 3)]?.[0] ?? null) : null;
+    const lanes = createLanes(head);
+    let above = new Map<number, number>();
+    let moved = 0;
+    for (const [sha, parents] of history) {
+      const row = lanes.add(sha, parents);
+      if (sha === head) expect(row.color).toBe(0);
+      const top = new Map<number, number>();
+      const bottom = new Map<number, number>();
+      const passing: Array<[number, number]> = [];
+      for (let index = 0; index < row.edges.length; index += 4) {
+        const [from, to, color, kind] = row.edges.slice(index, index + 4) as [number, number, number, number];
+        if (kind !== 2) top.set(from, color);
+        if (kind !== 1) bottom.set(to, color);
+        if (kind === 0) passing.push([from, to]);
+        if (kind === 0 && from !== to) moved++;
+      }
+      const used = (columns: Iterable<number>): boolean => {
+        const list = [...columns];
+        return list.every((column) => column < list.length);
+      };
+      expect(used(new Set([...top.keys(), row.node]))).toBe(true);
+      expect(used(bottom.keys())).toBe(true);
+      passing.forEach(([, to], index) => expect(to).toBeGreaterThan(passing[index - 1]?.[1] ?? -1));
+      expect(top).toEqual(above);
+      above = bottom;
+    }
+    expect(moved).toBeGreaterThan(0);
+  }
 });
 
 test('the log parser reads records that come in parts, with odd characters in the subject and a body', () => {
@@ -124,10 +229,10 @@ test('a folded merge hides the commits of its merged branch, and the lanes draw 
 
 test('a commit of a folded merge stays when another shown commit reaches it, and HEAD never hides', () => {
   const history: Array<[string, string[]]> = [['x', ['t1']], ...merged];
-  expect(folded(history, { head: 'm', collapsed: ['m'] })).toEqual(['x node 1: 1>1out', 'm node 0: 1>1| 0>0out', 't2 hidden by m', 'b node 0: 0>0in 1>1| 0>0out', 't1 node 1: 0>0| 1>1in 1>1out', 'a node 0: 0>0in 1>0in']);
+  expect(folded(history, { head: 'm', collapsed: ['m'] })).toEqual(['x node 0: 0>0out', 'm node 1: 0>0| 1>1out', 't2 hidden by m', 'b node 1: 0>0| 1>1in 1>1out', 't1 node 0: 0>0in 1>1| 0>0out', 'a node 0: 0>0in 1>0in']);
   expect(folded(merged, { head: 't2', collapsed: ['m'] }).filter((line) => line.includes('hidden'))).toEqual([]);
 });
 
 test('a commit that only the reflog reaches is lost, and its parent on the branch is not', () => {
-  expect(folded([['old', ['c']], ['c', ['b']], ['b', []]], { head: 'c', tips: ['c'], lost: true })).toEqual(['old lost node 1: 1>1out', 'c node 0: 1>0in 0>0out', 'b node 0: 0>0in']);
+  expect(folded([['old', ['c']], ['c', ['b']], ['b', []]], { head: 'c', tips: ['c'], lost: true })).toEqual(['old lost node 0: 0>0out', 'c node 0: 0>0in 0>0out', 'b node 0: 0>0in']);
 });

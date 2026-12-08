@@ -1,7 +1,7 @@
-import { createContext, use, useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { defineUi, type ModuleProps } from '@harness/extension-api';
+import { createContext, use, useEffect, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
+import { defineUi, type MenuEntry, type ModuleProps } from '@harness/extension-api';
 import { countNames, countOption, countsOf, countWords, formatCost, formatDuration, formatPercent, formatTokens, formatWindow, formatWords, shortCountNames } from './format.ts';
-import { shared } from './shared.ts';
+import { shared, usageViews, type LimitReading, type UsageView } from './shared.ts';
 
 const dash = '—';
 const gib = 1024 ** 3;
@@ -52,6 +52,25 @@ const gaugePath = 'M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0';
 const tokensPath = 'M4 6h16M4 12h16M4 18h10';
 const modelPath = 'M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M6 6h12v12H6ZM10 10h4v4h-4Z';
 const contextPath = 'M12 3 3 8l9 5 9-5ZM3 13l9 5 9-5';
+
+const day = 86_400_000;
+
+const leftOf = (resetsAt: number, now: number): string => {
+  const left = resetsAt - now;
+  return formatDuration(left >= day ? left - (left % 3_600_000) : left);
+};
+
+function forecastOf(reading: LimitReading, now: number): string | null {
+  if (reading.percent >= 100) return 'Limit reached';
+  if (reading.forecast === null) return null;
+  if (reading.forecast.reachesAt === null) return `Forecast ${formatPercent(reading.forecast.percentAtReset)} at the reset`;
+  return reading.forecast.reachesAt > now ? `Reaches the limit at ${new Date(reading.forecast.reachesAt).toLocaleString()}` : null;
+}
+
+const limitTitle = (reading: LimitReading, now: number): string =>
+  [`As of ${new Date(reading.asOf).toLocaleString()}`, reading.resetsAt === null ? null : `Resets ${new Date(reading.resetsAt).toLocaleString()}`, forecastOf(reading, now)].filter((line) => line !== null).join('\n');
+
+const resetTime = (resetsAt: number, now: number): string => new Date(resetsAt).toLocaleString(undefined, resetsAt - now < day ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
 function useNow(everyMs: number, on = true): number {
   const [now, setNow] = useState(Date.now());
@@ -275,19 +294,8 @@ export default defineUi(shared, (api) => {
       );
     }
     const percent = formatPercent(reading.percent);
-    const left = reading.resetsAt === null ? 0 : reading.resetsAt - now;
-    const label = reading.resetsAt === null ? short : `${short} · resets ${formatDuration(left >= 86_400_000 ? left - (left % 3_600_000) : left)}`;
-    const forecast =
-      reading.percent >= 100
-        ? 'Limit reached'
-        : reading.forecast === null
-          ? null
-          : reading.forecast.reachesAt === null
-            ? `Forecast ${formatPercent(reading.forecast.percentAtReset)} at the reset`
-            : reading.forecast.reachesAt > now
-              ? `Reaches the limit at ${new Date(reading.forecast.reachesAt).toLocaleString()}`
-              : null;
-    const title = [`As of ${new Date(reading.asOf).toLocaleString()}`, reading.resetsAt === null ? null : `Resets ${new Date(reading.resetsAt).toLocaleString()}`, forecast].filter((line) => line !== null).join('\n');
+    const label = reading.resetsAt === null ? short : `${short} · resets ${leftOf(reading.resetsAt, now)}`;
+    const title = limitTitle(reading, now);
     return (
       <button type="button" aria-label={`${short} ${percent}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={title} onClick={() => void api.runCommand('stats.open')}>
         <Icon path={gaugePath} />
@@ -304,7 +312,91 @@ export default defineUi(shared, (api) => {
     );
   }
 
+  function UsageRow({ name, value, failedAt, loading, now }: { name: string; value: LimitReading | undefined; failedAt: number | null; loading: boolean; now: number }) {
+    if (value === undefined || value.applies === false) {
+      const hover = value === undefined ? (failedAt === null ? `${name}\nNo reading yet` : `${name}\nThe last try failed at ${new Date(failedAt).toLocaleString()}`) : `No ${name} limit applies now.\nThe usage check of ${new Date(value.asOf).toLocaleString()} gave no ${name} limit.`;
+      return (
+        <div className="flex min-w-0 items-baseline gap-2" data-hover={hover}>
+          <span className="min-w-0 flex-1 truncate text-[12.5px] text-text">{name}</span>
+          <span className="flex-none text-[12px] text-muted">{value === undefined ? (loading ? waiting : 'no data') : 'No limit'}</span>
+        </div>
+      );
+    }
+    const percent = formatPercent(value.percent);
+    const forecast = forecastOf(value, now);
+    return (
+      <button type="button" aria-label={`${name} ${percent}`} className="flex min-w-0 flex-col gap-1 text-left" data-hover={limitTitle(value, now)} onClick={() => void api.runCommand('stats.open')}>
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="min-w-0 flex-1 truncate text-[12.5px] text-text">{name}</span>
+          <span className="type-status-value flex-none">{percent}</span>
+        </span>
+        <span role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value.percent} className="meter w-full">
+          <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, value.percent))}%` }} />
+        </span>
+        {value.resetsAt !== null && (
+          <span className="flex min-w-0 flex-wrap gap-x-2 text-[11.5px] text-muted">
+            <span>{`Resets ${resetTime(value.resetsAt, now)}`}</span>
+            <span>{`in ${leftOf(value.resetsAt, now)}`}</span>
+          </span>
+        )}
+        {forecast !== null && <span className="text-[11.5px] text-muted">{forecast}</span>}
+      </button>
+    );
+  }
+
+  const lastView = 'At least one view stays on';
+
+  function turnView(id: UsageView, on: boolean): void {
+    const off = api.getSetting('usageOff') ?? [];
+    const next = on ? off.filter((each) => each !== id) : [...off.filter((each) => each !== id), id];
+    api.setSetting('usageOff', next.length === 0 ? undefined : next);
+  }
+
+  function UsageSettings() {
+    const off = api.useSetting('usageOff') ?? [];
+    const last = usageViews.filter((view) => !off.includes(view.id)).length === 1;
+    return (
+      <div className="flex flex-wrap items-center gap-3 py-1.5">
+        <span className="min-w-48">Usage views</span>
+        {usageViews.map((view) => {
+          const on = !off.includes(view.id);
+          return (
+            <api.Checkbox key={view.id} checked={on} disabled={on && last} title={on && last ? lastView : undefined} onChange={(next) => turnView(view.id, next)}>
+              {view.name}
+            </api.Checkbox>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function UsagePart() {
+    const limits = api.useData('limits');
+    const failedAt = api.useData('usageRun')?.failedAt ?? null;
+    const off = api.useSetting('usageOff') ?? [];
+    const now = useNow(60_000);
+    const shown = usageViews.filter((view) => !off.includes(view.id));
+    const toggle = (id: UsageView, name: string): MenuEntry => {
+      const on = !off.includes(id);
+      return { id: `view-${id}`, label: name, checked: on, ...(on && shown.length === 1 ? { off: lastView } : {}), run: () => turnView(id, !on) };
+    };
+    const menu = (event: MouseEvent): void => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      api.openMenu({ label: 'Usage menu', at: { x: event.clientX, y: event.clientY }, groups: [usageViews.map((view) => toggle(view.id, view.name))] });
+    };
+    return (
+      <div className="flex min-h-full flex-col gap-3" data-testid="usage-part" onContextMenu={menu}>
+        {shown.map((view) => (
+          <UsageRow key={view.id} name={view.name} value={limits?.find((item) => item.limit === view.limit)} failedAt={failedAt} loading={limits === undefined} now={now} />
+        ))}
+      </div>
+    );
+  }
+
   return {
+    railParts: [{ id: 'usage', title: 'Usage', component: UsagePart, height: { min: 80, max: 800 } }],
+    settings: { title: 'Usage', names: ['Usage views'], component: UsageSettings },
     modules: [
       { id: 'session', place: 'status-line', title: 'Session', component: sized(SessionModule) },
       { id: 'git', place: 'status-line', title: 'Git', component: sized(GitModule) },

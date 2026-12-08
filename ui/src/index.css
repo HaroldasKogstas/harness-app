@@ -35,6 +35,7 @@
   --scroll-thumb: #3a3a38;
   --green: #78c18f;
   --red: #e6554f;
+  --lime: #a8c545;
   --unread: #f2f2f5;
   --meter: #282828;
   --ring: #262626;
@@ -54,6 +55,8 @@
   --glow-prompt-ignite: 0 0 40px -4px rgba(255, 54, 34, .8);
   --glow-impulse: 0 0 18px -3px rgba(255, 54, 34, .5);
   --glow-tab-impulse: inset 0 0 12px -1px rgba(255, 54, 34, .6);
+  --glow-warm-on: 0 0 22px -2px rgba(255, 54, 34, .85);
+  --glow-warm-off: 0 0 14px -3px rgba(255, 54, 34, .4);
   --light-prompt: rgba(255, 109, 98, .95);
   --glow-row: 0 0 18px -10px rgba(245, 115, 59, .49);
   --glow-dot-needs: 0 0 0 2px rgba(245, 115, 59, .16), 0 0 8px rgba(245, 115, 59, .5);
@@ -816,6 +819,7 @@
     position: absolute;
     right: -3px;
     bottom: -3px;
+    background: var(--bg);
     outline: 2px solid var(--bg);
   }
 
@@ -1336,6 +1340,82 @@
 
   [data-tab-form='squished']:not([data-measure]) .tab .tab-lock:not([aria-pressed='true']) {
     right: 20px;
+  }
+
+  .warm-toggle {
+    --glow-impulse: var(--glow-warm-off);
+  }
+
+  .warm-toggle[data-on] {
+    --lift-line: var(--acc);
+    --glow-impulse: var(--glow-warm-on);
+  }
+
+  .warm-text {
+    display: flex;
+    overflow: hidden;
+  }
+
+  .warm-in {
+    animation: warm-in .16s ease-out .18s both;
+  }
+
+  @keyframes warm-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .tab .tab-warm {
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    color: var(--acc2);
+  }
+
+  .tab .tab-warm[data-blocked] {
+    color: var(--faint);
+  }
+
+  .tab > .tab-warm {
+    display: flex;
+    grid-area: lock;
+    justify-self: start;
+    width: 16px;
+    height: 16px;
+    translate: -100% 0;
+    color: var(--faint);
+    background: var(--tab-fill);
+    box-shadow: -6px 0 6px var(--tab-fill);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .tab:hover > .tab-warm,
+  .tab > .tab-warm:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .tab .tab-warm:hover {
+    color: var(--text);
+  }
+
+  [data-tab-form='squished']:not([data-measure]) .tab > .tab-warm {
+    position: absolute;
+    grid-row: 1 / -1;
+    grid-column: name;
+    top: 0;
+    right: 40px;
+    bottom: 0;
+    width: 20px;
+    height: 20px;
+    margin: auto 0;
+    translate: none;
+  }
+
+  [data-tab-design='top-row'][data-tab-form='squished']:not([data-measure]) .tab[data-lines='2'] > .tab-warm {
+    grid-area: project;
   }
 
   [data-tab-design='classic'] .tab-dot[data-idle],
@@ -2240,6 +2320,15 @@
     color: var(--acc2);
   }
 
+  ::highlight(prompt-picture) {
+    color: var(--acc);
+  }
+
+  ::highlight(prompt-path) {
+    background-color: var(--acc);
+    color: var(--on-grad);
+  }
+
   .mention-pill {
     padding: 0 4px;
     border: 1px solid var(--acc-line);
@@ -2652,11 +2741,11 @@
     text-shadow: 0 0 1px var(--chat-halo), 0 0 2px var(--chat-halo), 0 0 4px var(--chat-halo), 0 0 8px var(--chat-halo), 0 0 16px var(--chat-halo);
   }
 
-  [data-chat-backing='box'] .chat-video [data-backed] [data-testid='reply'] {
+  [data-chat-backing='box'] .chat-video [data-backed] :is([data-testid='reply'], [data-testid='for-you']) {
     position: relative;
   }
 
-  [data-chat-backing='box'] .chat-video [data-backed] [data-testid='reply']::after {
+  [data-chat-backing='box'] .chat-video [data-backed] :is([data-testid='reply'], [data-testid='for-you'])::after {
     content: '';
     position: absolute;
     inset: -6px -10px;

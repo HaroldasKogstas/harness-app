@@ -15,6 +15,7 @@ import { sameToken } from '@harness/protocol/pipe-client';
 import { defaultRailLayout, offExtensions, pageSettings, Settings, stepZoom } from '@harness/protocol/settings';
 import type { ChatHandle, Chats } from './chat/chats.ts';
 import { isRemotePath } from '@harness/protocol/executables';
+import { picturePathOf, previewMax } from './path-preview.ts';
 import type { Drafts } from './drafts.ts';
 import type { Engines } from './engines.ts';
 import { mainWindow, runOwnerPrefix, tabKind, tabOwnsDraft, terminalPage, terminalPageOf, type Tab, type TerminalPageState } from '@harness/protocol/tabs';
@@ -48,6 +49,7 @@ import type { WindowPresets } from './window-presets.ts';
 import type { Marks } from './marks.ts';
 import type { KeepGoing } from './keep-going.ts';
 import type { KeepWarm } from './keep-warm.ts';
+import { SideRefused, sideRefusal, type SideChat } from './side-chat.ts';
 import type { Deletes } from './deletes.ts';
 import { moveTargetOf, type Moves } from './moves.ts';
 import { noWords, type WordCounts } from '@harness/protocol/usage';
@@ -96,6 +98,7 @@ export type EngineServerOptions = {
   cuts: Cuts;
   queues: Queues;
   commands?: CommandList;
+  wantCommands?: (folder: string) => void;
   models?: ModelLists;
   history?: History;
   stashes?: Stashes;
@@ -128,7 +131,9 @@ export type EngineServerOptions = {
   limits: Pick<LimitReadings, 'latest' | 'subscribe' | 'windowShown'>;
   limitHits: { subscribe(listener: (event: LimitHitEvent) => void): () => void };
   keepGoing?: Pick<KeepGoing, 'set' | 'views' | 'subscribe' | 'request'>;
-  keepWarm?: Pick<KeepWarm, 'set' | 'views' | 'subscribe'>;
+  keepWarm?: Pick<KeepWarm, 'set' | 'views' | 'subscribe' | 'candidates'>;
+  sideChat?: SideChat;
+  hasTranscript?: (sessionId: string) => boolean;
   terminals?: Terminals;
   dialogs?: Dialogs;
   fallbacks?: Fallbacks;
@@ -793,6 +798,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     else res.writeHead(200, { ...headers(), 'Content-Type': mimeOf(file) }).end(req.method === 'HEAD' ? undefined : body);
   }
 
+  async function servePathPreview(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const file = picturePathOf(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('path') ?? '');
+    const stat = file === null ? null : await fs.promises.stat(file).catch(() => null);
+    if (file === null || stat === null || !stat.isFile()) return status(res, 404);
+    if (stat.size > previewMax) return status(res, 413);
+    const tag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+    const kept = { ...headers(), 'Cache-Control': 'no-cache', ETag: tag, 'X-Harness-Path': encodeURIComponent(file) };
+    if (req.headers['if-none-match'] === tag) return void res.writeHead(304, kept).end();
+    const body = req.method === 'HEAD' ? null : await fs.promises.readFile(file).catch(() => null);
+    if (req.method !== 'HEAD' && body === null) return status(res, 404);
+    res.writeHead(200, { ...kept, 'Content-Type': mimeOf(file) }).end(body ?? undefined);
+  }
+
   async function serveToolPart(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const prompt = url.pathname === '/prompt-media';
@@ -970,6 +988,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       options.marks?.subscribe((marks) => send({ type: 'marks', marks })) ?? (() => {}),
       options.keepGoing?.subscribe((views) => send({ type: 'keep-going', sessions: views })) ?? (() => {}),
       options.keepWarm?.subscribe((views) => send({ type: 'keep-warm', sessions: views })) ?? (() => {}),
+      options.sideChat?.subscribe((sessionId, chat) => send({ type: 'side-chat', sessionId, chat })) ?? (() => {}),
       (() => {
         const sendBuilds = (): void => send({ type: 'builds', builds: buildsView() });
         buildWatchers.add(sendBuilds);
@@ -1165,6 +1184,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (!answer.on) notice(message.sessionId, `${answer.reason}.`);
         else whenTrusted(message.sessionId, () => resumed(message.sessionId, Math.max(maxCutAgeMs, Date.now() - cutAt + 60_000)));
       } else if (message.type === 'folder-facts') {
+        const wanted = options.wantCommands;
+        if (wanted !== undefined) void folderFacts(message.folder).then((facts) => !folderTrust.needsAsk(message.folder, facts.repo ?? message.folder) && wanted(message.folder), () => {});
         answer('folder-facts', folderView(message.folder), (view) => send({ type: 'folder-facts', folder: message.folder, ...view }), () => ({ git: false, unity: false, worktrees: null, project: message.folder, start: noProjectSettings, defaults: newSessions.defaults() }));
       } else if (message.type === 'project-settings-load') {
         const read = folderFacts(message.project).then((facts) => settingsOf(facts.repo ?? message.project));
@@ -1412,7 +1433,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'keep-going') {
         options.keepGoing?.set(message.sessionId, message.on);
       } else if (message.type === 'keep-warm') {
-        options.keepWarm?.set(message.sessionId, message.on, message.hours, message.minutes);
+        options.keepWarm?.set(message.sessionId, message.on, message.hours, message.minutes, message.all === true ? 'all' : 'you');
+      } else if (message.type === 'side-load') {
+        if (options.sideChat !== undefined) send({ type: 'side-chat', sessionId: message.sessionId, chat: options.sideChat.view(message.sessionId) });
+      } else if (message.type === 'side-ask') {
+        const { sessionId, question } = message;
+        const refused = sideRefusal(guard(sessionId, 'engine'), { engine: engines.get(sessionId) !== undefined, listed: sessions.get(sessionId) !== undefined, transcript: () => options.hasTranscript?.(sessionId) === true });
+        const ask = (): void => void options.sideChat?.ask(sessionId, question, refused === null ? (history, signal) => resumed(sessionId).askSide(question, history, signal) : () => Promise.reject(new SideRefused(refused)));
+        if (refused === null && engines.get(sessionId) === undefined) whenTrusted(sessionId, ask);
+        else ask();
+      } else if (message.type === 'side-stop') {
+        options.sideChat?.stop(message.sessionId);
+      } else if (message.type === 'side-clear') {
+        options.sideChat?.clear(message.sessionId);
+      } else if (message.type === 'keep-warm-list') {
+        void options.keepWarm?.candidates().then((sessions) => send({ type: 'keep-warm-list', sessions }), () => send({ type: 'keep-warm-list', sessions: [] }));
       } else if (message.type === 'zoom') {
         const next = stepZoom(settings.current().zoom, message.step);
         settings.change({ zoom: next });
@@ -1496,6 +1531,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     else if (req.url?.startsWith('/attachment?') === true) serveAttachment(req, res);
     else if (req.url?.startsWith('/tool-media?') === true || req.url?.startsWith('/tool-file?') === true || req.url?.startsWith('/prompt-media?') === true) guarded(serveToolPart, req, res);
     else if (req.url?.startsWith('/chat-file?') === true) guarded(serveChatFile, req, res);
+    else if (req.url?.startsWith('/path-preview?') === true) guarded(servePathPreview, req, res);
     else if (req.url?.startsWith('/git-blob?') === true) guarded((request, response) => serveGitBlob(request, response, headers()), req, res);
     else serveFile(req, res);
   });

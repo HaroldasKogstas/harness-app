@@ -16,7 +16,7 @@ test('/storage opens the Storage page; filter, select two Sessions, Delete, and 
     const project = path.join(instance.claudeDir, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'));
     fs.mkdirSync(project, { recursive: true });
     ids.forEach((sessionId, index) => {
-      const line = { sessionId, entrypoint: 'cli', cwd: folder, isSidechain: false, type: 'user', uuid: `u${index}`, parentUuid: null, timestamp: '2026-09-03T10:00:00.000Z', message: { role: 'user', content: `Old made-up Session ${index} ${'x'.repeat(index * 300)}` }, origin: { kind: 'human' } };
+      const line = { sessionId, entrypoint: 'cli', cwd: folder, isSidechain: false, type: 'user', uuid: `u${index}`, parentUuid: null, timestamp: new Date(Date.now() - 45 * 86_400_000).toISOString(), message: { role: 'user', content: `Old made-up Session ${index} ${'x'.repeat(index * 300)}` }, origin: { kind: 'human' } };
       fs.writeFileSync(path.join(project, `${sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
     });
     instance.build();

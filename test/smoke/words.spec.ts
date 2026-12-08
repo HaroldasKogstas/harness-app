@@ -50,7 +50,7 @@ test('Words and Characters join the status line, the Module menu picks Mine or C
 
     await words.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'Module menu' });
-    await expect(menu.getByRole('menuitem', { name: 'Remove' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Remove', exact: true })).toBeVisible();
     await menu.getByRole('menuitemcheckbox', { name: 'Total' }).click();
     await expect(words).toContainText('Words · Mine');
     await expect(words).toContainText('3 words');

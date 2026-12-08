@@ -647,7 +647,17 @@ function RowView({ row, host, view, selected, onClick, onDoubleClick, onMenu, on
       dim = row.worktree.missing;
       label = baseName(row.worktree.path);
       title = `${row.worktree.path}${row.worktree.branch == null ? '' : `\n${row.worktree.branch}`}${row.worktree.missing ? '\nThe folder is gone' : ''}${row.worktree.locked == null ? '' : `\nLocked${row.worktree.locked === '' ? '' : `: ${row.worktree.locked}`}`}`;
-      tail = row.worktree.missing || row.worktree.locked != null ? <span className="flex-none text-faint">{row.worktree.missing ? 'missing' : 'locked'}</span> : null;
+      tail = (
+        <>
+          {!row.worktree.missing && (
+            <span className="max-w-[55%] flex-none truncate text-[11.5px] text-faint">
+              {row.worktree.branch ?? 'detached'}
+              {row.worktree.sha !== null && <span className="ml-1.5 font-mono">{row.worktree.sha.slice(0, 7)}</span>}
+            </span>
+          )}
+          {(row.worktree.missing || row.worktree.locked != null) && <span className="flex-none text-faint">{row.worktree.missing ? 'missing' : 'locked'}</span>}
+        </>
+      );
       break;
     case 'submodule':
       icon = 'submodule';

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { engineCommands, harnessRoutes, matchRank, parseSlash } from './slash.ts';
 
 test('the routing table gives each Harness command one target name, and the Engine commands get no Harness route', () => {
-  const table = ['model', 'effort', 'fast', 'plan', 'copy', 'help', 'rate-limit-options', 'diff', 'login', 'logout', 'plugin', 'permissions', 'hooks', 'memory', 'skills', 'auto-mode-setup', 'rewind', 'branch', 'fork', 'rename', 'move', 'keep-going', 'keep-warm', 'clear', 'exit', 'background', 'resume', 'context', 'mcp', 'tasks', 'stop', 'add-dir', 'config', 'status', 'export', 'stats', 'usage', 'cost', 'storage'];
+  const table = ['model', 'effort', 'fast', 'plan', 'copy', 'help', 'rate-limit-options', 'diff', 'login', 'logout', 'plugin', 'permissions', 'hooks', 'memory', 'skills', 'auto-mode-setup', 'rewind', 'branch', 'fork', 'rename', 'move', 'keep-going', 'keep-warm', 'btw', 'clear', 'exit', 'background', 'resume', 'context', 'mcp', 'tasks', 'stop', 'add-dir', 'config', 'status', 'export', 'stats', 'usage', 'cost', 'storage'];
   expect(Object.keys(harnessRoutes).sort()).toEqual([...table].sort());
   for (const route of Object.values(harnessRoutes)) expect(route.target).toMatch(/^[a-z-]+\.[a-z-]+$/);
   for (const name of engineCommands) expect(harnessRoutes[name]).toBeUndefined();

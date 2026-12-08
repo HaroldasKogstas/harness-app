@@ -44,9 +44,11 @@ if (process.argv.some((arg) => arg.startsWith('--resume')) && fs.existsSync(path
   process.exit(1);
 }
 const usageRun = path.join(claudeDir, 'fake-usage-run.jsonl');
-if (ephemeral && !fs.existsSync(usageRun)) process.exit(0);
+const engineRun = path.join(claudeDir, 'fake-engine-run.jsonl');
+const answerOnly = ephemeral && !fs.existsSync(usageRun);
+if (answerOnly && !fs.existsSync(engineRun)) process.exit(0);
 const records = fs
-  .readFileSync(ephemeral ? usageRun : path.join(claudeDir, 'fake-engine-run.jsonl'), 'utf8')
+  .readFileSync(ephemeral && !answerOnly ? usageRun : engineRun, 'utf8')
   .split('\n')
   .filter((line) => line.trim() !== '')
   .map((line) => JSON.parse(line) as RunRecord);
@@ -117,8 +119,18 @@ function contextUsage(): Line {
   return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Line) : defaultContextUsage;
 }
 
+function sideAnswer(line: Line): void {
+  const request = line.request as Line;
+  const file = path.join(claudeDir as string, 'fake-side-delay.txt');
+  const delay = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0;
+  const earlier = Array.isArray(request.history) ? request.history.length : 0;
+  const response = `**Side answer** to: ${String(request.question)}\n\n- It read the conversation.\n- It saw ${earlier} earlier side questions.`;
+  setTimeout(() => write({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: { response, synthetic: false } } }), delay);
+}
+
 function answer(line: Line): void {
   if (line.type === 'control_request') {
+    if (subtypeOf(line) === 'side_question') return sideAnswer(line);
     if (subtypeOf(line) === 'rewind_files') fs.appendFileSync(path.join(claudeDir as string, 'fake-rewinds.jsonl'), `${JSON.stringify(line.request)}\n`);
     const recorded = subtypeOf(line) === 'rewind_files' ? { canRewind: true, filesChanged: [] } : subtypeOf(line) === 'initialize' ? { ...(((initRecord?.line.response as Line | undefined)?.response as Line | undefined) ?? {}), models: engineModels } : subtypeOf(line) === 'get_context_usage' ? contextUsage() : subtypeOf(line) === 'mcp_status' ? mcpStatus() : subtypeOf(line) === 'get_task_output' ? taskOutput() : {};
     const redelivery = subtypeOf(line) === 'initialize' ? { pending_permission_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'can_use_tool'), pending_user_dialog_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'request_user_dialog'), pending_elicitation_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'elicitation') } : {};
@@ -180,6 +192,18 @@ function appendTranscript(line: Line, own = false): void {
   }
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.appendFileSync(transcript, `${JSON.stringify(out)}\n`);
+}
+
+if (answerOnly) {
+  readline
+    .createInterface({ input: process.stdin })
+    .on('line', (text) => {
+      const line = JSON.parse(text) as Line;
+      if (line.type === 'user') process.exit(0);
+      answer(line);
+    })
+    .on('close', () => process.exit(0));
+  await new Promise(() => {});
 }
 
 const continuing = process.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN === '1';

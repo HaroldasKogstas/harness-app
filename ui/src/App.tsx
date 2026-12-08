@@ -30,7 +30,7 @@ import { QueueRows } from './chat/QueueRows.tsx';
 import { LargeViewHost } from './chat/previews.tsx';
 import { Shell } from './chat/rows.tsx';
 import { SnippetContext, type SnippetLook } from './chat/Snippet.tsx';
-import { LocalNotices, type Notice } from './chat/LocalNotices.tsx';
+import { LocalNotices, noticeCap, type Notice } from './chat/LocalNotices.tsx';
 import { type MenuCommand } from './SlashMenu.tsx';
 import { nextMode, PromptRow, tokens, type RowMenu, type RowValues } from './PromptRow.tsx';
 import { closeAllPopups } from './popups.ts';
@@ -39,7 +39,7 @@ import type { HistoryEntry, SearchEntry } from '@harness/protocol/history';
 import type { MentionItem } from '@harness/protocol/mentions';
 import { ContinueBanner, DockedArea, LimitNotice, WaitCards, type CardHandlers } from './chat/Docked.tsx';
 import { createChatLink } from './chat/link.ts';
-import { Backgrounds, ChatHeaderItems, ChatStrip, createExtensionLink, ExtensionMenu, ExtensionPage, PaneFrame, type SettingsLink, loadExtensions, ModulePlace, noExtensions, PageButtons, railColumnCount, RailPlace, requestMute, SearchRow, settingsPage, SpellCheck, StatusLine, type UiExtensionEntry } from './extensions.tsx';
+import { Backgrounds, ChatHeaderItems, ChatStrip, createExtensionLink, ExtensionMenu, ExtensionPage, PaneFrame, type SettingsLink, loadExtensions, ModulePlace, noExtensions, PageButtons, railColumnCount, RailPlace, requestMute, SearchRow, settingsPage, SpellCheck, StatusLine, TopSettingsButton, type UiExtensionEntry } from './extensions.tsx';
 import { MuteButton } from './MuteButton.tsx';
 import { createDraftLink, useDraft, useStash, type DraftLink } from './drafts.ts';
 import { Icon } from './icons.tsx';
@@ -71,9 +71,12 @@ import { PromptBox, saveDrafts, type PromptBoxProps } from './PromptBox.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { isLive, StateDot, TasksIcon } from './StateDot.tsx';
 import { KeepGoingMark } from './KeepGoingMark.tsx';
-import { KeepWarmMark } from './KeepWarmMark.tsx';
+import { KeepWarmButton, KeepWarmMark, TabWarmToggle } from './KeepWarmMark.tsx';
+import { KeepWarmDialog, KeepWarmMenu, type WarmAsk } from './KeepWarmAll.tsx';
 import { CacheNotice } from './CacheNotice.tsx';
-import { keepWarmForm, keepWarmText, parseKeepWarm, type KeepWarmView } from '@harness/protocol/keep-warm';
+import { keepWarmForm, keepWarmText, parseKeepWarm, type KeepWarmView, type WarmCandidate } from '@harness/protocol/keep-warm';
+import type { SideChatView } from '@harness/protocol/side-chat';
+import { showSideChat, sideChatUpdate, SideChatButton, SideChatPanel } from './chat/SideChat.tsx';
 import { useSyncedState } from './synced.ts';
 import { TabStrip, tabDrop, type TabLabel, type TabMarks } from './TabStrip.tsx';
 import { Page, SessionLayout, TerminalPlace, TitleLead, Window } from './Window.tsx';
@@ -88,6 +91,7 @@ import { ListSortsContext, type ListSorts } from './sortable.tsx';
 import { Wait } from './Wait.tsx';
 import { LiveLooks, Spinner } from './Spinner.tsx';
 import { savedTabNames, saveTabNames } from './tabNames.ts';
+import { useColorScheme } from './colorScheme.ts';
 
 const reconnectMs = 1000;
 
@@ -100,6 +104,7 @@ const idleSlots: { pasteSlot: { current: ((text: string) => void) | null }; card
 const StableTabStrip = memo(TabStrip);
 const StableStatusLine = memo(StatusLine);
 const StableChatView = memo(ChatView);
+const noNotices: Notice[] = [];
 type ChatPartName = 'banner' | 'footer' | 'tail' | 'header' | 'cover';
 const ChatParts = createContext<Partial<Record<ChatPartName, ReactNode>>>({});
 function ChatPart({ part }: { part: ChatPartName }) {
@@ -237,6 +242,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     document.documentElement.style.setProperty('--chat-backing', `${settings.thinkingVideoBacking}%`);
     document.documentElement.dataset.chatBacking = settings.thinkingVideoBackingShape;
   }, [settings.thinkingVideoBacking, settings.thinkingVideoBackingShape]);
+  useColorScheme(settings.colorScheme);
   const listSorts = useMemo<ListSorts>(() => ({ sorts: settings.listSorts, set: (list, sort) => post({ type: 'settings-change', key: 'listSorts', value: { ...settings.listSorts, [list]: sort } }) }), [settings.listSorts]);
   const [zoomBadge, showZoomBadge] = useZoomBadge();
   const windowZoom = useRef<Zoom>(defaultWindowZoom);
@@ -338,6 +344,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [marks, setMarks] = useState<MarksView>({ sessions: {}, projects: {} });
   const [keepGoing, setKeepGoing] = useState<Record<string, KeepGoingView>>({});
   const [keepWarm, setKeepWarm] = useState<Record<string, KeepWarmView>>({});
+  const [sideChats, setSideChats] = useState<Record<string, SideChatView>>({});
+  const [warmAsk, setWarmAsk] = useState<WarmAsk | null>(null);
+  const [warmList, setWarmList] = useState<WarmCandidate[] | null>(null);
   const [projectMenu, setProjectMenu] = useState<{ project: string; at: { x: number; y: number } } | null>(null);
   const [sidebarFilter, setSidebarFilter] = useState('');
   const [engineDefaults, setEngineDefaults] = useState<EngineDefaults>({ model: null, effort: null, permissionMode: null });
@@ -503,6 +512,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         setMarks(message.marks);
         setKeepGoing(message.keepGoing ?? {});
         setKeepWarm(message.keepWarm ?? {});
+        setSideChats({});
         setEngineDefaults(message.engineDefaults);
         setModels(message.models ?? noModels);
         setAsks(message.asks);
@@ -562,6 +572,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'marks') setMarks(message.marks);
       if (message.type === 'keep-going') setKeepGoing(message.sessions);
       if (message.type === 'keep-warm') setKeepWarm(message.sessions);
+      if (message.type === 'side-chat') {
+        sideChatUpdate(message.sessionId, message.chat);
+        setSideChats((current) => ({ ...current, [message.sessionId]: message.chat }));
+      }
+      if (message.type === 'keep-warm-list') setWarmList(message.sessions);
       if (message.type === 'session-words') setInfoWords({ sessionId: message.sessionId, words: message.words });
       if (message.type === 'notice') notice(message.sessionId, message.text);
       if (message.type === 'delete-plan') {
@@ -798,9 +813,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   }
 
   noticeOwner.current = activeTab === undefined ? null : draftOwner(activeTab);
-  const notice = (owner: string, text: string, actions?: readonly NoticeAction[], until?: Promise<unknown>): void => {
+  const notice = (owner: string, text: string, actions?: readonly NoticeAction[], until?: Promise<unknown>, warm?: true): void => {
     const id = Date.now() + Math.random();
-    setNotices((current) => ({ ...current, [owner]: [...(current[owner] ?? []), { id, text, ...(actions === undefined ? {} : { actions }), ...(until === undefined ? {} : { busy: true }) }] }));
+    setNotices((current) => ({ ...current, [owner]: [...(current[owner] ?? []), { id, text, ...(actions === undefined ? {} : { actions }), ...(until === undefined ? {} : { busy: true }), ...(warm === undefined ? {} : { warm }) }].slice(-noticeCap) }));
     void until?.catch(() => {}).finally(() => setNotices((current) => ({ ...current, [owner]: (current[owner] ?? []).map((item) => (item.id === id ? { ...item, busy: false } : item)) })));
   };
   const noticeDone = (owner: string, id: number): void => setNotices((current) => ({ ...current, [owner]: (current[owner] ?? []).map((item) => (item.id === id ? { id: item.id, text: item.text, ...(item.busy === undefined ? {} : { busy: item.busy }) } : item)) }));
@@ -818,6 +833,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const fileActions = useMemo<FileActions>(
     () => ({
       previewHeight,
+      pathPreviews: settings.pathPreviews,
       resize: (step) => {
         const next = stepPreviewHeight(previewHeight, step);
         if (next !== previewHeight) post({ type: 'settings-change', key: 'imagePreviewHeight', value: next === defaultSettings.imagePreviewHeight ? undefined : next });
@@ -826,7 +842,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       show: (file) => post({ type: 'path-action', id: ++calls.current, action: 'show-in-explorer', path: file, line: null }),
       menu: (file, at, kind) => setFileMenu({ path: file, at, ...kind, sessionId, folder: sessionId === null ? null : (sessionsNow.current.get(sessionId)?.folder ?? null) }),
     }),
-    [previewHeight, sessionId],
+    [previewHeight, settings.pathPreviews, sessionId],
   );
   const targets: Record<string, (arg: string, owner: string) => void> = {
     'core.help': () => setHelp(true),
@@ -895,18 +911,24 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       notice(owner, arg === 'on' ? 'Keep going is on.' : 'Keep going is off.');
     },
     'sessions.keep-warm': (arg, owner) => {
+      if (arg.trim().toLowerCase() === 'all') return askWarm({ kind: 'dialog' });
       if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
       const args = parseKeepWarm(arg);
       if (args === null) return notice(owner, keepWarmForm);
       if (args.action === 'off') {
         post({ type: 'keep-warm', sessionId, on: false });
-        return notice(owner, 'Keep warm is off.');
+        return notice(owner, 'Keep warm is off.', undefined, undefined, keepWarm[sessionId] === undefined ? undefined : true);
       }
       if (arg === '' && keepWarm[sessionId] !== undefined) return notice(owner, keepWarmText(keepWarm[sessionId]));
       const hours = (args.ms ?? settings.keepWarmHours * 3_600_000) / 3_600_000;
       const minutes = args.minutes ?? settings.keepWarmMinutes;
       post({ type: 'keep-warm', sessionId, on: true, hours, minutes });
-      notice(owner, `Keep warm is on until ${new Date(Date.now() + hours * 3_600_000).toLocaleString([], hours > 20 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })}, with a ping each ${minutes} minutes while the Session is idle.`);
+      notice(owner, `Keep warm is on until ${new Date(Date.now() + hours * 3_600_000).toLocaleString([], hours > 20 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })}, with a ping each ${minutes} minutes while the Session is idle.`, undefined, undefined, true);
+    },
+    'sessions.side-chat': (arg, owner) => {
+      if (sessionId === null || activeTab === undefined || activeTab.page !== null) return notice(owner, 'This Tab holds no Session yet.');
+      showSideChat(activeTab.id);
+      if (arg !== '') post({ type: 'side-ask', sessionId, question: arg });
     },
     'sessions.rename': (arg, owner) => {
       if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
@@ -975,10 +997,17 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       post({ type: 'tab-page-state', tab: activeTab.id, state: { ...pageState.data, ...picked } });
     }
   }
-  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(pageState === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || pageState !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && pageState === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[pageFolder] === undefined} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
+  const askWarm = (ask: WarmAsk): void => {
+    setWarmList(null);
+    setWarmAsk(ask);
+    post({ type: 'keep-warm-list' });
+  };
+  const warmButton = (id: string | null) =>
+    id === null ? undefined : <KeepWarmButton view={keepWarm[id]} cacheAt={cacheOf(id, engines[id]?.state === 'running')} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={(on) => post({ type: 'keep-warm', sessionId: id, on })} onMenu={(at) => askWarm({ kind: 'menu', at })} />;
+  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(pageState === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || pageState !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && pageState === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[pageFolder] === undefined} after={warmButton(pageState === null ? sessionId : null)} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
   const idleRow = (tab: Tab | undefined) => {
     const other = rowOf(tab);
-    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.pageState === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.pageState !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} open={null} onOpen={() => {}} onChange={changeRow} />;
+    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.pageState === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.pageState !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} after={warmButton(other.pageState === null ? other.tabSession : null)} open={null} onOpen={() => {}} onChange={changeRow} />;
   };
   const onRowKey = (key: 'nextMode' | RowMenu): void => {
     if (key !== 'nextMode') return setRowMenu(rowMenu === key ? null : key);
@@ -1006,6 +1035,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     onRowKey,
     drafts,
     spellCheck,
+    pathPreviews: settings.pathPreviews,
     commands: menuCommands,
     menuAll: help,
     menuFooter: (
@@ -1133,11 +1163,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
 
   const engine = sessionId === null ? undefined : engines[sessionId];
   useEffect(() => setStopAsk(null), [sessionId, turnRuns]);
-  const cacheOf = (id: string | null, running: boolean): number | null => {
+  function cacheOf(id: string | null, running: boolean): number | null {
     if (id === null || running) return null;
     const times = [facts[id]?.context?.cacheAt ?? facts[id]?.context?.lastReplyAt ?? null, keepWarm[id]?.cacheAt ?? null].filter((time) => time !== null);
     return times.length === 0 ? null : Math.max(...times);
-  };
+  }
   const cacheAt = cacheOf(sessionId, engine?.state === 'running');
   const wait = engine?.waits[0];
   const lockedBy = sessionId === null ? undefined : elsewhere[sessionId];
@@ -1545,6 +1575,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             ? {}
             : {
                 dot: isLive(states[tab.sessionId]) ? <StateDot state={states[tab.sessionId]} tasks={false} /> : null,
+                ...(keepWarm[tab.sessionId] === undefined ? { warm: <TabWarmToggle view={undefined} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={() => post({ type: 'keep-warm', sessionId: tab.sessionId ?? '', on: true })} /> } : {}),
+                lit: <KeepWarmMark view={keepWarm[tab.sessionId]} />,
                 icons: states[tab.sessionId]?.tasks === true || elsewhere[tab.sessionId] !== undefined || fallbacks.includes(tab.sessionId) || keepGoing[tab.sessionId] !== undefined || keepWarm[tab.sessionId] !== undefined ? (
                   <>
                     {states[tab.sessionId]?.tasks === true && <TasksIcon />}
@@ -1554,11 +1586,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                       </span>
                     )}
                     <KeepGoingMark view={keepGoing[tab.sessionId]} />
-                    <KeepWarmMark view={keepWarm[tab.sessionId]} />
+                    {keepWarm[tab.sessionId] !== undefined && <TabWarmToggle view={keepWarm[tab.sessionId]} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={() => post({ type: 'keep-warm', sessionId: tab.sessionId ?? '', on: false })} />}
                   </>
                 ) : undefined,
               },
-    [tabFacts],
+    [tabFacts, settings.keepWarmHours, settings.keepWarmMinutes],
   );
   const tabHandlers = useHandlers({
     onActivate: activate,
@@ -1581,8 +1613,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const toggleStatus = (): void => post({ type: 'rail', statusHidden: !rail.statusHidden });
   const onStatusLayout = useHandlers({ run: (next: string[]) => post({ type: 'settings-change', key: 'statusLine', value: sameList(next, defaultStatusLine) ? undefined : next }) }).run;
   const onModuleOptions = useHandlers({ run: (next: Record<string, Record<string, string>>) => post({ type: 'settings-change', key: 'moduleOptions', value: Object.keys(next).length === 0 ? undefined : next }) }).run;
+  const onStatusRows = useHandlers({ run: (next: number) => post({ type: 'settings-change', key: 'statusLineRows', value: next }) }).run;
   const onModuleSizes = useHandlers({ run: (next: Record<string, string>) => post({ type: 'settings-change', key: 'moduleSizes', value: Object.keys(next).length === 0 ? undefined : next }) }).run;
   const chatHandlers = useHandlers({
+    notice: (owner: string, id: number) => noticeDone(owner, id),
     turnDiff: (turn: string) => sessionId !== null && void extensions.runCommand(turnDiff, { sessionId, args: turn }),
     branch: () => sessionId !== null && void extensions.runCommand(gitOpenSession, { sessionId }),
     rewind: (promptId: string) => sessionId !== null && openRewind(sessionId, promptId),
@@ -1635,6 +1669,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         'settings.open': () => openPage(settingsPage, false),
         'session.menu': activeMenu,
         'session.markRead': () => (activeTab?.sessionId == null || activeTab.page !== null ? false : markRead(activeTab.sessionId)),
+        'session.sideChat': () => (activeTab?.sessionId == null || activeTab.page !== null ? false : showSideChat(activeTab.id)),
         menu: activeMenu,
         'history.forward': () => post({ type: 'history', to: 'forward' }),
         'sidebar.focus': () => document.querySelector<HTMLElement>('[data-testid="sidebar-list"]')?.focus(),
@@ -1678,8 +1713,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         railHidden={railRoom ? railHidden : !railOverlay}
         onRailToggle={toggleRail}
         statusHidden={rail.statusHidden}
+        statusRows={settings.statusLineRows}
         onStatusToggle={toggleStatus}
         {...(mutedUntil === undefined ? {} : { mute: <MuteButton until={mutedUntil} /> })}
+        settings={<TopSettingsButton open={openButton === settingsPage} onOpen={openPage} />}
         merged={merged}
         tabStrip={
           tabs !== null && !split && (
@@ -1764,7 +1801,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             {unreadCount !== undefined && <UnreadCount useCount={unreadCount} onCount={setUnread} />}
           </>
         }
-        statusLine={<StableStatusLine extensions={extensions} layout={statusLayout} sessionId={sessionId} onLayout={onStatusLayout} options={settings.moduleOptions} onOptions={onModuleOptions} sizes={settings.moduleSizes} onSizes={onModuleSizes} />}
+        statusLine={<StableStatusLine extensions={extensions} layout={statusLayout} sessionId={sessionId} onLayout={onStatusLayout} options={settings.moduleOptions} onOptions={onModuleOptions} sizes={settings.moduleSizes} onSizes={onModuleSizes} rows={settings.statusLineRows} onRows={onStatusRows} />}
       >
         {tabs === null || layout === null || tabs.tabs.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -1953,7 +1990,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                           Try again
                         </button>
                       </div>
-                    ) : undefined) : <ElsewhereBanner info={lockedBy} onFork={() => post({ type: 'fork', source: sessionId, start: { kind: 'latest' }, tab: 'here' })} onOpenAnyway={() => post({ type: 'open-anyway', sessionId })} />, footer: <DockedArea
+                    ) : undefined) : <ElsewhereBanner info={lockedBy} onFork={() => post({ type: 'fork', source: sessionId, start: { kind: 'latest' }, tab: 'here' })} onOpenAnyway={() => post({ type: 'open-anyway', sessionId })} />, footer: <div className="relative"><DockedArea
                       card={engine === undefined || lockedBy !== undefined ? null : <WaitCards waits={engine.waits} project={sessions.get(sessionId)?.project?.name ?? 'this Project'} onAnswer={(id, answer) => post({ type: 'answer', sessionId, id, answer })} />}
                       handlers={cardHandlers}
                       items={[
@@ -1989,9 +2026,23 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                           post({ type: 'up-to-edit', sessionId });
                         }}
                         onRewindMenu={() => openRewind(sessionId, null)}
+                        side={<SideChatButton tab={activeTab.id} sessionId={sessionId} />}
                       />
-                    </DockedArea>, tail: <>
-                    <LocalNotices notices={notices[sessionId] ?? []} onAction={(id) => noticeDone(sessionId, id)} />
+                    </DockedArea>
+                    <SideChatPanel
+                      key={sessionId}
+                      tab={activeTab.id}
+                      sessionId={sessionId}
+                      view={sideChats[sessionId]}
+                      blocked={lockedBy !== undefined ? `No Side chat while ${programName(lockedBy)} has this Session open.` : fallbacks.includes(sessionId) ? 'No Side chat while the Session runs in the terminal pane.' : cannotResume !== null ? 'No Side chat: this imported Session cannot resume here.' : null}
+                      cacheAt={cacheAt}
+                      size={facts[sessionId]?.context?.size ?? 0}
+                      onLoad={() => post({ type: 'side-load', sessionId })}
+                      onAsk={(question) => post({ type: 'side-ask', sessionId, question })}
+                      onStop={() => post({ type: 'side-stop', sessionId })}
+                      onClear={() => post({ type: 'side-clear', sessionId })}
+                      onToPrompt={(text) => pasteSlot.current?.(text)}
+                    /></div>, tail: <>
                     {(shells[sessionId] ?? []).map((row) => (
                       <Shell key={row.id} row={{ kind: 'shell', ...row }} running />
                     ))}
@@ -2046,6 +2097,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   footer={chatSlots.footer}
                   replies={replies}
                   tail={chatSlots.tail}
+                  notices={notices[sessionId] ?? noNotices}
+                  onNotice={chatHandlers.notice}
                   onOpenSession={chatHandlers.openSession}
                   onSessionMenu={chatHandlers.sessionMenu}
                   onFork={chatHandlers.fork}
@@ -2136,6 +2189,18 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       {moving !== null && sessions.get(moving.sessionId) !== undefined && (
         <MoveDialog key={`${moving.sessionId}:${moving.folder ?? ''}`} session={sessions.get(moving.sessionId) as ListedSession} projects={projects} target={moving.folder} check={moveCheck} onMove={(folder) => moveCall(folder, true)} {...(bridge()?.pickFolder === undefined ? {} : { onBrowse: bridge()?.pickFolder })} onClose={() => setMoving(null)} />
       )}
+      {warmAsk?.kind === 'menu' && (
+        <KeepWarmMenu
+          at={warmAsk.at}
+          list={warmList}
+          warmCount={Object.keys(keepWarm).length}
+          onDialog={() => setWarmAsk({ kind: 'dialog' })}
+          onAllOff={() => Object.keys(keepWarm).forEach((id) => post({ type: 'keep-warm', sessionId: id, on: false, all: true }))}
+          onSettings={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'keep-warm' } } })}
+          onClose={() => setWarmAsk((current) => (current?.kind === 'menu' ? null : current))}
+        />
+      )}
+      {warmAsk?.kind === 'dialog' && <KeepWarmDialog list={warmList} sessions={sessions} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onKeep={(ids) => ids.forEach((id) => post({ type: 'keep-warm', sessionId: id, on: true }))} onClose={() => setWarmAsk(null)} />}
       {deleting !== null && <DeleteConfirm plan={deleting.plan} onConfirm={() => post({ type: 'delete-run', id: deleting.id, sessionIds: deleting.sessionIds })} onClose={() => setDeleting(null)} />}
       {rewindMenu !== null && (
         <RewindMenu

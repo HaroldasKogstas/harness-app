@@ -20,6 +20,7 @@ import { diskFile } from '../diffs/disk.ts';
 import { toolLine, toolResult } from '@harness/protocol/tools';
 import { laneOf } from './lanes.ts';
 import { activityOf } from './activity.ts';
+import { isForYou } from './for-you.ts';
 import { listReads, listTools, nextTasks } from './task-list.ts';
 import { promptImages } from './tool-detail.ts';
 import { touchedFilesOf, turnFilesOf, workFoldersOf, type Touched, type WorkFolder } from './turn-files.ts';
@@ -154,7 +155,7 @@ function aim(context: Context, key: string, target: ChatTarget): void {
 
 function aimItems(context: Context, row: ChatTurn, lines: readonly TranscriptLine[], replyLines: ReadonlySet<string>): void {
   for (const item of row.work) {
-    const target = { row: row.id, open: true, folds: [item.id], mark: item.id };
+    const target = item.kind === 'note' && item.forYou === true ? { row: row.id, open: false, mark: item.id } : { row: row.id, open: true, folds: [item.id], mark: item.id };
     aim(context, `item:${item.id}`, target);
     if (item.kind !== 'tool' || item.subagent === null) continue;
     for (const subagent of context.agents.get(item.subagent.agentId) ?? []) for (const line of subagent.lines) aim(context, line.uuid, target);
@@ -361,7 +362,7 @@ function workOf(
         reply.push(value);
         replyLines.add(line.uuid);
       }
-      else work.push({ kind: 'note', id, text: value });
+      else work.push({ kind: 'note', id, text: value, ...(isForYou(value) ? { forYou: true as const } : {}) });
     } else if (thinkingBlocks.has(block.type)) {
       work.push({ kind: 'thinking', id, text: str(block.thinking), ms: gap });
       counts.thinking++;

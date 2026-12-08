@@ -135,7 +135,7 @@ test('each menu, popup, and panel shows all its items inside the window, with no
     await page.locator('[data-module="status-line.model"]').click({ button: 'right' });
     const moduleMenu = page.getByRole('menu', { name: 'Module menu' });
     await expectItemsVisible(moduleMenu, 'Module menu of the status line');
-    await moduleMenu.getByRole('menuitem', { name: 'Remove' }).click();
+    await moduleMenu.getByRole('menuitem', { name: 'Remove', exact: true }).click();
     await page.getByTestId('status-line').getByRole('button', { name: 'Add a module' }).last().click();
     await expectItemsVisible(moduleMenu, 'Add a module menu of the status line');
     await page.keyboard.press('Escape');

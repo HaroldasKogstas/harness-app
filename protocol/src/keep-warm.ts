@@ -9,6 +9,12 @@ export const isKeepWarmPing = (text: string): boolean => text.trim() === keepWar
 
 export type KeepWarmView = { until: number; minutes: number; next: number | null; cacheAt: number | null; blocked: string | null };
 
+export type WarmCandidate = { sessionId: string; cacheAt: number; size: number };
+
+export type WarmCause = 'you' | 'agent' | 'all' | 'ended' | 'cold';
+
+export type WarmSwitch = { id: number; at: number; on: boolean; until: number | null; minutes: number | null; cause: WarmCause | null };
+
 export type KeepWarmArgs = { action: 'off' } | { action: 'on'; ms?: number; minutes?: number };
 
 export const keepWarmForm = 'Use /keep-warm [how long] [interval], for example /keep-warm 5h, /keep-warm 24h 30m, or /keep-warm off. How long: 1m to 7 days, a plain number is hours. Interval: 1 to 59 minutes.';
@@ -37,7 +43,7 @@ export function parseKeepWarm(arg: string): KeepWarmArgs | null {
   return args;
 }
 
-const clockOf = (at: number, now: number): string =>
+export const clockOf = (at: number, now: number): string =>
   new Date(at).toLocaleString([], at - now > 20 * 60 * 60_000 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
 
 export function keepWarmText(view: KeepWarmView | undefined, now = Date.now()): string {

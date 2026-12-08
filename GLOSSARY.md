@@ -202,6 +202,10 @@ _Avoid_: water effect, matrix background, digital rain
 One of the 12 animations that the Glyph water can show: two forms of the waves, the Whiplash reveal, and nine other animations of code characters. Each one answers a click in its own way.
 _Avoid_: background theme, scene
 
+**Color scheme**:
+A layer of custom colors over the colors of the theme: a hue turn of the accent family and a pick for single colors. The Colors section of the Settings page sets it. It is off at first.
+_Avoid_: theme, skin, palette
+
 **Hover card**:
 The hover text of the Harness for a part whose numbers change while the text shows, such as a status line Module. Its text changes in place, so it does not flicker as the hover text of Chromium does.
 _Avoid_: tooltip, toolbar
@@ -326,6 +330,10 @@ _Avoid_: active, working
 A restart of every Harness part, the Session host too. It ends every Engine.
 _Avoid_: hard restart, cold restart, reboot
 
+**Release**:
+A snapshot of the public copy that the update of each public Harness offers. It has a release number (`version` in `package.json`, such as `0.3.0`), a section in `CHANGELOG.md`, the tag `v0.3.0`, and a GitHub Release with that section as its notes.
+_Avoid_: deploy, ship
+
 **Quit**:
 The stop of every Harness part. Closing the window is not a Quit.
 _Avoid_: exit, close, shut down
@@ -371,6 +379,10 @@ _Avoid_: child Session, spawned Session
 **Keep warm**:
 A switch of a Session with an end time and an interval. While it is on and the Session is idle, the engine server sends a short ping before the 1-hour prompt cache ends, so the next Prompt reads the context from the cache. A ping never goes out on a cold cache, and two cold pings in a row turn it off.
 _Avoid_: keep-alive, heartbeat
+
+**Side chat**:
+The thread of side questions of one Session. The Engine answers a side question from the conversation of the Session with no tools, while the agent works on, and the answer never goes into the conversation.
+_Avoid_: btw chat, side thread
 
 **Cache clock**:
 The time when the last request of the main thread of a Session went to the model. The 1-hour prompt cache of the Session counts from it.

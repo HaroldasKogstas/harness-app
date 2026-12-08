@@ -40,6 +40,7 @@ The side store keeps the data of the other areas, such as the Marks, Tabs, Draft
 | The last export folder | [Export and import](sessions.md#export-and-import) |
 | The Keep going switch of each Session | [Keep going](session-view.md#keep-going) |
 | The Keep warm switch of each Session, with its end time and interval | [Keep warm](session-view.md#keep-warm) |
+| The Side chat of each Session: each side question and its answer or error | [Side chat](session-view.md#side-chat) |
 
 The audio player keeps no speed or volume. Each play starts at 1x ([Prompt box](session-view.md#prompt-box)).
 
@@ -72,21 +73,22 @@ The core sections come first, then one section for each Extension, then the syst
 | 2 | Sidebar | Core |
 | 3 | Chat | Core |
 | 4 | Visuals | Core: the look of the window and each animation |
-| 5 | New Session | Core |
-| 6 | Keep going | Core |
-| 7 | Keep warm | Core |
-| 8 | Session names | Core |
-| 9 | Terminal | Core |
-| 10 | Status line and rail | Core: the frames of the status line and the rail |
-| 11 | Search | Core: the search index |
-| 12 | Audio | Extension `inbox` |
-| 13 | Stats | Extension `stats` |
-| 14 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
-| 15 | Keys | System |
-| 16 | Extensions | System |
-| 17 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
-| 18 | Builds | System |
-| 19 | Engine | System |
+| 5 | Colors | Core: the custom color scheme ([Color scheme](window.md#color-scheme)) |
+| 6 | New Session | Core |
+| 7 | Keep going | Core |
+| 8 | Keep warm | Core |
+| 9 | Session names | Core |
+| 10 | Terminal | Core |
+| 11 | Status line and rail | Core: the frames of the status line and the rail |
+| 12 | Search | Core: the search index |
+| 13 | Audio | Extension `inbox` |
+| 14 | Stats | Extension `stats` |
+| 15 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
+| 16 | Keys | System |
+| 17 | Extensions | System |
+| 18 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
+| 19 | Builds | System |
+| 20 | Engine | System |
 
 Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to 5, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) point 5, [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Core, Extensions, What an Extension adds).
 
@@ -113,6 +115,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Chat | Default Transcript view | Normal, Thinking, Verbose | Normal | `settings.json` |
 | Chat | Prose width | 800 px of text, Full | 800 px of text | `settings.json` |
 | Chat | Wrap text in a narrow chat | On, Off. Off: the rows of the chat keep at least the width of 800 px of text, and a narrower chat scrolls sideways ([Chat view](session-view.md#chat-view)). "Wrap text" in the Tab menu sets it too. | On | `settings.json` (`chatWrap`) |
+| Chat | Previews of picture paths | On, Off. On: a path of a picture file in the Prompt box or in a sent Prompt shows a small preview of the picture ([Attachments and previews](session-view.md#attachments-and-previews)). The Prompt sends only the path. | On | `settings.json` (`pathPreviews`) |
 | Chat | Image preview height | 100, 150, 200, 300, 400, 500, 600, 800, or 1000 px. Ctrl+mouse wheel over a preview also changes it ([Turn files](session-view.md#turn-files)). | 400 px | `settings.json` |
 | Chat | Wrap long lines in snippets | On, Off. The Wrap button in the head line of each snippet sets it too, for all snippets at once ([Chat view](session-view.md#chat-view)). | Off | `settings.json` (`snippetWrap`) |
 | Chat | Line numbers in snippets | On, Off. The Line numbers button in the head line of each snippet sets it too, for all snippets at once. | Off | `settings.json` (`snippetLineNumbers`) |
@@ -131,6 +134,10 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Visuals | Thinking video fit | Fill the area, Show the whole clip, Match the width, Match the height: the size of the clip behind the chat ([Activity line](session-view.md#activity-line)). | Fill the area | `settings.json` (`thinkingVideoFit`) |
 | Visuals | Thinking video backing | A slider from 0% to 100% in steps of 5%, with the value next to it: the opacity of the backing of the bubbles, the code blocks, the tool output, and the other filled parts of the chat, while the clip shows behind the chat. The soft edge around the text of the chat has two and a half times that opacity, at most 100% ([Activity line](session-view.md#activity-line)). | 40% | `settings.json` (`thinkingVideoBacking`) |
 | Visuals | Thinking video backing shape | Box behind each reply, Halo around the letters. The shape of the backing behind the text of the chat while the clip shows behind the chat ([Activity line](session-view.md#activity-line)). | Box behind each reply | `settings.json` (`thinkingVideoBackingShape`) |
+| Colors | Custom color scheme | On, Off. On: the Harness lays the colors of the scheme over the colors of the theme. Off: each color is as the theme gives it, and the Harness writes no color. The hint tells how to turn it off in `settings.json` ([Color scheme](window.md#color-scheme)). | Off | `settings.json` (`colorScheme.on`) |
+| Colors | Hue | A slider from 0° to 359°, with the value next to it, while the scheme is on: it turns the accent family by that angle ([Color scheme](window.md#color-scheme)). | 0° | `settings.json` (`colorScheme.hue`) |
+| Colors | Single colors | A list of each distinct color of the theme, while the scheme is on: a color control, a name, the count of its uses, and Reset ([Color scheme](window.md#color-scheme)). | None | `settings.json` (`colorScheme.colors`) |
+| Colors | Reset all | A button that sets the Hue to 0° and removes each single color. The switch stays on. | - | - |
 | New Session | Default model | Claude Code setting, Last used, or one model of the model picker of the Prompt row. A model that the picker no longer lists says "Not available now" ([New Session defaults](window.md#new-session-defaults)). | Last used | `settings.json` (`defaultModel`) |
 | New Session | Default effort | Claude Code setting, Last used, low, medium, high, xhigh, max | Last used | `settings.json` (`defaultEffort`) |
 | New Session | Default permission mode | Claude Code setting, Last used, default, acceptEdits, bypassPermissions, plan, dontAsk, auto | Last used | `settings.json` (`defaultPermissionMode`) |
@@ -142,9 +149,10 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Session names | Model for Session names | Haiku, Sonnet, Opus. A hand edit can give a full model ID. | Haiku | `settings.json` (`sessionNameModel`) |
 | Terminal | Default shell | Windows PowerShell, Git Bash, Command Prompt | Windows PowerShell | `settings.json` |
 | Status line and rail | Status line layout | You change it in place. The page has a Reset. | The 16 Modules of the [Status line](window.md#status-line) | `settings.json` |
+| Status line and rail | Rows of the status line | 1 to 8. Also "Add a row above", "Add a row below", and "Remove this row" in the Module menu and in the menu of an empty slot ([Rows of the status line](window.md#rows-of-the-status-line)) | 2 | `settings.json` (`statusLineRows`) |
 | Status line and rail | Module options | You change them in the Module menu of each status line Module. The page has one Reset for all. | The first value of each option. For an option with toggles, all values on, unless the option gives its own default: Count of Words and Characters has Mine and Total on | `settings.json` (`moduleOptions`, only the changed values of each Module) |
 | Status line and rail | Module sizes | You change them in the Module menu of each status line Module: 1×1, 2×1 (wide), 1×2 (tall), or 2×2. The page has one Reset for all. | 1×1 | `settings.json` (`moduleSizes`, only the sizes that differ from the default) |
-| Status line and rail | Rail layout | You change it in place. The page has a Reset, which clears both keys. A flat list of Modules from an older build becomes the right column, with the Map in a new left column. | Two columns: the Timeline, the Pulse, and the Map, then Context, MCP servers, Flow, Environment, Outputs, Background tasks, CPU, RAM, GPU, Disk, and Network ([Rows and columns](window.md#rows-and-columns)) | `settings.json` (`railTree`, a tree of rows and columns; while it is not set, `railLayout`, a list of columns) |
+| Status line and rail | Rail layout | You change it in place. The page has a Reset, which clears both keys. A flat list of Modules from an older build becomes the right column, with the Map in a new left column. | Two columns: the Timeline, the Pulse, the Map, and Usage, then Context, MCP servers, Flow, Environment, Outputs, Background tasks, CPU, RAM, GPU, Disk, and Network ([Rows and columns](window.md#rows-and-columns)) | `settings.json` (`railTree`, a tree of rows and columns; while it is not set, `railLayout`, a list of columns) |
 | Search | Rebuild index | An action ([Search index](search-and-stats.md#search-index)) | - | - |
 | Audio | Sound folder | A folder | `~/.claude/sounds` | `settings.json` |
 | Audio | Volume | One volume for all sounds | 100% | `settings.json` |
@@ -263,6 +271,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5 to
 | Whole window | F2 | Rename the Session of the active Tab, in place in its Tab label. In the Sidebar: the selected row, in place. | To the program |
 | Whole window | Alt+Enter | The Session menu of the active Session. In the Sidebar: of the selected row. | To the program |
 | Whole window | Alt+Shift+R | Mark as read: the Session of the active Tab. In the Sidebar: the selected row. An error or a cut-off stops to need you ([Menu actions](sessions.md#menu-actions)). | To the program |
+| Whole window | Ctrl+Shift+/ | Open the Side chat of the active Session, and put the caret in its field ([Side chat](session-view.md#side-chat)) | To the program |
 | Whole window | Shift+F10, the Menu key | The menu of the part that has the focus | The Terminal menu |
 | Whole window | Alt+1 | Focus the Sidebar | To the program |
 | Whole window | `` Ctrl+Shift+` `` | The Git page at the Repo of the active Session. With no Session: the Repo that the page showed last. Only while the `git` Extension is on. | Kept |
@@ -346,7 +355,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5 to
 | Mouse: a Session link | Right-click | The Session menu | - |
 | Mouse: a page button of the Sidebar | Click; Ctrl+click or middle-click | Open the page in the active Tab; open it in a new Tab | - |
 | Mouse: a rail Module title | Alt+click | Collapse all Modules | - |
-| Mouse: a status line Module | Right-click | The Module menu: the options of the Module, the sizes, and Remove ([Module options](window.md#module-options), [Module sizes](window.md#module-sizes)) | - |
+| Mouse: a status line Module | Right-click | The Module menu: the options of the Module, the sizes, the row items, and Remove ([Module options](window.md#module-options), [Module sizes](window.md#module-sizes)) | - |
 
 The Pages are the Search, Inbox, Stats, Storage, Settings, and Fork tree pages.
 

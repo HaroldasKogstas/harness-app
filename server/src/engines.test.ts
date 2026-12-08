@@ -42,6 +42,7 @@ function fakeSession(id: string): FakeSession {
     untaken: () => [],
     generateTitle() {},
     rewindFiles: async () => null,
+    askSide: async () => null,
     live: () => null,
     onLive: () => () => {},
     subscribe(listener) {

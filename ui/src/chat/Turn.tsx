@@ -1,5 +1,5 @@
-import { Fragment, memo, useContext, useEffect, useState } from 'react';
-import type { ChatLive, ChatThinking, ChatToolCall, ChatTurn, WorkItem } from '@harness/protocol/chat';
+import { Fragment, memo, useContext, useEffect, useState, type ReactNode } from 'react';
+import type { ChatLive, ChatNote, ChatThinking, ChatToolCall, ChatTurn, WorkItem } from '@harness/protocol/chat';
 import { Icon } from '../icons.tsx';
 import { formatDuration, formatTokens, modelName } from './format.ts';
 import { useFocusFold, useFold } from './folds.ts';
@@ -211,16 +211,24 @@ function Footer({ turn }: { turn: ChatTurn }) {
   );
 }
 
-export const Turn = memo(function Turn({ turn, live, overlay = null }: { turn: ChatTurn; live: boolean; overlay?: ChatLive | null }) {
+export const Turn = memo(function Turn({ turn, live, overlay = null, inside }: { turn: ChatTurn; live: boolean; overlay?: ChatLive | null; inside?: ReactNode }) {
   const [open, setOpen] = useFold('work', turn.id, turn.end === 'interrupt');
   useFocusFold(turn.id, setOpen);
   const running = live && turn.end === null;
   const streamed = live && overlay !== null && overlay.reply !== '' ? overlay.reply : turn.reply;
-  const note = running && !open && streamed === '' ? (turn.work.findLast((item) => item.kind === 'note')?.text ?? '') : '';
+  const newest = turn.work.findLast((item): item is ChatNote => item.kind === 'note');
+  const note = running && !open && streamed === '' && newest?.forYou !== true ? (newest?.text ?? '') : '';
   const reply = streamed === '' ? note : streamed;
+  const forYou = open ? [] : turn.work.filter((item): item is ChatNote => item.kind === 'note' && item.forYou === true);
   return (
     <article data-testid="turn" data-reply-kind={turn.replyKind} className="group flex min-w-0 flex-col gap-2.5">
       <WorkLine turn={turn} live={live} overlay={live ? overlay : null} open={open} setOpen={setOpen} />
+      {forYou.map((item) => (
+        <div key={item.id} data-testid="for-you" data-find={item.id} className="reply-edge">
+          <Markdown text={item.text} className="type-prose leading-[1.62]" links={turn.links} />
+        </div>
+      ))}
+      {inside}
       {reply !== '' && (
         <div data-testid="reply" data-find={`reply-${turn.id}`} className={turn.replyKind === 'interim' ? 'reply-edge' : turn.replyKind === undefined ? undefined : 'reply-edge reply-edge-final'}>
           <Markdown text={reply} className="type-prose leading-[1.62]" links={turn.links} plain={live && turn.end === null} />

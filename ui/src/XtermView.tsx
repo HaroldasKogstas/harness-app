@@ -6,6 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { onColors } from '@harness/protocol/color-scheme';
 import { keyOf } from '@harness/protocol/keys';
 import { terminalLines } from '@harness/protocol/terminal-output';
 import { copyText } from './bridge.ts';
@@ -182,6 +183,14 @@ export function XtermView({ id, outputs, shown, asleep, focus, handlers, onInput
     if (place.current?.offsetParent != null) fit.current?.fit();
     events.current.onWake(term.current?.cols ?? 80, term.current?.rows ?? 24);
   }, [asleep]);
+
+  useEffect(
+    () =>
+      onColors(() => {
+        if (term.current !== null && place.current !== null) term.current.options.theme = themeOf(place.current);
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (term.current === null) return;

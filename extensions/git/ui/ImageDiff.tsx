@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import type { z } from '@harness/extension-api';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { colorsVersion, onColors, type z } from '@harness/extension-api';
 import type { BlobRef } from '../shared.ts';
 import type { GitUi } from './Page.tsx';
 
@@ -173,9 +173,10 @@ export function ImageDiff({ api, path, old, now }: { api: GitUi; path: string; o
   const after = useImage(now, path);
   const both = before.image !== null && after.image !== null;
   const [difference, setDifference] = useState<Loaded | null>(null);
+  const scheme = useSyncExternalStore(onColors, colorsVersion);
   useEffect(() => {
     setDifference(mode === 'difference' && before.image !== null && after.image !== null ? differenceOf(before.image, after.image) : null);
-  }, [mode, before.image, after.image]);
+  }, [mode, before.image, after.image, scheme]);
   const swipe = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.buttons !== 1) return;
     const box = event.currentTarget.getBoundingClientRect();

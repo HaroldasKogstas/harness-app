@@ -710,7 +710,7 @@ test('the top Module: the first character in the search box runs the search comm
   fireEvent.click(screen.getByRole('button', { name: 'Fork tree' }));
   expect(engine.sent).toContainEqual({ type: 'tab-page', page: { id: 'fork-tree.main' }, newTab: false });
   expect(within(screen.getByTestId('page-buttons')).queryByRole('button', { name: 'Fork tree' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+  fireEvent.click(within(screen.getByTestId('page-buttons')).getByRole('button', { name: 'Settings' }));
   expect(within(screen.getByTestId('page')).getByRole('heading', { name: 'Settings' })).toBeTruthy();
   expect(screen.getAllByRole('tab')[0]?.textContent).toBe('Settings');
   const history = (): string[] => engine.sent.flatMap((message) => (message.type === 'history' ? [message.to] : []));
@@ -1168,11 +1168,11 @@ test('an Extension setting goes to settings.json through the nested extensionSet
     }),
   };
   const engine = startApp([fees]);
-  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy());
+  await vi.waitFor(() => expect(within(screen.getByTestId('page-buttons')).getByRole('button', { name: 'Settings' })).toBeTruthy());
   engine.deliver({ type: 'settings', settings: { ...pageSettings(defaultSettings), extensionSettings: { fees: { fee: -1 }, other: { kept: true } } } });
   await vi.waitFor(() => expect(screen.getByText(/settings.json has a bad Extension value/).textContent).toContain('extensionSettings.fees.fee'));
 
-  fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+  fireEvent.click(within(screen.getByTestId('page-buttons')).getByRole('button', { name: 'Settings' }));
   fireEvent.click(within(screen.getByTestId('page')).getByRole('button', { name: 'Fees' }));
   fireEvent.click(await within(screen.getByTestId('page')).findByRole('button', { name: 'Set the fee' }));
   expect(engine.sent.filter((message) => message.type === 'settings-change')).toEqual([{ type: 'settings-change', key: 'extensionSettings', value: { fees: { fee: 5 }, other: { kept: true } } }]);

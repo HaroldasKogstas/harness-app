@@ -46,9 +46,13 @@ test('the Map, the Timeline, and the Modules show by default, "Add module" adds 
 
     const strip = await page.getByTestId('tab-strip').boundingBox();
     const button = await hide.boundingBox();
+    const settings = await page.getByTestId('top-settings').boundingBox();
     const windowButtons = await page.getByTestId('window-buttons').boundingBox();
-    expect((windowButtons?.x ?? 0) - (button?.x ?? 0) - (button?.width ?? 0)).toBeGreaterThanOrEqual(0);
-    expect((windowButtons?.x ?? 0) - (button?.x ?? 0) - (button?.width ?? 0)).toBeLessThan(10);
+    expect((windowButtons?.x ?? 0) - (settings?.x ?? 0) - (settings?.width ?? 0)).toBeGreaterThanOrEqual(0);
+    expect((windowButtons?.x ?? 0) - (settings?.x ?? 0) - (settings?.width ?? 0)).toBeLessThan(10);
+    expect((settings?.x ?? 0) - (button?.x ?? 0) - (button?.width ?? 0)).toBeGreaterThanOrEqual(0);
+    expect((settings?.x ?? 0) - (button?.x ?? 0) - (button?.width ?? 0)).toBeLessThan(10);
+    expect((settings?.y ?? 0) + (settings?.height ?? 0)).toBeLessThanOrEqual((strip?.y ?? 0) + (strip?.height ?? 0));
     expect((button?.y ?? 0) + (button?.height ?? 0)).toBeLessThanOrEqual((strip?.y ?? 0) + (strip?.height ?? 0));
 
     await hide.click();

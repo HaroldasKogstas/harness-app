@@ -65,6 +65,27 @@ export function useOpenToRoom(ref: RefObject<HTMLElement | null>, prefer: 'up' |
   });
 }
 
+export function useRoomAbove(ref: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const anchor = element?.offsetParent;
+    if (element == null || !(anchor instanceof HTMLElement)) return;
+    const zoom = zoomOf(element);
+    element.style.maxHeight = '';
+    const style = getComputedStyle(element);
+    const cap = parseFloat(style.maxHeight);
+    const gap = parseFloat(style.marginBottom) * zoom;
+    let top = margin;
+    for (let node = anchor.parentElement; node !== null; node = node.parentElement) {
+      const nodeStyle = getComputedStyle(node);
+      if (nodeStyle.overflowY !== 'visible') top = Math.max(top, node.getBoundingClientRect().top + margin);
+      if (nodeStyle.position === 'fixed') break;
+    }
+    const room = Math.max(0, (anchor.getBoundingClientRect().top - gap - top) / zoom);
+    element.style.maxHeight = `${Number.isNaN(cap) ? room : Math.min(cap, room)}px`;
+  });
+}
+
 export function useCloseOnLeave(ref: RefObject<HTMLElement | null>, onClose: () => void): void {
   useEffect(() => {
     const scrolled = (event: Event): void => {

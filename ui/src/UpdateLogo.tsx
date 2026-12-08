@@ -2,7 +2,7 @@ import { createContext, use, useEffect, useRef, useState, type ReactNode } from 
 import type { BuildsView } from '@harness/protocol/builds';
 import { Dialog } from './Dialog.tsx';
 import { Icon } from './icons.tsx';
-import { runningVersion, stepNames, updateNowText, versionText } from './SettingsPage.tsx';
+import { newerText, runningVersion, stepNames, updateNowText, WhatsNew } from './SettingsPage.tsx';
 
 const shortestSearchMs = 1000;
 const noteMs = 4000;
@@ -81,7 +81,7 @@ export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, children }: 
   const title = running
     ? `Updating: ${update?.step != null ? stepNames[update.step] : 'download'}…`
     : newer !== null
-      ? `Update ready: ${versionText(newer)}, with ${changesText(newer.count)}. Click to update.`
+      ? `Update ready: ${newerText(newer, update?.version)}, with ${changesText(newer.count)}. Click to update.`
       : 'Update ready. Click to update.';
   const value: LogoUpdate = { searching, upToDate, ready, running, title, failed, ask: () => setAsking(true), openUpdates: onOpenUpdates, dismiss };
   return (
@@ -93,7 +93,7 @@ export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, children }: 
           onClose={() => setAsking(false)}
           footer={
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => setAsking(false)}>
+              <button type="button" className="btn btn-secondary" autoFocus onClick={() => setAsking(false)}>
                 Not now
               </button>
               <button
@@ -111,7 +111,9 @@ export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, children }: 
           }
         >
           <p>Version that runs: {runningVersion(view)}.</p>
-          <p>New version: {newer === null ? 'ready' : `${versionText(newer)}, with ${changesText(newer.count)}`}.</p>
+          <p>
+            New version: {newer === null ? 'ready' : `${newerText(newer, update?.version)}, with ${changesText(newer.count)}`}. <WhatsNew update={update} />
+          </p>
           <p className="text-muted">{updateNowText}</p>
         </Dialog>
       )}

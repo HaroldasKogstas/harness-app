@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { draftText, type Draft } from '@harness/protocol/draft';
 import { matchRank, type SlashCommand } from '@harness/protocol/slash';
+import { useRoomAbove } from './float.ts';
 
 export type MenuCommand = SlashCommand & { skill: boolean };
 
@@ -65,11 +66,13 @@ export function CommandText({ text, commands }: { text: string; commands: readon
 
 export function SlashMenu({ rows, selected, footer, onPick }: { rows: readonly MenuCommand[]; selected: number; footer?: ReactNode; onPick(index: number): void }) {
   const list = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  useRoomAbove(frame);
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [selected, rows]);
   return (
-    <div className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
+    <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
       <div ref={list} role="listbox" aria-label="Commands" className="min-h-0 overflow-y-auto py-1">
         {rows.map((row, index) => (
           <div

@@ -34,6 +34,7 @@ export type DeletesOptions = {
     olderFiles(sessionId: string): readonly string[];
     forks(sessionId: string): readonly string[];
     relist(sessionId: string): void;
+    removing?(files: readonly string[]): () => void;
   };
   refusal(sessionId: string): string | null;
   storageRefusal?(sessionId: string): string | null;
@@ -151,7 +152,8 @@ export function createDeletes(options: DeletesOptions): Deletes {
     };
     const first = await move(side, 'The Recycle Bin did not take every file, so the transcript stays.');
     if (first !== null) return first;
-    const last = await move(transcripts, 'The Recycle Bin did not take the transcript.');
+    const removed = options.sessions.removing?.(transcripts);
+    const last = await move(transcripts, 'The Recycle Bin did not take the transcript.').finally(() => removed?.());
     if (last !== null) return last;
     record.run(sessionId, now());
     if (link?.kind === 'fork')

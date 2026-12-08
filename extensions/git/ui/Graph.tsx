@@ -27,7 +27,8 @@ function edgePath(from: number, to: number, kind: number, height: number): strin
   const [a, b] = [x(from), x(to)];
   if (kind === 1) return a === b ? `M${a} 0V${mid}` : `M${a} 0Q${a} ${mid} ${b} ${mid}`;
   if (kind === 2) return a === b ? `M${a} ${mid}V${height}` : `M${a} ${mid}Q${b} ${mid} ${b} ${height}`;
-  return a === b ? `M${a} 0V${height}` : `M${a} 0C${a} ${mid} ${b} ${mid} ${b} ${height}`;
+  const bend = (mid + height) / 2;
+  return a === b ? `M${a} 0V${height}` : `M${a} 0V${mid}C${a} ${bend} ${b} ${bend} ${b} ${height}`;
 }
 
 export function Graph({ row, height, fold }: { row: LogRow; height: number; fold?: boolean }) {
@@ -39,8 +40,7 @@ export function Graph({ row, height, fold }: { row: LogRow; height: number; fold
   const merge = row.parents.length > 1;
   const dashed = row.behind || row.kind === 'lost';
   let node;
-  if (row.kind === 'stash') node = <rect x={cx - 3.5} y={mid - 3.5} width={7} height={7} rx={1.5} strokeWidth={1.5} stroke="currentColor" className="fill-glass" />;
-  else if (merge && fold !== undefined)
+  if (merge && fold !== undefined)
     node = (
       <>
         <circle data-testid="merge-handle" cx={cx} cy={mid} r={5.5} stroke="currentColor" strokeWidth={1.5} strokeDasharray={dashed ? '2.2 1.6' : undefined} className="fill-glass" />

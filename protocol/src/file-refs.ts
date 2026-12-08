@@ -2,6 +2,12 @@ const barePath = /(?<![\w:\\/.~%$-])(?:[A-Za-z]:[\\/]|(?:%[A-Za-z_]\w*%|\$env:[A
 
 const bareName = /(?<![\w:\\/.~@#-])[\w-][\w.-]*\.[A-Za-z]\w*(?![\w\\/@-])/g;
 
+const picturePath = /(?<![\w:\\/.~%$-])(?:[A-Za-z]:[\\/]|%[A-Za-z_]\w*%[\\/]|\$env:[A-Za-z_]\w*[\\/]|~[\\/]|\/(?:[A-Za-z]|tmp)\/)[^\n\r<>"|*?:`]*?\.(?:png|jpe?g|gif|webp|bmp|avif)(?![\w-]|\.\w)/gi;
+
+export function picturePathsOf(text: string): Array<{ index: number; text: string }> {
+  return [...text.matchAll(picturePath)].map((match) => ({ index: match.index, text: match[0] }));
+}
+
 export function barePathsOf(text: string): Array<{ index: number; text: string }> {
   return [...text.matchAll(barePath)].flatMap((match) => {
     const value = match[0].replace(/[.,;:!?)\]}]+$/, '');

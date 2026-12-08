@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { cacheMs, keepWarmPing, keepWarmText, type KeepWarmView } from '@harness/protocol/keep-warm';
+import { cacheMs, keepWarmPing, keepWarmText, type KeepWarmView, type WarmCandidate, type WarmCause, type WarmSwitch } from '@harness/protocol/keep-warm';
 import { limitMark, limitWait } from './keep-going.ts';
 import { callEach } from './listeners.ts';
 
@@ -34,6 +34,14 @@ export type PingUsage = { cache_read_input_tokens?: number | null; cache_creatio
 
 export const coldPing = (usage: PingUsage): boolean => (usage.cache_creation_input_tokens ?? 0) > (usage.cache_read_input_tokens ?? 0);
 
+export type CacheFacts = { sessionId: string; cacheAt: number | null; size: number; held: boolean };
+
+export function warmCandidates(facts: readonly CacheFacts[], on: (sessionId: string) => boolean, at: number): WarmCandidate[] {
+  return facts
+    .flatMap(({ sessionId, cacheAt, size, held }) => (held || on(sessionId) || cacheAt === null || at - cacheAt >= cacheMs - lateMs ? [] : [{ sessionId, cacheAt, size }]))
+    .sort((a, b) => a.cacheAt - b.cacheAt);
+}
+
 export type KeepWarmOptions = {
   db: DatabaseSync;
   now?: () => number;
@@ -46,17 +54,21 @@ export type KeepWarmOptions = {
   onStopped(sessionId: string): void;
   known?(sessionId: string): boolean;
   nameOf?(sessionId: string): string | null;
+  recent?(): Promise<CacheFacts[]>;
 };
 
 export type KeepWarm = {
   on(sessionId: string): boolean;
-  set(sessionId: string, on: boolean, hours?: number, minutes?: number): void;
+  set(sessionId: string, on: boolean, hours?: number, minutes?: number, cause?: WarmCause): void;
+  switches(sessionId: string): WarmSwitch[];
+  onSwitch(listener: (sessionId: string) => void): () => void;
   views(): Record<string, KeepWarmView>;
   quiet(sessionId: string): boolean;
   result(sessionId: string, usage: PingUsage, failed?: boolean): void;
   edge(sessionId: string, edge: 'tools' | 'end'): void;
   tick(): Promise<void>;
   request(input: unknown): Promise<{ ok: boolean; text: string }>;
+  candidates(): Promise<WarmCandidate[]>;
   subscribe(listener: (views: Record<string, KeepWarmView>) => void): () => void;
 };
 
@@ -73,6 +85,9 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
   const select = db.prepare('SELECT session_id, until_at, minutes FROM keep_warm');
   const insert = db.prepare('INSERT INTO keep_warm (session_id, until_at, minutes, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET until_at = excluded.until_at, minutes = excluded.minutes, set_at = excluded.set_at');
   const remove = db.prepare('DELETE FROM keep_warm WHERE session_id = ?');
+  const record = db.prepare('INSERT INTO keep_warm_events (session_id, at, kind, until_at, minutes, cause) VALUES (?, ?, ?, ?, ?, ?)');
+  const events = db.prepare('SELECT id, at, kind, until_at, minutes, cause FROM keep_warm_events WHERE session_id = ? ORDER BY at, id');
+  const switchListeners = new Set<(sessionId: string) => void>();
   const pings = new Map<string, number>();
   const sentAt = new Map<string, number>();
   const colds = new Map<string, number>();
@@ -92,6 +107,15 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
     callEach(listeners, [next]);
   }
 
+  function log(sessionId: string, at: number, on: boolean, until: number | null, minutes: number | null, cause: WarmCause): void {
+    record.run(sessionId, at, on ? 'on' : 'off', until, minutes, cause);
+    callEach(switchListeners, [sessionId]);
+  }
+
+  function off(sessionId: string, at: number, cause: WarmCause): void {
+    if (Number(remove.run(sessionId).changes) > 0) log(sessionId, at, false, null, null, cause);
+  }
+
   function forget(sessionId: string): void {
     colds.delete(sessionId);
     pings.delete(sessionId);
@@ -104,7 +128,7 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
     const next: Record<string, KeepWarmView> = {};
     for (const [sessionId, row] of switches) {
       if (row.until <= at) {
-        remove.run(sessionId);
+        off(sessionId, row.until, 'ended');
         forget(sessionId);
         continue;
       }
@@ -131,12 +155,16 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
     return chain;
   }
 
-  function set(sessionId: string, on: boolean, hours?: number, minutes?: number): void {
+  function set(sessionId: string, on: boolean, hours?: number, minutes?: number, cause: WarmCause = 'you'): void {
+    const at = now();
     if (on) {
-      const at = now();
       const defaults = options.settings();
-      insert.run(sessionId, at + Math.round((hours ?? defaults.hours) * 60) * 60_000, minutes ?? defaults.minutes, at);
-    } else remove.run(sessionId);
+      const until = at + Math.round((hours ?? defaults.hours) * 60) * 60_000;
+      const every = minutes ?? defaults.minutes;
+      const before = rows().get(sessionId);
+      insert.run(sessionId, until, every, at);
+      if (before?.until !== until || before.minutes !== every) log(sessionId, at, true, until, every, cause);
+    } else off(sessionId, at, cause);
     switches = rows();
     forget(sessionId);
     void tick();
@@ -147,7 +175,7 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
     if (!parsed.success) return { ok: false, text: 'The request is not valid. How long: 1 minute to 168 hours. Interval: 1 to 59 minutes.' };
     const { action, sessionId, hours, minutes } = parsed.data;
     if (options.known?.(sessionId) === false) return { ok: false, text: `No Session has the ID ${sessionId}.` };
-    if (action !== 'status') set(sessionId, action === 'on', hours, minutes);
+    if (action !== 'status') set(sessionId, action === 'on', hours, minutes, 'agent');
     await tick();
     const name = options.nameOf?.(sessionId) ?? null;
     return { ok: true, text: `${name === null ? `Session ${sessionId}` : `Session "${name}" (${sessionId})`}: ${keepWarmText(current[sessionId], now())}` };
@@ -156,6 +184,19 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
   return {
     on: (sessionId) => switches.has(sessionId),
     set,
+    switches: (sessionId) =>
+      events.all(sessionId).map((row) => ({
+        id: Number(row.id),
+        at: Number(row.at),
+        on: row.kind === 'on',
+        until: row.until_at === null ? null : Number(row.until_at),
+        minutes: row.minutes === null ? null : Number(row.minutes),
+        cause: typeof row.cause === 'string' ? (row.cause as WarmCause) : null,
+      })),
+    onSwitch(listener) {
+      switchListeners.add(listener);
+      return () => switchListeners.delete(listener);
+    },
     views: () => current,
     quiet: (sessionId) => pings.has(sessionId),
     result(sessionId, usage, failed = false) {
@@ -167,7 +208,7 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
       const count = (colds.get(sessionId) ?? 0) + 1;
       colds.set(sessionId, count);
       if (count < coldsToStop) return;
-      set(sessionId, false);
+      set(sessionId, false, undefined, undefined, 'cold');
       options.onStopped(sessionId);
     },
     edge(sessionId, edge) {
@@ -175,6 +216,11 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
     },
     tick,
     request,
+    async candidates() {
+      const facts = (await options.recent?.()) ?? [];
+      switches = rows();
+      return warmCandidates(facts, (sessionId) => switches.has(sessionId), now());
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

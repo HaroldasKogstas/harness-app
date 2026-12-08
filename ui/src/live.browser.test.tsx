@@ -3,9 +3,9 @@ import { afterEach, expect, test } from 'vitest';
 import { commands } from 'vitest/browser';
 import type { SessionState } from '@harness/protocol/sessions';
 import './index.css';
-import { liveLooks } from '@harness/protocol/settings';
+import { liveLooks, taskbarLooks } from '@harness/protocol/settings';
 import { Spinner } from './Spinner.tsx';
-import { StateDot } from './StateDot.tsx';
+import { LogoDot, StateDot } from './StateDot.tsx';
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
@@ -57,6 +57,22 @@ test('the running dot is the live red-orange and the dot that needs you is the a
   expect(getComputedStyle(needs).boxShadow).toContain('0px 0px 0px 2px');
   expect(getComputedStyle(unread).backgroundColor).toBe('rgb(242, 242, 245)');
   expect(running.getBoundingClientRect().width).toBe(8);
+});
+
+test('the logo dot covers the logo under it in each look, so the logo does not show as a second dot behind the animation', () => {
+  render(
+    <div className="flex">
+      {taskbarLooks.map((look) => (
+        <span key={look} className="logo">
+          <LogoDot look={look} />
+        </span>
+      ))}
+    </div>,
+  );
+  for (const dot of screen.getAllByTestId('logo-dot')) {
+    const style = getComputedStyle(dot);
+    expect(style.backgroundColor).toBe(style.outlineColor);
+  }
 });
 
 test('with reduced motion, the running dot and the spinner are static dots', async () => {

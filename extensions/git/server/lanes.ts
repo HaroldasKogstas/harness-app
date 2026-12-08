@@ -75,10 +75,10 @@ export function createVisibility(options: VisibilityOptions): { see(sha: string,
   };
 }
 
-type Lane = { sha: string; color: number; drawn: boolean };
+type Lane = { sha: string; color: number };
 
 export function createLanes(head: string | null = null): { add(sha: string, parents: readonly string[]): LaneRow } {
-  const lanes: Array<Lane | null> = head === null ? [] : [{ sha: head, color: 0, drawn: false }];
+  const lanes: Array<Lane | null> = [];
   let nextColor = head === null ? 0 : 1;
   const newColor = (): number => nextColor++ % laneColors;
 
@@ -94,33 +94,42 @@ export function createLanes(head: string | null = null): { add(sha: string, pare
         return Math.max(lanes.length, after);
       };
       const node = into[0] ?? free(0);
-      const color = into.length > 0 ? (lanes[node] as Lane).color : newColor();
+      const color = sha === head ? 0 : into.length > 0 ? (lanes[node] as Lane).color : newColor();
       lanes.forEach((lane, index) => {
-        if (lane === null || !lane.drawn) return;
+        if (lane === null) return;
         if (lane.sha === sha) edges.push(index, node, lane.color, 1);
         else edges.push(index, index, lane.color, 0);
       });
       for (const index of into) lanes[index] = null;
       parents.forEach((parent, order) => {
         if (order === 0) {
-          lanes[node] = { sha: parent, color, drawn: true };
+          lanes[node] = { sha: parent, color };
           edges.push(node, node, color, 2);
           return;
         }
         const existing = lanes.findIndex((lane, index) => index !== node && lane?.sha === parent);
         if (existing !== -1) {
-          const lane = lanes[existing] as Lane;
-          lane.drawn = true;
-          edges.push(node, existing, lane.color, 2);
+          edges.push(node, existing, (lanes[existing] as Lane).color, 2);
           return;
         }
         const slot = free(node + 1);
-        const lane = { sha: parent, color: newColor(), drawn: true };
+        const lane = { sha: parent, color: newColor() };
         lanes[slot] = lane;
         edges.push(node, slot, lane.color, 2);
       });
       for (let index = 0; index < lanes.length; index++) if (lanes[index] === undefined) lanes[index] = null;
       while (lanes.length > 0 && lanes.at(-1) === null) lanes.pop();
+      if (lanes.includes(null)) {
+        const column: number[] = [];
+        let used = 0;
+        for (let index = 0; index < lanes.length; index++) {
+          column.push(used);
+          const lane = lanes[index];
+          if (lane != null) lanes[used++] = lane;
+        }
+        lanes.length = used;
+        for (let index = 0; index + 3 < edges.length; index += 4) if (edges[index + 3] !== 1) edges[index + 1] = column[edges[index + 1] as number] as number;
+      }
       return { node, color, edges };
     },
   };

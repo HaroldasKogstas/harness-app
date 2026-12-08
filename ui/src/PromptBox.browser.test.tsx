@@ -509,7 +509,9 @@ test('Down in a long slash menu or @ list keeps the selected row in sight', asyn
   const items = Array.from({ length: 30 }, (_, index) => ({ kind: 'file' as const, label: `file${index}.ts`, insert: `@file${index}.ts` }));
   render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
-      <PromptBox draft={{ parts: [], cursor: 0 }} onSend={vi.fn()} onSave={vi.fn()} commands={commands} mentions={items} onMentions={vi.fn()} />
+      <div style={{ paddingTop: '400px' }}>
+        <PromptBox draft={{ parts: [], cursor: 0 }} onSend={vi.fn()} onSave={vi.fn()} commands={commands} mentions={items} onMentions={vi.fn()} />
+      </div>
     </KeyMap>,
   );
   const inSight = (name: string): boolean => {

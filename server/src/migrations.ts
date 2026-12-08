@@ -138,4 +138,9 @@ export const migrations: Migration[] = [
   { number: 68, sql: ['ALTER TABLE tabs ADD COLUMN closed_group TEXT', 'ALTER TABLE tabs ADD COLUMN closed_index INTEGER'].join('; ') },
   { number: 69, sql: 'CREATE TABLE keep_warm (session_id TEXT PRIMARY KEY, until_at INTEGER NOT NULL, minutes INTEGER NOT NULL, set_at INTEGER NOT NULL)' },
   { number: 70, sql: 'CREATE TABLE tool_sessions (session_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, started_at INTEGER NOT NULL)' },
+  { number: 71, sql: ['CREATE TABLE side_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT, error TEXT, asked_at INTEGER NOT NULL)', 'CREATE INDEX side_chat_session ON side_chat (session_id)'].join('; ') },
+  {
+    number: 72,
+    sql: ['CREATE TABLE keep_warm_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, until_at INTEGER, minutes INTEGER, cause TEXT)', 'CREATE INDEX keep_warm_events_session ON keep_warm_events (session_id)'].join('; '),
+  },
 ];

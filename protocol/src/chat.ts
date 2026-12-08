@@ -3,6 +3,7 @@ import type { ProseWidth, TranscriptView } from './settings.ts';
 import type { PendingWait } from './waits.ts';
 import type { FilePart } from './draft.ts';
 import type { DiffCounts } from './diffs.ts';
+import type { WarmSwitch } from './keep-warm.ts';
 
 export const endTarget = ':end';
 
@@ -10,7 +11,7 @@ export const finalReplyTarget = (direction: 'next' | 'previous', row: string): s
 
 export type ChatThinking = { kind: 'thinking'; id: string; text: string; ms: number | null };
 
-export type ChatNote = { kind: 'note'; id: string; text: string };
+export type ChatNote = { kind: 'note'; id: string; text: string; forYou?: true };
 
 export type SubagentLane = { agentId: string; type: string | null; name: string; uses: number; tokens: number | null; ms: number | null; running: boolean; now: string | null };
 
@@ -69,6 +70,8 @@ export type ChatForkMark = { kind: 'fork-mark'; id: string; source: string; name
 export type ChatForks = { kind: 'forks'; id: string; forks: Array<{ sessionId: string; name: string }> };
 
 export type ChatKeepWarm = { kind: 'keep-warm'; id: string; time: string | null; cacheRead: number | null; cacheWrite: number | null };
+
+export type ChatWarmSwitch = { kind: 'warm-switch'; id: string } & Omit<WarmSwitch, 'id'>;
 
 export type ChatFocus = { id: number; row: string; offset: number | null; open: boolean; folds?: string[]; mark?: string };
 
@@ -138,6 +141,7 @@ export type ChatRow =
   | ChatForkMark
   | ChatForks
   | ChatKeepWarm
+  | ChatWarmSwitch
   | ChatLine;
 
 export type ChatModel = { start: string | null; version: string | null; branch: string | null; rows: ChatRow[]; tasks: ChatTask[] };

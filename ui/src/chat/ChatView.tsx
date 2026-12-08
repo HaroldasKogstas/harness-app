@@ -14,11 +14,13 @@ import { useKeyPart } from '../keys.tsx';
 import { zoomOf } from '../float.ts';
 import { formatTime } from './format.ts';
 import { Turn } from './Turn.tsx';
+import { WarmSwitch } from './WarmSwitch.tsx';
 import { TaskList } from './TaskList.tsx';
 import { ActivityLine, activityState, type TaskActions } from './Activity.tsx';
 import { FindBar, useFindMarks, useFinder } from './Find.tsx';
 import { Wait } from '../Wait.tsx';
 import { GlyphWater, ThinkingVideo } from '../GlyphWater.tsx';
+import { LocalNotices, noticeAnchors, placeNotices, type Notice as LocalNotice, type PlacedNotices } from './LocalNotices.tsx';
 import type { MenuCommand } from '../SlashMenu.tsx';
 
 const latestAfter = 500;
@@ -120,7 +122,11 @@ export function lastErrorNotice(rows: readonly ChatRow[]): string | null {
   return null;
 }
 
-const shownRows = (rows: readonly ChatRow[], view: TranscriptView): ChatRow[] => rows.filter((row) => row.kind !== 'line' && (row.kind !== 'hooks' || foldTable[view].hooks));
+const rowShown = (row: ChatRow, view: TranscriptView): boolean => row.kind !== 'line' && (row.kind !== 'hooks' || foldTable[view].hooks) && (row.kind !== 'warm-switch' || view === 'verbose');
+
+const shownRows = (rows: readonly ChatRow[], view: TranscriptView): ChatRow[] => rows.filter((row) => rowShown(row, view));
+
+const noNotices: readonly LocalNotice[] = [];
 
 function SidePath({ row }: { row: ChatSidePath }) {
   const { view } = useContext(ChatContext);
@@ -149,12 +155,12 @@ function SidePath({ row }: { row: ChatSidePath }) {
   );
 }
 
-function Row({ row, live, overlay }: { row: ChatRow; live: boolean; overlay: ChatLive | null }) {
+function Row({ row, live, overlay, inside }: { row: ChatRow; live: boolean; overlay: ChatLive | null; inside?: ReactNode }) {
   switch (row.kind) {
     case 'prompt':
       return <Prompt prompt={row} />;
     case 'turn':
-      return <Turn turn={row} live={live} overlay={overlay} />;
+      return <Turn turn={row} live={live} overlay={overlay} inside={inside} />;
     case 'command':
       return <Command row={row} />;
     case 'shell':
@@ -183,6 +189,8 @@ function Row({ row, live, overlay }: { row: ChatRow; live: boolean; overlay: Cha
       return <Forks row={row} />;
     case 'keep-warm':
       return <KeepWarm row={row} />;
+    case 'warm-switch':
+      return <WarmSwitch row={row} />;
     default:
       return null;
   }
@@ -195,6 +203,8 @@ export function ChatView({
   banner,
   cover,
   tail,
+  notices = noNotices,
+  onNotice,
   replies,
   headerItems,
   strip,
@@ -228,6 +238,8 @@ export function ChatView({
   banner?: ReactNode;
   cover?: ReactNode;
   tail?: ReactNode;
+  notices?: readonly LocalNotice[];
+  onNotice?: (sessionId: string, id: number) => void;
   replies?: { current: string[] };
   headerItems?: ReactNode;
   strip?: (tasks: readonly ChatTask[]) => ReactNode;
@@ -267,9 +279,7 @@ export function ChatView({
     },
     () => {
       const top = scroller.current?.getBoundingClientRect().top ?? 0;
-      const shown = topRows();
-      const at = shown.findIndex((item) => item.getBoundingClientRect().bottom > top);
-      return at < 0 ? shown.length : at;
+      return topRows().find((item) => item.getBoundingClientRect().bottom > top)?.dataset.row ?? null;
     },
   );
   const session = useKeyPart('Session view', {
@@ -354,10 +364,22 @@ export function ChatView({
   const [latest, setLatest] = useState(false);
   const listed = chat === undefined ? [] : chat.order.flatMap((id) => chat.rows.get(id) ?? []);
   const overlay = chat?.live ?? null;
-  const rows = overlay !== null && listed.findLast((row) => row.kind !== 'hooks')?.kind !== 'turn' ? [...listed, startingTurn] : listed;
+  const starting = overlay !== null && listed.findLast((row) => row.kind !== 'hooks' && row.kind !== 'warm-switch')?.kind !== 'turn';
+  const rows = starting ? [...listed, startingTurn] : listed;
   if (replies !== undefined) replies.current = listed.flatMap((row) => (row.kind === 'turn' && row.reply !== '' ? [row.reply] : []));
   const lastTurn = rows.findLast((row) => row.kind === 'turn');
   const liveId = lastTurn?.kind === 'turn' && lastTurn.end === null ? lastTurn.id : null;
+  const open = lastTurn?.kind === 'turn' && lastTurn.id === liveId && lastTurn.reply === '' && (overlay?.reply ?? '') === '' ? liveId : null;
+  const shown = (list: readonly LocalNotice[]): LocalNotice[] => list.filter((item) => view !== 'verbose' || item.warm !== true);
+  const placed = [
+    ...placeNotices(listed, notices, noticeAnchors, chat !== undefined && !starting, open, (row) => rowShown(row, view)).flatMap((item): Array<PlacedNotices<ChatRow>> => {
+      if ('notices' in item) return shown(item.notices).length === 0 ? [] : [{ ...item, notices: shown(item.notices) }];
+      const { inside, ...rest } = item;
+      return [inside === undefined || shown(inside).length === 0 ? rest : { ...rest, inside: shown(inside) }];
+    }),
+    ...(starting ? [{ row: startingTurn }] : []),
+  ];
+  const noticeBox = (list: LocalNotice[], key?: string): ReactNode => <LocalNotices key={key} notices={list} {...(onNotice === undefined ? {} : { onAction: (id: number) => onNotice(sessionId, id) })} />;
   const endLoaded = rows.at(-1)?.kind !== 'gap';
   const activity = chat === undefined ? null : activityState(lastTurn?.kind === 'turn' && lastTurn.id === liveId ? lastTurn : overlay === null ? null : startingTurn, overlay, chat.tasks, chat.background);
   const videoBehind = thinkingVideo === 'background' && activity?.kind === 'turn';
@@ -523,6 +545,7 @@ export function ChatView({
         event.preventDefault();
         drop.current([...event.dataTransfer.files]);
       }}
+      data-chat-view=""
       className={`relative flex min-h-0 flex-col ${compact ? 'flex-none' : 'flex-1'} ${videoBehind ? 'chat-video' : ''}`}
     >
       {videoBehind && <ThinkingVideo fit={thinkingVideoFit} className="glyph-water-late" />}
@@ -573,11 +596,17 @@ export function ChatView({
               </p>
             )}
             {chat?.header != null && rows[0]?.kind !== 'gap' && <FirstRow header={chat.header} />}
-            {shownRows(rows, view).map((row) => (
-              <div key={row.id} data-row={row.id} className="flex min-w-0 flex-col">
-                <Row row={row} live={row.id === liveId} overlay={row.id === liveId ? overlay : null} />
-              </div>
-            ))}
+            {placed.map((item) =>
+              'notices' in item ? (
+                noticeBox(item.notices, item.key)
+              ) : (
+                rowShown(item.row, view) && (
+                  <div key={item.row.id} data-row={item.row.id} className="flex min-w-0 flex-col">
+                    <Row row={item.row} live={item.row.id === liveId} overlay={item.row.id === liveId ? overlay : null} {...('inside' in item && item.inside !== undefined ? { inside: noticeBox(item.inside) } : {})} />
+                  </div>
+                )
+              ),
+            )}
             {tail}
           </div>
         </div>

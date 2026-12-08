@@ -1,0 +1,25 @@
+const longChars = 200;
+const longLines = 2;
+
+function proseLines(text: string): string[] {
+  const lines: string[] = [];
+  let code = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) code = !code;
+    else if (!code) lines.push(line.replace(/`[^`\n]*`/g, ''));
+  }
+  return lines;
+}
+
+const asks = (line: string): boolean => /\?[)\]"'*_”’]*(\s|$)/.test(line);
+const listItem = (line: string): boolean => /^\s*([-*+]|\d+[.)])\s+\S/.test(line);
+const tableRule = (line: string): boolean => line.includes('|') && line.includes('-') && /^[\s|:-]+$/.test(line);
+const heading = (line: string): boolean => /^\s{0,3}#{1,6}\s+\S/.test(line);
+
+export function isForYou(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length > longChars) return true;
+  if (trimmed.split(/\r?\n/).filter((line) => line.trim() !== '').length > longLines) return true;
+  const lines = proseLines(trimmed);
+  return lines.some((line) => asks(line) || tableRule(line) || heading(line)) || lines.filter(listItem).length >= 2;
+}

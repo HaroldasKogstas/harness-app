@@ -79,6 +79,7 @@ const coreRows = [
   { action: 'history.forward', title: 'Forward', keys: ['Ctrl+Shift+-', 'Alt+Shift+Right'], context: 'Whole window', terminal: 'program' },
   { action: 'history.forward', title: 'Forward', keys: ['Mouse5'], context: 'Whole window', terminal: 'kept' },
   { action: 'session.menu', title: 'The Session menu of the active Session', keys: ['Alt+Enter'], context: 'Whole window', terminal: 'program' },
+  { action: 'session.sideChat', title: 'Open the Side chat of the active Session, and put the caret in its field', keys: ['Ctrl+Shift+/'], context: 'Whole window', terminal: 'program' },
   { action: 'session.markRead', title: 'Mark the Session as read: the selected row with the focus in the Sidebar, else the Session of the active Tab. An error or a cut-off stops to need you.', keys: ['Alt+Shift+R'], context: 'Whole window', terminal: 'program' },
   { action: 'rail.toggle', title: 'Show or hide the Session rail', keys: ['Ctrl+Shift+]'], context: 'Whole window', terminal: 'kept' },
   { action: 'sidebar.toggle', title: 'Show or hide the Sidebar', keys: ['Ctrl+Shift+['], context: 'Whole window', terminal: 'kept' },

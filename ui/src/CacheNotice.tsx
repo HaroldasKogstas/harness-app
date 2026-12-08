@@ -1,13 +1,7 @@
 import { useEffect, useState } from 'react';
 import { cacheMs, cacheNoticeMs, keepWarmText, type KeepWarmView } from '@harness/protocol/keep-warm';
 import { tokens } from './PromptRow.tsx';
-
-const urgentMs = 2 * 60_000;
-
-const clockOf = (ms: number): string => {
-  const seconds = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-};
+import { cacheClock, urgentMs } from './warmFace.ts';
 
 const box = 'rounded-[3px] border border-line2 bg-raised px-3 py-1.5 text-[12.5px] text-muted';
 
@@ -47,7 +41,7 @@ export function CacheNotice({ cacheAt, size, warm, onKeepWarm }: { cacheAt: numb
       <p className="min-w-0 flex-1">
         The cache of this Session ends in{' '}
         <b data-testid="cache-left" className={`font-mono font-semibold tabular-nums ${left <= urgentMs ? 'text-red' : 'text-text'}`}>
-          {clockOf(left)}
+          {cacheClock(left)}
         </b>
         . After that, the next Prompt reads its {context} tokens of context with no cache.{warm?.blocked == null ? '' : ` Keep warm sends no ping: ${warm.blocked}.`}
       </p>

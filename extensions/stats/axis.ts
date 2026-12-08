@@ -25,6 +25,12 @@ export function slotsOf(starts: readonly number[], range: { from: number; to: nu
   return slots;
 }
 
+export type ChartFirst = { range: string; per: Per; first: number | null };
+
+export function sharedStarts(mine: { range: string; per: Per }, other: ChartFirst | null): number[] {
+  return mine.range === 'all' && other !== null && other.range === 'all' && mine.per === other.per && other.first !== null ? [other.first] : [];
+}
+
 export function needsYear(slots: readonly number[], now: number): boolean {
   const years = new Set([...slots, now].map((start) => new Date(start).getFullYear()));
   return years.size > 1;

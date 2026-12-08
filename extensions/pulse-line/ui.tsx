@@ -1,33 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { defineUi, type FitRowProps, type MenuEntry, type ModuleProps } from '@harness/extension-api';
+import { colorEntry as paletteEntry, cssColor, defineUi, type FitRowProps, type MenuEntry, type ModuleProps } from '@harness/extension-api';
 import { drawChart, drawPulse, timeOf, valueAt, type PulseLine } from './draw.ts';
 import { drawGrid } from './grid.ts';
 import { shared, type Legend, type Overlap, type PulseView } from './shared.ts';
+import { useSyncExternalStore } from 'react';
+import { colorsVersion, onColors } from '@harness/extension-api';
 
 const pulsePath = 'M3 12h4l3-8 4 16 3-8h4';
 const reducedQuery = '(prefers-reduced-motion: reduce)';
 const sessionDefault = '--model-2';
 const allDefault = '--red';
-const palette = [
-  { value: '--acc', name: 'Orange' },
-  { value: '--model-2', name: 'Amber' },
-  { value: '--red', name: 'Red' },
-  { value: '--model-7', name: 'Pink' },
-  { value: '--model-5', name: 'Violet' },
-  { value: '--chart-1', name: 'Blue' },
-  { value: '--model-4', name: 'Teal' },
-  { value: '--green', name: 'Green' },
-];
 
 type ColorSetting = 'sessionColor' | 'allColor';
 type ScaleSetting = 'sessionScale' | 'allScale';
-
-const colorName = (value: string): string => palette.find((each) => each.value === value)?.name ?? value;
-const cssColor = (value: string): string => (value.startsWith('--') ? `var(${value})` : value);
-const hexOf = (text: string): string | null => {
-  const match = /^#?([0-9a-f]{6})$/i.exec(text.trim());
-  return match?.[1] === undefined ? null : `#${match[1].toLowerCase()}`;
-};
 
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia(reducedQuery).matches);
@@ -62,6 +47,7 @@ function useCanvas(lines: readonly PulseLine[], chart: boolean, overlap: Overlap
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const reduced = useReducedMotion();
   const shown = useShown(canvas);
+  const scheme = useSyncExternalStore(onColors, colorsVersion);
   useEffect(() => {
     const element = canvas.current;
     if (element === null || !shown) return;
@@ -80,7 +66,7 @@ function useCanvas(lines: readonly PulseLine[], chart: boolean, overlap: Overlap
       cancelAnimationFrame(frame);
       resize?.disconnect();
     };
-  }, [lines, chart, overlap, scale, shown, reduced]);
+  }, [lines, chart, overlap, scale, shown, reduced, scheme]);
   return canvas;
 }
 
@@ -117,6 +103,7 @@ const valueLine = `ml-auto min-w-0 overflow-hidden text-ellipsis whitespace-pre 
 
 function GridCanvas() {
   const canvas = useRef<HTMLCanvasElement | null>(null);
+  const scheme = useSyncExternalStore(onColors, colorsVersion);
   useEffect(() => {
     const element = canvas.current;
     if (element === null) return;
@@ -125,7 +112,7 @@ function GridCanvas() {
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(draw) : null;
     resize?.observe(element);
     return () => resize?.disconnect();
-  }, []);
+  }, [scheme]);
   return <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 h-full w-full" />;
 }
 
@@ -185,14 +172,7 @@ export default defineUi(shared, (api) => {
   const setColor = (setting: ColorSetting, value: string): void => api.setSetting(setting, value === defaults[setting] ? undefined : value);
   const setLegend = (value: Legend): void => api.setSetting('legend', value === legendDefault ? undefined : value);
 
-  const colorEntry = (setting: ColorSetting, title: string, value: string): MenuEntry => ({
-    id: setting,
-    label: `${title}: ${colorName(value)}`,
-    items: [
-      ...palette.map((each) => ({ id: `${setting}-${each.value}`, label: each.value === defaults[setting] ? `${each.name} (default)` : each.name, checked: each.value === value, run: () => setColor(setting, each.value) })),
-      { id: `${setting}-other`, label: 'Other color…', checked: !palette.some((each) => each.value === value), run: () => api.openSettings(api.name) },
-    ],
-  });
+  const colorEntry = (setting: ColorSetting, title: string, value: string): MenuEntry => paletteEntry({ id: setting, label: title, value, fallback: defaults[setting], onPick: (next) => setColor(setting, next), onOther: () => api.openSettings(api.name) });
 
   const scaleEntry = (setting: ScaleSetting): MenuEntry => {
     const on = api.getSetting(setting) ?? true;
@@ -293,31 +273,7 @@ export default defineUi(shared, (api) => {
   }
 
   function ColorRow({ setting, title }: { setting: ColorSetting; title: string }) {
-    const value = api.useSetting(setting) ?? defaults[setting];
-    const [text, setText] = useState(value.startsWith('#') ? value : '');
-    useEffect(() => setText((current) => (value.startsWith('#') ? (hexOf(current) === value ? current : value) : '')), [value]);
-    const type = (next: string): void => {
-      setText(next);
-      const hex = hexOf(next);
-      if (hex !== null) setColor(setting, hex);
-    };
-    return (
-      <div className="flex flex-wrap items-center gap-3 py-1.5">
-        <span className="min-w-48">{title}</span>
-        <span role="group" aria-label={title} className="flex items-center gap-1.5">
-          {palette.map((each) => (
-            <button key={each.value} type="button" aria-label={each.name} title={each.name} aria-pressed={each.value === value} onClick={() => setColor(setting, each.value)} className={`size-5 rounded-full ${each.value === value ? 'outline-2 outline-offset-2 outline-text' : ''}`} style={{ background: cssColor(each.value) }} />
-          ))}
-        </span>
-        <input type="text" aria-label={`Other color of ${title}`} placeholder="Other: hex" spellCheck={false} className="field h-7 w-28 font-mono" value={text} onChange={(event) => type(event.target.value)} />
-        {value.startsWith('#') && <span aria-hidden="true" className="size-5 rounded-full outline-2 outline-offset-2 outline-text" style={{ background: value }} />}
-        {value !== defaults[setting] && (
-          <button type="button" aria-label={`Reset ${title}`} className="btn btn-plain text-muted" onClick={() => setColor(setting, defaults[setting])}>
-            Reset
-          </button>
-        )}
-      </div>
-    );
+    return <api.ColorPicker title={title} value={api.useSetting(setting) ?? defaults[setting]} fallback={defaults[setting]} onChange={(value) => setColor(setting, value)} />;
   }
 
   function PulseSettings() {

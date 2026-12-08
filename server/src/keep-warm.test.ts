@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { keepWarmPing } from '@harness/protocol/keep-warm';
-import { coldText, fullText, openKeepWarm, stoppedText, warmStep, workText, type KeepWarmOptions, type WarmFacts } from './keep-warm.ts';
+import { coldText, fullText, openKeepWarm, stoppedText, warmCandidates, warmStep, workText, type KeepWarmOptions, type WarmFacts } from './keep-warm.ts';
 import { migrations } from './migrations.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 
@@ -127,6 +127,50 @@ test('two pings in a row that write most of the context to the cache turn Keep w
   expect(stoppedText).toContain('cache cold');
 });
 
+test('the record holds one row for each change of the switch, with the end time as the time of an end that came while the Harness did not run', async () => {
+  const warm = open();
+  const start = clock;
+  const changes: string[] = [];
+  warm.onSwitch((sessionId) => void changes.push(sessionId));
+  warm.set(id, true, 2);
+  warm.set(id, false);
+  warm.set(id, false);
+  clock += minute;
+  await warm.request({ action: 'on', sessionId: id, hours: 1, minutes: 30 });
+  await warm.request({ action: 'status', sessionId: id });
+
+  const again = open();
+  clock += 3 * hour;
+  await again.tick();
+  await again.tick();
+  again.set(id, false);
+
+  const ping = async (write: number): Promise<void> => {
+    cacheAt = clock;
+    clock += 55 * minute;
+    await again.tick();
+    again.result(id, { cache_read_input_tokens: 0, cache_creation_input_tokens: write });
+    again.edge(id, 'end');
+  };
+  again.set(id, true);
+  const coldStart = clock;
+  await ping(300_000);
+  await ping(300_000);
+  again.set(id, false);
+  await again.tick();
+
+  expect(again.switches(id)).toEqual([
+    { id: 1, at: start, on: true, until: start + 2 * hour, minutes: 55, cause: 'you' },
+    { id: 2, at: start, on: false, until: null, minutes: null, cause: 'you' },
+    { id: 3, at: start + minute, on: true, until: start + minute + hour, minutes: 30, cause: 'agent' },
+    { id: 4, at: start + minute + hour, on: false, until: null, minutes: null, cause: 'ended' },
+    { id: 5, at: coldStart, on: true, until: coldStart + 10 * hour, minutes: 55, cause: 'you' },
+    { id: 6, at: coldStart + 110 * minute, on: false, until: null, minutes: null, cause: 'cold' },
+  ]);
+  expect(changes).toEqual([id, id, id]);
+  expect(again.switches('other')).toEqual([]);
+});
+
 test('a ping Turn that ends with no real reply does not send the next ping at once', async () => {
   const warm = open();
   warm.set(id, true);
@@ -148,4 +192,21 @@ test('the usage of a Turn that is not a ping does not count', async () => {
   warm.result(id, { cache_read_input_tokens: 0, cache_creation_input_tokens: 300_000 });
   warm.result(id, { cache_read_input_tokens: 0, cache_creation_input_tokens: 300_000 });
   expect(warm.on(id)).toBe(true);
+});
+
+test('the dialog lists each Session with a live cache that can take a ping and has Keep warm off, the least time left first', () => {
+  const at = 10 * hour;
+  const facts = [
+    { sessionId: 'fresh', cacheAt: at - 5 * minute, size: 100, held: false },
+    { sessionId: 'old', cacheAt: at - 50 * minute, size: 200, held: false },
+    { sessionId: 'cold', cacheAt: at - 60 * minute, size: 300, held: false },
+    { sessionId: 'almost-cold', cacheAt: at - 59 * minute - 45_000, size: 300, held: false },
+    { sessionId: 'elsewhere', cacheAt: at - 10 * minute, size: 400, held: true },
+    { sessionId: 'warm', cacheAt: at - 10 * minute, size: 500, held: false },
+    { sessionId: 'unknown', cacheAt: null, size: 600, held: false },
+  ];
+  expect(warmCandidates(facts, (sessionId) => sessionId === 'warm', at)).toEqual([
+    { sessionId: 'old', cacheAt: at - 50 * minute, size: 200 },
+    { sessionId: 'fresh', cacheAt: at - 5 * minute, size: 100 },
+  ]);
 });

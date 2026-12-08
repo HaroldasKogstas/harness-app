@@ -6,7 +6,7 @@ import { claudeCodeChoice, fileLinkPrompt, lastUsedChoice, noModels, type Accoun
 import type { DialogKind } from '@harness/protocol/terminals';
 import type { AutostartState } from '@harness/protocol';
 import { mouseRows, type KeyContext, type KeyRow, type TerminalRule } from '@harness/protocol/keys';
-import { defaultSettings, dotLooks, flairNames, flairOn, isDefault, keepGoingMinuteChoices, keepWarmHourChoices, keepWarmMinuteChoices, liveLooks, previewHeights, tabDesigns, taskbarLooks, updateChecks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type UpdateCheckPeriod, type WaterLook, type Zoom } from '@harness/protocol/settings';
+import { defaultSettings, dotLooks, flairNames, flairOn, isDefault, keepGoingMinuteChoices, keepWarmHourChoices, keepWarmMinuteChoices, liveLooks, previewHeights, statusRowLimit, tabDesigns, taskbarLooks, updateChecks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type UpdateCheckPeriod, type WaterLook, type Zoom } from '@harness/protocol/settings';
 import { Spinner } from './Spinner.tsx';
 import { GlyphWater, ThinkingVideo } from './GlyphWater.tsx';
 import { RunningDot, TasksIcon } from './StateDot.tsx';
@@ -19,6 +19,7 @@ import { useSearchBox } from './keys.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 import { SortHeader, useListSort } from './sortable.tsx';
 import { Range, Select as Choice, Switch as Toggle } from './controls.tsx';
+import { colorRows } from './ColorScheme.tsx';
 
 export type Change = (key: PageKey, value?: unknown) => void;
 
@@ -477,6 +478,12 @@ const sections: Section[] = [
       simple(settings, change, 'imagePreviewHeight', 'Image preview height', (value, set) => (
         <Select name="Image preview height" value={value} choices={previewHeights.map((height): [PreviewHeight, string] => [height, `${height} px`])} onChange={set} />
       )),
+      simple(settings, change, 'pathPreviews', 'Previews of picture paths', (value, set) => (
+        <>
+          <Switch name="Previews of picture paths" on={value} onChange={set} />
+          <span className="text-muted">Shows a small preview of each picture file that a path names, in the Prompt box and in your sent Prompts. The Prompt sends only the path.</span>
+        </>
+      )),
       simple(settings, change, 'snippetWrap', 'Wrap long lines in snippets', (value, set) => <Switch name="Wrap long lines in snippets" on={value} onChange={set} />),
       simple(settings, change, 'snippetLineNumbers', 'Line numbers in snippets', (value, set) => <Switch name="Line numbers in snippets" on={value} onChange={set} />),
       simple(settings, change, 'spellCheck', 'Spell check', (value, set) => <Switch name="Spell check" on={value} onChange={set} />),
@@ -539,6 +546,7 @@ const sections: Section[] = [
       )),
     ],
   },
+  { id: 'colors', name: 'Colors', rows: colorRows },
   {
     id: 'new-session',
     name: 'New Session',
@@ -597,6 +605,12 @@ const sections: Section[] = [
     name: 'Status line and rail',
     rows: (settings, change) => [
       simple(settings, change, 'statusLine', 'Status line layout', () => <span className="text-muted">You change it in place.</span>),
+      simple(settings, change, 'statusLineRows', 'Rows of the status line', (value, set) => (
+        <>
+          <Select name="Rows of the status line" value={value} choices={Array.from({ length: statusRowLimit }, (_, index): [number, string] => [index + 1, index === 0 ? '1 row' : `${index + 1} rows`])} onChange={set} />
+          <span className="text-muted">Right-click a Module or an empty slot to add or remove a row there. With fewer rows, the Modules of a removed row move to the free slots of the nearest rows.</span>
+        </>
+      )),
       simple(settings, change, 'moduleOptions', 'Module options', () => <span className="text-muted">Right-click a Module of the status line.</span>),
       simple(settings, change, 'moduleSizes', 'Module sizes', () => <span className="text-muted">Right-click a Module of the status line and pick a size.</span>),
       {
@@ -778,7 +792,23 @@ const buildColumns: Array<[string, string, 'asc' | 'desc', (build: BuildsView['b
 
 export const stepNames: Record<UpdateStep, string> = { fetch: 'download', packages: 'packages', build: 'build', switch: 'switch' };
 
-export const versionText = (version: { commit: string; date: string }): string => `${version.commit.slice(0, 7)} from ${new Date(version.date).toLocaleString()}`;
+type VersionView = { commit: string; date: string; number?: string | undefined };
+
+const commitText = (version: VersionView): string => `${version.commit.slice(0, 7)} from ${new Date(version.date).toLocaleString()}`;
+
+export const versionText = (version: VersionView): string => (version.number === undefined ? commitText(version) : `Harness ${version.number} (${commitText(version)})`);
+
+export const newerText = (newer: VersionView, running: VersionView | null | undefined): string =>
+  newer.number === undefined ? commitText(newer) : `Harness ${running?.number !== undefined && running.number !== newer.number ? `${running.number} → ` : ''}${newer.number} (${commitText(newer)})`;
+
+export function WhatsNew({ update }: { update: UpdateState | undefined }) {
+  const notes = update?.channel?.notes;
+  return notes === undefined ? null : (
+    <a href={notes} target="_blank" rel="noreferrer" data-testid="whats-new" className="text-acc2 hover:underline">
+      What's new
+    </a>
+  );
+}
 
 export const updateNowText = 'Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy.';
 
@@ -800,7 +830,7 @@ function Updates({ view, settings, change, onUpdate, onCheck }: { view: BuildsVi
       ? `The check failed: ${update.error}`
       : update.available
         ? update.newer != null
-          ? `A new version is ready: ${versionText(update.newer)}, with ${update.newer.count} ${update.newer.count === 1 ? 'change' : 'changes'}.`
+          ? `A new version is ready: ${newerText(update.newer, update.version)}, with ${update.newer.count} ${update.newer.count === 1 ? 'change' : 'changes'}.`
           : 'A new version is ready.'
         : update.ahead === true
           ? `This version is newer than the ${update.channel?.branch ?? 'update'} branch.`
@@ -819,7 +849,17 @@ function Updates({ view, settings, change, onUpdate, onCheck }: { view: BuildsVi
       </section>
       <section aria-label="Check" className="flex flex-col gap-1">
         {checking && <Wait text="Looking for a new version." delay={0} />}
-        {result !== null && <p className={update.error != null ? 'text-acc' : ''}>{result}</p>}
+        {result !== null && (
+          <p className={update.error != null ? 'text-acc' : ''}>
+            {result}
+            {update.available && (
+              <>
+                {' '}
+                <WhatsNew update={update} />
+              </>
+            )}
+          </p>
+        )}
         <p className="text-muted">{update.checkedAt === null ? 'No check yet.' : `Last check: ${new Date(update.checkedAt).toLocaleString()}.`}</p>
         <div className="flex gap-2">
           <BusyButton busy={checking} busyText="Checking…" className="btn btn-secondary" disabled={update.running} onClick={onCheck}>

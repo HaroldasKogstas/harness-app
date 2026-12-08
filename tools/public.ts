@@ -1,8 +1,9 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '@harness/protocol/config';
-import { git } from '@harness/protocol/update';
+import { git, githubRepo, numberOf } from '@harness/protocol/update';
 
 export const publicRef = 'refs/public/main';
 
@@ -88,7 +89,7 @@ export async function makePublicCopy(checkout: string, settings: PublicSettings,
   if (parent !== null && (await git(checkout, ['rev-parse', `${parent}^{tree}`])).output === tree.output) return { ok: true, text: `No change since the pushed commit ${parent.slice(0, 8)}.` };
   const who = `${settings.name} <${settings.email}> ${Math.floor(now.getTime() / 1000)} +0000`;
   const file = path.join(os.tmpdir(), `harness-public-${process.pid}.txt`);
-  fs.writeFileSync(file, [`tree ${tree.output}`, ...(parent === null ? [] : [`parent ${parent}`]), `author ${who}`, `committer ${who}`, '', `Harness snapshot ${now.toISOString().slice(0, 10)}`, ''].join('\n'));
+  fs.writeFileSync(file, [`tree ${tree.output}`, ...(parent === null ? [] : [`parent ${parent}`]), `author ${who}`, `committer ${who}`, '', await messageOf(checkout, now), ''].join('\n'));
   const made = await git(checkout, ['hash-object', '-t', 'commit', '-w', '--no-filters', file]);
   fs.rmSync(file, { force: true });
   if (!made.ok || !sha.test(made.output)) return { ok: false, text: `git hash-object failed:\n${made.output}` };
@@ -105,6 +106,44 @@ export async function makePublicCopy(checkout: string, settings: PublicSettings,
   return moved.ok ? { ok: true, text: `Pushed ${about} to ${settings.remote}.` } : { ok: false, text: `Pushed ${about}, but git update-ref failed:\n${moved.output}` };
 }
 
+const versionPattern = /^(\d+)\.(\d+)\.(\d+)$/;
+
+export function compareVersions(a: string, b: string): number {
+  const left = versionPattern.exec(a);
+  const right = versionPattern.exec(b);
+  if (left === null || right === null) return Number.NaN;
+  for (let part = 1; part <= 3; part++) if (Number(left[part]) !== Number(right[part])) return Number(left[part]) - Number(right[part]);
+  return 0;
+}
+
+export const newerVersion = (next: string | undefined, last: string | undefined): boolean => next !== undefined && versionPattern.test(next) && (last === undefined || !versionPattern.test(last) || compareVersions(next, last) > 0);
+
+export function changelogSection(text: string, version: string): string | null {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.startsWith('## ') && line.slice(3).trim().split(/\s/)[0] === version);
+  if (start === -1) return null;
+  const end = lines.findIndex((line, at) => at > start && line.startsWith('## '));
+  const section = lines.slice(start + 1, end === -1 ? undefined : end).join('\n').trim();
+  return section === '' ? null : section;
+}
+
+async function changelogOf(checkout: string, commit: string, version: string): Promise<string | null> {
+  const shown = await git(checkout, ['show', `${commit}:CHANGELOG.md`]);
+  return shown.ok ? changelogSection(shown.output, version) : null;
+}
+
+async function messageOf(checkout: string, now: Date): Promise<string> {
+  const version = await numberOf(checkout, 'HEAD');
+  if (version === undefined || !newerVersion(version, await numberOf(checkout, releaseRef))) return `Harness snapshot ${now.toISOString().slice(0, 10)}`;
+  const section = await changelogOf(checkout, 'HEAD', version);
+  return section === null ? `Harness ${version}` : `Harness ${version}\n\n${section}`;
+}
+
+const gh = (args: string[]): Promise<{ ok: boolean; output: string }> =>
+  new Promise((resolve) => {
+    execFile('gh', args, { encoding: 'utf8', windowsHide: true, timeout: 120_000 }, (error, stdout, stderr) => resolve({ ok: error === null, output: `${stdout}${stderr}`.trim() || (error?.message ?? '') }));
+  });
+
 export async function releasePublicCopy(checkout: string, remote: string): Promise<{ ok: boolean; text: string }> {
   const last = await git(checkout, ['rev-parse', '-q', '--verify', publicRef]);
   if (!last.ok || !sha.test(last.output)) return { ok: false, text: `No pushed snapshot exists on ${publicRef}, so release cannot move. Run npm run public -- --push first.` };
@@ -114,13 +153,47 @@ export async function releasePublicCopy(checkout: string, remote: string): Promi
   const old = listed.output.split(/\s/)[0] ?? '';
   const subject = (await git(checkout, ['log', '-1', '--format=%s', commit])).output;
   const about = `${commit.slice(0, 8)} (${subject})`;
-  if (old === commit) return { ok: true, text: `release is already at ${about}.` };
-  if (old !== '' && !(await git(checkout, ['merge-base', '--is-ancestor', old, commit])).ok) return { ok: false, text: `release is at ${old.slice(0, 8)}, which is not an older snapshot of ${about}. The release step never moves release backward or forces it.` };
-  const pushed = await git(checkout, ['push', '-q', '--no-verify', remote, `${commit}:refs/heads/release`]);
-  if (!pushed.ok) return { ok: false, text: `The push of release failed:\n${pushed.output}` };
+  const version = await numberOf(checkout, commit);
+  const raise = 'Raise version in package.json, add its section to CHANGELOG.md, merge into master, and run npm run public -- --push --release.';
+  if (version === undefined || !versionPattern.test(version)) return { ok: false, text: `The snapshot ${about} has no version in package.json, so it cannot be a release. ${raise}` };
+  if (old !== commit) {
+    const before = old === '' ? undefined : await numberOf(checkout, old);
+    if (!newerVersion(version, before)) return { ok: false, text: `The snapshot ${about} has version ${version}, and release already has ${before}. ${raise}` };
+  }
+  const notes = await changelogOf(checkout, commit, version);
+  if (notes === null) return { ok: false, text: `CHANGELOG.md of the snapshot ${about} has no section "## ${version}". Add the section, merge into master, and run npm run public -- --push --release.` };
+  const done: string[] = [];
+  const failed = (text: string) => ({ ok: false, text: [...done, text].join('\n') });
+  if (old === commit) done.push(`release is already at ${about}.`);
+  else {
+    if (old !== '' && !(await git(checkout, ['merge-base', '--is-ancestor', old, commit])).ok) return failed(`release is at ${old.slice(0, 8)}, which is not an older snapshot of ${about}. The release step never moves release backward or forces it.`);
+    const pushed = await git(checkout, ['push', '-q', '--no-verify', remote, `${commit}:refs/heads/release`]);
+    if (!pushed.ok) return failed(`The push of release failed:\n${pushed.output}`);
+    done.push(old === '' ? `Made release at ${about}.` : `Moved release from ${old.slice(0, 8)} to ${about}.`);
+  }
   const kept = await git(checkout, ['update-ref', releaseRef, commit]);
-  const moved = old === '' ? `Made release at ${about}.` : `Moved release from ${old.slice(0, 8)} to ${about}.`;
-  return kept.ok ? { ok: true, text: moved } : { ok: false, text: `${moved} But git update-ref failed:\n${kept.output}` };
+  if (!kept.ok) return failed(`git update-ref failed:\n${kept.output}`);
+  const tag = `v${version}`;
+  const tagged = await git(checkout, ['ls-remote', remote, `refs/tags/${tag}`]);
+  if (!tagged.ok) return failed(`git ls-remote failed:\n${tagged.output}`);
+  const at = tagged.output.split(/\s/)[0] ?? '';
+  if (at === commit) done.push(`The tag ${tag} is already at ${commit.slice(0, 8)}.`);
+  else if (at !== '') return failed(`The tag ${tag} of the public repo is at ${at.slice(0, 8)}, not at ${commit.slice(0, 8)}. The release step never moves a tag. Raise the version for a new release.`);
+  else {
+    const pushed = await git(checkout, ['push', '-q', '--no-verify', remote, `${commit}:refs/tags/${tag}`]);
+    if (!pushed.ok) return failed(`The push of the tag ${tag} failed:\n${pushed.output}`);
+    done.push(`Pushed the tag ${tag} at ${commit.slice(0, 8)}.`);
+  }
+  const repo = githubRepo(remote);
+  if (repo === null) return { ok: true, text: [...done, `The remote is no GitHub address, so no GitHub Release was made.`].join('\n') };
+  const link = `https://github.com/${repo}/releases/tag/${tag}`;
+  if ((await gh(['release', 'view', tag, '--repo', repo, '--json', 'tagName'])).ok) return { ok: true, text: [...done, `The GitHub Release ${tag} is already there: ${link}`].join('\n') };
+  const file = path.join(os.tmpdir(), `harness-release-${process.pid}.md`);
+  fs.writeFileSync(file, `${notes}\n`);
+  const made = await gh(['release', 'create', tag, '--repo', repo, '--title', `Harness ${version}`, '--notes-file', file, '--verify-tag']);
+  fs.rmSync(file, { force: true });
+  if (!made.ok) return failed(`gh release create failed:\n${made.output}`);
+  return { ok: true, text: [...done, `Made the GitHub Release Harness ${version}: ${link}`].join('\n') };
 }
 
 export function readPublicSettings(file: string): PublicSettings | string {

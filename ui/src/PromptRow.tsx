@@ -126,6 +126,7 @@ export function PromptRow({
   models = noModels,
   context = null,
   waiting = false,
+  after,
   open,
   onOpen,
   onChange,
@@ -135,6 +136,7 @@ export function PromptRow({
   models?: ModelList;
   context?: number | null;
   waiting?: boolean;
+  after?: ReactNode;
   open: RowMenu | null;
   onOpen(menu: RowMenu | null): void;
   onChange(change: LaunchChange): void;
@@ -148,7 +150,7 @@ export function PromptRow({
       aria-expanded={open === menu}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onOpen(open === menu ? null : menu)}
-      className="hover-lift h-6 rounded-[2px] border border-line2 px-2 font-mono text-[11px] text-muted"
+      className="hover-lift h-6 max-w-full truncate rounded-[2px] border border-line2 px-2 font-mono text-[11px] text-muted"
     >
       {value}
       {menu === 'model' && values.fastMode === true ? ' · fast' : ''}
@@ -158,9 +160,9 @@ export function PromptRow({
     onChange(change);
     onOpen(null);
   };
-  const place = waiting ? 'invisible relative' : 'relative';
+  const place = waiting ? 'invisible relative min-w-0' : 'relative min-w-0';
   return (
-    <div data-testid="prompt-row" className="relative flex items-center gap-1.5">
+    <div data-testid="prompt-row" className="relative flex min-w-0 items-center gap-1.5">
       {waiting && <Wait text="Reading the model and the mode…" className="absolute inset-y-0 left-0 font-mono text-[11px]" />}
       <span className={place} aria-hidden={waiting || undefined}>
         {chip('mode', 'Permission mode', shown('permissionMode'))}
@@ -187,6 +189,7 @@ export function PromptRow({
         {chip('effort', 'Effort', shown('effort'))}
         {open === 'effort' && <Menu title="Effort" label="Effort levels" options={effortLevels} current={shown('effort')} onPick={(effort) => pick({ effort: effort as (typeof effortLevels)[number] })} onClose={close} />}
       </span>
+      {after}
       <span data-testid="attach-place" className="contents" />
     </div>
   );

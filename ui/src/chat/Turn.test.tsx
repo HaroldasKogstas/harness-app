@@ -241,6 +241,36 @@ test('while a Turn runs with its Work line folded, the newest note stays under i
   expect(screen.queryByText('Now I run the tests.')).toBeNull();
 });
 
+test('a text for you stays under the folded Work line of a finished or a running Turn, in the order of the Turn, and shows only inside an open Work line', () => {
+  const work: ChatTurn['work'] = [
+    { kind: 'note', id: 'n1', text: 'Should I keep the old key?', forYou: true },
+    { ...tool('t1', 'Read'), result: '20 lines' },
+    { kind: 'note', id: 'n2', text: 'Now I run the tests.' },
+    { kind: 'note', id: 'n3', text: '## Status', forYou: true },
+    tool('t2', 'Bash'),
+  ];
+  const texts = (id: string): Array<string | null> => screen.queryAllByTestId(id).map((item) => item.textContent);
+  render(inView('normal', <Turn turn={{ ...finished, work }} live={false} />));
+  expect(texts('for-you')).toEqual(['Should I keep the old key?', 'Status']);
+  expect(screen.getAllByTestId('for-you')[0]?.className).toBe('reply-edge');
+  expect(screen.queryByText('Now I run the tests.')).toBeNull();
+
+  fireEvent.click(workLine());
+  expect(texts('for-you')).toEqual([]);
+  expect(texts('note')).toEqual(['Should I keep the old key?', 'Now I run the tests.', 'Status']);
+  cleanup();
+
+  const live = { startedAt: Date.now(), outputTokens: 10, now: null, toolSeconds: null, waiting: null, activity: null, reply: '' };
+  const running = { ...finished, end: null, reply: '', finished: null };
+  const { rerender } = render(inView('normal', <Turn turn={{ ...running, work: work.slice(0, 3) }} live overlay={live} />));
+  expect(texts('for-you')).toEqual(['Should I keep the old key?']);
+  expect(texts('reply')).toEqual(['Now I run the tests.']);
+
+  rerender(inView('normal', <Turn turn={{ ...running, work }} live overlay={live} />));
+  expect(texts('for-you')).toEqual(['Should I keep the old key?', 'Status']);
+  expect(texts('reply')).toEqual([]);
+});
+
 test('a Turn that waits on a card shows Waiting for you in its Work line header and no waiting row in its body', () => {
   const running = { ...finished, work: [tool('t1', 'Bash')], end: null, reply: '', model: null, finished: null };
   render(<Turn turn={running} live overlay={{ startedAt: Date.now(), outputTokens: 10, now: 'Bash(git push)', reply: '', toolSeconds: null, waiting: { kind: 'permission', text: 'git push' }, activity: { text: 'Run git push', since: Date.now() } }} />);

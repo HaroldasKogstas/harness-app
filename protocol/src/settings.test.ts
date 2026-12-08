@@ -9,6 +9,7 @@ test('gives the default of each key that settings.json does not give', () => {
     panelZoom: { sidebar: 90, rail: 90, main: 90 },
     mergeTopBar: true,
     tabDesign: 'top-row',
+    colorScheme: { on: false, hue: 0, colors: {} },
     grouping: 'project',
     sessionSort: { by: 'activity', direction: 'desc' },
     projectSort: 'name',
@@ -22,6 +23,7 @@ test('gives the default of each key that settings.json does not give', () => {
     defaultTranscriptView: 'normal',
     proseWidth: 'text',
     imagePreviewHeight: 400,
+    pathPreviews: true,
     chatWrap: true,
     fileLinkPrompt: true,
     harnessCommands: true,
@@ -39,6 +41,7 @@ test('gives the default of each key that settings.json does not give', () => {
     thinkingVideoBacking: 40,
     thinkingVideoBackingShape: 'box',
     statusLine: defaultStatusLine,
+    statusLineRows: 2,
     moduleOptions: {},
     moduleSizes: {},
     railLayout: defaultRailLayout,
@@ -60,7 +63,7 @@ test('gives the default of each key that settings.json does not give', () => {
 });
 
 test('the rail layout is a list of columns, and an old flat list becomes the right column with the Map in a new left column', () => {
-  expect(defaultRailLayout).toEqual([['flame-chart.flame', 'pulse-line.chart', 'lot-map.map'], defaultRail]);
+  expect(defaultRailLayout).toEqual([['flame-chart.flame', 'pulse-line.chart', 'lot-map.map', 'status-line.usage'], defaultRail]);
   expect(Settings.parse({ railLayout: [['session-rail.mcp'], ['lot-map.map', 'session-rail.context']] }).railLayout).toEqual([['session-rail.mcp'], ['lot-map.map', 'session-rail.context']]);
   expect(Settings.parse({ railLayout: ['session-rail.outputs', 'session-rail.context'] }).railLayout).toEqual([['lot-map.map'], ['session-rail.outputs', 'session-rail.context']]);
   expect(Settings.safeParse({ railLayout: [[], [], [], [], [], [], []] }).success).toBe(false);

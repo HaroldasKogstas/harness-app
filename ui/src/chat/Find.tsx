@@ -43,28 +43,36 @@ export type Finder = {
   step(by: number): boolean;
 };
 
-export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (target: string) => void, onClose: () => void, scopeKey: string, placeOf: (row: string) => number | null, visible: () => number): Finder {
+export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (target: string) => void, onClose: () => void, scopeKey: string, placeOf: (row: string) => number | null, top: () => string | null): Finder {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<FindScope>(() => scopes.get(scopeKey) ?? 'all');
   const [found, setFound] = useState<{ hits: FindHit[]; current: number; query: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const asked = useRef(0);
+  const start = useRef<{ row: string | null } | null>(null);
   const shown = found?.hits.filter((hit) => inScope(hit, scope)) ?? null;
+  const placeOfRow = (row: string | null): number => (row === null ? Number.POSITIVE_INFINITY : (placeOf(row) ?? Number.POSITIVE_INFINITY));
+  const visible = (): number => placeOfRow(top());
 
   useEffect(() => {
     if (!open) return;
     const ask = ++asked.current;
     if (parseQuery(query).include.length === 0) {
+      start.current = { row: top() };
       setFound(null);
       return;
     }
     const timer = setTimeout(() => {
       void find(query).then((hits) => {
         if (ask !== asked.current) return;
-        setFound({ hits, current: 0, query });
-        const first = hits.find((hit) => inScope(hit, scope));
-        if (first !== undefined) jump(first.target);
+        const inside = hits.filter((hit) => inScope(hit, scope));
+        const from = start.current;
+        const place = from === null ? null : from.row !== null && placeOf(from.row) === null ? visible() : placeOfRow(from.row);
+        const current = place === null ? 0 : (nearestHit(inside.map((hit) => placeOf(hit.row)), place) ?? 0);
+        setFound({ hits, current, query });
+        const hit = inside[current];
+        if (hit !== undefined) jump(hit.target);
       });
     }, findMs);
     return () => clearTimeout(timer);
@@ -89,9 +97,11 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
     show(text) {
       setOpen(true);
       if (text !== undefined) {
+        start.current = null;
         setQuery(text);
         return;
       }
+      if (!open) start.current = { row: top() };
       requestAnimationFrame(() => {
         input.current?.focus();
         input.current?.select();

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { UiApi } from '@harness/extension-api';
-import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
+import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf, type ChartFirst } from './axis.ts';
 import { tipShift } from './heatmap.tsx';
 import { dateValue, perNames, rangeNames, rangeOf, timeOfDate } from './range.ts';
 import { pers, ranges, wordCounts, wordSources, type shared, type WordChoices, type WordSums } from './shared.ts';
@@ -12,7 +12,7 @@ const colors = { you: 'var(--chart-1)', claude: 'var(--chart-2)' } as const;
 
 type Fill = { filling: boolean; done: number; total: number } | undefined;
 
-export function WordsBlock({ api, choices, choose, fill, round }: { api: UiApi<typeof shared>; choices: WordChoices; choose(change: Partial<WordChoices>): void; fill: Fill; round: number }) {
+export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }: { api: UiApi<typeof shared>; choices: WordChoices; choose(change: Partial<WordChoices>): void; fill: Fill; round: number; also: number[]; onFirst(first: ChartFirst): void }) {
   const { from, to } = rangeOf(choices, Date.now());
   const key = JSON.stringify([from, to, choices.per, round]);
   const [sums, setSums] = useState<{ key: string; value: WordSums | null; problem: string | null } | null>(null);
@@ -32,9 +32,13 @@ export function WordsBlock({ api, choices, choose, fill, round }: { api: UiApi<t
   }, [key]);
   const loading = sums?.key !== key;
   const buckets = sums?.value?.buckets ?? [];
+  const first = buckets[0]?.start ?? null;
+  useEffect(() => {
+    if (!loading) onFirst({ range: choices.range, per: choices.per, first });
+  }, [loading, choices.range, choices.per, first]);
   const shown = choices.source === 'all' ? (['you', 'claude'] as const) : ([choices.source] as const);
   const slots = slotsOf(
-    buckets.map((bucket) => bucket.start),
+    [...buckets.map((bucket) => bucket.start), ...also],
     { from, to },
     choices.per,
   );

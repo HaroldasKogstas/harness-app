@@ -84,6 +84,8 @@ function addRows(sessionId: string, origin: string): void {
   run('INSERT INTO keep_warm (session_id, until_at, minutes, set_at) VALUES (?, 1, 55, 1)', sessionId);
   run("INSERT INTO made_names (session_id, name) VALUES (?, 'Made')", sessionId);
   run("INSERT INTO tool_sessions (session_id, parent_id, started_at) VALUES (?, 'parent', 1)", sessionId);
+  run("INSERT INTO side_chat (session_id, question, answer, asked_at) VALUES (?, 'Why?', 'Because.', 1)", sessionId);
+  run("INSERT INTO keep_warm_events (session_id, at, kind, until_at, minutes, cause) VALUES (?, 1, 'on', 2, 55, 'you')", sessionId);
 }
 
 test('the list of per-Session tables holds every table with a session_id or an owner column, except the list record of each transcript file', () => {
@@ -103,7 +105,7 @@ test('an app rewind moves every side store row of the older transcript IDs to th
   await follow();
 
   await vi.waitFor(() => expect(Object.values(rowsOf(id(1)))).toEqual(sessionTables.map(() => 0)));
-  expect(rowsOf(id(2))).toEqual({ ...Object.fromEntries(sessionTables.map(({ table }) => [table, 1])), sent_prompts: 2, usage_replies: 2, usage_reply_texts: 2, usage_prompts: 2, usage_turns: 2, usage_compactions: 2, usage_api_errors: 2, tabs: 2, worktrees: 2, queued_prompts: 2, unsent_drafts: 2, terminals: 2 });
+  expect(rowsOf(id(2))).toEqual({ ...Object.fromEntries(sessionTables.map(({ table }) => [table, 1])), sent_prompts: 2, usage_replies: 2, usage_reply_texts: 2, usage_prompts: 2, usage_turns: 2, usage_compactions: 2, usage_api_errors: 2, tabs: 2, worktrees: 2, queued_prompts: 2, unsent_drafts: 2, terminals: 2, side_chat: 2, keep_warm_events: 2 });
   expect(store.db.prepare('SELECT origin FROM session_origins WHERE session_id = ?').get(id(2))?.origin).toBe('cli');
 
   writeRecord({ cliSessionId: id(3), priorCliSessionIds: [id(1), id(2)] });

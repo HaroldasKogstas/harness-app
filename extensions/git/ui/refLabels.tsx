@@ -6,9 +6,11 @@ import { SidebarIcon, type HostMark, type SidebarIconName } from './sidebar/icon
 
 type Label = z.infer<typeof RefLabel>;
 type RefsData = z.infer<typeof Refs>;
+type Worktree = RefsData['worktrees'][number];
 
 export type Mark = HostMark | 'worktree' | 'tag' | 'stash' | 'head';
-export type Chip = { label: Label; text: string; marks: Mark[]; current: boolean; title: string };
+export type ChipLabel = Label | { kind: 'place'; name: string; current: false };
+export type Chip = { label: ChipLabel; text: string; marks: Mark[]; current: boolean; title: string };
 
 export const markWidth = 18;
 const namePad = 12;
@@ -62,7 +64,45 @@ export function refChips(labels: readonly Label[], refs: RefsData | null | undef
   return chips;
 }
 
+const folderName = (folder: string): string => folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? folder;
+const pathKey = (folder: string): string => folder.replace(/[\\/]+$/, '').replaceAll('/', '\\').toLowerCase();
+
+export function placeName(folder: string, worktrees: readonly Worktree[]): string {
+  const name = folderName(folder);
+  const main = worktrees.find((item) => item.main);
+  if (main === undefined || pathKey(main.path) === pathKey(folder)) return name;
+  const repo = folderName(main.path);
+  const rest = name.slice(repo.length);
+  const tail = rest.replace(/^[-_. ]+/, '');
+  return name.toLowerCase().startsWith(repo.toLowerCase()) && tail !== '' && tail !== rest ? tail : name;
+}
+
+export function withPlaces(chips: readonly Chip[], sha: string, refs: RefsData | null | undefined, here: string | null): Chip[] {
+  const worktrees = refs?.worktrees ?? [];
+  const result = [...chips];
+  if (here === null) return result;
+  for (const place of worktrees) {
+    if (place.sha !== sha || place.missing || pathKey(place.path) === pathKey(here)) continue;
+    const chip: Chip = { label: { kind: 'place', name: place.path, current: false }, text: placeName(place.path, worktrees), marks: [], current: false, title: [place.path, place.branch ?? 'Detached HEAD', sha.slice(0, 7)].join('\n') };
+    const branchAt = place.branch === null ? -1 : result.findIndex((item) => item.label.kind === 'branch' && item.label.name === place.branch);
+    let at = branchAt === -1 ? result.filter((item) => item.label.kind === 'head').length : branchAt + 1;
+    while (result[at]?.label.kind === 'place') at++;
+    result.splice(at, 0, chip);
+  }
+  return result;
+}
+
+export function stashChip(sha: string, refs: RefsData | null | undefined): Chip | null {
+  const stash = refs?.stashes.find((item) => item.sha === sha);
+  if (stash === undefined) return null;
+  const name = `stash@{${stash.index}}`;
+  return { label: { kind: 'stash', name, current: false }, text: name, marks: ['stash'], current: false, title: `${name}: ${stash.message}` };
+}
+
+const placeExtra = 2 + 12 + 12 + 4;
+
 export function chipWidth(chip: Chip, measure: (text: string, bold: boolean) => number): number {
+  if (chip.label.kind === 'place') return placeExtra + measure(chip.text, false);
   const name = chip.text === '' ? 0 : namePad + (chip.current && chip.label.kind !== 'head' ? checkWidth : 0) + measure(chip.text, chip.current);
   return borders + chip.marks.length * markWidth + name;
 }
@@ -100,6 +140,26 @@ export const moreWidth = (hidden: number): number => borders + 8 + textWidth(`+$
 const markIcon = (mark: Mark): SidebarIconName => (mark === 'worktree' ? 'folder' : mark);
 
 export function RefChip({ chip, color, shrink = false, found = null, onMenu, onOpen }: { chip: Chip; color: number | null; shrink?: boolean; found?: string | null; onMenu?(event: MouseEvent): void; onOpen?(): void }) {
+  if (chip.label.kind === 'place')
+    return (
+      <span
+        data-testid="worktree-label"
+        title={chip.title}
+        onContextMenu={onMenu}
+        onClick={
+          onOpen === undefined
+            ? undefined
+            : (event) => {
+                event.stopPropagation();
+                onOpen();
+              }
+        }
+        className={`inline-flex h-[18px] max-w-full items-center gap-1 overflow-hidden rounded-full border border-dashed border-muted px-1.5 text-[12px] leading-none font-normal whitespace-nowrap text-muted hover:text-text ${shrink ? 'min-w-[44px] shrink' : 'flex-none'}`}
+      >
+        <SidebarIcon name="worktree" className="size-3" />
+        <span className="min-w-0 truncate">{foundParts(chip.text, found).map((part, index) => (index % 2 === 1 ? <mark key={index} className="bg-transparent font-bold text-acc2">{part}</mark> : part))}</span>
+      </span>
+    );
   const border = color === null ? 'border-faint' : lane(graphBorder, color);
   const fill = color === null ? 'bg-line2' : lane(graphFill, color);
   return (

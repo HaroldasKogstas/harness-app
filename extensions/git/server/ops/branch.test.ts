@@ -5,7 +5,8 @@ import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import type { GitOperationStart, GitOperationView, GitRead, GitReadResult } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { createBranch, nameClash, refNameProblem } from './branch.ts';
+import { createBranch } from './branch.ts';
+import { nameClash, nameWarning, refNameProblem } from '../../ref-names.ts';
 import { createTag } from './tag.ts';
 import { folderCompletion } from '../../ui/branch/state.ts';
 
@@ -157,6 +158,15 @@ test('a ref name check says why git refuses a name, and a branch name cannot cla
   expect(nameClash('main/x', ['main'], 'branch')).toContain('cannot be in a folder');
   expect(nameClash('feature', ['feature/a'], 'branch')).toContain('folder');
   expect(nameClash('feature/b', ['feature/a'], 'branch')).toBeNull();
+});
+
+test('the name warning follows the text at each key and never shows an answer for an older text', () => {
+  const old = { name: 'feature/', error: 'A name cannot start or end with "/", or have "//".' };
+  expect(nameWarning('feature/a', old)).toBeNull();
+  expect(nameWarning('feature/', null)).toBe(old.error);
+  expect(nameWarning('feature/a b', old)).toBe('A name cannot have a space.');
+  expect(nameWarning('main', { name: 'main', error: 'A branch with this name exists: main' })).toContain('exists');
+  expect(nameWarning('', old)).toBeNull();
 });
 
 test('Tab in a branch name completes the folder names of the branches', () => {

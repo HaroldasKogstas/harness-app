@@ -56,13 +56,14 @@ function StatusButton({ statusHidden, onStatusToggle }: { statusHidden: boolean;
   );
 }
 
-function PanelButtons({ statusHidden, onStatusToggle, railHidden, onRailToggle, mute }: { statusHidden: boolean; onStatusToggle?(): void; railHidden: boolean; onRailToggle?(): void; mute?: ReactNode }) {
+function PanelButtons({ statusHidden, onStatusToggle, railHidden, onRailToggle, mute, settings }: { statusHidden: boolean; onStatusToggle?(): void; railHidden: boolean; onRailToggle?(): void; mute?: ReactNode; settings?: ReactNode }) {
   return (
     <>
       {mute}
       {onStatusToggle !== undefined && <StatusButton statusHidden={statusHidden} onStatusToggle={onStatusToggle} />}
       {onRailToggle !== undefined && <RailButton railHidden={railHidden} onRailToggle={onRailToggle} />}
-      <div data-testid="window-buttons" className={`window-buttons ${onRailToggle === undefined && onStatusToggle === undefined ? '' : 'ml-0'}`} />
+      {settings}
+      <div data-testid="window-buttons" className={`window-buttons ${onRailToggle === undefined && onStatusToggle === undefined && settings === undefined ? '' : 'ml-0'}`} />
     </>
   );
 }
@@ -101,8 +102,10 @@ export function Window({
   railHidden = false,
   onRailToggle,
   statusHidden = false,
+  statusRows = 2,
   onStatusToggle,
   mute,
+  settings,
   sidebarOverlay = false,
   onSidebarOverlayClose,
   mainLeast = narrowestMain,
@@ -125,8 +128,10 @@ export function Window({
   railHidden?: boolean;
   onRailToggle?(): void;
   statusHidden?: boolean;
+  statusRows?: number;
   onStatusToggle?(): void;
   mute?: ReactNode;
+  settings?: ReactNode;
   sidebarOverlay?: boolean;
   onSidebarOverlayClose?(): void;
   mainLeast?: number;
@@ -165,7 +170,7 @@ export function Window({
       </Region>
     </Zoomed>
   );
-  const panelButtons = <PanelButtons statusHidden={statusHidden} onStatusToggle={onStatusToggle} railHidden={railHidden} onRailToggle={onRailToggle} mute={mute} />;
+  const panelButtons = <PanelButtons statusHidden={statusHidden} onStatusToggle={onStatusToggle} railHidden={railHidden} onRailToggle={onRailToggle} mute={mute} settings={settings} />;
   const barRow = (
     <div data-testid="bars" className="flex flex-none flex-col gap-2 empty:hidden">
       {bars}
@@ -210,8 +215,8 @@ export function Window({
         </div>
         {merged && barRow}
         {!statusHidden && (
-          <footer data-testid="status-line" className="flex-none select-none">
-            <Zoomed panel="statusLine" className="grid grid-cols-8 grid-rows-[46px_46px] gap-1.5">
+          <footer data-testid="status-line" className="max-h-[40vh] flex-none overflow-y-auto select-none" style={{ '--status-rows': statusRows } as CSSProperties}>
+            <Zoomed panel="statusLine" className="grid auto-rows-[46px] grid-cols-8 grid-rows-[repeat(var(--status-rows),46px)] gap-1.5">
               <Region name="status line" className="col-span-8 row-span-2 items-center px-3">
                 {statusLine}
               </Region>

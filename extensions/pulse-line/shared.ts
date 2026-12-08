@@ -1,4 +1,4 @@
-import { defineShared, z } from '@harness/extension-api';
+import { ColorSchema as Color, defineShared, z } from '@harness/extension-api';
 
 const Series = z.object({
   step: z.number(),
@@ -11,7 +11,6 @@ const Series = z.object({
 
 const Overlap = z.enum(['both', 'session', 'all']);
 const Legend = z.enum(['line', 'wrap', 'lines']);
-const Color = z.string().regex(/^(--[a-z0-9-]+|#[0-9a-f]{6})$/);
 
 export const shared = defineShared({
   data: {

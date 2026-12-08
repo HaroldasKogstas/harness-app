@@ -5,7 +5,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ListedSession, SessionListEvent } from '@harness/extension-api';
 import { openAppRecords, type AppRecords } from '../app-data/app-records.ts';
+import { createDeletes } from '../deletes.ts';
 import { migrations } from '../migrations.ts';
+import { followFolder } from '../moves.ts';
+import { openTabs, type TabStore } from '../tabs.ts';
 import { createSentPrompts, type SentPrompts } from '../sent-prompts.ts';
 import { openSideStore, type SideStore } from '../side-store.ts';
 import { readSession } from '../transcript/reader.ts';
@@ -33,10 +36,10 @@ afterEach(async () => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
-async function start({ device = 'PC-1', sentPrompts, appData = false, forkLinks, imports }: { device?: string; sentPrompts?: SentPrompts; appData?: boolean; forkLinks?: (sessionId: string) => { source: string; forkPoint: string | null } | null; imports?: SessionListOptions['imports'] } = {}): Promise<CoreSessionList> {
+async function start({ device = 'PC-1', sentPrompts, appData = false, forkLinks, imports, moved, goneMs }: { device?: string; sentPrompts?: SentPrompts; appData?: boolean; forkLinks?: (sessionId: string) => { source: string; forkPoint: string | null } | null; imports?: SessionListOptions['imports']; moved?: SessionListOptions['moved']; goneMs?: number } = {}): Promise<CoreSessionList> {
   const watcher = watchTranscripts({ claudeFolder, db: store.db, sentPrompts });
   const appRecords = appData ? openAppRecords({ env: { LOCALAPPDATA: path.join(tmp, 'Local'), APPDATA: path.join(tmp, 'Roaming') }, events: { emit: () => {} } }) : undefined;
-  const list = openSessionList({ claudeFolder, db: store.db, transcripts: watcher, device, sentPrompts, appRecords, forkLinks, ...(imports === undefined ? {} : { imports }) });
+  const list = openSessionList({ claudeFolder, db: store.db, transcripts: watcher, device, sentPrompts, appRecords, forkLinks, ...(imports === undefined ? {} : { imports }), ...(moved === undefined ? {} : { moved }), ...(goneMs === undefined ? {} : { goneMs }) });
   running.push({ watcher, list, appRecords });
   await watcher.ready;
   await appRecords?.ready;
@@ -252,7 +255,7 @@ test('live events add, change, and remove Sessions, and a transcript that comes 
   await vi.waitFor(() => expect(shapes(events).at(-1)).toEqual(['session-changed', id(1), 'Renamed']));
 
   fs.rmSync(file);
-  await vi.waitFor(() => expect(shapes(events).at(-1)).toEqual(['session-removed', id(1), null]));
+  await vi.waitFor(() => expect(shapes(events).at(-1)).toEqual(['session-removed', id(1), null]), { timeout: 5000 });
   expect(list.list()).toEqual([]);
 
   writeTranscript(id(1), [prompt('p1', null, 'Hello'), { type: 'custom-title', customTitle: 'Back again' }]);
@@ -272,9 +275,157 @@ test('get finds a Session by its ID with no walk over the list, also after its t
   expect(list.get(id(4))).toBeUndefined();
 
   fs.rmSync(transcriptPath(id(2)));
-  await vi.waitFor(() => expect(list.get(id(2))).toBeUndefined());
+  await vi.waitFor(() => expect(list.get(id(2))).toBeUndefined(), { timeout: 5000 });
   writeTranscript(id(2), [prompt('p2', null, 'Back again')]);
   await vi.waitFor(() => expect(list.get(id(2))?.name).toBe('Back again'));
+});
+
+const worktreeFolder = 'C--work-demo-worktree-02';
+const worktreeCwd = 'C:\\work\\demo-worktree-02';
+
+async function startWithTab(goneMs: number): Promise<{ list: CoreSessionList; tabs: TabStore; events: SessionListEvent[]; watcher: TranscriptWatcher }> {
+  store.db.prepare('INSERT INTO session_folders (session_id, folder) VALUES (?, ?)').run(id(1), 'C:\\work\\demo');
+  store.db.prepare('INSERT INTO session_launch (session_id, options, saved_at) VALUES (?, ?, ?)').run(id(1), JSON.stringify({ cwd: 'C:\\work\\demo', model: 'opus' }), 1);
+  const list = await start({ moved: (sessionId, folder) => followFolder(store.db, sessionId, folder), goneMs });
+  const tabs = openTabs(store.db, Date.now, (sessionId) => list.get(sessionId) !== undefined);
+  list.subscribe((event) => {
+    if (event.type === 'session-removed') tabs.gone(event.sessionId);
+  });
+  tabs.openSession(id(1));
+  const watcher = running.at(-1)?.watcher as TranscriptWatcher;
+  return { list, tabs, events: record(list), watcher };
+}
+
+const activeSession = (tabs: TabStore): string | null | undefined => {
+  const state = tabs.state();
+  return state.tabs.find((tab) => tab.id === state.active)?.sessionId;
+};
+
+const goneOnce = (watcher: TranscriptWatcher): Promise<void> =>
+  new Promise((resolve) => {
+    const off = watcher.subscribe((event) => {
+      if (event.type !== 'gone') return;
+      off();
+      resolve();
+    });
+  });
+
+test.each(['gone then added', 'added then gone', 'a copy with a later delete'] as const)('a transcript that moves to another Project folder with the same Session ID keeps its Session and its Tab (%s), and its folder rows follow the new folder', async (order) => {
+  writeTranscript(id(1), [prompt('p1', null, 'Fix the build')]);
+  const { list, tabs, events, watcher } = await startWithTab(300);
+  const moved = [prompt('p1', null, 'Fix the build'), { type: 'relocated', sessionId: id(1), relocatedCwd: worktreeCwd }, prompt('p2', 'p1', 'Go on', { cwd: worktreeCwd })];
+
+  if (order === 'gone then added') {
+    const gone = goneOnce(watcher);
+    fs.rmSync(transcriptPath(id(1)));
+    await gone;
+    writeTranscript(id(1), moved, worktreeFolder);
+  } else {
+    writeTranscript(id(1), moved, worktreeFolder);
+    await vi.waitFor(() => expect(events.some((event) => event.type !== 'session-removed' && event.session.file === transcriptPath(id(1), worktreeFolder))).toBe(true));
+    if (order === 'a copy with a later delete') await new Promise((resolve) => setTimeout(resolve, 500));
+    fs.rmSync(transcriptPath(id(1)));
+  }
+
+  await vi.waitFor(() => expect(list.get(id(1))).toMatchObject({ file: transcriptPath(id(1), worktreeFolder), folder: worktreeCwd }));
+  await vi.waitFor(() => expect(list.list().map((session) => session.sessionId)).toEqual([id(1)]));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(events.filter((event) => event.type === 'session-removed')).toEqual([]);
+  expect(activeSession(tabs)).toBe(id(1));
+  expect(list.list().map((session) => session.folder)).toEqual([worktreeCwd]);
+  expect(store.db.prepare('SELECT folder FROM session_folders WHERE session_id = ?').get(id(1))).toEqual({ folder: worktreeCwd });
+  expect(JSON.parse(String(store.db.prepare('SELECT options FROM session_launch WHERE session_id = ?').get(id(1))?.options))).toEqual({ cwd: worktreeCwd, model: 'opus' });
+});
+
+test('the recorded folder and the launch folder follow the newest relocated line, also when it comes after the moved file, there and back', async () => {
+  writeTranscript(id(1), [prompt('p1', null, 'Fix the build')]);
+  const { list, watcher } = await startWithTab(300);
+  const rows = (): [unknown, unknown] => [
+    store.db.prepare('SELECT folder FROM session_folders WHERE session_id = ?').get(id(1))?.folder,
+    (JSON.parse(String(store.db.prepare('SELECT options FROM session_launch WHERE session_id = ?').get(id(1))?.options)) as { cwd: string }).cwd,
+  ];
+  const move = async (from: string | undefined, to: string | undefined, lines: Line[]): Promise<void> => {
+    const gone = goneOnce(watcher);
+    fs.rmSync(transcriptPath(id(1), from));
+    await gone;
+    writeTranscript(id(1), lines, to);
+    await vi.waitFor(() => expect(list.get(id(1))?.file).toBe(transcriptPath(id(1), to)));
+  };
+
+  await move(undefined, worktreeFolder, [prompt('p1', null, 'Fix the build')]);
+  fs.appendFileSync(transcriptPath(id(1), worktreeFolder), jsonl([{ type: 'relocated', sessionId: id(1), relocatedCwd: worktreeCwd }]));
+  await vi.waitFor(() => expect(rows()).toEqual([worktreeCwd, worktreeCwd]));
+  await vi.waitFor(() => expect(list.get(id(1))?.folder).toBe(worktreeCwd));
+
+  await move(worktreeFolder, undefined, [prompt('p1', null, 'Fix the build'), { type: 'relocated', sessionId: id(1), relocatedCwd: worktreeCwd }]);
+  fs.appendFileSync(transcriptPath(id(1)), jsonl([{ type: 'relocated', sessionId: id(1), relocatedCwd: 'C:\\work\\demo' }]));
+  await vi.waitFor(() => expect(rows()).toEqual(['C:\\work\\demo', 'C:\\work\\demo']));
+  await vi.waitFor(() => expect(list.get(id(1))?.folder).toBe('C:\\work\\demo'));
+});
+
+test('a start of the list and new lines of old transcripts with relocated lines record no folder', async () => {
+  writeTranscript(id(1), [prompt('p1', null, 'Fix the build'), { type: 'relocated', sessionId: id(1), relocatedCwd: worktreeCwd }]);
+  writeTranscript(id(2), [prompt('q1', null, 'Fix the tests'), { type: 'relocated', sessionId: id(2), relocatedCwd: 'C:\\work\\other' }], worktreeFolder);
+  const calls: Array<[string, string]> = [];
+  for (const round of [1, 2]) {
+    const list = await start({ moved: (sessionId, folder) => calls.push([sessionId, folder]) });
+    expect(list.list()).toHaveLength(2);
+    fs.appendFileSync(transcriptPath(id(1)), jsonl([prompt(`p${round + 1}`, `p${round}`, `More ${round}`)]));
+    await vi.waitFor(() => expect(list.get(id(1))?.length).toBe(round + 1));
+    await stop();
+  }
+  expect(calls).toEqual([]);
+});
+
+test('a Delete in the Harness removes the Session and takes its Tab back at once, also right after a move, while a file that goes from outside waits for the hold', async () => {
+  writeTranscript(id(1), [prompt('p1', null, 'Fix the build')]);
+  writeTranscript(id(2), [prompt('q1', null, 'Fix the tests')]);
+  const { list, tabs, events, watcher } = await startWithTab(60_000);
+  const deletes = createDeletes({
+    db: store.db,
+    claudeFolder,
+    temp: path.join(tmp, 'temp'),
+    helper: { command: process.execPath, args: [path.join(import.meta.dirname, '..', '..', '..', 'tools', 'fake-recycle-bin.ts'), path.join(tmp, 'bin')] },
+    sessions: { get: list.get, list: list.list, olderFiles: list.olderFiles, forks: () => [], relist: list.relist, removing: list.removing },
+    refusal: () => null,
+    stopEngine: async () => {},
+    copiedPart: async () => [],
+  });
+
+  const gone = goneOnce(watcher);
+  fs.rmSync(transcriptPath(id(1)));
+  await gone;
+  writeTranscript(id(1), [prompt('p1', null, 'Fix the build'), { type: 'relocated', sessionId: id(1), relocatedCwd: worktreeCwd }], worktreeFolder);
+  await vi.waitFor(() => expect(list.get(id(1))?.file).toBe(transcriptPath(id(1), worktreeFolder)));
+  expect(activeSession(tabs)).toBe(id(1));
+
+  expect(await deletes.run([id(1)])).toMatchObject({ moved: [id(1)], kept: [] });
+  await vi.waitFor(() => expect(events.filter((event) => event.type === 'session-removed')).toEqual([{ type: 'session-removed', sessionId: id(1) }]), { timeout: 3000 });
+  expect(list.get(id(1))).toBeUndefined();
+  expect(activeSession(tabs)).toBeNull();
+
+  const outside = goneOnce(watcher);
+  fs.rmSync(transcriptPath(id(2)));
+  await outside;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(list.get(id(2))?.sessionId).toBe(id(2));
+  expect(events.filter((event) => event.type === 'session-removed')).toHaveLength(1);
+});
+
+test('a transcript that goes and does not come back removes its Session after a short time, and its Tab goes back', async () => {
+  writeTranscript(id(1), [prompt('p1', null, 'Fix the build')]);
+  const { list, tabs, events, watcher } = await startWithTab(300);
+
+  const gone = goneOnce(watcher);
+  fs.rmSync(transcriptPath(id(1)));
+  await gone;
+  expect(list.get(id(1))?.sessionId).toBe(id(1));
+  expect(activeSession(tabs)).toBe(id(1));
+
+  await vi.waitFor(() => expect(events).toEqual([{ type: 'session-removed', sessionId: id(1) }]));
+  expect(list.get(id(1))).toBeUndefined();
+  expect(list.list()).toEqual([]);
+  expect(activeSession(tabs)).toBeNull();
 });
 
 test('the side store records the Origin and the Device when the Harness first sees a Session, and they never change after that', async () => {

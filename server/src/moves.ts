@@ -41,6 +41,12 @@ export type MovesOptions = {
   listedMs?: number;
 };
 
+export function followFolder(db: DatabaseSync, sessionId: string, folder: string): void {
+  db.prepare('UPDATE session_folders SET folder = ? WHERE session_id = ?').run(folder, sessionId);
+  const launch = db.prepare('SELECT options FROM session_launch WHERE session_id = ?').get(sessionId)?.options;
+  if (launch !== undefined) db.prepare('UPDATE session_launch SET options = ? WHERE session_id = ?').run(JSON.stringify({ ...(JSON.parse(String(launch)) as object), cwd: folder }), sessionId);
+}
+
 const samePath = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 const isFolder = (folder: string): boolean => {

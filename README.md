@@ -12,7 +12,9 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 |---|---|
 | **Sidebar** | All Sessions by Project, with live states, sorts, a filter, pins, and Marks. |
 | **Tabs** | Many Sessions at one time, in Tabs, split views, and more than one window. |
-| **Chat view** | Streamed replies, tool calls, diffs, permission prompts, questions, images, and Subagents. |
+| **Chat view** | Streamed replies, tool calls, diffs, permission prompts, questions, images, and Subagents. A file path of a picture shows a preview. |
+| **Side chat** | A question to the agent while it works, answered from the Session, with no stop of the Turn. |
+| **Keep warm** | A ping keeps the prompt cache of a Session warm, with a flame toggle in the Prompt box and on each Tab. |
 | **Session rail** | The Map, the Timeline, and Modules for the context, the environment, MCP servers, background tasks, and outputs. |
 | **Search** | A search of the names and the text of all Sessions. |
 | **Forks** | A Fork from any Prompt, a rewind, and a Fork tree of all Sessions. |
@@ -20,6 +22,7 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them. |
 | **Git page** | A full Git client next to the Sessions. |
 | **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
+| **Your look** | A custom color scheme, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
 
 ## A closer look
 
@@ -69,6 +72,10 @@ The Git page is a Git client in a Tab, in the style of the Fork app: the branche
 
 Search finds text in the names and the transcripts of all Sessions. The Search scope picks the kinds of text: your Prompts, Claude's replies, thinking, tool calls, tool output, or Subagents. A click on a result opens the Session at the place of the match.
 
+### Side chat
+
+Ask the agent of a Session a question while it works: type `/btw` and the question, or press Ctrl+Shift+/. The answer comes from the whole conversation of the Session, in a panel above the Prompt box. The question never enters the conversation, and the Turn does not stop.
+
 ### Your own layout
 
 <img src="docs/media/layout.gif" alt="Modules of the Session rail that move to new places" width="560">
@@ -112,6 +119,8 @@ The Harness checks for updates by itself, at each start and every 24 hours (Sett
 
 You can also open Settings > Updates and click Check for updates. When a new version is ready, click Update now. The Harness gets the new version from the `release` branch, builds it, and switches to it. Your Sessions keep working.
 
+Each release has a number, such as 0.3.0. Settings > Updates shows the number of the version that runs. [`CHANGELOG.md`](CHANGELOG.md) lists the changes of each release, and the What's new link next to a new version opens it. Each release is also on the Releases page of the repo, with the same notes.
+
 An older install has no Updates section. Update it one time by hand, in the folder of the clone:
 
 ```powershell
@@ -142,6 +151,7 @@ The Harness takes ideas from these projects, and code from two of them.
 | The status line | The widgets of [ccstatusline](https://github.com/sirmalloc/ccstatusline) by sirmalloc. |
 | Split views of Tabs | The editor splits of JetBrains Rider. |
 | The chat view, the Sidebar, the Session rail, and the Prompt box | The Claude Code desktop app and the Claude Code CLI of Anthropic. |
+| The Side chat | The `/btw` side question of the Claude Code CLI. |
 | The Thinking video | A short clip of the film Whiplash (2014). |
 | The built-in Alert sounds | Three sounds from the game Stronghold Crusader (2002) by Firefly Studios. |
 

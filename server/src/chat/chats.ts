@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ContentBlock, ListedSession, RunningTask, SessionList, SessionModel, SessionState, TranscriptReader } from '@harness/extension-api';
 import { endTarget, type ChatBackgroundTask, type ChatFocus, type ChatHeader, type ChatLive, type ChatRow, type ChatTask, type ChatToolCall, type ChatUpdate, type FindHit, type ToolDetail } from '@harness/protocol/chat';
 import { draftText, type DraftPart } from '@harness/protocol/draft';
+import type { WarmSwitch } from '@harness/protocol/keep-warm';
 import type { Log } from '@harness/protocol/log';
 import type { Settings, TranscriptView } from '@harness/protocol/settings';
 import { findInChat, type FindSearch } from './find.ts';
@@ -10,6 +11,7 @@ import { withForkMarks } from './forks.ts';
 import { chatBuilder, type ChatTarget } from './model.ts';
 import { promptMedia, toolDetail, toolFile, toolMedia } from './tool-detail.ts';
 import { isRemotePath, sessionFilesOf } from './turn-files.ts';
+import { withWarmSwitches } from './warm-switches.ts';
 
 export type ChatScroll = { row: string; offset: number };
 
@@ -33,6 +35,7 @@ export type ChatsOptions = {
   search: FindSearch;
   log: Log;
   extraFolders?: (sessionId: string) => readonly string[];
+  warm?: { switches(sessionId: string): WarmSwitch[]; onSwitch(listener: (sessionId: string) => void): () => void };
 };
 
 export type ChatStates = { running(sessionId: string): boolean; background?(sessionId: string): readonly RunningTask[] | null; subscribe(listener: (sessionId: string) => void): () => void };
@@ -229,7 +232,7 @@ export function openChats(options: ChatsOptions): Chats {
     const session = await readModel(listed);
     chat.running = options.states.running(chat.sessionId);
     const model = chat.build(session, children, chat.running, listed.folder, options.extraFolders?.(chat.sessionId) ?? []);
-    const rows = withForkMarks(model.rows, model.targets, session, listed, options.sessions.list());
+    const rows = withWarmSwitches(withForkMarks(model.rows, model.targets, session, listed, options.sessions.list()), options.warm?.switches(chat.sessionId) ?? []);
     return {
       header: { project: listed.project, branch: model.branch, origin: listed.origin, start: model.start, version: model.version },
       rows: await withTails(chat, withPastes(chat.sessionId, rows)),
@@ -412,6 +415,7 @@ export function openChats(options: ChatsOptions): Chats {
       if (event.session.link?.kind === 'child') changed(event.session.link.parent);
       if (event.session.link?.kind === 'fork') changed(event.session.link.source);
     }),
+    options.warm?.onSwitch((sessionId) => changed(sessionId)) ?? (() => {}),
   ];
 
   return {
