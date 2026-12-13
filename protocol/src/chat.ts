@@ -13,7 +13,7 @@ export type ChatThinking = { kind: 'thinking'; id: string; text: string; ms: num
 
 export type ChatNote = { kind: 'note'; id: string; text: string; forYou?: true };
 
-export type SubagentLane = { agentId: string; type: string | null; name: string; uses: number; tokens: number | null; ms: number | null; running: boolean; now: string | null };
+export type SubagentLane = { agentId: string; type: string | null; name: string; uses: number; tokens: number | null; context: number | null; ms: number | null; running: boolean; now: string | null };
 
 export type ChatSubagent = SubagentLane & { tools: ChatToolCall[] };
 
@@ -73,6 +73,14 @@ export type ChatKeepWarm = { kind: 'keep-warm'; id: string; time: string | null;
 
 export type ChatWarmSwitch = { kind: 'warm-switch'; id: string } & Omit<WarmSwitch, 'id'>;
 
+export type ChatSideQuestion = { kind: 'side-question'; id: string; question: string; answer: string | null; error: string | null; running: boolean; at: number; model: string | null; effort: string | null; turn: string | null };
+
+export type ChatAnswer = { picked: string[]; text: string | null; note: string | null };
+
+export type ChatAsked = { header: string; question: string; multiSelect: boolean; options: Array<{ label: string; description: string }>; answer: ChatAnswer | null };
+
+export type ChatQuestion = { kind: 'question'; id: string; time: string | null; state: 'waits' | 'answered' | 'not-answered'; questions: ChatAsked[]; note: string | null };
+
 export type ChatFocus = { id: number; row: string; offset: number | null; open: boolean; folds?: string[]; mark?: string };
 
 export type FindHit = { target: string; row: string; mark: string; you?: true };
@@ -89,9 +97,16 @@ export type WorkItem =
   | ChatChild
   | ChatHooks
   | ChatCompaction
-  | ChatLine;
+  | ChatLine
+  | ChatQuestion;
 
 export type WorkCounts = { tools: number; subagents: number; thinking: number; thinkingMs: number; errors: number };
+
+export type TurnAgentState = 'done' | 'failed' | 'stopped' | 'running';
+
+export type TurnAgent = { id: string; name: string; type: string | null; model: string | null; started: string | null; ms: number | null; tokens: number | null; context: number | null; uses: number | null; state: TurnAgentState };
+
+export type WorkTokens = { total: number | null; main: number | null; subagents: number | null; cacheReads: number | null };
 
 export type ChatFile = { path: string; name: string; image: boolean; caption: string | null; size: number | null; mtime: number | null; exists: boolean; width?: number; height?: number };
 
@@ -111,6 +126,8 @@ export type ChatTurn = {
   fast?: true;
   finished: string | null;
   outputTokens: number | null;
+  workTokens?: WorkTokens;
+  agents?: TurnAgent[];
   replyKind?: 'final' | 'only' | 'interim';
   endLine?: string;
   changes?: DiffCounts;
@@ -142,6 +159,7 @@ export type ChatRow =
   | ChatForks
   | ChatKeepWarm
   | ChatWarmSwitch
+  | ChatSideQuestion
   | ChatLine;
 
 export type ChatModel = { start: string | null; version: string | null; branch: string | null; rows: ChatRow[]; tasks: ChatTask[] };
@@ -150,7 +168,7 @@ export type ChatChildSession = { sessionId: string; name: string; created: numbe
 
 export type ChatHeader = { project: Project | null; branch: string | null; origin: Origin; start: string | null; version: string | null };
 
-export type ChatUpdate = { header: ChatHeader | null; tasks?: ChatTask[]; background?: ChatBackgroundTask[]; rows: ChatRow[]; order: string[]; live: ChatLive | null; focus: ChatFocus | null; view: TranscriptView; width: ProseWidth };
+export type ChatUpdate = { header: ChatHeader | null; tasks?: ChatTask[]; background?: ChatBackgroundTask[]; rows: ChatRow[]; order: string[]; live: ChatLive | null; focus: ChatFocus | null; view: TranscriptView; width: ProseWidth; asked?: string };
 
 export type ChatWaiting = { kind: PendingWait['kind']; text: string };
 

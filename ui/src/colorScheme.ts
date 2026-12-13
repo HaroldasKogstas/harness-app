@@ -108,7 +108,7 @@ export function schemeValues(variables: readonly ThemeVariable[], scheme: Scheme
   return values;
 }
 
-const longWords: Partial<Record<string, string>> = { bg: 'background', acc: 'accent', acc2: 'accent 2', grad: 'gradient', line2: 'line 2' };
+const longWords: Partial<Record<string, string>> = { bg: 'background', acc: 'accent', acc2: 'accent 2', arg: 'argument', grad: 'gradient', line2: 'line 2' };
 
 export const readableName = (name: string): string => {
   const words = name

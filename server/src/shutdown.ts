@@ -28,11 +28,18 @@ type ShutdownEngines = {
 
 type Commands = NonNullable<ShutdownState['commands']>;
 
+export const recheckMs = 5_000;
+
 type ShutdownOperations = { operations(): readonly GitOperationView[]; subscribeOperations(listener: () => void): () => void };
 
 export function createShutdown(options: { engines: ShutdownEngines; toHost(message: PipeMessage): void; commands?: () => Promise<Commands>; operations?: ShutdownOperations }): Shutdown {
   let wait: { kind: ShutdownKind; quiet: boolean; busy: ShutdownState['busy']; commands: Commands | null; done: boolean } | null = null;
   const listeners = new Set<(state: ShutdownState | null) => void>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const stopTimer = (): void => {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+  };
   const running = (): Commands => (options.operations?.operations() ?? []).filter((operation) => operation.endedAt === null).map((operation) => ({ id: operation.id, sessionId: '', name: `the Git operation ${operation.title} in ${path.basename(operation.folder)}`, kind: 'git' as const }));
   const all = (commands: Commands): Commands => [...commands, ...running()];
   const state = (): ShutdownState | null => {
@@ -46,6 +53,7 @@ export function createShutdown(options: { engines: ShutdownEngines; toHost(messa
   const finish = (): void => {
     if (wait === null || wait.done) return;
     wait.done = true;
+    stopTimer();
     const cut = options.engines.ids().filter((sessionId) => options.engines.hold(sessionId) !== null || options.engines.waiting(sessionId));
     for (const sessionId of cut) void options.engines.stop(sessionId);
     options.toHost({ __host: wait.kind === 'quit' ? 'quit' : 'full-restart', cut });
@@ -80,6 +88,9 @@ export function createShutdown(options: { engines: ShutdownEngines; toHost(messa
     start(kind, quiet) {
       const started: NonNullable<typeof wait> = { kind, quiet, busy: [], commands: options.commands === undefined ? [] : null, done: false };
       wait = started;
+      stopTimer();
+      timer = setInterval(check, recheckMs);
+      timer.unref?.();
       check();
       void options.commands?.().then((commands) => {
         if (wait !== started) return;
@@ -90,6 +101,7 @@ export function createShutdown(options: { engines: ShutdownEngines; toHost(messa
     },
     now: finish,
     cancel() {
+      stopTimer();
       wait = null;
       emit();
     },

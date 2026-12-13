@@ -40,6 +40,7 @@ const FlowSession = z.object({
   state: AgentState,
   agents: z.array(Agent),
   ticks: z.array(Tick),
+  refused: z.object({ calls: z.number(), limit: z.number().nullable() }).optional(),
 });
 
 const Blip = z.object({

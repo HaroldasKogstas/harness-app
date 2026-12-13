@@ -140,7 +140,7 @@ export function messageOf(line: string, pings?: Set<string>, sent?: ReadonlySet<
   return text === '' ? null : { role, uuid: row.uuid, time: typeof row.timestamp === 'string' ? row.timestamp : '', text };
 }
 
-async function scan(file: string, sent: ReadonlySet<string>, keep: (message: NonNullable<ReturnType<typeof messageOf>>) => void): Promise<void> {
+export async function scan(file: string, sent: ReadonlySet<string>, keep: (message: NonNullable<ReturnType<typeof messageOf>>) => void): Promise<void> {
   const stream = fs.createReadStream(file, { encoding: 'utf8' });
   stream.on('error', () => {});
   const pings = new Set<string>();
@@ -218,6 +218,22 @@ async function answered(run: () => Promise<string>) {
 
 export const quietTools = ['find_sessions', 'keep_warm', 'keep_going'].map((name) => `mcp__${harnessServerName}__${name}`);
 
+export function findTool(find: (input: FindInput) => Promise<string>) {
+  return tool(
+    'find_sessions',
+    'Search the Sessions (conversations) of the user through the search index of the Harness. It only reads. The query holds words that must all be in one message, in any case; a phrase in "double quotes"; and -word to exclude a word. Each hit gives the time, the Project, the Session ID, the Session name, the role, the uuid of the message, and the text near the match, newest first. Build a link to a message as harness://session/<Session ID>?at=<uuid>. With sessionId and no query, it gives the messages of that Session in order.',
+    {
+      query: z.string().optional().describe('Words, "a phrase", -excluded. Needed unless sessionId is given.'),
+      role: z.enum(['user', 'assistant', 'both']).optional().describe('user: the messages of the user only; assistant: the replies only. Default: both.'),
+      project: z.string().optional().describe('A Project name or folder path, to search one Project.'),
+      sessionId: z.string().optional().describe('Search inside one Session, oldest first. With no query: each message of the Session in order.'),
+      limit: z.number().int().optional().describe(`The most hits to show. Default ${findLimit.standard}, at most ${findLimit.most}.`),
+    },
+    (input) => answered(() => find(input)),
+    { annotations: { readOnlyHint: true } },
+  );
+}
+
 export function agentTools(deps: AgentToolDeps, caller: string) {
   return [
     tool(
@@ -239,19 +255,7 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
           return 'refused' in started ? started.refused : startedText(started, deps.transcriptOf(started.folder, started.sessionId));
         }),
     ),
-    tool(
-      'find_sessions',
-      'Search the Sessions (conversations) of the user through the search index of the Harness. It only reads. The query holds words that must all be in one message, in any case; a phrase in "double quotes"; and -word to exclude a word. Each hit gives the time, the Project, the Session ID, the Session name, the role, the uuid of the message, and the text near the match, newest first. Build a link to a message as harness://session/<Session ID>?at=<uuid>. With sessionId and no query, it gives the messages of that Session in order.',
-      {
-        query: z.string().optional().describe('Words, "a phrase", -excluded. Needed unless sessionId is given.'),
-        role: z.enum(['user', 'assistant', 'both']).optional().describe('user: the messages of the user only; assistant: the replies only. Default: both.'),
-        project: z.string().optional().describe('A Project name or folder path, to search one Project.'),
-        sessionId: z.string().optional().describe('Search inside one Session, oldest first. With no query: each message of the Session in order.'),
-        limit: z.number().int().optional().describe(`The most hits to show. Default ${findLimit.standard}, at most ${findLimit.most}.`),
-      },
-      (input) => answered(() => deps.find(input)),
-      { annotations: { readOnlyHint: true } },
-    ),
+    findTool(deps.find),
     tool(
       'keep_warm',
       'Keep warm: while a Session is idle, the Harness pings it before its prompt cache ends, so that the next Prompt does not read the whole context again. Each ping costs a read of the whole context from the cache. Default: on for the time of the setting. With action status, it shows the state.',

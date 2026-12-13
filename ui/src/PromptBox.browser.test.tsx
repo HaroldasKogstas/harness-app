@@ -504,6 +504,27 @@ test('@ opens a fuzzy list of files and folders, Tab puts the mention in the box
   expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['Read @"docs/my notes.md" and @src/main.ts#L10-20 ']);
 });
 
+test('Tab in the value list takes the value and keeps the caret on the line of the command, also with text on the next line', async () => {
+  const props: PromptBoxProps = { draft: { parts: [{ kind: 'text', text: '/harness:overseer\nFix the build' }], cursor: 17 }, onSend: vi.fn(), onSave: vi.fn() };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} commands={[{ name: 'harness:overseer', description: '', argumentHint: '[subagent model] [minimum effort]', skill: true }]} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  const options = (): string[] => screen.queryAllByRole('option').map((option) => option.textContent ?? '');
+
+  await userEvent.keyboard(' ');
+  expect(options()).toEqual(['opus', 'sonnet', 'haiku', 'fable']);
+  await userEvent.keyboard('{Tab}');
+  expect(document.activeElement).toBe(box);
+  expect(options()).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+  await userEvent.keyboard('{ArrowDown}{Tab}');
+  expect(options()).toEqual([]);
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['/harness:overseer opus medium \nFix the build']);
+});
+
 test('Down in a long slash menu or @ list keeps the selected row in sight', async () => {
   const commands = Array.from({ length: 30 }, (_, index) => ({ name: `cmd${index}`, description: 'A command', argumentHint: '', skill: false }));
   const items = Array.from({ length: 30 }, (_, index) => ({ kind: 'file' as const, label: `file${index}.ts`, insert: `@file${index}.ts` }));

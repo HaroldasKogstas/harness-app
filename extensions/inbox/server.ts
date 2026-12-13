@@ -1,4 +1,4 @@
-import { compareText, countsOf, defineServer, limitName, sortRows, type DiffCounts, type ListSort, type SortValue, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
+import { compareText, countsOf, defineServer, limitName, resetTime, sortRows, type DiffCounts, type ListSort, type SortValue, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,8 +38,6 @@ const waitNames = { permission: 'Permission prompt', question: 'Question', plan:
 
 export const unreadOf = (row: Pick<Stored, 'kind' | 'at' | 'start_read'>, state: SessionState | null): boolean =>
   alertKinds.includes(row.kind) && row.start_read === 0 && (state === null || (state.viewing !== true && (state.seenAt == null || row.at > state.seenAt)));
-
-const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 export function harnessRow(event: HarnessEvent): { text: string; key: string; target: string | null } {
   const place = event.place ?? null;
@@ -307,13 +305,13 @@ export default defineServer(
         await store.run('UPDATE ext_inbox_events SET sessions = ? WHERE id = ?', [JSON.stringify([...sessions]), found.id]);
         return;
       }
-      const text = `${await nameOf(hit.limit)} reached${hit.resetsAt === null ? '' : ` · resets ${clock(hit.resetsAt)}`}`;
+      const text = `${await nameOf(hit.limit)} reached${hit.resetsAt === null ? '' : ` · resets ${resetTime(hit.resetsAt, hit.time ?? Date.now())}`}`;
       await add('limit', null, hit.time ?? Date.now(), text, { key, read, sessions: [hit.sessionId] });
     }
 
     async function forecast(limit: LimitView): Promise<void> {
       if (limit.forecast === null || limit.forecast.percentAtReset <= 100 || limit.forecast.reachesAt === null) return;
-      await add('forecast', null, Date.now(), `${limit.name}: at this pace you reach it at ${clock(limit.forecast.reachesAt)}`, { key: `forecast:${limit.limit}:${limit.resetsAt ?? 'none'}` });
+      await add('forecast', null, Date.now(), `${limit.name}: at this pace you reach it ${resetTime(limit.forecast.reachesAt, Date.now())}`, { key: `forecast:${limit.limit}:${limit.resetsAt ?? 'none'}` });
     }
 
     async function harness(event: HarnessEvent): Promise<void> {

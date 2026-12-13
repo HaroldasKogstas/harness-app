@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { defineUi, parseQuery, rangeBounds, searchKinds, type PageProps, type SearchFilters, type SearchKind, type SearchResult, type SearchSort, type Snippet } from '@harness/extension-api';
+import { defineUi, idleAgentSearch, parseQuery, rangeBounds, searchKinds, type AgentSearchHit, type PageProps, type SearchFilters, type SearchKind, type SearchResult, type SearchSort, type Snippet } from '@harness/extension-api';
 import { defaultChoices, PageState, shared, type Choices } from './shared.ts';
 
 export const searchDelayMs = 160;
@@ -45,6 +45,8 @@ const columns: Array<[SearchSort, string, string]> = [
 ];
 
 const textSorts: readonly SearchSort[] = ['origin', 'name', 'project'];
+
+const confidenceColors: Record<AgentSearchHit['confidence'], string> = { high: 'text-green', medium: 'text-acc2', low: 'text-faint' };
 
 const minute = 60_000;
 
@@ -130,7 +132,7 @@ export default defineUi(shared, (api) => {
   const openers = new Set<() => void>();
 
   const openWith = (change: Partial<PageState>): void => {
-    pending = change;
+    pending = { ...change, agent: false };
     if (openers.size === 0) api.openPage(`${api.name}.main`);
     for (const opener of openers) opener();
   };
@@ -196,6 +198,112 @@ export default defineUi(shared, (api) => {
     );
   }
 
+  function AgentRow({ hit, now }: { hit: AgentSearchHit; now: number }) {
+    const open = (newTab: boolean): void => api.openSession(hit.sessionId, { newTab, ...(hit.uuid === null ? {} : { at: { kind: 'message' as const, uuid: hit.uuid } }) });
+    return (
+      <div
+        role="listitem"
+        data-testid="agent-result"
+        data-session={hit.sessionId}
+        onClick={(event) => open(event.ctrlKey)}
+        onAuxClick={(event) => {
+          if (event.button === 1) open(true);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          api.openSessionMenu(hit.sessionId, { x: event.clientX, y: event.clientY });
+        }}
+        className="cursor-default border-b border-line px-2 py-2 hover:bg-hover"
+      >
+        <div className="flex items-baseline gap-2">
+          <span className="min-w-0 truncate">{hit.name ?? hit.sessionId.slice(0, 8)}</span>
+          <span className="flex-none text-[12px] text-muted">{hit.project?.name ?? 'No Project'}</span>
+          {hit.time !== null && (
+            <span className="flex-none font-mono text-[11px] text-faint" title={new Date(hit.time).toLocaleString()}>
+              {ago(hit.time, now)} · {new Date(hit.time).toLocaleDateString()}
+            </span>
+          )}
+          <span className={`ml-auto flex-none font-mono text-[11px] ${confidenceColors[hit.confidence]}`}>{hit.confidence} confidence</span>
+        </div>
+        {hit.quote !== null && (
+          <p className="truncate text-[12px] text-muted">
+            <span className="chip mr-1.5">{hit.role === 'assistant' ? "Claude's reply" : 'My message'}</span>
+            {hit.quote}
+          </p>
+        )}
+        <p className="text-[12.5px] text-text">{hit.reason}</p>
+      </div>
+    );
+  }
+
+  function AgentPart({ ask, onAsk }: { ask: string | undefined; onAsk(ask: string): void }) {
+    const run = api.useData('agent') ?? idleAgentSearch;
+    const [now] = useState(Date.now);
+    const text = ask ?? run.prompt;
+    const running = run.state === 'running';
+    const find = (): void => {
+      if (text.trim() !== '') void api.call('agentFind', { prompt: text.trim() });
+    };
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <textarea
+          data-own-keys
+          autoFocus
+          aria-label="Describe what you are looking for"
+          placeholder="Describe what you are looking for: what was said, about when, in which Project"
+          rows={3}
+          value={text}
+          onChange={(event) => onAsk(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && event.ctrlKey) {
+              event.preventDefault();
+              find();
+            }
+          }}
+          className="field h-auto resize-y py-2"
+        />
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={text.trim() === ''} onClick={find} title="Ctrl+Enter" className="btn btn-primary">
+            Find
+          </button>
+          {running && (
+            <button type="button" onClick={() => void api.call('agentStop', {})} className="btn btn-secondary">
+              Stop
+            </button>
+          )}
+          <api.ModelChips setting="agentSearch" />
+        </div>
+        <div data-testid="agent-results" className="min-h-0 flex-1 overflow-y-auto">
+          {running && (
+            <p role="status" className="searching flex items-center gap-2 text-muted">
+              <api.Spinner />
+              The agent searches
+            </p>
+          )}
+          {run.queries.length > 0 && (
+            <ul aria-label="Agent searches" className={`mb-2 font-mono text-[11px] text-faint ${running ? '' : 'truncate'}`}>
+              {running ? run.queries.map((query, index) => <li key={index}>{query}</li>) : <li title={run.queries.join('\n')}>Searched: {run.queries.join(' · ')}</li>}
+            </ul>
+          )}
+          {run.state === 'failed' && (
+            <p role="alert" className="text-red">
+              {run.error}
+            </p>
+          )}
+          {run.state === 'stopped' && <p className="text-muted">Stopped.</p>}
+          {run.state === 'done' && run.results.length === 0 && <p className="text-muted">The agent found no place that fits. Describe it in other words.</p>}
+          {run.state === 'done' && run.results.length > 0 && (
+            <div role="list" aria-label="Agent results">
+              {run.results.map((hit) => (
+                <AgentRow key={`${hit.sessionId} ${hit.uuid ?? ''}`} hit={hit} now={now} />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   function SearchPage({ state, setState }: PageProps) {
     const last = api.useData('last');
     const progress = api.useData('progress');
@@ -222,6 +330,7 @@ export default defineUi(shared, (api) => {
     const typed = useRef(page.main);
     latest.current = page;
     const [opened, setOpened] = useState(0);
+    const agentOn = page.agent === true;
 
     useEffect(() => {
       const opener = (): void => setOpened((count) => count + 1);
@@ -345,16 +454,18 @@ export default defineUi(shared, (api) => {
 
     const controller: Controller = {
       move: (by) => {
+        if (latest.current.agent === true) return;
         setSelected((index) => Math.min(Math.max(index + by, 0), Math.max(results.length - 1, 0)));
       },
       open: (newTab) => {
+        if (latest.current.agent === true) return;
         const result = results[selected];
         if (result !== undefined) openResult(result.sessionId, newTab);
       },
       type: (text) => {
         typed.current += text;
         setMain(typed.current);
-        change({ main: typed.current, scroll: 0, parts: 1 });
+        change({ main: typed.current, scroll: 0, parts: 1, agent: false });
         mainBox.current?.focus();
       },
     };
@@ -377,7 +488,7 @@ export default defineUi(shared, (api) => {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
         <h1 className="text-xl">Search</h1>
-        <div className="flex gap-2">
+        <div className={`flex gap-2 ${agentOn ? 'hidden' : ''}`}>
           <input
             ref={(element) => {
               mainBox.current = element;
@@ -406,16 +517,22 @@ export default defineUi(shared, (api) => {
             className="field w-[200px]"
           />
         </div>
+        <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="Search scope" title="Click picks one kind. Ctrl+click adds a kind to the picked ones or removes it." className="flex h-7 max-w-full flex-none self-start overflow-x-auto rounded-[3px] border border-line2">
           {scopeRow.map((kind) => {
-            const on = kind === 'all' ? isAll(page.scope) : !isAll(page.scope) && page.scope.includes(kind);
+            const on = !agentOn && (kind === 'all' ? isAll(page.scope) : !isAll(page.scope) && page.scope.includes(kind));
             return (
-              <button key={kind} type="button" aria-pressed={on} onClick={(event) => remember({ scope: pickScope(page.scope, kind, event.ctrlKey) })} className={`flex-none px-2.5 text-xs whitespace-nowrap ${on ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-muted hover:text-text'}`}>
+              <button key={kind} type="button" aria-pressed={on} onClick={(event) => (agentOn ? change({ agent: false }) : remember({ scope: pickScope(page.scope, kind, event.ctrlKey) }))} className={`flex-none px-2.5 text-xs whitespace-nowrap ${on ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-muted hover:text-text'}`}>
                 {kind === 'all' ? 'All' : kindNames[kind]}
               </button>
             );
           })}
         </div>
+        <button type="button" aria-pressed={agentOn} onClick={() => change({ agent: !agentOn })} title="Describe a message, and an agent finds the Session and the message" className={`h-7 flex-none rounded-[3px] border border-line2 px-2.5 text-xs whitespace-nowrap ${agentOn ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-muted hover:text-text'}`}>
+          Ask an agent
+        </button>
+        </div>
+        {agentOn ? <AgentPart ask={page.ask} onAsk={(ask) => change({ ask })} /> : <>
         <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-1.5">
           <api.ProjectFilter projects={projectList} off={page.filters.offProjects} none={page.noProjects} onChange={(off, none) => remember({ filters: { ...page.filters, offProjects: off }, noProjects: none })} />
           <api.DateFilter value={page.date} onChange={(date) => remember({ date })} />
@@ -511,6 +628,7 @@ export default defineUi(shared, (api) => {
           )}
           {loadingMore && !slow ? <api.Wait text="Reading more results…" className="px-2 py-1.5" /> : null}
         </div>
+        </>}
       </div>
     );
   }

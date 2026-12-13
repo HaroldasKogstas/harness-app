@@ -1,4 +1,4 @@
-import { allSearchFilters, allTime, DateRangeSchema, defineShared, searchKinds, searchSorts, SearchFiltersSchema, SearchListRequestSchema, z } from '@harness/extension-api';
+import { AgentSearchRunSchema, allSearchFilters, allTime, DateRangeSchema, defineShared, searchKinds, searchSorts, SearchFiltersSchema, SearchListRequestSchema, z } from '@harness/extension-api';
 
 export const Choices = z.object({ scope: z.array(z.enum(searchKinds)), sort: z.enum(searchSorts), reversed: z.boolean(), filters: SearchFiltersSchema, noProjects: z.boolean(), date: DateRangeSchema });
 
@@ -6,7 +6,7 @@ export type Choices = z.infer<typeof Choices>;
 
 export const defaultChoices: Choices = { scope: [...searchKinds], sort: 'activity', reversed: false, filters: allSearchFilters, noProjects: false, date: allTime };
 
-export const PageState = Choices.extend({ main: z.string(), name: z.string(), scroll: z.number(), parts: z.number().int().min(1) });
+export const PageState = Choices.extend({ main: z.string(), name: z.string(), scroll: z.number(), parts: z.number().int().min(1), agent: z.boolean().optional(), ask: z.string().optional() });
 
 export type PageState = z.infer<typeof PageState>;
 
@@ -36,9 +36,12 @@ export const shared = defineShared({
     progress: { scope: 'all', schema: z.object({ building: z.boolean(), done: z.number(), total: z.number(), down: z.boolean().optional() }) },
     last: { scope: 'all', schema: Choices.nullable() },
     changes: { scope: 'all', schema: z.number() },
+    agent: { scope: 'all', schema: AgentSearchRunSchema },
   },
   actions: {
     list: { input: SearchListRequestSchema, output: List },
     remember: { input: Choices, output: z.object({}) },
+    agentFind: { input: z.object({ prompt: z.string().trim().min(1) }), output: z.object({}) },
+    agentStop: { input: z.object({}), output: z.object({}) },
   },
 });

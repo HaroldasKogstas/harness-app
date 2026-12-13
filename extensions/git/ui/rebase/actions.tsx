@@ -262,7 +262,7 @@ export function RebaseCommands(region: RegionProps) {
   useEffect(
     () =>
       registerCommand('interactive-rebase', {
-        when: () => latest.current.page.repo !== null,
+        when: () => latest.current.page.repo !== null && now.branch !== null,
         run: () => openInteractiveRebase(latest.current, now.upstream && now.ahead > 0 ? '@{upstream}' : 'HEAD~10'),
       }),
     [],

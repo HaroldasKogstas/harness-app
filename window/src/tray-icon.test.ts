@@ -113,6 +113,18 @@ test('the count bubble is a small copy of the icon: a gradient ring in a dark ou
   }
 });
 
+test('the needs badge is a red disc in a dark outline with a white "!" inside the disc at each overlay size', () => {
+  for (const size of [16, 20, 24, 32]) {
+    const bubble = bubblePixels(size, '!', 'needs');
+    const half = size / 2;
+    expect(pixel(bubble, size, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(pixel(bubble, size, half, 0)).toEqual(background);
+    expect(pixel(bubble, size, Math.ceil(size / 8), half)).toEqual([0x4f, 0x55, 0xe6, 0xff]);
+    const inked = [...Array(size * size).keys()].filter((at) => pixel(bubble, size, at % size, Math.floor(at / size)).join() === [0xff, 0xff, 0xff, 0xff].join() && Math.hypot((at % size) + 0.5 - half, Math.floor(at / size) + 0.5 - half) < half - 2);
+    expect(inked.length, `${size} px`).toBeGreaterThan(size / 2);
+  }
+});
+
 test('the dot and the mute mark have a 1 px dark ring, so they stand apart from the orange border', () => {
   for (const dot of ['needs', 'running'] as const) {
     expect(pixel(trayIconPixels(32, dot, true), 32, 15, 23)).toEqual(background);

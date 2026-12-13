@@ -1,16 +1,18 @@
 import { Fragment, memo, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { ChatLive, ChatNote, ChatThinking, ChatToolCall, ChatTurn, WorkItem } from '@harness/protocol/chat';
+import type { ChatLive, ChatNote, ChatQuestion, ChatThinking, ChatToolCall, ChatTurn, WorkItem } from '@harness/protocol/chat';
 import { Icon } from '../icons.tsx';
 import { formatDuration, formatTokens, modelName } from './format.ts';
 import { useFocusFold, useFold } from './folds.ts';
 import { Markdown } from './Markdown.tsx';
 import { Stamp } from './Stamp.tsx';
 import { TurnFiles } from './TurnFiles.tsx';
+import { TurnAgents } from './TurnAgents.tsx';
 import { ExtensionSlot } from '../extensions.tsx';
 import { ChatContext } from './context.ts';
+import { Question } from './Question.tsx';
 import { Child, Compaction, CopyButton, ForkHere, Hooks, Interrupt, Message, Notice, Report, Tasks, ToolCalls } from './rows.tsx';
 
-type Chip = { text: string; error?: boolean };
+type Chip = { text: string; error?: boolean; title?: string };
 
 const promptOf = (turn: ChatTurn): string => turn.id.replace(/^turn-/, '');
 type Running = { id: string | null; seconds: number | null };
@@ -28,11 +30,28 @@ export function useNow(active: boolean): number {
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-function chipsOf({ counts }: ChatTurn): Chip[] {
+function tokensChip(turn: ChatTurn, live: number | null): Chip | null {
+  const facts = turn.workTokens;
+  const main = live === null ? (facts?.main ?? turn.outputTokens) : Math.max(live, facts?.main ?? 0);
+  const subagents = facts?.subagents ?? null;
+  if (main === null && subagents === null) return null;
+  const parts = [
+    'Output tokens of the Turn',
+    ...(main === null ? [] : [`Main agent: ${formatTokens(main)}`]),
+    ...(subagents === null ? [] : [`Subagents: ${formatTokens(subagents)}`]),
+    ...(facts?.cacheReads == null ? [] : [`Cache reads: ${formatTokens(facts.cacheReads)}`]),
+  ];
+  return { text: `${formatTokens((main ?? 0) + (subagents ?? 0))} tokens`, title: parts.join('\n') };
+}
+
+function chipsOf(turn: ChatTurn, live: number | null): Chip[] {
+  const { counts } = turn;
   const chips: Chip[] = [];
   if (counts.tools > 0) chips.push({ text: plural(counts.tools, 'tool call') });
-  if (counts.subagents > 0) chips.push({ text: plural(counts.subagents, 'subagent') });
+  if (counts.subagents > 0 && turn.agents === undefined) chips.push({ text: plural(counts.subagents, 'subagent') });
   if (counts.thinking > 0) chips.push({ text: `thought ${counts.thinking}×${counts.thinkingMs > 0 ? ` · ${formatDuration(counts.thinkingMs)}` : ''}` });
+  const tokens = tokensChip(turn, live);
+  if (tokens !== null) chips.push(tokens);
   if (counts.errors > 0) chips.push({ text: plural(counts.errors, 'error'), error: true });
   return chips;
 }
@@ -99,6 +118,8 @@ function WorkBody({ work, running, links }: { work: readonly WorkItem[]; running
             return <Compaction key={group.id} item={group} />;
           case 'hooks':
             return <Hooks key={group.id} item={group} />;
+          case 'question':
+            return <Question key={group.id} item={group} />;
           default:
             return null;
         }
@@ -110,6 +131,7 @@ function WorkBody({ work, running, links }: { work: readonly WorkItem[]; running
 function WorkLine({ turn, live, overlay, open, setOpen }: { turn: ChatTurn; live: boolean; overlay: ChatLive | null; open: boolean; setOpen(open: boolean): void }) {
   const running = live && turn.end === null;
   const now = useNow(running);
+  const agentsNow = useNow(turn.agents?.some((agent) => agent.state === 'running') === true);
   const call = running ? turn.work.findLast((item): item is ChatToolCall => item.kind === 'tool' && item.result === null && !item.error) : undefined;
   const started = overlay?.startedAt ?? (turn.started === null ? null : Date.parse(turn.started));
   const waiting = running ? (overlay?.waiting ?? null) : null;
@@ -121,7 +143,8 @@ function WorkLine({ turn, live, overlay, open, setOpen }: { turn: ChatTurn; live
         : turn.end === 'interrupt'
           ? 'Stopped by you'
           : `Worked${turn.ms === null ? '' : ` ${formatDuration(turn.ms)}`}`;
-  const chips = [...chipsOf(turn), ...(running && overlay !== null ? [{ text: `${formatTokens(overlay.outputTokens)} tokens` }] : [])];
+  const chips = chipsOf(turn, running && overlay !== null ? overlay.outputTokens : null);
+  const [agentsOpen, setAgentsOpen] = useFold('agent-list', turn.id);
   const seconds = overlay?.toolSeconds ?? (call?.time == null ? null : Math.max(0, (now - Date.parse(call.time)) / 1000));
   const head = (
     <>
@@ -130,6 +153,7 @@ function WorkLine({ turn, live, overlay, open, setOpen }: { turn: ChatTurn; live
         <span
           key={chip.text}
           data-testid="work-chip"
+          title={chip.title}
           className={`rounded-[2px] border px-[7px] font-mono text-[11px] leading-[18px] ${chip.error ? 'border-red/40 text-red' : 'border-line2 text-faint'}`}
         >
           {chip.text}
@@ -151,12 +175,25 @@ function WorkLine({ turn, live, overlay, open, setOpen }: { turn: ChatTurn; live
             {head}
           </button>
         )}
+        {turn.agents !== undefined && (
+          <button
+            type="button"
+            data-testid="agents-chip"
+            aria-expanded={agentsOpen}
+            onClick={() => setAgentsOpen(!agentsOpen)}
+            className="mr-3 flex items-center gap-1 rounded-[2px] border border-line2 px-[7px] font-mono text-[11px] leading-[18px] text-faint hover:text-text"
+          >
+            {plural(turn.agents.length, 'subagent')}
+            <Icon name="right" className={`size-2.5 transition-transform ${agentsOpen ? 'rotate-90' : ''}`} />
+          </button>
+        )}
         {changes !== undefined && turnDiff !== undefined && (
           <button type="button" data-testid="files-chip" onClick={() => turnDiff(promptOf(turn))} className="mr-3 rounded-[2px] border border-line2 px-[7px] font-mono text-[11px] leading-[18px] text-faint hover:text-text">
             {plural(changes.files, 'file')}
           </button>
         )}
       </div>
+      {agentsOpen && turn.agents !== undefined && <TurnAgents agents={turn.agents} now={agentsNow} />}
       {open && turn.work.length > 0 && <WorkBody work={turn.work} running={{ id: call?.id ?? null, seconds }} links={turn.links} />}
     </div>
   );
@@ -216,18 +253,22 @@ export const Turn = memo(function Turn({ turn, live, overlay = null, inside }: {
   useFocusFold(turn.id, setOpen);
   const running = live && turn.end === null;
   const streamed = live && overlay !== null && overlay.reply !== '' ? overlay.reply : turn.reply;
-  const newest = turn.work.findLast((item): item is ChatNote => item.kind === 'note');
-  const note = running && !open && streamed === '' && newest?.forYou !== true ? (newest?.text ?? '') : '';
+  const newest = turn.work.findLast((item): item is ChatNote | ChatQuestion => item.kind === 'note' || item.kind === 'question');
+  const note = running && !open && streamed === '' && newest?.kind === 'note' && newest.forYou !== true ? newest.text : '';
   const reply = streamed === '' ? note : streamed;
-  const forYou = open ? [] : turn.work.filter((item): item is ChatNote => item.kind === 'note' && item.forYou === true);
+  const inView = open ? [] : turn.work.filter((item): item is ChatNote | ChatQuestion => (item.kind === 'note' && item.forYou === true) || item.kind === 'question');
   return (
     <article data-testid="turn" data-reply-kind={turn.replyKind} className="group flex min-w-0 flex-col gap-2.5">
       <WorkLine turn={turn} live={live} overlay={live ? overlay : null} open={open} setOpen={setOpen} />
-      {forYou.map((item) => (
-        <div key={item.id} data-testid="for-you" data-find={item.id} className="reply-edge">
-          <Markdown text={item.text} className="type-prose leading-[1.62]" links={turn.links} />
-        </div>
-      ))}
+      {inView.map((item) =>
+        item.kind === 'question' ? (
+          <Question key={item.id} item={item} />
+        ) : (
+          <div key={item.id} data-testid="for-you" data-find={item.id} className="reply-edge">
+            <Markdown text={item.text} className="type-prose leading-[1.62]" links={turn.links} />
+          </div>
+        ),
+      )}
       {inside}
       {reply !== '' && (
         <div data-testid="reply" data-find={`reply-${turn.id}`} className={turn.replyKind === 'interim' ? 'reply-edge' : turn.replyKind === undefined ? undefined : 'reply-edge reply-edge-final'}>

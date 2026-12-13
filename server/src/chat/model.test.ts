@@ -78,6 +78,7 @@ test('a Prompt is its own row before its Turn, and a finished Turn holds the rep
       model: 'claude-opus-5-5',
       finished: at(2),
       outputTokens: 12,
+      workTokens: { total: 12, main: 12, subagents: null, cacheReads: null },
       replyKind: 'interim',
       endLine: 'a1',
     },
@@ -163,6 +164,25 @@ test('a thinking block goes into the Work line with its text when the transcript
   });
 });
 
+test('a thinking block that the server tagged as narration is a text for the user: a note in view when tool calls follow it, and the reply of the running Turn while it is the newest line', async () => {
+  const summary = 'The plan for the demo-game build is ready, with two packages and a check at the end. Two choices for you: the default limit of the subagents (20, which you can raise in Settings), and one short real Prompt in a scratch Project before the update.';
+  const narration = { type: 'thinking', thinking: summary, signature: 'CAESHAoNGAJCCW5hcnJhdGlvbiILZGVtby1jaXBoZXIaBGRlbW8=' };
+  const start = [
+    prompt('p1', null, 0, 'Fix the build.'),
+    reply('a1', 'p1', 2, 'msg_1', { type: 'thinking', thinking: 'Read the build log first.', signature: 'CAESGwoMGAJCCHRoaW5raW5nIgtkZW1vLWNpcGhlchoEZGVtbw==' }),
+    reply('a2', 'a1', 3, 'msg_1', narration),
+  ];
+  const running = await chatOfLines(start);
+  expect(running.rows[1]).toMatchObject({ work: [{ kind: 'thinking', id: 'a1', text: 'Read the build log first.' }], reply: summary, end: null });
+
+  const chat = await chatOfLines([...start, reply('a3', 'a2', 4, 'msg_1', call('t1', 'Write'), { stop: 'tool_use' }), result('r1', 'a3', 5, 't1', 'written'), reply('a4', 'r1', 6, 'msg_2', text('Two agents run now.'), { stop: 'end_turn' })]);
+  expect(chat.rows[1]).toMatchObject({
+    work: [{ kind: 'thinking', id: 'a1' }, { kind: 'note', id: 'a2', text: summary, forYou: true }, { kind: 'tool', id: 't1' }],
+    counts: { tools: 1, thinking: 1 },
+    reply: 'Two agents run now.',
+  });
+});
+
 test('only your Prompts are Prompt rows: an isMeta line, a task notification, a Subagent hand-back, and a message from another Session show as other rows, before the Turn that they start', async () => {
   const user = (uuid: string, parentUuid: string, second: number, content: string, extra: Line): Line =>
     message(uuid, parentUuid, second, { type: 'user', message: { role: 'user', content }, ...extra });
@@ -243,6 +263,27 @@ test('a Prompt that Claude reads in the middle of a Turn is a Prompt row at its 
     'prompt:Sent by the Harness.',
     'turn-q3',
   ]);
+});
+
+test('in a Session of the Harness with Remote Control on, a Prompt from the phone is a Prompt row with its own Turn, and one that Claude reads in the middle of a Turn is a Prompt row there', async () => {
+  const harness = { entrypoint: 'sdk-ts', promptSource: 'sdk' };
+  const queued = (uuid: string, parentUuid: string, second: number, text: string): Line =>
+    message(uuid, parentUuid, second, { ...harness, type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', origin: { kind: 'human' } } });
+  const chat = await chatOfLines(
+    [
+      message('p1', null, 0, { ...harness, type: 'user', message: { role: 'user', content: 'Fix the build.' } }),
+      reply('a1', 'p1', 2, 'msg_1', text('The build passes.'), { stop: 'end_turn' }),
+      { type: 'bridge-session', sessionId: 'c4a7e000-0000-4000-8000-000000000001', bridgeSessionId: 'cse_demo', lastSequenceNum: 0 },
+      prompt('p2', 'a1', 30, 'Run the tests.', harness),
+      reply('a2', 'p2', 32, 'msg_2', call('t1', 'Bash'), { stop: 'tool_use' }),
+      result('r1', 'a2', 40, 't1', 'exit 0'),
+      queued('q1', 'r1', 41, 'Also lint it.'),
+      reply('a3', 'q1', 44, 'msg_3', text('The tests and the lint pass.'), { stop: 'end_turn' }),
+    ],
+    new Set(['p1']),
+  );
+
+  expect(chat.rows.map((row) => (row.kind === 'prompt' ? `prompt:${row.text}` : `${row.kind}:${row.id}`))).toEqual(['prompt:Fix the build.', 'turn:turn-p1', 'prompt:Run the tests.', 'turn:turn-p2', 'prompt:Also lint it.', 'turn:turn-q1']);
 });
 
 test('a Prompt after a Turn that ends on a tool call starts a new Turn, and the first Turn ends at its last line with its footer', async () => {
@@ -609,7 +650,7 @@ const laneOfChat = (chat: ChatModel): unknown => {
 test('a running lane counts its tool uses, its tokens, and its time from the Subagent file, and names the tool call that runs now', async () => {
   const chat = await chatWith([prompt('p1', null, 0, 'Check the suites.'), agentCall(1)], { x1: { toolUseId: 't1', agentType: 'Explore', lines: subagentLines(2) } });
 
-  expect(laneOfChat(chat)).toEqual({ agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 2, tokens: 25, ms: 3000, running: true, now: 'Read a.ts' });
+  expect(laneOfChat(chat)).toEqual({ agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 2, tokens: 21, context: 25, ms: 3000, running: true, now: 'Read a.ts' });
 });
 
 test('an Agent call with no result in a Session that is not live is not running', async () => {
@@ -632,7 +673,7 @@ test('a finished lane takes the numbers of the toolUseResult of its Agent call, 
     { x1: { toolUseId: 't1', agentType: 'Explore', lines: subagentLines(2) } },
   );
 
-  expect(laneOfChat(chat)).toEqual({ agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 7, tokens: 12345, ms: 61000, running: false, now: null });
+  expect(laneOfChat(chat)).toEqual({ agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 7, tokens: 21, context: 12345, ms: 61000, running: false, now: null });
 });
 
 test('a background lane counts its numbers from the Subagent file, and runs until its task notification comes', async () => {
@@ -644,10 +685,48 @@ test('a background lane counts its numbers from the Subagent file, and runs unti
   ];
   const subagents = { x1: { toolUseId: 't1', agentType: 'Explore', lines: subagentLines(2) } };
 
-  expect(laneOfChat(await chatWith(launched, subagents))).toMatchObject({ uses: 2, tokens: 25, ms: 3000, running: true, now: 'Read a.ts' });
+  expect(laneOfChat(await chatWith(launched, subagents))).toMatchObject({ uses: 2, tokens: 21, context: 25, ms: 3000, running: true, now: 'Read a.ts' });
 
   const notified = [...launched, user('n1', 'a2', 9, '<task-notification><task-id>x1</task-id><tool-use-id>t1</tool-use-id><status>completed</status><summary>Agent "Check the suites" completed</summary></task-notification>', { origin: { kind: 'task-notification' } })];
-  expect(laneOfChat(await chatWith(notified, subagents))).toMatchObject({ uses: 2, tokens: 25, ms: 3000, running: false, now: null });
+  expect(laneOfChat(await chatWith(notified, subagents))).toMatchObject({ uses: 2, tokens: 21, context: 25, ms: 3000, running: false, now: null });
+});
+
+test('a Turn lists its subagents with their facts, and its work tokens sum the output tokens of the main agent and of each subagent file', async () => {
+  const scan = (second: number): Line[] => [
+    message('y1', null, second, { type: 'user', isSidechain: true, message: { role: 'user', content: 'Scan.' } }),
+    message('y2', 'y1', second + 1, {
+      type: 'assistant',
+      message: { id: 'msg_y1', role: 'assistant', model: 'claude-haiku-5-5', content: [call('yt1', 'Grep', { pattern: 'error' })], stop_reason: 'tool_use', usage: { input_tokens: 5, cache_read_input_tokens: 400, output_tokens: 50 } },
+    }),
+  ];
+  const launched = [
+    prompt('p1', null, 0, 'Check the suites.'),
+    reply('a1', 'p1', 1, 'msg_1', call('t1', 'Agent', { description: 'Check the suites', subagent_type: 'Explore', prompt: 'Look.' }), { stop: 'tool_use', out: 10 }),
+    { ...result('r1', 'a1', 20, 't1', 'No slow suite.'), toolUseResult: { agentId: 'x1', totalToolUseCount: 7, totalTokens: 12345, totalDurationMs: 61000 } },
+    reply('a2', 'r1', 21, 'msg_2', call('t2', 'Agent', { description: 'Scan the logs', subagent_type: 'general-purpose', run_in_background: true, prompt: 'Scan.' }), { stop: 'tool_use', out: 20 }),
+    { ...result('r2', 'a2', 22, 't2', 'Async agent launched successfully.'), toolUseResult: { status: 'async_launched', isAsync: true, agentId: 'z1' } },
+    reply('a3', 'r2', 23, 'msg_3', call('t3', 'Agent', { description: 'Fix the build', subagent_type: 'Plan', prompt: 'Fix.' }), { stop: 'tool_use', out: 30 }),
+    result('r3', 'a3', 24, 't3', 'Agent terminated early due to an API error.', true),
+    reply('a4', 'r3', 25, 'msg_4', text('Two checks are done.'), { stop: 'end_turn', out: 40 }),
+  ];
+  const subagents = { x1: { toolUseId: 't1', agentType: 'Explore', lines: subagentLines(2) }, z1: { toolUseId: 't2', agentType: 'general-purpose', lines: scan(22) } };
+  const turnOf = (chat: ChatModel) => {
+    const row = chat.rows[1];
+    return row?.kind === 'turn' ? { agents: row.agents, workTokens: row.workTokens } : null;
+  };
+  const check = { id: 't1', name: 'Check the suites', type: 'Explore', model: 'claude-opus-5-5', started: at(1), ms: 61000, tokens: 21, context: 12345, uses: 7, state: 'done' };
+  const fix = { id: 't3', name: 'Fix the build', type: 'Plan', model: null, started: at(23), ms: null, tokens: null, context: null, uses: null, state: 'failed' };
+
+  expect(turnOf(await chatWith(launched, subagents))).toEqual({
+    agents: [check, { id: 't2', name: 'Scan the logs', type: 'general-purpose', model: 'claude-haiku-5-5', started: at(21), ms: 1000, tokens: 50, context: 455, uses: 1, state: 'running' }, fix],
+    workTokens: { total: 171, main: 100, subagents: 71, cacheReads: 400 },
+  });
+
+  const notified = [
+    ...launched,
+    user('n1', 'a4', 30, '<task-notification><task-id>z1</task-id><tool-use-id>t2</tool-use-id><status>killed</status><summary>Agent "Scan the logs" was stopped</summary><usage><subagent_tokens>900</subagent_tokens><tool_uses>3</tool_uses><duration_ms>4000</duration_ms></usage></task-notification>', { origin: { kind: 'task-notification' } }),
+  ];
+  expect(turnOf(await chatWith(notified, subagents))?.agents?.[1]).toMatchObject({ ms: 4000, context: 900, uses: 3, state: 'stopped' });
 });
 
 test('a background call with no task notification counts as finished when the Session does not run: its lane has no live dot, and its Bash call has no output file to follow', async () => {

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ConfigError } from './config.ts';
 import { replaceFile } from './files.ts';
+import type { WhatsNew } from './changelog.ts';
 import type { UpdateState } from './update.ts';
 
 export const BuildInfo = z.object({
@@ -14,6 +15,7 @@ export const BuildInfo = z.object({
   commit: z.string(),
   uncommitted: z.boolean(),
   source: z.string().optional(),
+  version: z.string().optional(),
   versions: z.object({ node: z.string(), electron: z.string(), sdk: z.string(), engine: z.string() }),
 });
 
@@ -220,7 +222,7 @@ export type ApplyResult = z.infer<typeof ApplyResult>;
 
 export type BuildRow = { number: number; time: string; branch: string; commit: string; uncommitted: boolean; state: 'good' | 'failed'; current: boolean; lastGood: boolean };
 
-export type BuildsList = { builds: BuildRow[]; last: ApplyResult | null; update?: UpdateState };
+export type BuildsList = { builds: BuildRow[]; last: ApplyResult | null; update?: UpdateState; whatsNew?: WhatsNew | null };
 
 export type BuildsView = BuildsList & { running: number | 'roll-back' | null };
 

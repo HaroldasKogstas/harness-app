@@ -27,7 +27,7 @@ export type AgentTrack = {
   failed: boolean;
 };
 
-export type SessionTrack = { sessionId: string; main: AgentTrack; agents: Map<string, AgentTrack>; stops: Map<string, number>; turnStart: number; closed: boolean; ticks: Tick[]; time: number };
+export type SessionTrack = { sessionId: string; main: AgentTrack; agents: Map<string, AgentTrack>; stops: Map<string, number>; turnStart: number; closed: boolean; ticks: Tick[]; time: number; refused: number; limit: number | null };
 
 const turnOpeners = new Set<string>(['prompt', 'task-notification', 'command', 'reply', 'api-error', 'peer', 'cross-session', 'scheduled', 'auto-continuation', 'coordinator', 'user']);
 const keepCalls = 6;
@@ -49,8 +49,10 @@ function newAgent(id: string, time: number): AgentTrack {
 }
 
 export function newTrack(sessionId: string): SessionTrack {
-  return { sessionId, main: newAgent(sessionId, 0), agents: new Map(), stops: new Map(), turnStart: 0, closed: false, ticks: [], time: 0 };
+  return { sessionId, main: newAgent(sessionId, 0), agents: new Map(), stops: new Map(), turnStart: 0, closed: false, ticks: [], time: 0, refused: 0, limit: null };
 }
+
+const refusedStart = /^\s*(?:<tool_use_error>)?(?:Error: )?Concurrent subagent limit reached/;
 
 export function callOf(id: string, name: string, input: unknown, at: number, cwd?: string): Call {
   const summary = toolSummary(name, input, cwd);
@@ -122,6 +124,10 @@ export function applyLine(track: SessionTrack, line: Line, agentId?: string): vo
     track.main.failed = false;
     for (const [id, item] of track.agents) if (over(track, item)) track.agents.delete(id);
   }
+  if (agentId === undefined && line.type === 'user' && (line.kind === 'prompt' || line.kind === 'command')) {
+    track.refused = 0;
+    track.limit = null;
+  }
   if (agentId === undefined && line.kind === 'task-notification') {
     noteStop(track, textOf(line.content), time);
   } else if (line.kind === 'reply') {
@@ -159,6 +165,12 @@ export function applyLine(track: SessionTrack, line: Line, agentId?: string): vo
       const id = str(block.tool_use_id);
       const open = agent.open.get(id);
       if (block.type !== 'tool_result' || open === undefined) continue;
+      const refused = block.is_error === true && agent.spawns.has(id) ? refusedStart.exec(textOf(block.content as Line['content'])) : null;
+      if (refused !== null) {
+        track.refused++;
+        const limit = /You can run (\d+) subagents? at once/.exec(refused.input)?.[1];
+        if (limit !== undefined) track.limit = Number(limit);
+      }
       agent.open.delete(id);
       open.call.status = block.is_error === true ? 'err' : 'ok';
       open.call.took = Math.max(0, time - open.call.at);
@@ -284,5 +296,5 @@ export function viewOf(track: SessionTrack, state: SessionState, name: string, p
       };
     });
   const ticks = track.ticks.filter((tick) => tick.at >= now - tickSpan).map((tick) => copy(tick, working));
-  return { sessionId: track.sessionId, name, project, state: top, agents: [main, ...subs], ticks };
+  return { sessionId: track.sessionId, name, project, state: top, agents: [main, ...subs], ticks, ...(track.refused === 0 ? {} : { refused: { calls: track.refused, limit: track.limit } }) };
 }

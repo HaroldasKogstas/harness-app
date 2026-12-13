@@ -117,6 +117,7 @@ export default defineUi(shared, (api) => {
   function Lane({ call, open, onToggle }: ChatRendererProps) {
     const lane = call.subagent;
     if (lane === null) return null;
+    const text = laneText(lane);
     return (
       <div className={call.error ? 'text-red' : ''}>
         <button
@@ -134,7 +135,13 @@ export default defineUi(shared, (api) => {
           <span className="h-1.5 overflow-hidden rounded-[1px] bg-raised">
             <i data-testid="lane-bar" className={`block h-full ${lane.running ? 'bg-acc' : 'bg-line2'}`} style={{ width: `${barWidth(lane.uses)}%` }} />
           </span>
-          <span className="text-right font-mono text-[11px] whitespace-nowrap text-faint">{laneText(lane)}</span>
+          <span className="text-right font-mono text-[11px] whitespace-nowrap text-faint">
+            {text.uses} ·{' '}
+            <span data-testid="lane-tokens" title={text.context}>
+              {text.tokens}
+            </span>
+            {text.time === null ? '' : ` · ${text.time}`}
+          </span>
         </button>
         {lane.running && lane.now !== null && (
           <div data-testid="lane-now" className="truncate pb-1.5 pl-[38px] font-mono text-[11.5px] text-muted">

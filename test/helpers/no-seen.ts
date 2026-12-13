@@ -1,6 +1,6 @@
 import type { Away, CoreServices, Marks, Search } from '@harness/extension-api';
 
-export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: CoreServices['sessionFiles']; deletes: CoreServices['deletes']; worktrees: CoreServices['worktrees']; harnessData: CoreServices['harnessData']; folderSizes: CoreServices['folderSizes']; imports: CoreServices['imports']; changes: CoreServices['changes']; liveEvents: CoreServices['liveEvents']; output: CoreServices['output']; elsewhere: CoreServices['elsewhere']; claudeFolder: string; builtInSounds: string; repos: CoreServices['repos']; recycleBin: CoreServices['recycleBin']; repoLocks: CoreServices['repoLocks']; programs: CoreServices['programs']; claude: CoreServices['claude']; system: CoreServices['system'] } = {
+export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: CoreServices['sessionFiles']; deletes: CoreServices['deletes']; worktrees: CoreServices['worktrees']; harnessData: CoreServices['harnessData']; folderSizes: CoreServices['folderSizes']; imports: CoreServices['imports']; changes: CoreServices['changes']; liveEvents: CoreServices['liveEvents']; output: CoreServices['output']; elsewhere: CoreServices['elsewhere']; claudeFolder: string; builtInSounds: string; repos: CoreServices['repos']; recycleBin: CoreServices['recycleBin']; repoLocks: CoreServices['repoLocks']; programs: CoreServices['programs']; claude: CoreServices['claude']; agentSearch: CoreServices['agentSearch']; system: CoreServices['system'] } = {
   away: { get: () => false, subscribe: () => () => {} },
   liveEvents: { subscribe: () => () => {}, past: async () => [] },
   output: { subscribe: () => () => {} },
@@ -12,6 +12,7 @@ export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: C
   repoLocks: { check: async () => null, remove: async () => ({ error: 'No git in this test.' }) },
   programs: { start: async () => ({ error: 'No programs in this test.', code: null }), read: async () => ({ ok: false, reason: 'failed', code: null, stderr: 'No programs in this test.' }) },
   claude: { ask: () => ({ done: Promise.resolve({ error: 'No Claude in this test.' }), cancel: () => {} }) },
+  agentSearch: { find: () => ({ done: Promise.resolve({ error: 'No Claude in this test.' }), cancel: () => {} }) },
   system: { state: () => ({ sample: null, error: 'No system sampler in this test.' }), history: async () => ({ start: 0, step: 1000, values: {}, counts: {} }), subscribe: () => () => {} },
   worktrees: { folders: async () => [], made: async () => [] },
   harnessData: { sizes: async () => [] },

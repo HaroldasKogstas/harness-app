@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react';
 import type { FormWait, GoalWait, PendingWait, PermissionWait, PlanWait, QuestionWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
 import { keyOf } from '@harness/protocol/keys';
+import { resetTime } from '@harness/protocol/usage';
 import { Icon } from '../icons.tsx';
 import { KeyHint, useKeyPart } from '../keys.tsx';
 import { InputRenderers } from './renderers.tsx';
@@ -483,13 +484,19 @@ export function ContinueBanner({ cutAt, answer, onContinue }: { cutAt: number; a
 
 export const usagePage = 'https://claude.ai/settings/usage';
 
-const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
 export function LimitNotice({ name, resetsAt, onWait }: { name: string | null; resetsAt: number | null; onWait(): void }) {
   return (
-    <Frame label="Limit notice" title={resetsAt === null ? 'No Limit stops this Session' : `${name ?? 'A Limit'} reached · resets ${clock(resetsAt)}`}>
+    <Frame
+      label="Limit notice"
+      title={resetsAt === null ? 'No Limit stops this Session' : `${name ?? 'A Limit'} reached · resets ${resetTime(resetsAt, Date.now())}`}
+      aside={
+        <button type="button" aria-label="Close" title="Close" onClick={onWait} className="flex size-[26px] flex-none items-center justify-center self-start rounded-[3px] text-muted hover:bg-hover hover:text-text">
+          <Icon name="x" className="size-3.5" />
+        </button>
+      }
+    >
       <p className="text-[12.5px] text-muted">
-        {resetsAt === null ? 'The usage page of claude.ai shows your Limits.' : `The Session waits. At ${clock(resetsAt)} it continues, and its Queue goes out.`}
+        {resetsAt === null ? 'The usage page of claude.ai shows your Limits.' : `The Session waits until the reset, ${resetTime(resetsAt, Date.now())}. Then it continues, and its Queue goes out.${name?.startsWith('Weekly limit, ') === true ? ' When you change to another model, the wait ends, and the Queue goes out with that model.' : ''}`}
       </p>
       <div className="flex items-center justify-end gap-2">
         <a href={usagePage} target="_blank" rel="noreferrer" className="btn btn-secondary">

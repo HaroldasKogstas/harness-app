@@ -1077,6 +1077,19 @@ test('the words of you count a Prompt that Claude reads in the middle of a Turn'
   expect(record.totals(id(1)).words.you).toEqual({ words: 6, chars: 31 });
 });
 
+test('the words of you count the command line that you typed, and not the skill text that the command expands', async () => {
+  const record = await startAfter(() =>
+    writeLines(transcriptPath(id(1)), [
+      message('c1', null, 0, { type: 'user', message: { role: 'user', content: '<command-message>demo</command-message>\n<command-name>/demo</command-name>\n<command-args>Fix the build</command-args>' } }),
+      message('c2', 'c1', 0, { type: 'user', isMeta: true, message: { role: 'user', content: [{ type: 'text', text: 'A long made-up skill text that you did not write.' }] } }),
+      reply('r1', 'c2', 1, 'msg-1', text('Fixed.'), { output: 3 }, { stop: 'end_turn' }),
+      prompt('p2', 'r1', 2, 'continue'),
+    ]),
+  );
+
+  expect(record.totals(id(1)).words.you).toEqual({ words: 5, chars: 27 });
+});
+
 test('the words and characters of a Session count your Prompts and the text of the replies, and not thinking, tool calls, tool output, or Subagents', async () => {
   const record = await startAfter(() => {
     writeLines(transcriptPath(id(1)), wordsSession());

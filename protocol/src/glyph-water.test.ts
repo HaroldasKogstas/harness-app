@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { endDrops, freeSlot, videoRect, type Drop } from './glyph-water.ts';
+import { endDrops, freeSlot, videoRect, whiplashSheet, type Drop } from './glyph-water.ts';
 
-const rect = (width: number, height: number, fit: Parameters<typeof videoRect>[2]): number[] => videoRect(width, height, fit).map(Math.round);
+const rect = (width: number, height: number, fit: Parameters<typeof videoRect>[2]): number[] => videoRect(width, height, fit, whiplashSheet).map(Math.round);
 
 test('the fit of the clip: Fill covers the area, Fit shows the whole clip, and Width and Height match one side of the area', () => {
   expect(rect(1200, 1000, 'fit')).toEqual([0, 250, 1200, 500]);

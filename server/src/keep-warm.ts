@@ -9,7 +9,9 @@ export const pingWaitMs = 5 * 60_000;
 export const lateMs = 30_000;
 export const coldsToStop = 2;
 export const coldText = 'the cache is cold, so Keep warm waits for your next Prompt';
-export const fullText = 'the context is near the auto-compaction point';
+export const fullText = 'the context is near the point of the Auto-compact window, so a ping would compact the Session';
+export const unreadText = 'the Engine did not report the point of the Auto-compact window, so a ping could compact the Session';
+export const pointWaitMs = 60_000;
 export const workText = 'the Session works';
 export const stoppedText = 'Keep warm stopped: two pings in a row found the cache cold, so each ping paid for a full read of the context';
 
@@ -28,6 +30,13 @@ export function warmStep(facts: WarmFacts): WarmStep {
   const next = cacheAt + facts.minutes * 60_000;
   if (next >= facts.until) return { next: null, blocked: null, send: false };
   return { next, blocked: null, send: next <= at };
+}
+
+export async function pingCheck(read: () => Promise<{ autoCompactThreshold?: number; isAutoCompactEnabled: boolean } | null>, length: number | null, waitMs = pointWaitMs): Promise<string | null> {
+  const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), waitMs).unref());
+  const usage = await Promise.race([read().catch(() => null), late]);
+  if (usage === null || (usage.isAutoCompactEnabled && usage.autoCompactThreshold === undefined)) return unreadText;
+  return usage.autoCompactThreshold !== undefined && usage.isAutoCompactEnabled && length !== null && length + fullMargin >= usage.autoCompactThreshold ? fullText : null;
 }
 
 export type PingUsage = { cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
@@ -50,6 +59,7 @@ export type KeepWarmOptions = {
   idle(sessionId: string): boolean;
   blocked(sessionId: string): string | null;
   cache(sessionId: string): Promise<{ at: number | null; full: boolean }>;
+  check?(sessionId: string): Promise<string | null>;
   send(sessionId: string, text: string): void;
   onStopped(sessionId: string): void;
   known?(sessionId: string): boolean;
@@ -141,6 +151,11 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
       next[sessionId] = { until: row.until, minutes: row.minutes, next: step.next, cacheAt: cache.at, blocked: step.blocked };
       const last = sentAt.get(sessionId);
       if (step.send && !pings.has(sessionId) && (last === undefined || at - last >= row.minutes * 60_000)) {
+        const refused = options.check === undefined ? null : await options.check(sessionId).catch(() => unreadText);
+        if (refused !== null) {
+          next[sessionId] = { ...next[sessionId], next: null, blocked: refused };
+          continue;
+        }
         pings.set(sessionId, at);
         sentAt.set(sessionId, at);
         options.send(sessionId, keepWarmPing);

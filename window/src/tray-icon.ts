@@ -1,7 +1,10 @@
 import type { AppIcon } from '@harness/protocol/app-icons';
+import type { TaskbarBadge } from '@harness/protocol/tray';
 import { heat, iconBackground as background, iconFrameMs, iconPixels as paintIcon, trayIconPixels as paintTray, type Color, type Dot, type IconLook } from '@harness/protocol/taskbar-icon';
 
 export type { Dot, IconLook };
+
+type BadgeKind = NonNullable<TaskbarBadge>['kind'];
 
 const toBuffer = (pixels: Uint8Array): Buffer => Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
 
@@ -58,6 +61,7 @@ const smallGlyphs: Record<string, string[]> = {
   '8': ['111', '101', '111', '101', '111'],
   '9': ['111', '101', '111', '001', '111'],
   '+': ['000', '010', '111', '010', '000'],
+  '!': ['1', '1', '1', '0', '1'],
 };
 
 const tallGlyphs: Record<string, string[]> = {
@@ -72,6 +76,7 @@ const tallGlyphs: Record<string, string[]> = {
   '8': ['0110', '1001', '1001', '0110', '1001', '1001', '0110'],
   '9': ['0110', '1001', '1001', '0111', '0001', '0001', '0110'],
   '+': ['000', '000', '010', '111', '010', '000', '000'],
+  '!': ['11', '11', '11', '11', '00', '11', '11'],
 };
 
 const boldGlyphs: Record<string, string[]> = {
@@ -86,6 +91,7 @@ const boldGlyphs: Record<string, string[]> = {
   '8': ['011110', '110011', '110011', '011110', '110011', '110011', '110011', '011110'],
   '9': ['011110', '110011', '110011', '110011', '011111', '000011', '000011', '011110'],
   '+': ['000000', '001100', '001100', '111111', '111111', '001100', '001100', '000000'],
+  '!': ['11', '11', '11', '11', '11', '00', '11', '11'],
 };
 
 const thickGlyphs: Record<string, string[]> = {
@@ -100,6 +106,7 @@ const thickGlyphs: Record<string, string[]> = {
   '8': ['01110', '11011', '11011', '01110', '11011', '11011', '01110'],
   '9': ['01110', '11011', '11011', '01111', '00011', '00011', '01110'],
   '+': ['000', '000', '010', '111', '010', '000', '000'],
+  '!': ['11', '11', '11', '11', '00', '11', '11'],
 };
 
 const boldTallGlyphs: Record<string, string[]> = Object.fromEntries(
@@ -145,7 +152,9 @@ function smoothCanvas(size: number, paint: (x: number, y: number) => Color | nul
   return pixels;
 }
 
-export function bubblePixels(size: number, label: string): Buffer {
+const needsColors: { fill: Color; ink: Color } = { fill: [0xe6, 0x55, 0x4f], ink: [0xff, 0xff, 0xff] };
+
+export function bubblePixels(size: number, label: string, kind: BadgeKind = 'count'): Buffer {
   const look = lookOf(size);
   const glyphs = label.length > 1 ? (look.pairGlyphs ?? look.glyphs) : look.glyphs;
   const height = glyphs['0']!.length;
@@ -153,7 +162,7 @@ export function bubblePixels(size: number, label: string): Buffer {
   const width = rows[0]?.length ?? 0;
   const radius = size / 2;
   const center = size / 2;
-  const fill = radius - look.outline - look.ring;
+  const fill = radius - look.outline - (kind === 'count' ? look.ring : 0);
   const reach = (left: number, top: number): number =>
     Math.max(
       ...rows.flatMap((line, row) =>
@@ -175,6 +184,7 @@ export function bubblePixels(size: number, label: string): Buffer {
     if (away > fill) return heat(x, y, size);
     const column = Math.floor((x - left) / look.scale);
     const row = Math.floor((y - top) / look.scale);
+    if (kind === 'needs') return rows[row]?.[column] === '1' ? needsColors.ink : needsColors.fill;
     return rows[row]?.[column] === '1' ? heat(x, y, size) : background;
   });
 }

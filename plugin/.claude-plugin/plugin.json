@@ -2,6 +2,6 @@
   "name": "harness",
   "displayName": "Harness",
   "version": "1.0.0",
-  "description": "Commands of the Harness for agents: start a Session, find a Session, and run a batch of work as the overseer.",
+  "description": "Commands of the Harness for agents: start a Session, find a Session, run a batch of work as the overseer, and do a task with a crew of subagents.",
   "author": { "name": "Harness" }
 }

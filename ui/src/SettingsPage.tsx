@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import type { BuildsView } from '@harness/protocol/builds';
 import type { UpdateState, UpdateStep } from '@harness/protocol/update';
 import { sortRows, type SortValue } from '@harness/protocol/list-sort';
-import { claudeCodeChoice, fileLinkPrompt, lastUsedChoice, noModels, type AccountStatus, type DefaultKey, type EngineFacts, type ModelList } from '@harness/protocol/launch';
+import { claudeCodeChoice, effortLevels, fileLinkPrompt, lastUsedChoice, modelName, noModels, type AccountStatus, type DefaultKey, type EngineFacts, type ModelList } from '@harness/protocol/launch';
 import type { DialogKind } from '@harness/protocol/terminals';
+import { compactChoices, compactLabel, compactMost, parseCompactWindow, type CompactWindow } from '@harness/protocol/compact';
 import type { AutostartState } from '@harness/protocol';
 import { mouseRows, type KeyContext, type KeyRow, type TerminalRule } from '@harness/protocol/keys';
-import { defaultSettings, dotLooks, flairNames, flairOn, isDefault, keepGoingMinuteChoices, keepWarmHourChoices, keepWarmMinuteChoices, liveLooks, previewHeights, statusRowLimit, tabDesigns, taskbarLooks, updateChecks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type UpdateCheckPeriod, type WaterLook, type Zoom } from '@harness/protocol/settings';
+import { agentsVideoOn, defaultSettings, dotLooks, engineSubagentLimit, flairNames, flairOn, isDefault, keepGoingMinuteChoices, keepWarmHourChoices, keepWarmMinuteChoices, liveLooks, previewHeights, statusRowLimit, tabDesigns, taskbarLooks, updateChecks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type UpdateCheckPeriod, type WaterLook, type Zoom } from '@harness/protocol/settings';
 import { Spinner } from './Spinner.tsx';
 import { GlyphWater, ThinkingVideo } from './GlyphWater.tsx';
 import { RunningDot, TasksIcon } from './StateDot.tsx';
@@ -31,7 +32,7 @@ const noGeneral: GeneralFacts = { autostart: null, onAutostart: () => {}, riderF
 
 type Section = { id: string; name: string; names?: string[]; rows?(settings: PageSettings, change: Change, general: GeneralFacts): Row[]; extension?: Extensions['settingsSections'][number] };
 
-const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session view', 'Chat view', 'Find bar', 'Diff pane', 'Diff comment', 'Terminal', 'Sidebar', 'Sidebar filter', 'Continue list', 'Menu', 'Pages', 'Search page', 'Git page', 'Image preview'];
+const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session view', 'Chat view', 'Find bar', 'Diff pane', 'Diff comment', 'Terminal', 'Sidebar', 'Sidebar filter', 'Continue list', 'Menu', 'Pages', 'Search page', 'Git page', 'Image preview', 'Large view'];
 
 const flairLabels: Record<Flair, string> = { origin: 'Origin', activity: 'Last activity', project: 'Project', worktree: 'Worktree', created: 'Created', device: 'Device', imported: 'Imported' };
 
@@ -45,6 +46,33 @@ function directions(by: SessionSort['by']): [SessionSort['direction'], string][]
 
 function Select<T extends string | number>({ name, value, choices, disabled, onChange }: { name: string; value: T; choices: [T, string][]; disabled?: boolean; onChange(value: T): void }) {
   return <Choice label={name} value={value} options={choices.map(([choice, label]) => ({ value: choice, label }))} disabled={disabled} onChange={onChange} />;
+}
+
+function CompactSizeField({ onPick }: { onPick(value: CompactWindow): void }) {
+  const [text, setText] = useState('');
+  const [bad, setBad] = useState(false);
+  return (
+    <>
+      <input
+        aria-label="Custom Auto-compact window"
+        placeholder="Custom, such as 450k"
+        className="chip w-44"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          setBad(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return;
+          const value = parseCompactWindow(text);
+          if (value === null) return setBad(true);
+          onPick(value);
+          setText('');
+        }}
+      />
+      {bad && <span role="alert" className="text-red">A size from 100k to 1M</span>}
+    </>
+  );
 }
 
 function Switch({ name, on, onChange }: { name: string; on: boolean; onChange(on: boolean): void }) {
@@ -135,6 +163,27 @@ function KeepGoingPrompt({ value, onChange }: { value: string; onChange(value: s
       onChange={(event) => {
         setText(event.target.value);
         onChange(event.target.value.trim() === '' ? undefined : event.target.value.trim());
+      }}
+    />
+  );
+}
+
+const limitOf = (text: string): number | undefined | null => (text === '' ? undefined : Number.isSafeInteger(Number(text)) && Number(text) >= 1 ? Number(text) : null);
+
+function SubagentLimit({ value, onChange }: { value: number | undefined; onChange(value: number | undefined): void }) {
+  const { setText, ...typed } = useTypedText(value === undefined ? '' : String(value), (text) => limitOf(text) === value);
+  return (
+    <input
+      aria-label="Subagent limit"
+      inputMode="numeric"
+      placeholder={String(engineSubagentLimit)}
+      className="field h-7 w-24 px-2"
+      {...typed}
+      onChange={(event) => {
+        const text = event.target.value.replace(/\D/g, '');
+        setText(text);
+        const next = limitOf(text);
+        if (next !== null) onChange(next);
       }}
     />
   );
@@ -497,7 +546,7 @@ const sections: Section[] = [
       simple(settings, change, 'harnessCommands', 'Harness commands for Claude', (value, set) => (
         <>
           <Switch name="Harness commands for Claude" on={value} onChange={set} />
-          <span className="text-muted">Gives each new and each resumed Session of the Harness the commands /harness:new-session, /harness:find-session, and /harness:overseer, and the Harness tools new_session, find_sessions, keep_warm, keep_going, and move_session. A Session that runs gets the change at its next start.</span>
+          <span className="text-muted">Gives each new and each resumed Session of the Harness the commands /harness:new-session, /harness:find-session, /harness:overseer, and /harness:crew, and the Harness tools new_session, find_sessions, keep_warm, keep_going, and move_session. A Session that runs gets the change at its next start.</span>
         </>
       )),
       simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} />),
@@ -532,6 +581,22 @@ const sections: Section[] = [
           )}
         </>
       )),
+      {
+        name: 'Agents running video',
+        changed: settings.agentsVideo !== undefined,
+        reset: () => change('agentsVideo', undefined),
+        control: (
+          <>
+            <Switch name="Agents running video" on={agentsVideoOn(settings)} onChange={(on) => change('agentsVideo', on === agentsVideoOn({ thinkingVideo: settings.thinkingVideo }) ? undefined : on)} />
+            {agentsVideoOn(settings) && (
+              <span data-testid="agents-video-preview" className="relative block h-[100px] w-[240px] overflow-hidden rounded-[3px] border border-line">
+                <ThinkingVideo block clip="agents" />
+              </span>
+            )}
+            <span className="text-muted">Shows in place of the Thinking video while a Session has running subagents, in the place that the Thinking video uses, or behind the chat when the Thinking video is Off. While you set no value, it follows the Thinking video: it is off only when the Thinking video is Off.</span>
+          </>
+        ),
+      },
       simple(settings, change, 'thinkingVideoFit', 'Thinking video fit', (value, set) => (
         <Select name="Thinking video fit" value={value} choices={[['fill', 'Fill the area'], ['fit', 'Show the whole clip'], ['width', 'Match the width'], ['height', 'Match the height']]} onChange={set} />
       )),
@@ -554,6 +619,25 @@ const sections: Section[] = [
       defaultRow(settings, change, general, 'defaultModel', 'model', 'Default model'),
       defaultRow(settings, change, general, 'defaultEffort', 'effort', 'Default effort'),
       defaultRow(settings, change, general, 'defaultPermissionMode', 'permissionMode', 'Default permission mode'),
+      simple(settings, change, 'autoCompactWindow', 'Auto-compact window', (value, set) => (
+        <>
+          <Select name="Auto-compact window" value={value} choices={[...compactChoices, ...(compactChoices.includes(value) ? [] : [value])].map((choice): [CompactWindow, string] => [choice, choice === compactMost ? '1M · full window' : compactLabel(choice)])} onChange={set} />
+          <CompactSizeField onPick={set} />
+          <span className="text-muted">Each Session that has no value of its own compacts near this size, or near the window of its model when that is smaller. A Session can have its own value: the chip in the Prompt row, the Context Module, and /autocompact set it. Auto lets Claude Code pick the window for the model: on most 1M models it compacts near 400k, for lower usage. 1M · full window compacts near the full window of the model.</span>
+        </>
+      )),
+    ],
+  },
+  {
+    id: 'subagents',
+    name: 'Subagents',
+    rows: (settings, change) => [
+      simple(settings, change, 'subagentLimit', 'Subagent limit', (value, set) => (
+        <>
+          <SubagentLimit value={value} onChange={set} />
+          <span className="text-muted">{`The count of subagents that one Session runs at once. The Engine refuses an Agent call over the limit. With no value, the Engine uses its own limit, ${engineSubagentLimit} now. Each Engine reads the value at its start, so an Engine that runs keeps its old limit until its next start.`}</span>
+        </>
+      )),
     ],
   },
   {
@@ -624,7 +708,7 @@ const sections: Section[] = [
       },
     ],
   },
-  { id: 'search', name: 'Search', rows: (_settings, _change, general) => [{ name: 'Rebuild index', changed: false, reset: () => {}, control: <RebuildIndex onRebuild={general.onRebuildIndex} /> }] },
+  { id: 'search', name: 'Search', rows: (settings, change, general) => [{ name: 'Rebuild index', changed: false, reset: () => {}, control: <RebuildIndex onRebuild={general.onRebuildIndex} /> }, ...agentSearchRows(settings, change, general.models ?? noModels)] },
   { id: 'windows', name: 'Windows' },
   { id: 'keys', name: 'Keys' },
   { id: 'extensions', name: 'Extensions' },
@@ -632,6 +716,20 @@ const sections: Section[] = [
   { id: 'builds', name: 'Builds' },
   { id: 'engine', name: 'Engine' },
 ];
+
+function agentSearchRows(settings: PageSettings, change: Change, models: ModelList): Row[] {
+  const value = settings.agentSearch;
+  const base = defaultSettings.agentSearch;
+  const set = (next: Partial<PageSettings['agentSearch']>): void => {
+    const merged = { ...value, ...next };
+    change('agentSearch', isDefault('agentSearch', merged) ? undefined : merged);
+  };
+  const modelChoices = [...new Set(['haiku', 'sonnet', 'opus', value.model])].map((model): [string, string] => [model, modelName(model, models)]);
+  return [
+    { name: 'Agent search model', changed: value.model !== base.model, reset: () => set({ model: base.model }), control: <Select name="Agent search model" value={value.model} choices={modelChoices} onChange={(model) => set({ model })} /> },
+    { name: 'Agent search effort', changed: value.effort !== base.effort, reset: () => set({ effort: base.effort }), control: <Select name="Agent search effort" value={value.effort} choices={effortLevels.map((effort): [(typeof effortLevels)[number], string] => [effort, effort])} onChange={(effort) => set({ effort })} /> },
+  ];
+}
 
 function RebuildIndex({ onRebuild }: { onRebuild: (() => void) | undefined }) {
   const [asked, setAsked] = useState(false);

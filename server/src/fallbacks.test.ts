@@ -28,6 +28,12 @@ test('the launch arguments of the CLI carry the stored model, effort, permission
   expect(launchArgs('s1', { ...launch, model: null, effort: null, permissionMode: null, additionalDirectories: [] }, [])).toEqual(['--resume', 's1']);
 });
 
+test('the launch arguments of the CLI carry the Auto-compact window of the Session as a plain number of tokens or auto', () => {
+  const plain = { ...launch, model: null, effort: null, permissionMode: null, additionalDirectories: [] };
+  expect(launchArgs('s1', plain, [], 400_000)).toEqual(['--resume', 's1', '--autocompact', '400000']);
+  expect(launchArgs('s1', plain, [], 'auto')).toEqual(['--resume', 's1', '--autocompact', 'auto']);
+});
+
 test('a model or permission mode changed in the CLI is read from the transcript lines written after the move', () => {
   const file = path.join(tmp, 's1.jsonl');
   const lines = [

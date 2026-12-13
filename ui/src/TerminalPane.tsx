@@ -65,7 +65,13 @@ export function TerminalPane({ terminals, height, fill, outputs, focus, show = n
   const closeMenu = useCallback(() => setMenu(false), []);
   const [clicks, setClicks] = useState(0);
   const [dragHeight, setDragHeight] = useState<number | null>(null);
-  const known = useRef(new Set(terminals.map((terminal) => terminal.id)));
+  const ids = terminals.map((terminal) => terminal.id);
+  const [known, setKnown] = useState<readonly string[]>(ids);
+  if (ids.join(' ') !== known.join(' ')) {
+    setKnown(ids);
+    const added = terminals.find((terminal) => !known.includes(terminal.id));
+    if (added !== undefined) setActive(added.id);
+  }
   const wait = useAnswerWait(terminals.length, terminalStartMs);
   useEffect(() => {
     if (terminals.length === 0) wait.start();
@@ -77,10 +83,7 @@ export function TerminalPane({ terminals, height, fill, outputs, focus, show = n
   };
 
   useEffect(() => {
-    const added = terminals.find((terminal) => !known.current.has(terminal.id));
-    known.current = new Set(terminals.map((terminal) => terminal.id));
-    if (added !== undefined) setActive(added.id);
-    else if (!terminals.some((terminal) => terminal.id === active)) setActive(terminals.at(-1)?.id ?? null);
+    if (!terminals.some((terminal) => terminal.id === active)) setActive(terminals.at(-1)?.id ?? null);
   }, [terminals, active]);
 
   useEffect(() => {

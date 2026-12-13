@@ -151,15 +151,17 @@ function localMenu(menu: RefMenu, name: string): MenuEntry[][] {
       { id: 'push', label: `Push to ${quote(remote)}…`, ...noRemote, run: () => openPush(region, { branches: [name] }) },
       { id: 'pull-request', label: `Push and Create Pull Request on ${quote(remote)}`, ...noRemote, run: () => createPullRequest(region, name) },
     ],
-    [
-      { id: 'merge', label: `Merge into ${into}…`, ...(isCurrent ?? {}), run: () => openMerge(region, name) },
-      ...(full
-        ? [
-            { id: 'rebase', label: `Rebase ${into} on ${quote(name)}…`, ...(isCurrent ?? {}), run: () => openRebase(region, name) },
-            { id: 'interactive', label: `Interactively Rebase ${into} on ${quote(name)}…`, ...(isCurrent ?? {}), run: () => openInteractiveRebase(region, name) },
-          ]
-        : []),
-    ],
+    current === null
+      ? []
+      : [
+          { id: 'merge', label: `Merge into ${into}…`, ...(isCurrent ?? {}), run: () => openMerge(region, name) },
+          ...(full
+            ? [
+                { id: 'rebase', label: `Rebase ${into} on ${quote(name)}…`, ...(isCurrent ?? {}), run: () => openRebase(region, name) },
+                { id: 'interactive', label: `Interactively Rebase ${into} on ${quote(name)}…`, ...(isCurrent ?? {}), run: () => openInteractiveRebase(region, name) },
+              ]
+            : []),
+        ],
     full
       ? [
           { id: 'new-branch', label: 'New Branch…', hint: 'git.new-branch', run: () => openNewBranch(region, name) },
@@ -217,15 +219,17 @@ function remoteBranchMenu(menu: RefMenu, name: string): MenuEntry[][] {
   return [
     titleRows(menu, ref, name, true),
     [{ id: 'checkout', label: 'Checkout…', run: () => checkoutRef(region, ref, 'remote') }, ...(full ? [{ id: 'new-worktree', label: 'Checkout as Worktree…', run: () => openNewWorktree(region, name) }] : [])],
-    [
-      { id: 'merge', label: `Merge into ${into}…`, ...detached, run: () => openMerge(region, name) },
-      ...(full
-        ? [
-            { id: 'rebase', label: `Rebase ${into} on ${quote(name)}…`, ...detached, run: () => openRebase(region, name) },
-            { id: 'interactive', label: `Interactively Rebase ${into} on ${quote(name)}…`, ...detached, run: () => openInteractiveRebase(region, name) },
-          ]
-        : []),
-    ],
+    current === null
+      ? []
+      : [
+          { id: 'merge', label: `Merge into ${into}…`, run: () => openMerge(region, name) },
+          ...(full
+            ? [
+                { id: 'rebase', label: `Rebase ${into} on ${quote(name)}…`, run: () => openRebase(region, name) },
+                { id: 'interactive', label: `Interactively Rebase ${into} on ${quote(name)}…`, run: () => openInteractiveRebase(region, name) },
+              ]
+            : []),
+        ],
     full
       ? [
           { id: 'new-branch', label: 'New Branch…', hint: 'git.new-branch', run: () => openNewBranch(region, name) },
@@ -274,15 +278,17 @@ function tagMenu(menu: RefMenu, name: string): MenuEntry[][] {
     titleRows(menu, ref, name, false),
     [...(full ? [{ id: 'checkout', label: 'Checkout…', run: () => checkoutRef(region, ref, 'tag') }] : []), { id: 'details', label: 'Show Tag Details…', run: () => showTagDetails(region, name) }],
     [{ id: 'push', label: `Push to ${quote(remote)}…`, ...noRemote, run: () => openPushTags(region, [name]) }],
-    [
-      { id: 'merge', label: `Merge into ${into}…`, ...detached, run: () => openMerge(region, name) },
-      ...(full
-        ? [
-            { id: 'rebase', label: `Rebase ${into} on ${quote(name)}…`, ...detached, run: () => openRebase(region, name) },
-            { id: 'interactive', label: `Interactively Rebase ${into} on ${quote(name)}…`, ...detached, run: () => openInteractiveRebase(region, name) },
-          ]
-        : []),
-    ],
+    current === null
+      ? []
+      : [
+          { id: 'merge', label: `Merge into ${into}…`, run: () => openMerge(region, name) },
+          ...(full
+            ? [
+                { id: 'rebase', label: `Rebase ${into} on ${quote(name)}…`, run: () => openRebase(region, name) },
+                { id: 'interactive', label: `Interactively Rebase ${into} on ${quote(name)}…`, run: () => openInteractiveRebase(region, name) },
+              ]
+            : []),
+        ],
     full
       ? [
           { id: 'new-branch', label: 'New Branch…', hint: 'git.new-branch', run: () => openNewBranch(region, name) },

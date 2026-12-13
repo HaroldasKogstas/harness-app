@@ -11,6 +11,7 @@ import type {
   ChatTasks,
   ChatToolCall,
   ChatTurn,
+  TurnAgent,
   WorkCounts,
   WorkItem,
 } from '@harness/protocol/chat';
@@ -19,8 +20,11 @@ import { turnCounts } from '../diffs/changes.ts';
 import { diskFile } from '../diffs/disk.ts';
 import { toolLine, toolResult } from '@harness/protocol/tools';
 import { laneOf } from './lanes.ts';
+import { notifiedOf, outputTokensOf, turnAgentOf, workTokensOf, type Notified } from './turn-agents.ts';
 import { activityOf } from './activity.ts';
 import { isForYou } from './for-you.ts';
+import { isNarration } from './narration.ts';
+import { questionOf } from './questions.ts';
 import { listReads, listTools, nextTasks } from './task-list.ts';
 import { promptImages } from './tool-detail.ts';
 import { touchedFilesOf, turnFilesOf, workFoldersOf, type Touched, type WorkFolder } from './turn-files.ts';
@@ -38,7 +42,7 @@ export type ChatView = ChatModel & { targets: ReadonlyMap<string, ChatTarget> };
 type Context = {
   targets: Map<string, ChatTarget>;
   results: Map<string, Result>;
-  finished: Set<string>;
+  finished: Map<string, Notified>;
   subagents: Map<string, Subagent>;
   tasks: Map<string, ChatTask>;
   children: ChatChildSession[];
@@ -52,6 +56,7 @@ type Context = {
   touched: Touched;
   work: readonly WorkFolder[];
   order: ReadonlyMap<string, number>;
+  lastTurn: string | null;
 };
 
 type Kept = {
@@ -120,10 +125,10 @@ function contextOf(session: SessionModel, children: readonly ChatChildSession[],
   }
   const subagents = new Map(session.subagents.flatMap((subagent): Array<[string, Subagent]> => (subagent.toolUseId === null ? [] : [[subagent.toolUseId, subagent]])));
   const sorted = [...children].sort((a, b) => (a.created ?? Infinity) - (b.created ?? Infinity));
-  const finished = new Set(session.lines.flatMap((line) => (line.kind === 'task-notification' ? [tagOf(textOf(line), 'tool-use-id')?.trim() ?? ''] : [])));
+  const finished = new Map(session.lines.flatMap((line): Array<[string, Notified]> => (line.kind === 'task-notification' ? [notifiedOf(line.uuid, textOf(line))].map(({ toolUseId, ...notified }) => [toolUseId, notified]) : [])));
   const agents = Map.groupBy(session.subagents, (subagent) => rootOf(session.subagents, subagent));
   const touched = touchedFilesOf(session.lines, folder);
-  return { targets: new Map(), results, finished, subagents, tasks: new Map(), children: sorted, agents, side: null, changes: turnCounts(session, diskFile), live, folder, extra, tools: [], touched, work: workFoldersOf(touched), order: new Map(session.lines.map((line, at) => [line.uuid, at])) };
+  return { targets: new Map(), results, finished, subagents, tasks: new Map(), children: sorted, agents, side: null, changes: turnCounts(session, diskFile), live, folder, extra, tools: [], touched, work: workFoldersOf(touched), order: new Map(session.lines.map((line, at) => [line.uuid, at])), lastTurn: session.turns.findLast((turn) => !turn.sidePath)?.start ?? null };
 }
 
 function factsOf(context: Context, tools: readonly string[], children: string): unknown[] {
@@ -135,7 +140,7 @@ function factsOf(context: Context, tools: readonly string[], children: string): 
     children,
     ...tools.flatMap((id) => {
       const subagent = context.subagents.get(id);
-      return [id, context.results.get(id)?.block, context.finished.has(id), ...(subagent === undefined ? [null] : [...agentFacts(subagent), ...(context.agents.get(subagent.agentId) ?? []).flatMap(agentFacts)])];
+      return [id, context.results.get(id)?.block, context.finished.get(id)?.uuid ?? null, ...(subagent === undefined ? [null] : [...agentFacts(subagent), ...(context.agents.get(subagent.agentId) ?? []).flatMap(agentFacts)])];
     }),
   ];
 }
@@ -155,7 +160,7 @@ function aim(context: Context, key: string, target: ChatTarget): void {
 
 function aimItems(context: Context, row: ChatTurn, lines: readonly TranscriptLine[], replyLines: ReadonlySet<string>): void {
   for (const item of row.work) {
-    const target = item.kind === 'note' && item.forYou === true ? { row: row.id, open: false, mark: item.id } : { row: row.id, open: true, folds: [item.id], mark: item.id };
+    const target = (item.kind === 'note' && item.forYou === true) || item.kind === 'question' ? { row: row.id, open: false, mark: item.id } : { row: row.id, open: true, folds: [item.id], mark: item.id };
     aim(context, `item:${item.id}`, target);
     if (item.kind !== 'tool' || item.subagent === null) continue;
     for (const subagent of context.agents.get(item.subagent.agentId) ?? []) for (const line of subagent.lines) aim(context, line.uuid, target);
@@ -165,7 +170,7 @@ function aimItems(context: Context, row: ChatTurn, lines: readonly TranscriptLin
       const key = `${line.uuid}#${index}`;
       const id = block.type === 'tool_use' ? str(block.id) : block.type === 'tool_result' ? str(block.tool_use_id) : index === 0 ? line.uuid : `${line.uuid}-${index}`;
       const target = context.targets.get(`item:${id}`);
-      if (block.type === 'text' && replyLines.has(line.uuid)) aim(context, key, { row: row.id, open: false, mark: `reply-${row.id}` });
+      if ((block.type === 'text' || isNarration(block)) && replyLines.has(line.uuid)) aim(context, key, { row: row.id, open: false, mark: `reply-${row.id}` });
       else if (target !== undefined) context.targets.set(key, target);
     });
   }
@@ -219,7 +224,7 @@ function toolOf(context: Context, block: ContentBlock, line: TranscriptLine, nes
       subagent === undefined
         ? null
         : {
-            ...laneOf(subagent, { input: record(block.input), meta: result?.meta ?? null, running: context.live && (result?.meta?.status === 'async_launched' ? !context.finished.has(id) : result === undefined) }),
+            ...laneOf(subagent, { input: record(block.input), meta: result?.meta ?? null, running: context.live && (result?.meta?.status === 'async_launched' ? !context.finished.has(id) : result === undefined), ...tokensOf(agentOf(context, { id, name, time: line.timestamp ?? null }, record(block.input), familyOf(context, id))) }),
             tools: subagent.lines.flatMap((line) => (line.kind === 'reply' ? blocksOf(line).filter((item) => item.type === 'tool_use').map((item) => toolOf(context, item, line, true)) : [])),
           },
   };
@@ -335,12 +340,15 @@ function workOf(
   entries: readonly Entry[],
   stop: TranscriptLine | undefined,
   last: boolean,
-): { work: WorkItem[]; counts: WorkCounts; reply: string[]; replyLines: Set<string> } {
+  waits: boolean,
+): { work: WorkItem[]; counts: WorkCounts; reply: string[]; replyLines: Set<string>; agents: TurnAgent[]; families: Subagent[][] } {
   const lastCall = last ? entries.findLastIndex((entry) => entry.block?.type === 'tool_use') : entries.length;
   const work: WorkItem[] = [];
   const reply: string[] = [];
   const replyLines = new Set<string>();
   const counts: WorkCounts = { tools: 0, subagents: 0, thinking: 0, thinkingMs: 0, errors: 0 };
+  const agents: TurnAgent[] = [];
+  const families: Subagent[][] = [];
   entries.forEach(({ line, block, index, gap }, at) => {
     work.push(...childrenUntil(context, timeOf(line)));
     const id = index === 0 ? line.uuid : `${line.uuid}-${index}`;
@@ -355,8 +363,8 @@ function workOf(
       if (item === null) return;
       work.push(item);
       if (line.kind === 'retry') counts.errors++;
-    } else if (block.type === 'text') {
-      const value = str(block.text);
+    } else if (block.type === 'text' || isNarration(block)) {
+      const value = str(block.type === 'text' ? block.text : block.thinking);
       if (value.trim() === '') return;
       if (at > lastCall) {
         reply.push(value);
@@ -373,17 +381,39 @@ function workOf(
         work.push(tasksOf(context, name, record(block.input), str(block.id) || id));
       } else if (name === 'EndConversation') {
         work.push({ kind: 'notice', id: str(block.id) || id, tone: 'info', text: 'Claude ended the conversation', resetsAt: null });
+      } else if (name === 'AskUserQuestion') {
+        const ask = str(block.id) || id;
+        context.tools.push(ask);
+        work.push(questionOf(ask, line.timestamp ?? null, block.input, context.results.get(ask), waits));
       } else {
         const tool = toolOf(context, block, line, false);
         if (listReads.has(name)) nextTasks(context.tasks, name, record(block.input), context.results.get(tool.id));
         work.push(tool);
-        if (subagentTools.has(name)) counts.subagents++;
-        else counts.tools++;
+        if (subagentTools.has(name)) {
+          counts.subagents++;
+          const family = familyOf(context, tool.id);
+          families.push(family);
+          agents.push(agentOf(context, tool, record(block.input), family));
+        } else counts.tools++;
         if (tool.error) counts.errors++;
       }
     }
   });
-  return { work, counts, reply, replyLines };
+  return { work, counts, reply, replyLines, agents, families };
+}
+
+function familyOf(context: Context, id: string): Subagent[] {
+  const own = context.subagents.get(id);
+  return own === undefined ? [] : [own, ...(context.agents.get(own.agentId) ?? []).filter((agent) => agent !== own)];
+}
+
+const tokensOf = ({ tokens, context }: TurnAgent): { tokens: number | null; context: number | null } => ({ tokens, context });
+
+function agentOf(context: Context, tool: Pick<ChatToolCall, 'id' | 'name' | 'time'>, input: Readonly<Record<string, unknown>>, family: readonly Subagent[]): TurnAgent {
+  const result = context.results.get(tool.id);
+  const notified = context.finished.get(tool.id);
+  const running = context.live && (result?.meta?.status === 'async_launched' ? notified === undefined : result === undefined);
+  return turnAgentOf({ id: tool.id, tool: tool.name, input, time: tool.time, result, notified, family, running });
 }
 
 function filesPart(context: Context, lines: readonly TranscriptLine[], replyLines: ReadonlySet<string>): Pick<ChatTurn, 'files' | 'links'> {
@@ -396,13 +426,10 @@ function filesPart(context: Context, lines: readonly TranscriptLine[], replyLine
 
 function turnRow(context: Context, turn: Turn, part: Part, last: boolean, whole: boolean): ChatTurn & { replyLines: Set<string> } {
   const end = last ? part.lines.find((line) => line.uuid === turn.end) : undefined;
-  const tokens = new Map<string, number>();
-  for (const line of part.lines) {
-    const out = line.usage?.output_tokens;
-    if (line.kind === 'reply' && line.messageId !== undefined && typeof out === 'number') tokens.set(line.messageId, Math.max(out, tokens.get(line.messageId) ?? 0));
-  }
   const stop = end?.kind === 'api-error' ? end : undefined;
-  const { work, counts, reply, replyLines } = workOf(context, entriesOf(part.lines, part.start), stop, last);
+  const waits = last && context.live && turn.endedBy === null && turn.start === context.lastTurn;
+  const { work, counts, reply, replyLines, agents, families } = workOf(context, entriesOf(part.lines, part.start), stop, last, waits);
+  const workTokens = workTokensOf(part.lines, agents, families);
   const begin = timeOf(part.start);
   const finish = timeOf(end ?? part.lines.at(-1));
   const real = (line: TranscriptLine | undefined): boolean => line?.model !== undefined && line.model !== '<synthetic>';
@@ -420,7 +447,9 @@ function turnRow(context: Context, turn: Turn, part: Part, last: boolean, whole:
     ...(modelLine?.effort === undefined ? {} : { effort: modelLine.effort }),
     ...(modelLine?.usage?.speed === 'fast' ? { fast: true as const } : {}),
     finished: end?.timestamp ?? null,
-    outputTokens: tokens.size === 0 ? null : [...tokens.values()].reduce((sum, count) => sum + count, 0),
+    outputTokens: outputTokensOf(part.lines),
+    ...(workTokens.total === null ? {} : { workTokens }),
+    ...(agents.length === 0 ? {} : { agents }),
     ...(end === undefined ? {} : { endLine: end.uuid }),
     ...(context.changes.has(part.start.uuid) ? { changes: context.changes.get(part.start.uuid) } : {}),
     ...filesPart(context, part.lines, replyLines),

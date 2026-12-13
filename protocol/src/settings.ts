@@ -4,6 +4,7 @@ import { ListSort } from './list-sort.ts';
 import { defaultActivityPhrases } from './activity-phrases.ts';
 import { videoFits, waterLooks } from './water-looks.ts';
 import { RailTree } from './rail-tree.ts';
+import { CompactWindow, defaultCompactWindow } from './compact.ts';
 
 export { videoFits, waterLooks, type VideoFit, type WaterLook } from './water-looks.ts';
 
@@ -92,17 +93,15 @@ export const defaultRail = [
   'session-rail.outputs',
   'session-rail.tasks',
   'system-monitor.cpu-panel',
-  'system-monitor.memory-panel',
   'system-monitor.gpu-panel',
   'system-monitor.disk-panel',
-  'system-monitor.network-panel',
 ];
 
 export const mapPart = 'lot-map.map';
 
 export const flamePart = 'flame-chart.flame';
 
-export const defaultRailLayout = [[flamePart, 'pulse-line.chart', mapPart, 'status-line.usage'], defaultRail];
+export const defaultRailLayout = [[flamePart, 'pulse-line.chart', mapPart, 'system-monitor.memory-panel', 'system-monitor.network-panel'], defaultRail];
 
 export const defaultRailParts = ['info', mapPart, flamePart];
 
@@ -129,8 +128,8 @@ export const defaultStatusLine = [
   'status-line.session-clock',
   'status-line.cost',
   'status-line.words',
-  'system-monitor.disk',
   'system-monitor.gpu',
+  'system-monitor.disk',
   'pulse-line.pulse-all',
 ];
 
@@ -178,6 +177,8 @@ export const keepWarmHourChoices = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 48, 72,
 
 export const keepWarmMinuteChoices = [5, 10, 15, 20, 30, 40, 45, 50, 55, 58, 59] as const;
 
+export const engineSubagentLimit = 20;
+
 export const Settings = z.object({
   port: z.number().int().min(1).max(65535).default(47800),
   pipeName: z.string().regex(/^\\\\[.?]\\pipe\\/).optional(),
@@ -215,6 +216,7 @@ export const Settings = z.object({
   glyphWater: z.boolean().default(true),
   glyphWaterLook: z.enum(waterLooks).default('waves-2'),
   thinkingVideo: z.enum(thinkingVideos).default('background'),
+  agentsVideo: z.boolean().optional(),
   thinkingVideoFit: z.enum(videoFits).default('fill'),
   thinkingVideoBacking: z.number().int().min(0).max(100).default(40),
   thinkingVideoBackingShape: z.enum(backingShapes).default('box'),
@@ -227,6 +229,8 @@ export const Settings = z.object({
   defaultModel: z.string().min(1).default(lastUsedChoice),
   defaultEffort: z.enum([claudeCodeChoice, lastUsedChoice, ...effortLevels]).default(lastUsedChoice),
   defaultPermissionMode: z.enum([claudeCodeChoice, lastUsedChoice, ...permissionModes]).default(lastUsedChoice),
+  autoCompactWindow: CompactWindow.default(defaultCompactWindow),
+  subagentLimit: z.number().int().min(1).optional(),
   defaultShell: Shell.default('powershell'),
   riderPath: z.string().min(1).nullable().default(null),
   keepGoingMinutes: z.number().int().min(1).max(240).default(10),
@@ -235,6 +239,7 @@ export const Settings = z.object({
   keepWarmMinutes: z.number().int().min(1).max(59).default(55),
   sessionNames: z.boolean().default(true),
   sessionNameModel: z.string().trim().min(1).default('haiku'),
+  agentSearch: z.object({ model: z.string().trim().min(1), effort: z.enum(effortLevels) }).default({ model: 'sonnet', effort: 'medium' }),
   updateCheck: z.enum(updateChecks).default('day'),
   updateCheckAtStart: z.boolean().default(true),
   extensionSettings: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
@@ -261,6 +266,10 @@ export function pageSettings(settings: Settings): PageSettings {
 
 export function flairOn(settings: Pick<Settings, 'flairs' | 'grouping'>, flair: Flair): boolean {
   return settings.flairs[flair] ?? (flair === 'project' ? settings.grouping === 'none' : flair !== 'created' && flair !== 'device');
+}
+
+export function agentsVideoOn(settings: Pick<Settings, 'agentsVideo' | 'thinkingVideo'>): boolean {
+  return settings.agentsVideo ?? settings.thinkingVideo !== 'off';
 }
 
 export function offExtensions(settings: Settings): string[] {

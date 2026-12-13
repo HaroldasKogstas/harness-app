@@ -6,15 +6,21 @@ import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { LiveEvent, RegistryProcess, SessionList, SessionRegistry } from '@harness/extension-api';
 import type { SessionEvent } from '@harness/protocol';
+import { openContext } from './context.ts';
+import { createEngines } from './engines.ts';
 import { createGrants, type Grants } from './grants.ts';
+import { fullMargin, fullText, openKeepWarm, pingCheck } from './keep-warm.ts';
 import { migrations } from './migrations.ts';
 import { createSentPrompts, type SentPrompts } from './sent-prompts.ts';
 import { createCoreServices } from './services.ts';
 import { createSession, hasTranscript, toolUseTime, type Session, type SessionLaunch, type SessionOptions } from './session.ts';
+import type { CompactWindow } from '@harness/protocol/compact';
+import { startedCompact } from './compact-windows.ts';
 import type { CoreSessionList } from './sessions/session-list.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 import { openSessionStates, type CoreSessionStates } from './states/session-states.ts';
 import { readFile } from './transcript/lines.ts';
+import { readSession } from './transcript/reader.ts';
 import type { TranscriptWatcher } from './transcript/watcher.ts';
 import { createTurnRecords } from './turn-records.ts';
 import { continueText, openLimitWaits } from './usage/limit-waits.ts';
@@ -291,7 +297,7 @@ describe('engine driver on the fake Engine', () => {
     const listeners = new Set<(hit: LimitHit) => void>();
     const scheduled: Array<() => void> = [];
     openLimitWaits({
-      hits: { onRejected: (listener) => (listeners.add(listener), () => listeners.delete(listener)), limitHits: () => [] },
+      hits: { onRejected: (listener) => (listeners.add(listener), () => listeners.delete(listener)), limitHits: () => [], repliedAfter: () => false, modelBefore: () => null },
       readings: { latest: () => [] },
       sessions: { get: (sessionId) => (sessionId === current.id ? current : undefined), hold: () => {} },
       states,
@@ -528,6 +534,20 @@ describe('engine driver on the fake Engine', () => {
       CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true',
     });
     expect(Object.keys(options?.env ?? {}).map((name) => name.toUpperCase())).not.toContain('PATH');
+  });
+
+  test('gives the Engine the subagent limit only when the setting has a value', async () => {
+    writeRun();
+    const plain = start();
+    plain.send([{ kind: 'text', text: 'Hello' }]);
+    await until(plain, 'idle');
+    await plain.close();
+    const limited = start(undefined, undefined, undefined, { subagentLimit: 40 });
+    limited.send([{ kind: 'text', text: 'Hello' }]);
+    await until(limited, 'idle');
+
+    expect(spawned[0]?.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS');
+    expect(spawned[1]?.env).toMatchObject({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '40' });
   });
 
   test('appends the text to the system prompt of a new and a resumed Session, and keeps the default system prompt', async () => {
@@ -1081,6 +1101,28 @@ describe('permission prompts', () => {
     expect(grants.of(current.id)).toEqual(kept);
     if (typeof answer === 'object') expect(answerSent()).not.toHaveProperty('interrupt', true);
   });
+
+  test.each(['session', 'always'] as const)('a call that auto mode cannot check comes to you as a permission prompt, and the answer %s allows only this call', async (answer) => {
+    writeVariant((records) =>
+      beforeReply(records, [
+        out({ type: 'control_request', request_id: 'perm-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: pushInput, tool_use_id: 'toolu_1', permission_suggestions: [pushRule], auto_mode_unchecked: true } }),
+        { dir: 'in', line: { type: 'control_response' } },
+      ]),
+    );
+    const current = start();
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    const id = await waitFor(current);
+
+    expect(current.view().waits[0]).toMatchObject({ kind: 'permission', reason: 'Auto mode could not check this call, so it asks you. An allow is for this call only.' });
+    current.answer(id, answer);
+    await expect.poll(answerSent).toMatchObject({ behavior: 'allow', updatedInput: pushInput });
+    await until(current, 'idle');
+
+    expect(answerSent()).not.toHaveProperty('updatedPermissions');
+    expect(grants.of(current.id)).toEqual([]);
+    const sent = fs.readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { request?: { subtype?: string; askWhenAutoModeCannotCheck?: unknown } });
+    expect(sent.find((line) => line.request?.subtype === 'initialize')?.request?.askWhenAutoModeCannotCheck).toBe(true);
+  });
 });
 
 describe('questions and MCP forms', () => {
@@ -1312,6 +1354,75 @@ describe('the context data at each turn end', () => {
   });
 });
 
+describe('a model change and the context data', () => {
+  test('a model change on a running Engine reads the context usage again, so the point of the new model shows before the next Turn', async () => {
+    writeVariant((records) => records);
+    fs.writeFileSync(path.join(claudeDir, 'fake-context-usage.json'), JSON.stringify({ model: 'claude-opus-5-5', rawMaxTokens: 1_000_000, autoCompactThreshold: 967_000, isAutoCompactEnabled: true }));
+    const usages: unknown[] = [];
+    const current = start(undefined, undefined, undefined, { onContextUsage: (_sessionId, usage) => usages.push(usage) });
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+    await vi.waitFor(() => expect(usages).toHaveLength(1));
+
+    fs.writeFileSync(path.join(claudeDir, 'fake-context-usage.json'), JSON.stringify({ model: 'claude-sonnet-5-5', rawMaxTokens: 200_000, autoCompactThreshold: 167_000, isAutoCompactEnabled: true }));
+    current.change({ model: 'sonnet' });
+
+    await vi.waitFor(() => expect(usages.at(-1)).toEqual({ model: 'claude-sonnet-5-5', rawMaxTokens: 200_000, autoCompactThreshold: 167_000, isAutoCompactEnabled: true }));
+    const subtypes = fs.readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8').split('\n').filter(Boolean).flatMap((line) => (JSON.parse(line) as { request?: { subtype?: string } }).request?.subtype ?? []);
+    expect(subtypes.slice(subtypes.indexOf('set_model'))).toEqual(['set_model', 'get_context_usage']);
+  });
+});
+
+describe('a Keep warm ping and the point of the Engine that takes it', () => {
+  test('a stored point of 967k from an older build lets a ping of a 500k context through, but the Engine reports 367k, so no ping goes; with the point of the Engine above the context the ping goes', async () => {
+    writeVariant((records) => records);
+    const sessionId = '5e55a0f1-0000-4000-8000-0000000009a1';
+    const file = path.join(tmp, 'kept', `${sessionId}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const reply = { type: 'assistant', uuid: 'k1', parentUuid: null, isSidechain: false, sessionId, cwd, timestamp: new Date().toISOString(), message: { id: 'msg_k1', role: 'assistant', model: 'claude-opus-5-5[1m]', content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', usage: { input_tokens: 500_000, output_tokens: 10 } } };
+    fs.writeFileSync(file, `${JSON.stringify(reply)}\n`);
+    store.db.prepare('INSERT INTO context_points (model, point, window) VALUES (?, ?, ?)').run('claude-opus-5-5', 967_000, 1_000_000);
+    store.db.prepare('INSERT INTO context_windows (session_id, window) VALUES (?, ?)').run(sessionId, 1_000_000);
+    const context = openContext({ db: store.db, readSession, fileOf: () => file, launchOf: () => null });
+    expect(await context.get(sessionId)).toMatchObject({ length: 500_000, point: 967_000 });
+    const sent: string[] = [];
+    let engine: Session | undefined;
+    const keepWarm = openKeepWarm({
+      db: store.db,
+      settings: () => ({ hours: 1, minutes: 1 }),
+      readings: () => [],
+      idle: () => true,
+      blocked: () => null,
+      cache: async (id) => {
+        const view = await context.get(id);
+        return { at: Date.now() - 2 * 60_000, full: view !== null && view.length !== null && view.point !== null && view.length + fullMargin >= view.point };
+      },
+      check: async (id) => {
+        engine ??= start(undefined, undefined, undefined, { onContextUsage: (_engineId, usage) => context.record(id, usage) });
+        return pingCheck(() => engine?.usage() ?? Promise.resolve(null), (await context.get(id))?.length ?? null);
+      },
+      send: (id) => sent.push(id),
+      onStopped: () => {},
+    });
+    fs.writeFileSync(path.join(claudeDir, 'fake-context-usage.json'), JSON.stringify({ model: 'claude-opus-5-5', rawMaxTokens: 400_000, autoCompactThreshold: 367_000, isAutoCompactEnabled: true }));
+    keepWarm.set(sessionId, true);
+    await keepWarm.tick();
+
+    expect(sent).toEqual([]);
+    expect(keepWarm.views()[sessionId]?.blocked).toBe(fullText);
+    expect(await context.get(sessionId)).toMatchObject({ point: 367_000 });
+
+    fs.writeFileSync(path.join(claudeDir, 'fake-context-usage.json'), JSON.stringify({ model: 'claude-opus-5-5', rawMaxTokens: 1_000_000, autoCompactThreshold: 967_000, isAutoCompactEnabled: true }));
+    await engine?.close();
+    engine = undefined;
+    store.db.prepare('UPDATE context_windows SET window = ?, point = NULL WHERE session_id = ?').run(1_000_000, sessionId);
+    keepWarm.set(sessionId, true, 2);
+    await keepWarm.tick();
+
+    expect(sent).toEqual([sessionId]);
+  });
+});
+
 describe('a context usage reply with no model or window', () => {
   test('passes nothing on, and a listener that throws ends nothing', async () => {
     writeVariant((records) => records);
@@ -1362,6 +1473,106 @@ describe('the Prompt row pickers', () => {
     expect(args).toContain('--permission-mode=plan');
     expect(args).toContain('--model=haiku');
     expect(requests()).toEqual(expect.arrayContaining([expect.objectContaining({ subtype: 'apply_flag_settings', settings: { fastMode: true } })]));
+  });
+});
+
+describe('the Auto-compact window', () => {
+  const controlRequests = (): Array<Record<string, unknown>> =>
+    fs.existsSync(path.join(claudeDir, 'fake-engine-input.jsonl'))
+      ? fs.readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { request?: Record<string, unknown> }).flatMap((line) => (line.request === undefined ? [] : [line.request]))
+      : [];
+
+  test('an Engine starts with the window of that moment in its flag settings and tells it, and the next Engine of the Session starts with the new window', async () => {
+    writeVariant((records) => records);
+    let value: CompactWindow = 150_000;
+    const first = start(undefined, undefined, undefined, { compactWindow: () => value });
+    expect(first.compactStart()).toBeNull();
+    first.send([{ kind: 'text', text: 'Hello' }]);
+    await until(first, 'idle');
+    expect(spawned.at(-1)?.args.join(' ')).toContain(JSON.stringify({ autoCompactWindow: 150_000 }));
+    expect(startedCompact([spawned.at(-1)?.command ?? '', ...(spawned.at(-1)?.args ?? [])])).toBe(150_000);
+    value = 120_000;
+    expect(first.compactStart()).toBe(150_000);
+    await first.close();
+    expect(first.compactStart()).toBeNull();
+
+    const next = start(undefined, undefined, { sessionId: first.id, allowedTools: [] }, { compactWindow: () => value });
+    next.send([{ kind: 'text', text: 'Again' }]);
+    await until(next, 'idle');
+    expect(spawned.at(-1)?.args.join(' ')).toContain(JSON.stringify({ autoCompactWindow: 120_000 }));
+    expect(next.compactStart()).toBe(120_000);
+    expect(controlRequests().filter((request) => request.subtype === 'apply_flag_settings')).toEqual([]);
+  });
+
+  test('an Engine that the engine server attaches to again tells the window of its start command and gets no new window', async () => {
+    writeRun();
+    const current = start(undefined, undefined, undefined, { attach: 'kept-session', attachIdle: true, attachCompact: 400_000, compactWindow: () => 'auto' });
+    await vi.waitFor(() => expect(current.compactStart()).toBe(400_000));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(spawned.at(-1)?.args.join(' ')).not.toContain('autoCompactWindow');
+    expect(controlRequests().filter((request) => request.subtype === 'apply_flag_settings')).toEqual([]);
+  });
+});
+
+describe('the sweep of an Engine that the engine server attaches to again', () => {
+  const snapshot = (tasks: Array<Record<string, unknown>>): Record_ => out({ type: 'system', subtype: 'background_tasks_changed', tasks, uuid: randomUuid(), session_id: 'kept-session' });
+  const randomUuid = (): string => `5e55a0f1-0000-4000-8000-${String(Math.floor(Math.random() * 1e12)).padStart(12, '0')}`;
+  const shell = { task_id: 'b1', task_type: 'local_bash', description: 'npm run build' };
+
+  function attachRun(after: (turn: Record_[]) => Record_[]): void {
+    writeVariant((records) => {
+      const user = records.findIndex((record) => record.dir === 'in' && record.line.type === 'user');
+      const turn = records.slice(user + 1);
+      const first = turn.findIndex((record) => record.dir === 'out' && record.line.type === 'stream_event');
+      return [...records.slice(0, user), ...after([...turn.slice(0, first + 1), { dir: 'pause', line: {}, ms: 1200 } as Record_, ...turn.slice(first + 1)])];
+    });
+  }
+
+  async function exited(current: Session): Promise<void> {
+    await current.close();
+    await Promise.all(children.map((child) => (child.exitCode !== null || child.signalCode !== null ? undefined : new Promise((resolve) => child.once('exit', resolve)))));
+  }
+
+  function attached(sessionId: string): { engines: ReturnType<typeof createEngines>; current: Session } {
+    const engines = createEngines(({ attach }) => start(undefined, undefined, undefined, { attach: attach?.sessionId, attachIdle: attach?.idle }));
+    const current = engines.attach(sessionId, cwd, true);
+    engines.retire(sessionId);
+    return { engines, current };
+  }
+
+  test('a retired Engine with a background command stays until it can judge it, while the command runs, and while it starts a Turn by itself when the command ends; after that Turn it stops', async () => {
+    attachRun((turn) => [
+      snapshot([shell]),
+      { dir: 'pause', line: {}, ms: 1500 } as Record_,
+      out({ type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'completed', summary: 'The command ended.', output_file: '', uuid: randomUuid(), session_id: 'kept-session' }),
+      snapshot([]),
+      { dir: 'pause', line: {}, ms: 1500 } as Record_,
+      ...turn,
+    ]);
+    const { engines, current } = attached('kept-session');
+
+    expect(engines.sweep(Date.now(), new Set())).toEqual([]);
+    await vi.waitFor(() => expect(current.hold()).toBe('task'));
+    expect(engines.sweep(Date.now(), new Set())).toEqual([]);
+    await vi.waitFor(() => expect(current.hold()).not.toBe('task'), { timeout: 5000 });
+    expect(current.view().state).toBe('idle');
+    expect(current.hold()).not.toBeNull();
+    expect(engines.sweep(Date.now(), new Set())).toEqual([]);
+    await until(current, 'running');
+    expect(engines.sweep(Date.now(), new Set())).toEqual([]);
+    await until(current, 'idle');
+    await vi.waitFor(() => expect(current.hold()).toBeNull());
+    expect(engines.sweep(Date.now(), new Set())).toEqual(['kept-session']);
+    await exited(current);
+  });
+
+  test('a retired Engine that is idle at the reattach stops once the Engine tells its background tasks', async () => {
+    attachRun(() => [snapshot([])]);
+    const { engines, current } = attached('idle-session');
+
+    await vi.waitFor(() => expect(current.hold()).toBeNull());
+    expect(engines.sweep(Date.now(), new Set())).toEqual(['idle-session']);
+    await exited(current);
   });
 });
 
@@ -1611,5 +1822,57 @@ describe('Sessions whose Engine is gone', () => {
     for (const listener of registryListeners) listener(processes);
     expect(states.state(current.id).state).toBe('running');
     await expect.poll(() => children[0]?.exitCode !== null || children[0]?.signalCode !== null).toBe(true);
+  });
+});
+
+describe('Remote Control from the phone on the fake Engine', () => {
+  test('a Prompt from the phone while the Session is idle is a Turn of its own: Running, the reply streams, the turn ends, and the transcript reads it as a Prompt that the Harness did not send', async () => {
+    writeVariant((records) => {
+      const stream = records.filter((record) => record.dir === 'out' && (record.line.type === 'stream_event' || record.line.type === 'assistant'));
+      const reply = records.find((record) => record.dir === 'transcript' && record.line.type === 'assistant') as Record_;
+      const end = records.find((record) => record.dir === 'out' && record.line.type === 'result') as Record_;
+      const phone = { dir: 'transcript' as const, line: { parentUuid: '7b2b43da-0000-4000-8000-000000000001', isSidechain: false, type: 'user', uuid: 'f0e00000-0000-4000-8000-000000000001', timestamp: '', sessionId: '', cwd: '', entrypoint: 'sdk-ts', origin: { kind: 'human' }, message: { role: 'user', content: 'Run the tests.' } } };
+      const answer = { dir: 'transcript' as const, line: { ...reply.line, uuid: 'f0e00000-0000-4000-8000-000000000002', parentUuid: phone.line.uuid, message: { ...(reply.line.message as Record<string, unknown>), id: 'msg_phone' } } };
+      return [...records, { dir: 'pause', line: {}, ms: 300 }, phone, ...stream.slice(0, 3), { dir: 'pause', line: {}, ms: 500 }, ...stream.slice(3), answer, end];
+    });
+    const states = statesFor();
+    const finished: string[] = [];
+    states.subscribe((event) => event.type === 'turn-finished' && finished.push(event.type));
+    const current = start(states);
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+
+    await until(current, 'running');
+    expect(states.state(current.id).state).toBe('running');
+    await expect.poll(() => current.live()?.reply ?? '').not.toBe('');
+    await until(current, 'idle');
+
+    expect(finished).toHaveLength(2);
+    expect(states.state(current.id)).toMatchObject({ state: 'idle', needs: null });
+    const prompts = readFile(transcriptOf(current.id), { sentPrompts: new Set(sentPrompts.all()) }).lines.filter((line) => line.type === 'user' && line.kind === 'prompt');
+    expect(prompts.map((line) => line.uuid)).toEqual([[...sentPrompts.all()][0], 'f0e00000-0000-4000-8000-000000000001']);
+  });
+
+  test.each([
+    ['Bash', { command: 'npm test' }],
+    ['AskUserQuestion', { questions: [{ question: 'Which file?', header: 'File', options: [] }] }],
+  ])('a %s prompt that you answer on the phone closes in the Harness when the Engine takes it back, and the Turn goes on with no error', async (tool, input) => {
+    writeVariant((records) =>
+      beforeReply(records, [
+        out({ type: 'control_request', request_id: 'perm-1', request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: 'toolu_1' } }),
+        { dir: 'pause', line: {}, ms: 300 } as Record_,
+        out({ type: 'control_cancel_request', request_id: 'perm-1' }),
+      ]),
+    );
+    const states = statesFor();
+    const current = start(states);
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await stateUntil(states, current, (state) => state.state === 'needs-you');
+
+    await until(current, 'idle');
+
+    expect(current.view().waits).toEqual([]);
+    expect(current.view().stopReason).toBeNull();
+    expect(states.state(current.id)).toMatchObject({ state: 'idle', needs: null });
   });
 });

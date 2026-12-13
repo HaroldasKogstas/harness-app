@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { noUpdate } from '@harness/protocol/update';
-import { readBuilds, watchBuilds } from './builds.ts';
+import { readWhatsNewRecord } from '@harness/protocol/changelog';
+import { readBuilds, recordOlderUpdate, watchBuilds } from './builds.ts';
 
 let dataDir: string;
 
@@ -25,6 +26,29 @@ function writeBuild(number: number, branch = 'master'): void {
 }
 
 const write = (name: string, value: unknown): void => fs.writeFileSync(path.join(dataDir, 'builds', name), typeof value === 'string' ? value : JSON.stringify(value));
+
+test('an engine server that starts in the switch of an update of an older Session host records the version that ran before, one time', () => {
+  writeBuild(1);
+  writeBuild(2);
+  const old = { commit: 'c0ffee1', date: '2026-11-01T10:00:00.000Z', number: '0.3.0' };
+  write('current.json', { current: 2, lastGood: 1 });
+  write('update.json', { available: true, running: true, checkedAt: null, last: null, version: old, step: 'build' });
+  recordOlderUpdate(dataDir);
+  expect(readWhatsNewRecord(dataDir)).toBeNull();
+  write('update.json', { available: true, running: true, checkedAt: null, last: null, version: old, step: 'switch' });
+  recordOlderUpdate(dataDir);
+  expect(readWhatsNewRecord(dataDir)).toEqual({ from: { commit: 'c0ffee1', number: '0.3.0' }, build: 2 });
+  write('update.json', { available: true, running: true, checkedAt: null, last: null, version: { ...old, number: '0.2.0' }, step: 'switch' });
+  recordOlderUpdate(dataDir);
+  expect(readWhatsNewRecord(dataDir)?.from.number).toBe('0.3.0');
+  fs.rmSync(path.join(dataDir, 'builds', 'whats-new.json'));
+  write('update.json', { available: false, running: false, checkedAt: null, last: { ok: true, text: 'Updated to build 2.', time: '2026-11-02T10:00:00.000Z' }, version: old });
+  recordOlderUpdate(dataDir);
+  expect(readWhatsNewRecord(dataDir)).toBeNull();
+  write('update.json', { available: true, running: true, checkedAt: null, last: null, version: { ...old, commit: 'c0ffee2' }, step: 'switch' });
+  recordOlderUpdate(dataDir);
+  expect(readWhatsNewRecord(dataDir)).toBeNull();
+});
 
 const result = (build: number, ok: boolean, running: number) => ({ build, ok, running, parts: ['server'], error: ok ? null : 'The engine server did not answer in time.', log: ok ? '' : 'tail', time: '2026-11-03T10:00:00.000Z' });
 
@@ -48,6 +72,7 @@ test('the Builds list gives each build newest first, with its branch, commit, ti
     ],
     last: result(3, true, 3),
     update,
+    whatsNew: null,
   });
 });
 
@@ -56,9 +81,9 @@ test('a missing or broken current.json and apply record give a list with no mark
   write('current.json', '{ broken');
   write('applies.json', 'also broken');
 
-  expect(readBuilds(dataDir)).toEqual({ builds: [expect.objectContaining({ number: 1, state: 'good', current: false, lastGood: false })], last: null, update: noUpdate });
+  expect(readBuilds(dataDir)).toEqual({ builds: [expect.objectContaining({ number: 1, state: 'good', current: false, lastGood: false })], last: null, update: noUpdate, whatsNew: null });
   fs.rmSync(path.join(dataDir, 'builds'), { recursive: true });
-  expect(readBuilds(dataDir)).toEqual({ builds: [], last: null, update: noUpdate });
+  expect(readBuilds(dataDir)).toEqual({ builds: [], last: null, update: noUpdate, whatsNew: null });
 });
 
 test('a new build, a new current.json, and a new apply result each tell the watcher', async () => {

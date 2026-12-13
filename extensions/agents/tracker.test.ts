@@ -119,6 +119,25 @@ test('each agent shows its model and effort: a subagent from its own replies, el
   ]);
 });
 
+test('the Agent calls that the Engine refused at its subagent limit count until the next Prompt, and other failed calls do not count', () => {
+  const limitText = 'Concurrent subagent limit reached. You can run 20 subagents at once. Do not retry. If the user wants more concurrent subagents, ask them to increase CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS.';
+  const refuse = (uuid: string, id: string, text: string): Line => line(uuid, 20, { kind: 'tool-result', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: true }] });
+  const calls = ['c1', 'c2', 'c3', 'c4'].map((id) => use(id, 'Agent', { description: id, prompt: 'Go.' }));
+  const track = buildTrack('s1', { lines: [...main, reply('a9', 19, [...calls, use('c5', 'Bash', { command: 'npm test' })])], subagents: [] });
+  for (const id of ['c1', 'c2']) applyLine(track, refuse(`x-${id}`, id, limitText));
+  applyLine(track, refuse('x-c3', 'c3', 'Agent type "nope" not found.'));
+  applyLine(track, line('x-c4', 20, { kind: 'tool-result', content: [{ type: 'tool_result', tool_use_id: 'c4', content: [{ type: 'text', text: limitText }], is_error: true }] }));
+  applyLine(track, refuse('x-c5', 'c5', limitText));
+  expect(viewOf(track, running, 'Fix', null, start + 21_000).refused).toEqual({ calls: 3, limit: 20 });
+
+  const other = buildTrack('s1', { lines: [...main, reply('a9', 19, calls.slice(0, 1))], subagents: [] });
+  applyLine(other, refuse('y', 'c1', 'The request stopped.'));
+  expect(viewOf(other, running, 'Fix', null, start + 21_000).refused).toBeUndefined();
+
+  applyLine(track, line('p9', 30, { kind: 'prompt', content: 'Again.' }));
+  expect(viewOf(track, running, 'Fix', null, start + 31_000).refused).toBeUndefined();
+});
+
 test('a task notification after the end of a Turn starts a new Turn, so the Subagents that ended before it leave the tree', () => {
   const track = buildTrack('s1', model);
   applyLine(track, reply('a3', 30, [{ type: 'text', text: 'Waiting.' }], 'end_turn'));

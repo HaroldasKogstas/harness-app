@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import WebSocket from 'ws';
-import type { ListedSession, RegistryProcess, SessionList, SessionListEvent, SessionRegistry } from '@harness/extension-api';
+import type { ListedSession, RegistryProcess, SessionList, SessionListEvent, SessionRegistry, SessionState } from '@harness/extension-api';
 import type { LimitHitEvent, LimitView, ServerMessage } from '@harness/protocol';
 import type { BuildsList } from '@harness/protocol/builds';
 import { defaultSettings, defaultStatusLine } from '@harness/protocol/settings';
@@ -510,6 +510,7 @@ describe('engine server', () => {
       queues: {},
       shells: {},
       commands: [],
+      folderCommands: {},
       engineDefaults: { model: null, effort: null, permissionMode: null },
       models: { top: [], more: [], resolve: {} },
       asks: {},
@@ -518,6 +519,7 @@ describe('engine server', () => {
       tabs: { tabs: [{ id: tab, sessionId: null, page: null, locked: false }], active: tab, closed: [], layout: { kind: 'group', id: expect.any(String), tabs: [tab], active: tab } },
       spellCheck: true,
       projectViews: {},
+      projectGroups: [],
       marks: { sessions: {}, projects: {} },
       settingsNotice: null,
       extensionsOff: [],
@@ -537,6 +539,7 @@ describe('engine server', () => {
       panes: {},
       keepGoing: {},
       keepWarm: {},
+      remoteControl: {},
       windows: [],
       presets: [],
     });
@@ -1164,7 +1167,7 @@ describe('engine server', () => {
     extra = { sideChat: { view: () => emptySideChat, ask: async (_sessionId, question, run) => {
           asked.push(question);
           await run([], new AbortController().signal).catch(() => null);
-        }, stop: () => {}, clear: () => {}, subscribe: () => () => {} } };
+        }, stop: () => {}, clear: () => {}, subscribe: () => () => {}, pick: () => ({ model: null, effort: null }), setPick: () => {}, record: () => ({ entries: [], running: null }) } };
     const { port } = await start();
     openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: 'acceptEdits', additionalDirectories: [], title: null });
     const client = openSocket(port, good(port));
@@ -1818,6 +1821,36 @@ describe('engine server', () => {
     ]);
   });
 
+  test('a closed Tab that left its New Session page for another page or a Session still sends the Draft of that page to the unsent drafts of its folder', async () => {
+    const unsent: unknown[] = [];
+    extra = { history: { entries: async () => [], search: async () => [], unsent: (project, sessionId, parts) => void (parts.length > 0 && unsent.push({ project, sessionId, parts })) } };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    const folder = path.join(tmp, 'project');
+    const list = { parts: [{ kind: 'text', text: '1. Fix the build' }], cursor: 0 };
+    const idea = { parts: [{ kind: 'text', text: 'An idea' }], cursor: 0 };
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(2);
+    const toPage = (await tabsNow()).active;
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${toPage}`, draft: list }));
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'settings' } }));
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(3);
+    const toSession = (await tabsNow()).active;
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${toSession}`, draft: idea }));
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a' }));
+    await expect.poll(async () => (await tabsNow()).tabs.map((tab) => [tab.page?.id ?? null, tab.sessionId]).slice(1)).toEqual([['settings', null], [null, 'session-a']]);
+    for (const tab of [toPage, toSession]) client.socket.send(JSON.stringify({ type: 'tab-close', tab }));
+    await expect.poll(async () => (await tabsNow()).closed.length).toBe(2);
+
+    expect(unsent).toEqual([
+      { project: folder, sessionId: null, parts: list.parts },
+      { project: folder, sessionId: null, parts: idea.parts },
+    ]);
+  });
+
   test('New Session in the active Tab shows the page in front of its Session, and the first Prompt there starts a new Session that the Tab then holds', async () => {
     const { port } = await start();
     const client = openSocket(port, good(port));
@@ -2361,6 +2394,18 @@ describe('engine server', () => {
     await client.next('sessions-ready');
     const later = openSocket(port, good(port));
     expect(((await later.next('snapshot')) as Snapshot).sessionsReady).toBeUndefined();
+  });
+
+  test('a UI that connects while the Session states start gets all states when they are ready, so an Unread Session keeps its dot after a restart', async () => {
+    let ready: () => void = () => {};
+    const known: Record<string, SessionState> = {};
+    extra = { states: { ready: new Promise<void>((resolve) => (ready = resolve)), state: (sessionId) => known[sessionId] ?? { state: 'idle', needs: null, tasks: false, busy: false, turnEnd: null }, all: () => known, subscribe: () => () => {} } };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    expect(((await client.next('snapshot')) as Snapshot).states).toEqual({});
+    known.s1 = { state: 'idle', needs: null, tasks: false, busy: false, turnEnd: 1, unread: true };
+    ready();
+    expect(await client.next('states')).toEqual({ type: 'states', states: { s1: known.s1 } });
   });
 
   test('the @ list of a page with no folder gets an empty answer, so its wait ends', async () => {

@@ -3,6 +3,7 @@ import type { BuildsView } from '@harness/protocol/builds';
 import { Dialog } from './Dialog.tsx';
 import { Icon } from './icons.tsx';
 import { newerText, runningVersion, stepNames, updateNowText, WhatsNew } from './SettingsPage.tsx';
+import { WhatsNewDialog } from './WhatsNewDialog.tsx';
 
 const shortestSearchMs = 1000;
 const noteMs = 4000;
@@ -70,8 +71,10 @@ function useFailed(view: BuildsView): [boolean, () => void] {
   return [shown, () => setShown(false)];
 }
 
-export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, children }: { view: BuildsView; onUpdate(): void; onOpenUpdates(): void; children: ReactNode }) {
+export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, onWhatsNewSeen, children }: { view: BuildsView; onUpdate(): void; onOpenUpdates(): void; onWhatsNewSeen(): void; children: ReactNode }) {
   const update = view.update;
+  const [seen, setSeen] = useState<string | null>(null);
+  const whatsNew = view.whatsNew != null && view.whatsNew.version !== seen ? view.whatsNew : null;
   const { searching, upToDate } = useSearching(view);
   const [failed, dismiss] = useFailed(view);
   const [asking, setAsking] = useState(false);
@@ -87,6 +90,16 @@ export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, children }: 
   return (
     <LogoUpdateContext value={value}>
       {children}
+      {whatsNew !== null && (
+        <WhatsNewDialog
+          whatsNew={whatsNew}
+          notes={update?.channel?.notes}
+          onClose={() => {
+            setSeen(whatsNew.version);
+            onWhatsNewSeen();
+          }}
+        />
+      )}
       {asking && ready && (
         <Dialog
           title="Update the Harness"

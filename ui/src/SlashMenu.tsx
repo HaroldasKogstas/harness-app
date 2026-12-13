@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { draftText, type Draft } from '@harness/protocol/draft';
 import { matchRank, type SlashCommand } from '@harness/protocol/slash';
 import { useRoomAbove } from './float.ts';
+import { Icon } from './icons.tsx';
 
 export type MenuCommand = SlashCommand & { skill: boolean };
 
@@ -64,7 +65,7 @@ export function CommandText({ text, commands }: { text: string; commands: readon
   return <MarkedText text={text} marks={commandMarks(text, commands)} />;
 }
 
-export function SlashMenu({ rows, selected, footer, onPick }: { rows: readonly MenuCommand[]; selected: number; footer?: ReactNode; onPick(index: number): void }) {
+export function SlashMenu({ rows, selected, footer, onPick, onDefinition }: { rows: readonly MenuCommand[]; selected: number; footer?: ReactNode; onPick(index: number): void; onDefinition?(index: number, at: { x: number; y: number } | null): void }) {
   const list = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   useRoomAbove(frame);
@@ -81,13 +82,36 @@ export function SlashMenu({ rows, selected, footer, onPick }: { rows: readonly M
             aria-selected={index === selected}
             onMouseDown={(event) => {
               event.preventDefault();
-              onPick(index);
+              if (event.button === 0) onPick(index);
             }}
-            className={`flex items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              onDefinition?.(index, { x: event.clientX, y: event.clientY });
+            }}
+            className={`group flex items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
           >
             <span className="font-mono text-[12.5px] text-acc2">/{row.name}</span>
             {row.argumentHint !== '' && <span className="font-mono text-[11.5px] text-faint">{row.argumentHint}</span>}
             <span className="min-w-0 truncate">{row.description}</span>
+            {onDefinition !== undefined && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={`Show the definition of /${row.name}`}
+                title="Show definition"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onDefinition(index, null);
+                }}
+                className={`ml-auto flex size-[20px] flex-none items-center justify-center self-center rounded-[2px] text-faint hover:bg-hover hover:text-text ${index === selected ? '' : 'opacity-0 group-hover:opacity-100'}`}
+              >
+                <Icon name="file" className="size-3" />
+              </button>
+            )}
           </div>
         ))}
       </div>

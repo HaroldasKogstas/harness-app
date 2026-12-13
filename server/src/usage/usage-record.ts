@@ -90,6 +90,8 @@ export type UsageRecord = {
   heatmap(): UsageStats['heatmap'];
   ranks(): UsageRanks;
   words(sessionId: string): WordCounts;
+  repliedAfter(sessionId: string, time: number): boolean;
+  modelBefore(sessionId: string, time: number): string | null;
   limitReadings(): RecordLimitReading[];
   limitHits(): LimitHit[];
   addHit(hit: LimitHit): void;
@@ -133,6 +135,8 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
   const setChangedLines = db.prepare('UPDATE usage_tool_calls SET lines_added = ?, lines_removed = ? WHERE tool_use_id = ?');
   const insertPrompt = db.prepare('INSERT INTO usage_prompts (uuid, session_id, device, time, words, chars) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (uuid) DO UPDATE SET words = excluded.words, chars = excluded.chars');
   const insertText = db.prepare('INSERT INTO usage_reply_texts (message_id, text_key, session_id, time, words, chars) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (message_id, text_key) DO NOTHING');
+  const selectReplyAfter = db.prepare('SELECT message_id FROM usage_replies WHERE session_id = ? AND agent_id IS NULL AND time > ? LIMIT 1');
+  const selectModelBefore = db.prepare('SELECT model FROM usage_replies WHERE session_id = ? AND agent_id IS NULL AND model IS NOT NULL AND time <= ? ORDER BY time DESC LIMIT 1');
   const selectWords = db.prepare(
     "SELECT 'you' AS who, COALESCE(SUM(words), 0) AS words, COALESCE(SUM(chars), 0) AS chars FROM usage_prompts WHERE session_id = ? UNION ALL SELECT 'claude', COALESCE(SUM(words), 0), COALESCE(SUM(chars), 0) FROM usage_reply_texts WHERE session_id = ?",
   );
@@ -166,7 +170,7 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
   const selectReplies = db.prepare(
     'SELECT message_id, agent_id, agent_type, device, time, model, effort, speed, input_tokens, output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, web_searches FROM usage_replies WHERE session_id = ? ORDER BY time, rowid',
   );
-  const selectPrompts = db.prepare('SELECT device, time FROM usage_prompts WHERE session_id = ? ORDER BY time, rowid');
+  const selectPrompts = db.prepare("SELECT device, time FROM usage_prompts WHERE session_id = ? AND uuid NOT LIKE 'command:%' ORDER BY time, rowid");
   const selectCompactions = db.prepare('SELECT device, time, trigger FROM usage_compactions WHERE session_id = ? ORDER BY time, rowid');
   const selectApiErrors = db.prepare('SELECT device, time, error, limit_hit FROM usage_api_errors WHERE session_id = ? ORDER BY time, rowid');
   const selectToolCalls = db.prepare(
@@ -511,6 +515,8 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
     heatmap: () => heatmapOf(options.now?.() ?? Date.now()),
     ranks: ranksOf,
     words,
+    repliedAfter: (sessionId, time) => selectReplyAfter.get(sessionId, time) !== undefined,
+    modelBefore: (sessionId, time) => textOrNull(selectModelBefore.get(sessionId, time)?.model),
     limitReadings: () =>
       selectReadings.all().map((row) => ({
         limit: String(row.limit_kind),

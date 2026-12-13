@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { buildFolder, readBuildInfo, readCurrent } from '@harness/protocol/builds';
+import { clearWhatsNewRecord, readWhatsNewRecord, writeWhatsNewRecord } from '@harness/protocol/changelog';
 import { checkUpdate, readUpdate, stepOf, writeUpdate, type UpdateState } from '@harness/protocol/update';
 
 export type UpdateCommand = (checkout: string) => { command: string; args: string[] };
@@ -28,11 +29,11 @@ export function createUpdates(options: { dataDir: string; env: Record<string, st
     writeUpdate(options.dataDir, state);
     options.send(state);
   };
-  const source = (): { checkout: string; commit: string } | null => {
+  const source = (): { checkout: string; commit: string; number: string | undefined } | null => {
     try {
       const current = readCurrent(options.dataDir);
       const info = current === null ? null : readBuildInfo(buildFolder(options.dataDir, current.current));
-      return info?.source === undefined ? null : { checkout: info.source, commit: info.commit };
+      return info?.source === undefined ? null : { checkout: info.source, commit: info.commit, number: info.version ?? (state.version?.commit === info.commit ? state.version.number : undefined) };
     } catch {
       return null;
     }
@@ -52,6 +53,10 @@ export function createUpdates(options: { dataDir: string; env: Record<string, st
   };
   const finish = (ok: boolean, text: string): void => {
     options.log('update-done', { ok });
+    const record = readWhatsNewRecord(options.dataDir);
+    const build = ok ? readCurrent(options.dataDir)?.current : undefined;
+    if (record !== null && build !== undefined) writeWhatsNewRecord(options.dataDir, { ...record, build });
+    else clearWhatsNewRecord(options.dataDir);
     const installed = ok && state.newer ? { version: { commit: state.newer.commit, date: state.newer.date } } : {};
     change({ ...installed, running: false, step: null, available: ok ? false : state.available, newer: ok ? null : state.newer, last: { ok, text, time: new Date().toISOString() } });
   };
@@ -74,6 +79,7 @@ export function createUpdates(options: { dataDir: string; env: Record<string, st
       if (state.running) return;
       const from = source();
       if (from === null) return finish(false, 'The current build does not name its source checkout. Run npm run build in the checkout one time.');
+      writeWhatsNewRecord(options.dataDir, { from: from.number === undefined ? { commit: from.commit } : { commit: from.commit, number: from.number } });
       change({ running: true, step: 'fetch' });
       options.log('update-started', { checkout: from.checkout });
       const env = Object.fromEntries(Object.entries(options.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));

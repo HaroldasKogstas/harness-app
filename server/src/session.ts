@@ -35,6 +35,8 @@ import { isKeepWarmPing } from '@harness/protocol/keep-warm';
 import { permissionModes, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
 import type { FormField, PendingWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
 import type { ContextUsage } from './context.ts';
+import type { CompactWindow } from '@harness/protocol/compact';
+import { compactFlag } from './compact-windows.ts';
 import type { Grants } from './grants.ts';
 import type { SentPrompts } from './sent-prompts.ts';
 import type { TurnRecords } from './turn-records.ts';
@@ -87,16 +89,20 @@ export type SessionOptions = {
   cut?: number;
   allowedTools?: string[];
   appendSystemPrompt?: string;
+  subagentLimit?: number;
   plugin?: string;
   tools?: { server: (sessionId: string) => McpSdkServerConfigWithInstance; quiet: readonly string[] };
   records: Pick<TurnRecords, 'start' | 'tool' | 'end'>;
   onCut: (sessionId: string) => void;
   onGone?: (sessionId: string) => void;
   onTurnEdge: (sessionId: string, edge: 'tools' | 'end') => void;
-  onCommands?: (commands: readonly SlashCommand[]) => void;
+  onCommands?: (commands: readonly SlashCommand[], cwd: string) => void;
   onAccount?: (account: AccountInfo) => void;
   onModels?: (models: readonly ModelInfo[]) => void;
+  onModel?: (sessionId: string, model: string) => void;
   onContextUsage?: (sessionId: string, usage: ContextUsage) => void;
+  compactWindow?: (sessionId: string) => CompactWindow;
+  attachCompact?: CompactWindow;
   onStart: (sessionId: string) => void;
   onRateLimit: (info: unknown, sessionId: string) => void;
   onMessage?: (sessionId: string, message: SDKMessage) => void;
@@ -115,12 +121,16 @@ export type Session = {
   answer(id: string, answer: WaitAnswer): boolean;
   mode(mode: PermissionMode): void;
   change(change: SessionLaunch): void;
+  compactStart(): CompactWindow | null;
+  usage(): Promise<ContextUsage | null>;
   busy(): boolean;
+  asking(): boolean;
   hold(): 'turn' | 'task' | null;
   untaken(): DraftPart[];
   generateTitle(description: string): void;
   rewindFiles(promptUuid: string): Promise<string | null>;
   askSide(question: string, history: readonly SidePair[], signal: AbortSignal): Promise<SideAnswer>;
+  remoteControl(enabled: boolean, name?: string): Promise<string | null>;
   live(): ChatLive | null;
   onLive(listener: () => void): () => void;
   subscribe(listener: (event: SessionEvent) => void): () => void;
@@ -142,7 +152,15 @@ export const engineSources = (plugin: string | undefined): Pick<Options, 'plugin
 
 const signIn = 'Sign in with `claude auth login`.';
 
+export const judgeMs = 30_000;
+
+export const wakeMs = 60_000;
+
+const uncheckedReason = 'Auto mode could not check this call, so it asks you. An allow is for this call only.';
+
 type SideAsker = { askSideQuestion?(question: string, options: { history?: SidePair[]; signal?: AbortSignal }): Promise<SideAnswer> };
+
+type ControlRequester = { request?(request: Record<string, unknown>): Promise<{ response?: unknown }> };
 
 const firstLine = (value: string): string => value.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 
@@ -251,6 +269,12 @@ export function createSession(options: SessionOptions): Session {
   let ended = false;
   let wake: (() => void) | undefined;
   let engine: Query | undefined;
+  let started: CompactWindow | null = null;
+  let asking = 0;
+  let judged = options.attach === undefined;
+  const attachedAt = Date.now();
+  let engineRunning = false;
+  let wakeUntil = 0;
   const taskFacts = new Map<string, { kind: TaskKind; name: string; lastTool: string | null; summary: string | null; toolUseId?: string }>();
   let runningTasks: string[] = [];
   let finishedTasks: FinishedTask[] = [];
@@ -393,6 +417,7 @@ export function createSession(options: SessionOptions): Session {
     state.prompt(isKeepWarmPing(text));
     setLive(startLive(Date.now()));
     options.records.start(sessionId);
+    wakeUntil = 0;
   }
 
   function finish(outcome: 'done' | 'error' | 'limit' | 'stopped', text: string): void {
@@ -412,6 +437,10 @@ export function createSession(options: SessionOptions): Session {
     if ((message.type === 'stream_event' || message.type === 'assistant') && message.parent_tool_use_id === null && view.state !== 'running') begin('');
     setLive(nextLive(live, message, options.cwd));
     if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') && message.permissionMode !== undefined) reported(message.permissionMode);
+    if (message.type === 'result' || (message.type === 'system' && (message.subtype === 'background_tasks_changed' || message.subtype === 'session_state_changed'))) judged = true;
+    if (message.type === 'system' && message.subtype === 'session_state_changed') engineRunning = message.state === 'running';
+    if (message.type === 'result') engineRunning = false;
+    if (message.type === 'system' && (message.subtype === 'task_notification' || (message.subtype === 'background_tasks_changed' && message.tasks.length < tasks)) && view.state !== 'running') wakeUntil = Date.now() + wakeMs;
     if (message.type === 'system' && message.subtype === 'init' && message.apiKeySource !== 'none') {
       stop(`The Engine uses an API key (apiKeySource: ${message.apiKeySource}), not the plan login. ${signIn}`);
     } else if (message.type === 'stream_event' && message.parent_tool_use_id === null) {
@@ -421,7 +450,7 @@ export function createSession(options: SessionOptions): Session {
       if (message.rate_limit_info.status === 'rejected') limitHit = true;
       options.onRateLimit(message.rate_limit_info, sessionId);
     } else if (message.type === 'system' && message.subtype === 'commands_changed') {
-      options.onCommands?.(message.commands);
+      options.onCommands?.(message.commands, options.cwd);
     } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
       tasks = message.tasks.length;
       state.tasks(tasks);
@@ -448,18 +477,21 @@ export function createSession(options: SessionOptions): Session {
     } else if (message.type === 'result') {
       const failed = message.is_error || message.subtype !== 'success';
       finish(interrupted ? 'stopped' : failed ? (limitHit ? 'limit' : 'error') : 'done', resultText(message));
-      const onContextUsage = options.onContextUsage;
-      if (onContextUsage !== undefined) {
-        engine
-          ?.getContextUsage({ detail: 'summary' })
-          .then((usage) => {
-            if (typeof usage.model !== 'string' || typeof usage.rawMaxTokens !== 'number') return;
-            const threshold = typeof usage.autoCompactThreshold === 'number' ? { autoCompactThreshold: usage.autoCompactThreshold } : {};
-            onContextUsage(sessionId, { model: usage.model, rawMaxTokens: usage.rawMaxTokens, ...threshold, isAutoCompactEnabled: usage.isAutoCompactEnabled === true });
-          })
-          .catch(() => {});
-      }
+      if (options.onContextUsage !== undefined) readUsage().catch(() => {});
     }
+  }
+
+  async function readUsage(): Promise<ContextUsage | null> {
+    const current = engine;
+    if (current === undefined) return null;
+    const usage = await current.getContextUsage({ detail: 'summary' });
+    if (typeof usage.model !== 'string' || typeof usage.rawMaxTokens !== 'number') return null;
+    const threshold = typeof usage.autoCompactThreshold === 'number' ? { autoCompactThreshold: usage.autoCompactThreshold } : {};
+    const read = { model: usage.model, rawMaxTokens: usage.rawMaxTokens, ...threshold, isAutoCompactEnabled: usage.isAutoCompactEnabled === true };
+    try {
+      options.onContextUsage?.(sessionId, read);
+    } catch {}
+    return read;
   }
 
   function cutOff(reason: string): void {
@@ -473,6 +505,8 @@ export function createSession(options: SessionOptions): Session {
 
   async function run(): Promise<void> {
     const resume = options.resume !== undefined && options.hasTranscript?.(sessionId) !== false ? options.resume : undefined;
+    const compact = options.attach === undefined ? options.compactWindow?.(sessionId) : undefined;
+    started = options.attach === undefined ? (compact ?? null) : (options.attachCompact ?? null);
     const current = query({
       prompt: input(),
       options: {
@@ -484,7 +518,7 @@ export function createSession(options: SessionOptions): Session {
         ...engineSources(options.plugin),
         ...(options.tools === undefined ? {} : { mcpServers: { [harnessServerName]: options.tools.server(sessionId) } }),
         ...(options.appendSystemPrompt === undefined ? {} : { extraArgs: { 'append-system-prompt': options.appendSystemPrompt } }),
-        env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }) },
+        env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }), ...(options.subagentLimit === undefined ? {} : { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(options.subagentLimit) }) },
         includePartialMessages: true,
         enableFileCheckpointing: true,
         ...(startMode === undefined ? {} : { permissionMode: startMode }),
@@ -492,17 +526,20 @@ export function createSession(options: SessionOptions): Session {
         ...(options.launch?.effort == null ? {} : { effort: options.launch.effort }),
         ...(options.launch?.additionalDirectories === undefined || options.launch.additionalDirectories.length === 0 ? {} : { additionalDirectories: options.launch.additionalDirectories }),
         ...(options.launch?.title == null || resume !== undefined ? {} : { title: options.launch.title }),
-        canUseTool: (tool, input, { signal, suggestions, decisionReason, toolUseID }) => {
+        ...(compact === undefined ? {} : { settings: compactFlag(compact), settingsDelivery: 'argv' as const }),
+        askWhenAutoModeCannotCheck: true,
+        canUseTool: (tool, input, { signal, suggestions, decisionReason, toolUseID, autoModeUnchecked }) => {
           if (options.tools?.quiet.includes(tool) === true) return Promise.resolve({ behavior: 'allow', updatedInput: input });
           state.waiting(toolWaitKind(tool) ?? 'permission', toolWaitKind(tool) === 'plan' ? firstLine(planOf(input, view.turns.at(-1)?.reply ?? '')) || tool : waitText(tool, input), toolUseID);
           const stopped: PermissionResult = { behavior: 'deny', message: 'The request stopped.' };
+          const reason = autoModeUnchecked === true ? [uncheckedReason, decisionReason].filter((part) => part !== undefined && part !== '').join(' ') : decisionReason;
           const answer = (given: WaitAnswer): PermissionResult => {
-            const result = permission(tool, input, suggestions ?? [], given);
+            const result = permission(tool, input, suggestions ?? [], autoModeUnchecked === true && (given === 'session' || given === 'always') ? 'once' : given);
             options.records.tool(sessionId, toolUseID, result.behavior === 'allow' ? 'runs' : null);
             return result;
           };
           options.records.tool(sessionId, toolUseID, 'waits');
-          if (toolWaitKind(tool) === null) return hold({ kind: 'permission', id: toolUseID, tool, target: targetOf(input), input, reason: decisionReason ?? null }, signal, stopped, answer);
+          if (toolWaitKind(tool) === null) return hold({ kind: 'permission', id: toolUseID, tool, target: targetOf(input), input, reason: reason ?? null }, signal, stopped, answer);
           if (toolWaitKind(tool) === 'plan') return hold({ kind: 'plan', id: toolUseID, plan: planOf(input, view.turns.at(-1)?.reply ?? ''), file: text(input.planFilePath) || null }, signal, stopped, answer);
           if (toolWaitKind(tool) === 'question') return hold({ kind: 'question', id: toolUseID, questions: questionsOf(input), at: options.askedAt?.(sessionId, toolUseID) ?? new Date().toISOString() }, signal, stopped, answer);
           return new Promise((resolve) =>
@@ -540,7 +577,7 @@ export function createSession(options: SessionOptions): Session {
           view = { ...view, state: 'idle', turns: [] };
           push(randomUUID(), lost.parts, null);
         }
-        void current.supportedCommands().then((commands) => options.onCommands?.(commands), () => {});
+        void current.supportedCommands().then((commands) => options.onCommands?.(commands, options.cwd), () => {});
         void current.supportedModels().then((models) => options.onModels?.(models), () => {});
         for (const name of options.mcpOff?.() ?? []) current.toggleMcpServer(name, false).catch(() => {});
         if (options.launch?.fastMode === true) current.applyFlagSettings({ fastMode: true }).catch(() => {});
@@ -581,6 +618,8 @@ export function createSession(options: SessionOptions): Session {
     }
     if (idle && startMode !== undefined && view.mode !== undefined && view.mode !== startMode && view.mode !== 'plan') quiet(engine?.setPermissionMode(startMode));
     if (idle) begin(text);
+    const typedModel = /^\/model\s+(\S+)$/.exec(text.trim())?.[1];
+    if (typedModel !== undefined) options.onModel?.(sessionId, typedModel);
     if (!harness) options.sentPrompts.record(sessionId, uuid, parts);
     untaken.set(uuid, parts);
     const pastes = parts.flatMap((part) => (part.kind === 'paste' ? [part.text] : []));
@@ -644,7 +683,11 @@ export function createSession(options: SessionOptions): Session {
         asked(change.permissionMode);
         quiet(engine?.setPermissionMode(change.permissionMode));
       }
-      if (change.model != null) quiet(engine?.setModel(change.model));
+      if (change.model != null) {
+        const set = engine?.setModel(change.model);
+        quiet(options.onContextUsage === undefined ? set : set?.then(readUsage));
+        options.onModel?.(sessionId, change.model);
+      }
       if (change.effort != null) quiet(engine?.applyFlagSettings({ effortLevel: change.effort }));
       if (change.additionalDirectories !== undefined) {
         directories = change.additionalDirectories;
@@ -652,9 +695,18 @@ export function createSession(options: SessionOptions): Session {
       }
       if (change.fastMode !== undefined) quiet(engine?.applyFlagSettings({ fastMode: change.fastMode }));
     },
+    compactStart: () => (ended || engine === undefined ? null : started),
+    async usage() {
+      if (view.state === 'stopped') return null;
+      if (running === undefined) running = run();
+      const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
+      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) return null;
+      return readUsage();
+    },
     untaken: () => [...untaken.values()].flat(),
     busy,
-    hold: () => (view.state === 'running' && pending.size === 0 ? 'turn' : tasks > 0 ? 'task' : null),
+    asking: () => asking > 0,
+    hold: () => (view.state === 'running' && pending.size === 0 ? 'turn' : tasks > 0 ? 'task' : pending.size > 0 ? null : engineRunning || Date.now() < wakeUntil ? 'turn' : !judged && Date.now() - attachedAt < judgeMs ? 'task' : null),
     generateTitle(description) {
       void ready.then(() => (engine as unknown as { generateSessionTitle(description: string, options: { persist: boolean }): Promise<string> }).generateSessionTitle(description, { persist: true })).catch(() => {});
     },
@@ -671,11 +723,27 @@ export function createSession(options: SessionOptions): Session {
     },
     async askSide(question, history, signal) {
       if (running === undefined) running = run();
+      asking++;
+      try {
+        const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
+        if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) throw new SideRefused('The Engine did not start, so it cannot answer.');
+        const asker = engine as unknown as SideAsker;
+        if (typeof asker.askSideQuestion !== 'function') throw new SideRefused(noSideQuestions);
+        return await asker.askSideQuestion(question, { history: [...history], signal });
+      } finally {
+        asking--;
+      }
+    },
+    async remoteControl(enabled, name) {
+      if (!enabled && (engine === undefined || !open)) return null;
+      if (view.state === 'stopped') throw new Error(view.stopReason ?? 'The Engine stopped.');
+      if (running === undefined) running = run();
       const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
-      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) throw new SideRefused('The Engine did not start, so it cannot answer.');
-      const asker = engine as unknown as SideAsker;
-      if (typeof asker.askSideQuestion !== 'function') throw new SideRefused(noSideQuestions);
-      return asker.askSideQuestion(question, { history: [...history], signal });
+      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) throw new Error('The Engine did not start.');
+      const requester = engine as unknown as ControlRequester;
+      if (typeof requester.request !== 'function') throw new Error('This Engine has no Remote Control call.');
+      const reply = await requester.request({ subtype: 'remote_control', enabled, ...(name === undefined ? {} : { name }) });
+      return enabled ? text(record(reply.response).session_url) || null : null;
     },
     interrupt() {
       if (view.state !== 'running') return;
@@ -748,7 +816,7 @@ export function createSession(options: SessionOptions): Session {
         else {
           await current.reloadPlugins();
           await current.reloadSkills();
-          options.onCommands?.(await current.supportedCommands());
+          options.onCommands?.(await current.supportedCommands(), options.cwd);
         }
       } catch {}
     },

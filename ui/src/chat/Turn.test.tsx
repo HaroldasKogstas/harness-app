@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { ChatToolCall, ChatTurn } from '@harness/protocol/chat';
+import type { ChatQuestion, ChatToolCall, ChatTurn } from '@harness/protocol/chat';
 import { ChatContext } from './context.ts';
 import { Turn } from './Turn.tsx';
 import type { ReactNode } from 'react';
@@ -87,14 +87,14 @@ test('the reply time in the footer is the 24-hour time for today, with the month
   vi.useRealTimers();
 });
 
-test('the Work line shows Worked with the time and the chips: the tool calls, the Subagents, the thinking count and time, and the errors in red', () => {
+test('the Work line shows Worked with the time and the chips: the tool calls, the Subagents, the thinking count and time, the tokens, and the errors in red', () => {
   render(<Turn turn={finished} live={false} />);
 
   const chips = within(workLine())
     .getAllByTestId('work-chip')
     .map((chip) => chip.textContent);
   expect(workLine().textContent).toContain('Worked 9m 57s');
-  expect(chips).toEqual(['2 tool calls', '1 subagent', 'thought 2× · 6s', '1 error']);
+  expect(chips).toEqual(['2 tool calls', '1 subagent', 'thought 2× · 6s', '48.2k tokens', '1 error']);
   expect(within(workLine()).getByText('1 error').className).toContain('text-red');
 });
 
@@ -269,6 +269,28 @@ test('a text for you stays under the folded Work line of a finished or a running
   rerender(inView('normal', <Turn turn={{ ...running, work }} live overlay={live} />));
   expect(texts('for-you')).toEqual(['Should I keep the old key?', 'Status']);
   expect(texts('reply')).toEqual([]);
+});
+
+test('a question of Claude stays under the folded Work line in the Normal view, in the order of the Turn, and shows one time at its place inside an open Work line', () => {
+  const question = (id: string, picked: string[]): ChatQuestion => ({
+    kind: 'question',
+    id,
+    time: null,
+    state: picked.length === 0 ? 'waits' : 'answered',
+    note: null,
+    questions: [{ header: 'Library', question: `Which library? (${id})`, multiSelect: false, options: [{ label: 'dayjs', description: '' }, { label: 'Luxon', description: '' }], answer: picked.length === 0 ? null : { picked, text: null, note: null } }],
+  });
+  const work: ChatTurn['work'] = [question('q1', ['dayjs']), { ...tool('t1', 'Read'), result: '20 lines' }, { kind: 'note', id: 'n1', text: 'Should I keep the old key?', forYou: true }, question('q2', [])];
+  const kinds = (): Array<string | null> => screen.queryAllByTestId(/^(question|for-you)$/).map((item) => item.getAttribute('data-testid'));
+  render(inView('normal', <Turn turn={{ ...finished, work }} live={false} />));
+  expect(kinds()).toEqual(['question', 'for-you', 'question']);
+  expect(screen.getAllByTestId('asked-state').map((state) => state.textContent)).toEqual(['Answered', 'Waits for your answer']);
+
+  fireEvent.click(workLine());
+  const body = screen.getByTestId('work-body');
+  expect(within(body).getAllByTestId('question')).toHaveLength(2);
+  expect(screen.getAllByTestId('question')).toHaveLength(2);
+  expect(within(body).getAllByTestId('tool-call').map((call) => call.textContent)).toEqual(['Read20 lines']);
 });
 
 test('a Turn that waits on a card shows Waiting for you in its Work line header and no waiting row in its body', () => {

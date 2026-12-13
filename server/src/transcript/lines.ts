@@ -22,7 +22,7 @@ const messageTypes = new Set(['user', 'assistant', 'attachment', 'system']);
 const interrupts = new Set(['[Request interrupted by user]', '[Request interrupted by user for tool use]']);
 const commandStart = /^\s*<(command-name|command-message|bash-input)>/;
 const commandOutputStart = /^\s*<(local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>/;
-const keptResults = new Set(['Edit', 'Write', 'Agent', 'Task']);
+const keptResults = new Set(['Edit', 'Write', 'Agent', 'Task', 'AskUserQuestion']);
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 const num = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined);

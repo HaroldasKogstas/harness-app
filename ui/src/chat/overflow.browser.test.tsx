@@ -60,7 +60,7 @@ function rowsOf(text: string, at: number): ChatRow[] {
       work: [
         tool(id('bash'), 'Bash', text),
         tool(id('err'), 'Bash', text, { error: true, errorText: text }),
-        tool(id('agent'), 'Agent', text, { subagent: { agentId: 'a1', type: text, name: text, uses: 3, tokens: 10, ms: 100, running: true, now: text, tools: [tool(id('inner'), 'Read', text)] } }),
+        tool(id('agent'), 'Agent', text, { subagent: { agentId: 'a1', type: text, name: text, uses: 3, tokens: 10, context: 20, ms: 100, running: true, now: text, tools: [tool(id('inner'), 'Read', text)] } }),
         { kind: 'tasks', id: id('tasks'), done: 1, total: 3, now: text },
         { kind: 'notice', id: id('notice'), tone: 'warn', text, resetsAt: null },
         { kind: 'message', id: id('message'), from: text, text },

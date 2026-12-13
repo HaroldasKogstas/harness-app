@@ -1,7 +1,7 @@
 import type { ChatRow, ChatWarmSwitch } from '@harness/protocol/chat';
 import type { WarmSwitch } from '@harness/protocol/keep-warm';
 
-function timeOf(row: ChatRow): number | null {
+export function timeOf(row: ChatRow): number | null {
   const time = row.kind === 'turn' ? (row.started ?? row.finished) : 'time' in row ? row.time : null;
   if (time === null) return null;
   const at = Date.parse(time);

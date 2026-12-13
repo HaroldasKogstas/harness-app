@@ -1,11 +1,13 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { picturePathsOf } from '@harness/protocol/file-refs';
 import { ChatContext } from './context.ts';
 import { LazyImage } from './LazyImage.tsx';
+import { PictureRow } from './PictureRow.tsx';
 import { openImages } from './previews.tsx';
 
 const waitMs = 400;
 const glow = 'border-acc shadow-[var(--glow-dot-run)]';
+const hoverGlow = 'border-line2 hover:border-acc hover:shadow-[var(--glow-dot-run)]';
 const resolved = new Map<string, Promise<string | null>>();
 
 const previewUrl = (key: string): string => `/path-preview?path=${encodeURIComponent(key)}`;
@@ -28,6 +30,10 @@ function fileOf(key: string): Promise<string | null> {
 export function PathPreview({ path: key, look = 'thumb', hot = false, onHover, onShown }: { path: string; look?: 'thumb' | 'inline' | 'named'; hot?: boolean; onHover?(key: string | null): void; onShown?(key: string): void }) {
   const { files } = useContext(ChatContext);
   const [state, setState] = useState<'wait' | 'shown' | 'gone'>('wait');
+  const chip = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (hot && look === 'named') chip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [hot]);
   if (state === 'gone') return null;
   const src = previewUrl(key);
   const name = key.split(/[\\/]/).at(-1) ?? key;
@@ -36,6 +42,7 @@ export function PathPreview({ path: key, look = 'thumb', hot = false, onHover, o
     openImages([{ src, name, ...(files === undefined ? {} : { open: withFile(files.open), show: withFile(files.show), menu: (at: { x: number; y: number }) => withFile((file) => files.menu(file, at, { image: true, preview: true }))() }) }], 0);
   return (
     <span
+      ref={chip}
       data-testid="path-preview"
       data-hot={hot || undefined}
       title={key}
@@ -46,10 +53,11 @@ export function PathPreview({ path: key, look = 'thumb', hot = false, onHover, o
         const at = { x: event.clientX, y: event.clientY };
         withFile((file) => files.menu(file, at, { image: true, preview: false }))();
       }}
-      className={`${look === 'named' ? `flex items-center gap-1.5 rounded-[3px] border bg-raised py-1 pr-2 pl-1 font-mono text-[11.5px] ${hot ? glow : 'border-line2'}` : look === 'inline' ? 'mx-1 inline-flex align-middle' : 'flex'} ${state === 'wait' ? 'invisible' : ''}`}
+      className={`${look === 'named' ? `path-glow flex items-center gap-1.5 rounded-[3px] border bg-raised py-1 pr-2 pl-1 font-mono text-[11.5px] ${hot ? glow : hoverGlow}` : look === 'inline' ? 'mx-1 inline-flex align-middle' : 'flex'} ${state === 'wait' ? 'invisible' : ''}`}
     >
       <button type="button" aria-label={`Open ${name}`} onMouseDown={(event) => event.preventDefault()} onClick={open} className="flex">
         <LazyImage
+          eager={look === 'named'}
           src={src}
           alt={name}
           onLoad={() => {
@@ -57,7 +65,7 @@ export function PathPreview({ path: key, look = 'thumb', hot = false, onHover, o
             onShown?.(key);
           }}
           onError={() => setState('gone')}
-          className={`${look === 'inline' ? 'size-10' : 'size-14'} rounded-[3px] border object-cover ${hot && look !== 'named' ? glow : 'border-line2'}`}
+          className={`${look === 'inline' ? 'size-10' : 'size-14'} rounded-[3px] border object-cover ${look === 'named' ? 'border-line2' : `path-glow ${hot ? glow : hoverGlow}`}`}
         />
       </button>
       {look === 'named' && <span className="max-w-36 truncate text-text">{name}</span>}
@@ -80,10 +88,10 @@ export function PathStrip({ text, hot = null, onHover, onPictures }: { text: str
   useEffect(() => () => onPictures?.(new Set()), []);
   if (keys.length === 0) return null;
   return (
-    <div data-testid="path-strip" className="flex flex-wrap items-end gap-1.5 empty:hidden">
+    <PictureRow testId="path-strip" count={pictures.length} noun={pictures.length === 1 ? 'picture' : 'pictures'}>
       {keys.map((key) => (
         <PathPreview key={key} path={key} look="named" hot={key === hot} onHover={onHover} onShown={(item) => setLoaded((before) => (before.has(item) ? before : new Set([...before, item])))} />
       ))}
-    </div>
+    </PictureRow>
   );
 }

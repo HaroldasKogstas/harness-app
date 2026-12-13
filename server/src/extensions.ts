@@ -104,6 +104,7 @@ function guardedCore(core: CoreServices, onError: (error: unknown) => void): Cor
     repoLocks: core.repoLocks,
     programs: core.programs,
     claude: core.claude,
+    agentSearch: core.agentSearch,
     system: { ...core.system, subscribe: wrap(core.system.subscribe) },
   };
 }

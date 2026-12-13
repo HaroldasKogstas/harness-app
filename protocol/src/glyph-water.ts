@@ -23,7 +23,6 @@ const REVEAL_LIFE = 6.5;
 const BOOST = 0.9;
 const BOOST_TAU = 1.4;
 const REST_FPS = 15;
-const VIDEO_FPS = 23.976;
 const BUSY_FPS = 60;
 const LIT_PEAK = 0.78;
 const GRAY_PEAK = 0.24;
@@ -32,7 +31,10 @@ const TILES = 16;
 const ASCII_TILE = 64;
 const RAMP_TILE = 160;
 const RAMP_LEVELS = 24;
-const SHEET = { cols: 8, rows: 7, frames: 51, aspect: 2.4, anchor: 0.56 };
+export type Sheet = { cols: number; rows: number; frames: number; fps: number; aspect: number; anchor: number };
+export type VideoClip = Sheet & { src: string };
+export const whiplashSheet: Sheet = { cols: 8, rows: 7, frames: 51, fps: 23.976, aspect: 2.4, anchor: 0.56 };
+export const agentsSheet: Sheet = { cols: 15, rows: 14, frames: 205, fps: 15, aspect: 16 / 9, anchor: 0.5 };
 export const ringEvent = 'glyph-water-ring';
 export { waterLooks } from './water-looks.ts';
 const CONTROLS = 'button, a, input, textarea, select, label, summary, [role="button"], [role="menuitem"], [role="option"], [role="switch"], [role="tab"], [role="slider"], [role="combobox"], [role="listbox"], [contenteditable="true"]';
@@ -185,19 +187,19 @@ function boostOf(drop: Drop, time: number): number {
   return BOOST * drop[3] * BOOST_TAU * (1 - Math.exp(-Math.max(0, time - drop[2]) / BOOST_TAU));
 }
 
-export function videoRect(width: number, height: number, fit: VideoFit): [number, number, number, number] {
-  const wide = width / height > SHEET.aspect;
+export function videoRect(width: number, height: number, fit: VideoFit, { aspect, anchor }: Pick<Sheet, 'aspect' | 'anchor'>): [number, number, number, number] {
+  const wide = width / height > aspect;
   const byWidth = fit === 'width' || (fit === 'fill' && wide) || (fit === 'fit' && !wide);
-  const w = byWidth ? width : height * SHEET.aspect;
-  const h = w / SHEET.aspect;
-  return [w > width ? Math.min(0, Math.max(width - w, width / 2 - w * SHEET.anchor)) : (width - w) / 2, (height - h) / 2, w, h];
+  const w = byWidth ? width : height * aspect;
+  const h = w / aspect;
+  return [w > width ? Math.min(0, Math.max(width - w, width / 2 - w * anchor)) : (width - w) / 2, (height - h) / 2, w, h];
 }
 
 export type WaterOptions = {
   still?: boolean;
   ring?: boolean;
   look?: GlyphLook;
-  video?: string;
+  video?: VideoClip;
   fit?: VideoFit;
   small?: boolean;
   dim?: number;
@@ -380,12 +382,13 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
   };
   const bindVideo = (target: Program, start: number): void => {
-    const index = Math.floor(Math.max(0, clock - start) * VIDEO_FPS) % SHEET.frames;
+    if (video === undefined) return;
+    const index = Math.floor(Math.max(0, clock - start) * video.fps) % video.frames;
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, sheetTexture);
     gl.uniform1i(uniform(target, 'sheet'), 2);
-    gl.uniform4f(uniform(target, 'frameBox'), (index % SHEET.cols) / SHEET.cols, Math.floor(index / SHEET.cols) / SHEET.rows, 1 / SHEET.cols, 1 / SHEET.rows);
-    gl.uniform4fv(uniform(target, 'videoRect'), videoRect(width, height, fit));
+    gl.uniform4f(uniform(target, 'frameBox'), (index % video.cols) / video.cols, Math.floor(index / video.cols) / video.rows, 1 / video.cols, 1 / video.rows);
+    gl.uniform4fv(uniform(target, 'videoRect'), videoRect(width, height, fit, video));
     gl.uniform1f(uniform(target, 'rampSize'), ramp.length);
     gl.activeTexture(gl.TEXTURE0);
   };
@@ -442,7 +445,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     gl.uniform1f(uniform(draw, 'grayPeak'), scene?.gray ?? (look === 'video' ? VIDEO_GRAY : GRAY_PEAK));
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   };
-  const rest = (): number => (look === 'video' ? VIDEO_FPS : (scene?.fps ?? REST_FPS));
+  const rest = (): number => (look === 'video' ? (video?.fps ?? REST_FPS) : (scene?.fps ?? REST_FPS));
   const showing = (): boolean => shown && seen && !document.hidden;
   const moving = (): boolean => showing() && !reduce.matches && !lost;
   const busy = (): boolean => (scene !== null ? scene.busy(clock) : drops.some((drop) => drop !== null && clock - drop[2] < life));
@@ -567,7 +570,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   canvas.addEventListener('webglcontextrestored', restore);
   if (sheetImage !== null && video !== undefined) {
     sheetImage.addEventListener('load', loaded);
-    sheetImage.src = video;
+    sheetImage.src = video.src;
   }
   run();
   return () => {

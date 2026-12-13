@@ -15,7 +15,7 @@ export const nextMode = (mode: string | null): (typeof permissionModes)[number] 
 
 export const tokens = (size: number): string => (size >= 1000 ? `${Math.round(size / 1000)}k` : String(size));
 
-function Frame({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose(): void; children: ReactNode }) {
+export function Frame({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose(): void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useOpenToRoom(ref);
   usePopup(onClose, () => [ref.current?.parentElement]);
@@ -27,7 +27,7 @@ function Frame({ title, wide = false, onClose, children }: { title: string; wide
   );
 }
 
-function Menu({ title, label, options, current, onPick, onClose }: { title: string; label: string; options: readonly string[]; current: string; onPick(value: string): void; onClose(): void }) {
+export function Menu({ title, label, options, current, onPick, onClose }: { title: string; label: string; options: readonly string[]; current: string; onPick(value: string): void; onClose(): void }) {
   return (
     <Frame title={title} onClose={onClose}>
       <div role="listbox" aria-label={label}>
@@ -73,7 +73,7 @@ function OtherModel({ onPick }: { onPick(model: string): void }) {
   );
 }
 
-function ModelMenu({ models, current, onPick, onClose, children }: { models: ModelList; current: string; onPick(model: string): void; onClose(): void; children: ReactNode }) {
+export function ModelMenu({ models, current, onPick, onClose, children }: { models: ModelList; current: string; onPick(model: string): void; onClose(): void; children: ReactNode }) {
   const id = plainModel(current, models.resolve);
   const [more, setMore] = useState(() => models.more.some((row) => row.id === id));
   const [other, setOther] = useState(false);

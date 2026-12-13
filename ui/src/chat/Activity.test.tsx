@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ChatBackgroundTask, ChatLive, ChatToolCall, ChatTurn } from '@harness/protocol/chat';
-import { ActivityLine, activityState, fitCount, phraseMs, pickPhrase } from './Activity.tsx';
+import { ActivityLine, activityState, fitCount, phraseMs, pickPhrase, videoOf } from './Activity.tsx';
 
 afterEach(() => {
   cleanup();
@@ -132,4 +132,20 @@ test('the Activity line shows as many task names as fit, at least one, and keeps
   expect(fitCount([50, 60, 70], 20, 150)).toBe(2);
   expect(fitCount([50, 60, 70], 20, 129)).toBe(1);
   expect(fitCount([300, 60], 20, 100)).toBe(1);
+});
+
+test('running subagents show the Agents running video in the place of the Thinking video, also while Claude thinks; with no subagent or with the setting off, the Thinking video shows as before', () => {
+  const thinks = activityState(turn, live, [], []);
+  const waits = activityState(turn, { ...live, waiting: { kind: 'permission', text: 'git push' } }, [], []);
+  const afterTurn = { kind: 'background' } as const;
+  expect(videoOf('background', true, thinks, true)).toEqual({ place: 'background', clip: 'agents' });
+  expect(videoOf('block', true, thinks, true)).toEqual({ place: 'block', clip: 'agents' });
+  expect(videoOf('off', true, thinks, true)).toEqual({ place: 'background', clip: 'agents' });
+  expect(videoOf('background', true, afterTurn, true)).toEqual({ place: 'background', clip: 'agents' });
+  expect(videoOf('background', true, thinks, false)).toEqual({ place: 'background', clip: 'thinking' });
+  expect(videoOf('block', false, thinks, true)).toEqual({ place: 'block', clip: 'thinking' });
+  expect(videoOf('off', false, thinks, true)).toBeNull();
+  expect(videoOf('off', true, thinks, false)).toBeNull();
+  expect(videoOf('background', false, waits, true)).toBeNull();
+  expect(videoOf('background', true, afterTurn, false)).toBeNull();
 });

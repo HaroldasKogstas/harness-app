@@ -137,7 +137,7 @@ export function createStats(db: DatabaseSync, heatmapOf: (now: number) => UsageS
     'SELECT r.session_id, r.time, r.model, r.speed, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_5m_tokens, r.cache_write_1h_tokens, r.web_searches FROM usage_replies r',
   );
   const sessionsStarted = db.prepare('SELECT origin, COUNT(*) AS n FROM usage_sessions WHERE started >= ? AND started < ? GROUP BY origin');
-  const prompts = db.prepare("SELECT COALESCE(s.origin, 'unknown') AS origin, COUNT(*) AS n FROM usage_prompts p LEFT JOIN usage_sessions s ON s.session_id = p.session_id WHERE p.time >= ? AND p.time < ? GROUP BY 1");
+  const prompts = db.prepare("SELECT COALESCE(s.origin, 'unknown') AS origin, COUNT(*) AS n FROM usage_prompts p LEFT JOIN usage_sessions s ON s.session_id = p.session_id WHERE p.time >= ? AND p.time < ? AND p.uuid NOT LIKE 'command:%' GROUP BY 1");
   const turns = db.prepare('SELECT session_id, started, ended, last_line FROM usage_turns WHERE started >= ? AND started < ?');
   const allTurns = db.prepare('SELECT session_id, started, ended, last_line FROM usage_turns');
   const toolCalls = db.prepare(

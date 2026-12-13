@@ -94,7 +94,7 @@ test('Ctrl+F opens the Find bar; the hits come from the search call, Enter and F
 
   await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 3'));
   expect(queries.at(-1)).toBe('ZEBRA');
-  expect(jumps).toEqual(['p0']);
+  expect(jumps).toEqual([]);
   await vi.waitFor(() => expect(currentIn('[data-row="p0"]')).toBe(true));
   expect(current()).toBe('zebra');
   expect(CSS.highlights.get('find-hit')?.size).toBe(1);
@@ -114,7 +114,7 @@ test('Ctrl+F opens the Find bar; the hits come from the search call, Enter and F
   field.focus();
   await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
   await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 3'));
-  expect(jumps).toEqual(['p0', 't1#0', 'item:c1', 't1#0']);
+  expect(jumps).toEqual(['t1#0', 'item:c1']);
 
   await userEvent.keyboard('{Escape}');
   await vi.waitFor(() => expect(screen.queryByTestId('find-bar')).toBeNull());
@@ -167,6 +167,99 @@ test('a step shows each hit: a hit in a note of the Work marks the word, and a h
   expect(current()).toContain('python bench.py');
 });
 
+test('two places of the term in one block are two steps: the count names each marked place, and the steps go through them in order and wrap', async () => {
+  const shown: ChatRow[] = [
+    { kind: 'prompt', id: 'p0', text: 'Plan the game', time: null, pastes: [] },
+    {
+      kind: 'turn',
+      id: 'turn-p0',
+      work: [],
+      counts: { tools: 0, subagents: 0, thinking: 0, thinkingMs: 0, errors: 0 },
+      reply: 'The zebra runs.\n\n- The zebra sleeps.',
+      end: 'reply',
+      ms: 1000,
+      model: null,
+      finished: null,
+      outputTokens: null,
+      started: null,
+    },
+  ];
+  const found: FindHit[] = [{ target: 'turn-p0', row: 'turn-p0', mark: 'reply-turn-p0' }];
+  renderChat(found, undefined, shown, { 'turn-p0': { row: 'turn-p0', offset: null, open: false, folds: [] } });
+  screen.getByTestId('chat-scroll').focus();
+  await userEvent.keyboard('{Control>}f{/Control}');
+  await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Find in this Session' })));
+  await userEvent.keyboard('zebra');
+  const inList = (): boolean => [...(CSS.highlights.get('find-current') ?? [])].some((range) => range.startContainer.parentElement?.closest('li') != null);
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 2'));
+  await vi.waitFor(() => expect(current()).toBe('zebra'));
+  expect(inList()).toBe(false);
+  await userEvent.keyboard('{Enter}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 2'));
+  await vi.waitFor(() => expect(inList()).toBe(true));
+  await userEvent.keyboard('{Enter}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 2'));
+  await vi.waitFor(() => expect(inList()).toBe(false));
+});
+
+test('a word in a button that shows only under the pointer is no place: the hidden Line numbers button of a code block adds no step', async () => {
+  const shown: ChatRow[] = [
+    { kind: 'prompt', id: 'p0', text: 'Plan the game', time: null, pastes: [] },
+    {
+      kind: 'turn',
+      id: 'turn-p0',
+      work: [],
+      counts: { tools: 0, subagents: 0, thinking: 0, thinkingMs: 0, errors: 0 },
+      reply: 'One line here.\n\n```ts\nconst a = 1;\n```',
+      end: 'reply',
+      ms: 1000,
+      model: null,
+      finished: null,
+      outputTokens: null,
+      started: null,
+    },
+  ];
+  renderChat([{ target: 'turn-p0', row: 'turn-p0', mark: 'reply-turn-p0' }], undefined, shown, { 'turn-p0': { row: 'turn-p0', offset: null, open: false, folds: [] } });
+  screen.getByTestId('chat-scroll').focus();
+  await userEvent.keyboard('{Control>}f{/Control}');
+  await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Find in this Session' })));
+  await userEvent.keyboard('line');
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
+  await userEvent.keyboard('{Enter}');
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
+  expect(CSS.highlights.get('find-hit')?.size).toBe(1);
+});
+
+test('a step brings a place inside a box that scrolls on its own into view: the box scrolls to the place, and the chat scrolls to the box', async () => {
+  const output = Array.from({ length: 80 }, (_, at) => (at === 70 ? 'The zebra line.' : `Line ${at}`)).join('\n');
+  const shown: ChatRow[] = [
+    { kind: 'prompt', id: 'p0', text: 'Run the check', time: null, pastes: [] },
+    { kind: 'shell', id: 'sh1', command: 'npm run check', output, error: false, time: null, folder: null },
+    ...Array.from({ length: 30 }, (_, at): ChatRow => ({ kind: 'prompt', id: `q${at}`, text: `Line ${at}`, time: null, pastes: [] })),
+  ];
+  const found: FindHit[] = [{ target: 'sh1', row: 'sh1', mark: 'sh1' }];
+  renderChat(found, undefined, shown, { sh1: { row: 'sh1', offset: null, open: false, folds: [] } });
+  const scroller = screen.getByTestId('chat-scroll');
+  scroller.focus();
+  await userEvent.keyboard('{Control>}f{/Control}');
+  await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Find in this Session' })));
+  await userEvent.keyboard('zebra');
+
+  await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
+  const inside = (outer: DOMRect, inner: DOMRect): boolean => inner.top >= outer.top && inner.bottom <= outer.bottom;
+  await vi.waitFor(() => {
+    const range = [...(CSS.highlights.get('find-current') ?? [])][0];
+    expect(range?.toString()).toBe('zebra');
+    const place = (range as Range).getBoundingClientRect();
+    const box = screen.getByTestId('shell-output');
+    expect(box.scrollTop).toBeGreaterThan(0);
+    expect(inside(box.getBoundingClientRect(), place)).toBe(true);
+    expect(inside(scroller.getBoundingClientRect(), place)).toBe(true);
+  });
+});
+
 test('the Find button of the chat header opens the bar, and a query with no hits shows "No hits"', async () => {
   const { jumps } = renderChat([]);
 
@@ -184,7 +277,8 @@ test('a search hit opens the chat view with the Find bar open, filled with the q
   await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 3'));
   expect(screen.getByRole('textbox', { name: 'Find in this Session' })).toHaveProperty('value', 'zebra');
   expect(queries).toEqual(['zebra']);
-  expect(jumps).toEqual(['p0']);
+  expect(jumps).toEqual([]);
+  await vi.waitFor(() => expect(currentIn('[data-row="p0"]')).toBe(true));
 });
 
 test('the find text of a search hit applies one time: a later visit of the Tab mounts the chat view again with no Find bar and no jump', async () => {
@@ -216,7 +310,8 @@ test('a new query starts at the first hit at or below the top of the view, not a
   await userEvent.keyboard('zebra');
 
   await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 3'));
-  expect(jumps).toEqual(['p20']);
+  expect(jumps).toEqual([]);
+  await vi.waitFor(() => expect(currentIn('[data-row="p20"]')).toBe(true));
   await userEvent.keyboard('{Enter}');
   await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('3 of 3'));
   await userEvent.keyboard('{Enter}');

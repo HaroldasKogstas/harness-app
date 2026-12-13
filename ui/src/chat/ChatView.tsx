@@ -15,11 +15,12 @@ import { zoomOf } from '../float.ts';
 import { formatTime } from './format.ts';
 import { Turn } from './Turn.tsx';
 import { WarmSwitch } from './WarmSwitch.tsx';
+import { SideQuestion } from './SideQuestion.tsx';
 import { TaskList } from './TaskList.tsx';
-import { ActivityLine, activityState, type TaskActions } from './Activity.tsx';
+import { ActivityLine, activityState, videoOf, type TaskActions } from './Activity.tsx';
 import { FindBar, useFindMarks, useFinder } from './Find.tsx';
 import { Wait } from '../Wait.tsx';
-import { GlyphWater, ThinkingVideo } from '../GlyphWater.tsx';
+import { GlyphWater, VideoSwap } from '../GlyphWater.tsx';
 import { LocalNotices, noticeAnchors, placeNotices, type Notice as LocalNotice, type PlacedNotices } from './LocalNotices.tsx';
 import type { MenuCommand } from '../SlashMenu.tsx';
 
@@ -122,7 +123,7 @@ export function lastErrorNotice(rows: readonly ChatRow[]): string | null {
   return null;
 }
 
-const rowShown = (row: ChatRow, view: TranscriptView): boolean => row.kind !== 'line' && (row.kind !== 'hooks' || foldTable[view].hooks) && (row.kind !== 'warm-switch' || view === 'verbose');
+const rowShown = (row: ChatRow, view: TranscriptView): boolean => row.kind !== 'line' && (row.kind !== 'hooks' || foldTable[view].hooks) && (row.kind !== 'warm-switch' || view === 'verbose') && (row.kind !== 'side-question' || row.turn === null);
 
 const shownRows = (rows: readonly ChatRow[], view: TranscriptView): ChatRow[] => rows.filter((row) => rowShown(row, view));
 
@@ -191,6 +192,8 @@ function Row({ row, live, overlay, inside }: { row: ChatRow; live: boolean; over
       return <KeepWarm row={row} />;
     case 'warm-switch':
       return <WarmSwitch row={row} />;
+    case 'side-question':
+      return <SideQuestion row={row} />;
     default:
       return null;
   }
@@ -226,6 +229,7 @@ export function ChatView({
   phrases = defaultActivityPhrases,
   thinkingVideo = 'off',
   thinkingVideoFit = 'fill',
+  agentsVideo = false,
   wrap = true,
   commands,
 }: {
@@ -258,6 +262,7 @@ export function ChatView({
   phrases?: readonly string[];
   thinkingVideo?: VideoPlace;
   thinkingVideoFit?: VideoFit;
+  agentsVideo?: boolean;
   wrap?: boolean;
   commands?: readonly MenuCommand[];
 }) {
@@ -281,6 +286,7 @@ export function ChatView({
       const top = scroller.current?.getBoundingClientRect().top ?? 0;
       return topRows().find((item) => item.getBoundingClientRect().bottom > top)?.dataset.row ?? null;
     },
+    () => scroller.current,
   );
   const session = useKeyPart('Session view', {
     'chat.view': () => link.view(sessionId, views[(views.indexOf(view) + 1) % views.length] ?? 'normal'),
@@ -364,7 +370,7 @@ export function ChatView({
   const [latest, setLatest] = useState(false);
   const listed = chat === undefined ? [] : chat.order.flatMap((id) => chat.rows.get(id) ?? []);
   const overlay = chat?.live ?? null;
-  const starting = overlay !== null && listed.findLast((row) => row.kind !== 'hooks' && row.kind !== 'warm-switch')?.kind !== 'turn';
+  const starting = overlay !== null && listed.findLast((row) => row.kind !== 'hooks' && row.kind !== 'warm-switch' && row.kind !== 'side-question')?.kind !== 'turn';
   const rows = starting ? [...listed, startingTurn] : listed;
   if (replies !== undefined) replies.current = listed.flatMap((row) => (row.kind === 'turn' && row.reply !== '' ? [row.reply] : []));
   const lastTurn = rows.findLast((row) => row.kind === 'turn');
@@ -379,10 +385,20 @@ export function ChatView({
     }),
     ...(starting ? [{ row: startingTurn }] : []),
   ];
+  const sideIn = Map.groupBy(listed.filter((row) => row.kind === 'side-question' && row.turn !== null), (row) => (row.kind === 'side-question' ? row.turn : null));
   const noticeBox = (list: LocalNotice[], key?: string): ReactNode => <LocalNotices key={key} notices={list} {...(onNotice === undefined ? {} : { onAction: (id: number) => onNotice(sessionId, id) })} />;
+  const insideOf = (id: string, list: LocalNotice[] | undefined): ReactNode =>
+    list === undefined && !sideIn.has(id) ? undefined : (
+      <>
+        {sideIn.get(id)?.map((side) => <Row key={side.id} row={side} live={false} overlay={null} />)}
+        {list !== undefined && noticeBox(list)}
+      </>
+    );
   const endLoaded = rows.at(-1)?.kind !== 'gap';
   const activity = chat === undefined ? null : activityState(lastTurn?.kind === 'turn' && lastTurn.id === liveId ? lastTurn : overlay === null ? null : startingTurn, overlay, chat.tasks, chat.background);
-  const videoBehind = thinkingVideo === 'background' && activity?.kind === 'turn';
+  const agentsRun = chat !== undefined && (chat.background.some((task) => task.kind === 'agent') || (lastTurn?.kind === 'turn' && lastTurn.id === liveId && lastTurn.agents?.some((agent) => agent.state === 'running') === true));
+  const video = videoOf(thinkingVideo, agentsVideo, activity, agentsRun);
+  const videoBehind = video?.place === 'background';
 
   function measure(): void {
     const element = scroller.current;
@@ -548,7 +564,7 @@ export function ChatView({
       data-chat-view=""
       className={`relative flex min-h-0 flex-col ${compact ? 'flex-none' : 'flex-1'} ${videoBehind ? 'chat-video' : ''}`}
     >
-      {videoBehind && <ThinkingVideo fit={thinkingVideoFit} className="glyph-water-late" />}
+      {videoBehind && <VideoSwap clip={video.clip} fit={thinkingVideoFit} className="glyph-water-late" />}
       {dragging && (
         <div data-testid="drop-hint" className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[3px] border-2 border-dashed border-acc bg-glass text-[13px] text-acc2">
           Drop the files to add them to the Draft
@@ -602,7 +618,7 @@ export function ChatView({
               ) : (
                 rowShown(item.row, view) && (
                   <div key={item.row.id} data-row={item.row.id} className="flex min-w-0 flex-col">
-                    <Row row={item.row} live={item.row.id === liveId} overlay={item.row.id === liveId ? overlay : null} {...('inside' in item && item.inside !== undefined ? { inside: noticeBox(item.inside) } : {})} />
+                    <Row row={item.row} live={item.row.id === liveId} overlay={item.row.id === liveId ? overlay : null} inside={insideOf(item.row.id, 'inside' in item ? item.inside : undefined)} />
                   </div>
                 )
               ),
@@ -627,7 +643,16 @@ export function ChatView({
         <div className="relative flex-none px-6 pt-1.5 pb-3.5">
           <div className={`mx-auto ${column}`}>
             {chat !== undefined && <TaskList sessionId={sessionId} tasks={chat.tasks} running={liveId !== null} docked={overlay?.waiting != null} />}
-            {chat !== undefined && <ActivityLine state={activity} phrases={phrases} background={chat.background} actions={taskActions} video={thinkingVideo === 'block'} />}
+            {chat !== undefined && <ActivityLine state={activity} phrases={phrases} background={chat.background} actions={taskActions} video={video?.place === 'block' ? video.clip : null} />}
+            {chat?.asked !== undefined && (
+              <p role="status" data-testid="open-question" className="mb-2 flex items-center gap-2 rounded-[3px] border border-line2 bg-tint py-1 pr-1 pl-3 text-[12.5px] text-acc2">
+                <Icon name="ask" className="size-3.5 flex-none" />
+                <span className="min-w-0 flex-1">Claude asked you a question in an earlier Turn.</span>
+                <button type="button" className="btn btn-secondary h-6" onClick={() => chat.asked !== undefined && link.jump(sessionId, chat.asked)}>
+                  Show
+                </button>
+              </p>
+            )}
             {footer}
           </div>
         </div>

@@ -17,6 +17,7 @@ import type {
   ChatKeepWarm,
 } from '@harness/protocol/chat';
 import type { ForkStart } from '@harness/protocol/launch';
+import { resetTime } from '@harness/protocol/usage';
 import { copyText } from '../bridge.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { ChatContext, useSessionLink } from './context.ts';
@@ -91,6 +92,7 @@ function ToolRow({ call, running }: { call: ChatToolCall; running?: Running }) {
         type="button"
         aria-expanded={open}
         onClick={toggle}
+        data-skill={call.name === 'Skill' ? call.argument : undefined}
         className={`grid w-full ${asked === null ? 'grid-cols-[16px_64px_minmax(0,1fr)_auto]' : 'grid-cols-[16px_64px_minmax(0,1fr)_auto_auto]'} items-center gap-2.5 px-3 text-left text-[12.5px] ${call.quiet ? 'h-[26px]' : 'h-8'} ${call.error ? 'text-red' : ''}`}
       >
         <Icon name={iconOf(call.name)} className={`size-3.5 ${call.error ? 'text-red' : 'text-faint'}`} />
@@ -187,7 +189,7 @@ export function Notice({ item }: { item: ChatNotice }) {
       <Icon name={worked ? 'info' : item.resetsAt === null ? noticeIcons[item.tone] : 'hour'} className={`size-3.5 flex-none ${worked ? 'text-green' : item.tone === 'error' ? 'text-red' : item.tone === 'warn' ? 'text-acc' : 'text-faint'}`} />
       <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
         {item.text}
-        {item.resetsAt !== null && ` · resets ${formatTime(new Date(item.resetsAt * 1000).toISOString())}`}
+        {item.resetsAt !== null && ` · resets ${resetTime(item.resetsAt * 1000, Date.now())}`}
         {worked && <span className="text-green"> · The sign-in worked.</span>}
       </span>
       {state === 'running' && <Wait text="The sign-in runs in the terminal pane…" delay={0} className="flex-none" />}

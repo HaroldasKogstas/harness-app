@@ -31,7 +31,7 @@ function FakeBusyButton({ busy, busyText, children, onClick, disabled, ...rest }
   );
 }
 
-const parts = { Wait: ({ text }: { text: string }) => <p role="status">{text}</p>, Spinner: () => <span data-testid="spinner" />, BusyButton: FakeBusyButton, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
+const parts = { Wait: ({ text }: { text: string }) => <p role="status">{text}</p>, Spinner: () => <span data-testid="spinner" />, BusyButton: FakeBusyButton, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null, AutoCompact: () => null };
 
 function setup(data: Record<string, unknown>) {
   const openPathMenu = vi.fn();

@@ -36,7 +36,7 @@ test('open a Session at a target: a search hit fills the Find bar, a side path h
     await open({ kind: 'hit', query: '"cache test"' }, true);
     await expect(page.getByRole('tab')).toHaveCount(tabs + 1);
     await expect(findField).toHaveValue('"cache test"');
-    await expect(chat.getByTestId('find-count')).toHaveText('1 of 12');
+    await expect(chat.getByTestId('find-count')).toHaveText('1 of 7');
 
     await open({ kind: 'hit', query: '"Fix the cache"' });
     await expect(chat.getByTestId('find-count')).toHaveText('1 of 1');

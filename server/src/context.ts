@@ -8,9 +8,11 @@ export type ContextUsage = { model: string; rawMaxTokens: number; autoCompactThr
 export type Context = {
   get(sessionId: string): Promise<ContextView | null>;
   record(sessionId: string, usage: ContextUsage): void;
+  reported(sessionId: string): { window: number; point: number } | null;
+  forget(which: (sessionId: string) => boolean): void;
   changed(sessionId: string): void;
   lines(sessionId: string, lines: ReadonlyArray<Omit<TranscriptLine, 'sidePath'>>): void;
-  subscribe(listener: (sessionId: string) => void): () => void;
+  subscribe(listener: (sessionId: string, pointMoved: boolean) => void): () => void;
 };
 
 type LaunchValues = { model: string | null; effort: string | null; fastMode: boolean; savedAt?: number | null };
@@ -57,18 +59,20 @@ function lastReply(session: SessionModel) {
 }
 
 export function openContext({ db, readSession, fileOf, launchOf }: Options): Context {
-  const listeners = new Set<(sessionId: string) => void>();
+  const listeners = new Set<(sessionId: string, pointMoved: boolean) => void>();
   const pointOf = db.prepare('SELECT point, window FROM context_points WHERE model = ?');
-  const windowOf = db.prepare('SELECT window FROM context_windows WHERE session_id = ?');
+  const windowOf = db.prepare('SELECT window, point FROM context_windows WHERE session_id = ?');
   const savePoint = db.prepare('INSERT INTO context_points (model, point, window) VALUES (?, ?, ?) ON CONFLICT (model) DO UPDATE SET point = excluded.point, window = excluded.window');
-  const saveWindow = db.prepare('INSERT INTO context_windows (session_id, window) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET window = excluded.window');
+  const saveWindow = db.prepare('INSERT INTO context_windows (session_id, window, point) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET window = excluded.window, point = excluded.point');
+  const forgetPoint = db.prepare('UPDATE context_windows SET point = NULL WHERE session_id = ?');
+  const pointsOf = db.prepare('SELECT session_id FROM context_windows WHERE point IS NOT NULL');
 
   type Read = { reply: ReturnType<typeof lastReply>; largest: Map<string, number> };
   const reads = new Map<string, Promise<Read>>();
 
-  function changed(sessionId: string): void {
+  function changed(sessionId: string, pointMoved = false): void {
     reads.delete(sessionId);
-    for (const listener of listeners) listener(sessionId);
+    for (const listener of listeners) listener(sessionId, pointMoved);
   }
 
   function readOf(sessionId: string, file: string): Promise<Read> {
@@ -97,11 +101,12 @@ export function openContext({ db, readSession, fileOf, launchOf }: Options): Con
       const model = chosen.model ?? reply?.model ?? null;
       const usage = reply?.usage ?? {};
       const length = reply === null ? null : promptOf(usage);
-      const saved = windowOf.get(sessionId) as { window: number } | undefined;
+      const saved = windowOf.get(sessionId) as { window: number; point: number | null } | undefined;
+      const own = saved?.point ?? null;
       const seen = model === null ? 0 : (largest.get(modelKey(model)) ?? 0);
-      const window = saved !== undefined && saved.window >= seen ? saved.window : model === null ? defaultWindow : windowFor(model, largest);
-      const pointRow = model === null ? undefined : (pointOf.get(baseModel(model)) as { point: number | null; window: number | null } | undefined);
-      const point = pointRow === undefined || pointRow.window !== window ? null : (pointRow.point ?? window);
+      const window = saved !== undefined && (own !== null || saved.window >= seen) ? saved.window : model === null ? defaultWindow : windowFor(model, largest);
+      const pointRow = model === null || own !== null ? undefined : (pointOf.get(baseModel(model)) as { point: number | null; window: number | null } | undefined);
+      const point = own ?? (pointRow === undefined || pointRow.window !== window ? null : (pointRow.point ?? window));
       return {
         model,
         modelName: model === null ? null : (modelFacts(baseModel(model))?.name ?? model),
@@ -116,8 +121,21 @@ export function openContext({ db, readSession, fileOf, launchOf }: Options): Con
     },
     record(sessionId, usage) {
       savePoint.run(baseModel(usage.model), usage.isAutoCompactEnabled ? (usage.autoCompactThreshold ?? null) : null, usage.rawMaxTokens);
-      saveWindow.run(sessionId, usage.rawMaxTokens);
-      changed(sessionId);
+      const before = windowOf.get(sessionId) as { window: number; point: number | null } | undefined;
+      const point = usage.isAutoCompactEnabled ? (usage.autoCompactThreshold ?? null) : usage.rawMaxTokens;
+      saveWindow.run(sessionId, usage.rawMaxTokens, point);
+      changed(sessionId, before?.window !== usage.rawMaxTokens || before.point !== point);
+    },
+    reported(sessionId) {
+      const row = windowOf.get(sessionId) as { window: number; point: number | null } | undefined;
+      return row === undefined || row.point === null ? null : { window: row.window, point: row.point };
+    },
+    forget(which) {
+      for (const row of pointsOf.all() as Array<{ session_id: string }>) {
+        if (!which(row.session_id)) continue;
+        forgetPoint.run(row.session_id);
+        changed(row.session_id);
+      }
     },
     changed,
     lines(sessionId, lines) {

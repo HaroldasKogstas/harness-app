@@ -2,9 +2,9 @@ import { useContext, useEffect, useState } from 'react';
 import type { TranscriptView } from '@harness/protocol/settings';
 import { ChatContext, type Folds } from './context.ts';
 
-export type FoldPart = 'work' | 'tool-output' | 'thinking' | 'subagent-tools' | 'report' | 'compaction-summary' | 'skill-text' | 'hooks' | 'side-path' | 'long-prompt';
+export type FoldPart = 'work' | 'tool-output' | 'thinking' | 'subagent-tools' | 'report' | 'compaction-summary' | 'skill-text' | 'hooks' | 'side-path' | 'long-prompt' | 'agent-list' | 'question-options';
 
-const parts: readonly FoldPart[] = ['work', 'tool-output', 'thinking', 'subagent-tools', 'report', 'compaction-summary', 'skill-text', 'hooks', 'side-path', 'long-prompt'];
+const parts: readonly FoldPart[] = ['work', 'tool-output', 'thinking', 'subagent-tools', 'report', 'compaction-summary', 'skill-text', 'hooks', 'side-path', 'long-prompt', 'agent-list', 'question-options'];
 
 const all = (open: boolean): Record<FoldPart, boolean> => Object.fromEntries(parts.map((part) => [part, open])) as Record<FoldPart, boolean>;
 

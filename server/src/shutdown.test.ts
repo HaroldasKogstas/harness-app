@@ -1,6 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { PipeMessage } from '@harness/protocol/pipe';
-import { createShutdown, type ShutdownState } from './shutdown.ts';
+import { createShutdown, recheckMs, type ShutdownState } from './shutdown.ts';
 
 function fakeEngines(holds: Record<string, 'turn' | 'task' | null>, waits: string[] = []) {
   const listeners = new Set<(sessionId: string) => void>();
@@ -99,4 +99,23 @@ test('a Session that waits for a permission, a question, or a plan neither block
   shutdown.now();
   expect(engines.stopped).toEqual(['idle', 'asks', 'turn']);
   expect(sent).toEqual([{ __host: 'full-restart', cut: ['asks', 'turn'] }]);
+});
+
+test('a wait checks the Engines again on a timer, so a hold that ends with no event of the Engine, such as the wait for a Turn after a background task ends, lets the restart go on', () => {
+  vi.useFakeTimers();
+  try {
+    const engines = fakeEngines({ woken: 'turn' });
+    const sent: PipeMessage[] = [];
+    const shutdown = createShutdown({ engines, toHost: (message) => sent.push(message) });
+    shutdown.start('restart', true);
+    expect(engines.stopped).toEqual([]);
+    engines.holds.woken = null;
+    vi.advanceTimersByTime(recheckMs);
+    expect(engines.stopped).toEqual(['woken']);
+    expect(sent).toEqual([{ __host: 'full-restart', cut: [] }]);
+    vi.advanceTimersByTime(3 * recheckMs);
+    expect(sent).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

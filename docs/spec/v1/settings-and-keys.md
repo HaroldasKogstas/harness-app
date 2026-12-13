@@ -75,20 +75,21 @@ The core sections come first, then one section for each Extension, then the syst
 | 4 | Visuals | Core: the look of the window and each animation |
 | 5 | Colors | Core: the custom color scheme ([Color scheme](window.md#color-scheme)) |
 | 6 | New Session | Core |
-| 7 | Keep going | Core |
-| 8 | Keep warm | Core |
-| 9 | Session names | Core |
-| 10 | Terminal | Core |
-| 11 | Status line and rail | Core: the frames of the status line and the rail |
-| 12 | Search | Core: the search index |
-| 13 | Audio | Extension `inbox` |
-| 14 | Stats | Extension `stats` |
-| 15 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
-| 16 | Keys | System |
-| 17 | Extensions | System |
-| 18 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
-| 19 | Builds | System |
-| 20 | Engine | System |
+| 7 | Subagents | Core: the subagent limit of the Engine |
+| 8 | Keep going | Core |
+| 9 | Keep warm | Core |
+| 10 | Session names | Core |
+| 11 | Terminal | Core |
+| 12 | Status line and rail | Core: the frames of the status line and the rail |
+| 13 | Search | Core: the search index |
+| 14 | Audio | Extension `inbox` |
+| 15 | Stats | Extension `stats` |
+| 16 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
+| 17 | Keys | System |
+| 18 | Extensions | System |
+| 19 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
+| 20 | Builds | System |
+| 21 | Engine | System |
 
 Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to 5, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) point 5, [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Core, Extensions, What an Extension adds).
 
@@ -121,7 +122,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Chat | Line numbers in snippets | On, Off. The Line numbers button in the head line of each snippet sets it too, for all snippets at once. | Off | `settings.json` (`snippetLineNumbers`) |
 | Chat | Spell check | On, Off. The language is US English only. | On | `settings.json` |
 | Chat | Tell Claude how to name a file | On, Off. On: the Harness adds the file link text to the system prompt of each new and each resumed Session of the Harness, so that the files that Claude names become links ([Engine start](architecture.md#engine-start)). The row shows the text. A Session that runs gets the change at its next start. A Session that has Turns can keep its old system prompt until its next compaction. | On | `settings.json` (`fileLinkPrompt`) |
-| Chat | Harness commands for Claude | On, Off. On: each new and each resumed Session of the Harness gets the Harness plugin (the commands `/harness:new-session`, `/harness:find-session`, and `/harness:overseer`) and the Harness tools `new_session`, `find_sessions`, `keep_warm`, `keep_going`, and `move_session` ([Harness commands](architecture.md#harness-commands)). A Session that runs gets the change at its next start. | On | `settings.json` (`harnessCommands`) |
+| Chat | Harness commands for Claude | On, Off. On: each new and each resumed Session of the Harness gets the Harness plugin (the commands `/harness:new-session`, `/harness:find-session`, `/harness:overseer`, and `/harness:crew`) and the Harness tools `new_session`, `find_sessions`, `keep_warm`, `keep_going`, and `move_session` ([Harness commands](architecture.md#harness-commands)). A Session that runs gets the change at its next start. | On | `settings.json` (`harnessCommands`) |
 | Chat | Activity phrases | A text area with one phrase per line, and Reset to default. A number column at the left gives each phrase its number, at the first line of the phrase, in the style of the line numbers of a snippet. A long phrase that wraps has one number, and an empty line has no number, because the save drops it. The numbers are not part of the text, so a copy does not hold them. An empty list turns the phrases off ([Activity line](session-view.md#activity-line)). | The list in `protocol/src/activity-phrases.ts`, a tracked file of the repo. `npm run phrases` reads `activityPhrases` of `settings.json` in the data folder, writes it to that file, and commits only that file, so the list of this PC becomes the default list. It exists only in the source, so the app has no button for it. | `settings.json` (`activityPhrases`, a list of strings) |
 | Visuals | Tab design | 1 · Classic, 2 · Top row, 3 · Icons in a row, 4 · One line, 5 · Marks first, 6 · State edge. Six tiles, each with the real Tab part in the expanded and the squished form ([The Tab label](window.md#the-tab-label)). | 2 · Top row | `settings.json` (`tabDesign`) |
 | Visuals | Merge the top bar into the Tab row | On, Off. On: while more than one Tab group shows, the logo, the Sidebar button, the rail button, and the window buttons share the row of the Tab strips, and the top bar has no row of its own ([Window layout](window.md#window-layout)). Off: the top bar is a full-width row. | On | `settings.json` (`mergeTopBar`) |
@@ -131,6 +132,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Visuals | Background animation | On, Off. The [Glyph water](window.md#glyph-water): the field of code characters with currents and click ripples behind the New Session page, the Starting page, a Session that opens, and an empty search result. The row says so under its switch, and it shows a large live preview of the chosen look. A click in it drops a ring. | On | `settings.json` (`glyphWater`) |
 | Visuals | Background animation look | Waves 2 · reveal, Waves 1 · late glow, Whiplash reveal, Rain, Ripples, Fire, Life, Warp, Drift, Magnet, Storm, Lava ([Glyph water](window.md#glyph-water)). A row of radio chips. A hover shows what a click does. Each place of the Glyph water changes at once. | Waves 2 · reveal | `settings.json` (`glyphWaterLook`) |
 | Visuals | Thinking video | Off, Behind the chat, Above the Activity line ([Activity line](session-view.md#activity-line)). The row shows a small live preview while it is not Off. | Behind the chat | `settings.json` (`thinkingVideo`) |
+| Visuals | Agents running video | On or off: the clip that shows in place of the Thinking video while a Session has running subagents ([Activity line](session-view.md#activity-line)). The row shows a small live preview while it is on. With no value in `settings.json`, it follows the Thinking video: off when the Thinking video is Off, else on. A switch to the state that it follows removes the value. | Follows the Thinking video | `settings.json` (`agentsVideo`) |
 | Visuals | Thinking video fit | Fill the area, Show the whole clip, Match the width, Match the height: the size of the clip behind the chat ([Activity line](session-view.md#activity-line)). | Fill the area | `settings.json` (`thinkingVideoFit`) |
 | Visuals | Thinking video backing | A slider from 0% to 100% in steps of 5%, with the value next to it: the opacity of the backing of the bubbles, the code blocks, the tool output, and the other filled parts of the chat, while the clip shows behind the chat. The soft edge around the text of the chat has two and a half times that opacity, at most 100% ([Activity line](session-view.md#activity-line)). | 40% | `settings.json` (`thinkingVideoBacking`) |
 | Visuals | Thinking video backing shape | Box behind each reply, Halo around the letters. The shape of the backing behind the text of the chat while the clip shows behind the chat ([Activity line](session-view.md#activity-line)). | Box behind each reply | `settings.json` (`thinkingVideoBackingShape`) |
@@ -141,6 +143,8 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | New Session | Default model | Claude Code setting, Last used, or one model of the model picker of the Prompt row. A model that the picker no longer lists says "Not available now" ([New Session defaults](window.md#new-session-defaults)). | Last used | `settings.json` (`defaultModel`) |
 | New Session | Default effort | Claude Code setting, Last used, low, medium, high, xhigh, max | Last used | `settings.json` (`defaultEffort`) |
 | New Session | Default permission mode | Claude Code setting, Last used, default, acceptEdits, bypassPermissions, plan, dontAsk, auto | Last used | `settings.json` (`defaultPermissionMode`) |
+| New Session | Auto-compact window | Auto, 200k, 300k, 400k, 500k, 600k, 800k, or 1M · full window, and a field for a custom size from 100k to 1M. It is the value of each Session that has no value of its own ([Auto-compact window](session-view.md#auto-compact-window)). The help text says that Auto compacts near 400k on most 1M models. | Auto | `settings.json` (`autoCompactWindow`) |
+| Subagents | Subagent limit | A number field: a whole number from 1 up, the count of Subagents that one Session runs at once. The Engine refuses each Agent call over the limit, and the Agents page names the refused calls ([Refused Agent calls](window.md#refused-agent-calls)). An empty field shows the limit of the Engine as its placeholder (20 with Engine 2.1.346), and the Harness then gives the Engine no value. Each Engine gets the value at its start as the environment variable `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, so an Engine that runs keeps its old limit until its next start. The hint says so. The Harness does not restart an Engine for it. | Empty: the limit of the Engine | `settings.json` (`subagentLimit`) |
 | Keep going | Idle time before a keep-going Prompt | 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, or 240 minutes ([Keep going](session-view.md#keep-going)) | 10 minutes | `settings.json` (`keepGoingMinutes`) |
 | Keep going | Keep-going Prompt | A text area. An empty text brings back the default. | "Keep going. Continue the work that is left. If you wait for something, start the wait again. If all work is done, or if you need the user, say so in one line and turn Keep going off with: npm run keep-going -- off" | `settings.json` (`keepGoingPrompt`) |
 | Keep warm | How long Keep warm lasts | 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 48, 72, or 168 hours ([Keep warm](session-view.md#keep-warm)) | 10 hours | `settings.json` (`keepWarmHours`) |
@@ -152,8 +156,10 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | Status line and rail | Rows of the status line | 1 to 8. Also "Add a row above", "Add a row below", and "Remove this row" in the Module menu and in the menu of an empty slot ([Rows of the status line](window.md#rows-of-the-status-line)) | 2 | `settings.json` (`statusLineRows`) |
 | Status line and rail | Module options | You change them in the Module menu of each status line Module. The page has one Reset for all. | The first value of each option. For an option with toggles, all values on, unless the option gives its own default: Count of Words and Characters has Mine and Total on | `settings.json` (`moduleOptions`, only the changed values of each Module) |
 | Status line and rail | Module sizes | You change them in the Module menu of each status line Module: 1×1, 2×1 (wide), 1×2 (tall), or 2×2. The page has one Reset for all. | 1×1 | `settings.json` (`moduleSizes`, only the sizes that differ from the default) |
-| Status line and rail | Rail layout | You change it in place. The page has a Reset, which clears both keys. A flat list of Modules from an older build becomes the right column, with the Map in a new left column. | Two columns: the Timeline, the Pulse, the Map, and Usage, then Context, MCP servers, Flow, Environment, Outputs, Background tasks, CPU, RAM, GPU, Disk, and Network ([Rows and columns](window.md#rows-and-columns)) | `settings.json` (`railTree`, a tree of rows and columns; while it is not set, `railLayout`, a list of columns) |
+| Status line and rail | Rail layout | You change it in place. The page has a Reset, which clears both keys. A flat list of Modules from an older build becomes the right column, with the Map in a new left column. | Two columns: the Timeline, the Pulse, the Map, RAM, and Network, then Context, MCP servers, Flow, Environment, Outputs, Background tasks, CPU, GPU, and Disk ([Rows and columns](window.md#rows-and-columns)) | `settings.json` (`railTree`, a tree of rows and columns; while it is not set, `railLayout`, a list of columns) |
 | Search | Rebuild index | An action ([Search index](search-and-stats.md#search-index)) | - | - |
+| Search | Agent search model | Haiku, Sonnet, Opus. The model chip of the [Agent search](search-and-stats.md#agent-search) sets it too, also to another model. | Sonnet | `settings.json` (`agentSearch.model`) |
+| Search | Agent search effort | low, medium, high, xhigh, max. The effort chip of the Agent search sets it too. | medium | `settings.json` (`agentSearch.effort`) |
 | Audio | Sound folder | A folder | `~/.claude/sounds` | `settings.json` |
 | Audio | Volume | One volume for all sounds | 100% | `settings.json` |
 | Audio | Mute sounds | An action: it mutes the sounds until you turn them on, or turns them on, as a click on the Mute button of the top row does | - | - |
@@ -340,7 +346,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5 to
 | Sidebar | Typing in the search box | Open the Search page as you type | - |
 | Sidebar filter | Esc | Clear the filter | - |
 | Continue list | Up, Down, Enter | Select the Session above, the Session below; continue the selected Session in this Tab ([Continue mode](window.md#continue-mode)) | - |
-| Menu | Esc | Close the open menu, list, or dialog, the last one first, and do nothing else. It works wherever the focus is, so Esc never stops a turn while a popup is open. It applies to each popup: the mode, model, and effort menus of the Prompt row, the slash menu, the @ list, the history search, the ▾ Tab list, the Session menu, the Tab menu, the Project menu, the Path menu, the Module menu, the shell menu of the terminal pane, the view menu, the Project filter, the rewind menu, Delete, Info, the large view of an image, the Limit menu of the Inbox, the MCP server menu, and the Find bar. An Extension adds its popup through `usePopup` of the contract. | - |
+| Menu | Esc | Close the open menu, list, or dialog, the last one first, and do nothing else. It works wherever the focus is, so Esc never stops a turn while a popup is open. It applies to each popup: the mode, model, and effort menus of the Prompt row, the slash menu, the @ list, the value list of a command argument, the history search, the ▾ Tab list, the Session menu, the Tab menu, the Project menu, the Path menu, the Module menu, the shell menu of the terminal pane, the view menu, the Project filter, the rewind menu, Delete, Info, the large view of an image, the Limit menu of the Inbox, the MCP server menu, and the Find bar. An Extension adds its popup through `usePopup` of the contract. | - |
 | Menu | Up, Down, Home, End; a letter; Enter, Space | Move the focus over the items; go to the next item that starts with the letter; run the item | - |
 | Menu | Right, Enter; Left, Esc | Open the submenu of the focused item and focus its first item; close the submenu and focus its item again. A submenu also opens on hover, at the side of its item. It opens to the left when the window has no room at the right, and it stays inside the window. Esc closes only the last submenu. | - |
 | Menu | Ctrl+W, Ctrl+Tab, and the other window keys | No action while a dialog is open | - |
@@ -348,6 +354,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5 to
 | Pages | Ctrl+F | Focus the search or filter box of the page. On the Inbox, Storage, and Fork tree pages, which have no text box: the Project filter. On the Stats page: no action. | - |
 | Search page | Up, Down, Enter, Ctrl+Enter | Move in the results; open the selected result (the first one by default); open it in a new Tab | - |
 | Image preview | Ctrl+mouse wheel | Make all image previews bigger or smaller. It comes before the window zoom. | - |
+| Large view | Ctrl+mouse wheel | Zoom the picture of the large view around the mouse pointer. It comes before the window zoom ([Attachments and previews](session-view.md#attachments-and-previews)). | - |
 | Mouse: a Tab | Middle-click | Close the Tab | - |
 | Mouse: a Tab | Double-click | Rename the Session | - |
 | Mouse: a Tab | Right-click | The Tab menu: the Session menu, with Close, Close other Tabs, Lock Tab or Unlock Tab, and Reopen closed Tab ([Tab menu](window.md#tab-menu)) | - |
@@ -367,7 +374,6 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 11 t
 - **Command palette:** Ctrl+Q stays free for it. Each row of the key map names its action, so the palette can list the actions. It finds Sessions through the one search call ([Search index](search-and-stats.md#search-index)).
 - **Editors for Engine settings** (the v1 cut's editors for settings, MCP, CLAUDE.md, and hooks): v1 reads the Engine settings and writes none. The store rule already names Claude Code's own files as their store, so an editor adds writes, not a new store. Until then, the Engine section runs Claude Code's `/config` in the terminal pane.
 - **Output styles** (`/output-style`): the output style is an Engine setting, and the Engine applies it in v1. A Later picker joins the Engine section and writes that Engine setting, under the same store rule.
-- **Auto-compact window** (`/autocompact`): v1 reads the auto-compaction point that the Engine reports (`autoCompactThreshold` of `getContextUsage()`), and the Context Module follows it ([Context](window.md#context)). So a Later control only changes the Engine setting.
 - **Instruction-file choice:** it is an Engine setting ("Project instructions" in Claude Code's `/config`). In v1, the `/config` button of the Engine section sets it in a dialog run. A Later control writes the same Engine setting.
 - **Environment variables editor** (the encrypted variables of each PC for local Sessions): the Session host builds the environment of each child in one step: the fresh Windows environment, minus the removed variables, plus the variables that the engine server names ([Environment](architecture.md#environment)). A Later editor adds its variables in that step.
 - **Marketplaces:** they are Engine settings of Claude Code's plugins. In v1, `/plugin` runs as a dialog run and `claude plugin` runs in a Terminal ([Dialogs](session-view.md#dialogs)). A Later manager writes the same Engine settings.

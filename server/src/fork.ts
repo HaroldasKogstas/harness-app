@@ -4,6 +4,7 @@ import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import type { SessionModel, TranscriptLine } from '@harness/extension-api';
 import type { ForkStart } from '@harness/protocol/launch';
 import type { ListedSession } from '@harness/protocol/sessions';
+import type { CompactWindows } from './compact-windows.ts';
 import type { Grants } from './grants.ts';
 import { sessionLaunch, type LaunchStore } from './launch-store.ts';
 import type { NewSessions } from './new-sessions.ts';
@@ -49,6 +50,7 @@ export function createForks(options: {
   grants: Pick<Grants, 'add' | 'of'>;
   newSessions: Pick<NewSessions, 'resumeLaunch' | 'lastReply'>;
   sentPrompts?: Pick<SentPrompts, 'parts'>;
+  compactWindows?: Pick<CompactWindows, 'own' | 'set'>;
 }): Forks {
   const upsert = options.db.prepare('INSERT INTO fork_links (session_id, source, fork_point, last_copied) VALUES (?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET source = excluded.source, fork_point = excluded.fork_point, last_copied = excluded.last_copied');
   const select = options.db.prepare('SELECT source, fork_point, last_copied FROM fork_links WHERE session_id = ?');
@@ -94,6 +96,8 @@ export function createForks(options: {
       const launch = sessionLaunch(options.launches, options.newSessions, source);
       options.launches.save(sessionId, launch);
       options.grants.add(sessionId, options.grants.of(source));
+      const compact = options.compactWindows?.own(source) ?? null;
+      if (compact !== null) options.compactWindows?.set(sessionId, compact);
       return { kind: 'fork', sessionId, draft };
     },
     linkOf(sessionId) {

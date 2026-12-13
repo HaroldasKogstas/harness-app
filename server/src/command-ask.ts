@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { query, type SDKUserMessage, type SpawnedProcess, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk/core';
 import { usageRunPrefix } from '@harness/protocol/pipe';
-import type { SlashCommand } from '@harness/protocol/slash';
+import { commandFolder, type SlashCommand } from '@harness/protocol/slash';
 import type { CommandList } from './commands.ts';
 import { engineSources } from './session.ts';
 
@@ -54,22 +54,25 @@ export async function askEngineCommands(options: CommandAskOptions, cwd: string)
 }
 
 export function createCommandAsk(list: CommandList, ask: (folder: string) => Promise<SlashCommand[] | null>, folder: () => string): { run(at?: string): void; want(at: string): void } {
-  let running = false;
-  const run = (at?: string): void => {
-    if (running) return;
-    running = true;
+  const running = new Set<string>();
+  const run = (at = folder()): void => {
+    const key = commandFolder(at);
+    if (running.has(key)) return;
+    running.add(key);
     let newer = false;
-    const stop = list.subscribe(() => (newer = true));
-    void ask(at ?? folder()).then((commands) => {
+    const stop = list.subscribe((_commands, changed) => {
+      if (changed === key) newer = true;
+    });
+    void ask(at).then((commands) => {
       stop();
-      running = false;
-      if (!newer && commands !== null && commands.length > 0) list.set(commands);
+      running.delete(key);
+      if (!newer && commands !== null && commands.length > 0) list.set(at, commands);
     });
   };
   return {
     run,
     want(at) {
-      if (list.all().length === 0) run(at);
+      if (!list.has(at)) run(at);
     },
   };
 }

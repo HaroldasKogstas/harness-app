@@ -1,13 +1,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildFolder, buildNumbers, readApplies, readBuildInfo, readCurrent, type BuildsList, type CurrentBuilds } from '@harness/protocol/builds';
-import { readUpdate } from '@harness/protocol/update';
+import { changelogFile, changesBetween, readWhatsNewRecord, writeWhatsNewRecord, type WhatsNew } from '@harness/protocol/changelog';
+import { readUpdate, type UpdateState } from '@harness/protocol/update';
 
 const settleMs = 200;
 
 function currentOf(dataDir: string): CurrentBuilds | null {
   try {
     return readCurrent(dataDir);
+  } catch {
+    return null;
+  }
+}
+
+export function recordOlderUpdate(dataDir: string): void {
+  const update = readUpdate(dataDir);
+  const from = update.version;
+  if (update.running !== true || update.step !== 'switch' || from?.number === undefined || readWhatsNewRecord(dataDir) !== null) return;
+  try {
+    const current = readCurrent(dataDir);
+    if (current === null || readBuildInfo(buildFolder(dataDir, current.current)).commit === from.commit) return;
+    writeWhatsNewRecord(dataDir, { from: { commit: from.commit, number: from.number }, build: current.current });
+  } catch {}
+}
+
+function whatsNewOf(dataDir: string, current: CurrentBuilds | null, update: UpdateState): WhatsNew | null {
+  const record = readWhatsNewRecord(dataDir);
+  if (record?.build === undefined || current?.current !== record.build || update.running || update.last?.ok !== true) return null;
+  try {
+    const dir = buildFolder(dataDir, record.build);
+    const version = readBuildInfo(dir).version;
+    if (version === undefined) return null;
+    const sections = changesBetween(fs.readFileSync(changelogFile(dir), 'utf8'), record.from.number, version);
+    return sections.length === 0 ? null : { version, sections };
   } catch {
     return null;
   }
@@ -37,7 +63,8 @@ export function readBuilds(dataDir: string): BuildsList {
       },
     ];
   });
-  return { builds, last: applies.at(-1) ?? null, update: readUpdate(dataDir) };
+  const update = readUpdate(dataDir);
+  return { builds, last: applies.at(-1) ?? null, update, whatsNew: whatsNewOf(dataDir, current, update) };
 }
 
 export function watchBuilds(dataDir: string, onChange: () => void): () => void {

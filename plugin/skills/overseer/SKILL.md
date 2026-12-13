@@ -10,7 +10,7 @@ You are the new overseer. You can use as many `$model` subagents as you want as 
 
 The whole text that the user wrote after the command is: `$ARGUMENTS`
 
-The first word of that text is the model of the subagents, and the second word is the least effort. The model is a name that the Agent tool takes (`opus`, `sonnet`, `haiku`, ...). The effort levels from low to high are `low`, `medium`, `high`, `xhigh`, `max`. A value that is empty, or that is not such a name or such a level, means that the user gave no value: then its default holds (the model `opus`, the effort `medium`), and that word is part of the request of the user. Each word after the values is the request of the user.
+The first word of that text is the model of the subagents, and the second word is the least effort. The model is a name that the Agent tool takes (`opus`, `sonnet`, `haiku`, ...). The effort levels from low to high are `low`, `medium`, `high`, `xhigh`, `max`. A value that is empty, or that is not such a name or such a level, means that the user gave no value: then its default holds (the model `opus`, the effort `high`), and that word is part of the request of the user. Each word after the values is the request of the user.
 
 # The method
 
@@ -29,7 +29,7 @@ You plan, brief, review, merge, and report. Subagents do the build work. Each Ag
 
 1. Number the items of the user one time. Keep the numbers to the end.
 2. Split the items into work packages by area, so that two packages do not change the same code.
-3. Ask the user only what he alone can decide: numbered questions, each with a recommendation, early in one message. Start the work on the recommendations, and do not wait for the answers. When an answer comes, send it to the agent that needs it.
+3. Ask the user only what he alone can decide: numbered questions, each with a recommendation. Ask early. Put the questions in full into the last message of a turn, or into a question card when the user is at the PC. Never put them only into a text that tool calls follow: such a text can reach the user only as a short summary. Start the work on the recommendations, and do not wait for the answers. Until the user answers, each later report names the count of open questions. When an answer comes, send it to the agent that needs it.
 
 ## 4. The briefs
 

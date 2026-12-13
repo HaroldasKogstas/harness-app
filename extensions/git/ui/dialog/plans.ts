@@ -8,6 +8,9 @@ const changedNote = (changed: number): string | undefined => (changed > 0 ? `It 
 const nouns = { merge: 'merge', rebase: 'rebase', 'cherry-pick': 'cherry-pick', revert: 'revert', am: 'patch series', bisect: 'bisect' } as const;
 
 export const plans3 = {
+  openWorktree(branch: string): ConfirmPlan {
+    return { title: 'Do you want to open the worktree?', items: [], note: `Branch '${branch}' is checked out in another worktree.`, confirm: 'Open Worktree' };
+  },
   resetHard(branch: string, files: number, commits: readonly Commit[], more: number): ConfirmPlan {
     return {
       title: `Reset ${branch} hard?`,

@@ -779,7 +779,7 @@ test('the Session menu sets and clears the Marks with a check while set, and the
   const project = motor.project?.path ?? '';
   fireEvent.contextMenu(within(screen.getByRole('region', { name: 'the-motor' })).getByRole('button', { expanded: true }), { clientX: 10, clientY: 10 });
   const projectMenu = await screen.findByRole('menu', { name: 'Project menu' });
-  expect([...projectMenu.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent)).toEqual(['New Session here', 'New Terminal Tab', 'Project settings...', 'Run the Start command', 'Pin', 'Unimportant', 'Show in Explorer']);
+  expect([...projectMenu.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent)).toEqual(['New Session here', 'New Terminal Tab', 'Project settings...', 'Run the Start command', 'Pin', 'Unimportant', 'Move to group▸', 'Show in Explorer']);
   expect(engine.sent).toContainEqual({ type: 'project-settings-load', project });
   fireEvent.click(within(projectMenu).getByRole('menuitemcheckbox', { name: 'Unimportant' }));
   expect(engine.sent).toContainEqual({ type: 'set-mark', target: { project }, mark: 'unimportant', on: true });

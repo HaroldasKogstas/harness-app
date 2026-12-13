@@ -137,6 +137,7 @@ export default defineUi(shared, (api) => {
             {buffer !== null && <span className="text-muted">{`${tokens(buffer)} compact buffer`}</span>}
           </div>
         </div>
+        <api.AutoCompact sessionId={sessionId} look="row" />
         {readDetail === undefined ? (
           <api.Wait text="Reading the context breakdown…" />
         ) : detail === null ? (

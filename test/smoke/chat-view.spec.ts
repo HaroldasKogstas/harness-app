@@ -34,7 +34,8 @@ test('a Tab opens a CLI Session in the chat column: the folded Work line, the re
     ]);
     const workLine = chat.getByRole('button', { name: /^Worked 9m 57s/ });
     await expect(workLine).toHaveAttribute('aria-expanded', 'false');
-    await expect(workLine).toContainText('3 tool calls1 subagentthought 3× · 10s1 error');
+    await expect(workLine).toContainText('3 tool callsthought 3× · 10s800 tokens1 error');
+    await expect(chat.getByTestId('agents-chip').first()).toHaveText('1 subagent');
     await expect(chat.getByTestId('reply').first().getByRole('heading', { name: 'The slow test' })).toBeVisible();
     await expect(chat.getByRole('link', { name: 'octo/demo#42' })).toHaveAttribute('href', 'https://github.com/octo/demo/issues/42');
     await expect(chat.getByRole('button', { name: 'Show the full Prompt' })).toBeVisible();

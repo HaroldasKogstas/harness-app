@@ -1,4 +1,34 @@
-export type SlashCommand = { name: string; description: string; argumentHint: string };
+export type SlashCommand = { name: string; description: string; argumentHint: string; builtin?: boolean };
+
+export type CommandSource = 'managed' | 'user' | 'project' | 'added' | 'plugin';
+
+export const definitionMax = 256 * 1024;
+
+export type CommandFile = { source: CommandSource; plugin?: string; kind: 'skill' | 'command'; path: string; text: string; size: number; cut: boolean };
+
+const unquoted = (value: string): string => {
+  const trimmed = value.trim();
+  const quoted = /^"(.*)"$/.exec(trimmed) ?? /^'(.*)'$/.exec(trimmed);
+  return quoted === null ? trimmed : (quoted[1] ?? '');
+};
+
+export function frontMatter(text: string): { fields: Array<[string, string]>; body: string } {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const found = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(clean);
+  if (found === null) return { fields: [], body: clean };
+  const fields: Array<[string, string]> = [];
+  for (const line of (found[1] ?? '').split(/\r?\n/)) {
+    const field = /^([\w-]+):(?:[ \t]+(.*))?$/.exec(line);
+    const last = fields.at(-1);
+    if (field !== null) fields.push([field[1] ?? '', /^[>|][+-]?$/.test((field[2] ?? '').trim()) ? '' : unquoted(field[2] ?? '')]);
+    else if (last !== undefined && line.trim() !== '' && !line.trim().startsWith('#')) {
+      const item = /^\s*-\s+(.*)$/.exec(line);
+      const part = item === null ? line.trim() : unquoted(item[1] ?? '');
+      last[1] = last[1] === '' ? part : `${last[1]}${item === null ? ' ' : ', '}${part}`;
+    }
+  }
+  return { fields, body: clean.slice(found[0].length) };
+}
 
 export type HarnessRoute = { target: string; description: string; argumentHint: string; extension?: string };
 
@@ -28,7 +58,10 @@ export const harnessRoutes: Readonly<Record<string, HarnessRoute>> = {
   move: route('sessions.move', 'Move the Session to another Project', '[Project or folder]'),
   'keep-going': route('sessions.keep-going', 'Turn Keep going on or off, or show it', '[on|off]'),
   'keep-warm': route('sessions.keep-warm', 'Keep the prompt cache of the Session warm, or turn it off', '[how long] [interval] | off | all'),
+  autocompact: route('sessions.autocompact', 'Set the Auto-compact window of the Session, or show it', '[auto|<size>|default]'),
   btw: route('sessions.side-chat', 'Ask the agent a side question while it works, in the Side chat', '[question]'),
+  'remote-control': route('sessions.remote-control', 'Connect the Session to claude.ai and the Claude app, or disconnect it', '[name]'),
+  rc: route('sessions.remote-control', 'Short for /remote-control: connect the Session to the Claude app, or disconnect it', '[name]'),
   clear: route('tabs.clear', 'Make a new Session in the same Tab'),
   exit: route('tabs.exit', 'Close the Tab and stop the Engine'),
   background: route('tabs.background', 'Close the Tab, and keep the Session running'),
@@ -48,6 +81,8 @@ export const harnessRoutes: Readonly<Record<string, HarnessRoute>> = {
 };
 
 export const engineCommands = ['goal', 'loop', 'subtask', 'recap'] as const;
+
+export const commandFolder = (folder: string): string => folder.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 
 export function matchRank(name: string, query: string): number | null {
   if (query === '') return 0;

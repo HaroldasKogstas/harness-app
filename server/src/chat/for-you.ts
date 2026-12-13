@@ -1,3 +1,5 @@
+import type { ChatRow } from '@harness/protocol/chat';
+
 const longChars = 200;
 const longLines = 2;
 
@@ -22,4 +24,18 @@ export function isForYou(text: string): boolean {
   if (trimmed.split(/\r?\n/).filter((line) => line.trim() !== '').length > longLines) return true;
   const lines = proseLines(trimmed);
   return lines.some((line) => asks(line) || tableRule(line) || heading(line)) || lines.filter(listItem).length >= 2;
+}
+
+const namesQuestions = (line: string): boolean => /\bquestions? for you\b/i.test(line) || /^[\s#>*_]*(open\s+)?questions?\s*([(:*]|$)/i.test(line);
+const asksUser = (text: string): boolean => proseLines(text.trim()).some((line) => asks(line) || namesQuestions(line));
+const promptKinds = new Set<ChatRow['kind']>(['prompt', 'command', 'shell']);
+
+export function openQuestionOf(rows: readonly ChatRow[]): string | null {
+  const turns = rows.slice(rows.findLastIndex((row) => promptKinds.has(row.kind)) + 1).filter((row) => row.kind === 'turn');
+  for (const turn of turns.slice(0, -1).toReversed()) {
+    if (asksUser(turn.reply)) return turn.id;
+    const note = turn.work.findLast((item) => item.kind === 'note' && item.forYou === true && asksUser(item.text));
+    if (note !== undefined) return `item:${note.id}`;
+  }
+  return null;
 }

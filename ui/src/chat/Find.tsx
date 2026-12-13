@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { FindHit } from '@harness/protocol/chat';
 import { parseQuery } from '@harness/protocol/search';
 import { Icon } from '../icons.tsx';
@@ -28,14 +28,22 @@ export function nearestHit(places: ReadonlyArray<number | null>, visible: number
   return below < 0 ? places.length - 1 : below;
 }
 
+export type Place = { key: string; nth: number; hit: FindHit | null; range: Range | null; exact: boolean; at: Range | null; row: string | null };
+
+type Spot = { key: string; nth: number };
+
 export type Finder = {
   open: boolean;
   query: string;
   scope: FindScope;
   hits: FindHit[] | null;
+  spot: Spot | null;
+  tally: { index: number; count: number } | null;
+  reveal: { id: number; far: boolean };
   searching: boolean;
-  current: number;
   input: RefObject<HTMLInputElement | null>;
+  places(): Place[];
+  counted(index: number, count: number): void;
   show(query?: string): void;
   close(): void;
   change(query: string): void;
@@ -43,17 +51,41 @@ export type Finder = {
   step(by: number): boolean;
 };
 
-export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (target: string) => void, onClose: () => void, scopeKey: string, placeOf: (row: string) => number | null, top: () => string | null): Finder {
+const termsOf = (query: string): string[] => parseQuery(query).include.map((term) => term.toLowerCase());
+
+const spotIndex = (places: readonly Place[], spot: Spot | null, fallback: number): number => {
+  if (places.length === 0 || spot === null) return -1;
+  const exact = places.findIndex((place) => place.key === spot.key && place.nth === spot.nth);
+  const near = exact >= 0 ? exact : places.findLastIndex((place) => place.key === spot.key && place.nth < spot.nth);
+  return near >= 0 ? near : Math.min(Math.max(fallback, 0), places.length - 1);
+};
+
+export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (target: string) => void, onClose: () => void, scopeKey: string, placeOf: (row: string) => number | null, top: () => string | null, root: () => HTMLElement | null): Finder {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<FindScope>(() => scopes.get(scopeKey) ?? 'all');
-  const [found, setFound] = useState<{ hits: FindHit[]; current: number; query: string } | null>(null);
+  const [found, setFound] = useState<{ hits: FindHit[]; query: string } | null>(null);
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const [tally, setTally] = useState<{ index: number; count: number } | null>(null);
+  const [reveal, setReveal] = useState({ id: 0, far: false });
   const input = useRef<HTMLInputElement>(null);
   const asked = useRef(0);
   const start = useRef<{ row: string | null } | null>(null);
-  const shown = found?.hits.filter((hit) => inScope(hit, scope)) ?? null;
+  const seen = useRef(new Map<string, number>());
+  const shown = useMemo(() => found?.hits.filter((hit) => inScope(hit, scope)) ?? null, [found, scope]);
   const placeOfRow = (row: string | null): number => (row === null ? Number.POSITIVE_INFINITY : (placeOf(row) ?? Number.POSITIVE_INFINITY));
   const visible = (): number => placeOfRow(top());
+  const list = (hits: readonly FindHit[], text: string, within: FindScope): Place[] => {
+    const element = root();
+    return element === null ? [] : placesOf(element, termsOf(text), within, hits, seen.current);
+  };
+
+  function go(place: Place | undefined): void {
+    setSpot(place === undefined ? null : { key: place.key, nth: place.nth });
+    if (place === undefined) return;
+    if (!place.exact && place.hit !== null) jump(place.hit.target);
+    setReveal((before) => ({ id: before.id + 1, far: !place.exact }));
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -61,18 +93,20 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
     if (parseQuery(query).include.length === 0) {
       start.current = { row: top() };
       setFound(null);
+      setSpot(null);
+      setTally(null);
       return;
     }
     const timer = setTimeout(() => {
       void find(query).then((hits) => {
         if (ask !== asked.current) return;
-        const inside = hits.filter((hit) => inScope(hit, scope));
+        seen.current = new Map();
+        const places = list(hits.filter((hit) => inScope(hit, scope)), query, scope);
         const from = start.current;
         const place = from === null ? null : from.row !== null && placeOf(from.row) === null ? visible() : placeOfRow(from.row);
-        const current = place === null ? 0 : (nearestHit(inside.map((hit) => placeOf(hit.row)), place) ?? 0);
-        setFound({ hits, current, query });
-        const hit = inside[current];
-        if (hit !== undefined) jump(hit.target);
+        const current = place === null ? 0 : (nearestHit(places.map((item) => (item.row === null ? null : placeOf(item.row))), place) ?? 0);
+        setFound({ hits, query });
+        go(places[current]);
       });
     }, findMs);
     return () => clearTimeout(timer);
@@ -81,6 +115,8 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
   function close(): void {
     setOpen(false);
     setFound(null);
+    setSpot(null);
+    setTally(null);
     asked.current++;
     onClose();
   }
@@ -91,9 +127,15 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
     query,
     scope,
     hits: shown,
+    spot,
+    tally,
+    reveal,
     searching: open && parseQuery(query).include.length > 0 && found?.query !== query,
-    current: found?.current ?? 0,
     input,
+    places: () => (shown === null || !open ? [] : list(shown, query, scope)),
+    counted(index, count) {
+      setTally((before) => (before?.index === index && before.count === count ? before : { index, count }));
+    },
     show(text) {
       setOpen(true);
       if (text !== undefined) {
@@ -114,21 +156,21 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
       scopes.set(scopeKey, next);
       setScope(next);
       if (found === null) return;
-      const hits = found.hits.filter((hit) => inScope(hit, next));
-      const before = shown?.[found.current];
-      const old = before === undefined ? 0 : found.hits.indexOf(before);
-      const after = hits.findIndex((hit) => found.hits.indexOf(hit) >= old);
-      const current = nearestHit(hits.map((hit) => placeOf(hit.row)), visible()) ?? (after < 0 ? Math.max(0, hits.length - 1) : after);
-      setFound({ ...found, current });
-      const hit = hits[current];
-      if (hit !== undefined) jump(hit.target);
+      const before = shown === null ? [] : list(shown, query, scope);
+      const hit = before[spotIndex(before, spot, tally?.index ?? 0)]?.hit;
+      const old = hit == null ? 0 : found.hits.indexOf(hit);
+      seen.current = new Map();
+      const places = list(found.hits.filter((item) => inScope(item, next)), query, next);
+      const after = places.findIndex((place) => place.hit !== null && found.hits.indexOf(place.hit) >= old);
+      const current = nearestHit(places.map((place) => (place.row === null ? null : placeOf(place.row))), visible()) ?? (after < 0 ? Math.max(0, places.length - 1) : after);
+      go(places[current]);
     },
     step(by) {
-      if (!open || found === null || shown === null || shown.length === 0) return false;
-      const current = (found.current + by + shown.length) % shown.length;
-      setFound({ ...found, current });
-      const hit = shown[current];
-      if (hit !== undefined) jump(hit.target);
+      if (!open || shown === null) return false;
+      const places = list(shown, query, scope);
+      if (places.length === 0) return false;
+      const index = spotIndex(places, spot, tally?.index ?? 0);
+      go(places[index < 0 ? (by > 0 ? 0 : places.length - 1) : (index + by + places.length) % places.length]);
       return true;
     },
   };
@@ -137,9 +179,10 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
 export function FindBar({ finder }: { finder: Finder }) {
   const onScope = (event: Event): boolean => (event.target as HTMLElement).closest('[data-find-scope]') !== null;
   const part = useKeyPart('Find bar', { 'find.next': (event) => !onScope(event) && finder.step(1), 'find.previous': (event) => !onScope(event) && finder.step(-1), 'find.close': () => finder.close() });
-  const count = finder.hits === null ? '' : finder.hits.length === 0 ? 'No hits' : `${finder.current + 1} of ${finder.hits.length}`;
+  const tally = finder.tally;
+  const count = finder.hits === null ? '' : tally === null ? (finder.hits.length === 0 ? 'No hits' : '') : tally.count === 0 ? 'No hits' : `${Math.max(tally.index, 0) + 1} of ${tally.count}`;
   const button = 'flex size-[26px] items-center justify-center rounded-[3px] text-muted enabled:hover:bg-hover enabled:hover:text-text disabled:opacity-40';
-  const none = finder.hits === null || finder.hits.length === 0;
+  const none = finder.hits === null || tally === null || tally.count === 0;
   return (
     <div
       ref={part}
@@ -197,46 +240,139 @@ function lineOf(element: Element): Range {
   return range;
 }
 
-function paint(root: HTMLElement, terms: readonly string[], mark: string | null, nth: number, scope: FindScope): { range: Range; exact: boolean } | null {
+function startOf(element: Element): Range {
+  const range = new Range();
+  range.setStartBefore(element);
+  return range;
+}
+
+function rangesOf(root: HTMLElement, terms: readonly string[], scope: FindScope): Range[] {
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     if (scope !== 'all' && (node.parentElement?.closest('[data-testid="prompt-body"]') != null) !== (scope === 'you')) continue;
     const text = node.nodeValue?.toLowerCase() ?? '';
-    for (const term of terms) {
-      for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + term.length)) {
-        const range = new Range();
-        range.setStart(node, at);
-        range.setEnd(node, at + term.length);
-        ranges.push(range);
-      }
+    const spans: Array<[number, number]> = [];
+    for (const term of terms) for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + term.length)) spans.push([at, at + term.length]);
+    if (spans.length > 0 && node.parentElement?.closest('.opacity-0') != null) continue;
+    spans.sort((a, b) => a[0] - b[0]);
+    for (const [from, to] of spans) {
+      const range = new Range();
+      range.setStart(node, from);
+      range.setEnd(node, to);
+      ranges.push(range);
     }
   }
-  CSS.highlights.set('find-hit', new Highlight(...ranges));
-  const element = mark === null ? null : root.querySelector(`[data-find="${CSS.escape(mark)}"], [data-row="${CSS.escape(mark)}"]`);
-  const inside = element === null ? [] : ranges.filter((range) => element.contains(range.startContainer)).sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
-  const exact = inside[Math.min(nth, inside.length - 1)] ?? null;
-  const range = exact ?? (element === null ? null : lineOf(element));
-  if (range === null) CSS.highlights.delete('find-current');
-  else {
-    const current = new Highlight(range);
-    current.priority = 1;
-    CSS.highlights.set('find-current', current);
+  return ranges;
+}
+
+export function placesOf(root: HTMLElement, terms: readonly string[], scope: FindScope, hits: readonly FindHit[], seen: Map<string, number>): Place[] {
+  const marks = new Map<string, FindHit>();
+  for (const hit of hits) if (!marks.has(hit.mark)) marks.set(hit.mark, hit);
+  const elements = new Map<string, HTMLElement>();
+  for (const element of root.querySelectorAll<HTMLElement>('[data-find], [data-row]')) {
+    const id = element.dataset.find ?? element.dataset.row ?? '';
+    if (!elements.has(id)) elements.set(id, element);
   }
-  return range === null ? null : { range, exact: exact !== null };
+  const owned = new Map<string, Place[]>();
+  const free: Place[] = [];
+  const counts = new Map<string, number>();
+  for (const range of terms.length === 0 ? [] : rangesOf(root, terms, scope)) {
+    let owner: string | null = null;
+    let near: string | null = null;
+    let row: string | null = null;
+    for (let element = range.startContainer.parentElement; element !== null && element !== root; element = element.parentElement) {
+      const id = element.dataset.find ?? element.dataset.row;
+      if (id !== undefined) near ??= id;
+      if (owner === null && id !== undefined && marks.has(id)) owner = id;
+      if (element.dataset.row !== undefined) row = element.dataset.row;
+    }
+    const key = owner ?? `\u0000${near ?? ''}`;
+    const nth = counts.get(key) ?? 0;
+    counts.set(key, nth + 1);
+    const place: Place = { key, nth, hit: owner === null ? null : (marks.get(owner) ?? null), range, exact: true, at: range, row };
+    const mine = owner === null ? free : (owned.get(owner) ?? []);
+    if (owner !== null && mine.length === 0) owned.set(owner, mine);
+    mine.push(place);
+  }
+  const listed: Place[] = [];
+  for (const [mark, hit] of marks) {
+    const mine = owned.get(mark);
+    if (mine !== undefined) {
+      seen.set(mark, mine.length);
+      listed.push(...mine);
+      continue;
+    }
+    const element = elements.get(mark);
+    const line = element === undefined ? null : lineOf(element);
+    const row = elements.get(hit.row);
+    const at = line ?? (row === undefined ? null : startOf(row));
+    for (let nth = 0; nth < (seen.get(mark) ?? 1); nth++) listed.push({ key: mark, nth, hit, range: line, exact: false, at, row: hit.row });
+  }
+  const places: Place[] = [];
+  let next = 0;
+  let after = -1;
+  const before = (item: Place | undefined, place: Place): item is Place => item?.at != null && place.at !== null && item.at.compareBoundaryPoints(Range.START_TO_START, place.at) < 0;
+  for (const place of listed) {
+    for (let item = free[next]; before(item, place); item = free[next]) {
+      places.push(item);
+      next++;
+    }
+    places.push(place);
+    if (place.at !== null) after = places.length;
+  }
+  places.splice(after >= 0 ? after : root.querySelector('[data-row="gap-above"]') === null ? 0 : places.length, 0, ...free.slice(next));
+  return places;
+}
+
+function scrolls(box: HTMLElement, style: CSSStyleDeclaration, axis: 'x' | 'y'): boolean {
+  const overflow = axis === 'y' ? style.overflowY : style.overflowX;
+  return (overflow === 'auto' || overflow === 'scroll') && (axis === 'y' ? box.scrollHeight > box.clientHeight : box.scrollWidth > box.clientWidth);
+}
+
+function bring(box: HTMLElement, range: Range, part: number, cover = 0): void {
+  const style = getComputedStyle(box);
+  const zoom = zoomOf(box);
+  const view = box.getBoundingClientRect();
+  if (scrolls(box, style, 'y')) {
+    const place = range.getBoundingClientRect();
+    const top = view.top + (box.clientTop + cover) * zoom;
+    const height = (box.clientHeight - cover) * zoom;
+    if (place.top < top || place.bottom > top + height) box.scrollTop += (place.top - top - Math.max(0, height - place.height) * part) / zoom;
+  }
+  if (scrolls(box, style, 'x')) {
+    const place = range.getBoundingClientRect();
+    const left = view.left + box.clientLeft * zoom;
+    const width = box.clientWidth * zoom;
+    if (place.left < left || place.right > left + width) box.scrollLeft += (place.left - left - Math.max(0, width - place.width) / 2) / zoom;
+  }
+}
+
+export const revealEvent = 'find-reveal';
+
+const barRoom = 48;
+
+function reveal(range: Range, root: HTMLElement, open: boolean): boolean {
+  let opened = false;
+  for (let box = range.startContainer.parentElement; box !== null && box !== root; box = box.parentElement) {
+    if (open && getComputedStyle(box).overflowY === 'hidden' && box.scrollHeight > box.clientHeight) {
+      const place = range.getBoundingClientRect();
+      const view = box.getBoundingClientRect();
+      if (place.top < view.top || place.bottom > view.bottom) opened = box.dispatchEvent(new Event(revealEvent, { cancelable: true })) === false || opened;
+    }
+    bring(box, range, 1 / 2);
+  }
+  bring(root, range, 1 / 3, barRoom);
+  return opened;
 }
 
 export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Finder, focus: number | null, rendered: unknown): void {
-  const terms = finder.open ? parseQuery(finder.query).include.map((term) => term.toLowerCase()) : [];
-  const key = terms.join('\u0000');
-  const hit = finder.hits?.[finder.current] ?? null;
-  const mark = hit?.mark ?? null;
-  const nth = hit === null ? 0 : (finder.hits?.slice(0, finder.current).filter((item) => item.mark === hit.mark).length ?? 0);
-  const asked = useRef<{ focus: number | null; shown?: true } | null>(null);
+  const key = finder.open ? termsOf(finder.query).join('\u0000') : '';
+  const asked = useRef<{ focus: number | null; far: boolean; shown?: true; opened?: true } | null>(null);
 
   useLayoutEffect(() => {
-    asked.current = { focus };
-  }, [hit]);
+    asked.current = finder.reveal.id === 0 ? null : { focus, far: finder.reveal.far };
+  }, [finder.reveal.id]);
 
   useLayoutEffect(() => {
     const root = scroller.current;
@@ -246,15 +382,28 @@ export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Fi
       CSS.highlights.delete('find-current');
       return;
     }
-    const words = key.split('\u0000');
     let frame = 0;
     const run = (): void => {
-      const found = paint(root, words, mark, nth, finder.scope);
-      if (found === null || asked.current === null || asked.current.focus === focus || (!found.exact && asked.current.shown === true)) return;
-      asked.current = found.exact ? null : { ...asked.current, shown: true };
-      const box = found.range.getBoundingClientRect();
-      const view = root.getBoundingClientRect();
-      if (box.top < view.top || box.bottom > view.bottom) root.scrollTop += (box.top - view.top - view.height / 3) / zoomOf(root);
+      const places = finder.places();
+      CSS.highlights.set('find-hit', new Highlight(...places.flatMap((place) => (place.exact && place.range !== null ? [place.range] : []))));
+      const index = spotIndex(places, finder.spot, finder.tally?.index ?? 0);
+      const place = places[index];
+      if (place?.range == null) CSS.highlights.delete('find-current');
+      else {
+        const current = new Highlight(place.range);
+        current.priority = 1;
+        CSS.highlights.set('find-current', current);
+      }
+      finder.counted(index, places.length);
+      const ask = asked.current;
+      if (place?.range == null || ask === null || (ask.far && ask.focus === focus) || (!place.exact && ask.shown === true)) return;
+      if (reveal(place.range, root, ask.opened !== true)) {
+        asked.current = { ...ask, opened: true };
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(run);
+        return;
+      }
+      asked.current = place.exact ? null : { ...ask, shown: true };
     };
     run();
     const observer = new MutationObserver(() => {
@@ -268,5 +417,5 @@ export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Fi
       CSS.highlights.delete('find-hit');
       CSS.highlights.delete('find-current');
     };
-  }, [scroller, key, mark, nth, focus, rendered, finder.scope]);
+  }, [scroller, key, finder.spot, finder.hits, focus, rendered, finder.scope]);
 }

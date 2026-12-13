@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cacheMs } from '@harness/protocol/keep-warm';
-import { sideChatHint, sideQuote, type SideChatView } from '@harness/protocol/side-chat';
+import { effortLevels, modelName, type ModelList } from '@harness/protocol/launch';
+import { followsSession, sideChatHint, sideQuote, type SideChatView, type SidePick } from '@harness/protocol/side-chat';
 import { copyText } from '../bridge.ts';
+import { zoomOf } from '../float.ts';
 import { Icon } from '../icons.tsx';
-import { tokens } from '../PromptRow.tsx';
+import { Menu, ModelMenu, tokens } from '../PromptRow.tsx';
 import { Spinner } from '../Spinner.tsx';
 import { Markdown } from './Markdown.tsx';
+import { sideLabel } from './SideQuestion.tsx';
 
 const open = new Map<string, number>();
 const unseen = new Set<string>();
@@ -90,13 +93,56 @@ function ColdLine({ cacheAt, size }: { cacheAt: number | null; size: number }) {
   }, [cacheAt, now]);
   if (cacheAt === null || now - cacheAt < cacheMs) return null;
   return (
-    <p data-testid="side-chat-cold" className="px-3 pb-1.5 text-[12px] text-muted">
+    <p data-testid="side-chat-cold" className="border-b border-line px-3 py-1.5 text-[12px] text-muted">
       The cache of this Session has ended. A side question reads its {tokens(size)} tokens of context with no cache.
     </p>
   );
 }
 
-function AnswerActions({ question, answer, onToPrompt }: { question: string; answer: string; onToPrompt(text: string): void }) {
+const sameLabel = 'Same as the Session';
+
+function SideChips({ pick, session, models, onPick }: { pick: SidePick; session: { model: string; effort: string }; models: ModelList; onPick(pick: SidePick): void }) {
+  const [open, setOpen] = useState<'model' | 'effort' | null>(null);
+  const choose = (next: SidePick): void => {
+    onPick(next);
+    setOpen(null);
+  };
+  const chip = (menu: 'model' | 'effort', label: string, value: string, own: boolean) => (
+    <button
+      type="button"
+      aria-label={`Side chat ${label.toLowerCase()}: ${value}${own ? '' : ', the same as the Session'}`}
+      aria-expanded={open === menu}
+      title={own ? `${label} of the Side chat` : `${label} of the Session`}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => setOpen(open === menu ? null : menu)}
+      className={`hover-lift h-6 max-w-full truncate rounded-[2px] border px-2 font-mono text-[11px] ${own ? 'border-acc-line text-text' : 'border-line2 text-muted'}`}
+    >
+      {value}
+    </button>
+  );
+  const same = 'cursor-pointer border-t border-line px-3 pt-1.5 pb-1 text-[12.5px]';
+  return (
+    <div data-testid="side-chat-chips" className="flex min-w-0 items-center gap-1.5">
+      {followsSession(pick) && <span className="flex-none text-[11.5px] text-faint">Session’s</span>}
+      <span className="relative min-w-0">
+        {chip('model', 'Model', modelName(pick.model ?? session.model, models), pick.model !== null)}
+        {open === 'model' && (
+          <ModelMenu models={models} current={pick.model ?? ''} onPick={(model) => choose({ ...pick, model })} onClose={() => setOpen(null)}>
+            <div role="option" aria-selected={pick.model === null} onMouseDown={(event) => event.preventDefault()} onClick={() => choose({ ...pick, model: null })} className={`${same} ${pick.model === null ? 'bg-tint text-text' : 'text-muted hover:bg-hover'}`}>
+              {sameLabel}
+            </div>
+          </ModelMenu>
+        )}
+      </span>
+      <span className="relative min-w-0">
+        {chip('effort', 'Effort', pick.effort ?? session.effort, pick.effort !== null)}
+        {open === 'effort' && <Menu title="Effort" label="Effort levels" options={[...effortLevels, sameLabel]} current={pick.effort ?? sameLabel} onPick={(effort) => choose({ ...pick, effort: effort === sameLabel ? null : effort })} onClose={() => setOpen(null)} />}
+      </span>
+    </div>
+  );
+}
+
+function AnswerActions({ question, answer, label, onToPrompt }: { question: string; answer: string; label: string; onToPrompt(text: string): void }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -121,6 +167,7 @@ function AnswerActions({ question, answer, onToPrompt }: { question: string; ans
         <Icon name="reply" className="size-3" />
         To Prompt
       </button>
+      {label !== '' && <span className="ml-auto flex h-6 items-center truncate font-mono text-[11px] text-faint">{label}</span>}
     </div>
   );
 }
@@ -132,6 +179,9 @@ export type SideChatPanelProps = {
   blocked: string | null;
   cacheAt: number | null;
   size: number;
+  models: ModelList;
+  session: { model: string; effort: string };
+  onPick(pick: SidePick): void;
   onLoad(): void;
   onAsk(question: string): void;
   onStop(): void;
@@ -144,7 +194,7 @@ export function SideChatPanel(props: SideChatPanelProps) {
   return open.has(props.tab) ? <OpenPanel {...props} focusRound={open.get(props.tab) ?? 0} /> : null;
 }
 
-function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, onLoad, onAsk, onStop, onClear, onToPrompt, focusRound }: SideChatPanelProps & { focusRound: number }) {
+function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, models, session, onPick, onLoad, onAsk, onStop, onClear, onToPrompt, focusRound }: SideChatPanelProps & { focusRound: number }) {
   const panel = useRef<HTMLElement | null>(null);
   const thread = useRef<HTMLDivElement | null>(null);
   const field = useRef<HTMLTextAreaElement | null>(null);
@@ -169,12 +219,20 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, onLoad, onAsk
   }, [focusRound]);
 
   useEffect(() => {
-    const root = panel.current?.closest('[data-chat-view]');
-    if (root === null || root === undefined) return;
-    const measure = (): void => setHeight(Math.round(root.clientHeight * 0.6));
+    const element = panel.current;
+    const root = element?.closest('[data-chat-view]');
+    const anchor = element?.parentElement;
+    if (element == null || root == null || anchor == null) return;
+    const measure = (): void => {
+      const zoom = zoomOf(element);
+      const box = root.getBoundingClientRect();
+      const room = (anchor.getBoundingClientRect().top - box.top) / zoom - 12;
+      setHeight(Math.round(Math.max(80, Math.min(room, Math.max((box.height / zoom) * 0.6, 420)))));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(root);
+    observer.observe(anchor);
     return () => observer.disconnect();
   }, []);
 
@@ -205,19 +263,29 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, onLoad, onAsk
         closeSideChat(tab);
       }}
       style={height === null ? undefined : { maxHeight: height }}
-      className="absolute right-0 bottom-full z-20 mb-1.5 flex max-h-[60vh] w-[440px] max-w-full flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)"
+      className="absolute right-0 bottom-full z-20 mb-1.5 flex max-h-[60vh] w-[440px] max-w-full flex-col rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)"
     >
-      <div className="flex flex-none items-center gap-1 border-b border-line px-3 py-1.5">
-        <Icon name="sideAsk" className="size-3.5 text-acc2" />
-        <h2 className="ml-1 min-w-0 flex-1 text-[13px] font-semibold text-text">Side chat</h2>
-        <button type="button" className={head} disabled={entries.length === 0 && running === null} onClick={onClear}>
-          Clear
-        </button>
-        <button type="button" aria-label="Close the Side chat" className={head} onClick={() => closeSideChat(tab)}>
-          <Icon name="x" className="size-3.5" />
-        </button>
+      <div data-testid="side-chat-head" className="flex-none rounded-t-[3px] border-b border-line bg-raised">
+        <div className="flex items-center gap-1 px-3 py-1.5">
+          <Icon name="sideAsk" className="size-3.5 text-acc2" />
+          <h2 className="mr-1.5 ml-1 flex-none text-[13px] font-semibold text-text">Side chat</h2>
+          <div className="min-w-0 flex-1">
+            <SideChips pick={view?.pick ?? { model: null, effort: null }} session={session} models={models} onPick={onPick} />
+          </div>
+          <button type="button" className={head} disabled={entries.length === 0 && running === null} onClick={onClear}>
+            Clear
+          </button>
+          <button type="button" aria-label="Close the Side chat" className={head} onClick={() => closeSideChat(tab)}>
+            <Icon name="x" className="size-3.5" />
+          </button>
+        </div>
+        {entries.length === 0 && running === null && <p className="px-3 pb-1.5 text-[11.5px] text-faint">{sideChatHint}</p>}
+        {view !== undefined && !followsSession(view.pick) && (
+          <p data-testid="side-chat-other" className="px-3 pb-1.5 text-[11.5px] text-acc2">
+            Another model or effort answers in a run of its own: it reads the whole Session again ({tokens(size)} tokens) with no cache.
+          </p>
+        )}
       </div>
-      <p className="flex-none px-3 pt-1.5 text-[11.5px] text-faint">{sideChatHint}</p>
       <div ref={thread} data-testid="side-chat-thread" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-2.5">
         {!loaded && <Spinner />}
         {entries.map((entry) => (
@@ -226,7 +294,7 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, onLoad, onAsk
             {entry.answer !== null ? (
               <>
                 <Markdown text={entry.answer} className="type-prose text-[13px] leading-[1.55] text-text" />
-                <AnswerActions question={entry.question} answer={entry.answer} onToPrompt={onToPrompt} />
+                <AnswerActions question={entry.question} answer={entry.answer} label={sideLabel(entry.model, entry.effort)} onToPrompt={onToPrompt} />
               </>
             ) : (
               <p role="alert" className="text-[12.5px] text-red">
@@ -250,32 +318,34 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, onLoad, onAsk
           </div>
         )}
       </div>
-      <ColdLine cacheAt={cacheAt} size={size} />
-      {blocked !== null ? (
-        <p role="status" className="flex-none border-t border-line px-3 py-2 text-[12.5px] text-acc2">
-          {blocked}
-        </p>
-      ) : (
-        <div className="flex flex-none items-end gap-2 border-t border-line px-3 py-2">
-          <textarea
-            ref={field}
-            aria-label="Side question"
-            rows={Math.min(6, Math.max(1, text.split('\n').length))}
-            placeholder="Ask about this Session"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              ask();
-            }}
-            className="min-w-0 flex-1 resize-none rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 text-[12.5px] leading-[18px] text-text outline-none placeholder:text-faint focus:border-acc-line"
-          />
-          <button type="button" className="btn btn-primary h-[32px]" disabled={text.trim() === '' || running !== null} onClick={ask}>
-            Ask
-          </button>
-        </div>
-      )}
+      <div data-testid="side-chat-foot" className="flex-none rounded-b-[3px] border-t border-line bg-raised">
+        <ColdLine cacheAt={cacheAt} size={size} />
+        {blocked !== null ? (
+          <p role="status" className="px-3 py-2 text-[12.5px] text-acc2">
+            {blocked}
+          </p>
+        ) : (
+          <div className="flex items-end gap-2 px-3 py-2">
+            <textarea
+              ref={field}
+              aria-label="Side question"
+              rows={Math.min(6, Math.max(1, text.split('\n').length))}
+              placeholder="Ask about this Session"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                ask();
+              }}
+              className="min-w-0 flex-1 resize-none rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 text-[12.5px] leading-[18px] text-text outline-none placeholder:text-faint focus:border-acc-line"
+            />
+            <button type="button" className="btn btn-primary h-[32px]" disabled={text.trim() === '' || running !== null} onClick={ask}>
+              Ask
+            </button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

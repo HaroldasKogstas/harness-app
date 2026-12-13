@@ -8,6 +8,7 @@ import { Icon } from '../icons.tsx';
 import { useFold } from './folds.ts';
 import { Stamp } from './Stamp.tsx';
 import { ChatContext } from './context.ts';
+import { revealEvent } from './Find.tsx';
 import { FileStrip } from './FileStrip.tsx';
 import { LazyImage } from './LazyImage.tsx';
 import { openImages } from './previews.tsx';
@@ -119,6 +120,17 @@ export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
     observer?.observe(content.current);
     return () => observer?.disconnect();
   }, [prompt.text, full, open]);
+
+  useLayoutEffect(() => {
+    const element = text.current;
+    if (element === null || full) return;
+    const reveal = (event: Event): void => {
+      event.preventDefault();
+      setFull(true);
+    };
+    element.addEventListener(revealEvent, reveal);
+    return () => element.removeEventListener(revealEvent, reveal);
+  }, [full]);
 
   return (
     <div data-testid="prompt" className="group flex max-w-[76%] flex-col items-end gap-1.5 self-end">

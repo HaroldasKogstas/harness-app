@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ChatNotice, ChatToolCall } from '@harness/protocol/chat';
+import { resetTime } from '@harness/protocol/usage';
 import { ChatContext } from './context.ts';
 import { Child, Command, Compaction, Interrupt, Message, Notice, Report, Shell, Tasks, ToolCalls } from './rows.tsx';
 
@@ -55,7 +56,7 @@ test('an error turns its line red and keeps its text open, a faint call is faint
       calls={[
         tool('t1', { name: 'Bash', label: 'Bash', argument: 'npm test', result: 'exit 1', error: true, errorText: 'The made-up test failed.' }),
         tool('t2', { name: 'ToolSearch', label: 'ToolSearch', argument: 'select:Read', result: null, quiet: true }),
-        tool('t3', { name: 'Agent', label: 'Agent', argument: 'Check the suites', result: null, subagent: { agentId: 'a1', type: 'Explore', name: 'Check the suites', uses: 1, tokens: null, ms: null, running: false, now: null, tools: [sub] } }),
+        tool('t3', { name: 'Agent', label: 'Agent', argument: 'Check the suites', result: null, subagent: { agentId: 'a1', type: 'Explore', name: 'Check the suites', uses: 1, tokens: null, context: null, ms: null, running: false, now: null, tools: [sub] } }),
       ]}
     />,
   );
@@ -83,7 +84,7 @@ test('a notice is a bar with a colored edge, and a Limit shows its reset time', 
   );
 
   const [limit, error] = screen.getAllByRole('note');
-  expect(limit?.textContent).toBe('Five hour limit reached · resets 14:05');
+  expect(limit?.textContent).toBe(`Five hour limit reached · resets ${resetTime(Date.parse('2026-10-02T14:05:00.000Z'), Date.now())}`);
   expect(limit?.className).toContain('border-l-acc');
   expect(error?.className).toContain('border-l-red');
 });

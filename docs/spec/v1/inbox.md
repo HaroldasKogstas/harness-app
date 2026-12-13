@@ -273,7 +273,7 @@ An open Permission, Question, or Plan event that you have not seen alerts one mo
 
 ### No taskbar flash
 
-The taskbar button never flashes. The sound, the Windows notification, and the count bubble on the taskbar button are enough. The bubble is an overlay icon, not a flash ([Startup and tray](architecture.md#startup-and-tray)).
+The taskbar button never flashes. The sound, the Windows notification, and the taskbar badge on the taskbar button are enough. The badge is an overlay icon, not a flash ([Startup and tray](architecture.md#startup-and-tray)).
 
 Sources: [#21](https://github.com/HaroldasKogstas/Harness/issues/21) points 1, 2, and 17 to 25, [#21 Facts for the checks](https://github.com/HaroldasKogstas/Harness/issues/21#issuecomment-6511543143), [ADR 0011](../../adr/0011-alerts-without-hooks.md), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Alerts, Close), [#16](https://github.com/HaroldasKogstas/Harness/issues/16) comment 3, [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 9 and 10, [GLOSSARY.md](../../../GLOSSARY.md) (Alert, Away).
 

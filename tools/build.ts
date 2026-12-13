@@ -27,6 +27,7 @@ import {
   writeCurrent,
   type BuildInfo,
 } from '@harness/protocol/builds';
+import { changelogFile } from '@harness/protocol/changelog';
 import { loadConfig } from '@harness/protocol/config';
 import { stopInsidePackage } from './app-package.ts';
 import { harnessIco, harnessInfo, stampHarnessExe, writeAppIcons } from './harness-icon.ts';
@@ -45,6 +46,15 @@ export type Build = { number: number; installed: boolean };
 function git(repo: string, ...args: string[]): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
   return execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, env }).trim();
+}
+
+function packageVersion(repo: string): { version?: string } {
+  try {
+    const version: unknown = (JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { version?: unknown }).version;
+    return typeof version === 'string' && version !== '' ? { version } : {};
+  } catch {
+    return {};
+  }
 }
 
 function nextNumber(dataDir: string): number {
@@ -175,6 +185,7 @@ export async function makeBuild(dataDir: string, source: BuildSource, options: {
     commit: git(source.repo, 'rev-parse', 'HEAD'),
     uncommitted: git(source.repo, 'status', '--porcelain') !== '',
     source: source.repo,
+    ...packageVersion(source.repo),
     versions: source.versions,
   };
   fs.mkdirSync(path.join(dataDir, 'builds'), { recursive: true });
@@ -321,6 +332,7 @@ export async function writeParts(dir: string): Promise<void> {
   fs.copyFileSync(path.join(repo, 'window', 'src', 'rescue.html'), path.join(dir, 'window', 'rescue.html'));
   fs.cpSync(path.join(repo, 'extensions', 'inbox', 'sounds'), builtInSounds(dir), { recursive: true });
   fs.cpSync(path.join(repo, 'plugin'), harnessPlugin(dir), { recursive: true });
+  fs.copyFileSync(path.join(repo, 'CHANGELOG.md'), changelogFile(dir));
   writeAppIcons(path.join(dir, 'window', 'icons'));
   const app = { name: 'harness', productName: 'Harness', private: true, type: 'module', main: 'main.js' };
   fs.writeFileSync(path.join(dir, 'window', 'package.json'), JSON.stringify(app, null, 2));

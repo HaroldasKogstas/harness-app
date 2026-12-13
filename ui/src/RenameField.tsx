@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Spinner } from './Spinner.tsx';
 
-export function RenameField({ name, onDone }: { name: string; onDone(name: string | null): void }) {
+export function RenameField({ name, onDone, label = 'Session name' }: { name: string; onDone(name: string | null): void; label?: string }) {
   const [value, setValue] = useState(name);
   const [saving, setSaving] = useState(false);
   const finish = (kept: boolean): void => {
@@ -14,7 +14,7 @@ export function RenameField({ name, onDone }: { name: string; onDone(name: strin
   return (
     <>
       <input
-        aria-label="Session name"
+        aria-label={label}
         aria-busy={saving || undefined}
         data-own-keys
         autoFocus

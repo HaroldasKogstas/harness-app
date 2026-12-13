@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { resetTime } from '@harness/protocol/usage';
 import { QueueRows } from './QueueRows.tsx';
 
 afterEach(cleanup);
@@ -18,5 +19,5 @@ test('a drag of a Queue row onto another row puts it before that row', () => {
 test('at a Limit, each Queue row says that it waits for the reset time', () => {
   const waitsFor = new Date(2026, 10, 8, 14, 5).getTime();
   render(<QueueRows rows={[{ uuid: 'a', text: 'Later', later: false }]} waitsFor={waitsFor} onEdit={() => {}} onSendNow={() => {}} onRemove={() => {}} onMove={() => {}} />);
-  expect(screen.getByTestId('queue-row').textContent).toContain('waits for 14:05');
+  expect(screen.getByTestId('queue-row').textContent).toContain(`waits for ${resetTime(waitsFor, Date.now())}`);
 });

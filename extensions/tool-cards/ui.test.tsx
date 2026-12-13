@@ -101,7 +101,7 @@ test('an Artifact shows a link card, and findings use the same card frame', () =
   expect(screen.getByTestId('tool-card').textContent).toBe('2 findingsA made-up bugAnother one');
 });
 
-const lane: SubagentLane = { agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 12, tokens: 23_400, ms: 75_000, running: true, now: 'Read a.ts' };
+const lane: SubagentLane = { agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 12, tokens: 23_400, context: 48_200, ms: 75_000, running: true, now: 'Read a.ts' };
 
 function showLane(subagent: SubagentLane) {
   const { renderers } = setup();
@@ -123,6 +123,7 @@ test('a running lane shows the name, the type, a bar of its tool uses, the token
   expect(row.textContent).toContain('Check the suites');
   expect(row.textContent).toContain('Explore');
   expect(row.textContent).toContain('12 tools · 23.4k tokens · 1m 15s');
+  expect(screen.getByTestId('lane-tokens').getAttribute('title')).toBe('Context at the end: 48.2k tokens');
   expect(screen.getByTestId('lane-live')).toBeTruthy();
   expect(screen.queryByTestId('lane-done')).toBeNull();
   expect(screen.getByTestId('lane-bar').getAttribute('style')).toContain('width: 24%');
@@ -132,9 +133,9 @@ test('a running lane shows the name, the type, a bar of its tool uses, the token
 });
 
 test('a finished lane shows a check and no now line', () => {
-  showLane({ ...lane, uses: 1, tokens: null, ms: 900, running: false, now: null });
+  showLane({ ...lane, uses: 1, tokens: null, context: null, ms: 900, running: false, now: null });
   expect(screen.getByTestId('lane-done')).toBeTruthy();
   expect(screen.queryByTestId('lane-live')).toBeNull();
   expect(screen.queryByTestId('lane-now')).toBeNull();
-  expect(screen.getByTestId('subagent-lane').textContent).toContain('1 tool · 0.9s');
+  expect(screen.getByTestId('subagent-lane').textContent).toContain('1 tool · — tokens · 0.9s');
 });

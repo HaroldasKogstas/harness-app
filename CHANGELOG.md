@@ -2,6 +2,51 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.4.0 - 2026-12-13
+
+### New
+
+- Remote Control: `/remote-control [name]` or `/rc` connects a Session to claude.ai and the Claude app, so you can read it and go on from your phone. A Remote chip in the Prompt row shows the state and the link.
+- Auto-compact window: a chip in the Prompt row and a row in the Context Module show where the Session compacts by itself. Both change the value for this Session or for all Sessions, and `/autocompact [auto|size|default]` does the same. A new value holds from the next Turn. The default is Auto, as in Claude Code.
+- Question box: each question that Claude asks you stays in the chat with your answers, in each view.
+- A line above the Prompt box names a question that Claude asked in an earlier Turn, until your next Prompt.
+- The Slash menu shows the definition of a skill or command, with its file: use the button of its row, or a right-click. A right-click on a command name or on a Skill call in the chat does the same.
+- Subagent limit: a setting for the count of subagents that a Session runs at once. The Agents page says when Agent calls did not start at that limit.
+- Agents running video: while a Session has running subagents, a second clip plays in code characters in place of the Thinking video. Its setting follows the Thinking video until you change it.
+- A Keep going toggle in the Prompt row, next to the flame toggle, with the countdown to the next keep-going Prompt.
+- Search page: "Ask an agent" finds a Session and its message from your description.
+- A What's new dialog after an update.
+- Ctrl+wheel zooms a picture in the Large view. A drag moves it, and a double-click fits it.
+- The taskbar button shows a red badge while a Session needs you, and a count badge for unread replies.
+- Sidebar: Project groups that you make, name, fold, and order. Pinned Projects have their own part.
+- Side chat: chips for its model and effort. Each side question is a folded box of the chat.
+- The Work line shows the tokens of the Turn and a list of its subagents.
+- The arguments of a command show in their own color, with a list of their values.
+- Harness plugin: the `crew` skill. Claude does a task as the lead of a crew of subagents.
+
+### Changed
+
+- The Engine is Claude Code 2.1.346 (Agent SDK 0.3.346). With it, the Claude app shows the earlier messages of a Remote Control Session.
+- When auto mode cannot check a call, the Harness asks you with a permission card, and the Turn goes on.
+- The Slash menu shows the commands and skills of the Project of the Tab.
+- Git page: with a detached HEAD, the menus hide the branch actions of a commit. A jump to a branch in another worktree asks first.
+- The weekly Limit cards come first, with a red "Limit reached".
+- A model Limit ends when the Session goes on with another model. Its notice names the day of the reset and has a close button.
+- The Prompt box keeps room for the chat: the pictures are one row that scrolls.
+- The Find bar of the chat counts and steps through each place that it marks, and brings each place into view.
+- A picture chip under the pointer glows. The value list marks the row under the pointer.
+- The default status line has GPU before Disk. The default rail has RAM and Network at the end of its left column, and no Usage part.
+- `/harness:overseer`: the default least effort is high, and the overseer puts its questions into the last message of a turn.
+
+### Fixed
+
+- A text that Claude writes for you between tool calls no longer hides in the folded Work line.
+- The Keep warm, lock, and close buttons of a Tab stand side by side with one gap. No button covers another, and a click moves no other button.
+- A Tab keeps its Unread dot through a restart of the Harness.
+- The words count of the user covers the whole Session.
+- Only the argument words on the line of a command show in the argument color, and Tab keeps the caret on that line.
+- The Draft of a closed Tab that left its New Session page stays in the unsent drafts.
+
 ## 0.3.0 - 2026-12-08
 
 ### New

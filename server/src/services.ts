@@ -13,6 +13,7 @@ import { gitService } from './git/git-service.ts';
 import { createRepos } from './git/repos-service.ts';
 import { createOperations, type Operations } from './git/operations.ts';
 import { createClaudeAsk } from './claude-ask.ts';
+import { createAgentSearch } from './agent-search.ts';
 import { moveToRecycleBin, type RecycleBinHelper } from './recycle-bin.ts';
 import type { TranscriptWatcher } from './transcript/watcher.ts';
 import type { LimitReadings } from './usage/limits.ts';
@@ -66,7 +67,7 @@ export function createCoreServices(
   registry: SessionRegistry,
   states: SessionStates,
   stats: StatsServices,
-  seen: { away: Away; marks: Marks; rewindPoint?: (sessionId: string) => string | undefined; search?: Search; sessionFiles?: CoreServices['sessionFiles']; deletes?: CoreServices['deletes']; place?: SessionPlace; mcp?: McpServers; tasks?: BackgroundTasks; contextDetail?: (sessionId: string) => Promise<ContextDetail | null>; worktrees?: Worktrees; harnessData?: HarnessData; folderSizes?: FolderSizes; imports?: CoreServices['imports']; liveEvents?: LiveEvents; output?: OutputEvents; recycleBin?: RecycleBin; programs?: Programs; claude?: ClaudeAsk; riderDiff?: (name: string, left: DiffSide, right: DiffSide) => Promise<string | null>; elsewhere?: CoreServices['elsewhere']; claudeFolder?: string; builtInSounds?: string; operations?: Operations; system?: SystemStats },
+  seen: { away: Away; marks: Marks; rewindPoint?: (sessionId: string) => string | undefined; search?: Search; sessionFiles?: CoreServices['sessionFiles']; deletes?: CoreServices['deletes']; place?: SessionPlace; mcp?: McpServers; tasks?: BackgroundTasks; contextDetail?: (sessionId: string) => Promise<ContextDetail | null>; worktrees?: Worktrees; harnessData?: HarnessData; folderSizes?: FolderSizes; imports?: CoreServices['imports']; liveEvents?: LiveEvents; output?: OutputEvents; recycleBin?: RecycleBin; programs?: Programs; claude?: ClaudeAsk; agentSearch?: CoreServices['agentSearch']; riderDiff?: (name: string, left: DiffSide, right: DiffSide) => Promise<string | null>; elsewhere?: CoreServices['elsewhere']; claudeFolder?: string; builtInSounds?: string; operations?: Operations; system?: SystemStats },
 ): CoreServices {
   const { locks, ...operations } = seen.operations ?? createOperations();
   const read: CoreServices['transcripts']['readSession'] = (file, options) => {
@@ -138,6 +139,7 @@ export function createCoreServices(
     recycleBin: seen.recycleBin ?? noRecycleBin,
     programs: seen.programs ?? noPrograms,
     claude: seen.claude ?? createClaudeAsk(),
+    agentSearch: seen.agentSearch ?? createAgentSearch(),
     system: seen.system ?? noSystem,
     context: { get: async (sessionId) => stats.context.get(sessionId), detail: async (sessionId) => (await seen.contextDetail?.(sessionId)) ?? null, subscribe: (listener) => stats.context.subscribe(listener) },
     mcp: seen.mcp ?? { status: async () => null, reconnect: async () => {}, toggle: async () => {}, subscribe: () => () => {} },

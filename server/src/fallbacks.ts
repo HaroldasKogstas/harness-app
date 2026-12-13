@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { LaunchOptions } from '@harness/protocol/launch';
+import type { CompactWindow } from '@harness/protocol/compact';
 import type { RegistryProcess } from '@harness/protocol/sessions';
 import { callEach } from './listeners.ts';
 import type { Terminals } from './terminals.ts';
@@ -28,13 +29,14 @@ export type FallbackOptions = {
   elsewhere(sessionId: string): boolean;
   launchOf(sessionId: string): LaunchOptions;
   grantsOf(sessionId: string): string[];
+  compactWindow?(sessionId: string): CompactWindow;
   registry: { processes(): readonly RegistryProcess[]; subscribe?(listener: () => void): () => void };
   owned: Set<number>;
   transcriptOf(sessionId: string): string | null;
   saveLaunch(sessionId: string, changes: LaunchChanges): void;
 };
 
-export function launchArgs(sessionId: string, launch: LaunchOptions, grants: readonly string[]): string[] {
+export function launchArgs(sessionId: string, launch: LaunchOptions, grants: readonly string[], compactWindow?: CompactWindow): string[] {
   return [
     '--resume',
     sessionId,
@@ -43,6 +45,7 @@ export function launchArgs(sessionId: string, launch: LaunchOptions, grants: rea
     ...(launch.permissionMode === null ? [] : ['--permission-mode', launch.permissionMode]),
     ...(launch.additionalDirectories.length === 0 ? [] : ['--add-dir', ...launch.additionalDirectories]),
     ...(grants.length === 0 ? [] : ['--allowedTools', ...grants]),
+    ...(compactWindow === undefined ? [] : ['--autocompact', String(compactWindow)]),
   ];
 }
 
@@ -137,7 +140,7 @@ export function createFallbacks(options: FallbackOptions): Fallbacks {
       try {
         size = file === null ? 0 : fs.statSync(file).size;
       } catch {}
-      const id = options.terminals.run(sessionId, { command: options.cli.command, args: [...options.cli.args, ...launchArgs(sessionId, launch, options.grantsOf(sessionId))], name: 'claude', folder: launch.cwd, env: { DISABLE_AUTOUPDATER: '1' }, persist: true }, { cols: 120, rows: 30 });
+      const id = options.terminals.run(sessionId, { command: options.cli.command, args: [...options.cli.args, ...launchArgs(sessionId, launch, options.grantsOf(sessionId), options.compactWindow?.(sessionId))], name: 'claude', folder: launch.cwd, env: { DISABLE_AUTOUPDATER: '1' }, persist: true }, { cols: 120, rows: 30 });
       insert.run(sessionId, id, size);
       options.terminals.setOpen(sessionId, true);
       changed();

@@ -124,6 +124,10 @@ _Avoid_: tag, flag, label
 The Mark that keeps a Session or a Project at the top of the Sidebar.
 _Avoid_: favorite, starred, bookmarked
 
+**Project group**:
+A named group of Projects in the Sidebar, with your own order of the groups and of the Projects in each group. It holds no Sessions of its own.
+_Avoid_: folder, category, workspace
+
 **Unimportant**:
 The Mark that moves a Session or a Project to the bottom of the Sidebar, dimmed. New Sessions and Projects are important.
 _Avoid_: low priority, muted, hidden
@@ -214,9 +218,17 @@ _Avoid_: tooltip, toolbar
 A 2 s clip of the film Whiplash, drawn in code characters. It plays in a loop while a Turn runs, behind the chat or in a block above the Activity line. The Visuals section of the Settings page sets it.
 _Avoid_: thinking animation, ASCII video
 
+**Agents running video**:
+A 13.7 s clip of the animation The Shoebody Bop, drawn in code characters as the Thinking video. It plays in place of the Thinking video while a Session has running subagents. The Visuals section of the Settings page sets it.
+_Avoid_: agents video, subagent animation
+
 **Search page**:
 A page that lists the Sessions whose names or text match a query. A Tab shows it in place of its Session.
 _Avoid_: searcher, search window, search tab
+
+**Agent search**:
+A search of the Search page where you describe a message in your own words, and a short run of the Engine finds the Session and the message.
+_Avoid_: AI search, smart search
 
 **Search scope**:
 The kinds of Session text that a search looks in, such as names, your messages, or Claude's replies.
@@ -365,7 +377,7 @@ A switch of a Session. While it is on and the Session is idle for the idle time,
 _Avoid_: auto-continue, watchdog, keep-alive
 
 **Harness plugin**:
-The Claude Code plugin `harness` that ships in each build and that each Engine of the Harness loads. Its skills are the commands `/harness:new-session`, `/harness:find-session`, and `/harness:overseer`.
+The Claude Code plugin `harness` that ships in each build and that each Engine of the Harness loads. Its skills are the commands `/harness:new-session`, `/harness:find-session`, `/harness:overseer`, and `/harness:crew`.
 _Avoid_: harness skills, built-in skills
 
 **Harness tool**:
@@ -380,9 +392,21 @@ _Avoid_: child Session, spawned Session
 A switch of a Session with an end time and an interval. While it is on and the Session is idle, the engine server sends a short ping before the 1-hour prompt cache ends, so the next Prompt reads the context from the cache. A ping never goes out on a cold cache, and two cold pings in a row turn it off.
 _Avoid_: keep-alive, heartbeat
 
+**Auto-compact window**:
+The size of the context at which the Engine compacts a Session by itself: Auto (the Engine picks the window for the model) or a size from 100,000 to 1,000,000 tokens. A Session has a value of its own, or it follows the default of the Settings page. The Engine compacts near the window of the model when that is smaller.
+_Avoid_: compact threshold, autocompact limit
+
+**Remote Control**:
+A switch of a Session. While it is on, the Session shows on claude.ai and in the Code tab of the Claude app, and a message from there runs as a Turn of the Engine on this PC. The engine server does not stop that Engine when it is idle.
+_Avoid_: bridge, mobile mode
+
 **Side chat**:
 The thread of side questions of one Session. The Engine answers a side question from the conversation of the Session with no tools, while the agent works on, and the answer never goes into the conversation.
 _Avoid_: btw chat, side thread
+
+**Side question row**:
+The folded row of the chat of a Session that shows one side question and its answer at the time when you asked it. It is a record of the Harness, not a line of the transcript.
+_Avoid_: side message, btw row
 
 **Cache clock**:
 The time when the last request of the main thread of a Session went to the model. The 1-hour prompt cache of the Session counts from it.
@@ -451,6 +475,18 @@ _Avoid_: line comment, review comment, annotation
 **Work line**:
 The line at the top of a Turn in the chat view. It shows a summary of the thinking, tool calls, and subagents of the Turn, and a click opens them.
 _Avoid_: activity log, step list, progress bar
+
+**Narration**:
+A short summary of the text that Claude wrote between tool calls, which the Engine sends in a thinking block in place of that text. The chat view shows it as a text between tool calls, not as thinking.
+_Avoid_: connector text, update
+
+**Subagent list**:
+The list that the subagents chip of a Work line unfolds: one row for each subagent of the Turn, with its name, type, model, time, tokens, tool calls, and state.
+_Avoid_: agent dropdown, agent table
+
+**Question box**:
+The box in a Turn of the chat for each `AskUserQuestion` call of the main agent: the questions, the options, and your answers. It never folds into the Work line, so it stays in the chat after you answer.
+_Avoid_: question card (that is the docked card that takes the answer), question row
 
 **Activity line**:
 The pinned line directly above the Prompt box that shows while a Session does something, in each Transcript view and at each scroll position. It has the turning ring, a random phrase such as "Bamboozling…", the time of the Turn, what Claude does now (the running tool call, "Thinking", "Writing", or the task in progress) with its own time, and the output tokens. It also says "Waiting for you", "2 background tasks run", or "Compacting the conversation…".

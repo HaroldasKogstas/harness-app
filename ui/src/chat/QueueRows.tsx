@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { QueueRow } from '@harness/protocol';
+import { resetTime } from '@harness/protocol/usage';
 import { oneLine } from './format.ts';
 import { CommandText, type MenuCommand } from '../SlashMenu.tsx';
 
@@ -33,7 +34,7 @@ export function QueueRows({ rows, waitsFor = null, commands = [], onEdit, onSend
           <span title={row.text} className="min-w-0 flex-1 truncate text-[13px]">
             <CommandText text={oneLine(row.text)} commands={commands} />
           </span>
-          {waitsFor !== null && <span className="font-mono text-[11px] text-faint">{`waits for ${new Date(waitsFor).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}</span>}
+          {waitsFor !== null && <span className="font-mono text-[11px] text-faint">{`waits for ${resetTime(waitsFor, Date.now())}`}</span>}
           <button type="button" onClick={() => onEdit(row.uuid)} className={action}>
             Edit
           </button>

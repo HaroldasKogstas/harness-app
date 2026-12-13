@@ -65,3 +65,12 @@ test('a remote branch and a tag each have their row, in the order of the labels'
 test('more than one commit gives the menu of a range: Cherry-pick, the quick actions, the patch, Claude, and the copies', () => {
   expect(shape(commitMenu(region, ['c1', 'c2'], row({})))).toEqual([['Cherry-pick…'], ['Squash into Parent…', 'Drop…'], ['Save Commit Range as Patch…'], ['Claude >'], ['Copy Commit SHAs', 'Copy Commit Info'], ['Copy as Patch']]);
 });
+
+test('with a detached HEAD, the menu of the HEAD commit has no entry that acts on the current branch, as in the Fork app', () => {
+  noteRepo('d', { head: { branch: null, sha: 'head', detached: true, unborn: false } } as never, null);
+  const detached = { ...region, page: { ...region.page, repo: 'd' } } as RegionProps;
+  const groups = shape(commitMenu(detached, ['head'], row({ sha: 'head', onHead: true })));
+  expect(groups.slice(0, 4)).toEqual([['New Branch…', 'New Tag…'], ['Checkout Commit…', 'Cherry-pick Commit… (off)', 'Revert Commit…', 'Save as Patch…'], ['Compare to Local Changes'], ['Copy Commit SHA', 'Copy Commit Info']]);
+  expect(groups[4]).toEqual(['Copy as Patch', 'Open on the Web']);
+  expect(shape(commitMenu(detached, ['c1'], row({})))[1]).toEqual(['Checkout Commit…', 'Cherry-pick Commit…', 'Revert Commit…', 'Save as Patch…']);
+});

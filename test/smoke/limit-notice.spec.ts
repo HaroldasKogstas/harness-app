@@ -20,7 +20,15 @@ test('a Limit stops the Session with the Limit notice, Enter queues the next Pro
       .filter((line) => line.trim() !== '')
       .map((line) => JSON.parse(line) as { dir: string; line: Record<string, unknown> })
       .map((record) =>
-        record.dir === 'out' && record.line.type === 'rate_limit_event' ? { ...record, line: { ...record.line, rate_limit_info: { ...(record.line.rate_limit_info as object), status: 'rejected', rateLimitType: 'five_hour', resetsAt } } } : record,
+        record.dir !== 'out'
+          ? record
+          : record.line.type === 'rate_limit_event'
+            ? { ...record, line: { ...record.line, rate_limit_info: { ...(record.line.rate_limit_info as object), status: 'rejected', rateLimitType: 'five_hour', resetsAt } } }
+            : record.line.type === 'assistant'
+              ? { ...record, line: { ...record.line, error: 'rate_limit', message: { ...(record.line.message as object), model: '<synthetic>' } } }
+              : record.line.type === 'result'
+                ? { ...record, line: { ...record.line, is_error: true } }
+                : record,
       );
     fs.writeFileSync(path.join(instance.claudeDir, 'fake-engine-run.jsonl'), run.map((record) => JSON.stringify(record)).join('\n') + '\n');
     const box = page.getByRole('textbox', { name: 'Prompt' });

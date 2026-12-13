@@ -27,6 +27,26 @@ export default defineUi(shared, (api) => {
     return <RadarView api={api} blips={radar.blips} />;
   }
 
+  function Refused() {
+    const refused = api.useData('flow')?.sessions.flatMap((session) => (session.refused === undefined ? [] : [{ ...session.refused, sessionId: session.sessionId, name: session.name }])) ?? [];
+    if (refused.length === 0) return null;
+    return (
+      <div role="status" data-testid="refused-agents" className="flex flex-none items-center gap-3 rounded-[3px] border border-acc bg-tint px-4 py-2 text-acc2">
+        <span className="flex min-w-0 flex-1 flex-col">
+          {refused.map((item) => (
+            <span key={item.sessionId}>
+              <span className="text-text">{item.name}</span>
+              {` · ${item.calls === 1 ? '1 Agent call' : `${item.calls} Agent calls`} did not start: ${item.limit === null ? 'the Engine was at its subagent limit.' : `the Engine runs at most ${item.limit} subagents at once.`}`}
+            </span>
+          ))}
+        </span>
+        <button type="button" onClick={() => api.openSettings('subagents')} className="btn btn-secondary h-7">
+          Change the limit
+        </button>
+      </div>
+    );
+  }
+
   function AgentsPage({ state, setState }: PageProps) {
     const view = PageState.safeParse(state ?? {}).data?.view ?? 'flow';
     return (
@@ -41,6 +61,7 @@ export default defineUi(shared, (api) => {
             ))}
           </div>
         </div>
+        <Refused />
         {view === 'flow' ? <Flow /> : <Radar />}
       </div>
     );

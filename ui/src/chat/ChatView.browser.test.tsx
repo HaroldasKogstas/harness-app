@@ -304,6 +304,24 @@ test('a Keep warm row after the running Turn adds no second starting Turn, and t
   expect(screen.getByTestId('warm-switch-row')).toBeTruthy();
 });
 
+test('a side question row after the running Turn adds no second starting Turn, sits inside the Turn, and the Turn keeps its live reply', async () => {
+  await page.viewport(1280, 800);
+  let listener: ((update: ChatUpdate) => void) | undefined;
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [] }) };
+  render(
+    <div style={{ display: 'flex', height: '600px', width: '900px' }}>
+      <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} />
+    </div>,
+  );
+  const [prompt, turn] = rowsOf(1) as [ChatRow, ChatRow & { kind: 'turn' }];
+  const rows: ChatRow[] = [prompt, { ...turn, reply: '', end: null }, { kind: 'side-question', id: 'side-question-running', question: 'Which file?', answer: null, error: null, running: true, at: Date.now(), model: null, effort: null, turn: turn.id }];
+  const live = { startedAt: Date.now(), outputTokens: 10, now: null, reply: 'The made-up streamed reply.', toolSeconds: null, waiting: null, activity: null };
+  act(() => listener?.({ header, rows, order: rows.map((row) => row.id), live, focus: null, view: 'normal', width: 'text' }));
+  await vi.waitFor(() => screen.getByText('The made-up streamed reply.'));
+  expect(screen.getAllByTestId('turn')).toHaveLength(1);
+  expect(screen.getByTestId('side-question').closest('[data-testid="turn"]')).not.toBeNull();
+});
+
 test('in the Normal view, a notice that comes while a Turn runs with no reply sits inside that Turn, also when a hidden Keep warm row comes after the Turn', async () => {
   await page.viewport(1280, 800);
   let listener: ((update: ChatUpdate) => void) | undefined;

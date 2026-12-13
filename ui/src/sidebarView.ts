@@ -1,4 +1,4 @@
-import { showsRunning, type ListedSession, type SessionState } from '@harness/protocol/sessions';
+import { showsRunning, type ListedSession, type ProjectGroup, type ProjectMarks, type ProjectView, type SessionState } from '@harness/protocol/sessions';
 import type { FilterMode, SessionSort } from '@harness/protocol/settings';
 import { compareTextLoose } from '@harness/protocol/list-sort';
 
@@ -58,4 +58,51 @@ export function sortProjects<G extends { path: string; name: string; newest: num
   if (sort === 'activity') return [...groups].sort((a, b) => b.newest - a.newest || byName(a, b));
   if (sort === 'name') return [...groups].sort(byName);
   return [...groups].sort((a, b) => (positions[a.path] ?? Infinity) - (positions[b.path] ?? Infinity) || byName(a, b));
+}
+
+export type ProjectSections<G> = { pinned: G[]; groups: Array<{ group: ProjectGroup; projects: G[] }>; rest: G[] };
+
+export function projectSections<G extends { path: string; name: string; newest: number }>(
+  projects: readonly G[],
+  sort: 'name' | 'activity' | 'drag',
+  views: Readonly<Record<string, ProjectView>>,
+  groups: readonly ProjectGroup[],
+  marks: Readonly<Record<string, ProjectMarks>>,
+): ProjectSections<G> {
+  const positions = Object.fromEntries(Object.entries(views).flatMap(([path, view]) => (view.position === undefined ? [] : [[path, view.position]])));
+  const known = new Set(groups.map((group) => group.id));
+  const groupOf = (project: G): string | null => {
+    const group = views[project.path]?.group;
+    return group !== undefined && known.has(group) ? group : null;
+  };
+  const free = projects.filter((project) => groupOf(project) === null);
+  const pinned = (project: G): boolean => marks[project.path]?.pinned === true;
+  const low = (project: G): number => (marks[project.path]?.unimportant === true ? 1 : 0);
+  return {
+    pinned: sortProjects(free.filter(pinned), sort, positions),
+    groups: groups.map((group) => ({ group, projects: sortProjects(projects.filter((project) => groupOf(project) === group.id), 'drag', positions) })),
+    rest: sortProjects(
+      free.filter((project) => !pinned(project)),
+      sort,
+      positions,
+    ).sort((a, b) => low(a) - low(b)),
+  };
+}
+
+export function dropOrder(order: readonly string[], dragged: string, target: string | null): string[] {
+  const from = order.indexOf(dragged);
+  const to = target === null ? -1 : order.indexOf(target);
+  const rest = order.filter((item) => item !== dragged);
+  if (to === -1) return [...rest, dragged];
+  rest.splice(rest.indexOf(target as string) + (from !== -1 && from < to ? 1 : 0), 0, dragged);
+  return rest;
+}
+
+export function stepOrder(order: readonly string[], item: string, by: -1 | 1): string[] {
+  const at = order.indexOf(item);
+  const to = at + by;
+  if (at === -1 || to < 0 || to >= order.length) return [...order];
+  const next = [...order];
+  [next[at], next[to]] = [next[to] as string, item];
+  return next;
 }

@@ -87,7 +87,11 @@ const fullBar = 50;
 
 export const barWidth = (uses: number): number => Math.min(100, Math.round((uses / fullBar) * 100));
 
-const tokensText = (tokens: number): string => (tokens < 1000 ? `${tokens} tokens` : `${(tokens / 1000).toFixed(1)}k tokens`);
+function tokensText(tokens: number): string {
+  if (tokens < 1000) return `${tokens} tokens`;
+  const [value, unit] = tokens < 1_000_000 ? [tokens / 1000, 'k'] : [tokens / 1_000_000, 'M'];
+  return `${value.toFixed(1).replace(/\.0$/, '')}${unit} tokens`;
+}
 
 function timeText(ms: number): string {
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
@@ -95,5 +99,9 @@ function timeText(ms: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-export const laneText = (lane: SubagentLane): string =>
-  [`${lane.uses} tool${lane.uses === 1 ? '' : 's'}`, lane.tokens === null ? null : tokensText(lane.tokens), lane.ms === null ? null : timeText(lane.ms)].filter((part) => part !== null).join(' · ');
+export const laneText = (lane: SubagentLane): { uses: string; tokens: string; context: string | undefined; time: string | null } => ({
+  uses: `${lane.uses} tool${lane.uses === 1 ? '' : 's'}`,
+  tokens: lane.tokens === null ? '— tokens' : tokensText(lane.tokens),
+  context: lane.context === null ? undefined : `Context at the end: ${tokensText(lane.context)}`,
+  time: lane.ms === null ? null : timeText(lane.ms),
+});

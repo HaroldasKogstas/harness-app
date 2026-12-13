@@ -94,14 +94,16 @@ export function ConfirmHost({ api }: { api: GitUi }) {
           </>
         }
       >
-        <ul className="flex flex-col gap-1">
-          {plan.items.slice(0, shownItems).map((item, index) => (
-            <li key={index} data-testid="confirm-item" className="flex justify-between gap-3">
-              <span className="truncate font-mono">{item.text}</span>
-              {item.detail !== undefined && <span className="flex-none font-mono text-[11px] text-muted">{item.detail}</span>}
-            </li>
-          ))}
-        </ul>
+        {plan.items.length > 0 && (
+          <ul className="flex flex-col gap-1">
+            {plan.items.slice(0, shownItems).map((item, index) => (
+              <li key={index} data-testid="confirm-item" className="flex justify-between gap-3">
+                <span className="truncate font-mono">{item.text}</span>
+                {item.detail !== undefined && <span className="flex-none font-mono text-[11px] text-muted">{item.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
         {more > 0 && <p className="text-muted">and {more} more</p>}
         {plan.sessions?.map((name) => (
           <p key={name} className="text-acc2">

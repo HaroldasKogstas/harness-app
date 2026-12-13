@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ListedSession, SessionState } from '@harness/protocol/sessions';
-import { compareSessions, filterByState, filterSessions, sortProjects, type SessionKeys } from './sidebarView.ts';
+import { compareSessions, dropOrder, filterByState, filterSessions, projectSections, sortProjects, stepOrder, type SessionKeys } from './sidebarView.ts';
 
 function session(sessionId: string, fields: Partial<ListedSession> = {}): ListedSession {
   return { sessionId, file: `${sessionId}.jsonl`, name: null, project: null, folder: null, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 0, link: null, ...fields };
@@ -64,4 +64,38 @@ test('The state filter keeps the active Sessions, the unread Sessions, or both, 
   expect(ids(filterByState(sessions, states, false, true, null))).toEqual(['unread']);
   expect(ids(filterByState(sessions, states, true, true, null))).toEqual(['run', 'need', 'task', 'unread']);
   expect(ids(filterByState(sessions, states, false, true, 'idle'))).toEqual(['unread', 'idle']);
+});
+
+test('Ungrouped pinned Projects come first, then each group in its order with its Projects in their order, then the rest with the unimportant ones last', () => {
+  const project = (name: string, newest: number) => ({ path: `C:/work/${name}`, name, newest });
+  const projects = [project('demo-game', 6), project('demo-tool', 5), project('demo-app', 4), project('demo-web', 3), project('demo-old', 2), project('demo-docs', 1), project('demo-lost', 0)];
+  const views = {
+    'C:/work/demo-game': { collapsed: false, more: false, group: 'games', position: 1 },
+    'C:/work/demo-app': { collapsed: false, more: false, group: 'games', position: 0 },
+    'C:/work/demo-web': { collapsed: false, more: false, group: 'tools' },
+    'C:/work/demo-lost': { collapsed: false, more: false, group: 'gone' },
+  };
+  const groups = [
+    { id: 'tools', name: 'Tools', folded: false },
+    { id: 'games', name: 'Games', folded: true },
+    { id: 'empty', name: 'Empty', folded: false },
+  ];
+  const marks = { 'C:/work/demo-game': { pinned: true, unimportant: false }, 'C:/work/demo-docs': { pinned: true, unimportant: false }, 'C:/work/demo-tool': { pinned: false, unimportant: true } };
+  const sections = projectSections(projects, 'activity', views, groups, marks);
+  expect(sections.pinned.map((item) => item.name)).toEqual(['demo-docs']);
+  expect(sections.groups.map(({ group, projects: members }) => [group.name, members.map((item) => item.name)])).toEqual([
+    ['Tools', ['demo-web']],
+    ['Games', ['demo-app', 'demo-game']],
+    ['Empty', []],
+  ]);
+  expect(sections.rest.map((item) => item.name)).toEqual(['demo-old', 'demo-lost', 'demo-tool']);
+});
+
+test('A drop puts the dragged item after a lower target or before a higher one, an item from another list goes before the target or last, and a step stops at the ends', () => {
+  expect(dropOrder(['a', 'b', 'c'], 'a', 'c')).toEqual(['b', 'c', 'a']);
+  expect(dropOrder(['a', 'b', 'c'], 'c', 'a')).toEqual(['c', 'a', 'b']);
+  expect(dropOrder(['a', 'b'], 'x', 'b')).toEqual(['a', 'x', 'b']);
+  expect(dropOrder(['a', 'b'], 'x', null)).toEqual(['a', 'b', 'x']);
+  expect(stepOrder(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c']);
+  expect(stepOrder(['a', 'b', 'c'], 'c', 1)).toEqual(['a', 'b', 'c']);
 });

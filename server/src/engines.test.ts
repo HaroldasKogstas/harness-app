@@ -3,16 +3,20 @@ import { emptySession, type SessionEvent } from '@harness/protocol';
 import { createEngines, idleStopMs } from './engines.ts';
 import type { Session } from './session.ts';
 
-type FakeSession = Session & { closed: boolean; setBusy(busy: boolean): void };
+type FakeSession = Session & { closed: boolean; setBusy(busy: boolean): void; setAsking(asking: boolean): void };
 
 function fakeSession(id: string): FakeSession {
   let busy = false;
+  let asking = false;
   const listeners = new Set<(event: SessionEvent) => void>();
   const session: FakeSession = {
     id,
     closed: false,
     setBusy(next) {
       busy = next;
+    },
+    setAsking(next) {
+      asking = next;
     },
     view: () => emptySession,
     send: () => true,
@@ -37,12 +41,16 @@ function fakeSession(id: string): FakeSession {
     answer: () => false,
     mode() {},
     change() {},
+    compactStart: () => null,
+    usage: async () => null,
     busy: () => busy,
+    asking: () => asking,
     hold: () => (busy ? 'turn' : null),
     untaken: () => [],
     generateTitle() {},
     rewindFiles: async () => null,
     askSide: async () => null,
+    remoteControl: async () => null,
     live: () => null,
     onLive: () => () => {},
     subscribe(listener) {
@@ -131,6 +139,19 @@ test('the 15 idle minutes count from the time that the last Tab showed the Sessi
   expect(gone).toEqual(['long']);
 });
 
+test('a retire mark has a reason, and taking one reason away keeps the mark of another reason', () => {
+  const { engines } = setup();
+  engines.attach('window', null);
+  engines.attach('both', null);
+  engines.retire('window', 'compact');
+  engines.unretire('window', 'compact');
+  engines.retire('both');
+  engines.retire('both', 'compact');
+  engines.unretire('both', 'compact');
+
+  expect(engines.sweep(Date.now(), new Set())).toEqual(['both']);
+});
+
 test('the sweep gives the idle Engines of an older version that it stopped, so they restart at once', () => {
   const { engines } = setup();
   engines.attach('old', null);
@@ -151,4 +172,39 @@ test('a Session that a Limit wait holds stays, also after 15 idle minutes with n
   engines.hold('waits', false);
   engines.sweep(Date.now() + 3 * idleStopMs, new Set());
   expect(gone).toEqual(['waits']);
+});
+
+test('a Session that a Limit wait holds keeps the hold when a retire mark starts its Engine again, so its Engine is there at the reset', () => {
+  const { engines, gone } = setup();
+  const launch = { cwd: 'C:/work/demo', model: null, effort: null, permissionMode: null, additionalDirectories: [], title: null };
+  engines.attach('waits', null);
+  engines.hold('waits', true);
+  engines.retire('waits', 'compact');
+  const now = Date.now();
+
+  expect(engines.sweep(now, new Set())).toEqual(['waits']);
+  engines.resume('waits', launch, []);
+  engines.sweep(now + idleStopMs + 1000, new Set());
+  expect(gone).toEqual(['waits']);
+  expect(engines.get('waits')).toBeDefined();
+  engines.hold('waits', false);
+  engines.sweep(now + 3 * idleStopMs, new Set());
+  expect(gone).toEqual(['waits', 'waits']);
+});
+
+test('a side question in flight keeps the Engine through the sweep, for a retire mark of an update or of the Auto-compact window and for the idle stop', () => {
+  const { engines, made, gone } = setup();
+  engines.attach('update', null);
+  engines.attach('compact', null);
+  engines.attach('idle', null);
+  for (const item of made) item.session.setAsking(true);
+  engines.retire('update');
+  engines.retire('compact', 'compact');
+  const now = Date.now();
+
+  expect(engines.sweep(now + idleStopMs + 1000, new Set())).toEqual([]);
+  expect(gone).toEqual([]);
+  for (const item of made) item.session.setAsking(false);
+  expect(engines.sweep(now + 3 * idleStopMs, new Set())).toEqual(['update', 'compact']);
+  expect(gone).toEqual(['update', 'compact', 'idle']);
 });

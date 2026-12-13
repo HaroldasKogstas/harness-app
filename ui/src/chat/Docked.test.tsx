@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
+import { resetTime } from '@harness/protocol/usage';
 import type { PendingWait, PermissionWait, QuestionWait, WaitAnswer } from '@harness/protocol/waits';
 import type { ChatRendererProps } from '@harness/extension-api';
 import { KeyMap } from '../keys.tsx';
@@ -372,18 +373,20 @@ test('Ctrl+G does nothing on a card that is not a plan card, and a goal proposal
   expect(answers).toEqual(['approve', 'deny']);
 });
 
-test('the Limit notice shows the Limit and its reset time, Wait, and a link to the usage page of claude.ai, and no purchase action', () => {
+test('the Limit notice shows the Limit and its reset time with the day, Wait, Close, and a link to the usage page of claude.ai, and no purchase action', () => {
   const onWait = vi.fn();
   const resetsAt = new Date(2026, 10, 8, 14, 5).getTime();
   render(<LimitNotice name="5-hour limit" resetsAt={resetsAt} onWait={onWait} />);
   const notice = screen.getByRole('region', { name: 'Limit notice' });
 
-  expect(notice.textContent).toContain('5-hour limit reached · resets 14:05');
+  expect(notice.textContent).toContain(`5-hour limit reached · resets ${resetTime(resetsAt, Date.now())}`);
   expect(screen.getByRole('link', { name: 'Usage page' }).getAttribute('href')).toBe(usagePage);
   expect(screen.getByRole('link', { name: 'Usage page' }).getAttribute('target')).toBe('_blank');
   expect(notice.textContent).not.toMatch(/buy|purchase|upgrade/i);
   fireEvent.click(screen.getByRole('button', { name: 'Wait' }));
   expect(onWait).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(onWait).toHaveBeenCalledTimes(2);
 });
 
 test('Continue is busy after its click until the turn stops being cut off', () => {

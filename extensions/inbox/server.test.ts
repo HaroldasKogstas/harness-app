@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
+import { resetTime } from '@harness/extension-api';
 import definition, { builtInSoundsIn, harnessRow, soundsFor, tables } from './server.ts';
 import { defaultFilters, muteForever, type Filters, type List } from './shared.ts';
 
@@ -557,7 +558,6 @@ test('a Finished event keeps the counts of its Turn diff, so a list reads no tra
 
 test('a Limit hit makes one Limit reached event for its Limit and window, with the Sessions that it stopped; a forecast over 100% makes one forecast; both show under Other as Limits', async () => {
   const resets = Date.now() + 60 * 60 * 1000;
-  const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const inbox = await setup({ readings: [{ limit: 'mystery', name: 'Mystery limit', percent: 40, resetsAt: resets, asOf: T, source: 'rate-limit-event', forecast: null }] });
   await inbox.hit({ sessionId: 's1', limit: 'five_hour', resetsAt: resets, time: T + 1 });
   await inbox.hit({ sessionId: 's2', limit: 'five_hour', resetsAt: resets, time: T + 2 });
@@ -569,9 +569,9 @@ test('a Limit hit makes one Limit reached event for its Limit and window, with t
 
   const other = await inbox.events({ chip: 'other' });
   expect(other.list.map((row) => [row.kind, row.text, row.name, row.sessions, row.unread])).toEqual([
-    ['forecast', `Weekly limit: at this pace you reach it at ${clock(resets - 30 * 60 * 1000)}`, 'Limits', [], false],
-    ['limit', `Mystery limit reached · resets ${clock(resets)}`, 'Limits', ['Fix the parser'], true],
-    ['limit', `5-hour limit reached · resets ${clock(resets)}`, 'Limits', ['Fix the parser', 's2'], true],
+    ['forecast', `Weekly limit: at this pace you reach it ${resetTime(resets - 30 * 60 * 1000, Date.now())}`, 'Limits', [], false],
+    ['limit', `Mystery limit reached · resets ${resetTime(resets, T + 3)}`, 'Limits', ['Fix the parser'], true],
+    ['limit', `5-hour limit reached · resets ${resetTime(resets, T + 1)}`, 'Limits', ['Fix the parser', 's2'], true],
   ]);
   expect((await inbox.events({ chip: 'finished' })).list).toEqual([]);
   expect(await inbox.half.data.unread()).toBe(2);

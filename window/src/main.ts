@@ -182,8 +182,8 @@ function fitBounds(window: BrowserWindow, bounds: Electron.Rectangle): void {
 }
 
 const badgeImage = (badge: NonNullable<TaskbarBadge>): Electron.NativeImage => {
-  const image = nativeImage.createFromBitmap(bubblePixels(16, badge.label), { width: 16, height: 16 });
-  for (const size of [20, 24, 32]) image.addRepresentation({ scaleFactor: size / 16, width: size, height: size, buffer: bubblePixels(size, badge.label) });
+  const image = nativeImage.createFromBitmap(bubblePixels(16, badge.label, badge.kind), { width: 16, height: 16 });
+  for (const size of [20, 24, 32]) image.addRepresentation({ scaleFactor: size / 16, width: size, height: size, buffer: bubblePixels(size, badge.label, badge.kind) });
   return image;
 };
 

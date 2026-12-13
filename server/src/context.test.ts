@@ -90,7 +90,9 @@ test('getContextUsage keeps the auto-compaction point for each model with its wi
   context.record('s4', { model: 'claude-opus-5-5', rawMaxTokens: 1_000_000, autoCompactThreshold: 160_000, isAutoCompactEnabled: true });
   expect(await context.get('s2')).toMatchObject({ window: 1_000_000, point: 160_000, percent: 4, usable: 25 });
   expect(await context.get('s3')).toMatchObject({ window: 1_000_000, point: 1_000_000, usable: 5 });
-  expect(changed.mock.calls).toEqual([['s1'], ['s3'], ['s4']]);
+  expect(changed.mock.calls).toEqual([['s1', true], ['s3', true], ['s4', true]]);
+  context.record('s4', { model: 'claude-opus-5-5', rawMaxTokens: 1_000_000, autoCompactThreshold: 160_000, isAutoCompactEnabled: true });
+  expect(changed.mock.calls.at(-1)).toEqual(['s4', false]);
 
   store.close();
   store = openSideStore(path.join(tmp, 'data'), migrations, () => {});
@@ -132,10 +134,11 @@ test('with no window from an Engine, a model whose largest prompt in the Session
   expect(await context.get('s3')).toMatchObject({ window: 1_000_000, percent: 31.5148 });
 });
 
-test('a stored window that is smaller than a prompt of the Session, and an auto-compaction point of another window or with no window, come from an older Engine and do not count', async () => {
+test('a window that an older build stored with no point of its own, smaller than a prompt of the Session, and an auto-compaction point of another window or with no window, come from an older Engine and do not count; a window that the Engine reports now counts, also below a prompt', async () => {
   write('s1', [prompt('p1', null, 1), reply('r1', 'p1', 2, { input: 10, write: 1000, read: 900_000 }, { model: 'claude-fable-5-2' }), prompt('p2', 'r1', 3), reply('r2', 'p2', 4, { input: 10, write: 1000, read: 400_000 }, { model: 'claude-fable-5-2' })]);
   const context = start();
-  context.record('s1', { model: 'claude-fable-5-2', rawMaxTokens: 200_000, autoCompactThreshold: 167_000, isAutoCompactEnabled: true });
+  store.db.prepare("INSERT INTO context_points (model, point, window) VALUES ('claude-fable-5-2', 167000, 200000)").run();
+  store.db.prepare("INSERT INTO context_windows (session_id, window) VALUES ('s1', 200000)").run();
 
   expect(await context.get('s1')).toMatchObject({ length: 401_010, window: 1_000_000, point: null, percent: 40.101, usable: null });
 
@@ -145,6 +148,12 @@ test('a stored window that is smaller than a prompt of the Session, and an auto-
 
   context.record('s1', { model: 'claude-fable-5-2', rawMaxTokens: 1_000_000, autoCompactThreshold: 967_000, isAutoCompactEnabled: true });
   expect(await context.get('s1')).toMatchObject({ window: 1_000_000, point: 967_000 });
+
+  context.record('s1', { model: 'claude-fable-5-2', rawMaxTokens: 300_000, autoCompactThreshold: 267_000, isAutoCompactEnabled: true });
+  expect(await context.get('s1')).toMatchObject({ window: 300_000, point: 267_000 });
+  expect(context.reported('s1')).toEqual({ window: 300_000, point: 267_000 });
+  context.forget((sessionId) => sessionId === 's1');
+  expect(context.reported('s1')).toBeNull();
 });
 
 test('a <synthetic> reply at the end does not count: the length, the percent, and the model come from the reply before it', async () => {

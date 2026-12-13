@@ -316,6 +316,22 @@ test('at a start after lines came while the Harness was off, the state comes fro
   expect(states.state(id(2))).toMatchObject({ state: 'needs-you', needs: { kind: 'cut-off', detail: null } });
 });
 
+test('an Engine that reports to its state before the tails are read keeps the turn end of its transcript, as after an engine server restart', async () => {
+  writeNow(id(1), [prompt('p1', null, 1), reply('r1', 'p1', 5, 'end_turn')]);
+  let listed: () => void = () => {};
+  states.close();
+  states = openSessionStates({
+    transcripts: watcher,
+    sessions: { ready: new Promise<void>((resolve) => (listed = resolve)), list: () => [{ sessionId: id(1), file: fileOf(id(1)) }] },
+    registry: { processes: () => [], subscribe: () => () => {} },
+  });
+  states.harness(id(1)).tasks(1);
+  listed();
+  await states.ready;
+
+  expect(states.state(id(1))).toMatchObject({ state: 'idle', tasks: true, turnEnd: Date.parse(at(5)) });
+});
+
 test('a lines event for a Session with no tail that starts after the top of the file reads the tail first', async () => {
   await write(id(1), [prompt('p1', null, 1), reply('r1', 'p1', 5, 'end_turn')]);
   await openStates([]);

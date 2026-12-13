@@ -57,14 +57,13 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
   const branch = `'${current ?? 'HEAD'}'`;
   const isHead = data?.head.sha === sha;
   const onHead = row?.onHead ?? isHead;
-  const detached = current === null ? { off: 'HEAD is detached. Check out a branch first.' } : null;
   const onBranch = { off: `The commit is on ${branch} already.` };
   const named = row?.refs.find((label) => label.kind === 'branch' && !label.current)?.name ?? row?.refs.find((label) => label.kind === 'remote')?.name ?? sha;
   const root = row?.parents.length === 0 ? { off: 'The commit has no parent.' } : {};
   const bisect = bisectMenu(region, sha);
   const claude = claudeCommitEntries(region, [sha]);
   const rebase: MenuEntry[] =
-    onHead && current !== null
+    onHead
       ? [
           {
             id: 'interactive-rebase',
@@ -83,9 +82,9 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
           },
         ]
       : [
-          { id: 'merge-into', label: `Merge into ${branch}…`, ...(detached ?? {}), run: () => openMerge(region, named) },
-          { id: 'rebase-here', label: `Rebase ${branch} to Here…`, ...(detached ?? {}), run: () => openRebase(region, named) },
-          { id: 'interactive-rebase', label: `Interactively Rebase ${branch} to Here…`, off: detached?.off ?? `The commit is not on ${branch}.` },
+          { id: 'merge-into', label: `Merge into ${branch}…`, run: () => openMerge(region, named) },
+          { id: 'rebase-here', label: `Rebase ${branch} to Here…`, run: () => openRebase(region, named) },
+          { id: 'interactive-rebase', label: `Interactively Rebase ${branch} to Here…`, off: `The commit is not on ${branch}.` },
         ];
   return [
     refRows(region, row),
@@ -93,8 +92,8 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
       { id: 'new-branch', label: 'New Branch…', hint: hint('new-branch'), run: () => openNewBranch(region, sha) },
       { id: 'new-tag', label: 'New Tag…', hint: hint('new-tag'), run: () => openNewTag(region, sha) },
     ],
-    rebase,
-    [{ id: 'reset', label: `Reset ${branch} to Here…`, run: () => openReset(region, sha) }],
+    current === null ? [] : rebase,
+    current === null ? [] : [{ id: 'reset', label: `Reset ${branch} to Here…`, run: () => openReset(region, sha) }],
     [
       { id: 'checkout-commit', label: 'Checkout Commit…', run: () => checkoutCommit(region, sha) },
       { id: 'cherry-pick', label: 'Cherry-pick Commit…', ...(onHead ? onBranch : {}), run: () => openCherryPick(region, [sha]) },
@@ -104,7 +103,7 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
     [{ id: 'compare-local', label: 'Compare to Local Changes', run: () => compareToLocal(region, sha) }],
     copies,
     [
-      ...(isHead && row?.parents.length !== 0 ? [{ id: 'undo-commit', label: 'Undo Last Commit', run: () => undoCommit(region) }] : []),
+      ...(current !== null && isHead && row?.parents.length !== 0 ? [{ id: 'undo-commit', label: 'Undo Last Commit', run: () => undoCommit(region) }] : []),
       ...(onHead && current !== null && row?.ahead === true ? [{ id: 'push-here', label: `Push ${branch} up to Here…`, run: () => openPush(region, { branches: [current], upTo: sha }) }] : []),
       { id: 'copy-patch', label: 'Copy as Patch', run: () => copyPatch(region, { shas: [sha] }) },
       { id: 'open-web', label: 'Open on the Web', run: () => openOnWeb(region, { commit: sha }) },

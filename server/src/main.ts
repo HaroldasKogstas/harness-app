@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { applyKeepRules, buildFolder, builtInSounds, engineCopy, harnessPlugin, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
+import { clearWhatsNewRecord } from '@harness/protocol/changelog';
 import { childEnvironment } from '@harness/protocol/environment';
 import { isShell } from '@harness/protocol/draft';
 import { ConfigError, defaultClaudeFolder, loadConfig, type HarnessConfig } from '@harness/protocol/config';
@@ -16,9 +17,10 @@ import { appDataFolder } from './app-data/place.ts';
 import { followAppRewinds } from './app-data/rewinds.ts';
 import { startEngineServer } from './app.ts';
 import { findSessions, harnessServer, openToolSessions, quietTools, type AgentToolDeps } from './agent-tools.ts';
-import { readBuilds, watchBuilds } from './builds.ts';
+import { readBuilds, recordOlderUpdate, watchBuilds } from './builds.ts';
 import { chatRuns, openChats } from './chat/chats.ts';
 import { openContext } from './context.ts';
+import { openCompactWindows, startedCompact } from './compact-windows.ts';
 import { createChatScrolls, createChatViews } from './chat/scrolls.ts';
 import { createDrafts } from './drafts.ts';
 import { createEngines } from './engines.ts';
@@ -44,6 +46,7 @@ import { callEach } from './listeners.ts';
 import { migrations } from './migrations.ts';
 import { createPageStates } from './page-states.ts';
 import { openProjectViews } from './project-views.ts';
+import { openProjectGroups } from './project-groups.ts';
 import { openRegistry } from './registry/registry.ts';
 import { readProcesses } from './registry/processes.ts';
 import { createGitHelper } from './git/helper.ts';
@@ -52,6 +55,7 @@ import { openAcceptedProcesses, openElsewhere } from './elsewhere.ts';
 import { openSearchIndex } from './search/search-index.ts';
 import { createCuts } from './cuts.ts';
 import { createCommandList } from './commands.ts';
+import { createCommandFiles } from './command-files.ts';
 import { askEngineCommands, createCommandAsk } from './command-ask.ts';
 import { createHistory } from './history/history.ts';
 import { createStashes } from './stashes.ts';
@@ -75,6 +79,7 @@ import { createSentPrompts } from './sent-prompts.ts';
 import { createCoreServices, recycleBinOf } from './services.ts';
 import { createPrograms } from './programs.ts';
 import { createClaudeAsk } from './claude-ask.ts';
+import { createAgentSearch } from './agent-search.ts';
 import { createSession, hasTranscript, toolUseTime } from './session.ts';
 import { createOutput } from './output.ts';
 import { madeNameList, namingChats, openMadeNames } from './sessions/made-names.ts';
@@ -101,8 +106,10 @@ import { hideGitStatusOnce, openWindowPresets } from './window-presets.ts';
 import { watchTranscripts } from './transcript/watcher.ts';
 import { continueText, openLimitWaits } from './usage/limit-waits.ts';
 import { engineAncestor, openKeepGoing, sessionIdle, sessionWait, shutdownBlock, stoppedText, tickMs } from './keep-going.ts';
-import { fullMargin, openKeepWarm, stoppedText as keepWarmStoppedText } from './keep-warm.ts';
+import { fullMargin, openKeepWarm, pingCheck, stoppedText as keepWarmStoppedText } from './keep-warm.ts';
+import { openRemoteControl } from './remote-control.ts';
 import { openSideChat } from './side-chat.ts';
+import { createSideRun } from './side-run.ts';
 import { contextOf, type ContextSize } from './context-size.ts';
 import { fileMemo } from './file-memo.ts';
 import { limitHitOf, openLimitReadings, readingsOfRateLimit } from './usage/limits.ts';
@@ -142,6 +149,7 @@ const harnessEvents = createHarnessEvents(log, config.logsDir);
 const transcripts = watchTranscripts({ claudeFolder: config.claudeFolder, db: sideStore.db, sentPrompts });
 const appRecords = openAppRecords({ env: process.env, events: harnessEvents, log });
 let rewound: ((moves: ReadonlyArray<{ from: string; to: string }>) => void) | null = null;
+let limitWaits: ReturnType<typeof openLimitWaits> | null = null;
 followAppRewinds(sideStore.db, appRecords, (moves) => {
   tabs.moved(moves);
   seen.reload();
@@ -213,6 +221,7 @@ const taskStart = (sessionId: string, taskId: string): number => {
 };
 const output = createOutput();
 const pluginFolder = [harnessPlugin(buildDir), path.join(buildDir, '..', 'plugin')].find((folder) => fs.existsSync(folder));
+const commandFiles = createCommandFiles({ claudeFolder: config.claudeFolder, managedFolder: path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'ClaudeCode'), harnessPlugin: () => pluginFolder });
 const toolSessions = openToolSessions(sideStore.db);
 const agentToolDeps: AgentToolDeps = {
   start: (input, caller) => server.startSession(input, caller),
@@ -243,6 +252,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
     launch,
     attach: attach?.sessionId,
     attachIdle: attach?.idle,
+    attachCompact: attach?.compact,
     mcpOff: () => (attach?.sessionId ?? resume?.sessionId) === undefined ? [] : mcpOff.all(attach?.sessionId ?? resume?.sessionId ?? '').map((row) => String(row.server)),
     taskStart,
     onTasks: (sessionId) => callEach(taskListeners, [sessionId]),
@@ -281,6 +291,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
     resumeAt: resume === undefined ? undefined : rewindPoints.get(resume.sessionId),
     allowedTools: resume?.allowedTools,
     appendSystemPrompt: settings.current().fileLinkPrompt ? fileLinkPrompt : undefined,
+    subagentLimit: settings.current().subagentLimit,
     ...(settings.current().harnessCommands ? { plugin: pluginFolder, tools: { server: (sessionId: string) => harnessServer(agentToolDeps, sessionId), quiet: quietTools } } : {}),
     cut: resume?.cut,
     records,
@@ -291,11 +302,13 @@ const engines = createEngines(({ launch, attach, resume }) =>
       keepWarm.edge(sessionId, edge);
     },
     onLaunchChange: (sessionId, change) => launches.save(sessionId, { ...sessionLaunch(launches, newSessions, sessionId), ...change }),
-    onCommands: (commands) => commandList.set(commands),
+    onCommands: (commands, cwd) => commandList.set(cwd, commands),
     onModels: (models) => modelList.set(models),
+    onModel: (sessionId, model) => limitWaits?.model(sessionId, model),
     onAccount: (account) => engineFacts.seen(account),
     onShell: (sessionId, command, cwd) => shells.start(sessionId, command, cwd),
     onContextUsage: (sessionId, usage) => context.record(sessionId, usage),
+    compactWindow: (sessionId) => compactWindows.of(sessionId),
     onCut: (sessionId) => {
       log('cut-off', { session: sessionId });
       cuts.add(sessionId, Date.now());
@@ -308,7 +321,10 @@ const engines = createEngines(({ launch, attach, resume }) =>
     onStart: (sessionId) => sessionList.recordOrigin(sessionId, 'harness'),
     onMessage: (sessionId, message) => {
       output.message(sessionId, message);
+      limitWaits?.message(sessionId, message);
       if (message.type === 'result') keepWarm.result(sessionId, message.usage, message.is_error || message.subtype !== 'success');
+      remoteControl.message(sessionId, message);
+      if (message.type === 'system' && message.subtype === 'init') commandFiles.seen(message.plugins);
     },
     onRateLimit: (info, sessionId) => {
       limits.add(readingsOfRateLimit(info, Date.now()));
@@ -379,7 +395,10 @@ const unwatchIndex = searchIndex.subscribe((progress) => {
   log('search-index-built', { sessions: progress.total, ms: Date.now() - started });
 });
 const settings = watchSettings(config.settingsFile);
+const sideChat = openSideChat({ db: sideStore.db });
+const sideRun = createSideRun({ enginePath, claudeFolder: config.claudeFolder, spawn: hostSpawner(config.pipeName, token) });
 const claudeAsk = createClaudeAsk({ enginePath, folder: path.join(config.dataDir, 'tmp', 'claude-ask'), spawn: hostSpawner(config.pipeName, token) });
+const agentSearch = createAgentSearch({ enginePath, folder: path.join(config.dataDir, 'tmp', 'agent-search'), spawn: hostSpawner(config.pipeName, token), find: agentToolDeps.find, sessions: sessionList, sentPrompts: (sessionId) => new Set(sentPrompts.of(sessionId)), pick: () => settings.current().agentSearch });
 const madeNames = openMadeNames({
   db: sideStore.db,
   sessions: sessionList,
@@ -390,6 +409,7 @@ const madeNames = openMadeNames({
   log,
 });
 watchHarnessSources({ emit: harnessEvents.emit, dataDir: config.dataDir, settings, watchBuilds, crash: process.env.HARNESS_SERVER_CRASH });
+recordOlderUpdate(config.dataDir);
 if (process.env.HARNESS_DATA_DIR === undefined) {
   void checkVersions({ db: sideStore.db, fetchJson: async (url) => (await fetch(url)).json(), emit: harnessEvents.emit, log }).check();
 }
@@ -446,6 +466,7 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
   }),
   imports: { inspect: imports.inspect, write: (input) => imports.write(input) },
   claude: claudeAsk,
+  agentSearch,
   riderDiff: (name, left, right) => {
     const exe = settings.current().riderPath ?? riderFound();
     const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -608,6 +629,7 @@ fallbacks = createFallbacks({
   elsewhere: (sessionId) => elsewhere.get(sessionId) !== null,
   launchOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId),
   grantsOf: (sessionId) => allowedToolsOf(grants.of(sessionId)),
+  compactWindow: (sessionId) => compactWindows.of(sessionId),
   registry,
   owned,
   transcriptOf: (sessionId) => sessionList.get(sessionId)?.file ?? null,
@@ -666,6 +688,11 @@ const keepWarm = openKeepWarm({
     const [facts, view] = await Promise.all([file === undefined ? null : cacheMemo(file, () => contextOf(file)), context.get(sessionId)]);
     return { at: facts?.cacheAt ?? null, full: view !== null && view.length !== null && view.point !== null && view.length + fullMargin >= view.point };
   },
+  check: async (sessionId) => {
+    server.resume(sessionId);
+    const engine = engines.get(sessionId);
+    return pingCheck(() => engine?.usage() ?? Promise.resolve(null), (await context.get(sessionId))?.length ?? null);
+  },
   send: (sessionId, text) => server.resume(sessionId, text, 'harness'),
   onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-warm', sessionId, detail: keepWarmStoppedText }),
   known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
@@ -683,7 +710,27 @@ const keepWarm = openKeepWarm({
     );
   },
 });
+const remoteControl = openRemoteControl({ db: sideStore.db, notice: (sessionId, text) => server.notice(sessionId, text) });
+const compactWindows = openCompactWindows({
+  db: sideStore.db,
+  context,
+  global: () => settings.current().autoCompactWindow,
+  engine: (sessionId) => engines.get(sessionId),
+  running: () => Object.keys(engines.states()),
+  held: (sessionId) => remoteControl.ids().includes(sessionId),
+  retire: (sessionId) => engines.retire(sessionId, 'compact'),
+  unretire: (sessionId) => engines.unretire(sessionId, 'compact'),
+});
+settings.subscribe(() => compactWindows.globalChanged());
+engines.subscribe((sessionId) => compactWindows.settle(sessionId));
+remoteControl.subscribe(() => {
+  for (const sessionId of Object.keys(engines.states())) compactWindows.settle(sessionId);
+});
+engines.subscribe((sessionId, engine) => {
+  if (engine === null || engine.state === 'stopped') remoteControl.ended(sessionId);
+});
 const riderFound = (): string | null => findRider({ programFiles: [process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'], localAppData: process.env.LOCALAPPDATA ?? '' });
+const projectViews = openProjectViews(sideStore.db);
 const server = await startEngineServer({
   log,
   toolSessions,
@@ -705,20 +752,22 @@ const server = await startEngineServer({
   engines,
   tabs,
   presets: openWindowPresets(sideStore.db),
-  projectViews: openProjectViews(sideStore.db),
+  projectViews,
+  projectGroups: openProjectGroups(sideStore.db, projectViews),
   newSessions,
   launches,
   records,
   cuts,
   queues,
   commands: commandList,
+  commandFiles,
   wantCommands: (folder) => commandAsk.want(folder),
   models: modelList,
   history,
   stashes: createStashes(sideStore.db, history),
   onCutOff: (sessionId) => states.harness(sessionId).stopped('cut-off'),
   grants,
-  forks: createForks({ claudeFolder: config.claudeFolder, db: sideStore.db, sessions: sessionList, readSession: core.transcripts.readSession, launches, grants, newSessions, sentPrompts }),
+  forks: createForks({ claudeFolder: config.claudeFolder, db: sideStore.db, sessions: sessionList, readSession: core.transcripts.readSession, launches, grants, newSessions, sentPrompts, compactWindows }),
   renames,
   imports: {
     record: imports.record,
@@ -767,7 +816,10 @@ const server = await startEngineServer({
   limitHits,
   keepGoing,
   keepWarm,
-  sideChat: openSideChat({ db: sideStore.db }),
+  remoteControl,
+  compactWindows,
+  sideChat,
+  sideRun,
   hasTranscript: (sessionId) => hasTranscript(config.claudeFolder, sessionId),
   restart: (part) => link?.send({ __host: 'restart', part }),
   update: () => link?.send({ __host: 'update' }),
@@ -785,6 +837,7 @@ const server = await startEngineServer({
     list: () => readBuilds(config.dataDir),
     subscribe: (listener) => watchBuilds(config.dataDir, listener),
     request: (message) => hostRequest(config.pipeName, token, message),
+    seen: () => clearWhatsNewRecord(config.dataDir),
   },
   chats: namingChats(openChats({
     sessions: sessionList,
@@ -812,6 +865,7 @@ const server = await startEngineServer({
     log,
     extraFolders: (sessionId) => sessionLaunch(launches, newSessions, sessionId).additionalDirectories,
     warm: keepWarm,
+    side: sideChat,
   }), madeNames),
 });
 link = await connectControl(
@@ -834,11 +888,17 @@ for (const running of (await listEngines(config.pipeName, token)).filter((engine
   log('engine-reattach', { session: running.session, pid: running.pid });
   attached.add(running.session);
   owned.add(running.pid);
-  engines.attach(running.session, running.cwd, !records.open().some((turn) => turn.sessionId === running.session));
+  engines.attach(running.session, running.cwd, !records.open().some((turn) => turn.sessionId === running.session), startedCompact(running.command));
   if (!running.command.some((part) => path.resolve(part).toLowerCase() === path.resolve(enginePath).toLowerCase())) engines.retire(running.session);
 }
+remoteControl.forget(attached);
+for (const sessionId of attached) {
+  const session = engines.get(sessionId);
+  if (session !== undefined) remoteControl.reattach(sessionId, session);
+  compactWindows.settle(sessionId);
+}
 const originOf = sideStore.db.prepare('SELECT origin FROM session_origins WHERE session_id = ?');
-openLimitWaits({
+limitWaits = openLimitWaits({
   hits: usageRecord,
   readings: limits,
   sessions: engines,
@@ -846,6 +906,7 @@ openLimitWaits({
   flush: (sessionId) => queues.flush(sessionId),
   onReset: (sessionId) => callEach(hitListeners, [{ type: 'limit-reset', sessionId }]),
   ours: (sessionId) => originOf.get(sessionId)?.origin === 'harness',
+  resolve: () => modelList.get().resolve,
   resume: (sessionId) => server.resume(sessionId, continueText),
 });
 server.continueCuts(attached);
@@ -856,7 +917,7 @@ await shells.reattach();
 setInterval(() => {
   endLooseRuns(tabs.pages(), terminals);
   void terminals.sweep(new Set([...tabs.held(), ...tabs.all().map((tab) => `tab:${tab.id}`), ...shownRuns(tabs.all())]));
-  for (const sessionId of engines.sweep(Date.now(), tabs.held())) engines.resume(sessionId, sessionLaunch(launches, newSessions, sessionId), allowedToolsOf(grants.of(sessionId)));
+  for (const sessionId of engines.sweep(Date.now(), new Set([...tabs.held(), ...remoteControl.ids()]))) engines.resume(sessionId, sessionLaunch(launches, newSessions, sessionId), allowedToolsOf(grants.of(sessionId)));
 }, 60_000).unref();
 link.ready(server.port);
 void sessionList.ready.then(() => commandAsk.run());

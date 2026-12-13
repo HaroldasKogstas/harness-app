@@ -144,7 +144,7 @@ test('tool cards: a Subagent shows as a live lane that follows its Subagent file
 
     fs.appendFileSync(path.join(folder, 'agent-x1.jsonl'), subagent('s2', 's1', 20, 'toolu_s2', 'madeUpTwo'));
     await expect(chat.getByTestId('lane-now')).toHaveText('now: Grep madeUpTwo');
-    await expect(lane).toContainText('2 tools · 1.2k tokens · 10s');
+    await expect(lane).toContainText('2 tools · 68 tokens · 10s');
 
     fs.appendFileSync(
       path.join(project, `${lanesId}.jsonl`),
@@ -152,7 +152,7 @@ test('tool cards: a Subagent shows as a live lane that follows its Subagent file
     );
     await expect(chat.getByTestId('lane-done')).toBeVisible();
     await expect(chat.getByTestId('lane-now')).toHaveCount(0);
-    await expect(lane).toContainText('2 tools · 1.3k tokens · 27s');
+    await expect(lane).toContainText('2 tools · 68 tokens · 27s');
     await lane.click();
     await expect(chat.getByTestId('tool-label').filter({ hasText: 'Grep' })).toHaveCount(2);
 

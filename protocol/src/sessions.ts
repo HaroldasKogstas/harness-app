@@ -1,4 +1,5 @@
 import { isDrivePath } from './executables.ts';
+import { resetTime } from './usage.ts';
 
 export const origins = ['app', 'cli', 'rider', 'harness'] as const;
 
@@ -27,7 +28,9 @@ export type ListedSession = {
   imported?: ImportedRecord | null;
 };
 
-export type ProjectView = { collapsed: boolean; more: boolean; position?: number; fold?: boolean; opened?: boolean };
+export type ProjectView = { collapsed: boolean; more: boolean; position?: number; fold?: boolean; opened?: boolean; group?: string };
+
+export type ProjectGroup = { id: string; name: string; folded: boolean };
 
 export type ImportFacts = {
   kind: 'bundle' | 'jsonl';
@@ -142,7 +145,7 @@ export function keepGoingText(view: KeepGoingView | undefined): string {
   if (view === undefined) return 'Keep going is off.';
   if (view.blocked !== null) return `Keep going is on and waits: ${view.blocked}.`;
   if (view.next === null) return 'Keep going is on. The Session works now.';
-  if (view.limit !== null) return `Keep going is on and waits for the reset of the ${view.limit}. The next keep-going Prompt comes at ${clockOf(view.next)}.`;
+  if (view.limit !== null) return `Keep going is on and waits for the reset of the ${view.limit}. The next keep-going Prompt comes ${resetTime(view.next, Date.now())}.`;
   return `Keep going is on. The next keep-going Prompt comes at ${clockOf(view.next)}.`;
 }
 

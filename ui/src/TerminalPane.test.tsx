@@ -186,3 +186,19 @@ test('a show request selects its Terminal, and a Terminal with a sign-in link sh
   expect(open).toHaveBeenCalledWith('https://claude.example.test/oauth/authorize?state=s1', '_blank');
   open.mockRestore();
 });
+
+test('a new Terminal is the shown one in the first render that lists it, so no frame shows the old Terminal with two tabs and typed keys go to the new Terminal', () => {
+  const renders: string[] = [];
+  function RecordingView(props: XtermProps) {
+    renders.push(`${props.id}:${props.shown ? 'shown' : 'hidden'}`);
+    return <FakeView {...props} />;
+  }
+  const { again } = renderPane([terminal('t1', 'Windows PowerShell')], { View: RecordingView });
+  renders.length = 0;
+
+  again([terminal('t1', 'Windows PowerShell'), terminal('t2', 'Windows PowerShell')]);
+
+  expect(renders[0]).toBe('t1:hidden');
+  expect(renders.filter((entry) => entry.startsWith('t2'))[0]).toBe('t2:shown');
+  expect(renders).not.toContain('t1:shown');
+});

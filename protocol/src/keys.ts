@@ -25,7 +25,8 @@ export type KeyContext =
   | 'Pages'
   | 'Search page'
   | 'Git page'
-  | 'Image preview';
+  | 'Image preview'
+  | 'Large view';
 
 export type TerminalRule = 'kept' | 'program' | { action: string; title: string };
 
@@ -47,6 +48,8 @@ const coreRows = [
   { action: 'zoom.out', title: 'Zoom out', keys: ['Ctrl+Shift+,', 'Ctrl+WheelDown'], context: 'Whole window', terminal: 'kept' },
   { action: 'preview.bigger', title: 'Make the image previews bigger', keys: ['Ctrl+WheelUp'], context: 'Image preview' },
   { action: 'preview.smaller', title: 'Make the image previews smaller', keys: ['Ctrl+WheelDown'], context: 'Image preview' },
+  { action: 'picture.zoomIn', title: 'Zoom in on the picture at the mouse pointer', keys: ['Ctrl+WheelUp'], context: 'Large view' },
+  { action: 'picture.zoomOut', title: 'Zoom out of the picture at the mouse pointer', keys: ['Ctrl+WheelDown'], context: 'Large view' },
   { action: 'zoom.reset', title: 'Zoom reset', keys: ['Alt+Shift+0'], context: 'Whole window', terminal: 'kept' },
   { action: 'devtools', title: 'DevTools', keys: ['Ctrl+Alt+I'], context: 'Whole window', terminal: 'kept', windowShell: true },
   { action: 'window.hide', title: 'Hide the main window in the tray, or close an extra window', keys: ['Alt+F4'], context: 'Whole window', terminal: 'kept', windowShell: true },
@@ -100,11 +103,11 @@ const coreRows = [
   { action: 'prompt.pageUp', title: 'Scroll the chat view up one page', keys: ['PageUp'], context: 'Prompt box' },
   { action: 'prompt.pageDown', title: 'Scroll the chat view down one page', keys: ['PageDown'], context: 'Prompt box' },
   { action: 'prompt.sendNow', title: 'Send the Draft and the Queue at once', keys: ['Ctrl+Enter'], context: 'Prompt box' },
-  { action: 'prompt.takeBack', title: 'Right after Esc stopped a Turn, on an empty box: Up to edit; on the first line: take back the queued Prompts, then the older Prompt of the history; in the slash menu: the row above', keys: ['Up'], context: 'Prompt box' },
+  { action: 'prompt.takeBack', title: 'Right after Esc stopped a Turn, on an empty box: Up to edit; on the first line: take back the queued Prompts, then the older Prompt of the history; in the slash menu or a value list: the row above', keys: ['Up'], context: 'Prompt box' },
   { action: 'prompt.search', title: 'The history search list. In the list: type to filter, Up and Down move, Enter puts the Prompt in the box, Esc closes, Ctrl+S cycles the scope.', keys: ['Ctrl+R'], context: 'Prompt box' },
   { action: 'prompt.stash', title: 'Stash the Draft. On an empty box: bring the stash back.', keys: ['Ctrl+S'], context: 'Prompt box' },
-  { action: 'prompt.menuDown', title: 'On the last line: the newer Prompt of the history, then the Draft; in the slash menu: the row below', keys: ['Down'], context: 'Prompt box' },
-  { action: 'prompt.complete', title: 'In the slash menu or the @ list: put the command or the path in the box', keys: ['Tab'], context: 'Prompt box' },
+  { action: 'prompt.menuDown', title: 'On the last line: the newer Prompt of the history, then the Draft; in the slash menu or a value list: the row below', keys: ['Down'], context: 'Prompt box' },
+  { action: 'prompt.complete', title: 'In the slash menu, the @ list, or a value list: put the command, the path, or the value in the box', keys: ['Tab'], context: 'Prompt box' },
   { action: 'prompt.slash', title: 'At the start of the box: open the slash menu', keys: ['/'], context: 'Prompt box' },
   { action: 'prompt.shell', title: 'In an empty box: shell mode. Enter runs the command in the folder of the Session.', keys: ['Shift+1'], context: 'Prompt box' },
   { action: 'prompt.endShell', title: 'In an empty box in shell mode: end shell mode', keys: ['Backspace'], context: 'Prompt box' },

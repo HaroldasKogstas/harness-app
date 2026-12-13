@@ -1,20 +1,22 @@
 import type { EngineState } from '@harness/protocol';
 import type { LaunchOptions } from '@harness/protocol/launch';
+import type { CompactWindow } from '@harness/protocol/compact';
 import type { LiveTurns } from './chat/chats.ts';
 import type { Session } from './session.ts';
 import { callEach } from './listeners.ts';
 
 export const idleStopMs = 15 * 60_000;
 
-export type MakeOptions = { launch?: LaunchOptions; attach?: { sessionId: string; cwd: string | null; idle?: boolean }; resume?: { sessionId: string; allowedTools: string[]; cut?: number } };
+export type MakeOptions = { launch?: LaunchOptions; attach?: { sessionId: string; cwd: string | null; idle?: boolean; compact?: CompactWindow }; resume?: { sessionId: string; allowedTools: string[]; cut?: number } };
 
 export type Engines = {
   start(launch?: LaunchOptions): Session;
   resume(sessionId: string, launch: LaunchOptions, allowedTools: string[], cut?: number): Session;
-  attach(sessionId: string, cwd: string | null, idle?: boolean): Session;
+  attach(sessionId: string, cwd: string | null, idle?: boolean, compact?: CompactWindow): Session;
   get(sessionId: string): Session | undefined;
   stop(sessionId: string, requested?: boolean): Promise<void>;
-  retire(sessionId: string): void;
+  retire(sessionId: string, reason?: string): void;
+  unretire(sessionId: string, reason: string): void;
   hold(sessionId: string, held: boolean): void;
   sweep(now: number, shown: ReadonlySet<string>): string[];
   states(): Record<string, EngineState>;
@@ -30,9 +32,10 @@ const stateOf = (session: Session): EngineState => {
 };
 
 export function createEngines(make: (options: MakeOptions) => Session): Engines {
-  const sessions = new Map<string, { session: Session; lastBusy: number; retired: boolean; held: boolean; unsubscribe: () => void }>();
+  const sessions = new Map<string, { session: Session; lastBusy: number; retired: Set<string>; held: boolean; unsubscribe: () => void }>();
   const listeners = new Set<(sessionId: string, engine: EngineState | null) => void>();
   const liveListeners = new Set<(sessionId: string) => void>();
+  const heldAgain = new Set<string>();
 
   function track(session: Session): Session {
     let last = JSON.stringify(stateOf(session));
@@ -48,8 +51,8 @@ export function createEngines(make: (options: MakeOptions) => Session): Engines 
     sessions.set(session.id, {
       session,
       lastBusy: Date.now(),
-      retired: false,
-      held: false,
+      retired: new Set(),
+      held: heldAgain.delete(session.id),
       unsubscribe: () => {
         offState();
         offLive();
@@ -78,12 +81,14 @@ export function createEngines(make: (options: MakeOptions) => Session): Engines 
       }
       return track(make({ launch, resume: { sessionId, allowedTools, cut } }));
     },
-    attach: (sessionId, cwd, idle) => track(make({ attach: { sessionId, cwd, idle } })),
+    attach: (sessionId, cwd, idle, compact) => track(make({ attach: { sessionId, cwd, idle, ...(compact === undefined ? {} : { compact }) } })),
     get: (sessionId) => sessions.get(sessionId)?.session,
     stop,
-    retire(sessionId) {
-      const entry = sessions.get(sessionId);
-      if (entry !== undefined) entry.retired = true;
+    retire(sessionId, reason = 'engine') {
+      sessions.get(sessionId)?.retired.add(reason);
+    },
+    unretire(sessionId, reason) {
+      sessions.get(sessionId)?.retired.delete(reason);
     },
     hold(sessionId, held) {
       const entry = sessions.get(sessionId);
@@ -92,10 +97,11 @@ export function createEngines(make: (options: MakeOptions) => Session): Engines 
     sweep(now, shown) {
       const restart: string[] = [];
       for (const [sessionId, entry] of [...sessions]) {
-        if (entry.session.busy()) {
+        if (entry.session.busy() || entry.session.asking() || entry.session.hold() !== null) {
           entry.lastBusy = now;
-        } else if (entry.retired) {
+        } else if (entry.retired.size > 0) {
           restart.push(sessionId);
+          if (entry.held) heldAgain.add(sessionId);
           void stop(sessionId);
         } else if (shown.has(sessionId) || entry.held) {
           entry.lastBusy = now;

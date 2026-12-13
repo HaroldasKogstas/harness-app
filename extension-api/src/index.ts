@@ -34,15 +34,17 @@ import type {
 import type { LimitHitEvent, LimitHitView, LimitView, OpenFileOptions, SaveFileOptions } from '@harness/protocol';
 export type { OpenFileOptions, SaveFileOptions };
 import type { FillProgress, Per, SessionTotals, StackBy, SumsQuery, UsageRanks, UsageStats, UsageSums, WordSums, WordsQuery, WordTally } from '@harness/protocol/usage';
+import type { AgentSearch } from '@harness/protocol/agent-search';
 import type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet } from '@harness/protocol/search';
 export { sentFiles, toolSummary } from '@harness/protocol/tools';
 export { colorsVersion, onColors } from '@harness/protocol/color-scheme';
+export { AgentSearchHit as AgentSearchHitSchema, AgentSearchRun as AgentSearchRunSchema, idleAgentSearch, type AgentSearch, type AgentSearchHit, type AgentSearchRun } from '@harness/protocol/agent-search';
 export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, rangeBounds, parseQuery, searchKinds, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
 export type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet };
 import type { ChatTask, OpenAt, SubagentLane, ToolDetail, ToolFile, ToolResultPart } from '@harness/protocol/chat';
 import type { DiffCounts, DiffHunk, FileChange, SessionChanges, TurnChange } from '@harness/protocol/diffs';
 export { countsOf, parseGitDiff } from '@harness/protocol/diffs';
-export { limitName } from '@harness/protocol/usage';
+export { limitName, resetTime } from '@harness/protocol/usage';
 export { sortRows, ListSort, compareText, compareTextLoose, compareTextNatural, type SortValue } from '@harness/protocol/list-sort';
 export { showsInExplorer } from '@harness/protocol/executables';
 export { skippedFileEvent, skippedFolders } from '@harness/protocol/file-events';
@@ -224,7 +226,7 @@ export type McpServers = {
 export type SessionContext = {
   get(sessionId: string): Promise<ContextView | null>;
   detail(sessionId: string): Promise<ContextDetail | null>;
-  subscribe(listener: (sessionId: string) => void): () => void;
+  subscribe(listener: (sessionId: string, pointMoved: boolean) => void): () => void;
 };
 
 export type WorktreeFolder = { path: string; branch: string | null; main: boolean };
@@ -352,6 +354,7 @@ export type CoreServices = {
   repoLocks: RepoLocks;
   programs: Programs;
   claude: ClaudeAsk;
+  agentSearch: AgentSearch;
   system: SystemStats;
 };
 
@@ -489,6 +492,10 @@ export type DiffViewProps = {
   onLineMenu?(line: DiffLine, at: { x: number; y: number }): void;
 };
 
+export type ModelChipsProps = { setting: 'agentSearch' };
+
+export type AutoCompactProps = { sessionId: string; look: 'chip' | 'row' };
+
 export type UiApi<S = Shared> = {
   readonly name: string;
   call<A extends ActionName<S>>(action: A, input: ActionInput<S, A>): Promise<ActionOutput<S, A>>;
@@ -543,6 +550,8 @@ export type UiApi<S = Shared> = {
   Dialog: ComponentType<DialogProps>;
   ResizeEdge: ComponentType<ResizeEdgeProps>;
   DiffView: ComponentType<DiffViewProps>;
+  ModelChips: ComponentType<ModelChipsProps>;
+  AutoCompact: ComponentType<AutoCompactProps>;
   notice(text: string, actions?: readonly NoticeAction[], until?: Promise<unknown>): void;
   copy(text: string): void;
   saveDialog(options: SaveFileOptions): Promise<string | null>;

@@ -2,6 +2,7 @@ import { fileKind, type FilePart } from '@harness/protocol/draft';
 import { Icon } from '../icons.tsx';
 import { AudioPlayer } from './AudioPlayer.tsx';
 import { LazyImage } from './LazyImage.tsx';
+import { PictureRow } from './PictureRow.tsx';
 import { openImages } from './previews.tsx';
 
 export const attachmentUrl = (file: string): string => `/attachment?path=${encodeURIComponent(file)}`;
@@ -11,7 +12,7 @@ export function sizeText(bytes: number): string {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function FileStrip({ files, onRemove }: { files: readonly FilePart[]; onRemove?(index: number): void }) {
+export function FileStrip({ files, onRemove, row = false }: { files: readonly FilePart[]; onRemove?(index: number): void; row?: boolean }) {
   if (files.length === 0) return null;
   const images = files.filter((file) => fileKind(file) === 'image');
   const remove = (index: number, name: string) =>
@@ -20,9 +21,7 @@ export function FileStrip({ files, onRemove }: { files: readonly FilePart[]; onR
         <Icon name="x" className="size-2.5" />
       </button>
     );
-  return (
-    <div data-testid="file-strip" className="flex flex-wrap items-end gap-1.5">
-      {files.map((file, index) =>
+  const chips = files.map((file, index) =>
         fileKind(file) === 'image' ? (
           <span key={file.path} data-testid="file-thumb" title={file.name} className="relative flex">
             <button type="button" aria-label={`Open ${file.name}`} onMouseDown={(event) => event.preventDefault()} onClick={() => openImages(images.map((item) => ({ src: attachmentUrl(item.path), name: item.name })), images.indexOf(file))} className="flex">
@@ -44,7 +43,11 @@ export function FileStrip({ files, onRemove }: { files: readonly FilePart[]; onR
             {remove(index, file.name)}
           </span>
         ),
-      )}
+  );
+  if (row) return <PictureRow testId="file-strip" count={files.length} noun={images.length === files.length ? 'pictures' : 'files'}>{chips}</PictureRow>;
+  return (
+    <div data-testid="file-strip" className="flex flex-wrap items-end gap-1.5">
+      {chips}
     </div>
   );
 }

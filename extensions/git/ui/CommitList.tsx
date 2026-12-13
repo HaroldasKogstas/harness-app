@@ -714,7 +714,7 @@ export function CommitList(region: RegionProps) {
           data-testid="commit-row"
           data-sha={row.sha}
           style={style}
-          {...commitDrag(region, row)}
+          {...(repoData?.head.detached === true ? {} : commitDrag(region, row))}
           onMouseDown={(event) => {
             if (event.shiftKey) event.preventDefault();
           }}

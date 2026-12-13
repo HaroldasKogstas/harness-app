@@ -42,7 +42,7 @@ test('the tray follows a Session that needs you, Close hides the window and save
     harness = await launchWindow(instance, { HARNESS_ENGINE: path.join(repo, 'tools', 'fake-engine.ts') });
     const { app, page } = harness;
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
-    await expect.poll(() => trayLines(instance.dataDir).findLast((line) => line.event === 'tray')).toMatchObject({ needs: 1, needing: 1, overlay: '1' });
+    await expect.poll(() => trayLines(instance.dataDir).findLast((line) => line.event === 'tray')).toMatchObject({ needs: 1, needing: 1, overlay: '!' });
     expect(trayLines(instance.dataDir).some((line) => line.event === 'autostart-skipped')).toBe(true);
 
     const visible = (): Promise<boolean> => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible() ?? false);

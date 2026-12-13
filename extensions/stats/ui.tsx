@@ -44,12 +44,30 @@ function LimitCard({ limit, asOfHover = false }: { limit: Limit; asOfHover?: boo
       {limit.resetsAt === null ? null : <p className="text-muted">Resets {new Date(limit.resetsAt).toLocaleString()}</p>}
       {asOfHover ? null : <p className="text-faint">As of {new Date(limit.asOf).toLocaleString()}</p>}
       {limit.applies !== false && limit.percent >= 100 ? (
-        <p className="text-acc">Limit reached</p>
+        <p className="text-red">Limit reached</p>
       ) : limit.forecast === null ? null : limit.forecast.reachesAt === null ? (
         <p className="text-muted">Forecast: {Math.round(limit.forecast.percentAtReset)}% at the reset</p>
       ) : limit.forecast.reachesAt > Date.now() ? (
         <p className="text-acc">Reaches the limit at {new Date(limit.forecast.reachesAt).toLocaleString()}</p>
       ) : null}
+    </div>
+  );
+}
+
+function LimitCards({ limits, asOfHover = false }: { limits: Limit[]; asOfHover?: boolean }) {
+  const weekly = limits.filter((limit) => limit.limit.startsWith('seven_day'));
+  const rest = limits.filter((limit) => !limit.limit.startsWith('seven_day'));
+  return (
+    <div className="flex flex-col gap-3">
+      {[weekly, rest]
+        .filter((row) => row.length > 0)
+        .map((row) => (
+          <div key={row[0]?.limit} className="flex flex-wrap gap-3">
+            {row.map((limit) => (
+              <LimitCard key={limit.limit} limit={limit} asOfHover={asOfHover} />
+            ))}
+          </div>
+        ))}
     </div>
   );
 }
@@ -97,11 +115,7 @@ export default defineUi(shared, (api) => {
       <section aria-label="Limits" className="pane flex flex-col gap-3 p-4">
         <h2 className="type-module-title">Limits</h2>
         {read === undefined ? <api.Wait text="Reading the Limit readings…" /> : limits.length === 0 ? <p className="text-muted">No Limit reading yet.</p> : null}
-        <div className="flex flex-wrap gap-3">
-          {limits.map((limit) => (
-            <LimitCard key={limit.limit} limit={limit} />
-          ))}
-        </div>
+        <LimitCards limits={limits} />
       </section>
     );
   }
@@ -749,11 +763,7 @@ export default defineUi(shared, (api) => {
     return (
       <div className="flex cursor-pointer flex-col gap-3" onClick={open}>
         {read === undefined ? <api.Wait text="Reading the Limit readings…" /> : null}
-        <div className="flex flex-wrap gap-3">
-          {limits.map((limit) => (
-            <LimitCard key={limit.limit} limit={limit} asOfHover />
-          ))}
-        </div>
+        <LimitCards limits={limits} asOfHover />
         <Activity summary={api.useData('summary')} />
         <button type="button" className="btn btn-plain self-start text-muted" onClick={(event) => (event.stopPropagation(), open())}>
           Open the Stats page

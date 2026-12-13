@@ -1,40 +1,65 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { replaceFile } from '@harness/protocol/files';
-import type { SlashCommand } from '@harness/protocol/slash';
+import { commandFolder, type SlashCommand } from '@harness/protocol/slash';
 import { callEach } from './listeners.ts';
 
-export type CommandList = { set(commands: readonly SlashCommand[]): void; all(): SlashCommand[]; subscribe(listener: (commands: SlashCommand[]) => void): () => void };
+export type CommandList = {
+  set(folder: string, commands: readonly SlashCommand[]): void;
+  all(): SlashCommand[];
+  folders(): Record<string, SlashCommand[]>;
+  has(folder: string): boolean;
+  subscribe(listener: (commands: SlashCommand[], folder: string) => void): () => void;
+};
 
 const fileName = 'engine-commands.json';
+const foldersFileName = 'engine-folder-commands.json';
+const keptFolders = 20;
 
-function stored(file: string): SlashCommand[] {
+function rowsOf(rows: unknown): SlashCommand[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: Partial<SlashCommand> | null) => (typeof row?.name === 'string' ? [{ name: row.name, description: String(row.description ?? ''), argumentHint: String(row.argumentHint ?? ''), ...(row.builtin === true ? { builtin: true } : {}) }] : []));
+}
+
+function read(file: string | null): unknown {
+  if (file === null) return null;
   try {
-    const rows: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!Array.isArray(rows)) return [];
-    return rows.flatMap((row: Partial<SlashCommand> | null) => (typeof row?.name === 'string' ? [{ name: row.name, description: String(row.description ?? ''), argumentHint: String(row.argumentHint ?? '') }] : []));
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
-    return [];
+    return null;
   }
+}
+
+function write(file: string | null, value: unknown): void {
+  if (file === null) return;
+  try {
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(value)}\n`);
+    replaceFile(temp, file);
+  } catch {}
 }
 
 export function createCommandList(dataDir?: string): CommandList {
   const file = dataDir === undefined ? null : path.join(dataDir, fileName);
-  let commands: SlashCommand[] = file === null ? [] : stored(file);
-  const listeners = new Set<(commands: SlashCommand[]) => void>();
+  const foldersFile = dataDir === undefined ? null : path.join(dataDir, foldersFileName);
+  let commands = rowsOf(read(file));
+  const stored = read(foldersFile);
+  const byFolder = new Map(stored !== null && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).map(([key, rows]) => [key, rowsOf(rows)] as const) : []);
+  const listeners = new Set<(commands: SlashCommand[], folder: string) => void>();
   return {
-    set(next) {
-      commands = next.map(({ name, description, argumentHint }) => ({ name, description, argumentHint }));
-      if (file !== null) {
-        try {
-          const temp = `${file}.${process.pid}.tmp`;
-          fs.writeFileSync(temp, `${JSON.stringify(commands)}\n`);
-          replaceFile(temp, file);
-        } catch {}
-      }
-      callEach(listeners, [commands]);
+    set(folder, next) {
+      commands = rowsOf(next);
+      const key = commandFolder(folder);
+      byFolder.delete(key);
+      byFolder.set(key, commands);
+      for (const old of byFolder.keys()) if (byFolder.size > keptFolders) byFolder.delete(old);
+      write(file, commands);
+      write(foldersFile, Object.fromEntries(byFolder));
+      callEach(listeners, [commands, key]);
     },
     all: () => commands,
+    folders: () => Object.fromEntries(byFolder),
+    has: (folder) => byFolder.has(commandFolder(folder)),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

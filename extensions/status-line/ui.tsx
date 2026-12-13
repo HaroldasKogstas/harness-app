@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
-import { defineUi, type MenuEntry, type ModuleProps } from '@harness/extension-api';
+import { defineUi, resetTime, type MenuEntry, type ModuleProps } from '@harness/extension-api';
 import { countNames, countOption, countsOf, countWords, formatCost, formatDuration, formatPercent, formatTokens, formatWindow, formatWords, shortCountNames } from './format.ts';
 import { shared, usageViews, type LimitReading, type UsageView } from './shared.ts';
 
@@ -69,8 +69,6 @@ function forecastOf(reading: LimitReading, now: number): string | null {
 
 const limitTitle = (reading: LimitReading, now: number): string =>
   [`As of ${new Date(reading.asOf).toLocaleString()}`, reading.resetsAt === null ? null : `Resets ${new Date(reading.resetsAt).toLocaleString()}`, forecastOf(reading, now)].filter((line) => line !== null).join('\n');
-
-const resetTime = (resetsAt: number, now: number): string => new Date(resetsAt).toLocaleString(undefined, resetsAt - now < day ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
 function useNow(everyMs: number, on = true): number {
   const [now, setNow] = useState(Date.now());
@@ -339,7 +337,7 @@ export default defineUi(shared, (api) => {
             <span>{`in ${leftOf(value.resetsAt, now)}`}</span>
           </span>
         )}
-        {forecast !== null && <span className="text-[11.5px] text-muted">{forecast}</span>}
+        {forecast !== null && <span className={`text-[11.5px] ${value.percent >= 100 ? 'text-red' : 'text-muted'}`}>{forecast}</span>}
       </button>
     );
   }

@@ -135,6 +135,7 @@ function answer(line: Line): void {
     const recorded = subtypeOf(line) === 'rewind_files' ? { canRewind: true, filesChanged: [] } : subtypeOf(line) === 'initialize' ? { ...(((initRecord?.line.response as Line | undefined)?.response as Line | undefined) ?? {}), models: engineModels } : subtypeOf(line) === 'get_context_usage' ? contextUsage() : subtypeOf(line) === 'mcp_status' ? mcpStatus() : subtypeOf(line) === 'get_task_output' ? taskOutput() : {};
     const redelivery = subtypeOf(line) === 'initialize' ? { pending_permission_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'can_use_tool'), pending_user_dialog_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'request_user_dialog'), pending_elicitation_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'elicitation') } : {};
     write({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: recorded, ...redelivery } });
+    if (subtypeOf(line) === 'initialize') write({ type: 'system', subtype: 'background_tasks_changed', tasks: [], uuid: randomUUID(), session_id: sessionId });
   }
   if (line.type === 'control_response') pending.delete((line.response as Line | undefined)?.request_id);
 }
@@ -192,6 +193,30 @@ function appendTranscript(line: Line, own = false): void {
   }
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.appendFileSync(transcript, `${JSON.stringify(out)}\n`);
+}
+
+if (ephemeral && process.argv.includes('--fork-session')) {
+  const flag = (name: string): string | null => process.argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null;
+  const file = path.join(claudeDir, 'fake-side-delay.txt');
+  const delay = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0;
+  fs.appendFileSync(path.join(claudeDir, 'fake-side-runs.jsonl'), `${JSON.stringify(process.argv.slice(2))}\n`);
+  readline
+    .createInterface({ input: process.stdin })
+    .on('line', (text) => {
+      const line = JSON.parse(text) as Line;
+      if (line.type !== 'user') return answer(line);
+      const content = (line.message as Line | undefined)?.content;
+      const prompt = typeof content === 'string' ? content : Array.isArray(content) ? content.map((block) => String((block as Line).text ?? '')).join('') : '';
+      const question = prompt.split('Side question: ').at(-1) ?? '';
+      const earlier = prompt.split('Earlier side question: ').length - 1;
+      const model = flag('--model') ?? 'claude-fake-model';
+      setTimeout(() => {
+        write({ type: 'system', subtype: 'init', session_id: sessionId, cwd, model, tools: [], mcp_servers: [], permissionMode: 'default', apiKeySource: 'none', slash_commands: [], output_style: 'default', uuid: randomUUID() });
+        write({ type: 'result', subtype: 'success', is_error: false, result: `**Side run answer** to: ${question}\n\n- It ran on ${model} with ${flag('--effort') ?? 'the default'} effort.\n- It saw ${earlier} earlier side questions.`, session_id: sessionId, duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], uuid: randomUUID() });
+      }, delay);
+    })
+    .on('close', () => process.exit(0));
+  await new Promise(() => {});
 }
 
 if (answerOnly) {

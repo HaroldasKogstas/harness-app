@@ -5,10 +5,10 @@ const UsageView = z.enum(['five-hour', 'fable-five-hour', 'weekly', 'fable-weekl
 export type UsageView = z.output<typeof UsageView>;
 
 export const usageViews: ReadonlyArray<{ id: UsageView; limit: string; name: string }> = [
-  { id: 'five-hour', limit: 'five_hour', name: '5-hour' },
-  { id: 'fable-five-hour', limit: 'five_hour_fable', name: 'Fable 5-hour' },
   { id: 'weekly', limit: 'seven_day', name: 'Weekly' },
   { id: 'fable-weekly', limit: 'seven_day_fable', name: 'Fable weekly' },
+  { id: 'five-hour', limit: 'five_hour', name: '5-hour' },
+  { id: 'fable-five-hour', limit: 'five_hour_fable', name: 'Fable 5-hour' },
 ];
 
 export const shared = defineShared({

@@ -19,6 +19,11 @@ function skippedText(item: ChatRow | WorkItem): string | null {
     case 'notice':
     case 'message':
       return item.text;
+    case 'question':
+      return [
+        ...item.questions.flatMap((asked) => [asked.header, asked.question, ...asked.options.flatMap((option) => [option.label, option.description]), asked.answer?.text ?? '', asked.answer?.note ?? '']),
+        item.note ?? '',
+      ].join('\n');
     default:
       return null;
   }

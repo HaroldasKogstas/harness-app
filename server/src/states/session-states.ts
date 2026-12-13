@@ -133,7 +133,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     if (harness !== undefined) {
       const needs = harness.wait ?? (harness.error ? { kind: 'error' as const, detail: null } : harness.cutOff ? { kind: 'cut-off' as const, detail: null } : null);
       const state = needs !== null ? 'needs-you' : harness.running ? 'running' : 'idle';
-      const base: SessionState = { state, needs, tasks: harness.tasks > 0 && !harness.running, busy: (harness.running && harness.wait === null) || harness.tasks > 0, turnEnd: harness.turnEnd };
+      const base: SessionState = { state, needs, tasks: harness.tasks > 0 && !harness.running, busy: (harness.running && harness.wait === null) || harness.tasks > 0, turnEnd: harness.turnEnd ?? tails.get(sessionId)?.turnEnd ?? null };
       return harness.limitWait === null ? base : { ...base, limitWait: harness.limitWait, ...(harness.limitName === null ? {} : { limitName: harness.limitName }) };
     }
     const tail = tails.get(sessionId);

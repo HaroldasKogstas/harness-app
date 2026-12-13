@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readApplies, readRunning, startCommand } from '@harness/protocol/builds';
+import { readWhatsNewRecord } from '@harness/protocol/changelog';
 import { loadConfig, systemTool, type HarnessConfig } from '@harness/protocol/config';
 import { createLineSplitter } from '@harness/protocol/lines';
 import { hostLine, parseHostLine, usageRunPrefix, type PipeMessage } from '@harness/protocol/pipe';
@@ -1271,11 +1272,13 @@ describe('Update', () => {
     expect(await stateOf(window)).toMatchObject({ running: true, step: 'fetch' });
     expect(await stateOf(window)).toMatchObject({ running: false, step: null, last: { ok: true, text: 'Updated to build 1.' } });
     expect(fs.readFileSync(path.join(repo, 'ran.txt'), 'utf8')).toBe('yes');
+    expect(readWhatsNewRecord(config.dataDir)).toEqual({ from: { commit: expect.any(String) }, build: 1 });
 
     script = "console.log('Update step: packages'); setTimeout(() => { console.log('npm install failed:'); console.log('npm ERR! made up'); process.exitCode = 1 }, 300)";
     window.send(hostLine({ __host: 'update' }));
     expect(await stateOf(window)).toMatchObject({ running: true, step: 'fetch' });
     expect(await stateOf(window)).toMatchObject({ running: true, step: 'packages' });
     expect(await stateOf(window)).toMatchObject({ running: false, last: { ok: false, text: 'npm install failed:\nnpm ERR! made up' } });
+    expect(readWhatsNewRecord(config.dataDir)).toBeNull();
   });
 });

@@ -75,13 +75,23 @@ export function textsOf(content: unknown): string[] {
   });
 }
 
-export const wordsRule = 2;
+export const wordsRule = 3;
 
 const systemText = /\s*<system-reminder>[\s\S]*?<\/system-reminder>\s*/g;
 
 export function promptWords(content: unknown): { words: number; chars: number } {
   const counts = textsOf(content).flatMap((text) => text.split(systemText).map(countText));
   return { words: counts.reduce((sum, item) => sum + item.words, 0), chars: counts.reduce((sum, item) => sum + item.chars, 0) };
+}
+
+const commandName = /<command-name>([\s\S]*?)<\/command-name>/;
+const commandArgs = /<command-args>([\s\S]*?)<\/command-args>/;
+
+export function commandWords(content: unknown): { words: number; chars: number } {
+  const text = textsOf(content).join('\n');
+  const name = commandName.exec(text)?.[1]?.trim() ?? '';
+  const args = commandArgs.exec(text)?.[1]?.trim() ?? '';
+  return countText(args === '' ? name : `${name} ${args}`);
 }
 
 function timeOf(line: Line): number | null {
@@ -190,6 +200,8 @@ export function rowsOf(lines: readonly Line[], file: TranscriptFile, agentType: 
       if (typeof toolUseId === 'string') rows.changedLines.push({ toolUseId, added, removed });
     } else if ((line.kind === 'prompt' || line.kind === 'queued-prompt') && file.kind === 'transcript' && !ping) {
       rows.prompts.push({ uuid: line.uuid, sessionId, time: timeOf(line), ...promptWords(line.content) });
+    } else if (line.kind === 'command' && file.kind === 'transcript' && !ping) {
+      rows.prompts.push({ uuid: `command:${line.uuid}`, sessionId, time: timeOf(line), ...commandWords(line.content) });
     } else if (line.kind === 'compaction') {
       rows.compactions.push({ uuid: line.uuid, sessionId, time: timeOf(line), trigger: textOrNull(line.compactMetadata?.trigger) });
     } else if (line.kind === 'api-error') {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { defaultActivityPhrases, defaultKeepGoingPrompt, defaultRail, defaultRailLayout, defaultStatusLine, Settings, stepPanelZoom, stepZoom, zoomFactor } from './settings.ts';
+import { agentsVideoOn, defaultActivityPhrases, defaultKeepGoingPrompt, defaultRail, defaultRailLayout, defaultStatusLine, Settings, stepPanelZoom, stepZoom, zoomFactor } from './settings.ts';
 
 test('gives the default of each key that settings.json does not give', () => {
   expect(Settings.parse({})).toEqual({
@@ -48,6 +48,7 @@ test('gives the default of each key that settings.json does not give', () => {
     defaultModel: 'last-used',
     defaultEffort: 'last-used',
     defaultPermissionMode: 'last-used',
+    autoCompactWindow: 'auto',
     defaultShell: 'powershell',
     riderPath: null,
     keepGoingMinutes: 10,
@@ -56,14 +57,24 @@ test('gives the default of each key that settings.json does not give', () => {
     keepWarmMinutes: 55,
     sessionNames: true,
     sessionNameModel: 'haiku',
+    agentSearch: { model: 'sonnet', effort: 'medium' },
     updateCheck: 'day',
     updateCheckAtStart: true,
     extensionSettings: {},
   });
 });
 
+test('the Agents running video follows the Thinking video while settings.json gives no value, and a value of the user wins', () => {
+  expect(Settings.parse({}).agentsVideo).toBeUndefined();
+  expect(agentsVideoOn(Settings.parse({}))).toBe(true);
+  expect(agentsVideoOn(Settings.parse({ thinkingVideo: 'off' }))).toBe(false);
+  expect(agentsVideoOn(Settings.parse({ thinkingVideo: 'block' }))).toBe(true);
+  expect(agentsVideoOn(Settings.parse({ thinkingVideo: 'off', agentsVideo: true }))).toBe(true);
+  expect(agentsVideoOn(Settings.parse({ thinkingVideo: 'background', agentsVideo: false }))).toBe(false);
+});
+
 test('the rail layout is a list of columns, and an old flat list becomes the right column with the Map in a new left column', () => {
-  expect(defaultRailLayout).toEqual([['flame-chart.flame', 'pulse-line.chart', 'lot-map.map', 'status-line.usage'], defaultRail]);
+  expect(defaultRailLayout).toEqual([['flame-chart.flame', 'pulse-line.chart', 'lot-map.map', 'system-monitor.memory-panel', 'system-monitor.network-panel'], defaultRail]);
   expect(Settings.parse({ railLayout: [['session-rail.mcp'], ['lot-map.map', 'session-rail.context']] }).railLayout).toEqual([['session-rail.mcp'], ['lot-map.map', 'session-rail.context']]);
   expect(Settings.parse({ railLayout: ['session-rail.outputs', 'session-rail.context'] }).railLayout).toEqual([['lot-map.map'], ['session-rail.outputs', 'session-rail.context']]);
   expect(Settings.safeParse({ railLayout: [[], [], [], [], [], [], []] }).success).toBe(false);

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type { BackgroundKind, ChatActivity, ChatBackgroundTask, ChatLive, ChatTask, ChatToolCall, ChatTurn, ChatWaiting } from '@harness/protocol/chat';
+import type { BackgroundKind, ChatActivity, ChatBackgroundTask, ChatLive, ChatQuestion, ChatTask, ChatToolCall, ChatTurn, ChatWaiting } from '@harness/protocol/chat';
 import { Spinner } from '../Spinner.tsx';
-import { ThinkingVideo } from '../GlyphWater.tsx';
+import type { ThinkingVideo as ThinkingVideoPlace } from '@harness/protocol/settings';
+import { VideoSwap, type VideoName } from '../GlyphWater.tsx';
 import { BusyButton } from '../Wait.tsx';
 import { usePopup } from '../popups.ts';
 import { formatDuration, formatTokens, oneLine } from './format.ts';
@@ -19,10 +20,13 @@ export type TaskActions = { open(task: ChatBackgroundTask): void; stop?(task: Ch
 export function activityOf(turn: ChatTurn, overlay: ChatLive | null, tasks: readonly ChatTask[]): ChatActivity | null {
   const calls = overlay === null ? turn.work.filter((item): item is ChatToolCall => item.kind === 'tool' && item.result === null && !item.error) : [];
   const newest = calls.at(-1);
+  const asked = overlay === null ? turn.work.findLast((item): item is ChatQuestion => item.kind === 'question' && item.state === 'waits') : undefined;
   const activity =
     overlay?.activity ??
     (newest === undefined
-      ? null
+      ? asked === undefined
+        ? null
+        : { text: `Waits for your answer: ${asked.questions[0]?.question ?? ''}`, since: asked.time === null ? null : Date.parse(asked.time) }
       : { text: `${newest.activity ?? [newest.label, newest.argument].filter((part) => part !== '').join(' ')}${calls.length > 1 ? ` +${calls.length - 1}` : ''}`, since: newest.time === null ? null : Date.parse(newest.time) });
   const task = tasks.find((item) => item.status === 'in_progress');
   return activity ?? (task === undefined ? null : { text: task.active || task.subject, since: null });
@@ -33,6 +37,11 @@ export function activityState(turn: ChatTurn | null, overlay: ChatLive | null, t
   const started = overlay?.startedAt ?? (turn.started === null ? null : Date.parse(turn.started));
   if (overlay?.waiting != null) return { kind: 'waiting', waiting: overlay.waiting, started };
   return { kind: 'turn', key: String(started ?? turn.id), started, activity: activityOf(turn, overlay, tasks), tokens: overlay?.outputTokens ?? null, compacting: overlay?.compacting === true };
+}
+
+export function videoOf(thinking: ThinkingVideoPlace, agentsVideo: boolean, state: ActivityState | null, agents: boolean): { place: 'background' | 'block'; clip: VideoName } | null {
+  if (agentsVideo && agents) return { place: thinking === 'block' ? 'block' : 'background', clip: 'agents' };
+  return thinking === 'off' || state?.kind !== 'turn' ? null : { place: thinking, clip: 'thinking' };
 }
 
 export function pickPhrase(phrases: readonly string[], previous: string | null, random = Math.random): string | null {
@@ -155,7 +164,7 @@ function BackgroundList({ tasks, now, actions, onClose, list }: { tasks: readonl
   );
 }
 
-export function ActivityLine({ state, phrases, background = [], actions = { open: () => {} }, video = false }: { state: ActivityState | null; phrases: readonly string[]; background?: readonly ChatBackgroundTask[]; actions?: TaskActions; video?: boolean }) {
+export function ActivityLine({ state, phrases, background = [], actions = { open: () => {} }, video = null }: { state: ActivityState | null; phrases: readonly string[]; background?: readonly ChatBackgroundTask[]; actions?: TaskActions; video?: VideoName | null }) {
   const phrase = usePhrase(phrases, state?.kind === 'turn' && !state.compacting ? state.key : null);
   const now = useNow(state !== null);
   const [listOpen, setListOpen] = useState(false);
@@ -177,9 +186,9 @@ export function ActivityLine({ state, phrases, background = [], actions = { open
   const wrap = (line: ReactNode) => (
     <div ref={frameRef} className="relative">
       {popup}
-      {video && state.kind === 'turn' && (
+      {video !== null && (
         <div data-testid="thinking-video-block" className="glyph-water-late relative mb-1 h-[200px] overflow-hidden rounded-[3px] border border-line">
-          <ThinkingVideo block />
+          <VideoSwap clip={video} block />
         </div>
       )}
       {line}

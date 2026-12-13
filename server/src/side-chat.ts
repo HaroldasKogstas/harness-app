@@ -1,19 +1,22 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { GuardAnswer } from '@harness/protocol/sessions';
-import { sideHistoryMax, type SideChatEntry, type SideChatView } from '@harness/protocol/side-chat';
+import { sessionPick, sideHistoryMax, type SideChatEntry, type SideChatView, type SidePick } from '@harness/protocol/side-chat';
 import { callEach } from './listeners.ts';
 
 export type SidePair = { question: string; response: string };
 
-export type SideAnswer = { response: string; synthetic: boolean } | null;
+export type SideAnswer = { response: string; synthetic: boolean; model?: string } | null;
 
 export type SideRun = (history: readonly SidePair[], signal: AbortSignal) => Promise<SideAnswer>;
 
 export type SideChat = {
   view(sessionId: string): SideChatView;
-  ask(sessionId: string, question: string, run: SideRun): Promise<void>;
+  ask(sessionId: string, question: string, run: SideRun, label?: SidePick): Promise<void>;
   stop(sessionId: string): void;
   clear(sessionId: string): void;
+  pick(sessionId: string): SidePick;
+  setPick(sessionId: string, pick: SidePick): void;
+  record(sessionId: string): { entries: SideChatEntry[]; running: { question: string; since: number } | null };
   subscribe(listener: (sessionId: string, view: SideChatView) => void): () => void;
 };
 
@@ -42,26 +45,40 @@ export function sideRefusal(answer: GuardAnswer, known: { engine: boolean; liste
 }
 
 export function openSideChat({ db, now = Date.now }: { db: DatabaseSync; now?: () => number }): SideChat {
-  const select = db.prepare('SELECT id, question, answer, error, asked_at FROM side_chat WHERE session_id = ? ORDER BY id');
-  const insert = db.prepare('INSERT INTO side_chat (session_id, question, answer, error, asked_at) VALUES (?, ?, ?, ?, ?)');
-  const remove = db.prepare('DELETE FROM side_chat WHERE session_id = ?');
+  const select = db.prepare('SELECT id, question, answer, error, asked_at, model, effort FROM side_chat WHERE session_id = ? AND id > ? ORDER BY id');
+  const insert = db.prepare('INSERT INTO side_chat (session_id, question, answer, error, asked_at, model, effort) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const last = db.prepare('SELECT MAX(id) AS id FROM side_chat WHERE session_id = ?');
+  const thread = db.prepare('SELECT model, effort, cleared_after FROM side_chat_threads WHERE session_id = ?');
+  const savePick = db.prepare('INSERT INTO side_chat_threads (session_id, model, effort) VALUES (?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET model = excluded.model, effort = excluded.effort');
+  const saveCleared = db.prepare('INSERT INTO side_chat_threads (session_id, cleared_after) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET cleared_after = excluded.cleared_after');
   const running = new Map<string, { question: string; since: number; controller: AbortController }>();
   const listeners = new Set<(sessionId: string, view: SideChatView) => void>();
 
   const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
-  function entries(sessionId: string): SideChatEntry[] {
-    return select.all(sessionId).map((row) => ({ id: Number(row.id), question: String(row.question), answer: text(row.answer), error: text(row.error), at: Number(row.asked_at) }));
+  const clearedAfter = (sessionId: string): number => Number(thread.get(sessionId)?.cleared_after ?? 0);
+
+  function pick(sessionId: string): SidePick {
+    const row = thread.get(sessionId);
+    return row === undefined ? sessionPick : { model: text(row.model), effort: text(row.effort) };
+  }
+
+  function entries(sessionId: string, after = clearedAfter(sessionId)): SideChatEntry[] {
+    return select.all(sessionId, after).map((row) => ({ id: Number(row.id), question: String(row.question), answer: text(row.answer), error: text(row.error), at: Number(row.asked_at), model: text(row.model), effort: text(row.effort) }));
+  }
+
+  function runningOf(sessionId: string): { question: string; since: number } | null {
+    const run = running.get(sessionId);
+    return run === undefined ? null : { question: run.question, since: run.since };
   }
 
   function view(sessionId: string): SideChatView {
-    const run = running.get(sessionId);
-    return { entries: entries(sessionId), running: run === undefined ? null : { question: run.question, since: run.since } };
+    return { entries: entries(sessionId), running: runningOf(sessionId), pick: pick(sessionId) };
   }
 
   const publish = (sessionId: string): void => callEach(listeners, [sessionId, view(sessionId)]);
 
-  async function ask(sessionId: string, question: string, run: SideRun): Promise<void> {
+  async function ask(sessionId: string, question: string, run: SideRun, label: SidePick = sessionPick): Promise<void> {
     if (running.has(sessionId)) return;
     const history = entries(sessionId)
       .flatMap((entry) => (entry.answer === null ? [] : [{ question: entry.question, response: entry.answer }]))
@@ -72,16 +89,18 @@ export function openSideChat({ db, now = Date.now }: { db: DatabaseSync; now?: (
     publish(sessionId);
     let answer: string | null = null;
     let error: string | null = null;
+    let model = label.model;
     try {
       const result = await run(history, controller.signal);
       if (result === null || result.synthetic || result.response.trim() === '') error = noAnswerText;
       else answer = result.response;
+      model = result?.model ?? model;
     } catch (caught) {
       error = controller.signal.aborted ? stoppedText : sideErrorText(caught);
     }
     if (running.get(sessionId)?.controller !== controller) return;
     running.delete(sessionId);
-    insert.run(sessionId, question, answer, error, since);
+    insert.run(sessionId, question, answer, error, since, model, label.effort);
     publish(sessionId);
   }
 
@@ -95,8 +114,17 @@ export function openSideChat({ db, now = Date.now }: { db: DatabaseSync; now?: (
       const run = running.get(sessionId);
       running.delete(sessionId);
       run?.controller.abort();
-      remove.run(sessionId);
+      if (run !== undefined) insert.run(sessionId, run.question, null, stoppedText, run.since, null, null);
+      saveCleared.run(sessionId, Number(last.get(sessionId)?.id ?? 0));
       publish(sessionId);
+    },
+    pick,
+    setPick(sessionId, next) {
+      savePick.run(sessionId, next.model, next.effort);
+      publish(sessionId);
+    },
+    record(sessionId) {
+      return { entries: entries(sessionId, 0), running: runningOf(sessionId) };
     },
     subscribe(listener) {
       listeners.add(listener);

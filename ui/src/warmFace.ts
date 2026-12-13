@@ -19,7 +19,8 @@ export function countdown(ms: number): string {
 const shortStates: ReadonlyArray<readonly [RegExp, string]> = [
   [/session works/i, 'after this Turn'],
   [/cache is cold/i, 'cache cold'],
-  [/auto-compaction/i, 'context full'],
+  [/did not report/i, 'point unknown'],
+  [/auto-compact/i, 'context full'],
   [/limit|% or more/i, 'limit'],
   [/your answer/i, 'waits for you'],
   [/quit waits/i, 'quit waits'],
@@ -35,7 +36,7 @@ export const blockedState = (reason: string): string => shortStates.find(([patte
 
 export type WarmFace = { on: boolean; lead: string; end: string; tone: 'faint' | 'urgent' | 'on' | 'blocked'; hover: string; wait: number | null };
 
-function nextChange(left: number): number | null {
+export function nextChange(left: number): number | null {
   if (left <= 0) return null;
   const step = left > hourMs ? 60_000 : 1000;
   return left % step || step;

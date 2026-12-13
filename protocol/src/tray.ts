@@ -2,7 +2,7 @@ import type { TaskbarLook } from './settings.ts';
 
 export type TrayState = { running: number; needs: number; needing: Array<{ sessionId: string; name: string }>; muted?: boolean; unread?: number; animation?: TaskbarLook };
 
-export type TaskbarBadge = { kind: 'count'; label: string; description: string } | null;
+export type TaskbarBadge = { kind: 'needs' | 'count'; label: string; description: string } | null;
 
 export const emptyTray: TrayState = { running: 0, needs: 0, needing: [] };
 
@@ -18,6 +18,7 @@ export function trayDot(state: TrayState): 'needs' | 'running' | null {
 }
 
 export function taskbarBadge(state: TrayState): TaskbarBadge {
+  if (state.needs > 0) return { kind: 'needs', label: '!', description: `${state.needs} ${state.needs === 1 ? 'needs' : 'need'} you` };
   const unread = state.unread ?? 0;
   return unread > 0 ? { kind: 'count', label: unread > 9 ? '9+' : String(unread), description: `${unread} unread` } : null;
 }

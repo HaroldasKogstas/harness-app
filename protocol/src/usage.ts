@@ -84,3 +84,15 @@ export function limitName(kind: string): string {
   const scoped = /^seven_day_([a-z0-9]+)$/.exec(limit)?.[1];
   return limitNames[limit] ?? (scoped === undefined ? limit : `Weekly limit, ${scoped.charAt(0).toUpperCase()}${scoped.slice(1)}`);
 }
+
+const dayStart = (at: number): number => new Date(at).setHours(0, 0, 0, 0);
+
+export function resetTime(at: number, now: number): string {
+  const date = new Date(at);
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const days = Math.round((dayStart(at) - dayStart(now)) / 86_400_000);
+  if (days === 0) return `today ${time}`;
+  if (days === 1) return `tomorrow ${time}`;
+  if (days > 1 && days < 7) return `${date.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+  return `${date.toLocaleDateString([], { month: 'short', day: 'numeric', ...(date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) })} ${time}`;
+}

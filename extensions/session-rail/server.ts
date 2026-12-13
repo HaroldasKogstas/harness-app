@@ -28,9 +28,10 @@ export default defineServer(shared, (api) => {
     api.changed('environment', sessionId);
     api.changed('context', sessionId);
   });
-  core.context.subscribe((sessionId) => {
+  core.context.subscribe((sessionId, pointMoved) => {
     api.changed('context', sessionId);
     api.changed('mcp', sessionId);
+    if (pointMoved) api.changed('contextDetail', sessionId);
   });
   core.mcp.subscribe((sessionId) => api.changed('mcp', sessionId));
   core.tasks.subscribe((sessionId) => api.changed('tasks', sessionId));

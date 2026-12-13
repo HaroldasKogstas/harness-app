@@ -262,7 +262,7 @@ export async function checkoutRef(region: RegionProps, ref: string, kind: Checko
   const local = kind === 'remote' ? (remoteOf(refs, name)?.branch ?? name) : name;
   const branch = refs?.branches.find((item) => item.name === local);
   if (branch?.worktree != null) {
-    await openWorktreeTab(region, branch.worktree);
+    if (await confirm(plans3.openWorktree(local))) await openWorktreeTab(region, branch.worktree);
     return;
   }
   if (kind === 'remote' && branch !== undefined && branch.sha !== remoteSha(refs, name)) {

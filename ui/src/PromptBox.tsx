@@ -10,9 +10,12 @@ import { usePopup } from './popups.ts';
 import type { HistoryEntry, HistoryScope, SearchEntry } from '@harness/protocol/history';
 import { found, HistorySearch, nextScope } from './HistorySearch.tsx';
 import { commandMarks, completed, menuQuery, menuRows, SlashMenu, type MenuCommand, type MenuQuery } from './SlashMenu.tsx';
+import { argMarks, argQuery, argRows, argTaken, type ArgQuery } from './commandArgs.ts';
+import { ArgMenu } from './ArgMenu.tsx';
 import { mentioned, MentionMenu, mentionQuery, mentionRows, type MentionQuery } from './MentionMenu.tsx';
 import { mentionPattern, type MentionItem } from '@harness/protocol/mentions';
 import { Wait } from './Wait.tsx';
+import { editorCap } from './promptHeight.ts';
 
 const draftSaveMs = 500;
 
@@ -45,21 +48,25 @@ function atomsOf(root: HTMLElement): Atom[] {
 }
 
 const commandHighlight = 'prompt-command';
+const argHighlight = 'prompt-arg';
 const painted = new Map<HTMLElement, Range[]>();
+const argPainted = new Map<HTMLElement, Range[]>();
 
 function repaint(): void {
   if (typeof CSS === 'undefined' || !('highlights' in CSS)) return;
-  const ranges = [...painted.values()].flat();
-  if (ranges.length === 0) CSS.highlights.delete(commandHighlight);
-  else CSS.highlights.set(commandHighlight, new Highlight(...ranges));
+  for (const [name, map] of [[commandHighlight, painted], [argHighlight, argPainted]] as const) {
+    const ranges = [...map.values()].flat();
+    if (ranges.length === 0) CSS.highlights.delete(name);
+    else CSS.highlights.set(name, new Highlight(...ranges));
+  }
 }
 
 function paintCommands(root: HTMLElement, commands: readonly MenuCommand[], on: boolean): void {
   const atoms = atomsOf(root);
   const text = on ? atoms.map((atom) => (atom.node.nodeType === Node.TEXT_NODE ? (atom.node.textContent ?? '') : atom.node.nodeName === 'BR' ? '\n' : '\uFFFC')).join('') : '';
   const marks = on ? commandMarks(text, commands) : [];
-  const before = painted.get(root) ?? [];
-  if (marks.length === 0 && before.length === 0) return;
+  const args = on ? argMarks(text, commands) : [];
+  if (marks.length === 0 && args.length === 0 && !painted.has(root) && !argPainted.has(root)) return;
   const place = (at: number, end: boolean): [Node, number] | null => {
     let left = at;
     for (const atom of atoms) {
@@ -68,17 +75,21 @@ function paintCommands(root: HTMLElement, commands: readonly MenuCommand[], on: 
     }
     return null;
   };
-  const ranges = marks.flatMap(([from, to]) => {
-    const start = place(from, false);
-    const end = place(to, true);
-    if (start === null || end === null) return [];
-    const range = document.createRange();
-    range.setStart(...start);
-    range.setEnd(...end);
-    return [range];
-  });
-  if (ranges.length === 0) painted.delete(root);
-  else painted.set(root, ranges);
+  const rangesOf = (list: Array<[number, number]>): Range[] =>
+    list.flatMap(([from, to]) => {
+      const start = place(from, false);
+      const end = place(to, true);
+      if (start === null || end === null) return [];
+      const range = document.createRange();
+      range.setStart(...start);
+      range.setEnd(...end);
+      return [range];
+    });
+  for (const [map, list] of [[painted, marks], [argPainted, args]] as const) {
+    const ranges = rangesOf(list);
+    if (ranges.length === 0) map.delete(root);
+    else map.set(root, ranges);
+  }
   repaint();
 }
 
@@ -305,6 +316,7 @@ export type PromptBoxProps = {
   menuAll?: boolean;
   menuFooter?: ReactNode;
   onMenuClose?(): void;
+  onDefinition?(command: MenuCommand, at: { x: number; y: number } | null, back: () => void): void;
   row?: ReactNode;
   history?: readonly HistoryEntry[] | null;
   onUnsent?(draft: Draft): void;
@@ -323,7 +335,7 @@ export type PromptBoxProps = {
   side?: ReactNode;
 };
 
-export function PromptBox({ draft, readOnly = null, running = false, spellCheck = true, pathPreviews = false, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, row, onRowKey, history: given = null, onUnsent: sendUnsent = () => {}, searchEntries = null, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, side, onAttach, onPickFiles }: PromptBoxProps) {
+export function PromptBox({ draft, readOnly = null, running = false, spellCheck = true, pathPreviews = false, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, onDefinition, row, onRowKey, history: given = null, onUnsent: sendUnsent = () => {}, searchEntries = null, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, side, onAttach, onPickFiles }: PromptBoxProps) {
   const editor = useRef<HTMLDivElement>(null);
   const popups = useRef<HTMLDivElement>(null);
   const shellOn = useRef(false);
@@ -413,6 +425,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const [selected, setSelected] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [mention, setMention] = useState<{ query: MentionQuery; selected: number; dismissed: boolean } | null>(null);
+  const [arg, setArg] = useState<{ query: ArgQuery; selected: number; dismissed: boolean } | null>(null);
   const browse = useRef<{ list: readonly HistoryEntry[]; index: number; waiting: Draft; edits: Map<number, Draft> } | null>(null);
   const [search, setSearch] = useState<{ query: string; scope: HistoryScope; selected: number; draft: string } | null>(null);
   const [recalled, setRecalled] = useState<HistoryEntry | null>(null);
@@ -447,6 +460,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     const asked = slash === null ? mentionQuery(next) : null;
     if (asked !== null && asked.from !== mention?.query.from) onMentions();
     setMention(asked === null ? null : { query: asked, selected: 0, dismissed: asked.from === mention?.query.from && mention.dismissed });
+    const argAsked = slash === null && !shellOn.current ? argQuery(next, commands) : null;
+    setArg(argAsked === null ? null : { query: argAsked, selected: 0, dismissed: argAsked.from === arg?.query.from && arg.dismissed });
     const browsing = browse.current;
     if (browsing !== null && browsing.index >= 0) {
       browsing.edits.set(browsing.index, next);
@@ -462,6 +477,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     setEmpty(blank(next));
     setQuery(null);
     setMention(null);
+    setArg(null);
   }
 
   const unitsOf = (draft: Draft): string => draft.parts.map((part) => (part.kind === 'text' ? part.text : ' ')).join('');
@@ -512,6 +528,17 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const mentionWaits = !menuOpen && search === null && mention !== null && !mention.dismissed && mentions === null;
   const mentionSelected = Math.min(mention?.selected ?? 0, mentionShown.length - 1);
   const moveMention = (by: number): void => setMention((old) => (old === null ? null : { ...old, selected: Math.max(0, Math.min(mentionShown.length - 1, mentionSelected + by)) }));
+  const argShown = menuOpen || mentionOpen || mentionWaits || search !== null || arg === null || arg.dismissed ? [] : argRows(arg.query);
+  const argOpen = argShown.length > 0;
+  const argSelected = Math.min(arg?.selected ?? 0, argShown.length - 1);
+  const moveArg = (by: number): void => setArg((old) => (old === null ? null : { ...old, selected: Math.max(0, Math.min(argShown.length - 1, argSelected + by)) }));
+
+  function pickArg(index: number): void {
+    const root = editor.current;
+    const value = argShown[index];
+    if (root === null || value === undefined || arg === null) return;
+    show(argTaken(readBox(root), arg.query, value));
+  }
 
   function pickMention(index: number): void {
     const root = editor.current;
@@ -543,8 +570,10 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           }
         : mentionOpen
           ? () => setMention((old) => old && { ...old, dismissed: true })
-          : null,
-    () => (search !== null ? [popups.current] : [popups.current, editor.current]),
+          : argOpen
+            ? () => setArg((old) => old && { ...old, dismissed: true })
+            : null,
+    () => (search !== null ? [popups.current] : [popups.current, editor.current, document.querySelector('[role="menu"][aria-label="Command menu"]')]),
   );
 
   function pickSearch(index: number): void {
@@ -586,6 +615,19 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     if (run && asked.mode === 'start') send();
   }
 
+  function definition(index: number, at: { x: number; y: number } | null): void {
+    const root = editor.current;
+    const row = rows[index];
+    if (root === null || row === undefined || onDefinition === undefined) return;
+    const cursor = cursorOf(root);
+    onDefinition(row, at, () => {
+      if (!root.isConnected) return;
+      root.focus();
+      placeCursor(root, cursor);
+      setDismissed(false);
+    });
+  }
+
   function show(next: Draft, typing = false): void {
     const root = editor.current;
     if (root === null) return;
@@ -620,6 +662,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     return () => {
       if (root === null) return;
       painted.delete(root);
+      argPainted.delete(root);
       repaint();
       paintPictures(root, new Set());
     };
@@ -640,6 +683,30 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       drop.current = null;
     };
   });
+
+  const [cap, setCap] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const root = editor.current;
+    const frame = root?.closest<HTMLElement>('[data-testid="prompt-box"]') ?? null;
+    if (root === null || frame === null) return;
+    const view = frame.closest<HTMLElement>('[data-chat-view]');
+    const scroller = view?.querySelector<HTMLElement>('[data-testid="chat-scroll"]') ?? null;
+    const measure = (): void => {
+      const style = getComputedStyle(root);
+      const floor = (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5) * 3 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const chat = scroller?.offsetHeight ?? 0;
+      const rest = view !== null && chat > 0 ? view.clientHeight - chat - root.offsetHeight : frame.offsetHeight - root.offsetHeight;
+      const next = Math.round(editorCap({ view: view?.clientHeight ?? document.documentElement.clientHeight, rest, floor }));
+      if (Number.isFinite(next)) setCap(next);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(frame);
+    sizes.observe(view ?? document.documentElement);
+    if (scroller !== null) sizes.observe(scroller);
+    return () => sizes.disconnect();
+  }, []);
 
   useEffect(() => {
     if (pasteInto === undefined) return;
@@ -763,9 +830,9 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   }
 
   const box = useKeyPart('Prompt box', {
-    'prompt.send': () => (search !== null ? pickSearch(searchSelected) : menuOpen ? pick(selected, true) : mentionOpen ? pickMention(mentionSelected) : send()),
+    'prompt.send': () => (search !== null ? pickSearch(searchSelected) : menuOpen ? pick(selected, true) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : send()),
     'prompt.menuDown': () =>
-      search !== null ? setSearch({ ...search, selected: Math.max(-1, searchSelected - 1) }) : menuOpen ? setSelected((index) => Math.min(rows.length - 1, index + 1)) : mentionOpen ? moveMention(1) : recall(1),
+      search !== null ? setSearch({ ...search, selected: Math.max(-1, searchSelected - 1) }) : menuOpen ? setSelected((index) => Math.min(rows.length - 1, index + 1)) : mentionOpen ? moveMention(1) : argOpen ? moveArg(1) : recall(1),
     'prompt.search': () => (search === null ? openSearch() : undefined),
     'prompt.stash': () => {
       if (search !== null) return setSearch({ ...search, scope: nextScope(search.scope), selected: 0 });
@@ -778,7 +845,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       onStash(current.parts);
       show(waiting ?? { parts: [], cursor: 0 });
     },
-    'prompt.complete': () => (search === null && menuOpen ? pick(selected, false) : mentionOpen ? pickMention(mentionSelected) : false),
+    'prompt.complete': () => (search === null && menuOpen ? pick(selected, false) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : false),
     'prompt.slash': () => false,
     'prompt.mention': () => false,
     'prompt.pasteFiles': () => {
@@ -806,6 +873,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       if (search !== null) return setSearch({ ...search, selected: Math.min(searchRows.length - 1, searchSelected + 1) });
       if (menuOpen) return setSelected((index) => Math.max(0, index - 1));
       if (mentionOpen) return moveMention(-1);
+      if (argOpen) return moveArg(-1);
       const root = editor.current;
       if (upHint && empty && onUpToEdit !== undefined) return onUpToEdit();
       if (onTakeBack === undefined || root === null || browse.current !== null) return recall(-1);
@@ -868,7 +936,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           </div>
         )}
         {mentionOpen && <MentionMenu rows={mentionShown} selected={mentionSelected} onPick={pickMention} />}
-        {menuOpen && <SlashMenu rows={rows} selected={selected} footer={menuAll ? menuFooter : undefined} onPick={(index) => pick(index, false)} />}
+        {argOpen && arg !== null && <ArgMenu name={arg.query.slot.name} rows={argShown} selected={argSelected} onPick={pickArg} onHover={(index) => setArg((old) => old && { ...old, selected: index })} />}
+        {menuOpen && <SlashMenu rows={rows} selected={selected} footer={menuAll ? menuFooter : undefined} onPick={(index) => pick(index, false)} {...(onDefinition === undefined ? {} : { onDefinition: definition })} />}
       </div>
       {stash !== null && (
         <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={unstash} className="self-start rounded-[3px] border border-line2 px-1.5 py-0.5 font-mono text-[11px] text-acc2">
@@ -881,7 +950,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
         </p>
       )}
       {uploads > 0 && <Wait text="Attaching the files…" className="font-mono text-[11.5px]" />}
-      <FileStrip files={fileList} onRemove={removeFile} />
+      <FileStrip files={fileList} onRemove={removeFile} row />
       {pathPreviews && <PathStrip text={pathText} hot={hotPath} onHover={(key) => markPath(editor.current, key)} onPictures={showPictures} />}
       <div className="flex items-end gap-2">
         {shell && (
@@ -932,10 +1001,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
             const chip = (event.target as HTMLElement).closest<HTMLElement>('[data-paste]');
             if (chip !== null) expand(chip);
           }}
-          className="type-prose max-h-[50vh] min-h-[44px] flex-1 overflow-y-auto px-0.5 py-1.5 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
+          style={cap === null ? undefined : { maxHeight: cap }}
+          className="type-prose min-h-[44px] flex-1 overflow-y-auto px-0.5 py-1.5 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
         />
       </div>
-      <div className="flex items-center gap-2">
+      <div className="@container/prompt flex items-center gap-2">
         {onPickFiles !== undefined && (
           <button type="button" aria-label="Attach files" title="Attach files" onMouseDown={(event) => event.preventDefault()} onClick={() => attaching(onPickFiles())} className="flex h-[22px] items-center rounded-[2px] px-[7px] text-muted hover:bg-hover hover:text-text">
             <Icon name="plus" className="size-3" />

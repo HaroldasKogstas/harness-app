@@ -1,14 +1,16 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RenameField } from './RenameField.tsx';
-import type { KeepGoingView, ListedSession, MarksView, Origin, ProjectView, SessionMarks, SessionState } from '@harness/protocol/sessions';
+import type { ProjectGroupAction } from '@harness/protocol';
+import type { KeepGoingView, ListedSession, MarksView, Origin, ProjectGroup, ProjectView, SessionMarks, SessionState } from '@harness/protocol/sessions';
 import { defaultSettings, flairOn, type PageSettings } from '@harness/protocol/settings';
+import { GroupHeader } from './GroupHeader.tsx';
 import { Icon } from './icons.tsx';
 import { KeepGoingMark } from './KeepGoingMark.tsx';
 import { KeepWarmMark } from './KeepWarmMark.tsx';
 import type { KeepWarmView } from '@harness/protocol/keep-warm';
 import { useKeyPart } from './keys.tsx';
 import { isLive, StateDot } from './StateDot.tsx';
-import { compareSessions, filterByState, filterSessions, filterText, projectName, rowName, sortProjects, stateKinds, type SessionKeys } from './sidebarView.ts';
+import { compareSessions, dropOrder, filterByState, filterSessions, filterText, projectName, projectSections, rowName, stateKinds, type ProjectSections, type SessionKeys } from './sidebarView.ts';
 import { Wait } from './Wait.tsx';
 
 const minute = 60_000;
@@ -91,6 +93,11 @@ type Props = {
   keepWarm?: Readonly<Record<string, KeepWarmView>>;
   loading?: boolean;
   filter?: string;
+  groups?: readonly ProjectGroup[];
+  onGroup?(action: ProjectGroupAction): void;
+  onGroupMenu?(group: string, at: { x: number; y: number }): void;
+  renamingGroup?: string | null;
+  onGroupRenamed?(group: string, name: string | null): void;
 };
 
 type Group = { path: string; name: string; sessions: ListedSession[]; newest: number; flat: boolean };
@@ -148,8 +155,8 @@ function useStableKeys(sessions: readonly ListedSession[], states: Props['states
   };
 }
 
-function groupsOf(sessions: readonly ListedSession[], view: SidebarView, projectViews: Props['projectViews'], marks: MarksView): Group[] {
-  if (view.grouping === 'none') return [{ path: '', name: 'All Sessions', sessions: [...sessions], newest: 0, flat: true }];
+function groupsOf(sessions: readonly ListedSession[], view: SidebarView, projectViews: Props['projectViews'], projectGroups: readonly ProjectGroup[], marks: MarksView): ProjectSections<Group> {
+  if (view.grouping === 'none') return { pinned: [], groups: [], rest: [{ path: '', name: 'All Sessions', sessions: [...sessions], newest: 0, flat: true }] };
   const groups = new Map<string, Group>();
   for (const session of sessions) {
     const path = session.project?.path ?? '';
@@ -158,13 +165,33 @@ function groupsOf(sessions: readonly ListedSession[], view: SidebarView, project
     group.newest = Math.max(group.newest, session.lastActivity ?? session.created ?? 0);
     groups.set(path, group);
   }
-  const positions = Object.fromEntries(Object.entries(projectViews).flatMap(([path, item]) => (item.position === undefined ? [] : [[path, item.position]])));
-  const sorted = sortProjects([...groups.values()], view.projectSort, positions);
-  const rank = (group: Group): number => (marks.projects[group.path]?.pinned === true ? 0 : marks.projects[group.path]?.unimportant === true ? 2 : 1);
-  return sorted.map((group, index) => ({ group, index })).sort((a, b) => rank(a.group) - rank(b.group) || a.index - b.index).map(({ group }) => group);
+  return projectSections([...groups.values()], view.projectSort, projectViews, projectGroups, marks.projects);
 }
 
-function Header({ name, title, count, open, dim, onClick, onContextMenu, onNew, drag }: { name: ReactNode; title?: string; count: number; open: boolean; dim: boolean; onClick(): void; onContextMenu?(at: { x: number; y: number }): void; onNew?(): void; drag?: { start(): void; end(): void } }) {
+function Divider({ label, drop, over, onOver, onLeave, onDrop }: { label: string; drop: boolean; over: boolean; onOver(): void; onLeave(): void; onDrop(): void }) {
+  return (
+    <div
+      data-testid="project-divider"
+      onDragOver={(event) => {
+        if (!drop) return;
+        event.preventDefault();
+        onOver();
+      }}
+      onDragLeave={onLeave}
+      onDrop={(event) => {
+        if (!drop) return;
+        event.preventDefault();
+        onDrop();
+      }}
+      className={`flex h-5 flex-none items-center gap-2 px-1 font-mono text-[10.5px] tracking-[0.06em] uppercase ${over ? 'text-acc' : 'text-faint'}`}
+    >
+      <span>{label}</span>
+      <span className={`h-px flex-1 ${over ? 'bg-acc' : 'bg-line2'}`} />
+    </div>
+  );
+}
+
+function Header({ name, title, count, open, dim, pinned = false, onClick, onContextMenu, onNew, drag }: { name: ReactNode; title?: string; count: number; open: boolean; dim: boolean; pinned?: boolean; onClick(): void; onContextMenu?(at: { x: number; y: number }): void; onNew?(): void; drag?: { start(): void; end(): void } }) {
   return (
     <div className="flex items-center">
       <button
@@ -191,6 +218,11 @@ function Header({ name, title, count, open, dim, onClick, onContextMenu, onNew, 
         <span title={title} className={`min-w-0 flex-1 truncate ${dim ? 'text-faint' : open ? '' : 'text-muted'}`}>
           {name}
         </span>
+        {pinned && (
+          <span data-testid="project-pin" title="Pinned Project" className="flex-none text-acc">
+            <Icon name="pin" className="size-3" />
+          </span>
+        )}
         <span data-testid="project-count" className="flex-none font-mono text-[11px] text-faint">
           {count}
         </span>
@@ -208,6 +240,8 @@ function Header({ name, title, count, open, dim, onClick, onContextMenu, onNew, 
 }
 
 const noTerminal: ReadonlySet<string> = new Set();
+
+const noGroups: readonly ProjectGroup[] = [];
 
 type RowActions = { open(sessionId: string, newTab: boolean): void; menu(sessionId: string, at: { x: number; y: number }): void; rename(sessionId: string, name: string | null): void; dragPin(sessionId: string | null): void; dropPin(sessionId: string): void; dragSession(session: ListedSession | null): void; press(): void };
 
@@ -339,6 +373,11 @@ export function Sidebar({
   keepWarm = noKeepWarm,
   loading = false,
   filter = '',
+  groups: projectGroups = noGroups,
+  onGroup = () => {},
+  onGroupMenu,
+  renamingGroup = null,
+  onGroupRenamed = () => {},
 }: Props) {
   const keys = useStableKeys(sessions, states);
   const wanted = filterText(filter);
@@ -358,6 +397,8 @@ export function Sidebar({
   const [draggedPin, setDraggedPin] = useState<string | null>(null);
   const [draggedSession, setDraggedSession] = useState<ListedSession | null>(null);
   const [moveOver, setMoveOver] = useState<string | null>(null);
+  const [draggedGroup, setDraggedGroup] = useState<string | null>(null);
+  const [dropOver, setDropOver] = useState<string | null>(null);
   const pressed = useRef(false);
   const latest = useRef({ onOpen, onMenu, onRename, dropPin: (_target: string): void => {} });
   const limit = sidebarView.sessionsPerProject === 'all' ? Infinity : sidebarView.sessionsPerProject;
@@ -370,7 +411,8 @@ export function Sidebar({
   const archived = listed.filter((session) => markOf(session).archived);
   const pinned = listed.filter((session) => markOf(session).pinned && !markOf(session).archived).sort((a, b) => (markOf(a).position ?? Infinity) - (markOf(b).position ?? Infinity) || compare(a, b));
   const rest = listed.filter((session) => !markOf(session).pinned && !markOf(session).archived);
-  const projectModules: Module[] = groupsOf(rest, sidebarView, projectViews, marks).map((group) => {
+  const sections = groupsOf(rest, sidebarView, projectViews, projectGroups, marks);
+  const toModule = (group: Group): Module => {
     const view = projectViews[group.path] ?? { collapsed: false, more: false };
     const projectMarks = marks.projects[group.path];
     const dimProject = !group.flat && projectMarks?.unimportant === true;
@@ -401,21 +443,41 @@ export function Sidebar({
       flat: group.flat,
       pinnedProject: projectMarks?.pinned === true,
     };
-  });
+  };
+  const pinnedProjects = sections.pinned.map(toModule);
+  const grouped = sections.groups.map(({ group, projects }) => ({ group, modules: projects.map(toModule) })).filter(({ modules }) => !filtering || modules.length > 0);
+  const groupOpen = (group: ProjectGroup): boolean => filtering || !group.folded;
+  const restModules = sections.rest.map(toModule).filter((module) => module.count > 0);
+  const projectModules: Module[] = [...pinnedProjects, ...grouped.flatMap(({ group, modules }) => (groupOpen(group) ? modules : [])), ...restModules];
   const foldShown = (module: Module): boolean => module.fold.length > 0 && (filtering || projectViews[module.path ?? '']?.fold === true || module.fold.some(alwaysFamily));
-  const modules: Module[] = [
-    ...(pinned.length === 0 ? [] : [{ key: 'pinned', name: 'Pinned', path: null, count: pinned.length, rows: pinned, fold: [], hidden: 0, less: false, dim: false, flat: true, pinnedProject: false }]),
-    ...projectModules.filter((module) => module.count > 0),
-    ...(sidebarView.showArchived && archived.length > 0
+  const pinnedModule: Module[] = pinned.length === 0 ? [] : [{ key: 'pinned', name: 'Pinned', path: null, count: pinned.length, rows: pinned, fold: [], hidden: 0, less: false, dim: false, flat: true, pinnedProject: false }];
+  const archivedModule: Module[] =
+    sidebarView.showArchived && archived.length > 0
       ? [{ key: 'archived', name: 'Archived', path: null, count: archived.length, rows: [...archived].sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0)), fold: [], hidden: 0, less: false, dim: false, flat: true, pinnedProject: false }]
-      : []),
-  ];
-  const projectPaths = projectModules.flatMap((module) => (module.path === null ? [] : [module.path]));
+      : [];
+  const modules: Module[] = [...pinnedModule, ...projectModules, ...archivedModule];
+  const pathsOf = (list: readonly Module[]): string[] => list.flatMap((module) => (module.path === null ? [] : [module.path]));
+  const placeOf = (path: string): string | null => grouped.find(({ modules }) => modules.some((module) => module.path === path))?.group.id ?? null;
+  const listOf = (group: string | null): string[] => (group === null ? pathsOf([...pinnedProjects, ...restModules]) : pathsOf(grouped.find((item) => item.group.id === group)?.modules ?? []));
   const dropProject = (target: string): void => {
     if (dragged === null || dragged === target) return;
-    const paths = projectPaths.filter((path) => path !== dragged);
-    paths.splice(paths.indexOf(target) + (projectPaths.indexOf(dragged) < projectPaths.indexOf(target) ? 1 : 0), 0, dragged);
-    onProjectOrder(paths);
+    const from = placeOf(dragged);
+    const to = placeOf(target);
+    const order = dropOrder(listOf(to), dragged, target);
+    if (to !== null) return onGroup({ do: 'place', project: dragged, group: to, order });
+    if (from !== null) onGroup({ do: 'place', project: dragged, group: null, order: [] });
+    onProjectOrder(order);
+  };
+  const dropLine = (path: string): 'top' | 'bottom' | null => {
+    if (dragged === null || dragged === path || dropOver !== `project:${path}`) return null;
+    const list = listOf(placeOf(path));
+    const from = list.indexOf(dragged);
+    return from !== -1 && from < list.indexOf(path) ? 'bottom' : 'top';
+  };
+  const endDrag = (): void => {
+    setDragged(null);
+    setDraggedGroup(null);
+    setDropOver(null);
   };
   const moveTarget = (path: string | null): path is string => draggedSession !== null && onMoveDrop !== undefined && path !== null && path !== '' && path !== (draggedSession.project?.path ?? '');
   const dropPin = (target: string): void => {
@@ -523,6 +585,84 @@ export function Sidebar({
     );
   };
 
+  const moduleView = (module: Module) => {
+    const path = module.path;
+    const view = projectViews[path ?? ''] ?? { collapsed: false, more: false };
+    const showFold = foldShown(module);
+    return (
+      <section
+        key={module.key}
+        role="region"
+        aria-label={module.name}
+        data-pinned-project={module.pinnedProject || undefined}
+        onDragOver={(event) => {
+          if (dragged !== null && path !== null && path !== '') {
+            event.preventDefault();
+            setDropOver(`project:${path}`);
+          }
+          if (!moveTarget(path)) return;
+          event.preventDefault();
+          setMoveOver(path);
+        }}
+        onDragLeave={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          setMoveOver((over) => (over === path ? null : over));
+          setDropOver((over) => (over === `project:${path}` ? null : over));
+        }}
+        onDrop={(event) => {
+          if (path === null) return;
+          event.preventDefault();
+          if (draggedSession !== null) {
+            if (moveTarget(path)) onMoveDrop?.(draggedSession.sessionId, path);
+            setDraggedSession(null);
+            setMoveOver(null);
+            return;
+          }
+          dropProject(path);
+          endDrag();
+        }}
+        className={`pane relative flex-none px-1.5 pb-1.5 ${module.flat && module.key === 'project:' ? 'pt-1.5' : 'pt-0.5'}`}
+      >
+        {moveOver === path && path !== null && <div data-testid="move-drop" className="pointer-events-none absolute inset-0 z-10 rounded-[3px] border border-acc bg-acc/15" />}
+        {path !== null && dropLine(path) !== null && <div data-testid="drop-line" className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-acc ${dropLine(path) === 'top' ? 'top-0' : 'bottom-0'}`} />}
+        {module.key === 'pinned' || module.key === 'archived' ? (
+          <div className="flex h-[30px] items-center px-0.5 font-mono text-[11px] text-faint">{module.name}</div>
+        ) : (
+          path !== null && (
+            <Header
+              name={marked(module.name, projectMark)}
+              title={path}
+              count={module.count}
+              open={module.rows.length > 0 || module.fold.length > 0}
+              dim={module.dim}
+              pinned={module.pinnedProject}
+              onClick={() => onProjectView(path, module.dim ? { opened: view.opened !== true } : { collapsed: !view.collapsed })}
+              {...(onProjectMenu === undefined || path === '' ? {} : { onContextMenu: (at: { x: number; y: number }) => onProjectMenu(path, at) })}
+              {...(onNewSessionHere === undefined || path === '' ? {} : { onNew: () => onNewSessionHere(path) })}
+              {...(filtering ? {} : { drag: { start: () => setDragged(path), end: endDrag } })}
+            />
+          )
+        )}
+        {module.rows.map((session) => family(session, module))}
+        {module.hidden > 0 && path !== null && (
+          <button type="button" tabIndex={-1} onClick={() => onProjectView(path, { more: true })} className={small}>
+            Show {module.hidden} more
+          </button>
+        )}
+        {module.less && path !== null && (
+          <button type="button" tabIndex={-1} onClick={() => onProjectView(path, { more: false })} className={small}>
+            Show less
+          </button>
+        )}
+        {module.fold.length > 0 && (
+          <button type="button" tabIndex={-1} aria-expanded={showFold} onClick={() => onProjectView(path ?? '', { fold: !(view.fold === true) })} className={small}>
+            {module.fold.length} unimportant
+          </button>
+        )}
+        {showFold && module.fold.map((session) => family(session, module))}
+      </section>
+    );
+  };
   return (
     <div
       ref={(element) => {
@@ -546,77 +686,49 @@ export function Sidebar({
       onBlur={() => setSelected(null)}
       className="flex flex-col gap-2 outline-none"
     >
-      {modules.map((module) => {
-        const path = module.path;
-        const view = projectViews[path ?? ''] ?? { collapsed: false, more: false };
-        const showFold = foldShown(module);
-        return (
-          <section
-            key={module.key}
-            role="region"
-            aria-label={module.name}
-            data-pinned-project={module.pinnedProject || undefined}
-            onDragOver={(event) => {
-              if (dragged !== null && path !== null) event.preventDefault();
-              if (!moveTarget(path)) return;
-              event.preventDefault();
-              setMoveOver(path);
+      {pinnedModule.map(moduleView)}
+      {pinnedProjects.length > 0 && <Divider label="Pinned Projects" drop={false} over={false} onOver={() => {}} onLeave={() => {}} onDrop={() => {}} />}
+      {pinnedProjects.map(moduleView)}
+      {grouped.map(({ group, modules: members }) => (
+        <div key={`group:${group.id}`} role="group" aria-label={group.name} data-testid="project-group" className="flex flex-none flex-col gap-2">
+          <GroupHeader
+            group={group}
+            count={members.length}
+            open={groupOpen(group)}
+            renaming={renamingGroup === group.id}
+            over={dropOver === `group:${group.id}`}
+            drop={!filtering && (dragged !== null || (draggedGroup !== null && draggedGroup !== group.id))}
+            line={draggedGroup !== null && draggedGroup !== group.id && dropOver === `group:${group.id}` ? (projectGroups.findIndex((item) => item.id === draggedGroup) < projectGroups.findIndex((item) => item.id === group.id) ? 'bottom' : 'top') : null}
+            onFold={() => onGroup({ do: 'fold', id: group.id, folded: !group.folded })}
+            onMenu={(at) => onGroupMenu?.(group.id, at)}
+            onRenamed={(name) => onGroupRenamed(group.id, name)}
+            onOver={() => setDropOver(`group:${group.id}`)}
+            onLeave={() => setDropOver((over) => (over === `group:${group.id}` ? null : over))}
+            onDrop={() => {
+              if (draggedGroup !== null) onGroup({ do: 'order', ids: dropOrder(projectGroups.map((item) => item.id), draggedGroup, group.id) });
+              else if (dragged !== null) onGroup({ do: 'place', project: dragged, group: group.id, order: [] });
+              endDrag();
             }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMoveOver((over) => (over === path ? null : over));
-            }}
-            onDrop={(event) => {
-              if (path === null) return;
-              event.preventDefault();
-              if (draggedSession !== null) {
-                if (moveTarget(path)) onMoveDrop?.(draggedSession.sessionId, path);
-                setDraggedSession(null);
-                setMoveOver(null);
-                return;
-              }
-              dropProject(path);
-              setDragged(null);
-            }}
-            className={`pane relative flex-none px-1.5 pb-1.5 ${module.flat && module.key === 'project:' ? 'pt-1.5' : 'pt-0.5'}`}
-          >
-            {moveOver === path && path !== null && <div data-testid="move-drop" className="pointer-events-none absolute inset-0 z-10 rounded-[3px] border border-acc bg-acc/15" />}
-            {module.key === 'pinned' || module.key === 'archived' ? (
-              <div className="flex h-[30px] items-center px-0.5 font-mono text-[11px] text-faint">{module.name}</div>
-            ) : (
-              path !== null && (
-                <Header
-                  name={marked(module.name, projectMark)}
-                  title={path}
-                  count={module.count}
-                  open={module.rows.length > 0 || module.fold.length > 0}
-                  dim={module.dim}
-                  onClick={() => onProjectView(path, module.dim ? { opened: view.opened !== true } : { collapsed: !view.collapsed })}
-                  {...(onProjectMenu === undefined || path === '' ? {} : { onContextMenu: (at: { x: number; y: number }) => onProjectMenu(path, at) })}
-                  {...(onNewSessionHere === undefined || path === '' ? {} : { onNew: () => onNewSessionHere(path) })}
-                  {...(filtering ? {} : { drag: { start: () => setDragged(path), end: () => setDragged(null) } })}
-                />
-              )
-            )}
-            {module.rows.map((session) => family(session, module))}
-            {module.hidden > 0 && path !== null && (
-              <button type="button" tabIndex={-1} onClick={() => onProjectView(path, { more: true })} className={small}>
-                Show {module.hidden} more
-              </button>
-            )}
-            {module.less && path !== null && (
-              <button type="button" tabIndex={-1} onClick={() => onProjectView(path, { more: false })} className={small}>
-                Show less
-              </button>
-            )}
-            {module.fold.length > 0 && (
-              <button type="button" tabIndex={-1} aria-expanded={showFold} onClick={() => onProjectView(path ?? '', { fold: !(view.fold === true) })} className={small}>
-                {module.fold.length} unimportant
-              </button>
-            )}
-            {showFold && module.fold.map((session) => family(session, module))}
-          </section>
-        );
-      })}
+            {...(filtering ? {} : { drag: { start: () => setDraggedGroup(group.id), end: endDrag } })}
+          />
+          {groupOpen(group) && members.length > 0 && <div className="flex flex-col gap-2 border-l border-line2 pl-1.5">{members.map(moduleView)}</div>}
+        </div>
+      ))}
+      {(pinnedProjects.length > 0 || grouped.length > 0) && (restModules.length > 0 || (dragged !== null && placeOf(dragged) !== null)) && (
+        <Divider
+          label="Projects"
+          drop={dragged !== null && placeOf(dragged) !== null}
+          over={dropOver === 'rest'}
+          onOver={() => setDropOver('rest')}
+          onLeave={() => setDropOver((over) => (over === 'rest' ? null : over))}
+          onDrop={() => {
+            if (dragged !== null) onGroup({ do: 'place', project: dragged, group: null, order: [] });
+            endDrag();
+          }}
+        />
+      )}
+      {restModules.map(moduleView)}
+      {archivedModule.map(moduleView)}
       {filtering && modules.length === 0 && !loading && (
         <p data-testid="filter-empty" className="px-2.5 py-1 text-faint">
           {stateOn ? `No ${stateKinds(sidebarView.filterActive, sidebarView.filterUnread)} Session matches the filter.` : 'No Session or Project matches the filter.'}

@@ -35,7 +35,7 @@ const busy: RegistryProcess = {
 };
 
 const usageListeners = new Set<() => void>();
-const contextListeners = new Set<(sessionId: string) => void>();
+const contextListeners = new Set<(sessionId: string, pointMoved: boolean) => void>();
 const stats: StatsServices = {
   usage: {
     totals: (sessionId) => ({ input: sessionId.length, output: 2, cached: 3, total: 5 + sessionId.length, cost: 0.5, noPrice: [], workMs: 7, linesAdded: 1, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }),
@@ -190,6 +190,6 @@ test('the core gives the context data of a Session to Extensions, and tells them
 
   expect(await services.context.get('s1')).toMatchObject({ modelName: 'Opus 5.5', length: 93_000, window: 1_000_000 });
   expect(await services.context.get('gone')).toBeNull();
-  for (const listener of contextListeners) listener('s1');
+  for (const listener of contextListeners) listener('s1', false);
   expect(changed).toEqual(['s1']);
 });

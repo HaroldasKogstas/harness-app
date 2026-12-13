@@ -5,7 +5,7 @@ import { useDismiss } from './SessionMenu.tsx';
 import { useInside, zoomOf } from './float.ts';
 import { sidebarRows, type Change } from './SettingsPage.tsx';
 
-function ViewMenuPanel({ settings, change, opener, onClose }: { settings: PageSettings; change: Change; opener: RefObject<HTMLElement | null>; onClose(): void }) {
+function ViewMenuPanel({ settings, change, opener, onClose, onNewGroup }: { settings: PageSettings; change: Change; opener: RefObject<HTMLElement | null>; onClose(): void; onNewGroup?(): void }) {
   const { box, ref } = useDismiss(onClose, { opener });
   useInside(box);
   const at = opener.current?.getBoundingClientRect();
@@ -18,11 +18,26 @@ function ViewMenuPanel({ settings, change, opener, onClose }: { settings: PageSe
           <span className="flex gap-1">{row.control}</span>
         </div>
       ))}
+      {onNewGroup !== undefined && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted">Project groups</span>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onNewGroup();
+            }}
+            className="btn btn-secondary h-7"
+          >
+            New group...
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
-export function ViewMenu({ settings, change }: { settings: PageSettings; change: Change }) {
+export function ViewMenu({ settings, change, onNewGroup }: { settings: PageSettings; change: Change; onNewGroup?(): void }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -31,7 +46,7 @@ export function ViewMenu({ settings, change }: { settings: PageSettings; change:
       <button ref={opener} type="button" aria-label="View menu" title="View menu" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="btn btn-secondary w-[34px] px-0">
         <Icon name="sliders" />
       </button>
-      {open && <ViewMenuPanel settings={settings} change={change} opener={opener} onClose={close} />}
+      {open && <ViewMenuPanel settings={settings} change={change} opener={opener} onClose={close} {...(onNewGroup === undefined ? {} : { onNewGroup })} />}
     </div>
   );
 }

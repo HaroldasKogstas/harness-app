@@ -1,16 +1,16 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AutostartState, ClientMessage, EngineState, FallbackState, PaneState, RailState, QueueRow, ServerMessage, ShellRow, ShutdownState } from '@harness/protocol';
+import type { AutostartState, ClientMessage, EngineState, FallbackState, PaneState, ProjectGroupAction, RailState, QueueRow, ServerMessage, ShellRow, ShutdownState } from '@harness/protocol';
 import type { BuildsView } from '@harness/protocol/builds';
 import { draftOwner, draftText, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { keyMap } from '@harness/protocol/keys';
 import { effortFor, effortLevels, newSessionStateOf, NewSessionState, noModels, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type LaunchChange, type ModelList, type ProjectSettings, type SessionFacts, type WorktreeRow } from '@harness/protocol/launch';
-import { findMoveTarget, keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
+import { findMoveTarget, keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectGroup, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
 import { ElsewhereBanner, programName } from './ElsewhereBanner.tsx';
 import { guardOf, setGuardState } from './session-actions.ts';
 import { trayState } from './tray.ts';
 import type { TrayState } from '@harness/protocol/tray';
 import { ShutdownBar } from './ShutdownBar.tsx';
-import { defaultRailParts, defaultSettings, defaultStatusLine, defaultWindowZoom, defaultZoom, pageSettings, stepPanelZoom, stepPreviewHeight, stepZoom, zoomFactor, type PageSettings, type PanelZooms, type Zoom, type ZoomStep } from '@harness/protocol/settings';
+import { agentsVideoOn, defaultRailParts, defaultSettings, defaultStatusLine, defaultWindowZoom, defaultZoom, pageSettings, stepPanelZoom, stepPreviewHeight, stepZoom, zoomFactor, type PageSettings, type PanelZooms, type Zoom, type ZoomStep } from '@harness/protocol/settings';
 import { railOfPages, showsSession, tabKind, tabOwnsDraft, terminalPageOf, type Tab, type TabsState, type WindowInfo, type WindowPreset } from '@harness/protocol/tabs';
 import { windowIcon } from '@harness/protocol/app-icons';
 import { groupOf, groupsOf, layoutOf, minSize, nextGroup, splitFits, withActive } from '@harness/protocol/tab-groups';
@@ -32,9 +32,10 @@ import { Shell } from './chat/rows.tsx';
 import { SnippetContext, type SnippetLook } from './chat/Snippet.tsx';
 import { LocalNotices, noticeCap, type Notice } from './chat/LocalNotices.tsx';
 import { type MenuCommand } from './SlashMenu.tsx';
+import { useCommandDefinitions } from './CommandDefinition.tsx';
 import { nextMode, PromptRow, tokens, type RowMenu, type RowValues } from './PromptRow.tsx';
 import { closeAllPopups } from './popups.ts';
-import { harnessRoutes, parseSlash, type SlashCommand } from '@harness/protocol/slash';
+import { commandFolder, harnessRoutes, parseSlash, type SlashCommand } from '@harness/protocol/slash';
 import type { HistoryEntry, SearchEntry } from '@harness/protocol/history';
 import type { MentionItem } from '@harness/protocol/mentions';
 import { ContinueBanner, DockedArea, LimitNotice, WaitCards, type CardHandlers } from './chat/Docked.tsx';
@@ -51,6 +52,7 @@ import { GlyphWaterLook, ringFrom } from './GlyphWater.tsx';
 import { commandRows, KeyMap, PagePart } from './keys.tsx';
 import { menuGroups, resumeCommand, type MenuItem } from './sessionMenu.ts';
 import { entryItem, SessionInfo, SessionMenu } from './SessionMenu.tsx';
+import { groupMenuGroups, newGroupId, newGroupName, projectGroupItems } from './projectGroups.ts';
 import type { WordCounts } from '@harness/protocol/usage';
 import { SettingsPage } from './SettingsPage.tsx';
 import { ViewMenu } from './ViewMenu.tsx';
@@ -70,11 +72,13 @@ const gitOpenFolder = 'git.open-folder';
 import { PromptBox, saveDrafts, type PromptBoxProps } from './PromptBox.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { isLive, StateDot, TasksIcon } from './StateDot.tsx';
-import { KeepGoingMark } from './KeepGoingMark.tsx';
+import { KeepGoingButton, KeepGoingMark } from './KeepGoingMark.tsx';
 import { KeepWarmButton, KeepWarmMark, TabWarmToggle } from './KeepWarmMark.tsx';
 import { KeepWarmDialog, KeepWarmMenu, type WarmAsk } from './KeepWarmAll.tsx';
 import { CacheNotice } from './CacheNotice.tsx';
 import { keepWarmForm, keepWarmText, parseKeepWarm, type KeepWarmView, type WarmCandidate } from '@harness/protocol/keep-warm';
+import { remoteControlOn, type RemoteControlView } from '@harness/protocol/remote-control';
+import { RemoteControlChip } from './RemoteControlChip.tsx';
 import type { SideChatView } from '@harness/protocol/side-chat';
 import { showSideChat, sideChatUpdate, SideChatButton, SideChatPanel } from './chat/SideChat.tsx';
 import { useSyncedState } from './synced.ts';
@@ -88,6 +92,10 @@ import { TerminalPane } from './TerminalPane.tsx';
 import { createTerminalOutputs } from './terminalOutputs.ts';
 import { panelAt, usePanelZooms, useZoomBadge } from './zoom.tsx';
 import { ListSortsContext, type ListSorts } from './sortable.tsx';
+import { ModelChipsContext } from './ModelChips.tsx';
+import { AutoCompact, CompactContext } from './AutoCompact.tsx';
+import { compactFace } from './compactFace.ts';
+import { compactForm, compactLabel, parseCompactWindow, type CompactView, type CompactWindow } from '@harness/protocol/compact';
 import { Wait } from './Wait.tsx';
 import { LiveLooks, Spinner } from './Spinner.tsx';
 import { savedTabNames, saveTabNames } from './tabNames.ts';
@@ -322,6 +330,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [queues, setQueues] = useState<Record<string, QueueRow[]>>({});
   const [shells, setShells] = useState<Record<string, ShellRow[]>>({});
   const [engineCommands, setEngineCommands] = useState<SlashCommand[]>([]);
+  const [folderCommands, setFolderCommands] = useState<Record<string, SlashCommand[]>>({});
   const [facts, setFacts] = useState<Record<string, SessionFacts>>({});
   const [promptHistory, setPromptHistory] = useState<{ key: string; entries: HistoryEntry[] } | null>(null);
   const [mentionList, setMentionList] = useState<{ key: string; items: MentionItem[] } | null>(null);
@@ -344,13 +353,20 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [marks, setMarks] = useState<MarksView>({ sessions: {}, projects: {} });
   const [keepGoing, setKeepGoing] = useState<Record<string, KeepGoingView>>({});
   const [keepWarm, setKeepWarm] = useState<Record<string, KeepWarmView>>({});
+  const [remoteControl, setRemoteControl] = useState<Record<string, RemoteControlView>>({});
+  const [compactViews, setCompactViews] = useState<Record<string, CompactView>>({});
   const [sideChats, setSideChats] = useState<Record<string, SideChatView>>({});
   const [warmAsk, setWarmAsk] = useState<WarmAsk | null>(null);
   const [warmList, setWarmList] = useState<WarmCandidate[] | null>(null);
   const [projectMenu, setProjectMenu] = useState<{ project: string; at: { x: number; y: number } } | null>(null);
+  const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
+  const [groupMenu, setGroupMenu] = useState<{ group: string; at: { x: number; y: number } } | null>(null);
+  const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const [sidebarFilter, setSidebarFilter] = useState('');
   const [engineDefaults, setEngineDefaults] = useState<EngineDefaults>({ model: null, effort: null, permissionMode: null });
   const [models, setModels] = useState<ModelList>(noModels);
+  const modelChips = useMemo(() => ({ models, values: { agentSearch: settings.agentSearch }, set: (key: 'agentSearch', value: unknown) => post({ type: 'settings-change', key, value }) }), [models, settings.agentSearch]);
+  const compact = useMemo(() => ({ views: compactViews, global: settings.autoCompactWindow, set: (sessionId: string, value: CompactWindow | null) => post({ type: 'compact-window', sessionId, value }), setDefault: (value: CompactWindow) => post({ type: 'settings-change', key: 'autoCompactWindow', value }) }), [compactViews, settings.autoCompactWindow]);
   const [asks, setAsks] = useState<Record<string, Ask>>({});
   const [gitFolders, setGitFolders] = useState<Record<string, boolean>>({});
   const [folderViews, setFolderViews] = useState<Record<string, FolderView>>({});
@@ -505,13 +521,16 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         setQueues(message.queues);
         setShells(message.shells ?? {});
         setEngineCommands(message.commands);
+        setFolderCommands(message.folderCommands ?? {});
         setStates(message.states);
         setElsewhere(message.elsewhere);
         setShutdown(message.shutdown);
         setProjectViews(message.projectViews);
+        setProjectGroups(message.projectGroups ?? []);
         setMarks(message.marks);
         setKeepGoing(message.keepGoing ?? {});
         setKeepWarm(message.keepWarm ?? {});
+        setRemoteControl(message.remoteControl ?? {});
         setSideChats({});
         setEngineDefaults(message.engineDefaults);
         setModels(message.models ?? noModels);
@@ -568,10 +587,14 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           return message.info === null ? rest : { ...rest, [message.sessionId]: message.info };
         });
       if (message.type === 'session-state') setStates((current) => ({ ...current, [message.sessionId]: message.state }));
+      if (message.type === 'states') setStates(message.states);
       if (message.type === 'project-views') setProjectViews(message.views);
+      if (message.type === 'project-groups') setProjectGroups(message.groups);
       if (message.type === 'marks') setMarks(message.marks);
       if (message.type === 'keep-going') setKeepGoing(message.sessions);
       if (message.type === 'keep-warm') setKeepWarm(message.sessions);
+      if (message.type === 'remote-control') setRemoteControl(message.sessions);
+      if (message.type === 'compact-window') setCompactViews((current) => ({ ...current, [message.sessionId]: message.view }));
       if (message.type === 'side-chat') {
         sideChatUpdate(message.sessionId, message.chat);
         setSideChats((current) => ({ ...current, [message.sessionId]: message.chat }));
@@ -624,6 +647,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         attachWaits.current.get(message.id)?.(message.part);
         attachWaits.current.delete(message.id);
       }
+      if (message.type === 'command-definition') definitions.reply(message.id, message.file);
       if (message.type === 'path-kind') {
         pathKinds.current.get(message.id)?.(message.folder);
         pathKinds.current.delete(message.id);
@@ -634,7 +658,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       }
       if (message.type === 'open-at') setJump({ sessionId: message.sessionId, at: message.at });
       if (message.type === 'cuts') setCuts(message.cuts);
-      if (message.type === 'commands') setEngineCommands(message.commands);
+      if (message.type === 'commands') {
+        const { commands, folder } = message;
+        setEngineCommands(commands);
+        if (folder !== undefined) setFolderCommands((current) => ({ ...current, [folder]: commands }));
+      }
       if (message.type === 'models') setModels(message.models);
       if (message.type === 'prompt-search') setPromptSearch({ key: `${message.sessionId ?? ''}|${message.project ?? ''}`, entries: message.entries });
       if (message.type === 'prompt-history') setPromptHistory({ key: `${message.sessionId ?? ''}|${message.project ?? ''}`, entries: message.entries });
@@ -925,6 +953,24 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       post({ type: 'keep-warm', sessionId, on: true, hours, minutes });
       notice(owner, `Keep warm is on until ${new Date(Date.now() + hours * 3_600_000).toLocaleString([], hours > 20 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })}, with a ping each ${minutes} minutes while the Session is idle.`, undefined, undefined, true);
     },
+    'sessions.remote-control': (arg, owner) => {
+      if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
+      if (remoteControlOn(remoteControl[sessionId])) return post({ type: 'remote-control', sessionId, on: false });
+      const name = (arg || sessions.get(sessionId)?.name || '').slice(0, 200);
+      post({ type: 'remote-control', sessionId, on: true, ...(name.trim() === '' ? {} : { name }) });
+    },
+    'sessions.autocompact': (arg, owner) => {
+      if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
+      if (arg === '') return notice(owner, compactFace(compactViews[sessionId], settings.autoCompactWindow).title);
+      if (arg.toLowerCase() === 'default') {
+        post({ type: 'compact-window', sessionId, value: null });
+        return notice(owner, `The Session follows the default Auto-compact window: ${compactLabel(settings.autoCompactWindow)}.`);
+      }
+      const value = parseCompactWindow(arg);
+      if (value === null) return notice(owner, compactForm);
+      post({ type: 'compact-window', sessionId, value });
+      notice(owner, `The Auto-compact window of this Session is ${compactLabel(value)}.`);
+    },
     'sessions.side-chat': (arg, owner) => {
       if (sessionId === null || activeTab === undefined || activeTab.page !== null) return notice(owner, 'This Tab holds no Session yet.');
       showSideChat(activeTab.id);
@@ -972,11 +1018,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     return true;
   };
   const owners = new Set([...extensions.commands.map((command) => command.extension), ...extensions.pages.map((item) => item.id.split('.')[0] ?? item.id)]);
+  const tabFolder = activeTab?.page?.id === 'new-session' ? newSessionFolder : sessionId === null ? null : (sessions.get(sessionId)?.folder ?? null);
+  const shownCommands = (tabFolder === null ? undefined : folderCommands[commandFolder(tabFolder)]) ?? engineCommands;
   const menuCommands: MenuCommand[] = [
     ...Object.entries(harnessRoutes)
       .filter(([, route]) => route.extension === undefined || owners.has(route.extension))
       .map(([name, route]) => ({ name, description: route.description, argumentHint: route.argumentHint, skill: false })),
-    ...engineCommands.filter((command) => harnessRoutes[command.name] === undefined).map((command) => ({ ...command, skill: true })),
+    ...shownCommands.filter((command) => harnessRoutes[command.name] === undefined).map((command) => ({ ...command, skill: true })),
   ];
   const rowOf = (tab: Tab | undefined) => {
     const tabSession = tab?.sessionId ?? null;
@@ -1002,12 +1050,19 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     setWarmAsk(ask);
     post({ type: 'keep-warm-list' });
   };
+  const remoteChip = (id: string | null) => {
+    if (id === null) return undefined;
+    const view = remoteControl[id];
+    return <RemoteControlChip view={view} onConnect={() => post({ type: 'remote-control', sessionId: id, on: true, ...(view?.name == null ? {} : { name: view.name }) })} onDisconnect={() => post({ type: 'remote-control', sessionId: id, on: false })} />;
+  };
+  const compactChip = (id: string | null) => (id === null ? undefined : <AutoCompact sessionId={id} look="chip" />);
+  const goingButton = (id: string | null) => (id === null ? undefined : <KeepGoingButton view={keepGoing[id]} minutes={settings.keepGoingMinutes} onToggle={(on) => post({ type: 'keep-going', sessionId: id, on })} />);
   const warmButton = (id: string | null) =>
     id === null ? undefined : <KeepWarmButton view={keepWarm[id]} cacheAt={cacheOf(id, engines[id]?.state === 'running')} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={(on) => post({ type: 'keep-warm', sessionId: id, on })} onMenu={(at) => askWarm({ kind: 'menu', at })} />;
-  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(pageState === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || pageState !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && pageState === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[pageFolder] === undefined} after={warmButton(pageState === null ? sessionId : null)} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
+  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(pageState === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || pageState !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && pageState === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[pageFolder] === undefined} after={<>{compactChip(pageState === null ? sessionId : null)}{goingButton(pageState === null ? sessionId : null)}{warmButton(pageState === null ? sessionId : null)}{remoteChip(pageState === null ? sessionId : null)}</>} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
   const idleRow = (tab: Tab | undefined) => {
     const other = rowOf(tab);
-    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.pageState === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.pageState !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} after={warmButton(other.pageState === null ? other.tabSession : null)} open={null} onOpen={() => {}} onChange={changeRow} />;
+    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.pageState === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.pageState !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} after={<>{compactChip(other.pageState === null ? other.tabSession : null)}{goingButton(other.pageState === null ? other.tabSession : null)}{warmButton(other.pageState === null ? other.tabSession : null)}{remoteChip(other.pageState === null ? other.tabSession : null)}</>} open={null} onOpen={() => {}} onChange={changeRow} />;
   };
   const onRowKey = (key: 'nextMode' | RowMenu): void => {
     if (key !== 'nextMode') return setRowMenu(rowMenu === key ? null : key);
@@ -1019,6 +1074,18 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     setNotices((current) => ({ ...current, [owner]: (current[owner] ?? []).filter((item) => !item.text.startsWith(said)) }));
     notice(owner, `${said}${mode}.`);
   };
+  const definitions = useCommandDefinitions({
+    post,
+    run: (action, file) => pathAction(action, file, null),
+    chat: {
+      commands: menuCommands,
+      place: (target) => {
+        const group = layout === null ? undefined : groupsOf(layout).find((item) => item.id === target.closest<HTMLElement>('[data-group]')?.dataset['group']);
+        const shownTab = group?.active ?? tabs?.active;
+        return { sessionId: tabs?.tabs.find((tab) => tab.id === shownTab)?.sessionId ?? null, folder: null };
+      },
+    },
+  });
   const box = {
     searchEntries: promptSearch?.key === historyKey ? promptSearch.entries : null,
     onSearch: () => post({ type: 'prompt-search', ...historyFor }),
@@ -1044,6 +1111,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       </button>
     ),
     onMenuClose: () => setHelp(false),
+    onDefinition: (command: MenuCommand, at: { x: number; y: number } | null, back: () => void) => definitions.open(command, at, { sessionId: activeTab?.page?.id === 'new-session' ? null : sessionId, folder: tabFolder }, back),
     onSend: (draft: Draft) => {
       setUpToEdit(null);
       if (routed(draft) || activeTab === undefined) return;
@@ -1257,6 +1325,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   };
   const projectNameOf = (project: string): string => [...sessions.values()].find((listed) => listed.project?.path === project)?.project?.name ?? project.split(/[/\\]/).filter(Boolean).at(-1) ?? project;
 
+  const runGroup = (action: ProjectGroupAction): void => post({ type: 'project-group', action });
+  const newGroup = (project?: string): void => {
+    const id = newGroupId();
+    runGroup({ do: 'new', id, name: newGroupName, ...(project === undefined ? {} : { project }) });
+    setRenamingGroup(id);
+  };
   const projectMenuGroups = (project: string): MenuItem[][] => [
     [
       { id: 'new-session-here', label: 'New Session here', run: () => (post({ type: 'tab-new-session', folder: project }), null) },
@@ -1273,6 +1347,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       startItem(project, { project }),
       ...(extensions.commands.some((command) => command.name === gitOpenFolder) ? [{ id: 'open-in-git', label: 'Open in Git', run: () => (void extensions.runCommand(gitOpenFolder, { args: project }), null) }] : []),
       ...markItems({ project }, ['pinned', 'unimportant']),
+      ...projectGroupItems(project, projectGroups, projectViews, new Set([...sessions.values()].flatMap((listed) => (listed.project === null ? [] : [listed.project.path]))), runGroup, newGroup),
       {
         id: 'show-project-in-explorer',
         label: 'Show in Explorer',
@@ -1575,7 +1650,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             ? {}
             : {
                 dot: isLive(states[tab.sessionId]) ? <StateDot state={states[tab.sessionId]} tasks={false} /> : null,
-                ...(keepWarm[tab.sessionId] === undefined ? { warm: <TabWarmToggle view={undefined} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={() => post({ type: 'keep-warm', sessionId: tab.sessionId ?? '', on: true })} /> } : {}),
+                warm: <TabWarmToggle view={keepWarm[tab.sessionId]} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={() => post({ type: 'keep-warm', sessionId: tab.sessionId ?? '', on: keepWarm[tab.sessionId ?? ''] === undefined })} />,
                 lit: <KeepWarmMark view={keepWarm[tab.sessionId]} />,
                 icons: states[tab.sessionId]?.tasks === true || elsewhere[tab.sessionId] !== undefined || fallbacks.includes(tab.sessionId) || keepGoing[tab.sessionId] !== undefined || keepWarm[tab.sessionId] !== undefined ? (
                   <>
@@ -1586,7 +1661,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                       </span>
                     )}
                     <KeepGoingMark view={keepGoing[tab.sessionId]} />
-                    {keepWarm[tab.sessionId] !== undefined && <TabWarmToggle view={keepWarm[tab.sessionId]} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={() => post({ type: 'keep-warm', sessionId: tab.sessionId ?? '', on: false })} />}
+                    <KeepWarmMark view={keepWarm[tab.sessionId]} />
                   </>
                 ) : undefined,
               },
@@ -1649,6 +1724,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   return (
     <LiveLooks value={liveLooks}>
     <ListSortsContext value={listSorts}>
+    <ModelChipsContext value={modelChips}>
+    <CompactContext value={compact}>
     <SpellCheck value={spellCheck}>
     <SnippetContext value={snippets}>
     <GlyphWaterLook value={settings.glyphWater ? settings.glyphWaterLook : null}>
@@ -1698,7 +1775,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         'sounds.mute': () => requestMute('toggle'),
       }}
     >
-      <LogoUpdateProvider view={builds} onUpdate={() => post({ type: 'build-update' })} onOpenUpdates={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'updates' } } })}>
+      <LogoUpdateProvider view={builds} onUpdate={() => post({ type: 'build-update' })} onOpenUpdates={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'updates' } } })} onWhatsNewSeen={() => post({ type: 'whats-new-seen' })}>
       <Window
         logoDot={logoDot}
         logoIcon={activeIcon}
@@ -1748,7 +1825,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         sidebarTop={
           <TopModule onNewSession={(newTab) => post({ type: 'tab-new-session', newTab })} lead={merged && sidebarInPlace && <TitleLead onSidebarToggle={toggleSidebar} drag logoDot={logoDot} logoIcon={activeIcon} />}>
             <SearchRow extensions={extensions} onSearch={searchCommand === undefined ? undefined : (text) => void extensions.runCommand('search.open', { args: text })} onOpen={openPage}>
-              <ViewMenu settings={settings} change={(key, value) => post({ type: 'settings-change', key, value })} />
+              <ViewMenu settings={settings} change={(key, value) => post({ type: 'settings-change', key, value })} onNewGroup={() => newGroup()} />
             </SearchRow>
             <PageButtons extensions={extensions} open={openButton} onOpen={openPage} onSession={() => post({ type: 'history', to: 'session' })} />
             <SidebarFilter
@@ -1792,6 +1869,14 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               onMoveDrop={(id, folder) => setMoving({ sessionId: id, folder })}
               onProjectMenu={(project, at) => setProjectMenu({ project, at })}
               onNewSessionHere={(project) => post({ type: 'tab-new-session', folder: project })}
+              groups={projectGroups}
+              onGroup={runGroup}
+              onGroupMenu={(group, at) => setGroupMenu({ group, at })}
+              renamingGroup={renamingGroup}
+              onGroupRenamed={(group, name) => {
+                setRenamingGroup(null);
+                if (name !== null) runGroup({ do: 'rename', id: group, name });
+              }}
               onProjectOrder={(projects) => {
                 post({ type: 'project-order', projects });
                 if (settings.projectSort !== 'drag') post({ type: 'settings-change', key: 'projectSort', value: 'drag' });
@@ -2037,6 +2122,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                       blocked={lockedBy !== undefined ? `No Side chat while ${programName(lockedBy)} has this Session open.` : fallbacks.includes(sessionId) ? 'No Side chat while the Session runs in the terminal pane.' : cannotResume !== null ? 'No Side chat: this imported Session cannot resume here.' : null}
                       cacheAt={cacheAt}
                       size={facts[sessionId]?.context?.size ?? 0}
+                      models={models}
+                      session={{ model: facts[sessionId]?.launch.model ?? engineDefaults.model ?? 'default', effort: facts[sessionId]?.launch.effort ?? engineDefaults.effort ?? 'default' }}
+                      onPick={(pick) => post({ type: 'side-pick', sessionId, model: pick.model, effort: effortLevels.find((level) => level === pick.effort) ?? null })}
                       onLoad={() => post({ type: 'side-load', sessionId })}
                       onAsk={(question) => post({ type: 'side-ask', sessionId, question })}
                       onStop={() => post({ type: 'side-stop', sessionId })}
@@ -2090,6 +2178,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   phrases={settings.activityPhrases}
                   thinkingVideo={settings.thinkingVideo}
                   thinkingVideoFit={settings.thinkingVideoFit}
+                  agentsVideo={agentsVideoOn(settings)}
                   wrap={settings.chatWrap}
                   commands={chatCommands}
                   banner={chatSlots.banner}
@@ -2123,6 +2212,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       {menu !== null && menuOf(menu).length > 0 && <SessionMenu groups={menuOf(menu)} at={menu.at} onClose={() => setMenu(null)} />}
       <LargeViewHost />
       {pathMenu !== null && <SessionMenu groups={pathItems(pathMenu)} at={pathMenu.at} onClose={() => setPathMenu(null)} />}
+      {definitions.view}
       <ExtensionMenu />
       {fileMenu !== null && (
         <SessionMenu
@@ -2228,6 +2318,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         />
       )}
       {projectMenu !== null && <SessionMenu label="Project menu" groups={projectMenuGroups(projectMenu.project)} at={projectMenu.at} onClose={() => setProjectMenu(null)} />}
+      {groupMenu !== null && <SessionMenu label="Group menu" groups={groupMenuGroups(groupMenu.group, projectGroups, runGroup, setRenamingGroup)} at={groupMenu.at} onClose={() => setGroupMenu(null)} />}
       {projectDialog !== null && (
         <ProjectSettingsDialog
           key={projectDialog.project}
@@ -2247,6 +2338,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     </GlyphWaterLook>
     </SnippetContext>
     </SpellCheck>
+    </CompactContext>
+    </ModelChipsContext>
     </ListSortsContext>
     </LiveLooks>
   );

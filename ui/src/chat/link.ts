@@ -27,6 +27,7 @@ export type ChatState = {
   focus: ChatFocus | null;
   view: TranscriptView;
   width: ProseWidth;
+  asked?: string;
 };
 
 export function createChatLink(post: (message: ClientMessage) => void): ChatLink {
@@ -116,7 +117,7 @@ function applyUpdate(state: ChatState | undefined, update: ChatUpdate): ChatStat
     const row = known.get(id);
     return row === undefined ? [] : [[id, row]];
   }));
-  return { header: update.header, tasks: update.tasks ?? [], background: update.background ?? [], rows, order: update.order, live: update.live, focus: update.focus ?? state?.focus ?? null, view: update.view, width: update.width };
+  return { header: update.header, tasks: update.tasks ?? [], background: update.background ?? [], rows, order: update.order, live: update.live, focus: update.focus ?? state?.focus ?? null, view: update.view, width: update.width, ...(update.asked === undefined ? {} : { asked: update.asked }) };
 }
 
 export const jumpLimitMs = 10_000;

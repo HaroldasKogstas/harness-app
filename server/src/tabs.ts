@@ -21,6 +21,7 @@ export type Tabs = {
   openPage(page: TabPage, options?: { newTab?: boolean }): void;
   runPage(tabId: string, page: TabPage): void;
   pages(): TabPage[];
+  historyPages(tabId: string): TabPage[];
   lock(tabId: string, locked: boolean): void;
   setPageState(tabId: string, state: unknown): void;
   hold(tabId: string, sessionId: string): void;
@@ -310,6 +311,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       });
     },
     pages: () => allTabs().flatMap((tab) => [tab.page, ...[...(histories.get(tab.id)?.back ?? []), ...(histories.get(tab.id)?.forward ?? [])].map((step) => step.page)]).filter((page) => page !== null),
+    historyPages: (tabId: string) => [...(histories.get(tabId)?.forward ?? []), ...(histories.get(tabId)?.back ?? [])].reverse().flatMap((step) => (step.page === null ? [] : [step.page])),
     lock(tabId: string, locked: boolean) {
       withTab(tabId, (part) => change(part, replaced(part, tabId, { locked }), part.active));
     },

@@ -1,11 +1,13 @@
 import { expect, test } from 'vitest';
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { openSessionStates } from '../states/session-states.ts';
 import { continueText, openLimitWaits } from './limit-waits.ts';
 import type { LimitHit } from './usage-record.ts';
 
 const resetsAt = Date.parse('2026-11-01T15:00:00Z');
 
-function setup(readingResetsAt: number | null = null, recorded: LimitHit[] = [], ours: string[] = []) {
+function setup(readingResetsAt: number | null = null, recorded: LimitHit[] = [], ours: string[] = [], replies: Array<[string, number]> = []) {
+  const flushed: string[] = [];
   const hitListeners = new Set<(hit: LimitHit) => void>();
   const sent: Array<[string, unknown]> = [];
   const scheduled: Array<{ run: () => void; at: number; cancelled: boolean }> = [];
@@ -25,6 +27,8 @@ function setup(readingResetsAt: number | null = null, recorded: LimitHit[] = [],
         return () => hitListeners.delete(listener);
       },
       limitHits: () => recorded,
+      repliedAfter: (sessionId, time) => replies.some(([id, at]) => id === sessionId && at > time),
+      modelBefore: () => 'claude-fable-5-2',
     },
     readings: { latest: () => (readingResetsAt === null ? [] : [{ limit: 'five_hour', resetsAt: readingResetsAt }]) },
     sessions: { get: (sessionId) => (sessionId.startsWith('harness') && !gone.has(sessionId) ? { send: (parts) => (sent.push([sessionId, parts]), true) } : undefined), hold: (sessionId, held) => void holds.push([sessionId, held]) },
@@ -35,16 +39,17 @@ function setup(readingResetsAt: number | null = null, recorded: LimitHit[] = [],
       return () => (job.cancelled = true);
     },
     onReset: (sessionId) => resets.push(sessionId),
+    flush: (sessionId) => (flushed.push(sessionId), false),
     ours: (sessionId) => ours.includes(sessionId),
     resume: (sessionId) => void resumed.push(sessionId),
   });
-  const hit = (sessionId: string, at = resetsAt): void => {
-    for (const listener of hitListeners) listener({ sessionId, limit: 'five_hour', resetsAt: at, time: at - 3_600_000 });
+  const hit = (sessionId: string, at = resetsAt, limit = 'five_hour'): void => {
+    for (const listener of hitListeners) listener({ sessionId, limit, resetsAt: at, time: at - 3_600_000 });
   };
   const fire = (): void => {
     for (const job of scheduled.splice(0)) if (!job.cancelled) job.run();
   };
-  return { states, waits, hit, fire, sent, scheduled, resets, holds, gone, resumed };
+  return { states, waits, hit, fire, sent, scheduled, resets, holds, gone, resumed, flushed };
 }
 
 test('a Harness Session that a Limit stopped is in a Limit wait with the reset time, which is no error, and at the reset it continues one time', () => {
@@ -169,4 +174,93 @@ test('a recorded hit of a Harness Session with no Engine, as after a Quit or a F
   expect(sent).toEqual([]);
   expect(resets).toEqual(['restarted-1']);
   expect(states.state('restarted-1').limitWait).toBeUndefined();
+});
+
+const reply = { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5' } } as unknown as SDKMessage;
+
+test('a recorded hit of a Session that went on after the hit, as with another model, arms no wait when the waits open again, so its Queue is not held until the reset', () => {
+  const now = Date.now();
+  const { states, scheduled } = setup(
+    null,
+    [
+      { sessionId: 'harness-1', limit: 'seven_day_fable', resetsAt: now + 3 * 86_400_000, time: now - 3_600_000 },
+      { sessionId: 'harness-2', limit: 'seven_day_fable', resetsAt: now + 3 * 86_400_000, time: now - 3_600_000 },
+    ],
+    [],
+    [
+      ['harness-1', now - 3_500_000],
+      ['harness-2', now - 3_700_000],
+    ],
+  );
+
+  expect(states.state('harness-1').limitWait).toBeUndefined();
+  expect(states.state('harness-2').limitWait).toBe(now + 3 * 86_400_000);
+  expect(scheduled).toHaveLength(1);
+});
+
+test('a reply of the main thread or a Turn with no Limit error after the hit ends the wait at once, the Queue goes out, an older report of the same hit arms nothing, and a new hit arms the wait again', () => {
+  const { states, waits, hit, fire, sent, holds, flushed } = setup();
+  hit('harness-1');
+  waits.message('harness-1', { ...reply, parent_tool_use_id: 'tool-1' } as SDKMessage);
+  waits.message('harness-1', { type: 'assistant', parent_tool_use_id: null, error: 'rate_limit', message: { model: '<synthetic>' } } as unknown as SDKMessage);
+  expect(states.state('harness-1').limitWait).toBe(resetsAt);
+
+  waits.message('harness-1', reply);
+
+  expect(states.state('harness-1').limitWait).toBeUndefined();
+  expect(holds.at(-1)).toEqual(['harness-1', false]);
+  expect(flushed).toEqual(['harness-1']);
+  hit('harness-1');
+  expect(states.state('harness-1').limitWait).toBeUndefined();
+  fire();
+  expect(sent).toEqual([]);
+
+  const later = Date.now() + 7_200_000;
+  hit('harness-1', later);
+  expect(states.state('harness-1').limitWait).toBe(later);
+  waits.message('harness-1', { type: 'result', subtype: 'success', is_error: false } as SDKMessage);
+  expect(states.state('harness-1').limitWait).toBeUndefined();
+});
+
+test('a change to another model during a Limit wait ends the wait with no Prompt and the Queue goes out; a change to the same model keeps it, and a new hit arms it again', () => {
+  const { states, waits, hit, flushed } = setup();
+  waits.message('harness-1', { ...reply, message: { model: 'claude-fable-5-2' } } as unknown as SDKMessage);
+  const later = Date.now() + 7_200_000;
+  hit('harness-1', later, 'seven_day_fable');
+
+  waits.model('harness-1', 'claude-fable-5-2[1m]');
+  expect(states.state('harness-1').limitWait).toBe(later);
+
+  waits.model('harness-1', 'claude-opus-5-5');
+  expect(states.state('harness-1').limitWait).toBeUndefined();
+  expect(flushed).toEqual(['harness-1']);
+
+  const again = Date.now() + 9_000_000;
+  hit('harness-1', again, 'seven_day_fable');
+  expect(states.state('harness-1').limitWait).toBe(again);
+});
+
+test('a change to another model keeps the wait of a shared limit, so the Queue stays held', () => {
+  const { states, waits, hit, flushed } = setup();
+  waits.message('harness-1', { ...reply, message: { model: 'claude-fable-5-2' } } as unknown as SDKMessage);
+  const later = Date.now() + 7_200_000;
+  hit('harness-1', later, 'seven_day');
+  waits.model('harness-1', 'claude-opus-5-5');
+  expect(states.state('harness-1').limitWait).toBe(later);
+
+  const again = Date.now() + 9_000_000;
+  hit('harness-1', again, 'five_hour');
+  waits.model('harness-1', 'claude-sonnet-5');
+  expect(states.state('harness-1').limitWait).toBe(again);
+  expect(flushed).toEqual([]);
+});
+
+test('after a restart, the model of a recorded hit comes from the usage record, so a change to another model still ends the wait', () => {
+  const now = Date.now();
+  const { states, waits } = setup(null, [{ sessionId: 'harness-1', limit: 'seven_day_fable', resetsAt: now + 3 * 86_400_000, time: now - 3_600_000 }]);
+  waits.model('harness-1', 'claude-fable-5-2');
+  expect(states.state('harness-1').limitWait).toBe(now + 3 * 86_400_000);
+
+  waits.model('harness-1', 'claude-opus-5-5');
+  expect(states.state('harness-1').limitWait).toBeUndefined();
 });

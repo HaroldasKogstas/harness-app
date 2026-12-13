@@ -22,7 +22,7 @@ afterEach(() => {
 
 const answer = (text: string) => () => Promise.resolve({ response: text, synthetic: false });
 
-test('the thread holds over a new open, sends the answered pairs as history, and Clear removes it', async () => {
+test('the thread holds over a new open, sends the answered pairs as history, and Clear starts a new thread but keeps the record', async () => {
   const chat = openSideChat({ db: store.db });
   await chat.ask('s1', 'first?', answer('one'));
   await chat.ask('s1', 'second?', () => Promise.reject(new Error('API Error: overloaded')));
@@ -40,7 +40,30 @@ test('the thread holds over a new open, sends the answered pairs as history, and
   ]);
   expect(again.view('s2').entries).toEqual([]);
   again.clear('s1');
-  expect(openSideChat({ db: store.db }).view('s1')).toEqual({ entries: [], running: null });
+  const cleared = openSideChat({ db: store.db });
+  expect(cleared.view('s1')).toEqual({ entries: [], running: null, pick: { model: null, effort: null } });
+  expect(cleared.record('s1').entries.map((entry) => entry.question)).toEqual(['first?', 'second?', 'third?']);
+  await cleared.ask('s1', 'fourth?', (history) => {
+    seen = history;
+    return Promise.resolve({ response: 'four', synthetic: false });
+  });
+  expect(seen).toEqual([]);
+  expect(cleared.view('s1').entries.map((entry) => entry.question)).toEqual(['fourth?']);
+});
+
+test('the pick holds for the Session, and each answer keeps the model and the effort that answered', async () => {
+  const chat = openSideChat({ db: store.db });
+  chat.setPick('s1', { model: 'claude-demo-1', effort: 'low' });
+  expect(openSideChat({ db: store.db }).pick('s1')).toEqual({ model: 'claude-demo-1', effort: 'low' });
+  expect(chat.pick('s2')).toEqual({ model: null, effort: null });
+  await chat.ask('s1', 'a?', () => Promise.resolve({ response: 'yes', synthetic: false, model: 'Demo 1' }), { model: 'Other', effort: 'low' });
+  await chat.ask('s1', 'b?', answer('no'), { model: 'Session model', effort: 'high' });
+  expect(chat.view('s1').entries.map((entry) => [entry.model, entry.effort])).toEqual([
+    ['Demo 1', 'low'],
+    ['Session model', 'high'],
+  ]);
+  chat.clear('s1');
+  expect(chat.pick('s1')).toEqual({ model: 'claude-demo-1', effort: 'low' });
 });
 
 test('the history holds only the last pairs up to the cap', async () => {
@@ -83,14 +106,15 @@ test('an error of the Engine shows in plain words, and a refusal shows as it is'
   expect(chat.view('s1').entries.map((entry) => entry.error)).toEqual([busyText, 'No Side chat: a CLI has this Session open.', noAnswerText]);
 });
 
-test('Clear while a question runs drops the question', async () => {
+test('Clear while a question runs stops it, keeps it in the record, and drops the late answer', async () => {
   const chat = openSideChat({ db: store.db });
   let finish: (value: { response: string; synthetic: boolean }) => void = () => {};
   const asked = chat.ask('s1', 'q?', () => new Promise((resolve) => (finish = resolve)));
   chat.clear('s1');
   finish({ response: 'late', synthetic: false });
   await asked;
-  expect(chat.view('s1')).toEqual({ entries: [], running: null });
+  expect(chat.view('s1')).toEqual({ entries: [], running: null, pick: { model: null, effort: null } });
+  expect(chat.record('s1').entries.map((entry) => [entry.question, entry.answer, entry.error])).toEqual([['q?', null, stoppedText]]);
 });
 
 test('a Session whose Engine ended and that the list does not hold yet has a Side chat when its transcript exists, and the guard refusals stay', () => {

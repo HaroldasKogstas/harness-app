@@ -143,4 +143,11 @@ export const migrations: Migration[] = [
     number: 72,
     sql: ['CREATE TABLE keep_warm_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, until_at INTEGER, minutes INTEGER, cause TEXT)', 'CREATE INDEX keep_warm_events_session ON keep_warm_events (session_id)'].join('; '),
   },
+  {
+    number: 73,
+    sql: ['ALTER TABLE side_chat ADD COLUMN model TEXT', 'ALTER TABLE side_chat ADD COLUMN effort TEXT', 'CREATE TABLE side_chat_threads (session_id TEXT PRIMARY KEY, model TEXT, effort TEXT, cleared_after INTEGER NOT NULL DEFAULT 0)'].join('; '),
+  },
+  { number: 74, sql: ['CREATE TABLE project_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, folded INTEGER NOT NULL DEFAULT 0)', 'ALTER TABLE project_views ADD COLUMN group_id TEXT'].join('; ') },
+  { number: 75, sql: 'CREATE TABLE remote_control (session_id TEXT PRIMARY KEY, name TEXT, url TEXT, set_at INTEGER NOT NULL)' },
+  { number: 76, sql: ['CREATE TABLE compact_windows (session_id TEXT PRIMARY KEY, value TEXT NOT NULL)', 'ALTER TABLE context_windows ADD COLUMN point INTEGER'].join('; ') },
 ];

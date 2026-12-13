@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import type { ListedSession } from '@harness/protocol/sessions';
+import { openCompactWindows } from './compact-windows.ts';
 import { createForks, withClaudeFolder, type Forks } from './fork.ts';
 import { createGrants } from './grants.ts';
 import { openLaunchStore } from './launch-store.ts';
@@ -48,7 +49,7 @@ function listed(file: string): ListedSession {
   return { sessionId: source, file, name: 'Made-up source', project: { path: workFolder, name: 'work', folderGone: false }, folder: workFolder, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 6, link: null };
 }
 
-function setup(file: string, sentPrompts?: Parameters<typeof createForks>[0]['sentPrompts']): void {
+function setup(file: string, sentPrompts?: Parameters<typeof createForks>[0]['sentPrompts'], compactWindows?: Parameters<typeof createForks>[0]['compactWindows']): void {
   const sessions = { list: () => [listed(file)], get: (sessionId: string) => [listed(file)].find((item) => item.sessionId === sessionId) };
   forks = createForks({
     claudeFolder,
@@ -59,6 +60,7 @@ function setup(file: string, sentPrompts?: Parameters<typeof createForks>[0]['se
     grants: createGrants(store.db),
     newSessions: createNewSessions({ claudeFolder, scratchFolder: workFolder, sessions }),
     ...(sentPrompts === undefined ? {} : { sentPrompts }),
+    ...(compactWindows === undefined ? {} : { compactWindows }),
   });
 }
 
@@ -127,6 +129,20 @@ test('the Fork gets the launch options and grants of the source, and for a sourc
   const plain = await forks.fork(source, { kind: 'end' });
   if (plain.kind !== 'fork') throw new Error('No Fork.');
   expect(openLaunchStore(store.db).get(plain.sessionId)).toMatchObject({ cwd: workFolder, model: 'claude-made-up', effort: null, permissionMode: null });
+});
+
+test('the Fork keeps the Auto-compact window of the source, so a long Session with 1M does not compact at the first Turn of its Fork', async () => {
+  const compactWindows = openCompactWindows({ db: store.db, context: { reported: () => null, forget: () => {}, subscribe: () => () => {} }, global: () => 'auto', engine: () => undefined, running: () => [], held: () => false, retire: () => {}, unretire: () => {} });
+  setup(writeSource(history()), undefined, compactWindows);
+  compactWindows.set(source, 1_000_000);
+  const result = await forks.fork(source, { kind: 'end' });
+  if (result.kind !== 'fork') throw new Error('No Fork.');
+  expect(compactWindows.own(result.sessionId)).toBe(1_000_000);
+
+  compactWindows.set(source, null);
+  const plain = await forks.fork(source, { kind: 'end' });
+  if (plain.kind !== 'fork') throw new Error('No Fork.');
+  expect(compactWindows.own(plain.sessionId)).toBeNull();
 });
 
 test('a Fork at the latest message never cuts a turn: it copies up to the last finished turn end, and a Session with no finished turn gives no Fork', async () => {

@@ -12,9 +12,12 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 |---|---|
 | **Sidebar** | All Sessions by Project, with live states, sorts, a filter, pins, and Marks. |
 | **Tabs** | Many Sessions at one time, in Tabs, split views, and more than one window. |
-| **Chat view** | Streamed replies, tool calls, diffs, permission prompts, questions, images, and Subagents. A file path of a picture shows a preview. |
+| **Chat view** | Streamed replies, tool calls, diffs, permission prompts, questions, images, and Subagents. A file path of a picture shows a preview. Each question that Claude asks stays in the chat with your answer. |
 | **Side chat** | A question to the agent while it works, answered from the Session, with no stop of the Turn. |
 | **Keep warm** | A ping keeps the prompt cache of a Session warm, with a flame toggle in the Prompt box and on each Tab. |
+| **Keep going** | A switch that sends a Prompt to an idle Session, so long work goes on with nobody at the PC, with a toggle in the Prompt box. |
+| **Auto-compact window** | The size at which a Session compacts by itself, for one Session or for all, with a chip in the Prompt box. |
+| **Remote Control** | A Session goes on in the Claude app on your phone: `/rc` connects it, and a chip shows the state and the link. |
 | **Session rail** | The Map, the Timeline, and Modules for the context, the environment, MCP servers, background tasks, and outputs. |
 | **Search** | A search of the names and the text of all Sessions. |
 | **Forks** | A Fork from any Prompt, a rewind, and a Fork tree of all Sessions. |
@@ -52,7 +55,7 @@ The Agents page takes its function from [agent-flow](https://github.com/patoles/
 
 ![The New Session page with the background animation, then the Thinking video behind the chat](docs/media/visuals.webp)
 
-The New Session page has a field of code characters with slow waves behind it, and a click drops a ripple. When you send the Prompt, a ring spreads from the Send button. While Claude works, the Thinking video plays a clip of the film Whiplash in code characters behind the chat. The Visuals section of the Settings page has more looks, and turns each one off.
+The New Session page has a field of code characters with slow waves behind it, and a click drops a ripple. When you send the Prompt, a ring spreads from the Send button. While Claude works, the Thinking video plays a clip of the film Whiplash in code characters behind the chat. While subagents run, the Agents running video plays a clip of the animation The Shoebody Bop in its place. The Visuals section of the Settings page has more looks, and turns each one off.
 
 ### Stats
 
@@ -89,12 +92,17 @@ The Harness gives Claude commands and tools that act on the Harness. They ship w
 - `/harness:new-session [Project or folder] [task]`: Claude starts a new Session with a Prompt that stands alone, and answers with its link.
 - `/harness:find-session [what to find]`: Claude finds a past Session or message, and answers with a link that opens that place.
 - `/harness:overseer [subagent model] [minimum effort]`: Claude runs a batch of work as the overseer, with build agents in their own worktrees.
+- `/harness:crew [subagent model] [minimum effort] [subagent count]`: Claude does a task as the lead of a crew of subagents, with the model, the least effort, and the count that you give.
 - `/keep-warm`: the Harness keeps the prompt cache of the Session warm with a ping.
 - `/move`: the Harness moves the Session to another Project.
+- `/autocompact [auto|size|default]`: the Harness sets the Auto-compact window of the Session.
+- `/remote-control [name]` or `/rc`: the Harness connects the Session to claude.ai and the Claude app, or disconnects it.
 
 Claude also has the tools `keep_warm`, `keep_going`, and `move_session`, which do the same as `/keep-warm`, `/keep-going`, and `/move` for the Session that calls them.
 
 Settings > Chat > "Harness commands for Claude" turns the commands and the tools of Claude off.
+
+The Slash menu shows the definition of each skill and command: use the button of its row, or a right-click.
 
 ## Run it
 
@@ -153,6 +161,7 @@ The Harness takes ideas from these projects, and code from two of them.
 | The chat view, the Sidebar, the Session rail, and the Prompt box | The Claude Code desktop app and the Claude Code CLI of Anthropic. |
 | The Side chat | The `/btw` side question of the Claude Code CLI. |
 | The Thinking video | A short clip of the film Whiplash (2014). |
+| The Agents running video | A clip of the animation [The Shoebody Bop](https://www.youtube.com/watch?v=mRNtw_Tc1Jc) by Drue Langlois. |
 | The built-in Alert sounds | Three sounds from the game Stronghold Crusader (2002) by Firefly Studios. |
 
 A survey of other tools gave more ideas:

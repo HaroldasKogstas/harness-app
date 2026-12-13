@@ -128,7 +128,7 @@ Sources: [ADR 0001](../../adr/0001-agent-sdk-engine.md), [#9](https://github.com
 - **Project name:** the folder name. The hover shows the path ([Sidebar](window.md#sidebar)).
 - **Gone folder:** a Project whose folder is gone still shows. The Storage page has a "folder gone" filter for it. The Session list checks each folder at each start.
 - **Stats:** the Stats page adds up Usage and Cost per Project with this rule ([Stats page](search-and-stats.md#stats-page)). After `/cd`, the whole Session counts under its new Project.
-- **Store:** the side store keeps the Marks of each Project, the drag order of the Projects, and the "Show more" state of each Project. It also keeps the folder trust answer and the Project settings (the Start command and the New Session defaults) of each Project, so all worktrees of a repo share them ([Engine](architecture.md#engine), [Start command](window.md#start-command)).
+- **Store:** the side store keeps the Marks of each Project, the drag order of the Projects, the Project groups with their order and the group of each Project, and the "Show more" state of each Project. It also keeps the folder trust answer and the Project settings (the Start command and the New Session defaults) of each Project, so all worktrees of a repo share them ([Engine](architecture.md#engine), [Start command](window.md#start-command)).
 
 Sources: [#16](https://github.com/HaroldasKogstas/Harness/issues/16) and its comment from [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#22](https://github.com/HaroldasKogstas/Harness/issues/22), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [ADR 0004](../../adr/0004-forks-and-rewinds.md), [GLOSSARY.md](../../../GLOSSARY.md), [live-state.md](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md).
 
@@ -273,6 +273,7 @@ A Session **shows as running** while it is Running, or while it is Idle and Busy
   - You open the Session in the Claude app after the turn ended: `lastFocusedAt` is later than the turn end.
   - You send a new Prompt from anywhere, also from a CLI.
 - **First start:** the Harness records each Session that it finds at its first start as seen at that time. So no Session starts Unread.
+- **Restarts:** Unread stays through each restart: an engine server restart, a Full restart, and a Quit and a new start. A window that connects while the engine server starts gets the state of each Session when the Session states are ready. An Engine that the Harness attaches again keeps the turn end of its transcript until its next turn ends.
 - **One state:** the Inbox uses the same rule for its read state and its Alerts, so the Inbox and the Unread state are one state ([Inbox page](inbox.md#inbox-page)). The seen rule stays in the core, because the core owns the Session state.
 
 ### Menu actions

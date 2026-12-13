@@ -3,12 +3,14 @@ import { AppIcon } from './app-icons.ts';
 import type { BuildsView } from './builds.ts';
 import type { ChatUpdate, FindHit, ToolDetail } from './chat.ts';
 import { Draft, DraftPart, draftText, type FilePart } from './draft.ts';
-import type { DeletePlan, DeleteResult, Elsewhere, KeepGoingView, ListedSession, MarksView, ProjectView, RewindTarget, RegistryProcess, SessionListEvent, SessionState, SessionStateEvent } from './sessions.ts';
+import type { DeletePlan, DeleteResult, Elsewhere, KeepGoingView, ListedSession, MarksView, ProjectGroup, ProjectView, RewindTarget, RegistryProcess, SessionListEvent, SessionState, SessionStateEvent } from './sessions.ts';
 import { pageKeys, TranscriptView, ZoomStep, type PageSettings, type Zoom } from './settings.ts';
-import { ForkStart, LaunchChange, ProjectSettings, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type ModelList, type SessionFacts, type WorktreeRow } from './launch.ts';
+import { effortLevels, ForkStart, LaunchChange, ProjectSettings, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type ModelList, type SessionFacts, type WorktreeRow } from './launch.ts';
 import { TabPage, type TabsState, type WindowInfo, type WindowPreset } from './tabs.ts';
-import type { SlashCommand } from './slash.ts';
+import type { CommandFile, SlashCommand } from './slash.ts';
 import type { KeepWarmView, WarmCandidate } from './keep-warm.ts';
+import type { RemoteControlView } from './remote-control.ts';
+import { CompactWindow, type CompactView } from './compact.ts';
 import type { SideChatView } from './side-chat.ts';
 import type { HistoryEntry, SearchEntry } from './history.ts';
 import type { MentionItem } from './mentions.ts';
@@ -66,6 +68,7 @@ export type ServerMessage =
       queues: Record<string, QueueRow[]>;
       shells?: Record<string, ShellRow[]>;
       commands: SlashCommand[];
+      folderCommands?: Record<string, SlashCommand[]>;
       engineDefaults: EngineDefaults;
       models?: ModelList;
       asks: Record<string, Ask>;
@@ -74,6 +77,7 @@ export type ServerMessage =
       tabs: TabsState;
       spellCheck: boolean;
       projectViews: Record<string, ProjectView>;
+      projectGroups?: ProjectGroup[];
       marks: MarksView;
       settingsNotice: string | null;
       extensionsOff: string[];
@@ -94,6 +98,7 @@ export type ServerMessage =
       panes?: Record<string, PaneState>;
       keepGoing?: Record<string, KeepGoingView>;
       keepWarm?: Record<string, KeepWarmView>;
+      remoteControl?: Record<string, RemoteControlView>;
       windows?: WindowInfo[];
       presets?: WindowPreset[];
     }
@@ -103,13 +108,16 @@ export type ServerMessage =
   | { type: 'preset-saved'; id: number; preset: { id: string; name: string } | null }
   | { type: 'keep-going'; sessions: Record<string, KeepGoingView> }
   | { type: 'keep-warm'; sessions: Record<string, KeepWarmView> }
+  | { type: 'remote-control'; sessions: Record<string, RemoteControlView> }
+  | { type: 'compact-window'; sessionId: string; view: CompactView }
   | { type: 'side-chat'; sessionId: string; chat: SideChatView }
   | { type: 'keep-warm-list'; sessions: WarmCandidate[] }
   | { type: 'cuts'; cuts: Record<string, number> }
   | { type: 'sessions-ready' }
   | { type: 'queue'; sessionId: string; rows: QueueRow[] }
   | { type: 'shells'; sessionId: string; rows: ShellRow[] }
-  | { type: 'commands'; commands: SlashCommand[] }
+  | { type: 'commands'; commands: SlashCommand[]; folder?: string }
+  | { type: 'command-definition'; id: number; file: CommandFile | null }
   | { type: 'models'; models: ModelList }
   | { type: 'prompt-history'; sessionId: string | null; project: string | null; entries: HistoryEntry[] }
   | { type: 'mentions'; sessionId: string | null; folder: string | null; items: MentionItem[] }
@@ -126,6 +134,7 @@ export type ServerMessage =
   | { type: 'project-settings'; project: string; settings: ProjectSettings }
   | { type: 'start-command-result'; id: number; ok: boolean; text: string }
   | { type: 'project-views'; views: Record<string, ProjectView> }
+  | { type: 'project-groups'; groups: ProjectGroup[] }
   | { type: 'marks'; marks: MarksView }
   | { type: 'session-words'; sessionId: string; words: WordCounts }
   | { type: 'rewind-targets'; sessionId: string; targets: RewindTarget[] }
@@ -164,6 +173,7 @@ export type ServerMessage =
   | { type: 'tool-output'; id: number; text: string | null }
   | { type: 'tool-detail'; id: number; detail: ToolDetail | null }
   | { type: 'registry'; processes: RegistryProcess[] }
+  | { type: 'states'; states: Record<string, SessionState> }
   | { type: 'limit'; limit: LimitView }
   | LimitHitEvent
   | SessionStateEvent
@@ -214,6 +224,17 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('history'), to: z.enum(['back', 'forward', 'session']) }),
   z.object({ type: z.literal('project-order'), projects: z.array(z.string().min(1)) }),
   z.object({ type: z.literal('project-view'), project: z.string(), collapsed: z.boolean().optional(), more: z.boolean().optional(), fold: z.boolean().optional(), opened: z.boolean().optional() }),
+  z.object({
+    type: z.literal('project-group'),
+    action: z.discriminatedUnion('do', [
+      z.object({ do: z.literal('new'), id: z.string().min(1), name: z.string().trim().min(1), project: z.string().min(1).optional() }),
+      z.object({ do: z.literal('rename'), id: z.string().min(1), name: z.string().trim().min(1) }),
+      z.object({ do: z.literal('delete'), id: z.string().min(1) }),
+      z.object({ do: z.literal('fold'), id: z.string().min(1), folded: z.boolean() }),
+      z.object({ do: z.literal('order'), ids: z.array(z.string().min(1)) }),
+      z.object({ do: z.literal('place'), project: z.string().min(1), group: z.string().min(1).nullable(), order: z.array(z.string().min(1)) }),
+    ]),
+  }),
   z.object({ type: z.literal('session-words'), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('rewind-targets'), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('up-to-edit'), sessionId: z.string().min(1) }),
@@ -230,6 +251,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session-action'), id: z.number().int(), action: z.enum(['open-in-app', 'show-in-explorer']), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('path-action'), id: z.number().int(), action: z.enum(['open-in-editor', 'show-in-explorer', 'open']), path: z.string().min(1), line: z.number().int().min(1).nullable() }),
   z.object({ type: z.literal('path-kind'), id: z.number().int(), path: z.string().min(1) }),
+  z.object({ type: z.literal('command-definition'), id: z.number().int(), name: z.string().min(1).max(300), sessionId: z.string().min(1).nullable(), folder: z.string().min(1).nullable() }),
   z.object({ type: z.literal('attach-data'), id: z.number().int(), owner: z.string().min(1), name: z.string().min(1), mime: z.string(), data: z.string() }),
   z.object({ type: z.literal('attach-path'), id: z.number().int(), owner: z.string().min(1), path: z.string().min(1) }),
   z.object({ type: z.literal('tab-activate'), tab: z.string().min(1) }),
@@ -256,6 +278,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('build-apply'), build: z.number().int().positive() }),
   z.object({ type: z.literal('build-update') }),
   z.object({ type: z.literal('build-update-check') }),
+  z.object({ type: z.literal('whats-new-seen') }),
   z.object({ type: z.literal('build-roll-back') }),
   z.object({ type: z.literal('restart'), parts: z.array(z.enum(['window', 'server'])) }),
   z.object({ type: z.literal('search-rebuild') }),
@@ -265,10 +288,13 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session-seen'), sessionId: z.string().min(1), action: z.enum(['read', 'unread', 'completed']) }),
   z.object({ type: z.literal('keep-going'), sessionId: z.string().min(1), on: z.boolean() }),
   z.object({ type: z.literal('keep-warm'), sessionId: z.string().min(1), on: z.boolean(), hours: z.number().min(1 / 60).max(168).optional(), minutes: z.number().int().min(1).max(59).optional(), all: z.literal(true).optional() }),
+  z.object({ type: z.literal('remote-control'), sessionId: z.string().min(1), on: z.boolean(), name: z.string().trim().min(1).max(200).optional() }),
+  z.object({ type: z.literal('compact-window'), sessionId: z.string().min(1), value: CompactWindow.nullable() }),
   z.object({ type: z.literal('side-load'), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('side-ask'), sessionId: z.string().min(1), question: z.string().trim().min(1).max(20_000) }),
   z.object({ type: z.literal('side-stop'), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('side-clear'), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal('side-pick'), sessionId: z.string().min(1), model: z.string().trim().min(1).max(200).nullable(), effort: z.enum(effortLevels).nullable() }),
   z.object({ type: z.literal('keep-warm-list') }),
   z.object({ type: z.literal('set-mark'), target: z.union([z.object({ session: z.string().min(1) }), z.object({ project: z.string().min(1) })]), mark: z.enum(['pinned', 'unimportant', 'archived']), on: z.boolean() }),
   z.object({ type: z.literal('chat-open'), chat: z.number().int(), sessionId: z.string().min(1) }),
@@ -303,6 +329,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessage>;
+
+export type ProjectGroupAction = Extract<ClientMessage, { type: 'project-group' }>['action'];
 
 export type AutostartState = 'on' | 'off' | 'off-in-task-manager';
 

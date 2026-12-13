@@ -107,23 +107,25 @@ export function TabFace({ label, marks, locked, editing = false, still = false, 
           {label.name}
         </span>
       )}
-      {!editing && marks.warm}
       {(!editing || locked) && (
-        <Control
-          {...(still ? {} : { type: 'button' as const, onClick: onLock, onMouseDown: (event: { stopPropagation(): void }) => event.stopPropagation() })}
-          aria-label={locked ? 'Unlock Tab' : 'Lock Tab'}
-          aria-pressed={locked}
-          title={locked ? 'Unlock Tab: a Session or page opens in this Tab again' : 'Lock Tab: each Session or page opens in a new Tab'}
-          data-testid="tab-lock-button"
-          className="tab-lock"
-        >
-          <Icon name={locked ? 'lock' : 'unlock'} className="size-3" />
-        </Control>
-      )}
-      {!editing && (
-        <Control {...(still ? {} : { type: 'button' as const, onClick: onClose, onMouseDown: (event: { stopPropagation(): void }) => event.stopPropagation() })} aria-label="Close Tab" className="tab-close">
-          <Icon name="x" className="size-3" />
-        </Control>
+        <span className="tab-buttons">
+          {!editing && marks.warm}
+          <Control
+            {...(still ? {} : { type: 'button' as const, onClick: onLock, onMouseDown: (event: { stopPropagation(): void }) => event.stopPropagation() })}
+            aria-label={locked ? 'Unlock Tab' : 'Lock Tab'}
+            aria-pressed={locked}
+            title={locked ? 'Unlock Tab: a Session or page opens in this Tab again' : 'Lock Tab: each Session or page opens in a new Tab'}
+            data-testid="tab-lock-button"
+            className="tab-lock"
+          >
+            <Icon name={locked ? 'lock' : 'unlock'} className="size-3" />
+          </Control>
+          {!editing && (
+            <Control {...(still ? {} : { type: 'button' as const, onClick: onClose, onMouseDown: (event: { stopPropagation(): void }) => event.stopPropagation() })} aria-label="Close Tab" className="tab-close">
+              <Icon name="x" className="size-3" />
+            </Control>
+          )}
+        </span>
       )}
     </>
   );
@@ -291,6 +293,7 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
   const row = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const [form, setForm] = useState<TabForm>('expanded');
+  const [held, setHeld] = useState<{ id: string; width: number } | null>(null);
   const [more, setMore] = useState<More>({ left: false, right: false });
   const drop = useTabDrop();
   const readMore = useCallback(() => {
@@ -362,8 +365,10 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
                 data-testid="tab"
                 data-tab={tab.id}
                 {...frame}
-                style={moving ? { ...frame.style, ...hiddenTab } : frame.style}
+                style={moving ? { ...frame.style, ...hiddenTab } : held?.id === tab.id ? { ...frame.style, width: held.width, minWidth: 0, maxWidth: 'none', flex: 'none' } : frame.style}
                 draggable
+                onMouseEnter={(event) => setHeld({ id: tab.id, width: event.currentTarget.getBoundingClientRect().width })}
+                onMouseLeave={() => setHeld(null)}
                 onMouseDown={(event) => {
                   if (event.button === 0) onActivate(tab.id);
                 }}
@@ -376,6 +381,7 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
                 }}
                 onDoubleClick={() => onEdit(tab.id)}
                 onDragStart={(event) => {
+                  setHeld(null);
                   event.dataTransfer.setData(dragType, tab.id);
                   event.dataTransfer.effectAllowed = 'move';
                   tabDrag.id = tab.id;

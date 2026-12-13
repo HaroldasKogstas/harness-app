@@ -7,11 +7,13 @@ import type { WarmSwitch } from '@harness/protocol/keep-warm';
 import type { Log } from '@harness/protocol/log';
 import type { Settings, TranscriptView } from '@harness/protocol/settings';
 import { findInChat, type FindSearch } from './find.ts';
+import { openQuestionOf } from './for-you.ts';
 import { withForkMarks } from './forks.ts';
 import { chatBuilder, type ChatTarget } from './model.ts';
 import { promptMedia, toolDetail, toolFile, toolMedia } from './tool-detail.ts';
 import { isRemotePath, sessionFilesOf } from './turn-files.ts';
 import { withWarmSwitches } from './warm-switches.ts';
+import { withSideQuestions, type SideRecord } from './side-rows.ts';
 
 export type ChatScroll = { row: string; offset: number };
 
@@ -36,6 +38,7 @@ export type ChatsOptions = {
   log: Log;
   extraFolders?: (sessionId: string) => readonly string[];
   warm?: { switches(sessionId: string): WarmSwitch[]; onSwitch(listener: (sessionId: string) => void): () => void };
+  side?: { record(sessionId: string): SideRecord; subscribe(listener: (sessionId: string) => void): () => void };
 };
 
 export type ChatStates = { running(sessionId: string): boolean; background?(sessionId: string): readonly RunningTask[] | null; subscribe(listener: (sessionId: string) => void): () => void };
@@ -232,7 +235,7 @@ export function openChats(options: ChatsOptions): Chats {
     const session = await readModel(listed);
     chat.running = options.states.running(chat.sessionId);
     const model = chat.build(session, children, chat.running, listed.folder, options.extraFolders?.(chat.sessionId) ?? []);
-    const rows = withWarmSwitches(withForkMarks(model.rows, model.targets, session, listed, options.sessions.list()), options.warm?.switches(chat.sessionId) ?? []);
+    const rows = withSideQuestions(withWarmSwitches(withForkMarks(model.rows, model.targets, session, listed, options.sessions.list()), options.warm?.switches(chat.sessionId) ?? []), options.side?.record(chat.sessionId) ?? { entries: [], running: null });
     return {
       header: { project: listed.project, branch: model.branch, origin: listed.origin, start: model.start, version: model.version },
       rows: await withTails(chat, withPastes(chat.sessionId, rows)),
@@ -300,7 +303,8 @@ export function openChats(options: ChatsOptions): Chats {
     const view = options.views.get(chat.sessionId) ?? settings.defaultTranscriptView;
     const engine = options.states.background?.(chat.sessionId) ?? null;
     const background = engine === null ? transcriptTasks(full.rows) : engineTasks(engine, full.rows);
-    send(chat, { header: full.header, tasks: full.tasks, background, rows, order: rows.map((row) => row.id), live: options.live.get(chat.sessionId), focus: chat.focus, view, width: settings.proseWidth });
+    const asked = openQuestionOf(full.rows);
+    send(chat, { header: full.header, tasks: full.tasks, background, rows, order: rows.map((row) => row.id), live: options.live.get(chat.sessionId), focus: chat.focus, view, width: settings.proseWidth, ...(asked === null ? {} : { asked }) });
     chat.focus = null;
   }
 
@@ -308,7 +312,7 @@ export function openChats(options: ChatsOptions): Chats {
     const header = JSON.stringify(update.header);
     const order = JSON.stringify(update.order);
     const rows = new Map(update.rows.map((row) => [row.id, JSON.stringify(row)]));
-    const live = JSON.stringify([update.live, update.view, update.width, update.tasks, update.background]);
+    const live = JSON.stringify([update.live, update.view, update.width, update.tasks, update.background, update.asked]);
     const changed = update.rows.filter((row) => chat.rows.get(row.id) !== rows.get(row.id));
     if (chat.header === header && chat.order === order && chat.live === live && changed.length === 0 && update.focus === null) return;
     chat.header = header;
@@ -416,6 +420,7 @@ export function openChats(options: ChatsOptions): Chats {
       if (event.session.link?.kind === 'fork') changed(event.session.link.source);
     }),
     options.warm?.onSwitch((sessionId) => changed(sessionId)) ?? (() => {}),
+    options.side?.subscribe((sessionId) => changed(sessionId)) ?? (() => {}),
   ];
 
   return {

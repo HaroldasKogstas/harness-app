@@ -16,6 +16,8 @@ import { GlyphWater } from './GlyphWater.tsx';
 import { entryItem, SessionMenu } from './SessionMenu.tsx';
 import { Dialog } from './Dialog.tsx';
 import { DiffView } from './diff/DiffView.tsx';
+import { ModelChips } from './ModelChips.tsx';
+import { AutoCompact } from './AutoCompact.tsx';
 import type { KeyContext } from '@harness/protocol/keys';
 import type { AppIcon } from '@harness/protocol/app-icons';
 import type { MenuItem as SessionMenuItem } from './sessionMenu.ts';
@@ -299,6 +301,8 @@ export async function loadExtensions(
             Dialog,
             ResizeEdge,
             DiffView,
+            ModelChips,
+            AutoCompact,
           };
           const half = definition.setup(api);
           if (definition.shared.settings !== undefined) schemas.set(entry.name, definition.shared.settings);
