@@ -116,6 +116,7 @@ test('keep_warm, keep_going, and move_session act on the calling Session by defa
     keepWarm: async (input) => (calls.push(input), { ok: true, text: 'warm' }),
     keepGoing: async (input) => (calls.push(input), { ok: false, text: 'No Session has the ID x.' }),
     move: (sessionId, target) => (calls.push({ sessionId, target }), target === 'nowhere' ? { error: 'No Project has the name nowhere.' } : { folder: 'C:\work\demo', name: 'demo-game' }),
+    budget: () => '',
   };
   const tools = new Map(agentTools(deps, 'caller').map((item) => [item.name, item]));
   const answer = async (name: string, input: Record<string, unknown>): Promise<string> => {

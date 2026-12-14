@@ -20,6 +20,7 @@ type Shown = { command: MenuCommand; file: Read; back(): void };
 const needsFile = (command: MenuCommand): boolean => command.skill && command.builtin !== true;
 
 export function sourceText(command: MenuCommand, file: CommandFile | null): string {
+  if (command.template !== undefined) return 'Prompt template';
   if (!command.skill) return 'Built into the Harness';
   if (file === null) return command.builtin === true ? 'Built into Claude Code' : 'No file found';
   const kind = file.kind === 'skill' ? 'skill' : 'command';
@@ -31,6 +32,8 @@ export function sourceText(command: MenuCommand, file: CommandFile | null): stri
 }
 
 function noFileText(command: MenuCommand): string {
+  if (command.template !== undefined) return 'It is a Prompt template of the Settings page and has no file. A pick puts this text in the Prompt box:';
+  if (command.directive === true) return 'It is a directive line of the Harness and has no file. The Harness reads it when you send the Prompt.';
   if (!command.skill) return 'It is a command of the Harness and has no file.';
   if (command.builtin === true) return 'It is built into Claude Code and has no file.';
   return 'No file of this command was found on this PC. It can be a skill that is bundled with Claude Code, a prompt of an MCP server, or a skill of your claude.ai account.';
@@ -67,6 +70,7 @@ export function CommandDialog({ command, file, run, onClose }: { command: MenuCo
       <>
         {command.description !== '' && <p data-testid="command-description">{command.description}</p>}
         <p className="text-muted">{noFileText(command)}</p>
+        {command.template !== undefined && <RawText text={command.template} />}
       </>
     );
   } else if (file !== 'wait' && file !== null && parts !== null) {

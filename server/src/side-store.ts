@@ -105,6 +105,7 @@ export const sessionTables: SessionTable[] = [
   { table: 'side_chat_threads', column: 'session_id' },
   { table: 'remote_control', column: 'session_id' },
   { table: 'compact_windows', column: 'session_id' },
+  { table: 'budgets', column: 'session_id' },
 ];
 
 export function addSessionTables(tables: readonly SessionTable[]): void {

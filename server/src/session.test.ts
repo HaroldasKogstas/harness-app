@@ -333,6 +333,19 @@ describe('engine driver on the fake Engine', () => {
     expect(line).toMatchObject({ kind: 'user', entrypoint: 'sdk-ts' });
   });
 
+  test('a Prompt with directive lines reaches the Engine with the note of the Harness, and the sent Prompts and the transcript reader hold the Prompt as the user wrote it', async () => {
+    writeRun();
+    const typed = 'Fix the build\n/max-agents 3';
+    const current = start(undefined, undefined, undefined, { promptNote: (_sessionId, text) => (text.includes('/max-agents') ? '<harness-directives>\nSubagents at one time: at most 3.\n</harness-directives>' : null) });
+    current.send([{ kind: 'text', text: typed }]);
+    await until(current, 'idle');
+    expect(fs.readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8')).toContain('Subagents at one time: at most 3.');
+    expect(sentPrompts.last(current.id)?.parts).toEqual([{ kind: 'text', text: typed }]);
+    const line = readFile(transcriptOf(current.id), { sentPrompts: new Set(sentPrompts.all()) }).lines.find((item) => item.kind === 'prompt');
+    expect(line?.content).toBe(typed);
+    expect(fs.readFileSync(transcriptOf(current.id), 'utf8')).toContain('Subagents at one time: at most 3.');
+  });
+
   test('sends a Prompt to a new Session and streams the reply', async () => {
     writeRun();
     const current = start();

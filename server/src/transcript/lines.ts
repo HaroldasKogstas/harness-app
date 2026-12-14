@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { ContentBlock, LineKind, QueueOperation, ReadOptions, TranscriptLine } from '@harness/extension-api';
 import { lostParent } from './rules.ts';
+import { noteTag, withoutNote } from '@harness/protocol/directives';
 
 type Raw = Record<string, unknown>;
 
@@ -53,6 +54,13 @@ function parse(text: string): Raw | undefined {
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content;
   return str(blocks(content).find((block) => block.type === 'text')?.text) ?? '';
+}
+
+function noteless(content: unknown): unknown {
+  if (typeof content === 'string') return withoutNote(content);
+  const noted = (block: unknown): boolean => str(obj(block)?.text)?.includes(`<${noteTag}>`) === true;
+  if (!Array.isArray(content) || !content.some(noted)) return content;
+  return content.map((block) => (noted(block) ? { ...obj(block), text: withoutNote(str(obj(block)?.text) ?? '') } : block));
 }
 
 function userKind(raw: Raw, content: unknown, uuid: string, sentPrompts: ReadonlySet<string> | undefined): LineKind {
@@ -110,7 +118,8 @@ function toLine(raw: Raw, uuid: string, read: Reading, sentPrompts: ReadonlySet<
   const type = raw.type as TranscriptLine['type'];
   const message = obj(raw.message);
   const queued = type === 'attachment' ? queuedPrompt(raw, sentPrompts) : undefined;
-  const content = queued !== undefined ? queued.prompt : message === undefined ? raw.content : message.content;
+  const whole = queued !== undefined ? queued.prompt : message === undefined ? raw.content : message.content;
+  const content = type === 'assistant' ? whole : noteless(whole);
   const kind = kindOf(raw, type, content, uuid, sentPrompts);
   const result = blocks(content).find((block) => block.type === 'tool_result');
   const toolName = result === undefined ? undefined : read.toolNames.get(str(result.tool_use_id) ?? '');

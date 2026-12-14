@@ -377,8 +377,20 @@ A switch of a Session. While it is on and the Session is idle for the idle time,
 _Avoid_: auto-continue, watchdog, keep-alive
 
 **Harness plugin**:
-The Claude Code plugin `harness` that ships in each build and that each Engine of the Harness loads. Its skills are the commands `/harness:new-session`, `/harness:find-session`, `/harness:overseer`, and `/harness:crew`.
+The Claude Code plugin `harness` that ships in each build and that each Engine of the Harness loads. Its skills are the commands `/harness:new-session`, `/harness:find-session`, `/harness:overseer`, `/harness:harness-overseer`, `/harness:crew`, and `/harness:budget`.
 _Avoid_: harness skills, built-in skills
+
+**Directive line**:
+A line of a Prompt that starts with `/` and the name of a directive, such as `/overseer`, `/weekly 20/30`, or `/sub-min opus high`. The engine server reads it when it sends the Prompt, and tells the agent what it means. The Engine does not know it.
+_Avoid_: flag, parameter, inline command
+
+**Budget**:
+The usage that the user allows a Session for a task: for a weekly limit an aim and a cap, and a time to aim for. The directive lines `/weekly`, `/weekly-fable`, and `/by` set it. The engine server follows the limits and sends the Session a message at each step of the spend.
+_Avoid_: quota, allowance, usage limit
+
+**Prompt template**:
+A name with a text, in the Settings. When the user picks the name in the Slash menu of the Prompt box, the text takes its place. `/micro-manage` is the default one.
+_Avoid_: snippet, macro, custom command, shortcut
 
 **Harness tool**:
 A tool of the MCP server `harness` that the engine server gives to each of its Engines, such as `new_session` and `find_sessions`. A tool acts on the Harness for the Session that calls it.

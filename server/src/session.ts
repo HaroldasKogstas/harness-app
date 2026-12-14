@@ -46,6 +46,7 @@ import { callEach } from './listeners.ts';
 import { targetOf, waitText } from './wait-text.ts';
 import { harnessServerName } from './agent-tools.ts';
 import { noSideQuestions } from '@harness/protocol/side-chat';
+import { withNote } from '@harness/protocol/directives';
 import { SideRefused, type SideAnswer, type SidePair } from './side-chat.ts';
 
 export type DialogChange = { kind: 'reload' } | { kind: 'mcp'; server: string } | { kind: 'login' };
@@ -108,12 +109,13 @@ export type SessionOptions = {
   onMessage?: (sessionId: string, message: SDKMessage) => void;
   states: (sessionId: string) => HarnessStateInput;
   onShell?: (sessionId: string, command: string, cwd: string) => void;
+  promptNote?: (sessionId: string, text: string) => string | null;
 };
 
 export type Session = {
   id: string;
   view(): SessionView;
-  send(parts: readonly DraftPart[], from?: 'harness'): boolean;
+  send(parts: readonly DraftPart[], from?: 'harness' | 'steer'): boolean;
   queue(uuid: string, parts: readonly DraftPart[], priority: 'next' | 'now'): boolean;
   append(messages: ReadonlyArray<{ text: string; query: boolean }>): void;
   cancel(uuid: string): void;
@@ -624,7 +626,8 @@ export function createSession(options: SessionOptions): Session {
     untaken.set(uuid, parts);
     const pastes = parts.flatMap((part) => (part.kind === 'paste' ? [part.text] : []));
     const steer = priority === 'now' ? { priority, origin: { kind: 'human' } } : priority === 'next' ? { priority } : {};
-    prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: contentOf(text, parts) }, inline_pastes: pastes, ...steer } as SDKUserMessage);
+    const note = harness ? null : (options.promptNote?.(sessionId, text) ?? null);
+    prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: contentOf(note === null ? text : withNote(text, note), parts) }, inline_pastes: pastes, ...steer } as SDKUserMessage);
     wake?.();
     if (running === undefined) {
       options.onStart(sessionId);
@@ -650,6 +653,7 @@ export function createSession(options: SessionOptions): Session {
     send(parts, from) {
       const text = draftText(parts);
       if (from === 'harness') return push(randomUUID(), parts, null, true, true);
+      if (from === 'steer') return push(randomUUID(), parts, view.state === 'running' ? 'next' : null, true, true);
       if (options.onShell !== undefined && isShell(parts)) {
         options.sentPrompts.record(sessionId, randomUUID(), parts);
         options.onShell(sessionId, text.slice(1).trim(), options.cwd);

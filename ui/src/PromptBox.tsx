@@ -9,7 +9,7 @@ import { useKeyPart } from './keys.tsx';
 import { usePopup } from './popups.ts';
 import type { HistoryEntry, HistoryScope, SearchEntry } from '@harness/protocol/history';
 import { found, HistorySearch, nextScope } from './HistorySearch.tsx';
-import { commandMarks, completed, menuQuery, menuRows, SlashMenu, type MenuCommand, type MenuQuery } from './SlashMenu.tsx';
+import { commandMarks, completed, menuQuery, menuRows, SlashMenu, templated, type MenuCommand, type MenuQuery } from './SlashMenu.tsx';
 import { argMarks, argQuery, argRows, argTaken, type ArgQuery } from './commandArgs.ts';
 import { ArgMenu } from './ArgMenu.tsx';
 import { mentioned, MentionMenu, mentionQuery, mentionRows, type MentionQuery } from './MentionMenu.tsx';
@@ -610,9 +610,9 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     const row = rows[index];
     if (root === null || row === undefined) return;
     const asked = query ?? { mode: 'start' as const, query: '', from: 0 };
-    show(completed(readBox(root), asked, row.name));
+    show(row.template === undefined ? completed(readBox(root), asked, row.name) : templated(readBox(root), asked, row.template));
     onMenuClose();
-    if (run && asked.mode === 'start') send();
+    if (run && asked.mode === 'start' && row.directive !== true && row.template === undefined) send();
   }
 
   function definition(index: number, at: { x: number; y: number } | null): void {
@@ -811,6 +811,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       return;
     }
     if (!canSend) return;
+    const template = commands.find((command) => command.template !== undefined && `/${command.name}` === draftText(current.parts).trim())?.template;
+    if (template !== undefined) {
+      show(templated({ ...current, cursor: draftText(current.parts).length }, { mode: 'start', query: '', from: 0 }, template));
+      return;
+    }
     const clean = cleanHidden(current.parts);
     if (clean.removed > 0 && !cleaned.current) {
       cleaned.current = true;

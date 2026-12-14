@@ -36,6 +36,8 @@ import { useCommandDefinitions } from './CommandDefinition.tsx';
 import { nextMode, PromptRow, tokens, type RowMenu, type RowValues } from './PromptRow.tsx';
 import { closeAllPopups } from './popups.ts';
 import { commandFolder, harnessRoutes, parseSlash, type SlashCommand } from '@harness/protocol/slash';
+import { directives } from '@harness/protocol/directives';
+import { templateRows } from './promptTemplates.ts';
 import type { HistoryEntry, SearchEntry } from '@harness/protocol/history';
 import type { MentionItem } from '@harness/protocol/mentions';
 import { ContinueBanner, DockedArea, LimitNotice, WaitCards, type CardHandlers } from './chat/Docked.tsx';
@@ -1024,7 +1026,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     ...Object.entries(harnessRoutes)
       .filter(([, route]) => route.extension === undefined || owners.has(route.extension))
       .map(([name, route]) => ({ name, description: route.description, argumentHint: route.argumentHint, skill: false })),
-    ...shownCommands.filter((command) => harnessRoutes[command.name] === undefined).map((command) => ({ ...command, skill: true })),
+    ...templateRows(settings.promptTemplates, shownCommands),
+    ...Object.entries(directives).map(([name, info]) => ({ name, description: info.description, argumentHint: info.argumentHint, skill: false, directive: true })),
+    ...shownCommands.filter((command) => harnessRoutes[command.name] === undefined && directives[command.name] === undefined && !(command.name.startsWith('harness:') && directives[command.name.slice('harness:'.length)] !== undefined)).map((command) => ({ ...command, skill: true })),
   ];
   const rowOf = (tab: Tab | undefined) => {
     const tabSession = tab?.sessionId ?? null;
@@ -1992,6 +1996,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                 onAutostart: (on) => void bridge()?.setAutostart?.(on).then(setAutostart),
                 riderFound,
                 models,
+                commands: engineCommands,
                 onPickRider: () => void bridge()?.pickFiles(riderFound).then((files) => files[0] !== undefined && post({ type: 'settings-change', key: 'riderPath', value: files[0] })),
               }}
             />

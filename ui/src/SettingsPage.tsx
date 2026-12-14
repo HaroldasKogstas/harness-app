@@ -7,7 +7,7 @@ import type { DialogKind } from '@harness/protocol/terminals';
 import { compactChoices, compactLabel, compactMost, parseCompactWindow, type CompactWindow } from '@harness/protocol/compact';
 import type { AutostartState } from '@harness/protocol';
 import { mouseRows, type KeyContext, type KeyRow, type TerminalRule } from '@harness/protocol/keys';
-import { agentsVideoOn, defaultSettings, dotLooks, engineSubagentLimit, flairNames, flairOn, isDefault, keepGoingMinuteChoices, keepWarmHourChoices, keepWarmMinuteChoices, liveLooks, previewHeights, statusRowLimit, tabDesigns, taskbarLooks, updateChecks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type SessionSort, type TabDesign, type TaskbarLook, type UpdateCheckPeriod, type WaterLook, type Zoom } from '@harness/protocol/settings';
+import { agentsVideoOn, defaultSettings, dotLooks, engineSubagentLimit, flairNames, flairOn, isDefault, keepGoingMinuteChoices, keepWarmHourChoices, keepWarmMinuteChoices, liveLooks, previewHeights, statusRowLimit, tabDesigns, taskbarLooks, updateChecks, waterLooks, zoomSteps, type DotLook, type Flair, type LiveLook, type PageKey, type PageSettings, type PreviewHeight, type PromptTemplate, type SessionSort, type TabDesign, type TaskbarLook, type UpdateCheckPeriod, type WaterLook, type Zoom } from '@harness/protocol/settings';
 import { Spinner } from './Spinner.tsx';
 import { GlyphWater, ThinkingVideo } from './GlyphWater.tsx';
 import { RunningDot, TasksIcon } from './StateDot.tsx';
@@ -21,12 +21,14 @@ import { BusyButton, Wait } from './Wait.tsx';
 import { SortHeader, useListSort } from './sortable.tsx';
 import { Range, Select as Choice, Switch as Toggle } from './controls.tsx';
 import { colorRows } from './ColorScheme.tsx';
+import { templateError } from './promptTemplates.ts';
+import type { SlashCommand } from '@harness/protocol/slash';
 
 export type Change = (key: PageKey, value?: unknown) => void;
 
 export type Row = { name: string; changed: boolean; reset(): void; control: ReactNode };
 
-export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider(): void; onRebuildIndex?(): void; models?: ModelList };
+export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider(): void; onRebuildIndex?(): void; models?: ModelList; commands?: readonly SlashCommand[] };
 
 const noGeneral: GeneralFacts = { autostart: null, onAutostart: () => {}, riderFound: null, onPickRider: () => {} };
 
@@ -165,6 +167,62 @@ function KeepGoingPrompt({ value, onChange }: { value: string; onChange(value: s
         onChange(event.target.value.trim() === '' ? undefined : event.target.value.trim());
       }}
     />
+  );
+}
+
+function PromptTemplates({ value, commands, onChange }: { value: readonly PromptTemplate[]; commands: readonly SlashCommand[]; onChange(value: PromptTemplate[]): void }) {
+  const [list, setList] = useState<PromptTemplate[]>([...value]);
+  const typing = useRef(false);
+  const stored = JSON.stringify(value);
+  useEffect(() => {
+    if (!typing.current) setList([...value]);
+  }, [stored]);
+  const update = (next: PromptTemplate[]): void => {
+    setList(next);
+    if (next.every((_, index) => templateError(next, index, commands) === null)) onChange(next);
+  };
+  const edit = (index: number, change: Partial<PromptTemplate>): void => update(list.map((item, place) => (place === index ? { ...item, ...change } : item)));
+  return (
+    <span
+      className="flex flex-col gap-2"
+      onFocus={() => {
+        typing.current = true;
+      }}
+      onBlur={() => {
+        typing.current = false;
+      }}
+    >
+      <span className="text-muted">Type the name in the Prompt box, and the Harness puts the text in its place. Nothing is sent until you send the Prompt.</span>
+      {list.map((item, index) => {
+        const error = templateError(list, index, commands);
+        return (
+          <span key={index} role="group" aria-label={`Prompt template ${index + 1}`} className="flex flex-col gap-1.5 rounded-[3px] border border-line p-2.5">
+            <span className="flex items-center gap-2">
+              <span className="font-mono text-acc2">/</span>
+              <input aria-label="Template name" aria-invalid={error !== null} spellCheck={false} className="field h-7 w-56 px-2 font-mono text-[12.5px]" value={item.name} onChange={(event) => edit(index, { name: event.target.value })} />
+              <button type="button" aria-label={`Delete /${item.name}`} className="btn btn-plain text-muted" onClick={() => update(list.filter((_, place) => place !== index))}>
+                Delete
+              </button>
+            </span>
+            {error !== null && (
+              <span role="alert" className="text-red">
+                {error}
+              </span>
+            )}
+            <textarea
+              aria-label="Template text"
+              spellCheck={false}
+              className="h-40 w-[520px] max-w-full resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 font-mono text-[12px] leading-[18px] text-text outline-none focus:border-acc-line"
+              value={item.text}
+              onChange={(event) => edit(index, { text: event.target.value })}
+            />
+          </span>
+        );
+      })}
+      <button type="button" className="btn btn-secondary self-start" onClick={() => update([...list, { name: '', text: '' }])}>
+        Add template
+      </button>
+    </span>
   );
 }
 
@@ -546,7 +604,7 @@ const sections: Section[] = [
       simple(settings, change, 'harnessCommands', 'Harness commands for Claude', (value, set) => (
         <>
           <Switch name="Harness commands for Claude" on={value} onChange={set} />
-          <span className="text-muted">Gives each new and each resumed Session of the Harness the commands /harness:new-session, /harness:find-session, /harness:overseer, and /harness:crew, and the Harness tools new_session, find_sessions, keep_warm, keep_going, and move_session. A Session that runs gets the change at its next start.</span>
+          <span className="text-muted">Gives each new and each resumed Session of the Harness the commands /harness:new-session, /harness:find-session, /harness:overseer, /harness:harness-overseer, /harness:crew, and /harness:budget, and the Harness tools new_session, find_sessions, keep_warm, keep_going, move_session, and budget. A Session that runs gets the change at its next start.</span>
         </>
       )),
       simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} />),
@@ -627,6 +685,11 @@ const sections: Section[] = [
         </>
       )),
     ],
+  },
+  {
+    id: 'prompt-templates',
+    name: 'Prompt templates',
+    rows: (settings, change, general) => [simple(settings, change, 'promptTemplates', 'Prompt templates', (value, set) => <PromptTemplates value={value} commands={general.commands ?? []} onChange={set} />)],
   },
   {
     id: 'subagents',

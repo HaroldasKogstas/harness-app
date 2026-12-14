@@ -40,6 +40,7 @@ import { createFallbacks, type Fallbacks } from './fallbacks.ts';
 import { openRailState } from './rail.ts';
 import { openPanes } from './panes.ts';
 import { fileLinkPrompt, permissionModes } from '@harness/protocol/launch';
+import { frontMatter } from '@harness/protocol/slash';
 import { createEngineFacts } from './engine-facts.ts';
 import { createShutdown } from './shutdown.ts';
 import { callEach } from './listeners.ts';
@@ -113,6 +114,7 @@ import { createSideRun } from './side-run.ts';
 import { contextOf, type ContextSize } from './context-size.ts';
 import { fileMemo } from './file-memo.ts';
 import { limitHitOf, openLimitReadings, readingsOfRateLimit } from './usage/limits.ts';
+import { budgetTickMs, openBudgets } from './budgets.ts';
 import { openUsageRecord } from './usage/usage-record.ts';
 import { openProjectSettings } from './project-settings.ts';
 import { openLastUsed } from './last-used.ts';
@@ -244,6 +246,7 @@ const agentToolDeps: AgentToolDeps = {
     const refused = moves.whenIdle(sessionId, found.folder);
     return refused === null ? found : { error: refused };
   },
+  budget: (input) => budgets.request(input),
 };
 const engines = createEngines(({ launch, attach, resume }) =>
   createSession({
@@ -307,6 +310,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
     onModel: (sessionId, model) => limitWaits?.model(sessionId, model),
     onAccount: (account) => engineFacts.seen(account),
     onShell: (sessionId, command, cwd) => shells.start(sessionId, command, cwd),
+    promptNote: (sessionId, text) => budgets.prompt(sessionId, text),
     onContextUsage: (sessionId, usage) => context.record(sessionId, usage),
     compactWindow: (sessionId) => compactWindows.of(sessionId),
     onCut: (sessionId) => {
@@ -673,6 +677,27 @@ const keepGoing = openKeepGoing({
   },
 });
 engines.subscribe((sessionId) => keepGoing.touch(sessionId));
+const skillText = (name: string): string => {
+  try {
+    return frontMatter(fs.readFileSync(path.join(pluginFolder ?? '', 'skills', name, 'SKILL.md'), 'utf8')).body.trim();
+  } catch {
+    return '';
+  }
+};
+const directiveTexts = { role: skillText('overseer'), rules: skillText('budget') };
+const budgets = openBudgets({
+  db: sideStore.db,
+  readings: () => limits.latest(),
+  active: (sessionId) => {
+    const engine = engines.get(sessionId);
+    return engine !== undefined && engine.view().state !== 'stopped' && (!idleNow(sessionId) || keepGoing.on(sessionId));
+  },
+  tell: (sessionId, text) => engines.get(sessionId)?.send([{ kind: 'text', text }], 'steer') ?? false,
+  notice: (sessionId, text) => server.notice(sessionId, text),
+  hold: (on) => limits.hold(on),
+  texts: () => directiveTexts,
+});
+limits.subscribe(() => budgets.check());
 const cacheMemo = fileMemo<ContextSize | null>(50, null);
 const keepWarm = openKeepWarm({
   db: sideStore.db,
@@ -912,6 +937,7 @@ limitWaits = openLimitWaits({
 server.continueCuts(attached);
 void sessionList.ready.then(() => tabs.dropGone());
 setInterval(() => keepGoing.tick(), tickMs).unref();
+setInterval(() => budgets.check(), budgetTickMs).unref();
 setInterval(() => void keepWarm.tick(), tickMs).unref();
 await shells.reattach();
 setInterval(() => {

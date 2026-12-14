@@ -150,4 +150,5 @@ export const migrations: Migration[] = [
   { number: 74, sql: ['CREATE TABLE project_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, folded INTEGER NOT NULL DEFAULT 0)', 'ALTER TABLE project_views ADD COLUMN group_id TEXT'].join('; ') },
   { number: 75, sql: 'CREATE TABLE remote_control (session_id TEXT PRIMARY KEY, name TEXT, url TEXT, set_at INTEGER NOT NULL)' },
   { number: 76, sql: ['CREATE TABLE compact_windows (session_id TEXT PRIMARY KEY, value TEXT NOT NULL)', 'ALTER TABLE context_windows ADD COLUMN point INTEGER'].join('; ') },
+  { number: 77, sql: 'CREATE TABLE budgets (session_id TEXT PRIMARY KEY, data TEXT NOT NULL, set_at INTEGER NOT NULL)' },
 ];

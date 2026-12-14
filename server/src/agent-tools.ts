@@ -33,6 +33,7 @@ export type AgentToolDeps = {
   keepWarm(input: { action: 'on' | 'off' | 'status'; sessionId: string; hours?: number; minutes?: number }): Promise<{ ok: boolean; text: string }>;
   keepGoing(input: { action: 'on' | 'off' | 'status'; session: string }): Promise<{ ok: boolean; text: string }>;
   move(sessionId: string, target: string): { folder: string; name: string } | { error: string };
+  budget(input: { action: 'status' | 'done'; sessionId: string }): string;
 };
 
 export function moveAnswer(found: { folder: string; name: string } | { error: string }, self: boolean): string {
@@ -216,7 +217,7 @@ async function answered(run: () => Promise<string>) {
   }
 }
 
-export const quietTools = ['find_sessions', 'keep_warm', 'keep_going'].map((name) => `mcp__${harnessServerName}__${name}`);
+export const quietTools = ['find_sessions', 'keep_warm', 'keep_going', 'budget'].map((name) => `mcp__${harnessServerName}__${name}`);
 
 export function findTool(find: (input: FindInput) => Promise<string>) {
   return tool(
@@ -285,6 +286,15 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
         sessionId: z.string().optional().describe('Default: this Session.'),
       },
       (input) => answered(async () => moveAnswer(deps.move(input.sessionId ?? caller, input.target), (input.sessionId ?? caller) === caller)),
+    ),
+    tool(
+      'budget',
+      'Budget: the usage budget that the user gave a Session with the directive lines /weekly, /weekly-fable, and /by. It shows each limit with its start, aim, cap, and spend, the time, and the budget lines for the Prompt of a new overseer in a handoff. Call it with action done when the task is done, so that the Harness sends no more budget messages.',
+      {
+        action: z.enum(['status', 'done']).optional().describe('Default: status.'),
+        sessionId: z.string().optional().describe('Default: this Session.'),
+      },
+      (input) => answered(async () => deps.budget({ action: input.action ?? 'status', sessionId: input.sessionId ?? caller })),
     ),
   ];
 }

@@ -2,6 +2,19 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.5.0 - 2026-12-14
+
+### New
+
+- Directive lines: lines of a Prompt that give Claude a role, limits, and a usage budget. Each one starts with its name, such as `/weekly 20/30`, before or after the task. `/overseer` makes Claude the overseer of the task. `/weekly` and `/weekly-fable` give an aim and a cap for the weekly limits, and `/by` gives a time to aim for. `/sub-min`, `/sub-max`, `/min-agents`, and `/max-agents` limit the subagents, and `/overseer-min` and `/overseer-max` limit a new overseer in a handoff. The Slash menu lists them, with their argument hints.
+- Usage budget: the Harness follows the weekly limits of the budget, and tells Claude at each step of the spend. The `budget` tool shows the state, and the `budget` skill of the Harness plugin gives the rules.
+- Prompt templates: Settings > Prompt templates holds names and texts. Type `/<name>` in the Prompt box, and the Harness puts the text in its place. Nothing is sent. The default template `/micro-manage` holds a sketch of the directive lines.
+
+### Changed
+
+- `/harness:overseer` is a short skill for the overseer of one task. The full batch overseer is now `/harness:harness-overseer`.
+- The Agents running video shows the shapes of the clip more clearly.
+
 ## 0.4.0 - 2026-12-13
 
 ### New

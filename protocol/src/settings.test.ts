@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentsVideoOn, defaultActivityPhrases, defaultKeepGoingPrompt, defaultRail, defaultRailLayout, defaultStatusLine, Settings, stepPanelZoom, stepZoom, zoomFactor } from './settings.ts';
+import { agentsVideoOn, defaultActivityPhrases, defaultKeepGoingPrompt, defaultPromptTemplates, defaultRail, defaultRailLayout, defaultStatusLine, Settings, stepPanelZoom, stepZoom, zoomFactor } from './settings.ts';
 
 test('gives the default of each key that settings.json does not give', () => {
   expect(Settings.parse({})).toEqual({
@@ -55,6 +55,7 @@ test('gives the default of each key that settings.json does not give', () => {
     keepGoingPrompt: defaultKeepGoingPrompt,
     keepWarmHours: 10,
     keepWarmMinutes: 55,
+    promptTemplates: defaultPromptTemplates,
     sessionNames: true,
     sessionNameModel: 'haiku',
     agentSearch: { model: 'sonnet', effort: 'medium' },

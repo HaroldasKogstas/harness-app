@@ -91,7 +91,9 @@ The Harness gives Claude commands and tools that act on the Harness. They ship w
 
 - `/harness:new-session [Project or folder] [task]`: Claude starts a new Session with a Prompt that stands alone, and answers with its link.
 - `/harness:find-session [what to find]`: Claude finds a past Session or message, and answers with a link that opens that place.
-- `/harness:overseer [subagent model] [minimum effort]`: Claude runs a batch of work as the overseer, with build agents in their own worktrees.
+- `/harness:harness-overseer [subagent model] [minimum effort]`: Claude runs a batch of work as the overseer, with build agents in their own worktrees.
+- Directive lines: lines of a Prompt that give Claude a role, limits, and a usage budget. `/overseer` makes Claude the overseer of the task. `/weekly 20/30` and `/weekly-fable 25/40` give an aim and a cap for the weekly limits, in points from now, and `/by 09:00` gives a time. `/sub-min opus high`, `/sub-max opus max`, `/min-agents 2`, and `/max-agents 6` limit the subagents. `/overseer-min` and `/overseer-max` limit a new overseer in a handoff. The Harness follows the limits and tells Claude when the usage runs ahead.
+- Prompt templates: `/micro-manage` puts a sketch of these lines into the Prompt box. Settings > Prompt templates holds your own names and texts.
 - `/harness:crew [subagent model] [minimum effort] [subagent count]`: Claude does a task as the lead of a crew of subagents, with the model, the least effort, and the count that you give.
 - `/keep-warm`: the Harness keeps the prompt cache of the Session warm with a ping.
 - `/move`: the Harness moves the Session to another Project.

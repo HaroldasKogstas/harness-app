@@ -4,15 +4,17 @@ import { matchRank, type SlashCommand } from '@harness/protocol/slash';
 import { useRoomAbove } from './float.ts';
 import { Icon } from './icons.tsx';
 
-export type MenuCommand = SlashCommand & { skill: boolean };
+export type MenuCommand = SlashCommand & { skill: boolean; directive?: boolean; template?: string };
 
-export type MenuQuery = { mode: 'start' | 'word'; query: string; from: number };
+export type MenuQuery = { mode: 'start' | 'line' | 'word'; query: string; from: number };
 
 export function menuQuery(draft: Draft): MenuQuery | null {
   if (draft.parts.some((part) => part.kind === 'paste')) return null;
   const before = draftText(draft.parts).slice(0, draft.cursor);
   const start = /^\/(\S*)$/.exec(before);
   if (start !== null) return { mode: 'start', query: start[1] ?? '', from: 0 };
+  const line = /(?:^|\n)[^\S\n]*\/(\S*)$/.exec(before);
+  if (line !== null) return { mode: 'line', query: line[1] ?? '', from: before.length - (line[1] ?? '').length - 1 };
   const word = /\s\/(\S*)$/.exec(before);
   if (word !== null) return { mode: 'word', query: word[1] ?? '', from: before.length - (word[1] ?? '').length - 1 };
   return null;
@@ -24,12 +26,19 @@ export function completed(draft: Draft, query: MenuQuery, name: string): Draft {
   return { parts: [{ kind: 'text', text: next }, ...draft.parts.filter((part) => part.kind === 'file')], cursor: query.from + name.length + 2 };
 }
 
+export function templated(draft: Draft, query: MenuQuery, template: string): Draft {
+  const text = draftText(draft.parts);
+  const next = `${text.slice(0, query.from)}${template}${text.slice(draft.cursor)}`;
+  return { parts: [{ kind: 'text', text: next }, ...draft.parts.filter((part) => part.kind === 'file')], cursor: query.from + template.length };
+}
+
 export function menuRows(commands: readonly MenuCommand[], query: MenuQuery | null, all: boolean): MenuCommand[] {
   if (all) return [...commands];
   if (query === null) return [];
+  const offered = (command: MenuCommand): boolean => query.mode === 'start' || command.skill || (query.mode === 'line' && (command.directive === true || command.template !== undefined));
   return commands
     .flatMap((command) => {
-      const rank = query.mode === 'start' || command.skill ? matchRank(command.name, query.query) : null;
+      const rank = offered(command) ? matchRank(command.name, query.query) : null;
       return rank === null ? [] : [{ command, rank }];
     })
     .sort((a, b) => a.rank - b.rank)
@@ -38,13 +47,19 @@ export function menuRows(commands: readonly MenuCommand[], query: MenuQuery | nu
 
 export function commandMarks(text: string, commands: readonly MenuCommand[]): Array<[number, number]> {
   if (commands.length === 0 || !text.includes('/')) return [];
-  const all = new Set(commands.map((command) => command.name));
+  const all = new Set(commands.filter((command) => command.directive !== true && command.template === undefined).map((command) => command.name));
   const skills = new Set(commands.filter((command) => command.skill).map((command) => command.name));
+  const directives = new Set(commands.filter((command) => command.directive === true).map((command) => command.name));
   const marks: Array<[number, number]> = [];
   const start = /^\/(\S+)/.exec(text);
   if (start !== null && all.has(start[1] ?? '')) marks.push([0, start[0].length]);
   for (const found of text.matchAll(/(?<=\s)\/(\S+)(?=\s|$)/g)) if (skills.has(found[1] ?? '')) marks.push([found.index ?? 0, (found.index ?? 0) + found[0].length]);
-  return marks;
+  if (directives.size === 0) return marks;
+  for (const found of text.matchAll(/^([^\S\n]*)\/(\S+)/gm)) {
+    const from = (found.index ?? 0) + (found[1] ?? '').length;
+    if (directives.has(found[2] ?? '')) marks.push([from, from + (found[2] ?? '').length + 1]);
+  }
+  return marks.sort((a, b) => a[0] - b[0]);
 }
 
 export function MarkedText({ text, marks, at: start = 0 }: { text: string; marks: ReadonlyArray<readonly [number, number]>; at?: number }) {
@@ -90,7 +105,7 @@ export function SlashMenu({ rows, selected, footer, onPick, onDefinition }: { ro
             }}
             className={`group flex items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
           >
-            <span className="font-mono text-[12.5px] text-acc2">/{row.name}</span>
+            <span className="font-mono text-[12.5px] whitespace-nowrap text-acc2">/{row.name}</span>
             {row.argumentHint !== '' && <span className="font-mono text-[11.5px] text-faint">{row.argumentHint}</span>}
             <span className="min-w-0 truncate">{row.description}</span>
             {onDefinition !== undefined && (

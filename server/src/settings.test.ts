@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { defaultActivityPhrases, defaultKeepGoingPrompt, defaultRailLayout, defaultStatusLine } from '@harness/protocol/settings';
+import { defaultActivityPhrases, defaultKeepGoingPrompt, defaultPromptTemplates, defaultRailLayout, defaultStatusLine } from '@harness/protocol/settings';
 import { watchSettings, type SettingsWatcher } from './settings.ts';
 
 let tmp: string;
@@ -65,6 +65,7 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   keepGoingPrompt: defaultKeepGoingPrompt,
   keepWarmHours: 10,
   keepWarmMinutes: 55,
+  promptTemplates: defaultPromptTemplates,
   sessionNames: true,
   sessionNameModel: 'haiku',
   agentSearch: { model: 'sonnet', effort: 'medium' },

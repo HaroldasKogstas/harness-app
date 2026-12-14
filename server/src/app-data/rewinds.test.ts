@@ -89,6 +89,7 @@ function addRows(sessionId: string, origin: string): void {
   run('INSERT INTO side_chat_threads (session_id, model, effort) VALUES (?, NULL, NULL)', sessionId);
   run("INSERT INTO remote_control (session_id, name, url, set_at) VALUES (?, 'Fix the build', 'https://claude.ai/code/session_demo', 1)", sessionId);
   run("INSERT INTO compact_windows (session_id, value) VALUES (?, '400000')", sessionId);
+  run("INSERT INTO budgets (session_id, data, set_at) VALUES (?, '{}', 1)", sessionId);
 }
 
 test('the list of per-Session tables holds every table with a session_id or an owner column, except the list record of each transcript file', () => {

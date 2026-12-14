@@ -22,6 +22,7 @@ export type LimitReadings = {
   add(readings: readonly Reading[]): void;
   windowShown(shown: boolean): void;
   away(away: boolean): void;
+  hold(on: boolean): void;
   close(): void;
 };
 
@@ -115,6 +116,7 @@ export function openLimitReadings(options: LimitReadingsOptions): LimitReadings 
   const runListeners = new Set<() => void>();
   let shown = false;
   let away = false;
+  let held = false;
   let lastAttempt = -Infinity;
   let lastRun = Math.max(-Infinity, ...[...newest.values()].filter((reading) => reading.source === 'usage-run').map((reading) => reading.asOf));
   let failures = 0;
@@ -127,7 +129,7 @@ export function openLimitReadings(options: LimitReadingsOptions): LimitReadings 
 
   const view = (reading: Reading): Limit => limitNow(reading, lastRun, Date.now());
 
-  const active = (): boolean => shown && !away;
+  const active = (): boolean => (shown && !away) || held;
 
   function ended(failed: boolean): void {
     failures = failed ? failures + 1 : 0;
@@ -227,6 +229,11 @@ export function openLimitReadings(options: LimitReadingsOptions): LimitReadings 
     },
     away(value) {
       away = value;
+      schedule();
+    },
+    hold(value) {
+      if (held === value) return;
+      held = value;
       schedule();
     },
     close() {

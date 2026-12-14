@@ -5,6 +5,7 @@ import { defaultActivityPhrases } from './activity-phrases.ts';
 import { videoFits, waterLooks } from './water-looks.ts';
 import { RailTree } from './rail-tree.ts';
 import { CompactWindow, defaultCompactWindow } from './compact.ts';
+import { microManage } from './directives.ts';
 
 export { videoFits, waterLooks, type VideoFit, type WaterLook } from './water-looks.ts';
 
@@ -179,6 +180,14 @@ export const keepWarmMinuteChoices = [5, 10, 15, 20, 30, 40, 45, 50, 55, 58, 59]
 
 export const engineSubagentLimit = 20;
 
+export const PromptTemplate = z.object({ name: z.string().trim().min(1), text: z.string() });
+
+export type PromptTemplate = z.infer<typeof PromptTemplate>;
+
+export const templateName = /^[a-z0-9][a-z0-9-]*$/;
+
+export const defaultPromptTemplates: PromptTemplate[] = [{ name: 'micro-manage', text: microManage }];
+
 export const Settings = z.object({
   port: z.number().int().min(1).max(65535).default(47800),
   pipeName: z.string().regex(/^\\\\[.?]\\pipe\\/).optional(),
@@ -237,6 +246,7 @@ export const Settings = z.object({
   keepGoingPrompt: z.string().trim().min(1).default(defaultKeepGoingPrompt),
   keepWarmHours: z.number().int().min(1).max(168).default(10),
   keepWarmMinutes: z.number().int().min(1).max(59).default(55),
+  promptTemplates: z.array(PromptTemplate).default(defaultPromptTemplates),
   sessionNames: z.boolean().default(true),
   sessionNameModel: z.string().trim().min(1).default('haiku'),
   agentSearch: z.object({ model: z.string().trim().min(1), effort: z.enum(effortLevels) }).default({ model: 'sonnet', effort: 'medium' }),

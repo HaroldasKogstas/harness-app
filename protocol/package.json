@@ -17,6 +17,7 @@
     "./processes": "./src/processes.ts",
     "./programs": "./src/programs.ts",
     "./draft": "./src/draft.ts",
+    "./directives": "./src/directives.ts",
     "./history": "./src/history.ts",
     "./waits": "./src/waits.ts",
     "./usage": "./src/usage.ts",
