@@ -30,7 +30,9 @@ export type Queues = {
 };
 
 function joined(groups: ReadonlyArray<readonly DraftPart[]>, between: string): DraftPart[] {
-  return groups.filter((parts) => parts.length > 0).flatMap((parts, index) => (index === 0 ? [...parts] : [{ kind: 'text' as const, text: between }, ...parts]));
+  let id = 0;
+  const numbered = (parts: readonly DraftPart[]): DraftPart[] => parts.map((part) => (part.kind === 'paste' ? { ...part, id: ++id } : part));
+  return groups.filter((parts) => parts.length > 0).flatMap((parts, index) => (index === 0 ? numbered(parts) : [{ kind: 'text' as const, text: between }, ...numbered(parts)]));
 }
 
 export function createQueues(options: { store: QueueStore; sessions: { get(sessionId: string): QueueSession | undefined }; paused?: (sessionId: string) => boolean }): Queues {

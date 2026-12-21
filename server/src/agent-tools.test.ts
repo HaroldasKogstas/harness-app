@@ -57,7 +57,7 @@ function listed(sessionId: string, file: string, lastActivity: number): ListedSe
   return { sessionId, file, name: `Session ${sessionId}`, project: { name: 'demo-game', path: 'C:\\work\\demo' }, folder: 'C:\\work\\demo', worktree: null, origin: 'harness', device: null, created: null, lastActivity, length: 1, link: null } as ListedSession;
 }
 
-test('find_sessions gives each hit with the time, Project, Session ID, name, role, uuid, and the text near the match, newest first, and the messages of one Session in order', async () => {
+test('find_sessions gives each hit with the time, Project, Session ID, name, role, uuid, and the text near the match, the best Session first and the newest hit first in it, and the messages of one Session in order', async () => {
   const older = path.join(tmp, 'a.jsonl');
   const newer = path.join(tmp, 'b.jsonl');
   fs.writeFileSync(
@@ -73,7 +73,7 @@ test('find_sessions gives each hit with the time, Project, Session ID, name, rol
     ['s1', listed('s1', older, Date.parse('2026-11-10T10:01:00.000Z'))],
     ['s2', listed('s2', newer, Date.parse('2026-11-12T09:00:00.000Z'))],
   ]);
-  const deps = { search: async () => [{ session: 's1' }, { session: 's2' }], sessions, building: () => null };
+  const deps = { search: async () => [{ session: 's2' }, { session: 's1' }], sessions, building: () => null };
 
   const both = await findSessions({ query: 'build lighthouse' }, deps);
   const rows = both.split('\n').filter((row) => row.startsWith('  '));

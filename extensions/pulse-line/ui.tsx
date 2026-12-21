@@ -169,14 +169,14 @@ const valueWidth = 'inline-block min-w-[10ch] text-right tabular-nums';
 
 export default defineUi(shared, (api) => {
   const defaults: Record<ColorSetting, string> = { sessionColor: sessionDefault, allColor: allDefault };
-  const setColor = (setting: ColorSetting, value: string): void => api.setSetting(setting, value === defaults[setting] ? undefined : value);
-  const setLegend = (value: Legend): void => api.setSetting('legend', value === legendDefault ? undefined : value);
+  const setColor = (setting: ColorSetting, value: string): void => api.setSetting(setting, value);
+  const setLegend = (value: Legend): void => api.setSetting('legend', value);
 
   const colorEntry = (setting: ColorSetting, title: string, value: string): MenuEntry => paletteEntry({ id: setting, label: title, value, fallback: defaults[setting], onPick: (next) => setColor(setting, next), onOther: () => api.openSettings(api.name) });
 
   const scaleEntry = (setting: ScaleSetting): MenuEntry => {
     const on = api.getSetting(setting) ?? true;
-    return { id: setting, label: 'Scale labels', checked: on, run: () => api.setSetting(setting, on ? false : undefined) };
+    return { id: setting, label: 'Scale labels', checked: on, run: () => api.setSetting(setting, !on) };
   };
 
   function PulseModule({ sessionId }: ModuleProps) {
@@ -233,7 +233,7 @@ export default defineUi(shared, (api) => {
       label: line === 'session' ? 'This Session' : 'All Sessions',
       checked: on,
       ...(on && shown !== 'both' ? { off: 'At least one line stays on' } : {}),
-      run: () => api.setSetting('lines', on ? (line === 'session' ? 'all' : 'session') : undefined),
+      run: () => api.setSetting('lines', on ? (line === 'session' ? 'all' : 'session') : 'both'),
     });
     const menu = (event: MouseEvent): void => {
       if (event.defaultPrevented) return;
@@ -247,7 +247,7 @@ export default defineUi(shared, (api) => {
             {
               id: 'overlap',
               label: `Overlap: ${overlapChoices.find((choice) => choice.value === overlap)?.label ?? ''}`,
-              items: overlapChoices.map((choice) => ({ id: `overlap-${choice.value}`, label: choice.value === 'session' ? `${choice.label} (default)` : choice.label, checked: choice.value === overlap, run: () => api.setSetting('overlap', choice.value === 'session' ? undefined : choice.value) })),
+              items: overlapChoices.map((choice) => ({ id: `overlap-${choice.value}`, label: choice.value === 'session' ? `${choice.label} (default)` : choice.label, checked: choice.value === overlap, run: () => api.setSetting('overlap', choice.value) })),
             },
             {
               id: 'legend',
@@ -280,7 +280,7 @@ export default defineUi(shared, (api) => {
     const shown = api.useSetting('lines') ?? 'both';
     const overlap = api.useSetting('overlap') ?? 'session';
     const legend = api.useSetting('legend') ?? legendDefault;
-    const turn = (line: 'session' | 'all', on: boolean): void => api.setSetting('lines', on ? undefined : line === 'session' ? 'all' : 'session');
+    const turn = (line: 'session' | 'all', on: boolean): void => api.setSetting('lines', on ? 'both' : line === 'session' ? 'all' : 'session');
     return (
       <>
         <div className="flex flex-wrap items-center gap-3 py-1.5">
@@ -294,7 +294,7 @@ export default defineUi(shared, (api) => {
         </div>
         <div className="flex flex-wrap items-center gap-3 py-1.5">
           <span className="min-w-48">Where the Pulse lines overlap</span>
-          <api.Select label="Where the Pulse lines overlap" value={overlap} options={overlapChoices.map((choice) => ({ value: choice.value, label: choice.value === 'session' ? `${choice.label} (default)` : choice.label }))} onChange={(value) => api.setSetting('overlap', value === 'session' ? undefined : value)} />
+          <api.Select label="Where the Pulse lines overlap" value={overlap} options={overlapChoices.map((choice) => ({ value: choice.value, label: choice.value === 'session' ? `${choice.label} (default)` : choice.label }))} onChange={(value) => api.setSetting('overlap', value)} />
         </div>
         <div className="flex flex-wrap items-center gap-3 py-1.5">
           <span className="min-w-48">Pulse legend</span>

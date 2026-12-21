@@ -29,6 +29,12 @@ export function joinMessage(subject: string, description: string): string {
 
 export const mergeMessageText = (subject: string, description: string): string => `${subject}\n\n${description}\n`;
 
+export function messageFileOf(gitDir: string): string | null {
+  if (fs.existsSync(path.join(gitDir, 'MERGE_HEAD'))) return path.join(gitDir, 'MERGE_MSG');
+  const squash = path.join(gitDir, 'SQUASH_MSG');
+  return fs.existsSync(squash) ? squash : null;
+}
+
 export function readMergeMessage(text: string): Message {
   const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
   return { subject: lines[0] ?? '', description: lines.slice(lines[1] === '' ? 2 : 1).join('\n') };
@@ -120,7 +126,7 @@ export function createCommitBox(git: GitServer): CommitBoxPart {
 
   async function mergeMessageFile(folder: string): Promise<string | null> {
     const meta = await git.state.meta(folder);
-    return 'error' in meta || !fs.existsSync(path.join(meta.gitDir, 'MERGE_HEAD')) ? null : path.join(meta.gitDir, 'MERGE_MSG');
+    return 'error' in meta ? null : messageFileOf(meta.gitDir);
   }
 
   async function keepDraft(repo: string, subject: string, description: string, amend: boolean): Promise<boolean> {

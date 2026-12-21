@@ -1,0 +1,67 @@
+import type { ClientMessage, ServerMessage } from '@harness/protocol';
+import type { RemoteWindowView } from '@harness/protocol/devices';
+import { allows, extensionAccess, remoteAccess } from '@harness/protocol/remote-access';
+import { remote } from '../bridge.ts';
+import type { MenuItem } from '../sessionMenu.ts';
+
+let view: RemoteWindowView | null = null;
+
+const shownRefusals = new Set<string>();
+
+const refusedTexts = new Set<string>();
+
+const shownInPlace: ReadonlySet<string> = new Set(['ext-watch', 'ext-call']);
+
+export function receiveRemote(message: ServerMessage, notice: (text: string) => void): void {
+  if (message.type === 'snapshot') {
+    view = message.remote ?? null;
+    shownRefusals.clear();
+  }
+  if (message.type !== 'remote-refused') return;
+  refusedTexts.add(message.text);
+  if (shownInPlace.has(message.kind) || shownRefusals.has(message.text)) return;
+  shownRefusals.add(message.text);
+  notice(message.text);
+}
+
+export const isRefusal = (error: Error): boolean => remote !== null && refusedTexts.has(error.message);
+
+export function showsKind(type: ClientMessage['type']): boolean {
+  if (remote === null) return true;
+  const access = remoteAccess[type];
+  return view === null ? access !== 'never' : allows(access, view.shares);
+}
+
+export function showsExtension(name: string): boolean {
+  if (remote === null || view === null) return true;
+  return allows(Object.hasOwn(extensionAccess, name) ? (extensionAccess[name]?.watch ?? 'control') : 'control', view.shares);
+}
+
+const itemKinds: Readonly<Record<string, ClientMessage['type']>> = {
+  'show-in-explorer': 'session-action',
+  'open-in-app': 'session-action',
+  'show-project-in-explorer': 'project-action',
+  'path.editor': 'path-action',
+  'path.explorer': 'path-action',
+  'file.open': 'path-action',
+  'file.editor': 'path-action',
+  'file.explorer': 'path-action',
+  'tab-window': 'tab-window',
+  'move-to-terminal': 'fallback-move',
+  'run-start': 'start-command-run',
+  'new-terminal-tab': 'terminal-tab',
+  delete: 'delete-run',
+};
+
+export function shownItems(groups: MenuItem[][]): MenuItem[][] {
+  if (remote === null) return groups;
+  const keep = (items: MenuItem[]): MenuItem[] =>
+    items.flatMap((item) => {
+      const kind = itemKinds[item.id];
+      if (kind !== undefined && !showsKind(kind)) return [];
+      if (item.items === undefined) return [item];
+      const inner = keep(item.items);
+      return inner.length === 0 ? [] : [{ ...item, items: inner }];
+    });
+  return groups.map(keep).filter((group) => group.length > 0);
+}

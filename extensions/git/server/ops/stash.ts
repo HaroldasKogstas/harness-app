@@ -91,7 +91,7 @@ export function createStash(git: GitServer): StashPart {
       stashApply: async ({ repo, sha, drop }) => {
         const index = indexOf(await list(repo), sha);
         const title = drop ? 'Apply and delete stash' : 'Apply stash';
-        const steps = (withIndex: boolean): Step[] => [{ args: ['stash', 'apply', ...(withIndex ? ['--index'] : []), sha] }, ...(drop ? [{ args: ['stash', 'drop', ref(index)] }] : [])];
+        const steps = (withIndex: boolean): Step[] => [{ args: ['stash', 'apply', ...(withIndex ? ['--index'] : []), '--end-of-options', sha] }, ...(drop ? [{ args: ['stash', 'drop', ref(index)] }] : [])];
         const first = await run(repo, title, steps(true));
         if (first.operation.state === 'done' || !/Try without --index/i.test(first.operation.output)) return first;
         return run(repo, title, steps(false));

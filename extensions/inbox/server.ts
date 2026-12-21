@@ -370,6 +370,33 @@ export default defineServer(
     core.limits.subscribe((limit) => later(() => forecast(limit)));
     for (const event of core.harnessEvents.list()) later(() => harness(event));
     core.harnessEvents.subscribe((event) => later(() => harness(event)));
+    core.peerAlerts.subscribe((alert) => {
+      alerts.push({
+        run,
+        seq: ++seq,
+        id: alert.id,
+        kind: alert.kind,
+        sessionId: alert.sessionId,
+        project: alert.project,
+        name: `${alert.deviceName}: ${alert.name}`,
+        text: kindNames[alert.kind],
+        at: alert.at,
+        seen: alert.seen,
+        elsewhere: false,
+        unimportant: false,
+        quiet: false,
+        late: alert.at < Date.now() - lateMs,
+        reminder: false,
+        away: core.away.get(),
+        focused: core.away.focused?.() ?? false,
+        open: waitKinds.includes(alert.kind),
+        target: null,
+        device: alert.device,
+      });
+      if (alerts.length > alertsKept) alerts.shift();
+      api.log?.('alert', { seq, id: alert.id, kind: alert.kind, session: alert.sessionId, device: alert.device });
+      api.changed('alerts');
+    });
     setInterval(() => void alive(), minute).unref();
     setInterval(() => later(prune), 60 * minute).unref();
     void store

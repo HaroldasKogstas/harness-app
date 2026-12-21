@@ -8,6 +8,9 @@ import type { GitServer } from '../../server.ts';
 import { createQueue } from './queue.ts';
 import { createPatch, newFilePatch, parseNumstat } from './patch.ts';
 import { createWorktree } from './worktree.ts';
+import { createCommit } from '../commit.ts';
+import { createConflict } from './conflict.ts';
+import { createSubmodule } from './submodule.ts';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -209,4 +212,27 @@ test('the remove plan of a worktree names its changes, a remove without force ke
   expect(git(repo, 'branch', '--list', 'topic').trim()).toBe('topic');
   expect(closed).toEqual([folder.toLowerCase()]);
   await expect(worktree.worktreeRemove({ repo: id, path: repo, force: true })).rejects.toThrow('The main worktree cannot be removed.');
+});
+
+test('a path out of the Repo or into its .git folder reads, writes, and deletes nothing there, and a save into a .git folder is refused', async () => {
+  const { root, repo, id, server, patch, worktree } = fixture();
+  const outside = path.join(root, 'outside.txt');
+  fs.writeFileSync(outside, 'made-up outside text\n');
+  const hook = path.join(repo, '.git', 'hooks', 'reference-transaction');
+  const commit = createCommit(server).actions;
+  const conflict = createConflict(server).actions;
+  const submodule = createSubmodule(server).actions;
+  const refused = (run: () => unknown) => expect(Promise.resolve().then(run)).rejects.toThrow('is not a path in the Repo');
+  for (const file of ['..\\outside.txt', '..\\..\\outside.txt', '.GIT\\config', '.git./config', 'GIT~1/config']) {
+    await refused(() => commit.fileDiff({ repo: id, spec: { kind: 'worktree' }, path: file, context: 3, ignoreWhitespace: false, entire: false }));
+    await refused(() => conflict.conflictSave({ repo: id, path: file, text: 'made-up text' }));
+    await refused(() => submodule.submodulePlan({ repo: id, path: file }));
+    await refused(() => patch.patchText({ repo: id, spec: { kind: 'worktree' }, paths: [file] }));
+  }
+  expect(fs.readFileSync(outside, 'utf8')).toBe('made-up outside text\n');
+  const saveRefused = 'A file cannot be saved into a .git folder.';
+  expect(await patch.patchSave({ repo: id, shas: ['HEAD'], to: hook })).toEqual({ error: saveRefused });
+  expect(await commit.saveFile({ repo: id, rev: 'HEAD', path: 'a.txt', to: path.join(repo, '.Git', 'hooks', 'pre-push') })).toEqual({ path: null, error: saveRefused });
+  await expect(Promise.resolve().then(() => worktree.worktreeAdd({ repo: id, folder: path.join(repo, '.git', 'hooks', 'wt'), branch: 'main', create: false, from: null }))).rejects.toThrow(saveRefused);
+  expect(fs.readdirSync(path.join(repo, '.git', 'hooks')).filter((name) => !name.endsWith('.sample'))).toEqual([]);
 });

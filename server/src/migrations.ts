@@ -151,4 +151,28 @@ export const migrations: Migration[] = [
   { number: 75, sql: 'CREATE TABLE remote_control (session_id TEXT PRIMARY KEY, name TEXT, url TEXT, set_at INTEGER NOT NULL)' },
   { number: 76, sql: ['CREATE TABLE compact_windows (session_id TEXT PRIMARY KEY, value TEXT NOT NULL)', 'ALTER TABLE context_windows ADD COLUMN point INTEGER'].join('; ') },
   { number: 77, sql: 'CREATE TABLE budgets (session_id TEXT PRIMARY KEY, data TEXT NOT NULL, set_at INTEGER NOT NULL)' },
+  { number: 78, sql: 'ALTER TABLE unsent_drafts ADD COLUMN owner TEXT' },
+  { number: 79, sql: 'ALTER TABLE drafts ADD COLUMN saved_at INTEGER' },
+  {
+    number: 80,
+    sql: [
+      'CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, icon TEXT NOT NULL, color TEXT, public_key TEXT NOT NULL, origin TEXT, address TEXT, state TEXT NOT NULL, added_at INTEGER NOT NULL, added_by TEXT, last_seen INTEGER, version TEXT, shares TEXT)',
+      'CREATE TABLE remote_sessions (token_hash TEXT PRIMARY KEY, device_id TEXT NOT NULL, via_device TEXT, host_origin TEXT, created_at INTEGER NOT NULL, used_at INTEGER NOT NULL)',
+      'CREATE INDEX remote_sessions_device ON remote_sessions (device_id)',
+    ].join('; '),
+  },
+  { number: 81, sql: 'ALTER TABLE tab_windows ADD COLUMN used_at INTEGER' },
+  { number: 82, sql: 'CREATE TABLE peer_sessions (device_id TEXT NOT NULL, remote_session TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (device_id, remote_session))' },
+  {
+    number: 83,
+    sql: [
+      'CREATE TABLE peer_prompts (device_id TEXT NOT NULL, entry_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, remote_session TEXT, project TEXT, PRIMARY KEY (device_id, entry_id))',
+      'CREATE INDEX peer_prompts_at ON peer_prompts (device_id, at)',
+      'CREATE INDEX sent_prompts_sent_at ON sent_prompts (sent_at)',
+      'CREATE INDEX unsent_drafts_time ON unsent_drafts (time)',
+      'CREATE INDEX drafts_saved_at ON drafts (saved_at)',
+      'ALTER TABLE devices ADD COLUMN removed_at INTEGER',
+    ].join('; '),
+  },
+  { number: 84, sql: 'ALTER TABLE devices ADD COLUMN announced TEXT' },
 ];

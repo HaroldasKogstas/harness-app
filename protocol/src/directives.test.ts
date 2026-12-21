@@ -12,8 +12,8 @@ test('the default Prompt template parses with no error', () => {
   const found = parseDirectives(`Rewrite the physics.\n${microManage}`);
   expect(found?.errors).toEqual([]);
   expect(found?.overseer).toBe(true);
-  expect(found?.weekly).toEqual({ aim: { value: 20, absolute: false }, cap: { value: 30, absolute: false } });
-  expect(found?.weeklyFable).toEqual({ aim: { value: 25, absolute: false }, cap: { value: 40, absolute: false } });
+  expect(found?.weekly).toEqual({ aim: { value: 80, absolute: true }, cap: { value: 90, absolute: true } });
+  expect(found?.weeklyFable).toEqual({ aim: { value: 70, absolute: true }, cap: { value: 80, absolute: true } });
   expect(found?.by).toEqual({ kind: 'clock', date: null, tomorrow: false, hours: 9, minutes: 0 });
   expect(found?.subagents).toEqual([{ model: 'opus', efforts: ['high', 'xhigh', 'max'] }]);
   expect(found?.overseers).toEqual([{ model: 'fable', efforts: ['xhigh', 'max'] }]);

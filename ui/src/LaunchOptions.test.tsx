@@ -30,6 +30,16 @@ test('the folder list shows the Projects in their order, and a pick, a name, and
   expect(onChange).toHaveBeenLastCalledWith({ ...emptyNewSession, folder: 'C:/work/demo', extraFolders: ['C:/work/shared'] });
 });
 
+test('Add skips an extra folder that the list already has in another form, with a trailing slash, other slashes, or another case', () => {
+  const onChange = vi.fn();
+  render(<LaunchOptions state={{ ...emptyNewSession, folder: 'C:/work/demo', extraFolders: ['C:\\work\\shared'] }} defaults={defaults} projects={projects} onChange={onChange} />);
+  for (const same of ['C:\\work\\shared\\', 'c:/work/shared']) {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Extra folder' }), { target: { value: same } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test('× removes an extra folder, Browse picks a folder, and the defaults of the Engine show', async () => {
   const onChange = vi.fn();
   render(<LaunchOptions state={{ ...emptyNewSession, folder: 'D:/elsewhere', extraFolders: ['C:/work/shared'] }} defaults={defaults} projects={projects} onChange={onChange} onBrowse={async () => 'E:/picked'} git={false} />);

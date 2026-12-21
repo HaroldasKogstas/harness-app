@@ -58,7 +58,7 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
   const isHead = data?.head.sha === sha;
   const onHead = row?.onHead ?? isHead;
   const onBranch = { off: `The commit is on ${branch} already.` };
-  const named = row?.refs.find((label) => label.kind === 'branch' && !label.current)?.name ?? row?.refs.find((label) => label.kind === 'remote')?.name ?? sha;
+  const named = row?.refs.find((label) => label.kind === 'branch' && !label.current)?.name ?? row?.refs.find((label) => label.kind === 'tag')?.name ?? row?.refs.find((label) => label.kind === 'remote')?.name ?? sha;
   const root = row?.parents.length === 0 ? { off: 'The commit has no parent.' } : {};
   const bisect = bisectMenu(region, sha);
   const claude = claudeCommitEntries(region, [sha]);

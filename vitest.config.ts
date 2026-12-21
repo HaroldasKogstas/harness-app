@@ -1,3 +1,4 @@
+import net from 'node:net';
 import path from 'node:path';
 import { playwright } from '@vitest/browser-playwright';
 import { configDefaults, defineConfig } from 'vitest/config';
@@ -7,6 +8,40 @@ const reduceMotion: BrowserCommand<[reduce: boolean]> = async (context, reduce) 
   if (context.provider.name !== 'playwright') throw new Error('reduceMotion needs the Playwright provider.');
   await context.page.emulateMedia({ reducedMotion: reduce ? 'reduce' : null });
 };
+
+type MouseStep = { kind: 'move' | 'down' | 'up'; x: number; y: number; steps?: number };
+
+const mouse: BrowserCommand<[steps: MouseStep[]]> = async (context, steps) => {
+  if (context.provider.name !== 'playwright') throw new Error('mouse needs the Playwright provider.');
+  const frame = await context.frame();
+  const place = await (await frame.frameElement()).boundingBox();
+  const width = await frame.evaluate(() => window.innerWidth);
+  if (place === null) throw new Error('The test frame has no box.');
+  const scale = place.width / width;
+  for (const step of steps) {
+    const x = place.x + step.x * scale;
+    const y = place.y + step.y * scale;
+    if (step.kind === 'move') await context.page.mouse.move(x, y, { steps: step.steps ?? 1 });
+    else {
+      await context.page.mouse.move(x, y);
+      await context.page.mouse[step.kind]();
+    }
+  }
+};
+
+const open = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen(port, () => probe.close(() => resolve(true)));
+  });
+
+async function freePort(from: number): Promise<number> {
+  for (let port = from; port < 65536; port++) if (await open(port)) return port;
+  throw new Error(`No free port from ${from}.`);
+}
+
+const browserPort = await freePort(63315);
 
 const underLoad = { maxWorkers: '50%', setupFiles: [path.join(import.meta.dirname, 'test', 'helpers', 'wait-limits.ts')], expect: { poll: { timeout: 10_000 } } };
 
@@ -53,6 +88,7 @@ export default defineConfig({
         test: {
           name: 'ui-browser',
           ...underLoad,
+          api: { port: browserPort },
           testTimeout: 30_000,
           include: ['src/**/*.browser.test.tsx', '../extensions/**/*.browser.test.tsx'],
           browser: {
@@ -60,7 +96,7 @@ export default defineConfig({
             headless: true,
             provider: playwright({ launchOptions: { channel: 'msedge' } }),
             instances: [{ browser: 'chromium' }],
-            commands: { reduceMotion },
+            commands: { reduceMotion, mouse },
           },
         },
       },

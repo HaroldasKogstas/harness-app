@@ -85,6 +85,7 @@ const Box = memo(function Box({ api, placed, now }: { api: Api; placed: Placed; 
       data-state={agent.state}
       title={sub ? `${agent.name} · open its Session` : `Open ${agent.name}`}
       onClick={(event) => openFrom(api, sessionId, event)}
+      onMouseDown={(event) => event.button === 1 && event.preventDefault()}
       onAuxClick={(event) => event.button === 1 && openFrom(api, sessionId, event)}
       style={{ left: placed.x, top: placed.y, width: placed.width, height: placed.height }}
       className={`absolute flex flex-col overflow-visible rounded-[6px] border bg-glass px-3 pt-2.5 pb-2 text-left font-mono text-[11px] leading-[17px] hover:bg-hover ${working ? 'border-[var(--acc-line)]' : agent.state === 'needs-you' ? 'border-acc' : 'border-line2'} ${dim ? 'opacity-55' : ''}`}

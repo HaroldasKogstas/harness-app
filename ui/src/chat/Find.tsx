@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { FindHit } from '@harness/protocol/chat';
-import { parseQuery } from '@harness/protocol/search';
+import { formSpans, parseQuery, queryTerms } from '@harness/protocol/search';
 import { Icon } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
 import { usePopup } from '../popups.ts';
@@ -51,7 +51,9 @@ export type Finder = {
   step(by: number): boolean;
 };
 
-const termsOf = (query: string): string[] => parseQuery(query).include.map((term) => term.toLowerCase());
+type FindTerm = { text: string; stem: string | null };
+
+const termsOf = (query: string): FindTerm[] => queryTerms(query).include.map((term) => ({ text: term.text.toLowerCase(), stem: term.stem }));
 
 const spotIndex = (places: readonly Place[], spot: Spot | null, fallback: number): number => {
   if (places.length === 0 || spot === null) return -1;
@@ -246,17 +248,15 @@ function startOf(element: Element): Range {
   return range;
 }
 
-function rangesOf(root: HTMLElement, terms: readonly string[], scope: FindScope): Range[] {
+function rangesOf(root: HTMLElement, terms: readonly FindTerm[], scope: FindScope): Range[] {
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     if (scope !== 'all' && (node.parentElement?.closest('[data-testid="prompt-body"]') != null) !== (scope === 'you')) continue;
     const text = node.nodeValue?.toLowerCase() ?? '';
-    const spans: Array<[number, number]> = [];
-    for (const term of terms) for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + term.length)) spans.push([at, at + term.length]);
-    if (spans.length > 0 && node.parentElement?.closest('.opacity-0') != null) continue;
-    spans.sort((a, b) => a[0] - b[0]);
-    for (const [from, to] of spans) {
+    const kept = formSpans(text, terms);
+    if (kept.length > 0 && node.parentElement?.closest('.opacity-0') != null) continue;
+    for (const [from, to] of kept) {
       const range = new Range();
       range.setStart(node, from);
       range.setEnd(node, to);
@@ -266,7 +266,7 @@ function rangesOf(root: HTMLElement, terms: readonly string[], scope: FindScope)
   return ranges;
 }
 
-export function placesOf(root: HTMLElement, terms: readonly string[], scope: FindScope, hits: readonly FindHit[], seen: Map<string, number>): Place[] {
+export function placesOf(root: HTMLElement, terms: readonly FindTerm[], scope: FindScope, hits: readonly FindHit[], seen: Map<string, number>): Place[] {
   const marks = new Map<string, FindHit>();
   for (const hit of hits) if (!marks.has(hit.mark)) marks.set(hit.mark, hit);
   const elements = new Map<string, HTMLElement>();
@@ -366,8 +366,23 @@ function reveal(range: Range, root: HTMLElement, open: boolean): boolean {
   return opened;
 }
 
+const painted = new Map<HTMLElement, { hits: Range[]; current: Range | null }>();
+
+function paint(): void {
+  const marks = [...painted.values()];
+  const current = marks.flatMap((mark) => (mark.current === null ? [] : [mark.current]));
+  if (marks.length === 0) CSS.highlights.delete('find-hit');
+  else CSS.highlights.set('find-hit', new Highlight(...marks.flatMap((mark) => mark.hits)));
+  if (current.length === 0) CSS.highlights.delete('find-current');
+  else {
+    const highlight = new Highlight(...current);
+    highlight.priority = 1;
+    CSS.highlights.set('find-current', highlight);
+  }
+}
+
 export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Finder, focus: number | null, rendered: unknown): void {
-  const key = finder.open ? termsOf(finder.query).join('\u0000') : '';
+  const key = finder.open ? termsOf(finder.query).map((term) => `${term.text}\u0001${term.stem ?? ''}`).join('\u0000') : '';
   const asked = useRef<{ focus: number | null; far: boolean; shown?: true; opened?: true } | null>(null);
 
   useLayoutEffect(() => {
@@ -378,22 +393,17 @@ export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Fi
     const root = scroller.current;
     if (root === null || typeof Highlight === 'undefined') return;
     if (key === '') {
-      CSS.highlights.delete('find-hit');
-      CSS.highlights.delete('find-current');
+      painted.delete(root);
+      paint();
       return;
     }
     let frame = 0;
     const run = (): void => {
       const places = finder.places();
-      CSS.highlights.set('find-hit', new Highlight(...places.flatMap((place) => (place.exact && place.range !== null ? [place.range] : []))));
       const index = spotIndex(places, finder.spot, finder.tally?.index ?? 0);
       const place = places[index];
-      if (place?.range == null) CSS.highlights.delete('find-current');
-      else {
-        const current = new Highlight(place.range);
-        current.priority = 1;
-        CSS.highlights.set('find-current', current);
-      }
+      painted.set(root, { hits: places.flatMap((item) => (item.exact && item.range !== null ? [item.range] : [])), current: place?.range ?? null });
+      paint();
       finder.counted(index, places.length);
       const ask = asked.current;
       if (place?.range == null || ask === null || (ask.far && ask.focus === focus) || (!place.exact && ask.shown === true)) return;
@@ -414,8 +424,8 @@ export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Fi
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
-      CSS.highlights.delete('find-hit');
-      CSS.highlights.delete('find-current');
+      painted.delete(root);
+      paint();
     };
   }, [scroller, key, finder.spot, finder.hits, focus, rendered, finder.scope]);
 }

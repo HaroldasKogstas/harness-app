@@ -91,7 +91,7 @@ The place where a Session started: the Claude app, a CLI, Rider, or the Harness.
 _Avoid_: source, entrypoint, client
 
 **Device**:
-The PC where a Session started. An imported Session keeps the Device of its Session bundle.
+A PC that runs the Harness, or a phone that runs the phone app. Each Device has a Device ID, a name, a kind (PC or phone), an icon, and a key pair. The Device of a Session is the PC where the Session started. An imported Session keeps the Device of its Session bundle.
 _Avoid_: machine, host, computer
 
 **Session state**:
@@ -226,6 +226,10 @@ _Avoid_: agents video, subagent animation
 A page that lists the Sessions whose names or text match a query. A Tab shows it in place of its Session.
 _Avoid_: searcher, search window, search tab
 
+**Prompts page**:
+A page that lists all sent Prompts and all Drafts of all Projects, with filters and sorts. A Tab shows it in place of its Session.
+_Avoid_: prompt log, drafts page, message history
+
 **Agent search**:
 A search of the Search page where you describe a message in your own words, and a short run of the Engine finds the Session and the message.
 _Avoid_: AI search, smart search
@@ -233,6 +237,22 @@ _Avoid_: AI search, smart search
 **Search scope**:
 The kinds of Session text that a search looks in, such as names, your messages, or Claude's replies.
 _Avoid_: search context, search mode
+
+**Match score**:
+The number that tells how well a result of the Search page fits the query: where the terms are, how rare, how close together, how often, how well they fit a word, and how much of the Session is about them. The Best match sort shows the best first.
+_Avoid_: confidence, relevance, rank
+
+**Weak match**:
+A full match of the Search page whose terms are far apart, only in tool calls, tool output, or Subagents, or only inside longer words. Each sort shows the weak matches under the strong matches, in their own group.
+_Avoid_: poor match, low match
+
+**Near match**:
+A Session of the Search page that holds most of the include terms of the query, but not all. It shows apart from the full matches.
+_Avoid_: partial match, fuzzy match
+
+**Typo word**:
+A known word of the search index that is one or two letter changes away from a rare word of the query, such as "receive" for `recieve`. The Search page finds it too, unless the Fix typos chip is off.
+_Avoid_: fuzzy match, near word
 
 **Session menu**:
 The one menu of actions on a Session. It is the same in every place that shows the Session.
@@ -637,3 +657,49 @@ _Avoid_: preference, option, config
 **Engine setting**:
 A choice in the settings of Claude Code itself, such as the model or the permission rules. It applies to every Claude Code client on the PC, not only to the Harness.
 _Avoid_: engine key, Claude setting, config key
+
+### Devices
+
+**Device ID**:
+The random ID that a Device makes one time, together with its key pair, at the first start of its device link. It is not made from the key: the trust store of each paired Device holds the ID with its key.
+_Avoid_: machine ID, host name
+
+**Home Device**:
+The Device that holds the Project files of a Session. The Session runs there and never moves.
+_Avoid_: owner, server, origin PC
+
+**Pairing**:
+The one step that makes two Devices trust each other. One Device shows a pairing code, and the other Device proves that it knows the code: the user types it there, or the phone reads it from a QR code.
+_Avoid_: linking, registration, login
+
+**Pairing code**:
+The code of 12 letters and digits that one Device shows for 10 minutes for a pairing. Each code works for one pairing only.
+_Avoid_: PIN, password, token
+
+**Device listener**:
+The second listener of the engine server, on 127.0.0.1. Paired Devices reach it only through the tailnet. It exists only while the device link is on.
+_Avoid_: remote server, API port
+
+**Device link**:
+The switch and the connection that let a PC take part in the Devices of the user. Between PCs it carries the Session lists, the Session states, the Prompts and Drafts, the Alerts, and the list of Devices.
+_Avoid_: sync, cloud, remote mode
+
+**Remote window**:
+The UI of a home Device, loaded from that Device, that another Device shows: in a frame of a Tab on a PC, or on the full screen of the phone. A remote window and its engine server always come from the same build.
+_Avoid_: mirror, remote view, viewer
+
+**Remote Tab**:
+A Tab of a PC that shows a remote window of another PC.
+_Avoid_: remote pane, foreign Tab
+
+**Remote Session**:
+A Session that another Device shows. It still runs on its home Device. A remote session in lower case is the login of a remote window, not a Session.
+_Avoid_: shared Session, cloud Session
+
+**Share**:
+One switch of what a Device gives to its paired Devices, such as `sessions`, `control`, `terminal`, `git`, or `files`. Each switch has a global value and a value for each Device. A share changes only on the Device that gives it.
+_Avoid_: permission, scope, right
+
+**Phone app**:
+The Android app that shows remote windows of the PCs of the user on the full screen. It is a Device of the kind phone.
+_Avoid_: mobile client, companion app

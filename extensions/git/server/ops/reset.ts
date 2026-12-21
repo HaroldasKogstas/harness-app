@@ -1,5 +1,5 @@
 import type { GitServer } from '../../server.ts';
-import { s3Titles, type GitPart } from '../../shared.ts';
+import { Revision, checked, s3Titles, type GitPart } from '../../shared.ts';
 import { readerOf, textOf } from './merge.ts';
 
 export type ResetPart = GitPart<never, 'reset' | 'resetPlan' | 'undoCommit'>;
@@ -10,10 +10,10 @@ export function createReset(git: GitServer): ResetPart {
   return {
     data: {},
     actions: {
-      reset: ({ repo, to, mode, expect }) => git.queue.runOperation(repo, { kind: 'reset', title: s3Titles.reset, network: false, expect, steps: [{ args: ['reset', `--${mode}`, to] }] }),
+      reset: ({ repo, to, mode, expect }) => git.queue.runOperation(repo, { kind: 'reset', title: s3Titles.reset, network: false, expect, steps: [{ args: ['reset', `--${mode}`, '--end-of-options', to] }] }),
       resetPlan: async ({ repo, to }) => {
         const { read } = readerOf(git, repo);
-        const range = `${to}..HEAD`;
+        const range = `${checked(Revision, to)}..HEAD`;
         const [changed, log, total, local, upstream] = await Promise.all([
           read(['diff', 'HEAD', '--name-only', '-z', '--no-renames'], 'diff'),
           read(['log', '--format=%H%x1f%s', '-n', String(shownCommits), range], 'log'),

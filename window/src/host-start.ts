@@ -26,6 +26,7 @@ export type HostStart<S> = {
   start(build: number): Promise<number | null>;
   runs(pid: number): boolean;
   fallBack(to: number, failed: number): void;
+  sessionEnds?(build: number): boolean;
   waitMs?: number;
   hangMs?: number;
   stepMs?: number;
@@ -51,6 +52,7 @@ export async function connectOrStart<S>(deps: HostStart<S>): Promise<S | HostHun
   };
   const started = await answer(await deps.start(builds.current));
   if (started !== null || builds.lastGood === builds.current) return started;
+  if (deps.sessionEnds?.(builds.current) === true) return null;
   deps.fallBack(builds.lastGood, builds.current);
   return answer(await deps.start(builds.lastGood));
 }

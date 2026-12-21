@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { defaultClaudeFolder, defaultPipeName } from '@harness/protocol/config';
-import { isDefault, Settings } from '@harness/protocol/settings';
+import { Settings, settingsFrom, type RefusedSetting } from '@harness/protocol/settings';
 import { replaceFile } from '@harness/protocol/files';
 import { callEach } from './listeners.ts';
 
@@ -9,6 +9,7 @@ export type SettingsWatcher = {
   current(): Settings;
   notice(): string | null;
   noticeAt(): number | null;
+  picked(): string[];
   change(values: Partial<Settings>): boolean;
   subscribe(listener: () => void): () => void;
   close(): void;
@@ -24,12 +25,17 @@ const inEffect = (settings: Settings): Settings => ({
 
 const noticeOf = (detail: string): string => `settings.json has an error, so the Harness keeps the last good settings. ${detail}`;
 
-function read(file: string): { settings: Settings } | { notice: string } {
+const refusedNotice = (refused: RefusedSetting[]): string | null =>
+  refused.length === 0
+    ? null
+    : `settings.json has a value that this version of the Harness does not accept, so ${refused.map((item) => item.key).join(', ')} ${refused.length === 1 ? 'uses its default' : 'use their defaults'}. All other settings stay in effect. Set the value again in the Settings page to replace it. ${refused.map((item) => item.problem).join('; ')}`;
+
+function read(file: string): { settings: Settings; refused: RefusedSetting[]; picked: string[] } | { notice: string } {
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { settings: Settings.parse({}) };
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { settings: Settings.parse({}), refused: [], picked: [] };
     return { notice: noticeOf(`It cannot be read: ${String(error)}`) };
   }
   let json: unknown;
@@ -38,9 +44,8 @@ function read(file: string): { settings: Settings } | { notice: string } {
   } catch (error) {
     return { notice: noticeOf(`It is not valid JSON: ${error instanceof Error ? error.message : String(error)}`) };
   }
-  const parsed = Settings.safeParse(json);
-  if (!parsed.success) return { notice: noticeOf(parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')) };
-  return { settings: parsed.data };
+  if (typeof json !== 'object' || json === null || Array.isArray(json)) return { notice: noticeOf('It is not a JSON object.') };
+  return { ...settingsFrom(json as Record<string, unknown>), picked: Object.keys(json) };
 }
 
 function readObject(file: string): Record<string, unknown> | null {
@@ -63,24 +68,39 @@ export function watchSettings(file: string): SettingsWatcher {
   let current = inEffect(Settings.parse({}));
   let notice: string | null = null;
   let noticeAt: number | null = null;
+  let refusedSeen: string | null = null;
+  let picked: string[] = [];
   let timer: NodeJS.Timeout | undefined;
 
+  function editTime(): number {
+    try {
+      return fs.statSync(file).mtimeMs;
+    } catch {
+      return Date.now();
+    }
+  }
+
+  function take(refused: RefusedSetting[]): void {
+    const seen = JSON.stringify(refused);
+    if (seen === refusedSeen) return;
+    refusedSeen = seen;
+    notice = refusedNotice(refused);
+    noticeAt = notice === null ? null : editTime();
+  }
+
   function apply(): boolean {
-    const before = JSON.stringify([current, notice, noticeAt]);
+    const before = JSON.stringify([current, notice, noticeAt, picked]);
     const reading = read(file);
     if ('settings' in reading) {
       current = inEffect(reading.settings);
-      notice = null;
-      noticeAt = null;
+      picked = reading.picked;
+      take(reading.refused);
     } else {
       notice = reading.notice;
-      try {
-        noticeAt = fs.statSync(file).mtimeMs;
-      } catch {
-        noticeAt = Date.now();
-      }
+      noticeAt = editTime();
+      refusedSeen = null;
     }
-    return JSON.stringify([current, notice, noticeAt]) !== before;
+    return JSON.stringify([current, notice, noticeAt, picked]) !== before;
   }
 
   apply();
@@ -96,20 +116,22 @@ export function watchSettings(file: string): SettingsWatcher {
     current: () => current,
     notice: () => notice,
     noticeAt: () => noticeAt,
+    picked: () => picked,
     change(values) {
       const object = readObject(file);
       if (object === null) return false;
       for (const [key, value] of Object.entries(values)) {
-        if (value === undefined || isDefault(key as keyof Settings, value)) delete object[key];
+        if (value === undefined) delete object[key];
         else object[key] = value;
       }
-      const parsed = Settings.safeParse(object);
-      if (!parsed.success) return false;
+      const reading = settingsFrom(object);
+      if (reading.refused.some((item) => Object.hasOwn(values, item.key))) return false;
       const next = `${file}.${process.pid}.tmp`;
       fs.writeFileSync(next, `${JSON.stringify(object, null, 2)}\n`);
       replaceFile(next, file);
-      current = inEffect(parsed.data);
-      notice = null;
+      current = inEffect(reading.settings);
+      picked = Object.keys(object);
+      take(reading.refused);
       callEach(listeners, []);
       return true;
     },

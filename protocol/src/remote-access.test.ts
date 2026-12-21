@@ -1,0 +1,82 @@
+import { expect, test } from 'vitest';
+import { sharesFor, shareClasses } from './devices.ts';
+import { ClientMessage } from './index.ts';
+import { accessOf, allows, remoteAccess, sendsTo } from './remote-access.ts';
+
+const all = sharesFor('pc', {}, null);
+
+const access = (message: unknown) => accessOf(ClientMessage.parse(message));
+
+test('a never kind is refused with every share on, and no share passes without sessions', () => {
+  for (const kind of Object.keys(remoteAccess) as Array<keyof typeof remoteAccess>) if (remoteAccess[kind] === 'never') expect(allows(remoteAccess[kind], all)).toBe(false);
+  for (const share of shareClasses) expect(allows(share, { ...all, sessions: false })).toBe(false);
+  expect(allows('window', { ...all, sessions: false })).toBe(false);
+});
+
+test('the access of a message reads its Extension action, its setting key, and its dialog', () => {
+  expect(access({ type: 'ext-call', call: 1, extension: 'git', action: 'commit', input: {} })).toBe('git');
+  expect(access({ type: 'ext-call', call: 1, extension: 'git', action: 'commandRun', input: {} })).toBe('terminal');
+  expect(access({ type: 'ext-call', call: 1, extension: 'git', action: 'mergeToolRun', input: {} })).toBe('never');
+  expect(access({ type: 'ext-call', call: 1, extension: 'search', action: 'list', input: {} })).toBe('search');
+  expect(access({ type: 'ext-call', call: 1, extension: 'search', action: 'device', input: {} })).toBe('never');
+  expect(access({ type: 'ext-call', call: 1, extension: 'made-up', action: 'run', input: {} })).toBe('control');
+  expect(access({ type: 'ext-call', call: 1, extension: 'constructor', action: 'call', input: {} })).toBe('control');
+  expect(access({ type: 'ext-watch', watch: 1, extension: 'stats', data: 'sums' })).toBe('stats');
+  expect(access({ type: 'settings-change', key: 'devices', value: {} })).toBe('never');
+  expect(access({ type: 'settings-change', key: 'riderPath', value: 'C:\\work\\demo\\tool.exe' })).toBe('never');
+  expect(access({ type: 'settings-change', key: 'chatWrap', value: false })).toBe('settings');
+  expect(access({ type: 'settings-change', key: 'promptTemplates', value: [] })).toBe('control');
+  expect(access({ type: 'settings-change', key: 'harnessCommands', value: true })).toBe('control');
+  expect(access({ type: 'settings-change', key: 'fileLinkPrompt', value: false })).toBe('never');
+  expect(access({ type: 'ext-watch', watch: 1, extension: 'status-line', data: 'git', sessionId: 's1' })).toBe('git');
+  expect(access({ type: 'ext-watch', watch: 1, extension: 'status-line', data: 'memory' })).toBe('stats');
+  expect(access({ type: 'ext-watch', watch: 1, extension: 'session-rail', data: 'mcp', sessionId: 's1' })).toBe('plugins');
+  expect(access({ type: 'ext-call', call: 1, extension: 'git', action: 'setRepoSettings', input: { repo: 'c:\\work\\demo', userName: 'Demo' } })).toBe('git');
+  expect(access({ type: 'ext-call', call: 1, extension: 'git', action: 'setRepoSettings', input: { repo: 'c:\\work\\demo', globalEmail: 'demo@example.com' } })).toBe('control');
+  for (const action of ['messageFromClaude', 'explainWithClaude', 'reviewPrompt']) expect(access({ type: 'ext-call', call: 1, extension: 'git', action, input: { repo: 'c:\\work\\demo' } }), action).toBe('control');
+  expect(access({ type: 'ext-call', call: 1, extension: 'search', action: 'agentFind', input: {} })).toBe('control');
+  expect(access({ type: 'device-update', id: 1, deviceId: '00000000-0000-4000-8000-000000000000', name: 'desk-pc' })).toBe('devices');
+  expect(access({ type: 'device-update', id: 1, deviceId: '00000000-0000-4000-8000-000000000000', shares: { terminal: true } })).toBe('never');
+  expect(access({ type: 'dialog-run', kind: 'login', sessionId: null })).toBe('never');
+  expect(access({ type: 'dialog-run', kind: 'skills', sessionId: null })).toBe('terminal');
+});
+
+test('a change of the Extension settings takes the share of each changed key: a view key is settings, a program, a path, or a folder is never, and a key with no row is never', () => {
+  const tool = [{ name: 'Demo', program: 'C:\\work\\demo\\tool.exe', args: '' }];
+  const current = { git: { fileListMode: 'list', externalDiffTools: tool }, inbox: { soundFolder: 'C:\\work\\demo\\sounds', soundPicks: { done: 'message-1' } } };
+  const change = (value: unknown) => accessOf(ClientMessage.parse({ type: 'settings-change', key: 'extensionSettings', value }), current);
+  expect(change(current)).toBe('settings');
+  expect(change({ ...current, git: { fileListMode: 'tree', externalDiffTools: tool, diffContext: 6 } })).toBe('settings');
+  expect(change({ ...current, 'system-monitor': { rail: { cpu: { graph: true } } } })).toBe('settings');
+  expect(change({ ...current, git: { fileListMode: 'tree', externalDiffTools: [] } })).toBe('never');
+  expect(change({ ...current, git: { fileListMode: 'list' } })).toBe('never');
+  expect(change({ ...current, git: { ...current.git, repoSourceFolders: ['C:\\work'] } })).toBe('never');
+  expect(change({ ...current, inbox: { ...current.inbox, soundFolder: 'C:\\work\\other' } })).toBe('never');
+  expect(change({ ...current, git: { ...current.git, madeUpKey: true } })).toBe('never');
+  expect(change({ ...current, 'made-up': { look: 'dark' } })).toBe('never');
+  expect(change({ ...current, git: { ...current.git, pushOnCommit: true } })).toBe('control');
+  expect(change({ ...current, git: { ...current.git, avatarsFromWeb: true, autoFetch: false } })).toBe('control');
+  expect(change({ ...current, inbox: { ...current.inbox, soundPicks: { done: 'message-2', ask: 'message-3' } } })).toBe('settings');
+  expect(change({ ...current, inbox: { ...current.inbox, soundPicks: {} } })).toBe('settings');
+  expect(change({ ...current, inbox: { ...current.inbox, soundPicks: { done: 'C:\\work\\demo\\sounds\\ding.wav' } } })).toBe('never');
+  expect(change({ ...current, inbox: { ...current.inbox, soundPicks: { done: '\\\\server\\share\\ding.wav' } } })).toBe('never');
+  expect(change(undefined)).toBe('never');
+  expect(accessOf(ClientMessage.parse({ type: 'settings-change', key: 'extensionSettings', value: { git: { fileListMode: 'tree' } } }))).toBe('settings');
+  expect(accessOf(ClientMessage.parse({ type: 'settings-change', key: 'extensionSettings', value: { git: { externalMergeTools: [] } } }))).toBe('never');
+});
+
+test('a phone gets no devices share unless its own switch gives it', () => {
+  expect(sharesFor('phone', {}, null).devices).toBe(false);
+  expect(sharesFor('phone', { devices: true }, null).devices).toBe(false);
+  expect(sharesFor('phone', {}, { devices: true }).devices).toBe(true);
+  expect(sharesFor('pc', { terminal: false }, null).terminal).toBe(false);
+  expect(sharesFor('pc', { terminal: false }, { terminal: true }).terminal).toBe(true);
+});
+
+test('server messages of a share that is off do not go to a remote window', () => {
+  expect(sendsTo({ type: 'terminal-output' }, { ...all, terminal: false })).toBe(false);
+  expect(sendsTo({ type: 'builds' }, all)).toBe(false);
+  expect(sendsTo({ type: 'chat' }, all)).toBe(true);
+  expect(sendsTo({ type: 'remote-control' }, { ...all, control: false })).toBe(false);
+  expect(sendsTo({ type: 'no-such-kind' } as never, all)).toBe(false);
+});

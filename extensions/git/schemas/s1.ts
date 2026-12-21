@@ -1,4 +1,5 @@
 import { z } from '@harness/extension-api';
+import { FreeText, FullPath, RepoPath, Revision, SaveTarget } from './forms.ts';
 
 const count = z.number().int().nonnegative();
 const text = z.string();
@@ -87,12 +88,12 @@ export const RecentSearch = z.object({ kind: SearchKind, text });
 export const SearchHits = z.object({ rows: z.array(count), shas: z.array(text), files: z.record(text, z.array(text)).optional(), done: z.boolean(), seconds: z.number(), error: maybe });
 
 export const DiffSpec = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('commit'), sha: text }),
-  z.object({ kind: z.literal('range'), from: text, to: text }),
-  z.object({ kind: z.literal('stash'), sha: text }),
+  z.object({ kind: z.literal('commit'), sha: Revision }),
+  z.object({ kind: z.literal('range'), from: Revision, to: Revision }),
+  z.object({ kind: z.literal('stash'), sha: Revision }),
   z.object({ kind: z.literal('worktree') }),
   z.object({ kind: z.literal('index') }),
-  z.object({ kind: z.literal('commit-to-worktree'), sha: text }),
+  z.object({ kind: z.literal('commit-to-worktree'), sha: Revision }),
 ]);
 
 export const DiffHunk = z.object({ oldStart: count, oldLines: count, newStart: count, newLines: count, lines: z.array(text) });
@@ -182,7 +183,7 @@ export const s1 = {
   },
   actions: {
     setView: { input: withRepo({ patch: RepoView.partial() }), output: done },
-    openRepo: { input: z.object({ path: text.min(1), activate: z.boolean() }), output: z.union([z.object({ repo: RepoId }), z.object({ error: text })]) },
+    openRepo: { input: z.object({ path: FullPath.min(1), activate: z.boolean() }), output: z.union([z.object({ repo: RepoId }), z.object({ error: text })]) },
     sessionFolder: { input: z.object({ sessionId: text }), output: z.object({ folder: maybe }) },
     closeRepos: { input: z.object({ repos: z.array(RepoId) }), output: done },
     reopenRepo: { input: z.object({}), output: done },
@@ -192,16 +193,16 @@ export const s1 = {
     showRepo: { input: z.object({ page: text.min(1), repo: RepoId.nullable() }), output: done },
     logRows: { input: withRepo({ snapshot: text, from: count, count: z.number().int().min(1).max(500) }), output: z.union([z.object({ rows: z.array(LogRow) }), z.object({ stale: z.literal(true) })]) },
     logMore: { input: withRepo({}), output: done },
-    logFind: { input: withRepo({ sha: text }), output: z.object({ row: count.nullable() }) },
-    search: { input: withRepo({ kind: SearchKind, text, scope: z.enum(['all', 'branch']) }), output: z.object({ job: text }) },
-    forgetSearch: { input: withRepo({ kind: SearchKind, text }), output: done },
+    logFind: { input: withRepo({ sha: Revision }), output: z.object({ row: count.nullable() }) },
+    search: { input: withRepo({ kind: SearchKind, text: FreeText, scope: z.enum(['all', 'branch']) }), output: z.object({ job: text }) },
+    forgetSearch: { input: withRepo({ kind: SearchKind, text: FreeText }), output: done },
     cancelJob: { input: z.object({ job: text }), output: done },
-    commitDetails: { input: withRepo({ sha: text }), output: CommitDetails },
+    commitDetails: { input: withRepo({ sha: Revision }), output: CommitDetails },
     changedFiles: { input: withRepo({ spec: DiffSpec, from: count, count: z.number().int().min(1) }), output: z.object({ files: z.array(ChangedFile), total: count }) },
-    fileDiff: { input: withRepo({ spec: DiffSpec, path: text, oldPath: text.optional(), context: count, ignoreWhitespace: z.boolean(), entire: z.boolean() }), output: FileDiff },
-    tree: { input: withRepo({ rev: text, path: text }), output: z.object({ entries: z.array(TreeEntry) }) },
-    fileText: { input: withRepo({ rev: text, path: text, force: z.boolean() }), output: FileText },
-    saveFile: { input: withRepo({ rev: text, path: text, to: maybe }), output: z.object({ path: maybe, error: maybe }) },
+    fileDiff: { input: withRepo({ spec: DiffSpec, path: RepoPath, oldPath: RepoPath.optional(), context: count, ignoreWhitespace: z.boolean(), entire: z.boolean() }), output: FileDiff },
+    tree: { input: withRepo({ rev: Revision, path: RepoPath }), output: z.object({ entries: z.array(TreeEntry) }) },
+    fileText: { input: withRepo({ rev: Revision, path: RepoPath, force: z.boolean() }), output: FileText },
+    saveFile: { input: withRepo({ rev: Revision, path: RepoPath, to: SaveTarget.nullable() }), output: z.object({ path: maybe, error: maybe }) },
     cancelOperation: { input: z.object({ id: text }), output: done },
     setLayout: { input: Layout.omit({ panes: true }).partial(), output: done },
     setPane: { input: z.object({ key: text, size: z.number().nullable() }), output: done },

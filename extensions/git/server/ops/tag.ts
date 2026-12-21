@@ -26,16 +26,16 @@ export function createTag(git: GitServer): TagPart {
     actions: {
       tagCreate: ({ repo, name, at, message, push, remote }) => {
         const text = message?.trim() ?? '';
-        const steps: Array<{ args: string[]; input?: string }> = [text === '' ? { args: ['tag', name, at] } : { args: ['tag', '-a', '--cleanup=whitespace', name, '-F', '{input}', at], input: `${text}\n` }];
+        const steps: Array<{ args: string[]; input?: string }> = [text === '' ? { args: ['tag', '--end-of-options', name, at] } : { args: ['tag', '-a', '--cleanup=whitespace', '-F', '{input}', '--end-of-options', name, at], input: `${text}\n` }];
         if (push) {
           if (remote === null) throw new Error('Pick a remote for the push.');
-          steps.push({ args: ['push', ...verbose(), '--progress', remote, `refs/tags/${name}`] });
+          steps.push({ args: ['push', ...verbose(), '--progress', '--end-of-options', remote, `refs/tags/${name}`] });
         }
         return git.queue.runOperation(repo, { kind: 'tagCreate', title: s3Titles.tagCreate, steps, network: push });
       },
 
       tagDelete: ({ repo, names, remote }) => {
-        const steps = [...(remote === null ? [] : [{ args: ['push', ...verbose(), '--progress', remote, '--delete', ...names.map((name) => `refs/tags/${name}`)] }]), { args: ['tag', '-d', ...names] }];
+        const steps = [...(remote === null ? [] : [{ args: ['push', ...verbose(), '--progress', '--delete', '--end-of-options', remote, ...names.map((name) => `refs/tags/${name}`)] }]), { args: ['tag', '-d', '--end-of-options', ...names] }];
         return git.queue.runOperation(repo, { kind: 'tagDelete', title: s3Titles.tagDelete, steps, network: remote !== null });
       },
 

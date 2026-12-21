@@ -80,7 +80,13 @@ export function ContinueList({ sessions, states, now, onOpen }: { sessions: read
         ))}
       </div>
       {sessions.length > count && (
-        <button type="button" onClick={() => setCount(count + step)} className="self-start pt-0.5 pl-[9px] font-mono text-[11px] text-faint hover:text-muted">
+        <button
+          type="button"
+          onClick={() => {
+            setCount(count + step);
+            box.current?.focus();
+          }}
+          className="self-start pt-0.5 pl-[9px] font-mono text-[11px] text-faint hover:text-muted">
           Show {Math.min(step, sessions.length - count)} more
         </button>
       )}

@@ -175,7 +175,7 @@ export function createState(git: GitServer): State {
     const args = ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--is-bare-repository'];
     let result = await repos().read({ folder, args: [...args, '--show-toplevel'], kind: 'meta', wait: 'user' });
     if (!result.ok && /must be run in a work tree/i.test(result.stderr)) result = await repos().read({ folder, args, kind: 'meta', wait: 'user' });
-    if (!result.ok) return { error: errorText(result) };
+    if (!result.ok) return { error: /safe\.bareRepository/.test(result.stderr) ? 'The Harness does not open a bare Repo.' : errorText(result) };
     const [gitDir = '', commonDir = '', bare = '', top = ''] = result.stdout.split(/\r?\n/);
     if (bare !== 'true' && top === '') return { error: 'This folder is inside the git folder of a repository. Open the worktree folder.' };
     return { gitDir: path.resolve(gitDir), commonDir: path.resolve(commonDir), bare: bare === 'true', top: path.resolve(bare === 'true' ? gitDir : top) };

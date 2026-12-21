@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { checkUpdate, git as gitOf } from '@harness/protocol/update';
+import { changedFiles, changedText, checkUpdate, git as gitOf } from '@harness/protocol/update';
 import { electronInstaller, runUpdate, type Run } from './update.ts';
 
 let tmp: string;
@@ -52,7 +52,7 @@ function fakeRun(): { run: Run; calls: string[] } {
 test('an update refuses a checkout with local changes, on another branch, or that cannot fast-forward', async () => {
   const { run, calls } = fakeRun();
   fs.writeFileSync(path.join(checkout, 'a.txt'), 'edited');
-  expect(await runUpdate(checkout, run)).toEqual({ ok: false, text: `The checkout ${checkout} has local changes. Commit or remove them, then update again.` });
+  expect(await runUpdate(checkout, run)).toEqual({ ok: false, text: changedText(checkout, ['a.txt']) });
   git(checkout, 'checkout', '-q', '--', 'a.txt');
 
   git(checkout, 'checkout', '-q', '-b', 'work');
@@ -79,6 +79,36 @@ test('an update pulls, runs npm install only when package-lock.json changed, and
   git(other, 'push', '-q', 'origin', 'master');
   expect(await runUpdate(checkout, run)).toEqual({ ok: true, text: 'Build 7 runs.' });
   expect(calls).toEqual(['npm install', 'npm run apply -- --no-check']);
+});
+
+test('a package-lock.json that npm wrote again never blocks an update, and the update leaves no change of npm in the checkout', async () => {
+  fs.writeFileSync(path.join(checkout, 'package-lock.json'), '{"written":"by another npm version"}');
+  commit(other, 'package-lock.json', '{"new":true}');
+  git(other, 'push', '-q', 'origin', 'master');
+  const calls: string[] = [];
+  const run: Run = (command, args) => {
+    calls.push([command, ...args].join(' '));
+    if (args[0] === 'install') fs.writeFileSync(path.join(checkout, 'package-lock.json'), '{"new":true,"written":"by another npm version"}');
+    return { ok: true, output: 'Build 7 runs.' };
+  };
+  expect(await runUpdate(checkout, run)).toEqual({ ok: true, text: 'Build 7 runs.' });
+  expect(calls).toEqual(['npm install', 'npm run apply -- --no-check']);
+  expect(git(checkout, 'rev-parse', 'HEAD')).toBe(git(other, 'rev-parse', 'HEAD'));
+  expect(git(checkout, 'status', '--porcelain')).toBe('');
+});
+
+test('a tracked file with a new time and no change never blocks an update, also while another git process holds the index lock', async () => {
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(path.join(checkout, 'a.txt'), later, later);
+  const lock = path.join(checkout, '.git', 'index.lock');
+  fs.writeFileSync(lock, '');
+  try {
+    expect(await changedFiles(checkout)).toEqual([]);
+    fs.writeFileSync(path.join(checkout, 'a.txt'), 'edited');
+    expect(await changedFiles(checkout)).toEqual(['a.txt']);
+  } finally {
+    fs.rmSync(lock);
+  }
 });
 
 test('a failed npm install stops the update before the build', async () => {
@@ -214,7 +244,7 @@ test('a clone that is ahead of release has no update, a clone that left the line
 
   checkout = clone('changed', 'release');
   fs.writeFileSync(path.join(checkout, 'a.txt'), 'edited');
-  expect((await runUpdate(checkout, run)).text).toContain('has local changes');
+  expect((await runUpdate(checkout, run)).text).toBe(changedText(checkout, ['a.txt']));
   expect(calls).toEqual([]);
 });
 

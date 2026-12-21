@@ -1,6 +1,7 @@
 import { z } from '@harness/extension-api';
 import { BlobRef, DiffSpec, GitOperationView, LogRow, RepoId } from './s1.ts';
 import { Expect } from './s3.ts';
+import { FreeText, FullPath, RefName, RefPrefix, RemoteUrl, RepoPath, Revision } from './forms.ts';
 
 const count = z.number().int().nonnegative();
 const text = z.string();
@@ -16,7 +17,7 @@ const side = z.enum(['ours', 'theirs']);
 
 export const RebaseAction = z.enum(['pick', 'reword', 'edit', 'squash', 'fixup', 'drop']);
 export const RebaseRow = z.object({ sha: text, subject: text, body: text, author: text, time: z.number(), pushed: z.boolean() });
-export const RebaseStep = z.object({ sha: name, action: RebaseAction, message: maybe });
+export const RebaseStep = z.object({ sha: Revision, action: RebaseAction, message: FreeText.nullable() });
 
 export const ConflictSide = z.object({ text: maybe, blob: BlobRef.nullable(), sha: maybe });
 export const Conflict = z.object({
@@ -50,6 +51,7 @@ export const Marks = z.object({ authors: z.record(text, count), trackers: z.arra
 
 export const FlowKind = z.enum(['feature', 'release', 'hotfix']);
 export const FlowConfig = z.object({ main: name, develop: name, feature: text, release: text, hotfix: text, versionTag: text });
+const FlowConfigInput = z.object({ main: RefName, develop: RefName, feature: RefPrefix, release: RefPrefix, hotfix: RefPrefix, versionTag: RefPrefix });
 export const FlowFinish = z.object({ deleteBranch: z.boolean(), rebaseFeature: z.boolean(), noFastForward: z.boolean(), mergeReleaseBack: z.boolean() });
 export const FlowState = z.object({ on: z.boolean(), config: FlowConfig.nullable(), current: z.object({ kind: FlowKind, name: text }).nullable() });
 
@@ -71,7 +73,7 @@ export const CustomCommand = z.object({
 });
 export const SharedCommand = z.object({ hash: text, name: text, allowed: z.boolean(), command: CustomCommand.nullable() });
 export const Commands = z.object({ rows: z.array(CustomCommand), shared: z.array(SharedCommand), sharedError: maybe });
-export const CommandTarget = z.object({ sha: name.optional(), ref: name.optional(), file: name.optional(), submodule: name.optional() });
+export const CommandTarget = z.object({ sha: Revision.optional(), ref: Revision.optional(), file: RepoPath.min(1).optional(), submodule: RepoPath.min(1).optional() });
 
 export const RepoSettings = z.object({
   userName: maybe,
@@ -122,44 +124,45 @@ export const s4 = {
     claudeText: { scope: 'key', schema: ClaudeText.nullable() },
   },
   actions: {
-    rebasePlan: { input: withRepo({ from: maybe, branch: maybe }), output: z.object({ rows: z.array(RebaseRow), onto: maybe, merges: count }) },
-    rebaseRun: { input: withRepo({ onto: maybe, branch: maybe, rows: z.array(RebaseStep).min(1), backup: z.boolean(), updateRefs: z.boolean(), autosquash: z.boolean(), autostash: z.boolean().default(false), expect: Expect }), output: started },
+    rebasePlan: { input: withRepo({ from: Revision.nullable(), branch: RefName.nullable() }), output: z.object({ rows: z.array(RebaseRow), onto: maybe, merges: count }) },
+    rebaseRun: { input: withRepo({ onto: Revision.nullable(), branch: RefName.nullable(), rows: z.array(RebaseStep).min(1), backup: z.boolean(), updateRefs: z.boolean(), autosquash: z.boolean(), autostash: z.boolean().default(false), expect: Expect }), output: started },
 
-    conflict: { input: withRepo({ path: name }), output: Conflict },
-    conflictSides: { input: withRepo({ path: name }), output: ConflictSides },
-    conflictSave: { input: withRepo({ path: name, text }), output: started },
-    conflictPick: { input: withRepo({ path: name, side }), output: started },
-    conflictReset: { input: withRepo({ path: name }), output: started },
-    mergeToolRun: { input: withRepo({ path: name, tool: name }), output: z.object({ code: z.number().int().nullable(), resolved: z.boolean(), error: maybe }) },
+    conflict: { input: withRepo({ path: RepoPath.min(1) }), output: Conflict },
+    conflictSides: { input: withRepo({ path: RepoPath.min(1) }), output: ConflictSides },
+    conflictSave: { input: withRepo({ path: RepoPath.min(1), text: FreeText }), output: started },
+    conflictPick: { input: withRepo({ path: RepoPath.min(1), side }), output: started },
+    conflictReset: { input: withRepo({ path: RepoPath.min(1) }), output: started },
+    mergeToolRun: { input: withRepo({ path: RepoPath.min(1), tool: name }), output: z.object({ code: z.number().int().nullable(), resolved: z.boolean(), error: maybe }) },
 
-    blame: { input: withRepo({ rev: name, path: name }), output: job },
-    history: { input: withRepo({ path: text, from: maybe, lines: z.tuple([count, count]).nullable() }), output: job },
-    historyFiles: { input: withRepo({ rev: name }), output: z.object({ paths: z.array(text), cut: z.boolean() }) },
+    blame: { input: withRepo({ rev: Revision, path: RepoPath.min(1) }), output: job },
+    history: { input: withRepo({ path: RepoPath, from: Revision.nullable(), lines: z.tuple([count, count]).nullable() }), output: job },
+    historyFiles: { input: withRepo({ rev: Revision }), output: z.object({ paths: z.array(text), cut: z.boolean() }) },
 
     lfsFiles: { input: withRepo({}), output: z.object({ toPush: z.array(LfsFile), missing: z.array(LfsFile) }) },
     lfsLocks: { input: withRepo({}), output: z.object({ locks: z.array(LfsLock), error: maybe }) },
     lfsPlan: { input: withRepo({ step: z.enum(['prune', 'remove']) }), output: z.object({ items: z.array(text) }) },
-    lfsRun: { input: withRepo({ step: LfsStep, paths: z.array(name).optional(), pattern: name.optional(), force: z.boolean().optional(), ref: name.optional() }), output: started },
-    submoduleRun: { input: withRepo({ step: SubmoduleStep, path: text, url: name.optional(), to: name.optional(), all: z.boolean().optional() }), output: started },
-    submoduleCommits: { input: withRepo({ path: name, from: name, to: name }), output: z.object({ rows: z.array(SubmoduleCommit) }) },
-    submodulePlan: { input: withRepo({ path: name }), output: z.object({ changed: count }) },
+    lfsRun: { input: withRepo({ step: LfsStep, paths: z.array(RepoPath.min(1)).optional(), pattern: FreeText.min(1).optional(), force: z.boolean().optional(), ref: Revision.optional() }), output: started },
+    submoduleRun: { input: withRepo({ step: SubmoduleStep, path: RepoPath, url: RemoteUrl.optional(), to: RepoPath.min(1).optional(), all: z.boolean().optional() }), output: started },
+    submoduleCommits: { input: withRepo({ path: RepoPath.min(1), from: Revision, to: Revision }), output: z.object({ rows: z.array(SubmoduleCommit) }) },
+    submodulePlan: { input: withRepo({ path: RepoPath.min(1) }), output: z.object({ changed: count }) },
 
-    bisect: { input: withRepo({ step: z.enum(['start', 'good', 'bad', 'skip', 'end']), sha: name.optional(), expect: Expect.optional() }), output: started },
-    mergeGraph: { input: withRepo({ sha: name }), output: z.object({ rows: z.array(LogRow) }) },
+    bisect: { input: withRepo({ step: z.enum(['start', 'good', 'bad', 'skip', 'end']), sha: Revision.optional(), expect: Expect.optional() }), output: started },
+    mergeGraph: { input: withRepo({ sha: Revision }), output: z.object({ rows: z.array(LogRow) }) },
     setMarks: { input: withRepo({ authors: z.record(text, count).optional(), trackers: z.array(Tracker).optional() }), output: done },
 
-    flow: { input: withRepo({ step: z.enum(['init', 'start', 'finish', 'remove']), kind: FlowKind.nullable(), name: maybe, config: FlowConfig.optional(), finish: FlowFinish.optional(), tagMessage: maybe.optional() }), output: started },
-    lean: { input: withRepo({ step: z.enum(['start', 'sync', 'finish']), name: maybe, target: name, noFf: z.boolean(), deleteBranch: z.boolean().default(true) }), output: started },
+    flow: { input: withRepo({ step: z.enum(['init', 'start', 'finish', 'remove']), kind: FlowKind.nullable(), name: RefName.nullable(), config: FlowConfigInput.optional(), finish: FlowFinish.optional(), tagMessage: FreeText.nullable().optional() }), output: started },
+    lean: { input: withRepo({ step: z.enum(['start', 'sync', 'finish']), name: RefName.nullable(), target: RefName, noFf: z.boolean(), deleteBranch: z.boolean().default(true) }), output: started },
+    commitCount: { input: withRepo({ from: Revision, to: Revision }), output: count.nullable() },
     commandSave: { input: withRepo({ command: CustomCommand }), output: done },
     commandRemove: { input: withRepo({ id: name }), output: done },
     commandMove: { input: withRepo({ id: name, index: count }), output: done },
     commandRun: { input: withRepo({ id: name, target: CommandTarget, values: z.record(text, text) }), output: z.object({ operation: GitOperationView.nullable(), url: maybe }) },
     commandAllow: { input: withRepo({ hash: name }), output: done },
-    toolRun: { input: withRepo({ tool: name, spec: DiffSpec, path: name, oldPath: maybe.optional() }), output: failed },
+    toolRun: { input: withRepo({ tool: name, spec: DiffSpec, path: RepoPath.min(1), oldPath: RepoPath.nullable().optional() }), output: failed },
     gitignoreTemplates: { input: z.object({}), output: z.object({ names: z.array(text) }) },
     gitignoreAdd: { input: withRepo({ name }), output: failed },
     setRepoSettings: {
-      input: withRepo({ userName: maybe.optional(), userEmail: maybe.optional(), globalName: maybe.optional(), globalEmail: maybe.optional(), template: maybe.optional(), defaultRemote: maybe.optional(), leanTarget: maybe.optional() }),
+      input: withRepo({ userName: FreeText.nullable().optional(), userEmail: FreeText.nullable().optional(), globalName: FreeText.nullable().optional(), globalEmail: FreeText.nullable().optional(), template: FullPath.nullable().optional(), defaultRemote: RefName.nullable().optional(), leanTarget: RefName.nullable().optional() }),
       output: z.object({ operation: GitOperationView.nullable() }),
     },
 
@@ -167,15 +170,15 @@ export const s4 = {
     workspaceRemove: { input: z.object({ name }), output: done },
     workspaceSwitch: { input: z.object({ name }), output: done },
     scan: { input: z.object({}), output: job },
-    managerEdit: { input: z.object({ path: name, name: maybe.optional(), remove: z.boolean().optional() }), output: done },
+    managerEdit: { input: z.object({ path: FullPath.min(1), name: maybe.optional(), remove: z.boolean().optional() }), output: done },
     tabMark: { input: withRepo({ name: maybe.optional(), color: maybe.optional(), workspace: maybe.optional() }), output: done },
     githubRepos: { input: z.object({}), output: z.object({ off: maybe, rows: z.array(z.object({ name: text, url: text, description: maybe })) }) },
     avatar: { input: z.object({ email: name }), output: z.object({ url: maybe }) },
 
     stats: { input: withRepo({ from: z.number().nullable(), to: z.number().nullable() }), output: Stats },
     messageFromClaude: { input: withRepo({}), output: job },
-    explainWithClaude: { input: withRepo({ spec: DiffSpec, path: name.optional() }), output: job },
-    reviewPrompt: { input: withRepo({ sha: name.optional(), branch: name.optional() }), output: z.object({ folder: text, text }) },
+    explainWithClaude: { input: withRepo({ spec: DiffSpec, path: RepoPath.min(1).optional() }), output: job },
+    reviewPrompt: { input: withRepo({ sha: Revision.optional(), branch: RefName.optional() }), output: z.object({ folder: text, text }) },
   },
 } as const;
 

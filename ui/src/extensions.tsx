@@ -36,6 +36,10 @@ import { usePopup } from './popups.ts';
 import { moduleSizes, railColumnLimit, statusRowBreak, statusRowLimit, type ModuleSizeName } from '@harness/protocol/settings';
 import { useDrag, useFlip } from './drag.ts';
 import { useInside, zoomOf } from './float.ts';
+import { DevicesGlyph } from './devices/icons.tsx';
+import { devicesPage } from './devices/state.ts';
+import { DeviceBadge, usePeerPcs } from './devices/DeviceMark.tsx';
+import { isRefusal, showsExtension, showsKind } from './remote/access.ts';
 import { appendLeaf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
 
 export type UiExtensionEntry = { name: string; server?: boolean; load(): Promise<unknown> };
@@ -192,7 +196,7 @@ function isDefinition(value: unknown): value is UiDefinition {
 
 export async function loadExtensions(
   entries: readonly UiExtensionEntry[],
-  options: { off: readonly string[]; link: ExtensionLink; openPage: UiApi['openPage']; openTerminalTab?: UiApi['openTerminalTab']; openSession: UiApi['openSession']; openSessionMenu: UiApi['openSessionMenu']; openNewSessionPage: UiApi['openNewSessionPage']; fork: UiApi['fork']; notice: UiApi['notice']; settings: SettingsLink; openSettings(section: string): void; runDialog: UiApi['runDialog']; showRail: UiApi['showRail']; send?: UiApi['send']; openRewind?: UiApi['openRewind']; openPane?: UiApi['openPane']; closePane?: UiApi['closePane']; paneOf?: UiApi['paneOf']; setMuted?(until: number | null): void; openPath: UiApi['openPath']; showInExplorer: UiApi['showInExplorer']; renameSession: UiApi['renameSession']; attachMention: UiApi['attachMention']; openPathMenu: UiApi['openPathMenu']; report(problem: string): void },
+  options: { off: readonly string[]; link: ExtensionLink; openPage: UiApi['openPage']; openTerminalTab?: UiApi['openTerminalTab']; openSession: UiApi['openSession']; openSessionMenu: UiApi['openSessionMenu']; openRemoteSession?: UiApi['openRemoteSession']; openNewSessionPage: UiApi['openNewSessionPage']; fork: UiApi['fork']; notice: UiApi['notice']; settings: SettingsLink; openSettings(section: string): void; runDialog: UiApi['runDialog']; showRail: UiApi['showRail']; send?: UiApi['send']; openRemote?: UiApi['openRemote']; openRewind?: UiApi['openRewind']; openPane?: UiApi['openPane']; closePane?: UiApi['closePane']; paneOf?: UiApi['paneOf']; setMuted?(until: number | null): void; openPath: UiApi['openPath']; showInExplorer: UiApi['showInExplorer']; renameSession: UiApi['renameSession']; attachMention: UiApi['attachMention']; openPathMenu: UiApi['openPathMenu']; report(problem: string): void },
 ): Promise<Extensions> {
   const modules: Extensions['modules'][number][] = [];
   const pages: Extensions['pages'][number][] = [];
@@ -246,6 +250,10 @@ export async function loadExtensions(
             openMenu: setMenu,
             openSession: options.openSession,
             openSessionMenu: options.openSessionMenu,
+            openRemote: options.openRemote ?? (() => {}),
+            openRemoteSession: options.openRemoteSession ?? (() => {}),
+            usePeerDevices: usePeerPcs,
+            DeviceIcon: DeviceBadge,
             openNewSessionPage: options.openNewSessionPage,
             fork: options.fork,
             renameSession: options.renameSession,
@@ -452,6 +460,7 @@ export function ExtensionMenu() {
 }
 
 function ExtensionError({ extension, error, oneLine = false, onRetry }: { extension: string; error: Error; oneLine?: boolean; onRetry?(): void }) {
+  if (isRefusal(error)) return <p className={oneLine ? 'min-w-0 truncate text-muted' : 'text-muted'}>{error.message}</p>;
   const text = `The Extension ${extension} has an error: ${error.message}`;
   return (
     <div className={`flex min-w-0 gap-2 ${oneLine ? 'items-center' : 'flex-col items-start'}`}>
@@ -474,6 +483,8 @@ function PageCount({ useCount }: { useCount(): unknown }) {
 
 const forkTreePage = 'fork-tree.main';
 
+const promptsPage = 'prompts.main';
+
 const agentsPage = 'agents.main';
 
 export const settingsPage = 'settings';
@@ -483,6 +494,9 @@ function pageClick(onOpen: (id: string, newTab: boolean) => void, id: string, cu
     onClick: (event: { ctrlKey: boolean }) => {
       if (event.ctrlKey || !current) onOpen(id, event.ctrlKey);
     },
+    onMouseDown: (event: { button: number; preventDefault(): void }) => {
+      if (event.button === 1) event.preventDefault();
+    },
     onAuxClick: (event: { button: number }) => {
       if (event.button === 1) onOpen(id, true);
     },
@@ -491,7 +505,8 @@ function pageClick(onOpen: (id: string, newTab: boolean) => void, id: string, cu
 
 export function SearchRow({ extensions, onSearch, onOpen, children }: { extensions: Extensions; onSearch?(text: string): void; onOpen(id: string, newTab: boolean): void; children?: ReactNode }) {
   const forkTree = extensions.pages.find((page) => page.id === forkTreePage);
-  if (onSearch === undefined && forkTree === undefined && children === undefined) return null;
+  const prompts = extensions.pages.find((page) => page.id === promptsPage);
+  if (onSearch === undefined && forkTree === undefined && prompts === undefined && children === undefined) return null;
   return (
     <div className="flex gap-1.5">
       {onSearch !== undefined && (
@@ -501,6 +516,7 @@ export function SearchRow({ extensions, onSearch, onOpen, children }: { extensio
             type="search"
             aria-label="Search Sessions"
             placeholder="Search Sessions"
+            data-opens-view
             value=""
             onChange={(event) => {
               if (event.target.value !== '') onSearch(event.target.value);
@@ -511,6 +527,11 @@ export function SearchRow({ extensions, onSearch, onOpen, children }: { extensio
             <KeyHint action="search.names" />
           </span>
         </label>
+      )}
+      {prompts !== undefined && (
+        <button type="button" aria-label={prompts.title} title={prompts.title} {...pageClick(onOpen, prompts.id)} className="btn btn-secondary w-[34px] px-0">
+          <Icon name="message" />
+        </button>
       )}
       {forkTree !== undefined && (
         <button type="button" aria-label={forkTree.title} title={forkTree.title} {...pageClick(onOpen, forkTree.id)} className="btn btn-secondary w-[34px] px-0">
@@ -590,7 +611,7 @@ function PageButton({ page, current, onOpen }: { page: Extensions['pages'][numbe
 }
 
 export function PageButtons({ extensions, open, onOpen, onSession }: { extensions: Extensions; open: string | null; onOpen(id: string, newTab: boolean): void; onSession(): void }) {
-  const pages = extensions.pages.filter((page) => page.button && page.id !== forkTreePage).sort((a, b) => Number(a.id === agentsPage) - Number(b.id === agentsPage));
+  const pages = extensions.pages.filter((page) => page.button && page.id !== forkTreePage && showsExtension(page.id.split('.')[0] ?? '')).sort((a, b) => Number(a.id === agentsPage) - Number(b.id === agentsPage));
   return (
     <div data-testid="page-buttons" className="flex flex-wrap gap-1.5">
       <button
@@ -607,16 +628,30 @@ export function PageButtons({ extensions, open, onOpen, onSession }: { extension
       {pages.map((page) => (
         <PageButton key={page.id} page={page} current={page.id === open} onOpen={onOpen} />
       ))}
-      <button
-        type="button"
-        aria-label="Settings"
-        title="Settings"
-        aria-current={open === settingsPage ? 'page' : undefined}
-        className={`btn w-[34px] flex-none px-0 ${open === settingsPage ? 'edge' : 'btn-plain border-line'}`}
-        {...pageClick(onOpen, settingsPage, open === settingsPage)}
-      >
-        <Icon name="gear" />
-      </button>
+      {showsKind('devices-refresh') && (
+        <button
+          type="button"
+          aria-label="Devices"
+          title="Devices"
+          aria-current={open === devicesPage ? 'page' : undefined}
+          className={`btn w-[34px] flex-none px-0 ${open === devicesPage ? 'edge' : 'btn-plain border-line'}`}
+          {...pageClick(onOpen, devicesPage, open === devicesPage)}
+        >
+          <DevicesGlyph />
+        </button>
+      )}
+      {showsKind('settings-change') && (
+        <button
+          type="button"
+          aria-label="Settings"
+          title="Settings"
+          aria-current={open === settingsPage ? 'page' : undefined}
+          className={`btn w-[34px] flex-none px-0 ${open === settingsPage ? 'edge' : 'btn-plain border-line'}`}
+          {...pageClick(onOpen, settingsPage, open === settingsPage)}
+        >
+          <Icon name="gear" />
+        </button>
+      )}
     </div>
   );
 }
@@ -652,7 +687,7 @@ export function ExtensionPage({ extensions, id, state, setState, onBack, notices
           </ContextPart>
         )}
       </Boundary>
-      {notices !== undefined && <div className="pointer-events-none fixed right-6 bottom-28 z-40 flex max-w-[60vw] justify-end [&>*]:pointer-events-auto [&_[role=note]]:shadow-(--shadow-float)">{notices}</div>}
+      {notices !== undefined && <div data-testid="page-notices" className="pointer-events-none fixed right-6 bottom-28 z-40 flex max-w-[60vw] justify-end [&>*]:pointer-events-auto [&_[role=note]]:shadow-(--shadow-float)">{notices}</div>}
     </PagePart>
   );
 }

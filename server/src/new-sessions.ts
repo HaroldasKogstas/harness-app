@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import type { SessionList } from '@harness/extension-api';
-import { effortLevels, launchOptionsOf, newSessionStateOf, noModels, type EngineDefaults, type LaunchOptions, type ModelList, type NewSessionState } from '@harness/protocol/launch';
+import { effortLevels, heldDefaults, launchOptionsOf, newSessionStateOf, noModels, type EngineDefaults, type LaunchOptions, type ModelList, type NewSessionState } from '@harness/protocol/launch';
 import { readEngineDefaults } from './engine-defaults.ts';
 
 const tailChunk = 256 * 1024;
@@ -70,6 +70,7 @@ export type NewSessions = {
   defaults(): EngineDefaults;
   stateFor(activeSessionId: string | null, folder?: string): NewSessionState;
   launchOf(state: unknown, resolved?: EngineDefaults): LaunchOptions;
+  held(state: unknown, folder: string, resolved: EngineDefaults): NewSessionState;
   resumeLaunch(sessionId: string): LaunchOptions;
   lastReply(sessionId: string): LastReply | null;
 };
@@ -106,7 +107,12 @@ export function createNewSessions(options: { claudeFolder: string; scratchFolder
     },
     lastReply,
     launchOf(state, resolved) {
-      return launchOptionsOf(newSessionStateOf(state), resolved ?? defaults(), newestFolder() ?? options.scratchFolder, models());
+      const given = newSessionStateOf(state);
+      const parsed = given.worktreeFolder === null || fs.existsSync(given.worktreeFolder) ? given : { ...given, worktreeFolder: null };
+      return launchOptionsOf(parsed, heldDefaults(parsed) ?? resolved ?? defaults(), newestFolder() ?? options.scratchFolder, models());
+    },
+    held(state, folder, resolved) {
+      return { ...newSessionStateOf(state), folder, held: { ...resolved, folder } };
     },
   };
 }

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import type { GitPart, PatchLine } from '../../shared.ts';
+import { repoPathProblem, type GitPart, type PatchLine } from '../../shared.ts';
 
 export type LinesPart = GitPart<never, 'applyLines' | 'linesPatch'>;
 
@@ -183,7 +183,7 @@ const titles = { stage: 'Stage lines', unstage: 'Unstage lines', discard: 'Disca
 
 function repoPath(file: string): string {
   const clean = file.replaceAll('\\', '/');
-  if (clean.startsWith('/') || /^[a-z]:/i.test(clean) || clean.split('/').some((part) => part === '..')) throw new Error(`"${file}" is not a path in the Repo.`);
+  if (repoPathProblem(clean) !== null) throw new Error(`"${file}" is not a path in the Repo.`);
   return clean;
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
 import { usePopup } from '../popups.ts';
+import { showsKind } from '../remote/access.ts';
 import { Wait } from '../Wait.tsx';
 import { fitView, isFit, zoomAt, type PictureView } from './pictureZoom.ts';
 
@@ -122,12 +123,12 @@ export function LargeViewHost() {
               <Icon name="x" className="size-3.5" />
               Close
             </button>
-            {image?.open !== undefined && (
+            {image?.open !== undefined && showsKind('path-action') && (
               <button type="button" onClick={image.open} className="btn btn-secondary">
                 Open
               </button>
             )}
-            {image?.show !== undefined && (
+            {image?.show !== undefined && showsKind('path-action') && (
               <button type="button" onClick={image.show} className="btn btn-secondary">
                 Show in Explorer
               </button>

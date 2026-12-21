@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Draft } from '@harness/protocol/draft';
 import { createDrafts } from './drafts.ts';
 import { migrations } from './migrations.ts';
@@ -51,7 +51,7 @@ test('a Draft that an older build saved as plain text loads as text with the cur
   store.close();
 });
 
-test('a Draft from the first side store still loads after every later migration, the drafts table has no time to prune by, the cleanup of a deleted Session drops only its own Draft, and an app rewind moves the Draft to the new Session ID', () => {
+test('a Draft from the first side store still loads after every later migration, the cleanup of a deleted Session drops only its own Draft, and an app rewind moves the Draft to the new Session ID', () => {
   const first = openSideStore(tmp, migrations.slice(0, 1));
   first.db.prepare("INSERT INTO drafts (owner, text) VALUES ('s-old', 'Written weeks ago')").run();
   first.close();
@@ -59,7 +59,7 @@ test('a Draft from the first side store still loads after every later migration,
   const store = openSideStore(tmp, migrations);
   const drafts = createDrafts(store.db);
   expect(drafts.load('s-old')).toEqual({ parts: [{ kind: 'text', text: 'Written weeks ago' }], cursor: 17 });
-  expect(store.db.prepare('SELECT name FROM pragma_table_info(?)').all('drafts').map((row) => row.name)).toEqual(['owner', 'text', 'data']);
+  expect(store.db.prepare('SELECT name FROM pragma_table_info(?)').all('drafts').map((row) => row.name)).toEqual(['owner', 'text', 'data', 'saved_at']);
 
   drafts.save('s-deleted', withChip);
   drafts.save('s-rewound', withChip);
@@ -69,6 +69,21 @@ test('a Draft from the first side store still loads after every later migration,
 
   expect(store.db.prepare('SELECT owner FROM drafts ORDER BY owner').all().map((row) => row.owner)).toEqual(['s-after-rewind', 's-old', 'tab:t1']);
   expect(drafts.load('s-after-rewind')).toEqual(withChip);
+  store.close();
+});
+
+test('a Draft keeps the time of its last text change: a save with the same text, such as a caret move, keeps the time', () => {
+  const store = openSideStore(tmp, migrations);
+  const drafts = createDrafts(store.db);
+  const savedAt = (): unknown => store.db.prepare("SELECT saved_at FROM drafts WHERE owner = 's1'").get()?.saved_at;
+  vi.useFakeTimers({ now: 1_000 });
+  drafts.save('s1', { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 3 });
+  vi.setSystemTime(5_000);
+  drafts.save('s1', { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 9 });
+  expect(savedAt()).toBe(1_000);
+  drafts.save('s1', { parts: [{ kind: 'text', text: 'Fix the build now' }], cursor: 17 });
+  expect(savedAt()).toBe(5_000);
+  vi.useRealTimers();
   store.close();
 });
 

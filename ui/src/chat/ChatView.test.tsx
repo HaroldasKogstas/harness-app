@@ -53,6 +53,23 @@ const rows: ChatRow[] = [
   turn('turn-p2', 'You are welcome.'),
 ];
 
+test('a streamed update of a Session does not end the wait of a jump, so the alert shows when the jump does not come', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const posted: ClientMessage[] = [];
+  const link = createChatLink((message) => posted.push(message));
+  render(<ChatView link={link} sessionId="s1" />);
+  const open = posted.find((message) => message.type === 'chat-open');
+  const chat = open?.type === 'chat-open' ? open.chat : 0;
+  const stream = (): void => act(() => link.receive({ type: 'chat', chat, header, rows, order: rows.map((row) => row.id), live: null, focus: null, view: 'normal', width: 'text' }));
+  stream();
+  act(() => link.jump('s1', 'p2'));
+  stream();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByText('Going to the message…')).toBeTruthy();
+  act(() => vi.advanceTimersByTime(jumpLimitMs - 1000));
+  expect(screen.getByRole('alert').textContent).toBe('The message did not come. Try again.');
+});
+
 type FakeLink = Pick<ChatLink, 'watch' | 'output' | 'jump' | 'scroll' | 'view'>;
 
 function fakeLink(): { link: FakeLink; send(sessionId: string, update: Omit<ChatUpdate, 'live' | 'focus' | 'view' | 'width'> & Partial<Pick<ChatUpdate, 'live' | 'focus' | 'view' | 'width'>>): void; open: string[]; loads: number[]; jumps: string[]; views: string[] } {
@@ -70,7 +87,7 @@ function fakeLink(): { link: FakeLink; send(sessionId: string, update: Omit<Chat
       watch(sessionId, listener) {
         listeners.set(sessionId, listener);
         open.push(sessionId);
-        return { stop: () => listeners.delete(sessionId), load: (part) => loads.push(part), find: async () => [] };
+        return { stop: () => listeners.delete(sessionId), load: (part) => loads.push(part), find: async () => [], jump: (target) => jumps.push(target) };
       },
     },
     send: (sessionId, update) => act(() => listeners.get(sessionId)?.({ live: null, focus: null, view: 'normal', width: 'text', ...update })),
@@ -432,4 +449,25 @@ test('a jump with no answer ends its wait after the time limit and says so', asy
   act(() => vi.advanceTimersByTime(jumpLimitMs));
   expect(screen.queryByText('Going to the message…')).toBeNull();
   expect(screen.getByRole('alert').textContent).toBe('The message did not come. Try again.');
+});
+
+test('a jump from one chat view goes only to that view when two views show the same Session', async () => {
+  const posted: ClientMessage[] = [];
+  const link = createChatLink((message) => posted.push(message));
+  render(
+    <>
+      <div data-testid="left">
+        <ChatView link={link} sessionId="s1" footer={<span />} />
+      </div>
+      <div data-testid="right">
+        <ChatView link={link} sessionId="s1" footer={<span />} />
+      </div>
+    </>,
+  );
+  const chats = posted.flatMap((message) => (message.type === 'chat-open' ? [message.chat] : []));
+  expect(chats).toHaveLength(2);
+  for (const chat of chats) act(() => link.receive({ type: 'chat', chat, header, rows, order: rows.map((row) => row.id), live: null, focus: null, view: 'normal', width: 'text', asked: 'p2' }));
+  fireEvent.click(within(screen.getByTestId('left')).getByRole('button', { name: 'Show' }));
+  expect(posted.filter((message) => message.type === 'chat-jump')).toEqual([{ type: 'chat-jump', chat: chats[0], target: 'p2' }]);
+  expect(within(screen.getByTestId('right')).queryByText('Going to the message…')).toBeNull();
 });

@@ -40,7 +40,9 @@ export const laneEnv = (): Record<string, string> => ({ ...gitEnv(), GIT_TERMINA
 
 export const quietDiff = ['-c', 'diff.autoRefreshIndex=false', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false'];
 
-export const readConfig = ['-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...quietDiff];
+export const readConfig = ['-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit', '-c', 'core.quotepath=off', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...quietDiff];
+
+const operationConfig = ['-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit'];
 
 const diffCommands = ['diff', 'show', 'log'];
 
@@ -253,16 +255,17 @@ export function writeSteps(dir: string, steps: readonly OperationStep[]): void {
   fs.mkdirSync(dir, { recursive: true });
   const written = steps.map((step, index) => {
     const program = step.program === undefined ? {} : { program: step.program };
-    if (step.input === undefined) return { args: step.args, input: null, ...program };
+    const args = step.program === undefined ? [...operationConfig, ...step.args] : step.args;
+    if (step.input === undefined) return { args, input: null, ...program };
     const file = path.join(dir, `input-${index}.txt`);
     fs.writeFileSync(file, step.input);
-    return step.args.some((arg) => arg.includes('{input}')) ? { args: step.args.map((arg) => arg.replaceAll('{input}', file)), input: null, ...program } : { args: step.args, input: file, ...program };
+    return args.some((arg) => arg.includes('{input}')) ? { args: args.map((arg) => arg.replaceAll('{input}', file)), input: null, ...program } : { args, input: file, ...program };
   });
   fs.writeFileSync(path.join(dir, 'steps.json'), JSON.stringify(written));
 }
 
 export function operationEnv(automatic: boolean, helper: Record<string, string>): Record<string, string> {
-  return { ...gitEnv(), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GCM_INTERACTIVE: automatic ? 'never' : 'auto', SSH_ASKPASS_REQUIRE: 'force', GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false', ...helper };
+  return { ...gitEnv(), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GCM_INTERACTIVE: automatic ? 'never' : 'auto', SSH_ASKPASS_REQUIRE: 'force', GIT_LFS_FORCE_PROGRESS: '1', GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false', ...helper };
 }
 
 const lostSignals = new Set(['SIGPIPE', 'refused']);

@@ -82,7 +82,7 @@ export default defineUi(shared, (api) => {
         {scopes.map((item) => {
           const on = (item.id === 'all') === all;
           return (
-            <button key={item.id} type="button" aria-pressed={on} onClick={() => api.setSetting('flowPart', item.id === 'all' ? undefined : 'session')} className={`chip h-7 px-2 text-[11.5px] whitespace-nowrap ${on ? 'text-text' : 'text-faint'}`}>
+            <button key={item.id} type="button" aria-pressed={on} onClick={() => api.setSetting('flowPart', item.id === 'all' ? 'all' : 'session')} className={`chip h-7 px-2 text-[11.5px] whitespace-nowrap ${on ? 'text-text' : 'text-faint'}`}>
               {item.title}
             </button>
           );

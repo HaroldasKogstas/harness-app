@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { s4Titles, type GitPart, type SubmoduleStep } from '../../shared.ts';
+import { checked, RemoteUrl, repoPathProblem, s4Titles, type GitPart, type SubmoduleStep } from '../../shared.ts';
 
 export type SubmodulePart = GitPart<never, 'submoduleRun' | 'submoduleCommits' | 'submodulePlan'>;
 
@@ -18,7 +18,7 @@ export function submoduleSteps(input: { step: Step; path: string; url?: string |
   const at = input.all === true ? [] : ['--', need(input.path, 'the path of the submodule')];
   switch (input.step) {
     case 'add':
-      return { steps: [{ args: ['submodule', 'add', '--', need(input.url, 'a URL'), need(input.path, 'a path')] }], network: true };
+      return { steps: [{ args: ['submodule', 'add', '--', checked(RemoteUrl, need(input.url, 'a URL')), need(input.path, 'a path')] }], network: true };
     case 'update':
       return { steps: [{ args: [...submoduleUpdateArgs, ...at] }], network: true };
     case 'sync':
@@ -26,7 +26,7 @@ export function submoduleSteps(input: { step: Step; path: string; url?: string |
     case 'move':
       return { steps: [{ args: ['mv', '--', need(input.path, 'the path of the submodule'), need(input.to, 'the new path')] }], network: false };
     case 'url':
-      return { steps: [{ args: ['submodule', 'set-url', '--', need(input.path, 'the path of the submodule'), need(input.url, 'a URL')] }, { args: ['submodule', 'sync', '--', input.path] }], network: false };
+      return { steps: [{ args: ['submodule', 'set-url', '--', need(input.path, 'the path of the submodule'), checked(RemoteUrl, need(input.url, 'a URL'))] }, { args: ['submodule', 'sync', '--', input.path] }], network: false };
     case 'delete':
       return { steps: [{ args: ['submodule', 'deinit', '-f', '--', need(input.path, 'the path of the submodule')] }, { args: ['rm', '-f', '--', input.path] }], network: false };
     case 'discard':
@@ -38,6 +38,7 @@ export function createSubmodule(git: GitServer): SubmodulePart {
   const folderOf = (repo: string, sub: string): string => {
     const top = git.repos.pathOf(repo);
     if (top === null) throw new Error('The Repo is not open.');
+    if (repoPathProblem(sub) !== null) throw new Error(`"${sub}" is not a path in the Repo.`);
     return path.join(top, ...sub.split('/'));
   };
 

@@ -30,7 +30,7 @@ export function parseMergeTree(output: string): MergeTreeResult | null {
 
 export function mergeArgs(ref: string, type: z.infer<typeof MergeType>, noCommit: boolean, unrelated: boolean): string[] {
   const flags = type === 'squash' ? ['--squash'] : type === 'ff-only' ? ['--ff-only'] : type === 'no-ff' || noCommit ? ['--no-ff'] : [];
-  return ['merge', ...flags, ...(noCommit && type !== 'squash' ? ['--no-commit'] : []), ...(unrelated ? ['--allow-unrelated-histories'] : []), '--no-edit', ref];
+  return ['merge', ...flags, ...(noCommit && type !== 'squash' ? ['--no-commit'] : []), ...(unrelated ? ['--allow-unrelated-histories'] : []), '--no-edit', '--end-of-options', ref];
 }
 
 const forecastLimit = 100;
@@ -42,7 +42,7 @@ export function createMerge(git: GitServer): MergePart {
   async function forecast(repo: string, kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert', refs: readonly string[]): Promise<ForecastValue> {
     const { read } = readerOf(git, repo);
     const sha = async (rev: string): Promise<string | null> => {
-      const result = await read(['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
+      const result = await read(['rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`]);
       return result.ok ? result.stdout.trim() : null;
     };
     const ancestor = async (a: string, b: string): Promise<boolean> => (await read(['merge-base', '--is-ancestor', a, b])).ok;
@@ -104,7 +104,7 @@ export function createMerge(git: GitServer): MergePart {
           title: s3Titles.merge,
           network: false,
           expect,
-          steps: [...(into == null ? [] : [{ args: ['checkout', into] }]), { args: mergeArgs(ref, type, noCommit, unrelated) }],
+          steps: [...(into == null ? [] : [{ args: ['checkout', '--end-of-options', into] }]), { args: mergeArgs(ref, type, noCommit, unrelated) }],
         }),
       forecast: ({ repo, kind, refs }) => forecast(repo, kind, refs),
     },

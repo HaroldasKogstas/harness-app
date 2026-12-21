@@ -4,7 +4,7 @@ import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import type { GitReadKind, z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { s3Titles, type DiffSpec, type GitPart, type PatchCheck } from '../../shared.ts';
+import { repoPathProblem, s3Titles, saveTargetProblem, type DiffSpec, type GitPart, type PatchCheck } from '../../shared.ts';
 
 export type PatchPart = GitPart<never, 'patchSave' | 'patchText' | 'patchCheck' | 'patchApply' | 'fileReset'>;
 
@@ -23,7 +23,7 @@ function revArg(rev: string): string {
 
 function repoPath(file: string): string {
   const clean = file.replaceAll('\\', '/');
-  if (clean.startsWith('/') || /^[a-z]:/i.test(clean) || clean.split('/').some((part) => part === '..')) throw new Error(`"${file}" is not a path in the Repo.`);
+  if (repoPathProblem(clean) !== null) throw new Error(`"${file}" is not a path in the Repo.`);
   return clean;
 }
 
@@ -167,6 +167,8 @@ export function createPatch(git: GitServer): PatchPart {
       },
       patchSave: async ({ to, ...source }) => {
         if (!path.isAbsolute(to)) return { error: 'The patch file must be a full path.' };
+        const refused = saveTargetProblem(to);
+        if (refused !== null) return { error: refused };
         const { args, untracked } = await sourceOf(source);
         const operation = await core.repos.run({ folder: folderOf(source.repo), kind: 'patchSave', title: s3Titles.patchSave, steps: [{ args: [...args, `--output=${to}`] }], network: false });
         if (operation.state !== 'done') return { error: operation.output.trim().split('\n').at(-1) || 'git could not save the patch.' };

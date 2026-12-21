@@ -23,7 +23,7 @@ const BoxContext = createContext<{ typed: string; submit(): void; fill(text: str
 
 const promptBox = '[role="textbox"][aria-label="Prompt"]';
 
-const boxEmpty = (event: Event): boolean => (event.target instanceof HTMLElement ? (event.target.textContent ?? '').trim() === '' : true);
+const boxEmpty = (event: Event): boolean => (event.target instanceof HTMLElement ? (event.target.textContent ?? '').trim() === '' && (event.target.closest('[data-testid="prompt-box"]')?.querySelector('[data-testid="shell-label"]') ?? null) === null : true);
 
 const inField = (event: Event): boolean => event.target instanceof HTMLElement && event.target.closest('input, select, textarea') !== null;
 

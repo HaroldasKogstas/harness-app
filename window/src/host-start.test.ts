@@ -43,6 +43,25 @@ test('when the Session host of the current build ends without an answer, the win
   expect(fallbacks).toEqual([[5, 6]]);
 });
 
+test('while Windows ends the session, a Session host of the current build that does not answer causes no fall back to the last good build', async () => {
+  const started: number[] = [];
+  const fallbacks: Array<[number, number]> = [];
+  const socket = await connectOrStart({
+    connect: async () => (started.includes(5) ? 'host 5' : null),
+    current: () => ({ current: 6, lastGood: 5 }),
+    start: (build) => (started.push(build), run('')),
+    runs: processRuns,
+    fallBack: (to, failed) => void fallbacks.push([to, failed]),
+    sessionEnds: () => true,
+    waitMs: 50,
+    stepMs: 10,
+  });
+
+  expect(socket).toBeNull();
+  expect(started).toEqual([6]);
+  expect(fallbacks).toEqual([]);
+});
+
 test('a Session host that still runs after the wait is not demoted, and the window shell waits for its answer', async () => {
   const fallbacks: Array<[number, number]> = [];
   let pid: number | null = null;

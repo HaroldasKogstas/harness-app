@@ -215,6 +215,7 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
           const found = find(event.clientX, event.clientY);
           if (found !== null) api.openSession(found.spot.blip.sessionId, { newTab: event.ctrlKey || event.metaKey });
         }}
+        onMouseDown={(event) => event.button === 1 && event.preventDefault()}
         onAuxClick={(event) => {
           const found = find(event.clientX, event.clientY);
           if (event.button === 1 && found !== null) api.openSession(found.spot.blip.sessionId, { newTab: true });

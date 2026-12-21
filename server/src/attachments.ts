@@ -26,6 +26,8 @@ export const mimeOf = (file: string): string => mimes[path.extname(file).toLower
 
 const folderOf = (owner: string): string => (owner.startsWith('tab:') ? `new-${owner.slice(4)}` : owner);
 
+const folderName = /^[A-Za-z0-9_-]{1,200}$/;
+
 const inside = (folder: string, file: string): boolean => {
   const relative = path.relative(folder, file);
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
@@ -43,6 +45,7 @@ export type Attachments = {
 export function createAttachments(dataDir: string): Attachments {
   const root = path.join(dataDir, 'attachments');
   const place = (owner: string, name: string): string => {
+    if (!folderName.test(folderOf(owner))) throw new Error('The owner of the attachment has a wrong form.');
     const folder = path.join(root, folderOf(owner));
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, `${randomBytes(4).toString('hex')}-${path.basename(name).replace(/[<>:"/\|?*]/g, '_')}`);

@@ -12,6 +12,7 @@ export type Scene = {
   step(time: number, dt: number): void;
   press(x: number, y: number, time: number): void;
   point?(x: number, y: number, time: number): void;
+  hold?(x: number, y: number, time: number): void;
   busy(time: number): boolean;
   fps?: number;
   gray?: number;

@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import type { DraftPart } from '@harness/protocol/draft';
+import { emptyDraft, type Draft, type DraftPart } from '@harness/protocol/draft';
 import { migrations } from './migrations.ts';
 import { createQueueStore } from './queue.ts';
-import { createQueues, type Queues, type QueueSession } from './queues.ts';
+import { backIntoDraft, createQueues, type Queues, type QueueSession } from './queues.ts';
 import { createShutdown } from './shutdown.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 
@@ -255,4 +255,17 @@ test('a queued Prompt stays in the Queue when the Session does not take it, at t
   expect(rows()).toEqual(['one', '/compact']);
   queues.sendNow('s1', undefined, text('draft'));
   expect(rows()).toEqual(['one', '/compact']);
+});
+
+test('a take back and a Queue Edit number the paste chips of each Prompt and of the Draft one after the other, so no two chips have the same number', () => {
+  const { queues } = setup();
+  const pasted = (value: string): DraftPart[] => [{ kind: 'text', text: `${value} ` }, { kind: 'paste', id: 1, text: `${value} log\nline 2\nline 3\nline 4` }];
+  queues.add('s1', pasted('one'));
+  queues.add('s1', pasted('two'));
+  const taken = queues.takeBack('s1');
+  expect(taken.flatMap((part) => (part.kind === 'paste' ? [part.id] : []))).toEqual([1, 2]);
+
+  const drafts = new Map<string, Draft>([['s1', { parts: pasted('draft'), cursor: 0 }]]);
+  const draft = backIntoDraft({ load: (owner) => drafts.get(owner) ?? emptyDraft, save: (owner, next) => void drafts.set(owner, next) }, 's1', taken);
+  expect(draft.parts.flatMap((part) => (part.kind === 'paste' ? [`${part.id} ${part.text.split(' ')[0]}`] : []))).toEqual(['1 one', '2 two', '3 draft']);
 });

@@ -24,15 +24,15 @@ export function diffArgs(spec: Spec, path?: string): string[] {
     case 'commit':
       return ['show', ...flags, '--format=medium', '--end-of-options', spec.sha, ...only];
     case 'stash':
-      return ['diff', ...flags, `${spec.sha}^`, spec.sha, ...only];
+      return ['diff', ...flags, '--end-of-options', `${spec.sha}^`, spec.sha, ...only];
     case 'range':
-      return ['diff', ...flags, spec.from, spec.to, ...only];
+      return ['diff', ...flags, '--end-of-options', spec.from, spec.to, ...only];
     case 'index':
       return ['diff', ...flags, '--cached', ...only];
     case 'worktree':
       return ['diff', ...flags, ...only];
     case 'commit-to-worktree':
-      return ['diff', ...flags, spec.sha, ...only];
+      return ['diff', ...flags, '--end-of-options', spec.sha, ...only];
   }
 }
 

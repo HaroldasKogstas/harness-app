@@ -6,7 +6,7 @@ import type { GitBlob } from '@harness/extension-api';
 import { gitResult, quietDiff } from '../worktrees.ts';
 import { limitsMs, readConfig, readLane } from './runner.ts';
 
-const config = ['-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off', ...quietDiff];
+const config = ['-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit', '-c', 'core.quotepath=off', ...quietDiff];
 const fileLimit = 512 * 1024 * 1024;
 
 const types: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.bmp': 'image/bmp', '.webp': 'image/webp', '.ico': 'image/x-icon', '.svg': 'text/plain; charset=utf-8' };
@@ -20,7 +20,7 @@ export function insideRepo(top: string, file: string): string | null {
   const clean = file.replaceAll('\\', '/');
   if (clean === '' || clean.startsWith('/') || /^[a-z]:/i.test(clean)) return null;
   const parts = clean.split('/');
-  if (parts.some((part) => part === '..' || part.toLowerCase() === '.git')) return null;
+  if (parts.some((part) => part === '..' || /^(\.git|git~\d+)$/.test((part.toLowerCase().split(':')[0] ?? '').replace(/[. ]+$/, '')))) return null;
   const full = path.resolve(top, ...parts);
   const relative = path.relative(top, full);
   return relative === '' || relative.startsWith('..') || path.isAbsolute(relative) ? null : full;

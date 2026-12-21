@@ -1,0 +1,110 @@
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { ShareSet } from '@harness/protocol/devices';
+import { sendJson, type DeviceRoute } from '../listener.ts';
+import type { Device, TrustStore } from '../trust.ts';
+
+export const alertsPath = '/device/alerts';
+
+export const phoneAlertKinds = ['permission', 'question', 'plan', 'finished', 'error', 'limit'] as const;
+
+export type PhoneAlert = { id: number; sessionId: string | null; name: string; kind: (typeof phoneAlertKinds)[number]; at: number };
+
+export type AlertReader = { newest(): number; since(cursor: number): { cursor: number; alerts: PhoneAlert[] } };
+
+const most = 50;
+
+const scan = 200;
+
+const heldLimit = 2;
+
+const isKind = (kind: unknown): kind is PhoneAlert['kind'] => (phoneAlertKinds as readonly unknown[]).includes(kind);
+
+export function alertReader(db: DatabaseSync, nameOf: (sessionId: string) => string | null, unimportant: (sessionId: string) => boolean): AlertReader {
+  let rows: StatementSync | null = null;
+  let top: StatementSync | null = null;
+  const ready = (): boolean => {
+    if (rows !== null && top !== null) return true;
+    try {
+      rows = db.prepare('SELECT id, kind, session_id, at, turn_start, late, start_read FROM ext_inbox_events WHERE id > ? ORDER BY id LIMIT ?');
+      top = db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM ext_inbox_events');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    newest: () => (ready() ? Number(top?.get()?.id ?? 0) : 0),
+    since(cursor) {
+      const alerts: PhoneAlert[] = [];
+      let last = cursor;
+      if (!ready() || rows === null) return { cursor, alerts };
+      for (;;) {
+        const found = rows.all(last, scan);
+        for (const row of found) {
+          last = Number(row.id);
+          const kind = row.kind;
+          const sessionId = row.session_id === null ? null : String(row.session_id);
+          const quiet = kind === 'finished' && (row.turn_start === 'scheduled' || row.turn_start === 'monitor');
+          if (!isKind(kind) || Number(row.start_read) !== 0 || Number(row.late) !== 0 || quiet || (sessionId !== null && unimportant(sessionId))) continue;
+          alerts.push({ id: last, sessionId, name: sessionId === null ? 'Limits' : (nameOf(sessionId) ?? sessionId.slice(0, 8)), kind, at: Number(row.at) });
+          if (alerts.length >= most) return { cursor: last, alerts };
+        }
+        if (found.length < scan || alerts.length > 0) return { cursor: last, alerts };
+      }
+    },
+  };
+}
+
+export function alertsRoute(options: { reader: AlertReader; trust: Pick<TrustStore, 'trusted'>; shares(device: Device): ShareSet; now?: () => number; holdMs?: number; tickMs?: number }): DeviceRoute & { endAll(): void } {
+  const now = options.now ?? Date.now;
+  const holdMs = options.holdMs ?? 50_000;
+  const tickMs = options.tickMs ?? 1_000;
+  const held = new Map<string, Set<() => void>>();
+  const refused = { error: 'This PC does not share its Sessions with this device.' };
+  return {
+    path: alertsPath,
+    methods: ['GET'],
+    proof: 'signed',
+    endAll() {
+      for (const ends of held.values()) for (const end of [...ends]) end();
+    },
+    handle(req, res, context) {
+      const device = context.device;
+      if (device === null || !options.shares(device).sessions) return sendJson(res, 403, refused);
+      const given = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('cursor');
+      if (given !== null && !/^\d{1,15}$/.test(given)) return sendJson(res, 400, { error: 'The cursor has a wrong form.' });
+      const newest = options.reader.newest();
+      if (given === null) return sendJson(res, 200, { cursor: newest, alerts: [] });
+      let cursor = Math.min(Number(given), newest);
+      const until = now() + holdMs;
+      const ends = held.get(device.deviceId) ?? new Set<() => void>();
+      held.set(device.deviceId, ends);
+      return new Promise<void>((resolve) => {
+        let timer: NodeJS.Timeout | null = null;
+        const finish = (status: number, body: unknown): void => {
+          if (timer !== null) clearTimeout(timer);
+          timer = null;
+          ends.delete(end);
+          res.off('close', gone);
+          if (!res.destroyed && !res.writableEnded) sendJson(res, status, body);
+          resolve();
+        };
+        const end = (): void => finish(200, { cursor, alerts: [] });
+        const gone = (): void => finish(200, null);
+        for (const older of [...ends].slice(0, Math.max(0, ends.size - heldLimit + 1))) older();
+        ends.add(end);
+        res.on('close', gone);
+        const tick = (): void => {
+          timer = null;
+          const fresh = options.trust.trusted(device.deviceId);
+          if (fresh === null || !options.shares(fresh).sessions) return finish(403, refused);
+          const found = options.reader.since(cursor);
+          cursor = found.cursor;
+          if (found.alerts.length > 0 || now() >= until) return finish(200, { cursor, alerts: found.alerts });
+          timer = setTimeout(tick, tickMs);
+        };
+        tick();
+      });
+    },
+  };
+}

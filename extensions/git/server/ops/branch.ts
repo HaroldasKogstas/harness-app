@@ -62,21 +62,21 @@ export function createBranch(git: GitServer): BranchPart {
       checkout: async ({ repo, ref, changes, track, detach, sync, submodules, expect }) => {
         const force = changes === 'discard' ? ['--force'] : [];
         const steps: Step[] = [];
-        if (detach) steps.push({ args: ['checkout', ...force, '--detach', ref, '--'] });
+        if (detach) steps.push({ args: ['checkout', ...force, '--detach', '--end-of-options', ref, '--'] });
         else if (track !== null) {
           const remote = shortName(ref, 'refs/remotes/');
           const known = await entries(repo);
           if (known.has(`refs/heads/${track}`)) {
-            steps.push({ args: ['checkout', ...force, track, '--'] });
-            if (sync !== 'none') steps.push({ args: [...syncArgs[sync], remote] });
-          } else steps.push({ args: ['checkout', ...force, '-b', track, '--track', remote, '--'] });
+            steps.push({ args: ['checkout', ...force, '--end-of-options', track, '--'] });
+            if (sync !== 'none') steps.push({ args: [...syncArgs[sync], '--end-of-options', remote] });
+          } else steps.push({ args: ['checkout', ...force, '-b', track, '--track', '--end-of-options', remote, '--'] });
         } else {
           const local = shortName(ref, 'refs/heads/');
-          steps.push({ args: ['checkout', ...force, local, '--'] });
+          steps.push({ args: ['checkout', ...force, '--end-of-options', local, '--'] });
           if (sync !== 'none') {
             const upstream = (await entries(repo)).get(`refs/heads/${local}`)?.upstream ?? '';
             if (upstream === '') throw new Error(`${local} has no upstream branch.`);
-            steps.push({ args: [...syncArgs[sync], upstream] });
+            steps.push({ args: [...syncArgs[sync], '--end-of-options', upstream] });
           }
         }
         if (submodules && (await hasSubmodules(repo))) steps.push({ args: [...submoduleUpdateArgs] });
@@ -85,8 +85,8 @@ export function createBranch(git: GitServer): BranchPart {
       },
 
       branchCreate: async ({ repo, name, from, checkout, changes }) => {
-        if (!checkout) return run(repo, 'branchCreate', [{ args: ['branch', name, from] }]);
-        const steps: Step[] = [{ args: ['checkout', ...(changes === 'discard' ? ['--force'] : []), '-b', name, from, '--'] }];
+        if (!checkout) return run(repo, 'branchCreate', [{ args: ['branch', '--end-of-options', name, from] }]);
+        const steps: Step[] = [{ args: ['checkout', ...(changes === 'discard' ? ['--force'] : []), '-b', name, '--end-of-options', from, '--'] }];
         const stash = changes === 'stash' && (await hasChanges(repo));
         return run(repo, 'branchCreate', stash ? withStash(steps, `new branch ${name}`) : steps);
       },
@@ -94,7 +94,7 @@ export function createBranch(git: GitServer): BranchPart {
       branchFromStash: async ({ repo, name, sha }) => {
         const index = (await read(repo, ['stash', 'list', '--format=%H'])).split('\n').indexOf(sha);
         if (index < 0) throw new Error('The stash is gone.');
-        return run(repo, 'branchFromStash', [{ args: ['stash', 'branch', name, `stash@{${index}}`] }]);
+        return run(repo, 'branchFromStash', [{ args: ['stash', 'branch', '--end-of-options', name, `stash@{${index}}`] }]);
       },
 
       refNameCheck: async ({ repo, name, kind }) => {
@@ -109,7 +109,7 @@ export function createBranch(git: GitServer): BranchPart {
       },
 
       branchRename: async ({ repo, from, to, remote }) => {
-        if (!remote) return run(repo, 'branchRename', [{ args: ['branch', '-m', shortName(from, 'refs/heads/'), to] }]);
+        if (!remote) return run(repo, 'branchRename', [{ args: ['branch', '-m', '--end-of-options', shortName(from, 'refs/heads/'), to] }]);
         const name = shortName(from, 'refs/remotes/');
         const split = splitRemote(name, await remoteNames(repo));
         if (split === null) throw new Error(`No remote for ${name}.`);
@@ -118,8 +118,8 @@ export function createBranch(git: GitServer): BranchPart {
           repo,
           'branchRename',
           [
-            { args: ['push', ...verbose(), '--progress', split.remote, `refs/remotes/${name}:refs/heads/${target}`] },
-            { args: ['push', ...verbose(), '--progress', split.remote, '--delete', `refs/heads/${split.branch}`] },
+            { args: ['push', ...verbose(), '--progress', '--end-of-options', split.remote, `refs/remotes/${name}:refs/heads/${target}`] },
+            { args: ['push', ...verbose(), '--progress', '--delete', '--end-of-options', split.remote, `refs/heads/${split.branch}`] },
           ],
           true,
         );
@@ -145,8 +145,8 @@ export function createBranch(git: GitServer): BranchPart {
           if (split === null) throw new Error(`No branch ${raw}.`);
           push(split.remote, `refs/heads/${split.branch}`);
         }
-        const steps: Step[] = [...pushes].map(([remote, refs]) => ({ args: ['push', ...verbose(), '--progress', remote, '--delete', ...refs] }));
-        if (locals.length > 0) steps.push({ args: ['branch', force ? '-D' : '-d', ...locals] });
+        const steps: Step[] = [...pushes].map(([remote, refs]) => ({ args: ['push', ...verbose(), '--progress', '--delete', '--end-of-options', remote, ...refs] }));
+        if (locals.length > 0) steps.push({ args: ['branch', force ? '-D' : '-d', '--end-of-options', ...locals] });
         return run(repo, 'branchDelete', steps, pushes.size > 0);
       },
 
@@ -173,7 +173,7 @@ export function createBranch(git: GitServer): BranchPart {
         };
       },
 
-      branchTrack: ({ repo, name, upstream }) => run(repo, 'branchTrack', [{ args: upstream === null ? ['branch', '--unset-upstream', name] : ['branch', `--set-upstream-to=${upstream}`, name] }]),
+      branchTrack: ({ repo, name, upstream }) => run(repo, 'branchTrack', [{ args: upstream === null ? ['branch', '--unset-upstream', '--end-of-options', name] : ['branch', `--set-upstream-to=${upstream}`, '--end-of-options', name] }]),
 
       fastForward: async ({ repo, names }) => {
         const known = await entries(repo);
@@ -182,10 +182,10 @@ export function createBranch(git: GitServer): BranchPart {
         for (const name of names) {
           const entry = known.get(`refs/heads/${name}`);
           if (entry === undefined || entry.upstream === '' || entry.gone) throw new Error(`${name} has no upstream branch.`);
-          if (entry.head) steps.push({ args: ['merge', '--ff-only', entry.upstream] });
+          if (entry.head) steps.push({ args: ['merge', '--ff-only', '--end-of-options', entry.upstream] });
           else others.push(`${entry.upstream}:refs/heads/${name}`);
         }
-        if (others.length > 0) steps.unshift({ args: ['fetch', '.', ...others] });
+        if (others.length > 0) steps.unshift({ args: ['fetch', '--end-of-options', '.', ...others] });
         return run(repo, 'fastForward', steps);
       },
 

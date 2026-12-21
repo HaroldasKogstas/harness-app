@@ -106,7 +106,7 @@ export function LaunchOptions({
   const choices = state.folder === null || projects.some((project) => project.path === state.folder) ? projects : [{ path: state.folder, name: state.folder }, ...projects];
   const addExtra = (folder: string): void => {
     const clean = folder.trim();
-    if (clean !== '' && !state.extraFolders.includes(clean)) onChange({ ...state, extraFolders: [...state.extraFolders, clean] });
+    if (clean !== '' && !state.extraFolders.some((folder) => pathKey(folder) === pathKey(clean))) onChange({ ...state, extraFolders: [...state.extraFolders, clean] });
   };
   return (
     <section aria-label="Launch options" className="flex flex-col gap-2.5 text-[13px]">

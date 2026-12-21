@@ -42,7 +42,7 @@ export const directives: Readonly<Record<string, DirectiveInfo>> = {
   'overseer-max': { description: 'The top effort of a new overseer on a model, for a handoff', argumentHint: '[model] [effort]' },
 };
 
-export const microManage = ['/overseer', '/weekly 20/30', '/weekly-fable 25/40', '/by 09:00', '/sub-min opus high', '/sub-max opus max', '/overseer-max fable max', '/overseer-min fable xhigh'].join('\n');
+export const microManage = ['/overseer', '/weekly @80/@90', '/weekly-fable @70/@80', '/by 09:00', '/sub-min opus high', '/sub-max opus max', '/overseer-max fable max', '/overseer-min fable xhigh'].join('\n');
 
 export const aimPart = 0.75;
 

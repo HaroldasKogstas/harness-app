@@ -13,8 +13,7 @@ export function ModelChips({ setting }: ModelChipsProps) {
   const [open, setOpen] = useState<'model' | 'effort' | null>(null);
   const value = values[setting];
   const pick = (next: Partial<typeof value>): void => {
-    const merged = { ...value, ...next };
-    set(setting, JSON.stringify(merged) === JSON.stringify(defaultSettings[setting]) ? undefined : merged);
+    set(setting, { ...value, ...next });
     setOpen(null);
   };
   const chip = (menu: 'model' | 'effort', label: string, shown: string) => (

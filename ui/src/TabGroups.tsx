@@ -27,6 +27,10 @@ export const groupRailWidth = (columns: number, width: number | null): number =>
 
 function Divider({ split, rect, area, onDrag, onSize }: { split: TabSplit; rect: Rect; area: RefObject<HTMLDivElement | null>; onDrag(ratio: number | null): void; onSize(ratio: number): void }) {
   const row = split.dir === 'row';
+  const keyed = useRef<number | null>(null);
+  useEffect(() => {
+    if (keyed.current === split.ratio) keyed.current = null;
+  }, [split.ratio]);
   const at = (row ? rect.x + rect.w * split.ratio : rect.y + rect.h * split.ratio) * 100;
   const [start, end] = row ? insets(rect.y, rect.h) : insets(rect.x, rect.w);
   const across = row ? { top: `calc(${rect.y * 100}% + ${start}px)`, height: `calc(${rect.h * 100}% - ${start + end}px)` } : { left: `calc(${rect.x * 100}% + ${start}px)`, width: `calc(${rect.w * 100}% - ${start + end}px)` };
@@ -44,6 +48,7 @@ function Divider({ split, rect, area, onDrag, onSize }: { split: TabSplit; rect:
   const down = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
     event.preventDefault();
+    keyed.current = null;
     const edge = event.currentTarget;
     const pointer = event.pointerId;
     edge.setPointerCapture?.(pointer);
@@ -73,7 +78,9 @@ function Divider({ split, rect, area, onDrag, onSize }: { split: TabSplit; rect:
     const by = steps[event.key];
     if (by === undefined) return;
     event.preventDefault();
-    onSize(clampRatio(split, split.ratio + by, size()));
+    const next = clampRatio(split, (keyed.current ?? split.ratio) + by, size());
+    keyed.current = next;
+    onSize(next);
   };
   return (
     <div
@@ -85,7 +92,11 @@ function Divider({ split, rect, area, onDrag, onSize }: { split: TabSplit; rect:
       data-testid="group-divider"
       onPointerDown={down}
       onKeyDown={key}
-      onDoubleClick={() => onSize(0.5)}
+      onBlur={() => (keyed.current = null)}
+      onDoubleClick={() => {
+        keyed.current = null;
+        onSize(0.5);
+      }}
       className={`resize-edge absolute z-20 ${row ? 'cursor-col-resize' : 'cursor-row-resize'}`}
       style={{ ...across, ...along }}
     />

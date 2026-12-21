@@ -4,6 +4,10 @@ type Ember = { x: number; y: number; vx: number; vy: number; life: number };
 
 const STEP = 1 / 30;
 
+const STREAM_DELAY = 0.15;
+
+const MAX_EMBERS = 400;
+
 export function fire(grid: Grid): Scene {
   const { cols, rows, data, cell, scale } = grid;
   const heat = new Float32Array(cols * rows);
@@ -12,6 +16,17 @@ export function fire(grid: Grid): Scene {
   let flare = 0;
   let clock = 0;
   let spare = 0;
+  let aim: { x: number; y: number; held: number } | null = null;
+  const throwEmbers = (x: number, y: number, count: number): void => {
+    for (let i = 0; i < count && embers.length < MAX_EMBERS; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (60 + Math.random() * 260) * scale;
+      embers.push({ x, y, vx: (Math.cos(angle) * speed) / cell[0], vy: (Math.sin(angle) * speed * 0.7 - 120 * scale) / cell[1], life: 0.7 + Math.random() * 0.6 });
+    }
+  };
+  const blaze = (x: number, y: number): void => {
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -4; dx <= 4; dx++) if (dx * dx + dy * dy * 4 <= 18) burn(x + dx, y + dy, 1);
+  };
   const burn = (x: number, y: number, amount: number): void => {
     const cx = Math.floor(x);
     const cy = Math.floor(y);
@@ -42,6 +57,12 @@ export function fire(grid: Grid): Scene {
       else burn(ember.x, ember.y, Math.min(1, ember.life * 1.2));
     }
     flare = Math.max(0, flare - STEP * 0.8);
+    if (aim === null) return;
+    aim.held += STEP;
+    if (aim.held < STREAM_DELAY) return;
+    flare = Math.max(flare, 0.6);
+    throwEmbers(aim.x, aim.y, Math.round(2 + scale));
+    blaze(aim.x, aim.y);
   };
   for (let i = 0; i < rows * 2; i++) simulate();
   return {
@@ -64,16 +85,14 @@ export function fire(grid: Grid): Scene {
     },
     press(x, y) {
       flare = 1;
-      const count = Math.round(26 + 14 * scale);
-      for (let i = 0; i < count; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const speed = (60 + Math.random() * 260) * scale;
-        embers.push({ x, y, vx: (Math.cos(angle) * speed) / cell[0], vy: (Math.sin(angle) * speed * 0.7 - 120 * scale) / cell[1], life: 0.7 + Math.random() * 0.6 });
-      }
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -4; dx <= 4; dx++) if (dx * dx + dy * dy * 4 <= 18) burn(x + dx, y + dy, 1);
+      throwEmbers(x, y, Math.round(26 + 14 * scale));
+      blaze(x, y);
+    },
+    hold(x, y) {
+      aim = Number.isNaN(x) || Number.isNaN(y) ? null : { x, y, held: aim?.held ?? 0 };
     },
     busy() {
-      return embers.length > 0 || flare > 0.05;
+      return embers.length > 0 || flare > 0.05 || aim !== null;
     },
   };
 }

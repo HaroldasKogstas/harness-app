@@ -149,8 +149,7 @@ function NumberRow({ api, name, label }: { api: GitUi; name: Name; label: string
 }
 
 function change<N extends Name>(api: GitUi, name: N, value: Value<N>): void {
-  const fallback = schemas[name].parse(undefined);
-  api.setSetting(name, JSON.stringify(value) === JSON.stringify(fallback) ? undefined : value);
+  api.setSetting(name, value);
 }
 
 export const writeSetting = change;

@@ -54,4 +54,10 @@ test('npm run phrases commits only the phrase file with the list of the data fol
 
   expect((await run(true)).ok).toBe(true);
   expect(git(tmp, '--git-dir', 'origin', 'log', '-1', '--format=%s', 'master')).toBe(phrasesMessage);
+
+  git(checkout, 'checkout', '-q', '-b', 'release');
+  settings(['Roasting']);
+  const head = git(checkout, 'rev-parse', 'HEAD');
+  expect(await run()).toMatchObject({ ok: false, text: expect.stringContaining('this checkout is on release') });
+  expect([git(checkout, 'rev-parse', 'HEAD'), git(checkout, 'status', '--porcelain', '--', phrasesFile)]).toEqual([head, '']);
 });

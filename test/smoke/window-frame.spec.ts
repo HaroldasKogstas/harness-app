@@ -69,12 +69,12 @@ test('the Tab strip is the title bar with the window buttons, the window has no 
 
     await page.keyboard.press('Control+Shift+Period');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.1, 5);
-    expect(savedZoom()).toBeUndefined();
+    await expect.poll(savedZoom).toBe(110);
 
     await page.keyboard.press('Control+Minus');
     await page.waitForTimeout(500);
     expect(await zoomOf(harness)).toBeCloseTo(1.1, 5);
-    expect(savedZoom()).toBeUndefined();
+    expect(savedZoom()).toBe(110);
 
     await page.keyboard.press('Control+Shift+Comma');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1, 5);
@@ -85,10 +85,11 @@ test('the Tab strip is the title bar with the window buttons, the window has no 
     await page.mouse.wheel(0, -100);
     await page.keyboard.up('Control');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.1, 5);
+    await expect.poll(savedZoom).toBe(110);
 
     await page.keyboard.press('Alt+Shift+Digit0');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.1, 5);
-    expect(savedZoom()).toBeUndefined();
+    await expect.poll(savedZoom).toBeUndefined();
 
     await page.keyboard.press('Control+Shift+Period');
     await expect.poll(() => zoomOf(harness)).toBeCloseTo(1.25, 5);

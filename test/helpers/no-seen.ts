@@ -1,6 +1,6 @@
 import type { Away, CoreServices, Marks, Search } from '@harness/extension-api';
 
-export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: CoreServices['sessionFiles']; deletes: CoreServices['deletes']; worktrees: CoreServices['worktrees']; harnessData: CoreServices['harnessData']; folderSizes: CoreServices['folderSizes']; imports: CoreServices['imports']; changes: CoreServices['changes']; liveEvents: CoreServices['liveEvents']; output: CoreServices['output']; elsewhere: CoreServices['elsewhere']; claudeFolder: string; builtInSounds: string; repos: CoreServices['repos']; recycleBin: CoreServices['recycleBin']; repoLocks: CoreServices['repoLocks']; programs: CoreServices['programs']; claude: CoreServices['claude']; agentSearch: CoreServices['agentSearch']; system: CoreServices['system'] } = {
+export const noSeen: { away: Away; marks: Marks; search: Search; prompts: CoreServices['prompts']; sessionFiles: CoreServices['sessionFiles']; deletes: CoreServices['deletes']; worktrees: CoreServices['worktrees']; harnessData: CoreServices['harnessData']; folderSizes: CoreServices['folderSizes']; imports: CoreServices['imports']; changes: CoreServices['changes']; liveEvents: CoreServices['liveEvents']; output: CoreServices['output']; elsewhere: CoreServices['elsewhere']; claudeFolder: string; builtInSounds: string; repos: CoreServices['repos']; recycleBin: CoreServices['recycleBin']; repoLocks: CoreServices['repoLocks']; programs: CoreServices['programs']; claude: CoreServices['claude']; agentSearch: CoreServices['agentSearch']; system: CoreServices['system']; peerAlerts: CoreServices['peerAlerts'] } = {
   away: { get: () => false, subscribe: () => () => {} },
   liveEvents: { subscribe: () => () => {}, past: async () => [] },
   output: { subscribe: () => () => {} },
@@ -14,6 +14,7 @@ export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: C
   claude: { ask: () => ({ done: Promise.resolve({ error: 'No Claude in this test.' }), cancel: () => {} }) },
   agentSearch: { find: () => ({ done: Promise.resolve({ error: 'No Claude in this test.' }), cancel: () => {} }) },
   system: { state: () => ({ sample: null, error: 'No system sampler in this test.' }), history: async () => ({ start: 0, step: 1000, values: {}, counts: {} }), subscribe: () => () => {} },
+  peerAlerts: { subscribe: () => () => {} },
   worktrees: { folders: async () => [], made: async () => [] },
   harnessData: { sizes: async () => [] },
   folderSizes: { walk: async () => [] },
@@ -22,5 +23,6 @@ export const noSeen: { away: Away; marks: Marks; search: Search; sessionFiles: C
   sessionFiles: { list: async () => ({ files: [], size: 0 }), copiedPart: async () => [] },
   deletes: { plan: async () => ({ sessions: [], count: 0, size: 0 }), run: async () => ({ moved: [], kept: [], size: 0 }) },
   search: { list: async (request) => ({ results: [], total: 0, resultProjects: 0, part: request.part, projects: [] }), progress: () => ({ building: false, done: 0, total: 0 }), subscribe: () => () => {}, onChange: () => () => {} },
+  prompts: { list: async () => [], subscribe: () => () => {} },
   marks: { all: () => ({ sessions: {}, projects: {} }), guard: () => ({ on: true }), set: () => {}, seen: () => {}, subscribe: () => () => {} },
 };

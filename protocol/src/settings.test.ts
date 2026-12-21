@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test } from 'vitest';
-import { agentsVideoOn, defaultActivityPhrases, defaultKeepGoingPrompt, defaultPromptTemplates, defaultRail, defaultRailLayout, defaultStatusLine, Settings, stepPanelZoom, stepZoom, zoomFactor } from './settings.ts';
+import { agentsVideoOn, defaultActivityPhrases, defaultKeepGoingPrompt, defaultPromptTemplates, defaultRail, defaultRailLayout, defaultStatusLine, Settings, settingsFrom, stepPanelZoom, stepZoom, zoomFactor } from './settings.ts';
 
 test('gives the default of each key that settings.json does not give', () => {
   expect(Settings.parse({})).toEqual({
@@ -19,6 +21,7 @@ test('gives the default of each key that settings.json does not give', () => {
     filterMode: 'both',
     filterActive: false,
     filterUnread: false,
+    sessionDevices: 'all',
     listSorts: {},
     defaultTranscriptView: 'normal',
     proseWidth: 'text',
@@ -30,6 +33,7 @@ test('gives the default of each key that settings.json does not give', () => {
     snippetWrap: false,
     snippetLineNumbers: false,
     spellCheck: true,
+    screenFacts: false,
     activityPhrases: defaultActivityPhrases,
     spinnerAnimation: 'morph',
     runningDotAnimation: 'morph',
@@ -62,6 +66,8 @@ test('gives the default of each key that settings.json does not give', () => {
     updateCheck: 'day',
     updateCheckAtStart: true,
     extensionSettings: {},
+    devices: { enabled: false, name: null, icon: 'desktop', color: null, shares: {}, promptsFromDevices: true, alertsFromDevices: true },
+    devicePort: 47810,
   });
 });
 
@@ -128,4 +134,17 @@ test('a panel zoom moves one Chromium zoom step, and settings.json keeps only th
   expect(stepPanelZoom({ main: 500 }, 'main', 'in')).toEqual({ main: 500 });
   expect(Settings.parse({ panelZoom: { statusLine: 150 } }).panelZoom).toEqual({ statusLine: 150 });
   expect(Settings.safeParse({ panelZoom: { sidebar: 120 } }).success).toBe(false);
+});
+
+const samples = path.join(import.meta.dirname, 'settings-samples');
+
+test.each(fs.readdirSync(samples))('the stored settings of the release %s stay valid: a schema change that refuses an older value needs a reader for the old form', (name) => {
+  const sample = JSON.parse(fs.readFileSync(path.join(samples, name), 'utf8')) as Record<string, unknown>;
+  expect(settingsFrom(sample).refused).toEqual([]);
+});
+
+test('a value that the schema refuses costs only its own key', () => {
+  const { settings, refused } = settingsFrom({ zoom: 125, tabDesign: 'gone', sessionsPerProject: 12, keyOfANewerBuild: true });
+  expect(settings).toEqual({ ...Settings.parse({}), zoom: 125, sessionsPerProject: 12 });
+  expect(refused).toEqual([{ key: 'tabDesign', value: 'gone', problem: expect.stringMatching(/^tabDesign: /) }]);
 });

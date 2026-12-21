@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
-import type { ChatBackgroundTask, ChatFocus, ChatHeader, ChatLive, ChatRow, ChatTask, ChatUpdate, FindHit, ToolDetail } from '@harness/protocol/chat';
+import { endTarget, type ChatBackgroundTask, type ChatFocus, type ChatHeader, type ChatLive, type ChatRow, type ChatTask, type ChatUpdate, type FindHit, type ToolDetail } from '@harness/protocol/chat';
 import type { ProseWidth, TranscriptView } from '@harness/protocol/settings';
 
-export type ChatWatch = { stop(): void; load(part: number): void; find(query: string): Promise<FindHit[]> };
+export type ChatWatch = { stop(): void; load(part: number): void; find(query: string): Promise<FindHit[]>; jump(target: string): void };
 
 export type ChatLink = {
-  watch(sessionId: string, listener: (update: ChatUpdate) => void, onJump?: () => void): ChatWatch;
+  watch(sessionId: string, listener: (update: ChatUpdate) => void, onJump?: (target: string) => void): ChatWatch;
   output(sessionId: string, toolUseId: string): Promise<string | null>;
   detail(sessionId: string, toolUseId: string): Promise<ToolDetail | null>;
   jump(sessionId: string, target: string): void;
@@ -32,7 +32,7 @@ export type ChatState = {
 
 export function createChatLink(post: (message: ClientMessage) => void): ChatLink {
   let next = 0;
-  const chats = new Map<number, { sessionId: string; listener: (update: ChatUpdate) => void; onJump?: (() => void) | undefined }>();
+  const chats = new Map<number, { sessionId: string; listener: (update: ChatUpdate) => void; onJump?: ((target: string) => void) | undefined }>();
   const outputs = new Map<number, (text: string | null) => void>();
   const finds = new Map<number, (hits: FindHit[]) => void>();
   const details = new Map<number, (detail: ToolDetail | null) => void>();
@@ -54,6 +54,10 @@ export function createChatLink(post: (message: ClientMessage) => void): ChatLink
           post({ type: 'find-hits', id, chat, query });
           return new Promise((resolve) => finds.set(id, resolve));
         },
+        jump(target) {
+          onJump?.(target);
+          post({ type: 'chat-jump', chat, target });
+        },
       };
     },
     output(sessionId, toolUseId) {
@@ -69,7 +73,7 @@ export function createChatLink(post: (message: ClientMessage) => void): ChatLink
     jump(sessionId, target) {
       for (const [chat, open] of chats) {
         if (open.sessionId !== sessionId) continue;
-        open.onJump?.();
+        open.onJump?.(target);
         post({ type: 'chat-jump', chat, target });
       }
     },
@@ -122,7 +126,7 @@ function applyUpdate(state: ChatState | undefined, update: ChatUpdate): ChatStat
 
 export const jumpLimitMs = 10_000;
 
-export function useChat(link: Pick<ChatLink, 'watch'>, sessionId: string): { chat: ChatState | undefined; jumping: boolean; jumpLate: boolean; load(part: number): void; find(query: string): Promise<FindHit[]> } {
+export function useChat(link: Pick<ChatLink, 'watch'>, sessionId: string): { chat: ChatState | undefined; jumping: boolean; jumpLate: boolean; load(part: number): void; find(query: string): Promise<FindHit[]>; jump(target: string): void } {
   const [state, setState] = useState<{ sessionId: string; chat: ChatState } | null>(null);
   const [jumping, setJumping] = useState(false);
   const [jumpLate, setJumpLate] = useState(false);
@@ -135,15 +139,20 @@ export function useChat(link: Pick<ChatLink, 'watch'>, sessionId: string): { cha
     return () => clearTimeout(timer);
   }, [jumping]);
   const watch = useRef<ChatWatch | null>(null);
+  const toEnd = useRef(false);
   useEffect(() => {
     const current = link.watch(
       sessionId,
       (update) => {
-        setJumping(false);
-        setJumpLate(false);
+        if (update.focus !== null || toEnd.current) {
+          toEnd.current = false;
+          setJumping(false);
+          setJumpLate(false);
+        }
         setState((before) => ({ sessionId, chat: applyUpdate(before?.sessionId === sessionId ? before.chat : undefined, update) }));
       },
-      () => {
+      (target) => {
+        toEnd.current = target === endTarget;
         setJumping(true);
         setJumpLate(false);
       },
@@ -153,5 +162,6 @@ export function useChat(link: Pick<ChatLink, 'watch'>, sessionId: string): { cha
   }, [link, sessionId]);
   const load = useCallback((part: number) => watch.current?.load(part), []);
   const find = useCallback((query: string) => watch.current?.find(query) ?? Promise.resolve([]), []);
-  return { chat: state?.sessionId === sessionId ? state.chat : undefined, jumping, jumpLate, load, find };
+  const jump = useCallback((target: string) => watch.current?.jump(target), []);
+  return { chat: state?.sessionId === sessionId ? state.chat : undefined, jumping, jumpLate, load, find, jump };
 }

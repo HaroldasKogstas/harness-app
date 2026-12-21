@@ -144,6 +144,14 @@ const bisectChips: Record<BisectMark, string> = { good: 'border-green text-green
 
 const focusRequests = new Map<string, string>();
 
+type TabMemory = { commit: string; commits: string[]; top: number };
+const tabMemory = new Map<string, TabMemory>();
+
+export function rememberedSelection(repo: string): { commit: string | null; commits: string[] } {
+  const memory = tabMemory.get(repo);
+  return { commit: memory?.commit ?? null, commits: memory?.commits ?? [] };
+}
+
 export function showCommit(region: RegionProps, sha: string): void {
   if (region.page.repo !== null) focusRequests.set(region.page.repo, sha);
   region.setPage({ view: 'commits', commit: sha, commits: [] });
@@ -219,6 +227,8 @@ export function CommitList(region: RegionProps) {
   const anchor = useRef<number | null>(null);
   const cursor = useRef<number | null>(null);
   const placed = useRef(false);
+  const retries = useRef(0);
+  const [placeRound, setPlaceRound] = useState(0);
   const count = log?.count ?? 0;
   const snapshot = log?.snapshot ?? null;
 
@@ -321,7 +331,10 @@ export function CommitList(region: RegionProps) {
   const select = (shas: string[], index: number | null, focus: string | null): void => {
     setSelected(shas);
     cursor.current = index;
-    if (focus !== null) setPage({ commit: focus, commits: shas.length > 1 ? oldestFirst(shas) : [] });
+    if (focus === null) return;
+    const commits = shas.length > 1 ? oldestFirst(shas) : [];
+    if (repo !== null) tabMemory.set(repo, { commit: focus, commits, top: scroller.current?.scrollTop ?? 0 });
+    setPage({ commit: focus, commits });
   };
 
   const reveal = (index: number, center: boolean): void => {
@@ -369,11 +382,13 @@ export function CommitList(region: RegionProps) {
     select([row.sha], index, row.sha);
   };
 
-  const goTo = async (index: number, center = true): Promise<void> => {
-    if (index < 0 || index >= count) return;
+  const goTo = async (index: number, center = true): Promise<boolean> => {
+    if (index < 0 || index >= count) return false;
     if (rowAt(index) === undefined) await rowsBetween(index, index);
+    if (rowAt(index) === undefined) return false;
     reveal(index, center);
     await pick(index, 'one');
+    return true;
   };
 
   const cursorIndex = (): number | null => {
@@ -389,7 +404,22 @@ export function CommitList(region: RegionProps) {
     if (repo === null || snapshot === null || store.current.snapshot !== snapshot) return;
     const wanted = focusRequests.get(repo);
     focusRequests.delete(repo);
-    const target = wanted ?? page.commit;
+    const memory = tabMemory.get(repo);
+    if (!placed.current && wanted === undefined && memory !== undefined && memory.commit === page.commit) {
+      placed.current = true;
+      const element = scroller.current;
+      if (element !== null) {
+        element.scrollTop = memory.top;
+        setScrollTop(element.scrollTop);
+      }
+      void api.call('logFind', { repo, sha: memory.commit }).then(({ row }) => {
+        if (row === null) return;
+        cursor.current = row;
+        anchor.current = row;
+      });
+      return;
+    }
+    const target = wanted ?? (placed.current ? page.commit : null);
     if (target !== null) {
       if (wanted === undefined && placed.current && selected.includes(target)) return;
       placed.current = true;
@@ -404,9 +434,40 @@ export function CommitList(region: RegionProps) {
     }
     if (!placed.current && log?.headRow != null) {
       placed.current = true;
-      void goTo(log.headRow);
+      void goTo(log.headRow).then((done) => {
+        if (done || retries.current >= 5) return;
+        retries.current++;
+        placed.current = false;
+        setPlaceRound((round) => round + 1);
+      });
     }
-  }, [repo, snapshot, page.commit, store.current.snapshot, log?.headRow]);
+  }, [repo, snapshot, page.commit, store.current.snapshot, log?.headRow, placeRound]);
+
+  useEffect(() => {
+    const memory = repo === null ? undefined : tabMemory.get(repo);
+    if (memory !== undefined && placed.current) memory.top = scrollTop;
+  }, [repo, scrollTop]);
+
+  const headNow = repoData?.head.sha ?? null;
+  const headKey = repoData == null ? null : (repoData.head.branch ?? `detached ${headNow ?? ''}`);
+  const seenHead = useRef<string | null>(null);
+  useEffect(() => {
+    if (repo === null || headKey === null || headNow === null) return;
+    if (seenHead.current === null || !placed.current) {
+      seenHead.current = headKey;
+      return;
+    }
+    if (seenHead.current === headKey || snapshot === null || store.current.snapshot !== snapshot || log?.headRow == null) return;
+    const at = log.headRow;
+    let live = true;
+    void rowsBetween(at, at).then(async ([row]) => {
+      if (!live || row?.sha !== headNow) return;
+      if (await goTo(at)) seenHead.current = headKey;
+    });
+    return () => {
+      live = false;
+    };
+  }, [repo, headKey, headNow, snapshot, store.current.snapshot, log?.headRow]);
 
   useLayoutEffect(() => {
     const at = cursorIndex();

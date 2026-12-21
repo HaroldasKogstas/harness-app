@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ListedSession, SessionState } from '@harness/protocol/sessions';
-import { compareSessions, dropOrder, filterByState, filterSessions, projectSections, sortProjects, stepOrder, type SessionKeys } from './sidebarView.ts';
+import { compareSessions, deviceSections, dropOrder, filterByState, filterSessions, projectSections, sortProjects, stepOrder, type SessionKeys } from './sidebarView.ts';
 
 function session(sessionId: string, fields: Partial<ListedSession> = {}): ListedSession {
   return { sessionId, file: `${sessionId}.jsonl`, name: null, project: null, folder: null, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 0, link: null, ...fields };
@@ -98,4 +98,29 @@ test('A drop puts the dragged item after a lower target or before a higher one, 
   expect(dropOrder(['a', 'b'], 'x', null)).toEqual(['a', 'b', 'x']);
   expect(stepOrder(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c']);
   expect(stepOrder(['a', 'b', 'c'], 'c', 1)).toEqual(['a', 'b', 'c']);
+});
+
+test('Device sorts the Sessions of this Device first, then each other Device in its rank, and the newest Session first inside one Device', () => {
+  const rank: Record<string, number> = { r1: 1, r2: 1, s1: 2 };
+  const sessions = [session('r1', { lastActivity: 9 }), session('l1', { lastActivity: 1 }), session('s1', { lastActivity: 50 }), session('l2', { lastActivity: 7 }), session('r2', { lastActivity: 20 }), session('l3')];
+  const byDevice: SessionKeys = { ...keys(), device: (item) => rank[item.sessionId] ?? 0 };
+  expect(ids([...sessions].sort(compareSessions({ by: 'device', direction: 'asc' }, byDevice)))).toEqual(['l2', 'l1', 'l3', 'r2', 'r1', 's1']);
+  expect(ids([...sessions].sort(compareSessions({ by: 'device', direction: 'desc' }, byDevice)))).toEqual(['s1', 'r2', 'r1', 'l2', 'l1', 'l3']);
+});
+
+test('Grouping by Device puts this Device first, then the other Devices by name, and leaves out a Device with no Session', () => {
+  const own = { id: 'own', name: 'desk-pc' };
+  const others = [
+    { id: 'b', name: 'travel-laptop' },
+    { id: 'a', name: 'Attic-pc' },
+    { id: 'c', name: 'pocket-phone' },
+  ];
+  const deviceOf = (item: ListedSession): string | null => (item.sessionId.includes(':') ? (item.sessionId.split(':')[0] ?? null) : null);
+  const sections = deviceSections([session('b:1'), session('l1'), session('a:1'), session('x:1'), session('b:2')], deviceOf, own, others);
+  expect(sections.map((section) => [section.device.name, ids(section.sessions)])).toEqual([
+    ['desk-pc', ['l1', 'x:1']],
+    ['Attic-pc', ['a:1']],
+    ['travel-laptop', ['b:1', 'b:2']],
+  ]);
+  expect(deviceSections([session('b:1')], deviceOf, own, others).map((section) => section.device.id)).toEqual(['b']);
 });

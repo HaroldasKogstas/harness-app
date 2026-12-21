@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { systemTool } from './config.ts';
 import { replaceFile } from './files.ts';
-import { Settings, type UpdateCheckPeriod } from './settings.ts';
+import { Settings, settingsFrom, type UpdateCheckPeriod } from './settings.ts';
 
 const Version = z.object({ commit: z.string(), date: z.string(), number: z.string().optional() });
 
@@ -49,8 +49,8 @@ export type UpdateRule = z.infer<typeof UpdateRule>;
 
 export function readUpdateRule(settingsFile: string): UpdateRule {
   try {
-    const parsed = UpdateRule.safeParse(JSON.parse(fs.readFileSync(settingsFile, 'utf8')));
-    if (parsed.success) return parsed.data;
+    const { updateCheck, updateCheckAtStart } = settingsFrom(JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>).settings;
+    return { updateCheck, updateCheckAtStart };
   } catch {}
   return UpdateRule.parse({});
 }
@@ -172,8 +172,22 @@ export async function checkUpdate(checkout: string, commit: string): Promise<Upd
   };
 }
 
+export const toolFiles = ['package-lock.json'];
+
+export async function changedFiles(checkout: string): Promise<string[]> {
+  const listed = await git(checkout, ['status', '--porcelain', '--no-renames', '--untracked-files=no']);
+  return listed.output
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => line.replace(/^.{0,2} /, ''));
+}
+
+export const changedText = (checkout: string, files: readonly string[]): string =>
+  `The update stops, because ${files.length === 1 ? 'this file' : 'these files'} in ${checkout} changed, and the Harness did not change ${files.length === 1 ? 'it' : 'them'}: ${files.join(', ')}. To update, undo the change with git checkout -- <file>, or move the file out of the folder. Then update again.`;
+
 export async function updateTarget(checkout: string): Promise<{ ok: true; target: string } | { ok: false; text: string }> {
-  if ((await git(checkout, ['status', '--porcelain', '--untracked-files=no'])).output !== '') return { ok: false, text: `The checkout ${checkout} has local changes. Commit or remove them, then update again.` };
+  const changed = (await changedFiles(checkout)).filter((file) => !toolFiles.includes(file));
+  if (changed.length > 0) return { ok: false, text: changedText(checkout, changed) };
   const found = await fetchChannel(checkout);
   if (!found.ok) return found;
   if (found.channel.branch === 'master') {

@@ -4,7 +4,7 @@ A Windows desktop app that runs and manages [Claude Code](https://github.com/ant
 
 ![A Session that runs three Subagents](docs/media/hero.gif)
 
-The Harness shows every Session of your PC in one Sidebar: the Sessions of the Claude Code app, of the CLI, and of the Harness itself. Each Session runs in a Tab, on the Engine of the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) and on your own Claude login. All data stays on your PC.
+The Harness shows every Session of your PC in one Sidebar: the Sessions of the Claude Code app, of the CLI, and of the Harness itself. Each Session runs in a Tab, on the Engine of the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) and on your own Claude login. All data stays on your PC and on the Devices that you pair.
 
 ## What it does
 
@@ -19,12 +19,15 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Auto-compact window** | The size at which a Session compacts by itself, for one Session or for all, with a chip in the Prompt box. |
 | **Remote Control** | A Session goes on in the Claude app on your phone: `/rc` connects it, and a chip shows the state and the link. |
 | **Session rail** | The Map, the Timeline, and Modules for the context, the environment, MCP servers, background tasks, and outputs. |
-| **Search** | A search of the names and the text of all Sessions. |
+| **Search** | A search of the names and the text of all Sessions, with a Best match order, a typo fix, and the results of your other PCs. |
+| **Prompts** | One list of all your sent Prompts and Drafts of all Projects, with filters and sorts. Up on a New Session page also shows the unsent Drafts of every folder. |
 | **Forks** | A Fork from any Prompt, a rewind, and a Fork tree of all Sessions. |
 | **Inbox** | The events of all Sessions, with Alert sounds for a question or a finished Turn. |
 | **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them. |
 | **Git page** | A full Git client next to the Sessions. |
 | **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
+| **Devices** | Your PCs work as one: see and control the Sessions of another PC in a Tab, get its Alerts, and recall its Prompts with Arrow Up. A share switch for each kind of data. |
+| **Phone** | An Android app that shows the Harness of your PC, with a layout for a narrow screen and for the inner screen of a fold phone. |
 | **Your look** | A custom color scheme, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
 
 ## A closer look
@@ -74,6 +77,12 @@ The Git page is a Git client in a Tab, in the style of the Fork app: the branche
 ![The Search page with a query, a Search scope, and a result that opens in the chat](docs/media/search.gif)
 
 Search finds text in the names and the transcripts of all Sessions. The Search scope picks the kinds of text: your Prompts, Claude's replies, thinking, tool calls, tool output, or Subagents. A click on a result opens the Session at the place of the match.
+
+The default order is Best match, with no AI: a Session that is about all your words comes first. A word in the name or in the chat counts more than a word in a tool output, a rare word counts more than a common word, and words that stand close together count more. Weak matches come last in each sort, under a line with their count. Fix typos finds a word that you typed wrong. Ask an agent gives the search to Claude at once, with the model and the effort next to the button.
+
+### Prompts
+
+The Prompts page lists all your Prompts and all your Drafts of all Projects, the newest first. Show only the sent Prompts, only the Drafts, or only the first Prompt of each Session. Filter by Project or by text, and sort by date, Project, Session, or length. Copy a text, use it as the Draft of a new Session, or open its Session at that Prompt. The speech bubble next to the search box and Ctrl+Alt+P open it.
 
 ### Side chat
 
@@ -129,6 +138,8 @@ The Harness checks for updates by itself, at each start and every 24 hours (Sett
 
 You can also open Settings > Updates and click Check for updates. When a new version is ready, click Update now. The Harness gets the new version from the `release` branch, builds it, and switches to it. Your Sessions keep working.
 
+Your settings stay yours through an update. A release changes only the defaults of the settings that you did not set, and a value that you set never blocks an update.
+
 Each release has a number, such as 0.3.0. Settings > Updates shows the number of the version that runs. [`CHANGELOG.md`](CHANGELOG.md) lists the changes of each release, and the What's new link next to a new version opens it. Each release is also on the Releases page of the repo, with the same notes.
 
 An older install has no Updates section. Update it one time by hand, in the folder of the clone:
@@ -139,6 +150,33 @@ npm install
 node node_modules/electron/install.js
 npm run apply -- --no-check
 ```
+
+## More than one device
+
+Pair your PCs and your phone, and they work as one. Each PC shows the Sessions of the other PC in its Sidebar, and a remote Tab shows the Session live from its own PC. The Android app shows the Harness of a PC on your phone.
+
+You need:
+
+- [Tailscale](https://tailscale.com) on each device, signed in with the same account.
+- HTTPS Certificates on in your tailnet (the DNS page of the Tailscale admin console).
+- For the phone: Android 11 or later.
+
+Steps:
+
+1. On each PC, open Settings > Devices and turn on the Device link. The first time can take a minute, while Tailscale gets the certificate of the PC.
+2. On one PC, open the Devices page (Ctrl+Alt+D) and click Code for a PC.
+3. On the other PC, open the Devices page, find the first PC under Join a Device, type the code, and click Join.
+4. For the phone, run `npm run android` on a PC (the first time: `npm run android -- --fetch-tools`). On the Devices page, click Code for a phone, and scan the QR code with the phone. The page that opens has Get the app and Open the app: install the app, then open it to pair.
+
+How access works:
+
+- The device listener of the Harness listens only on `127.0.0.1`. `tailscale serve` makes it reachable over HTTPS only inside your own tailnet. A request from another Tailscale user is refused.
+- Each Device has its own key. Each request between two Devices carries a signature of that key, and a Device accepts only the keys of the Devices that it paired.
+- A one-time code pairs two Devices. It expires after 10 minutes, and 5 wrong tries end it.
+- Shares limit what another Device gets from this PC. You change the shares only on the PC itself, never from another Device.
+- The share Control gives full access to the PC: an agent that gets a Prompt can read each file and run each command. Give it only to your own Devices.
+- The phone app locks with your fingerprint or your screen lock.
+- To remove a Device, click Remove on its card on the Devices page. Its access ends at once. Turn off the Device link to close all access.
 
 ## Change it
 

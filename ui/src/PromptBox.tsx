@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { cleanHidden, draftAtEnd, draftText, isLongPaste, isShell, lineFeeds, pasteLabel, withLineFeeds, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { FileStrip } from './chat/FileStrip.tsx';
 import { PathStrip } from './chat/PathPreview.tsx';
@@ -16,6 +16,8 @@ import { mentioned, MentionMenu, mentionQuery, mentionRows, type MentionQuery } 
 import { mentionPattern, type MentionItem } from '@harness/protocol/mentions';
 import { Wait } from './Wait.tsx';
 import { editorCap } from './promptHeight.ts';
+import { touchFirst } from './compact/mode.ts';
+import { DeviceMark, entryDevice } from './devices/DeviceMark.tsx';
 
 const draftSaveMs = 500;
 
@@ -176,6 +178,58 @@ function cursorOf(root: HTMLElement): number {
   return count(holder);
 }
 
+function caretBox(root: HTMLElement): DOMRect | null {
+  const selection = document.getSelection();
+  const node = selection?.focusNode ?? null;
+  if (selection === null || node === null || !root.contains(node) || typeof Range.prototype.getClientRects !== 'function') return null;
+  const range = document.createRange();
+  range.setStart(node, selection.focusOffset);
+  const rect = range.getClientRects()[0];
+  if (rect !== undefined) return rect;
+  const before = node.nodeType === Node.TEXT_NODE ? node : node.childNodes[selection.focusOffset - 1];
+  if (before?.nodeType === Node.TEXT_NODE && (before.textContent ?? '').length > 0) {
+    const end = node === before ? selection.focusOffset : (before.textContent ?? '').length;
+    range.setStart(before, Math.max(0, end - 1));
+    range.setEnd(before, Math.max(1, end));
+    return range.getClientRects()[0] ?? null;
+  }
+  const near = before ?? node.childNodes[selection.focusOffset];
+  return near instanceof Element ? near.getBoundingClientRect() : null;
+}
+
+function caretShown(root: HTMLElement): boolean | null {
+  const caret = caretBox(root);
+  if (caret === null) return null;
+  const frame = root.getBoundingClientRect();
+  return caret.top >= frame.top - 1 && caret.bottom <= frame.bottom + 1;
+}
+
+function caretAtEnd(root: HTMLElement): boolean {
+  const selection = document.getSelection();
+  const node = selection?.focusNode ?? null;
+  if (selection === null || node === null || !root.contains(node)) return false;
+  const after = document.createRange();
+  after.setStart(node, selection.focusOffset);
+  after.setEnd(root, root.childNodes.length);
+  return after.toString() === '';
+}
+
+function revealCaret(root: HTMLElement): void {
+  if (caretAtEnd(root)) {
+    root.scrollTop = root.scrollHeight;
+    return;
+  }
+  const caret = caretBox(root);
+  if (caret === null) return;
+  const frame = root.getBoundingClientRect();
+  const scale = root.offsetHeight > 0 ? frame.height / root.offsetHeight : 1;
+  const style = getComputedStyle(root);
+  const below = caret.bottom + parseFloat(style.paddingBottom) * scale - frame.bottom;
+  const above = frame.top + parseFloat(style.paddingTop) * scale - caret.top;
+  if (below > 0) root.scrollTop += below / scale;
+  else if (above > 0) root.scrollTop -= above / scale;
+}
+
 function onEdgeLine(root: HTMLElement, up: boolean): boolean {
   const read = readDraft(root);
   const text = read.parts.map((part) => (part.kind === 'text' ? part.text : ' ')).join('');
@@ -210,30 +264,67 @@ export function readDraft(root: HTMLElement, withCursor = true): Draft {
       parts.push({ kind: 'paste', id: Number(chip.dataset.paste), text: chip.dataset.text ?? '' });
     }
   }
-  return { parts, cursor: withCursor ? cursorOf(root) : 0 };
+  const last = parts.at(-1);
+  if (last?.kind === 'text' && last.text.endsWith('\n') && root.querySelector('[data-end]') === null) {
+    if (last.text === '\n') parts.pop();
+    else parts[parts.length - 1] = { kind: 'text', text: last.text.slice(0, -1) };
+  }
+  const units = parts.reduce((sum, part) => sum + (part.kind === 'text' ? part.text.length : 1), 0);
+  return { parts, cursor: withCursor ? Math.min(cursorOf(root), units) : 0 };
 }
 
-function textNodes(text: string): Node[] {
+type IsMention = (token: string) => boolean;
+type Browse = { list: readonly HistoryEntry[]; index: number; waiting: Draft; adopted: boolean };
+type Browsed = { state: Browse; index: number } | null;
+
+const budgetValue = /^@\d+(?:\.\d+)?%?(?:\/@?\d+(?:\.\d+)?%?)?$/;
+const absolutePath = /^[A-Za-z]:[\\/]/;
+const mentionTarget = (token: string): string => token.replace(/^@"?|"$/g, '').replace(/#L\d+(?:-\d+)?$/, '').replace(/\/$/, '');
+
+function mentionsIn(text: string, isMention: IsMention): Array<[number, number]> {
+  return [...text.matchAll(mentionPattern)].flatMap((found): Array<[number, number]> => {
+    const start = (found.index ?? 0) + (found[1] ?? '').length;
+    const token = found[2] ?? '';
+    return isMention(token) ? [[start, start + token.length]] : [];
+  });
+}
+
+function textNodes(text: string, isMention: IsMention): Node[] {
   const nodes: Node[] = [];
   let at = 0;
-  for (const found of text.matchAll(mentionPattern)) {
-    const start = (found.index ?? 0) + (found[1] ?? '').length;
-    const mention = found[2] ?? '';
+  for (const [start, end] of mentionsIn(text, isMention)) {
     if (start > at) nodes.push(document.createTextNode(text.slice(at, start)));
     const pill = document.createElement('span');
     pill.dataset.mention = '';
     pill.className = 'mention-pill';
-    pill.textContent = mention;
+    pill.textContent = text.slice(start, end);
     nodes.push(pill);
-    at = start + mention.length;
+    at = end;
   }
   if (at < text.length) nodes.push(document.createTextNode(text.slice(at)));
   return nodes;
 }
 
-export function renderDraft(root: HTMLElement, given: Draft): void {
+function pillsMatch(root: HTMLElement, isMention: IsMention): boolean {
+  const shown = new Map<Element, [number, number]>();
+  let at = 0;
+  for (const atom of atomsOf(root)) {
+    const pill = atom.node.parentElement?.closest('[data-mention]');
+    if (pill !== null && pill !== undefined) shown.set(pill, [shown.get(pill)?.[0] ?? at, at + atom.units]);
+    at += atom.units;
+  }
+  const wanted: Array<[number, number]> = [];
+  at = 0;
+  for (const part of readDraft(root, false).parts) {
+    if (part.kind === 'text') wanted.push(...mentionsIn(part.text, isMention).map(([start, end]): [number, number] => [at + start, at + end]));
+    at += part.kind === 'text' ? part.text.length : 1;
+  }
+  return root.querySelectorAll('[data-mention]').length === shown.size && JSON.stringify([...shown.values()]) === JSON.stringify(wanted);
+}
+
+export function renderDraft(root: HTMLElement, given: Draft, isMention: IsMention = () => false): void {
   const draft = withLineFeeds(given);
-  root.replaceChildren(...draft.parts.flatMap((part) => (part.kind === 'text' ? textNodes(part.text) : part.kind === 'paste' ? [chipOf(part.id, part.text)] : [])));
+  root.replaceChildren(...draft.parts.flatMap((part) => (part.kind === 'text' ? textNodes(part.text, isMention) : part.kind === 'paste' ? [chipOf(part.id, part.text)] : [])));
   const last = draft.parts.at(-1);
   if (last?.kind === 'text' && last.text.endsWith('\n')) {
     const end = document.createElement('br');
@@ -284,6 +375,17 @@ function lineBreakAt(parts: readonly DraftPart[], cursor: number): DraftPart[] |
     at += units;
   }
   return null;
+}
+
+function editEnd(from: Draft, to: Draft): number {
+  const units = (draft: Draft): string => draft.parts.map((part) => (part.kind === 'text' ? part.text : part.kind === 'paste' ? '\uFFFC' : '')).join('');
+  const before = units(from);
+  const after = units(to);
+  let same = 0;
+  while (same < before.length && same < after.length && before[same] === after[same]) same++;
+  let tail = 0;
+  while (tail < Math.min(before.length, after.length) - same && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  return after.length - tail;
 }
 
 function withTyped(draft: Draft, typed: readonly DraftPart[]): Draft {
@@ -346,6 +448,17 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const [pathText, setPathText] = useState('');
   const pictures = useRef<ReadonlySet<string>>(new Set());
   const [hotPath, setHotPath] = useState<string | null>(null);
+  const follow = useRef(true);
+  const shownText = useRef('');
+  const known = useMemo(() => (mentions === null ? null : new Set(mentions.map((item) => mentionTarget(item.insert)))), [mentions]);
+  const askedMentions = useRef(false);
+
+  function keepCaret(): void {
+    const root = editor.current;
+    if (root === null || document.activeElement !== root) return;
+    follow.current = true;
+    revealCaret(root);
+  }
 
   function readBox(root: HTMLElement, withCursor = true): Draft {
     const read = readDraft(root, withCursor);
@@ -361,6 +474,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   }
 
   function renderBox(root: HTMLElement, all: Draft): void {
+    shownText.current = draftText(all.parts);
     setFiles(all.parts.filter((part): part is FilePart => part.kind === 'file'));
     const draft = { ...all, parts: all.parts.filter((part) => part.kind !== 'file') };
     setPathText(typedText(draft));
@@ -368,9 +482,27 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     const on = isShell(draft.parts);
     shellOn.current = on;
     setShell(on);
-    if (!on || first?.kind !== 'text') renderDraft(root, draft);
-    else renderDraft(root, { parts: first.text.length > 1 ? [{ kind: 'text', text: first.text.slice(1) }, ...draft.parts.slice(1)] : draft.parts.slice(1), cursor: Math.max(0, draft.cursor - 1) });
+    if (!on || first?.kind !== 'text') renderDraft(root, draft, isMention);
+    else renderDraft(root, { parts: first.text.length > 1 ? [{ kind: 'text', text: first.text.slice(1) }, ...draft.parts.slice(1)] : draft.parts.slice(1), cursor: Math.max(0, draft.cursor - 1) }, isMention);
     paint();
+    keepCaret();
+  }
+
+  function isMention(token: string): boolean {
+    if (budgetValue.test(token)) return false;
+    const target = mentionTarget(token);
+    if (absolutePath.test(target)) return true;
+    if (known !== null) return known.has(target);
+    if (!askedMentions.current) {
+      askedMentions.current = true;
+      onMentions();
+    }
+    return false;
+  }
+
+  function drawPills(next: Draft): void {
+    const root = editor.current;
+    if (root !== null && !pillsMatch(root, isMention)) renderBox(root, next);
   }
 
   function paint(): void {
@@ -396,7 +528,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     const root = editor.current;
     if (root === null) return;
     const raw = readDraft(root);
-    if ((!shellOn.current && draftText(raw.parts) === '!') || draftText(raw.parts).includes('\r')) renderBox(root, readBox(root));
+    if ((!shellOn.current && isShell(raw.parts)) || draftText(raw.parts).includes('\r')) renderBox(root, readBox(root));
     changed(readBox(root), true);
   }
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -418,7 +550,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     clearTimeout(saveTimer.current);
     pending.current = null;
   }
-  const history = useRef<{ drafts: Draft[]; index: number; at: number }>({ drafts: [], index: -1, at: 0 });
+  const history = useRef<{ drafts: Draft[]; browsed: Browsed[]; index: number; at: number }>({ drafts: [], browsed: [], index: -1, at: 0 });
   const cleaned = useRef(false);
   const loaded = useRef(false);
   const [query, setQuery] = useState<MenuQuery | null>(null);
@@ -426,7 +558,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const [dismissed, setDismissed] = useState(false);
   const [mention, setMention] = useState<{ query: MentionQuery; selected: number; dismissed: boolean } | null>(null);
   const [arg, setArg] = useState<{ query: ArgQuery; selected: number; dismissed: boolean } | null>(null);
-  const browse = useRef<{ list: readonly HistoryEntry[]; index: number; waiting: Draft; edits: Map<number, Draft> } | null>(null);
+  const browse = useRef<Browse | null>(null);
+  const edits = useRef(new Map<string, Draft>());
   const [search, setSearch] = useState<{ query: string; scope: HistoryScope; selected: number; draft: string } | null>(null);
   const [recalled, setRecalled] = useState<HistoryEntry | null>(null);
   const [kept, setKept] = useState<{ from: readonly HistoryEntry[] | null; entries: HistoryEntry[] }>({ from: null, entries: [] });
@@ -435,21 +568,18 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     sendUnsent(draft);
     setKept((old) => ({ from: given, entries: [{ parts: draft.parts, sessionId: null, time: Date.now(), unsent: true }, ...(old.from === given ? old.entries : [])] }));
   };
+  const latest = useRef({ onUnsent, entries });
+  latest.current = { onUnsent, entries };
   const [note, setNote] = useState<string | null>(null);
   const [empty, setEmpty] = useState(true);
   const lastEsc = useRef(0);
   const { prompt, drop, page } = useContext(ChatContext);
-  const canSend = readOnly === null && !empty;
+  const canSend = readOnly === null && !empty && uploads === 0;
 
   function changed(next: Draft, typing: boolean): void {
-    const now = Date.now();
-    const record = history.current;
-    if (typing && record.index >= 0 && now - record.at < typingMs) record.drafts[record.index] = next;
-    else {
-      record.drafts = [...record.drafts.slice(0, record.index + 1), next];
-      record.index = record.drafts.length - 1;
-    }
-    record.at = typing ? now : 0;
+    drawPills(next);
+    addStep(next, typing);
+    follow.current = true;
     setPathText(typedText(next));
     paint();
     setEmpty(blank(next));
@@ -458,22 +588,47 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     setSelected(0);
     setDismissed(false);
     const asked = slash === null ? mentionQuery(next) : null;
-    if (asked !== null && asked.from !== mention?.query.from) onMentions();
+    if (asked !== null && asked.from !== mention?.query.from) {
+      askedMentions.current = true;
+      onMentions();
+    }
     setMention(asked === null ? null : { query: asked, selected: 0, dismissed: asked.from === mention?.query.from && mention.dismissed });
     const argAsked = slash === null && !shellOn.current ? argQuery(next, commands) : null;
     setArg(argAsked === null ? null : { query: argAsked, selected: 0, dismissed: argAsked.from === arg?.query.from && arg.dismissed });
+    shownText.current = draftText(next.parts);
     const browsing = browse.current;
     if (browsing !== null && browsing.index >= 0) {
-      browsing.edits.set(browsing.index, next);
-      return;
+      remember(browsing.list[browsing.index], next);
+      adopt(browsing);
     }
     saveLater(next);
+  }
+
+  function addStep(next: Draft, typing: boolean): void {
+    const now = Date.now();
+    const record = history.current;
+    if (typing && record.index >= 0 && now - record.at < typingMs) record.drafts[record.index] = next;
+    else {
+      const browsing = browse.current;
+      record.drafts = [...record.drafts.slice(0, record.index + 1), next];
+      record.browsed = [...record.browsed.slice(0, record.index + 1), browsing === null ? null : { state: browsing, index: browsing.index }];
+      record.index = record.drafts.length - 1;
+    }
+    record.at = typing ? now : 0;
+  }
+
+  function adopt(state: { waiting: Draft; adopted: boolean }): void {
+    if (state.adopted) return;
+    state.adopted = true;
+    const waiting = draftText(state.waiting.parts);
+    if (waiting.trim() !== '' && waiting !== shownText.current && !(latest.current.entries ?? []).some((entry) => draftText(entry.parts) === waiting)) onUnsent(state.waiting);
   }
 
   function display(next: Draft): void {
     const root = editor.current;
     if (root === null) return;
     renderBox(root, next);
+    addStep(next, false);
     setEmpty(blank(next));
     setQuery(null);
     setMention(null);
@@ -482,6 +637,32 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
 
   const unitsOf = (draft: Draft): string => draft.parts.map((part) => (part.kind === 'text' ? part.text : ' ')).join('');
   const sameText = (a: Draft, b: readonly DraftPart[]): boolean => draftText(a.parts) === draftText(b);
+  const entryKey = (entry: HistoryEntry): string => JSON.stringify([entry.sessionId, entry.time, entry.unsent, draftText(entry.parts)]);
+  const editOf = (entry: HistoryEntry): Draft => edits.current.get(entryKey(entry)) ?? { parts: entry.parts, cursor: 0 };
+
+  function remember(entry: HistoryEntry | undefined, draft: Draft): void {
+    if (entry === undefined) return;
+    if (sameText(draft, entry.parts)) edits.current.delete(entryKey(entry));
+    else edits.current.set(entryKey(entry), draft);
+  }
+
+  function forget(): void {
+    const browsing = browse.current;
+    const entry = browsing === null ? undefined : browsing.list[browsing.index];
+    if (entry !== undefined) edits.current.delete(entryKey(entry));
+  }
+
+  function flushEdits(sent: HistoryEntry | null, draft: string | null = null): void {
+    const known = new Set([...(latest.current.entries ?? []).map((entry) => draftText(entry.parts)), ...(draft === null ? [] : [draft])]);
+    const skip = sent === null ? null : entryKey(sent);
+    for (const [key, edited] of edits.current) {
+      const text = draftText(edited.parts);
+      if (key === skip || text.trim() === '' || known.has(text)) continue;
+      known.add(text);
+      latest.current.onUnsent(edited);
+    }
+    edits.current.clear();
+  }
 
   function recall(by: number): boolean {
     const root = editor.current;
@@ -489,8 +670,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     if (root === null) return false;
     if (!onEdgeLine(root, by < 0)) return false;
     const current = readBox(root);
-    const state = browse.current ?? { list, index: -1, waiting: current, edits: new Map<number, Draft>() };
-    if (state.index >= 0) state.edits.set(state.index, current);
+    const state = browse.current ?? { list, index: -1, waiting: current, adopted: false };
+    if (state.index >= 0) remember(state.list[state.index], current);
     const index = state.index - by;
     if (by > 0 && browse.current === null) return false;
     if (index >= list.length) return list.length > 0;
@@ -499,23 +680,23 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       browse.current = null;
       setRecalled(null);
       display(state.waiting);
+      if (state.adopted) saveLater(state.waiting);
       return true;
     }
     browse.current = state;
     const entry = list[index] as HistoryEntry;
-    const shown = state.edits.get(index) ?? { parts: entry.parts, cursor: 0 };
-    display({ parts: shown.parts, cursor: by < 0 ? unitsOf(shown).length : 0 });
+    const edited = editOf(entry);
+    const shown = { parts: edited.parts, cursor: by < 0 ? unitsOf(edited).length : 0 };
+    display(shown);
+    if (edits.current.has(entryKey(entry))) adopt(state);
+    if (state.adopted) saveLater(shown);
     setRecalled(entry);
     return true;
   }
 
-  function endBrowse(sentIndex: number | null): Draft | null {
+  function endBrowse(): Draft | null {
     const state = browse.current;
     if (state === null) return null;
-    for (const [index, edited] of state.edits) {
-      const entry = state.list[index];
-      if (index !== sentIndex && entry !== undefined && !sameText(edited, entry.parts) && draftText(edited.parts).trim() !== '') onUnsent(edited);
-    }
     browse.current = null;
     setRecalled(null);
     return state.waiting;
@@ -548,16 +729,22 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   }
   const searchRows = search === null ? [] : found(searchEntries ?? [], search.scope, search.query);
   const searchSelected = search === null ? -1 : Math.min(search.selected, searchRows.length - 1);
+  const searchCursor = useRef(0);
+  const dragged = useRef<Range | null>(null);
 
   function openSearch(): void {
     const root = editor.current;
+    searchCursor.current = root === null ? 0 : cursorOf(root);
     onSearch();
     setSearch({ query: '', scope: 'all', selected: 0, draft: draftText((browse.current?.waiting ?? (root === null ? null : readBox(root, false)))?.parts ?? []) });
   }
 
   function closeSearch(): void {
     setSearch(null);
-    editor.current?.focus();
+    const root = editor.current;
+    if (root === null) return;
+    root.focus();
+    placeCursor(root, searchCursor.current);
   }
 
   usePopup(
@@ -582,14 +769,21 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     closeSearch();
     if (root === null) return;
     if (entry === undefined) {
-      const waiting = endBrowse(null);
+      const waiting = endBrowse();
       if (waiting !== null) display(waiting);
       return;
     }
     const current = readBox(root);
-    const waiting = endBrowse(null) ?? current;
-    browse.current = { list: searchRows, index, waiting, edits: new Map() };
-    display({ parts: entry.parts, cursor: unitsOf({ parts: entry.parts, cursor: 0 }).length });
+    const waiting = endBrowse() ?? current;
+    const state = { list: searchRows, index, waiting, adopted: false };
+    browse.current = state;
+    const edited = editOf(entry);
+    const shown = { parts: edited.parts, cursor: unitsOf(edited).length };
+    display(shown);
+    if (edits.current.has(entryKey(entry))) {
+      adopt(state);
+      saveLater(shown);
+    }
     setRecalled(entry);
   }
 
@@ -598,9 +792,9 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     if (root === null || stash === null) return;
     const current = readBox(root);
     const browsing = browse.current;
-    if (browsing !== null) browsing.edits.delete(browsing.index);
+    forget();
     if (draftText(current.parts).trim() !== '' && (browsing === null || !sameText(current, browsing.list[browsing.index]?.parts ?? []))) onUnsent(current);
-    endBrowse(null);
+    endBrowse();
     show({ parts: [...stash], cursor: unitsOf({ parts: [...stash], cursor: 0 }).length });
     onStash(null);
   }
@@ -638,24 +832,32 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   useLayoutEffect(() => {
     const root = editor.current;
     if (root === null) return;
-    root.focus();
+    if (!touchFirst() && root.closest('[data-group-focus="false"]') === null) root.focus();
     if (draft === null) {
       saveNow();
       loaded.current = false;
       return;
     }
     dropSave();
+    endBrowse();
     const typed = loaded.current ? [] : readBox(root, false).parts;
     loaded.current = true;
     const shown = typed.length === 0 ? draft : withTyped(draft, typed);
     renderBox(root, shown);
-    history.current = { drafts: [shown], index: 0, at: 0 };
+    history.current = { drafts: [shown], browsed: [null], index: 0, at: 0 };
     setEmpty(blank(shown));
     if (shown !== draft) changed(shown, false);
   }, [draft]);
 
   const commandKey = commands.map((command) => `${command.skill ? '+' : ''}${command.name}`).join(' ');
   useEffect(paint, [commandKey]);
+
+  useEffect(() => {
+    if (known === null) return;
+    askedMentions.current = false;
+    const root = editor.current;
+    if (root !== null) drawPills(readBox(root));
+  }, [known]);
 
   useEffect(() => {
     const root = editor.current;
@@ -709,6 +911,14 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   }, []);
 
   useEffect(() => {
+    const root = editor.current;
+    if (root === null || typeof ResizeObserver === 'undefined') return;
+    const sizes = new ResizeObserver(() => follow.current && keepCaret());
+    sizes.observe(root);
+    return () => sizes.disconnect();
+  }, []);
+
+  useEffect(() => {
     if (pasteInto === undefined) return;
     pasteInto.current = (text) => {
       const root = editor.current;
@@ -723,26 +933,39 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   });
 
   useEffect(() => {
+    const leave = (): void => {
+      saveNow();
+      flushEdits(null, shownText.current);
+    };
     savers.add(saveNow);
-    window.addEventListener('pagehide', saveNow);
-    window.addEventListener('beforeunload', saveNow);
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('beforeunload', leave);
     return () => {
       savers.delete(saveNow);
-      window.removeEventListener('pagehide', saveNow);
-      window.removeEventListener('beforeunload', saveNow);
-      saveNow();
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('beforeunload', leave);
+      leave();
     };
   }, []);
 
   function step(by: number): void {
     const record = history.current;
+    const from = record.drafts[record.index];
     const next = record.drafts[record.index + by];
-    if (next === undefined || editor.current === null) return;
+    if (from === undefined || next === undefined || editor.current === null) return;
     record.index += by;
     record.at = 0;
-    renderBox(editor.current, next);
-    setEmpty(blank(next));
-    saveLater(next);
+    const shown = { ...next, cursor: editEnd(from, next) };
+    const browsed = record.browsed[record.index] ?? null;
+    browse.current = browsed?.state ?? null;
+    if (browsed !== null) {
+      browsed.state.index = browsed.index;
+      remember(browsed.state.list[browsed.index], shown);
+    }
+    setRecalled(browsed?.state.list[browsed.index] ?? null);
+    renderBox(editor.current, shown);
+    setEmpty(blank(shown));
+    if (browsed === null || browsed.state.adopted) saveLater(shown);
   }
 
   function insert(node: Node): void {
@@ -757,10 +980,21 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     }
     const after = document.createRange();
     after.setStartAfter(node);
+    if ((node.textContent ?? '').endsWith('\n') && root.querySelector('[data-end]') === null) {
+      after.setEnd(root, root.childNodes.length);
+      if (after.toString() === '') {
+        const end = document.createElement('br');
+        end.dataset.end = '';
+        root.append(end);
+      }
+      after.setStartAfter(node);
+    }
     after.collapse(true);
     selection.removeAllRanges();
     selection.addRange(after);
+    if (!shellOn.current && isShell(readDraft(root).parts)) renderBox(root, readBox(root));
     changed(readBox(root), false);
+    keepCaret();
   }
 
   function addFiles(added: readonly FilePart[]): void {
@@ -784,6 +1018,64 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
 
   function attach(files: File[]): void {
     if (onAttach !== undefined && files.length > 0) attaching(onAttach(files));
+  }
+
+  function chipText(range: Range): string | null {
+    const holder = document.createElement('div');
+    holder.append(range.cloneContents());
+    if (holder.querySelector('[data-paste]') === null) return null;
+    return atomsOf(holder).map((atom) => (atom.node.nodeType === Node.TEXT_NODE ? (atom.node.textContent ?? '') : atom.node.nodeName === 'BR' ? '\n' : ((atom.node as HTMLElement).dataset.text ?? ''))).join('');
+  }
+
+  function copyOut(event: ClipboardEvent, cut: boolean): void {
+    const root = editor.current;
+    const selection = document.getSelection();
+    if (root === null || selection === null || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    const text = chipText(range);
+    if (text === null) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', text);
+    if (!cut) return;
+    range.deleteContents();
+    changed(readBox(root), false);
+  }
+
+  function dragOut(event: DragEvent): void {
+    const selection = document.getSelection();
+    dragged.current = null;
+    if (selection === null || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    const text = chipText(range);
+    if (text === null || event.dataTransfer === null) return;
+    event.dataTransfer.setData('text/plain', text);
+    dragged.current = range.cloneRange();
+  }
+
+  function dropIn(event: DragEvent): boolean {
+    const root = editor.current;
+    const moved = dragged.current;
+    dragged.current = null;
+    if (root === null || moved === null) return false;
+    event.preventDefault();
+    const at = document.caretPositionFromPoint(event.clientX, event.clientY);
+    if (at === null || !root.contains(at.offsetNode) || moved.isPointInRange(at.offsetNode, at.offset)) return true;
+    const target = document.createRange();
+    target.setStart(at.offsetNode, at.offset);
+    const fragment = event.ctrlKey ? moved.cloneContents() : moved.extractContents();
+    const first = fragment.firstChild;
+    const last = fragment.lastChild;
+    target.insertNode(fragment);
+    const selection = document.getSelection();
+    if (first !== null && last !== null && selection !== null) {
+      const range = document.createRange();
+      range.setStartBefore(first);
+      range.setEndAfter(last);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    changed(readBox(root), false);
+    return true;
   }
 
   function expand(chip: HTMLElement): void {
@@ -827,7 +1119,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     setNote(null);
     dropSave();
     (now && onSendNow !== undefined ? onSendNow : onSend)({ parts: clean.parts, cursor: 0 });
-    const waiting = endBrowse(browse.current?.index ?? null) ?? { parts: [], cursor: 0 };
+    flushEdits(browse.current === null ? null : (browse.current.list[browse.current.index] ?? null));
+    const waiting = endBrowse() ?? { parts: [], cursor: 0 };
     if (draftText(waiting.parts).trim() === '' && stash !== null && !sendKeepsStash) {
       show({ parts: [...stash], cursor: unitsOf({ parts: [...stash], cursor: 0 }).length });
       onStash(null);
@@ -835,7 +1128,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   }
 
   const box = useKeyPart('Prompt box', {
-    'prompt.send': () => (search !== null ? pickSearch(searchSelected) : menuOpen ? pick(selected, true) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : send()),
+    'prompt.send': () => (search !== null ? pickSearch(searchSelected) : menuOpen ? pick(selected, true) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : touchFirst() ? false : send()),
     'prompt.menuDown': () =>
       search !== null ? setSearch({ ...search, selected: Math.max(-1, searchSelected - 1) }) : menuOpen ? setSelected((index) => Math.min(rows.length - 1, index + 1)) : mentionOpen ? moveMention(1) : argOpen ? moveArg(1) : recall(1),
     'prompt.search': () => (search === null ? openSearch() : undefined),
@@ -845,12 +1138,12 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       if (root === null) return;
       const current = readBox(root);
       if (draftText(current.parts).trim() === '') return unstash();
-      if (browse.current !== null) browse.current.edits.delete(browse.current.index);
-      const waiting = endBrowse(null);
+      forget();
+      const waiting = endBrowse();
       onStash(current.parts);
       show(waiting ?? { parts: [], cursor: 0 });
     },
-    'prompt.complete': () => (search === null && menuOpen ? pick(selected, false) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : false),
+    'prompt.complete': (event) => (search === null && menuOpen ? pick(selected, false) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : event.target === editor.current ? undefined : false),
     'prompt.slash': () => false,
     'prompt.mention': () => false,
     'prompt.pasteFiles': () => {
@@ -906,8 +1199,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       const browsing = browse.current;
       if (current !== null && draftText(current.parts).trim() !== '' && (browsing === null || !sameText(current, browsing.list[browsing.index]?.parts ?? []))) onUnsent(current);
       if (browsing !== null) {
-        browsing.edits.delete(browsing.index);
-        const waiting = endBrowse(null);
+        forget();
+        const waiting = endBrowse();
         if (waiting !== null) return display(waiting);
       }
       show({ parts: [], cursor: 0 });
@@ -974,6 +1267,10 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           onInput={typed}
           onMouseMove={(event) => hoverText(event.clientX, event.clientY)}
           onMouseLeave={() => setHotPath(null)}
+          onScroll={() => {
+            const shown = editor.current === null ? null : caretShown(editor.current);
+            if (shown !== null) follow.current = shown;
+          }}
           onBeforeInput={(event) => {
             const type = (event.nativeEvent as InputEvent).inputType;
             if (type === 'historyUndo' || type === 'historyRedo') {
@@ -981,6 +1278,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
               step(type === 'historyUndo' ? -1 : 1);
             }
           }}
+          onCopy={(event) => copyOut(event, false)}
+          onCut={(event) => copyOut(event, true)}
           onPaste={(event) => {
             event.preventDefault();
             const text = lineFeeds(event.clipboardData.getData('text/plain'));
@@ -997,8 +1296,10 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           onDragOver={(event) => {
             if (onAttach !== undefined && event.dataTransfer.types.includes('Files')) event.preventDefault();
           }}
+          onDragStart={(event) => dragOut(event.nativeEvent)}
+          onDragEnd={() => (dragged.current = null)}
           onDrop={(event) => {
-            if (event.dataTransfer.files.length === 0) return;
+            if (dropIn(event.nativeEvent) || event.dataTransfer.files.length === 0) return;
             event.preventDefault();
             attach([...event.dataTransfer.files]);
           }}
@@ -1039,6 +1340,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
         )}
       </div>
       {recalled?.unsent === true && <span data-testid="unsent-mark" className="font-mono text-[11px] text-acc2">unsent</span>}
+      {entryDevice(recalled) !== null && <DeviceMark device={entryDevice(recalled) as string} />}
       {(readOnly ?? note) !== null && <span className="font-mono text-[11.5px] text-faint">{readOnly ?? note}</span>}
     </div>
   );

@@ -1,0 +1,292 @@
+html,
+body {
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+[data-testid='window'] {
+  padding-right: max(0.5rem, env(safe-area-inset-right));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-left: max(0.5rem, env(safe-area-inset-left));
+}
+
+[data-testid='window']:not([data-merged]) {
+  padding-top: env(safe-area-inset-top);
+}
+
+@media (max-width: 599.98px) {
+  [data-testid='window'] > div > aside[data-testid='sidebar'] {
+    display: none;
+  }
+}
+
+[data-screen] [data-testid='rail-overlay'] {
+  left: 0;
+  padding-left: 0;
+}
+
+[data-screen] [data-testid='rail-overlay'] > [data-testid='rail'] {
+  width: 100% !important;
+}
+
+[data-layout='one'] [data-chat-view] :is(.px-6, [data-testid='chat-scroll']) {
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
+}
+
+[data-layout='one'] [data-chat-view] .min-w-\[800px\] {
+  min-width: 0;
+}
+
+[data-layout='one'] [data-testid='chat-header'] {
+  padding-right: 0.5rem;
+  padding-left: 0.5rem;
+}
+
+[data-layout='one'] [data-testid='chat-header-items'] {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+[data-layout='one'] [data-testid='chat-header-items'] > * {
+  flex: none;
+}
+
+[data-layout='one'] [data-testid='chat-header'] > :not([data-testid='chat-header-items']) {
+  display: none;
+}
+
+[data-layout='one'] [data-testid='chat-header-items'] button {
+  min-width: calc(36px * var(--unzoom, 1));
+}
+
+[data-layout='one'] [aria-label='Transcript view'] button {
+  padding-inline: 0.5rem;
+}
+
+[data-layout='one'] [data-testid='diff-chip'] {
+  white-space: nowrap;
+}
+
+[data-layout='one'] [data-testid='turn-footer'] [aria-label='Fork from here'] {
+  gap: 0;
+  font-size: 0;
+}
+
+[data-layout='one'] :has(> [data-testid='prompt-row']) {
+  gap: 0.25rem;
+}
+
+[data-layout='one'] [data-testid='prompt-row'] {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+[data-layout='one'] [data-testid='prompt-row'] > * {
+  flex: none;
+}
+
+[data-layout='one'] [data-testid='prompt-row'] button {
+  padding-inline: 0.375rem;
+}
+
+[data-layout='one'] :is([role='dialog'][aria-modal='true'], [data-testid='delete-confirm']) {
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+[data-layout='one'] [role='menu'] {
+  max-width: calc(100vw - 8px);
+}
+
+[data-layout='one'] [data-testid='page-notices'] {
+  top: calc(env(safe-area-inset-top) + 56px);
+  right: 0.5rem;
+  bottom: auto;
+  left: 0.5rem;
+  max-width: none;
+}
+
+[data-layout='one'] [data-testid='page'] {
+  overflow-x: auto;
+}
+
+[data-layout='one'] [role='toolbar'][aria-label='Git toolbar'] {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+[data-layout='one'] [role='toolbar'][aria-label='Git toolbar'] > div {
+  flex: none;
+  min-width: auto;
+}
+
+[data-layout='one'] table:has(> tbody > [data-testid='storage-row']) {
+  min-width: 50rem;
+}
+
+[data-layout='one'] [data-testid='search-results'] :is(table, thead, tbody) {
+  display: block;
+}
+
+[data-layout='one'] [data-testid='search-results'] thead {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+[data-layout='one'] [data-testid='search-results'] tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+[data-layout='one'] [data-testid='search-results'] thead tr {
+  flex-wrap: nowrap;
+}
+
+[data-layout='one'] [data-testid='search-results'] th {
+  flex: none;
+  width: auto;
+  white-space: nowrap;
+}
+
+[data-layout='one'] [data-testid='search-result'] > td:nth-child(2) {
+  order: -1;
+  flex-basis: 100%;
+  max-width: none;
+}
+
+[data-layout='one'] [data-testid='search-result'] > td:is(:nth-child(5), :nth-child(6), :nth-child(7), :nth-child(8)) {
+  display: none;
+}
+
+[data-layout='one'] [data-testid='inbox-row'] {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+}
+
+[data-layout='one'] [data-testid='inbox-row'] > .w-40 {
+  flex: 1 1 8rem;
+  width: auto;
+}
+
+[data-layout='one'] [data-testid='inbox-text'] {
+  flex-basis: 50%;
+}
+
+[data-layout='one'] [data-testid='prompt-project'] {
+  flex-shrink: 1;
+}
+
+[data-layout='one'] [data-testid='devices-page'] [class*='grid-cols-[repeat('] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (pointer: coarse) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  [data-layout='two'] [data-chat-view] .min-w-\[800px\] {
+    min-width: 0;
+  }
+
+  .btn,
+  .strip-button {
+    min-height: calc(44px * var(--unzoom, 1));
+  }
+
+  .btn.px-0,
+  .strip-button,
+  .phone-hit {
+    min-width: calc(44px * var(--unzoom, 1));
+  }
+
+  .phone-hit {
+    min-height: calc(44px * var(--unzoom, 1));
+  }
+
+  [role='option'][data-session] {
+    height: calc(44px * var(--unzoom, 1));
+  }
+
+  .module-head {
+    min-height: calc(44px * var(--unzoom, 1));
+  }
+
+  [role='menu'] {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  [role='menu'] [role^='menuitem'] {
+    min-height: calc(44px * var(--unzoom, 1));
+  }
+
+  [role='menu'] [role='group'] [role^='menuitem'] {
+    min-width: calc(44px * var(--unzoom, 1));
+  }
+
+  .chip {
+    min-height: calc(36px * var(--unzoom, 1));
+  }
+
+  [data-testid='prompt-row'] .btn {
+    min-height: 0;
+  }
+
+  [data-testid='prompt-box'] [role='option'] {
+    min-height: calc(44px * var(--unzoom, 1));
+    padding-block: 0.75rem;
+  }
+
+  [data-testid='top-module'] label {
+    min-height: calc(44px * var(--unzoom, 1));
+  }
+
+  :is([data-testid='chat-header-items'], [data-testid='prompt-actions'], [data-testid='turn-footer']) button,
+  [aria-label='New Session here'] {
+    min-width: calc(44px * var(--unzoom, 1));
+    min-height: calc(44px * var(--unzoom, 1));
+  }
+
+  [data-testid='prompt-row'] button {
+    min-height: calc(36px * var(--unzoom, 1));
+  }
+
+  :is([aria-label='Side chat'], [aria-label='Attach files']) {
+    min-height: calc(44px * var(--unzoom, 1));
+  }
+
+  [data-testid='chat-header'],
+  [role='group'][aria-label='Transcript view'] {
+    height: auto;
+  }
+
+  [data-testid='chat-header'] {
+    min-height: 3rem;
+  }
+}
+
+@media (hover: none) {
+  :is([class~='group-hover:opacity-100'], [class~='group-hover/out:opacity-100'], [class~='group-hover/code:opacity-100']) {
+    opacity: 1;
+  }
+
+  [class~='group-hover:visible'] {
+    visibility: visible;
+  }
+
+  .tab[aria-selected='true'] .tab-close {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

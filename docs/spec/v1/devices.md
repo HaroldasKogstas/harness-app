@@ -1,0 +1,365 @@
+# Devices
+
+The Devices let the user see and control the Sessions of his PCs from his other PCs and from his phone, through his private Tailscale network (item 16). This file gives the model, the identity of a Device, the network rules, pairing, signed requests, remote sessions, the shares and the access rules, the path rule, the limits, and the threats with what stops each one. The decision is in [ADR 0014](../../adr/0014-devices.md). The remote window and its frame rules are in [Remote window](remote-window.md), the link between two PCs is in [Device link](device-link.md), the UI on a PC is in [Devices UI](devices-ui.md), and the phone app is in [Android app](android-app.md).
+
+- The code: `protocol/src/devices.ts` (the contract: the forms, the messages, and the settings), `protocol/src/remote-access.ts` (the access tables), and `server/src/devices/` (the identity, the trust store, pairing, signed requests, the device listener, remote sessions, the gate, the path rule, and the Tailscale calls).
+- All names, addresses, IDs, and keys in this file are made up.
+
+Sources: the request of the user that his PCs and his phone see and control the Sessions of each other over his Tailscale network; the architecture of the device batch; [ADR 0014](../../adr/0014-devices.md); the real path test through `tailscale serve` (the Tailscale client of December 2026); the security review of the device batch.
+
+## Model
+
+- **Device:** a PC that runs the Harness, or a phone that runs the phone app. Each Device has a Device ID, a name, a kind (`pc` or `phone`), an icon, a color, and a key pair.
+- **Pairing:** two Devices pair one time with a pairing code. After that, they trust each other.
+- **Home Device:** a Session runs on the Device that holds its Project files. It never moves.
+- **Remote window:** another Device shows a Session in the UI of its home Device, loaded from the home Device. So the UI and the engine server of one view always come from the same build.
+- **Shares:** the home Device decides what each paired Device can do.
+- Not in v1: a Session that runs on the phone, a move of a Session to another Device, and a sync of transcripts.
+
+## Device ID and key
+
+- At the first start of the device link, the engine server makes the Device ID with `randomUUID()` and an ECDSA P-256 key pair. It writes both into the file `device-key` of the data folder: `{"v":1,"deviceId":"<ID>","key":"<PKCS#8 DER in base64>"}`.
+- The file gets the rights of the `token` file: only the user of the PC can read it. A new file gets the rights while it is still empty, and then the key.
+- The public key travels as SPKI DER in base64.
+- An unreadable or broken key file stays as it is, and the link shows an error. The user moves the file away by hand. Then the Harness makes a new ID and key, and each Device pairs again.
+- The phone app makes its own Device ID and key in the same forms ([Android app](android-app.md)).
+
+**The Device ID is random. It is not made from the key.** The trust store of each paired Device binds the ID to the key:
+
+- The trust store gets an ID with its key only from a pairing that proved the pairing code, or from `device-added` of a trusted PC, which waits as `pending` for the yes of the user. The proof of a pairing covers the whole card, so it covers the ID and the key together.
+- Each check after the pairing reads the key from the trust store by the ID. A signed request names only the ID, and the receiver checks the signature with the stored key, never with a key that the request carries. So an ID alone gives nothing. `/device/hello` gives it to each node of the tailnet.
+- The trust store never changes the key of a known ID while that Device is `trusted` or `pending` ([Known ID with another key](#known-id-with-another-key)). `device-added` never changes a known Device.
+- The ID and the key are made together, and they are lost together: a new key file has a new ID. So a hash of the key would add no check that the store does not make already. The random ID keeps one short form (a UUID) in each message, table, and window ID.
+
+## Network
+
+- **Device listener:** a second HTTP listener of the engine server, on `127.0.0.1:<devicePort>` (the hand-edit key `devicePort`, default 47810). It runs only while `devices.enabled` is true (default false).
+- **Tailscale Serve:** when the device link turns on, the engine server runs `tailscale serve --bg --yes --https=47811 http://127.0.0.1:<devicePort>`. tailscaled then gives the listener to the tailnet with HTTPS and a real certificate. The call needs no elevation.
+- **Public origin:** `https://<own tailnet name>:47811`, such as `https://desk-pc.demo-net.ts.net:47811`. The `Host` header of each request through Serve holds the port.
+- The device link owns the tailnet port 47811 of the PC. A start replaces an entry on that port.
+- **Start faults:** when Tailscale is not installed, does not run, or is logged out, when the tailnet has no HTTPS, when the device port is taken, or when the serve call fails, the link goes to `error` with the reason in plain words, and no listener runs.
+- Nothing of the Harness listens on another address. No firewall rule, no UPnP, no Funnel, and no relay of the Harness. The main listener of the engine server and its checks stay as they are.
+- All Tailscale calls go through `server/src/devices/tailscale.ts`: `status --json`, the serve call, `serve status --json`, and `serve --https=47811 off`. Each call has an argument list and a hidden console.
+- **Test instances:** with `HARNESS_DATA_DIR` set, the engine server uses a fake Tailscale with the origin `http://127.0.0.1:<devicePort>`, and two test instances pair over `127.0.0.1`. The dev-only switch `HARNESS_DEV_REAL_TAILSCALE=1` gives a test instance the real Tailscale for the phone bench. That test instance then takes the tailnet port 47811 of the PC.
+
+### The serve entry
+
+- **Ours:** an entry is ours only when the serve status holds exactly this: TCP port 47811 with only `HTTPS: true`, one Web entry `<host>:47811`, and in it only the handler `/` with only `Proxy: http://127.0.0.1:<devicePort>`.
+- **Stop:** each ordered stop (the switch off, Quit, a restart of the engine server, or a Full restart) reads `serve status --json` first. It runs `serve --https=47811 off` only for an entry that is ours. Another entry stays, and the log gets `device-unserve-failed`. Before the engine server tells the Session host to quit or restart, it waits up to 10 seconds for the stop.
+- **Stale entry:** the Session host stops the engine server with a kill, and a kill leaves the entry. So a start of the engine server with the link off removes a stale entry that is ours (`device-stale-serve-removed`). A start with the link on replaces it.
+
+### Warm-up
+
+- After the serve call, the link stays `starting` with the note "Tailscale gets the certificate of this PC. The first time can take a minute."
+- The engine server asks its own public origin for `/device/hello` each 3 seconds, with 15 seconds for each try, for up to 120 seconds. The first answer 200 with the own Device ID turns the link `on`. After 120 seconds, the link turns `on` anyway, and the log gets `device-warm-timeout`.
+- A pairing offer opens only in `on`. A turn-off during the warm-up works at once.
+- Reason: in the real test, the first HTTPS request to the own name took about 54 seconds, most likely for the first certificate of the PC. Each later request took 1 ms.
+
+### Checks of each request
+
+The device listener checks each request in this order. A refusal answers `{error}` with its status.
+
+1. **Host:** exactly `127.0.0.1:<port>`, `localhost:<port>`, or the own public host with its port, compared in lower case. `X-Forwarded-Host` does not count. So DNS rebinding fails.
+2. **Owner:** when the request has `Tailscale-User-Login`, the value must be the login of the owner of the PC (`User[Self.UserID].LoginName` of `tailscale status --json`). Else 403. Serve puts the real login into this header, and it replaces a value that the client sends. A request with no such header passes, because a request on the loopback port has none. A local process can send any value to the loopback port, so the header is never a proof, and the owner check is only defense in depth.
+3. **Path:** it starts with one `/`.
+4. **Origin:** for each request that is not GET or HEAD, no `Origin`, the loopback origin `http://127.0.0.1:<port>`, or the own public origin.
+5. **Route and method.**
+6. **Rate:** the pairing paths allow 30 calls a minute for the whole listener (429).
+7. **Size:** a body of at most 64 KB (413).
+8. **Proof:** a signed request, or the cookie of a remote session.
+
+An upgrade gets the Host, Origin, and Owner checks first, then its route and its proof. Node limits the headers to 16 KB, the time for the headers to 10 seconds, and the time for a request to 30 seconds. A client error destroys the socket.
+
+### Routes
+
+| Route | Proof | What it does |
+|---|---|---|
+| `GET /device/hello` | None | `{app: "harness", v: 1, deviceId, name, kind, pairing}`. `pairing` tells whether an offer is open. It never gives the code. |
+| `POST /device/pair/start` | None | [Pairing](#pairing) |
+| `POST /device/pair/finish` | None | [Pairing](#pairing) |
+| `POST /device/ticket` | Signed | [Tickets](#tickets) |
+| `GET /device/enter` | A ticket | [Enter](#enter) |
+| `GET /phone` and the paths under it | None | The phone page and the app, GET and HEAD only ([Android app](android-app.md)) |
+| `/device/link` (upgrade) | Signed | The link between two PCs ([Device link](device-link.md)) |
+| `GET /device/alerts` | Signed | The Alerts of a phone, as a long poll ([Alerts for a phone](device-link.md#alerts-for-a-phone)) |
+| `POST /device/search` | Signed | A search in the Sessions of this PC ([Search across Devices](search-and-stats.md#search-across-devices)) |
+| `GET /device/settings` | Signed | The settings for a copy to another PC ([Copy settings from another PC](settings-and-keys.md#copy-settings-from-another-pc)) |
+| The UI, `/ws/<name>`, and the media routes | Remote session | [What a remote session gets](#what-a-remote-session-gets) |
+
+- Another area can add a route. Its route is signed, and its handler checks the shares in effect of the Device (`sharesFor`) at each request.
+- Each answer of a `/device/` route has `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
+- No log holds the value of `Tailscale-User-Login`, `Tailscale-User-Name`, `Tailscale-User-Profile-Pic`, or `X-Forwarded-For`. A refusal logs only the path, the status, and a fixed reason.
+
+## Pairing
+
+Protocol version 1. Device A shows the code, and Device B joins: the engine server of PC B, or the phone app. Each text is UTF-8. Base64 is the standard alphabet with padding.
+
+1. **Offer:** the user clicks "Code for a PC" or "Code for a phone" on A. A makes a pairing code: 60 random bits as 12 characters of the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, shown as `XXXX-XXXX-XXXX`. One offer at a time. It ends after 10 minutes, at its first success, after 5 wrong proofs, or with Cancel. A phone offer also gives the address of its QR code: `<public origin>/phone#<code with dashes>`.
+2. **Code:** B makes the typed code plain: upper case, no spaces, no dashes, `I` and `L` as `1`, and `O` as `0`. The plain code has 12 characters of the alphabet.
+3. **Hello:** B calls `GET /device/hello`. B stops when `app` is not `harness`, when `v` is not 1, when the ID is its own, or when `pairing` is false.
+4. **Start:** `POST /device/pair/start` with `{"v":1}` gives `{"nonce":"<32 random bytes in base64>"}`. A nonce is good for one finish, for 2 minutes. An offer has at most 20 open nonces (429).
+5. **Key:** `key = HKDF-SHA256(ikm = the plain code as ASCII, salt = the 32 bytes of the nonce, info = "harness-pair-v1", length = 32)`.
+6. **Card:** the card of B has the keys `deviceId, name, kind, icon, publicKey, origin`.
+   - `deviceId`: a UUID in lower case. `name`: 1 to 64 characters, with no white space at the start or the end and no control character (U+0000 to U+001F, U+007F to U+009F, U+2028, U+2029). `kind`: `pc` or `phone`. `icon`: `[a-z0-9][a-z0-9-]{0,39}`. `publicKey`: SPKI DER of a P-256 key in base64, at most 200 characters. `origin`: the public origin of a PC (`https://<name>:<port>`, with no path), or `null` for a phone.
+   - `canonical(card)` is the JSON text of an object with exactly these keys in this order, with no white space, as `JSON.stringify` writes it: `"` and `\` get a backslash, and `/` and each other character stay as they are. Example: `{"deviceId":"5d0c8a4e-3c1b-4f7a-9d2e-1a2b3c4d5e6f","name":"travel-laptop","kind":"pc","icon":"laptop","publicKey":"MFkw...","origin":"https://travel-laptop.demo-net.ts.net:47811"}`.
+7. **Finish:** `POST /device/pair/finish` with `{"v":1,"nonce":"<nonce>","device":<card of B>,"proof":"<base64 of HMAC-SHA256(key, canonical(card of B))>"}`.
+8. **Checks of A, in this order:** the form (400); an open offer (403); a known nonce that is not too old, which A deletes at once (403); a card that is not A itself (400); a P-256 key (400); the kind of the offer (409); an origin for a PC (400); then the proof, in constant time (403, and one wrong proof). No check before the proof uses a try or tells a secret.
+9. **Answer of A:** A stores B as `trusted` ([Known ID with another key](#known-id-with-another-key)) and ends the offer. It answers `{"device":<card of A>,"proof":"<base64 of HMAC-SHA256(key, canonical(card of A) + "|" + publicKey of B)>"}`. `publicKey of B` is the exact text that B sent. A sends its proof only after B proved the code, so a fake A or a relay learns nothing.
+10. **Checks of B:** the proof of A, in constant time, and a card of A with the Device ID of the hello, the kind `pc`, an origin, and a P-256 key. Then B stores A as `trusted`.
+
+- A PC tells its trusted PCs about a new Device with `device-added`. They store it as `pending`, and the user approves it there with one click. A pending Device has no access ([Device link](device-link.md)).
+- **Remove:** the Device goes to `removed` at once. Its remote sessions and its links end, and the trusted PCs get `device-removed`.
+
+### Known ID with another key
+
+- A pairing with a Device ID that the trust store holds as `trusted` or `pending` with another key gets 409: "This Device is paired with another key. Remove it first, then pair again." The row stays as it is. A joining PC shows the same text when the card of the other PC breaks this rule.
+- A pairing with a known ID and the same key writes the new card (name, kind, icon, origin) and makes the Device `trusted`. So a code also approves a pending Device.
+- A pairing with a `removed` ID and a valid code is a new pairing. The store writes the new key, the card, and the time of the pairing. It resets the shares of the Device to the defaults, and it clears the address, the version, and the last seen time. An older `device-removed` of another PC does not undo it, because the removal is older than the pairing ([Device link](device-link.md)).
+- Reason: a legitimate key changes only with a new key file, and then the ID changes too. So another key for a known ID means another party or a fault. The user decides with Remove.
+
+## Signed requests
+
+Version 1. The device link between PCs, the ticket call, and the phone app use them.
+
+- **Headers:**
+  - `x-harness-device`: the Device ID of the sender.
+  - `x-harness-time`: milliseconds since 1970, 1 to 16 digits.
+  - `x-harness-nonce`: 16 random bytes in base64url with no padding (22 characters).
+  - `x-harness-signature`: ECDSA P-256 with SHA-256, DER, in base64, at most 200 characters.
+- **Signed text:** these 7 lines, joined with `\n`, with no line end at the end:
+  1. `harness-device-v1`
+  2. the method in upper case
+  3. the path with the query, exactly as in the request line
+  4. the time
+  5. the nonce
+  6. the SHA-256 of the body bytes in lower case hex (of an empty body for GET and for an upgrade)
+  7. the Device ID of the receiver
+- **Checks of the receiver, in this order:** the four headers (401); their forms (401); a `trusted` Device (403); a time within 120 seconds of its own clock (401); a signature that fits the stored key (403); a new nonce for this Device (403).
+- The receiver keeps each used nonce for 5 minutes, at most 20,000, and it refuses each request while the store is full (403). It stores a nonce only after the signature holds, so nobody fills the store with no key.
+- A WebSocket upgrade sends the same headers.
+- Each request of the engine server to another Device has `redirect: 'error'` and a time limit, and it reads the answer with a size limit ([Limits](#limits)).
+
+## Remote sessions
+
+A remote session is the login of a remote window: a cookie that lets one Device show the UI of this PC. The word session here does not mean a Session.
+
+### Tickets
+
+- `POST /device/ticket` (signed) with `{window, hostOrigin, onBehalfOf?}` gives `{ticket, expires, window}`.
+- `window`: a name of 1 to 80 characters of `A-Za-z0-9._-`. The answer gives the window ID `remote:<Device ID>:<name>`, with the Device of the session.
+- `hostOrigin`: the origin of the page that frames the remote window, or `null` for a top-level window (the phone app). It must be a loopback origin (`http://127.0.0.1:<port>` or `http://localhost:<port>`: the own window of the viewing PC) or the origin of a trusted PC. Else 403.
+- `onBehalfOf`: a trusted PC asks for a Device that this PC trusts too, such as the phone that shows the first PC. Only a PC can ask so. The session belongs to the named Device, and its shares are the shares of both Devices: a share is on only when it is on for both.
+- The Device needs the share `sessions` (403).
+- A ticket is 32 random bytes in base64url, for one use, for 60 seconds. At most 200 tickets are open (429).
+
+### Enter
+
+- `GET /device/enter?ticket=<ticket>&next=<path>`. The first use ends the ticket. A wrong, used, or old ticket gets 403.
+- `next` must be a path of the same origin: it starts with one `/`, does not start with `//`, has no `\` and no white space, and has at most 2000 characters. Else 400. No `next` means `/`.
+- A valid cookie for the same Device, the same `via`, and the same host origin stays. The answer is only a 303 to `next`.
+- Else the listener makes a new remote session. It sets the cookie `harness_remote` with 32 random bytes in base64url: `HttpOnly; Path=/; Max-Age=2592000`, with `SameSite=None; Secure; Partitioned` on the public host, else `SameSite=Lax`. The answer is a 303 to `next`.
+- The table `remote_sessions` keeps only the SHA-256 of the cookie, with the Device, the `via` Device, the host origin, and the times. It writes the time of use at most one time an hour.
+
+### What a remote session gets
+
+- The UI files (`/`, `/index.html`, and `/assets/`), the socket `/ws/<name>`, and the media routes, each under the [access rules](#access-rules).
+- The UI files get the CSP of the engine server with `connect-src 'self'`, the `frame-src` list of the trusted PCs, and `frame-ancestors` with exactly the host origin of the session (or `'none'`).
+- The socket path holds the window name, because the window ID comes from the session and the path: `remote:<Device of the session>:<name>`. The server ignores `?window=`. `/ws` with no name, or a name with a colon, a slash, or 81 characters, gets 400.
+- A message on a remote socket has at most 32 MB.
+- **No front:** the engine server ignores `front` of `open-session` and `tab-page` from a remote socket. A remote window never brings a window of this PC to the front.
+- **One hop:** a session with a `via` Device cannot ask for a ticket. `device-ticket` gets "Open it from the first window.", and `open-remote` gets `remote-refused`.
+
+### End
+
+- A remote session ends when its Device is removed, when the share `sessions` goes off for it or for its `via` Device, when the device link goes off, and after 30 days with no use. Its sockets close with 4403 "The remote session ended." At a turn-off of the link, the text is "The device link is off."
+- Each socket keeps the shares of its connect. When the shares in effect change, the engine server closes the socket with 4409 "The shares changed.", and the UI connects again with the new shares.
+- A remote session stays over a restart of the engine server and during the warm-up.
+
+## Shares
+
+| Share | What it gives the other Device |
+|---|---|
+| `sessions` | See the Sessions, the Projects, and the chats. A remote window needs it: with `sessions` off, a Device gets nothing. |
+| `control` | Send Prompts and answers; start, stop, rename, fork, and delete Sessions; and each Claude run with no Session. This is full access to the PC: an agent that gets a Prompt can read each file and run each command. |
+| `terminal` | Terminal Tabs, shell commands, the Start command of a Project, and the custom commands of the Git page. |
+| `git` | The Git page, with its changes to the Projects, such as checkout, pull, and discard. It also shows the GitHub notices and the GitHub facts of the account of the user, for all his Repos. |
+| `files` | File and picture previews, attachments, and the Storage page. |
+| `search` | The Search page. |
+| `stats` | The usage, the limits, and the Stats page. |
+| `settings` | Read and change the settings, except the keys of [the first question](#three-questions) and the programs and folders of the [Extension settings](#extension-settings). |
+| `prompts` | The Drafts and the Prompt history, also for Arrow Up on other Devices. |
+| `plugins` | The plugins, skills, MCP servers, and commands. |
+| `devices` | Approve, remove, and rename Devices. |
+
+- **Defaults:** each share is on, except `devices` for a phone.
+- **Store:** the settings key `devices.shares` holds the global switches: what this Device gives to each paired Device. The `shares` column of a Device holds only the switches that differ for it.
+- **In effect:** the switch of the Device, else the global switch, else on. A global `devices` switch never gives a phone `devices`: only the own switch of the phone can.
+- **Only at the Device itself:** the share switches, the device link switch, and pairing change only on the Device that gives the shares, never from a remote window. So a paired Device cannot give itself more.
+- Approve from a remote window needs each share.
+
+## Access rules
+
+`protocol/src/remote-access.ts` holds one table for each kind of request. `Access` is a share, `window` (the state of the own window, allowed with `sessions`), or `never`.
+
+| Table | What it covers |
+|---|---|
+| `remoteAccess` | Each client message kind. Its type is `Record<ClientMessage['type'], Access>`, so the compiler demands a row for each new kind. |
+| `serverAccess` | Each server message kind. A kind with no row is never sent to a remote window. |
+| `extensionAccess` | For each Extension: the share of its watches, the share of its calls, and the rows of single actions (`actions`) and of named data (`data`). An unknown Extension needs `control`. |
+| `fieldAccess` | An input field of an action that needs another share, such as `globalName` and `globalEmail` of the Git page action `setRepoSettings` (`control`: they change the global git config of the PC). |
+| `settingAccess` | The settings keys with another share than `settings`. |
+| `extensionSettingAccess` | Each settings key of each built-in Extension ([Extension settings](#extension-settings)). |
+| `remoteRoutes` | The routes of a remote session. Each other route is `never`. |
+
+- **Before the handler:** the device listener checks each client message of a remote socket against the table, with the shares in effect at that moment. It checks each route the same way.
+- **Out:** each server message passes `serverAccess`. The snapshot of a remote window has empty values for what is off, and `remote: {device, viewer, shares}`, so the UI hides what is off.
+- **Refused:** the message gets `remote-refused {kind, share, text}`. The text names the share with its label: "<name of the home Device> does not share Git with this Device." A message that no share allows gets "This needs the Harness window on <name of the home Device>." A call or a watch of an Extension also gets its error, so the UI does not wait. The socket stays.
+- **Never from a remote window:** the share switches, the device link switch, and pairing; the actions that open a program or a window on the PC (Explorer, Rider, a merge tool); `attach-path`; windows and presets; builds and updates; Quit and shutdown; the sign-in dialogs; the settings keys that the first question makes `never`; and a program, a path, or a folder in the [Extension settings](#extension-settings).
+- **Tabs:** a message that names a Tab must name a Tab of its own window.
+
+### Three questions
+
+Each new row answers these questions.
+
+1. **Settings:** "Does the key turn off an ask, or change a text or a command that the Harness later sends or runs by itself?" Then the key needs `control`, or it is `never`.
+   - `never`: `devices`, `riderPath`, `defaultPermissionMode`, and `fileLinkPrompt`.
+   - `control`: `keepGoingPrompt`, `promptTemplates`, and `harnessCommands`.
+   - Also: `defaultShell` needs `terminal`, and `extensions` needs `plugins`.
+   - The hand-edit keys (`port`, `pipeName`, `claudeFolder`, and `devicePort`) are not on the Settings page, so no socket changes them.
+2. **Claude runs:** "Does it make Claude run and spend plan usage?" Then it needs `control`. Now: the Side chat (`side-ask`), the Git page actions `messageFromClaude`, `explainWithClaude`, and `reviewPrompt`, and the Search actions `agentFind` and `agentStop`. The made names of Sessions have no client trigger.
+3. **Named data:** "Does this data show facts of another share than the share of its watch?" Then the data gets that share. Now: `git` of `diff-review` and `git` of `status-line` need `git`, and `mcp` of `session-rail` needs `plugins`. `environment` of `session-rail` stays `sessions`, because the Session list shows the worktree and the branch of each Session too.
+
+### Extension settings
+
+The settings of the Extensions are one settings key (`extensionSettings`), and a change sends the whole value. So a remote window can change a view option of an Extension, such as the file list mode of the Git page, but not a program or a folder:
+
+- The engine server compares the new value with the current value. Each Extension key that the change adds, changes, or removes is a changed key.
+- Each changed key takes its row of `extensionSettingAccess`. The change needs the strongest: `never` before `control` before `settings`. An Extension or a key with no row is `never`.
+- `settings`: a key that changes a view, or the default of a choice that a dialog shows before the action runs.
+- `control`: a key that makes the Harness run something or send a request with no click. Now: `autoFetch`, `pushOnCommit`, and `avatarsFromWeb` of the Git page.
+- `never`: a key that holds a program, a command, a path, or a folder. Now: `externalDiffTools`, `externalMergeTools`, and `repoSourceFolders` of the Git page, and `soundFolder` of the Inbox.
+- A sound pick of the Inbox (`soundPicks`) can be the name of a built-in sound or the path of a file. So a changed pick must be a name (`a-z`, `0-9`, and `-`), else the change is `never`.
+- A walk test (`tools/extension-setting-access.test.ts`) fails when a settings key of a built-in Extension has no row.
+
+## Path rule
+
+A remote window can name a file or a folder in a client message, in an Extension action, or in a route. `server/src/devices/paths.ts` checks each such value before the handler. Tables name each field:
+
+| Table | Fields | Rule |
+|---|---|---|
+| Read | The files and folders that a handler reads, writes, lists, or probes: `/attachment`, `/chat-file`, `/path-preview`, the file parts of a Draft, the places of the Git page actions (such as save, clone, init, worktree, patch, and the commit template), and the sound folders of the Inbox | The full rule, also with `control` |
+| Place | The folder of a new Session, of launch options, of an added directory, of a move, of a Terminal, and of a Start command; the Project keys; and the three folder keys of a page state (`folder`, `worktreeFolder`, `extraFolders`) | With no `control`, the full rule. With `control`, the form, a real drive path, and no closed place. |
+| Repos | The Repo of each Git page action and watch, and `folder` of `/git-blob` | The Repo rule |
+| Inner | A path inside the Repo | The inner form |
+| URLs | A remote URL of the Git page | The URL form |
+| Named | The sound pick of the Inbox actions that list the sounds | A full path gets the full rule. A name passes as a name. |
+
+- **Form:** only `X:\...`, and a slash counts as a backslash. No `\\`, `//`, `\\?\`, or `\\.\`. No colon after the drive (an alternate data stream). No device name (`CON`, `NUL`, `COM1`, `CONIN$`, and the others). No 8.3 name (`~1`). No part that ends with a dot or a space. No wildcard and no control character. At most 1000 characters. `..` normalizes first. The form check comes before any file system call, so a UNC path never sends the NTLM hash of the user.
+- **Full rule:**
+  1. The form.
+  2. No denied name in the path: `.ssh`, `.gnupg`, `.aws`, or `.git`, in any case.
+  3. Lexically inside a root or an open place.
+  4. The real path: no denied name, and inside an open place, or inside a root and not inside a closed place.
+- **Roots:** the Project folders, the worktrees, and the added directories of the Session list, cached for 10 seconds. The home folder, its parents, and a drive root never count as a root.
+- **Open places:** the attachments folder of the data folder, and `%TEMP%\claude`.
+- **Closed places:** the data folder, the Claude folder, and the `AppData` folder of the home folder.
+- **Real path:** the rule walks each part from the drive root with `lstat` and `readlink`, with no `realpath`. Each link target must pass the form, so a junction to a network path never reaches a file system call. At most 40 links. A missing part ends the walk: the rest is new.
+- **Repo rule:** `git rev-parse --show-toplevel`, with fsmonitor off and a 10 second limit, gives the top of the Repo. The answer is cached for 10 seconds, for at most 500 folders. The top must pass the form. It must not be a drive root, the home folder, or a parent of the home folder, and it must not be inside a closed place. Then the folder passes the full rule, or it is the top of a bigger Repo that holds a Project. A folder that is not in a Repo gets the full rule.
+- **Inner form:** a relative path of at most 1000 characters, with no leading slash, no `..`, no denied name, no 8.3 name, no device name, no part that ends with a dot or a space, no `"*<>?|:`, and no control character.
+- **URL form:** an `https`, `http`, `ssh`, or `git` URL with a host that does not start with `-`, or the form `user@host:path`. No `::` (the transports `ext::` and `fd::`), no white space, no backslash, and no `-` at the start. So a remote window cannot give a relative submodule URL.
+- **Bare Repos:** the Git page refuses a bare Repo, because each git call has `safe.bareRepository=explicit` ([Git page](git.md)). So no `.git` folder that a remote window names runs a hook.
+- **Walk test:** `tools/device-path-tables.test.ts` reads the schema of each client message, Extension action, and keyed watch. Each field with a place-like name is in a table, or in the exemption list with its reason.
+- A refused message gets `remote-refused` with "<name of the home Device> shares only the files of its Projects." A refused route gets 403.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| A request body of the device listener | 64 KB (413) |
+| The headers of a request | 16 KB, in 10 seconds; a request in 30 seconds |
+| Pairing calls | 30 a minute for the listener |
+| Open nonces of an offer | 20, each for 2 minutes |
+| Wrong proofs of an offer | 5 |
+| Used nonces of signed requests | 20,000, each kept for 5 minutes |
+| Clock difference of a signed request | 120 seconds |
+| Open tickets | 200, each for 60 seconds |
+| A message on a remote socket | 32 MB |
+| An answer of `/device/hello` (the probe and the warm-up) | 4 KB |
+| An answer of `/device/ticket` | 8 KB |
+| An answer of a pairing call | 64 KB |
+| A remote session | 30 days with no use |
+| The hello probe of the tailnet | 4 seconds, cached for 60 seconds; only untagged peers of the same Tailscale user, only while the link is on |
+| `tailscale status --json` | Cached for 10 seconds |
+
+The engine server reads each answer as a stream and stops at the limit, so a bad peer cannot fill the memory.
+
+## Stores and settings
+
+- **Migration 80:**
+  - `devices`: `device_id`, `name`, `kind`, `icon`, `color`, `public_key`, `origin`, `address`, `state`, `added_at`, `added_by`, `last_seen`, `version`, and `shares`.
+  - `remote_sessions`: `token_hash`, `device_id`, `via_device`, `host_origin`, `created_at`, and `used_at`.
+  - Migration 81 adds the column `used_at` of `tab_windows` for the remote windows ([Remote window](remote-window.md#tabs-of-a-remote-window)). The device link adds migrations 82 and 83 ([Device link](device-link.md)).
+- **Settings:** the key `devices` with `enabled` (false), `name` (null: the host name), `icon` (`desktop`), `color` (null: a color from the Device ID), `shares` (`{}`), and `promptsFromDevices` (true). The hand-edit key `devicePort` (47810).
+- **Files:** `device-key` of the data folder. No key, token, pairing code, cookie, or ticket goes into the repo or into a log. A remote window never gets the pairing code.
+
+## Threats
+
+| Threat | What stops it |
+|---|---|
+| A node of the tailnet with no pairing calls the device listener | Each route except hello, pairing, enter, and the phone page needs a signed request or a remote session. Hello gives no secret. |
+| A web page in a browser of the user calls the loopback port or the public name (DNS rebinding, a form post) | The exact Host check, the Origin check of each write and each upgrade, and no CORS headers. |
+| A page on another `ts.net` name uses the cookie of a remote session | The Origin check of each upgrade, `frame-ancestors` of the session, and a cookie that is bound to its host origin. |
+| A guess of the pairing code | 60 bits; 5 wrong proofs end the offer; 10 minutes; one offer at a time; 20 open nonces; 30 calls a minute. |
+| A fake PC or a relay in a pairing | A sends its proof only after B proved the code. B checks the proof of A, which covers the key of B. |
+| A copy of a signed request | The signature covers the nonce, the time, the method, the path, the body, and the receiver. |
+| A Device ID with no key | Each check uses the stored key. A known ID with another key gets 409. |
+| A stolen cookie | HttpOnly. The store holds only its hash. It is bound to its Device, its `via` Device, and its host origin. It ends with the share `sessions`, a removal, the link off, or 30 days with no use. |
+| Another user of the tailnet | The owner check of `Tailscale-User-Login`. The hello probe goes only to peers of the same user. |
+| A local process sends Tailscale headers | The headers are never a proof. |
+| A paired Device takes more than its shares | The access tables for each message, route, setting, action, field, and named data. A new message kind has no default. The shares change only at the Device itself. 4409 at each change. One hop, with the shares of both Devices. |
+| A paired Device reads files outside the Projects, sends the NTLM hash through a UNC path, or writes a git hook | The path rule: the form before any file system call, the denied names, the closed places, and the real path. |
+| A paired Device runs a program through git (`ext::` or an option-like value) | The URL form. The Git page puts each client value after `--end-of-options` and refuses a bare Repo ([Git page](git.md)). |
+| A paired Device spends the plan usage | Each Claude run needs `control`. |
+| A paired Device changes what the Harness later sends or runs by itself, or gives it a program or a folder | Such settings keys and Extension settings keys need `control`, or they are `never`. |
+| A bad peer sends a huge answer | Each answer is read with a size limit. |
+| The key file leaks | The rights of the token file. The key never goes into the repo. |
+| A serve entry stays after a kill | The next start removes a stale entry that is ours. |
+| A stop removes the serve entry of another program | A stop removes only an entry that is ours. |
+
+### What stays open
+
+- **Control is full access.** An agent that gets a Prompt can read each file and run each command of the PC. The path rule limits only the file routes and the messages of a remote window, not the Engine. The text of the share says so.
+- **Pairing proves the code, not the key.** A party with the code pairs any key that it sends. The code lives 10 minutes and shows only on the screen of the user.
+- **Denial of service:** a node of the tailnet can end an open offer with 5 wrong proofs, or use up the 30 pairing calls of a minute.
+- **Hello is public in the tailnet:** it gives the name, the kind, and the Device ID of the PC to each node.
+- **Half pairing:** when B refuses the card of A (a known ID with another key), A trusts B already. The user removes B on A.
+- **Read marks:** a remote window marks Sessions as read on the home Device.
+- **Remote session rows:** each enter with no valid cookie makes a row, with no cap. A row ends after 30 days with no use.
+- **First certificate:** a join to a PC whose link turned on less than a minute ago can time out.
+- **Network drives:** a Project on a network drive or a UNC path has a real path that is not a drive path, so a remote window cannot read its files.
+- **Login with non-ASCII characters:** Node gives the `Tailscale-User-Login` header as Latin-1, so the owner check refuses such a login. It fails closed.
+
+## Later seams
+
+| Later item | What this design keeps for it |
+|---|---|
+| A Session that runs on the phone | The phone is a Device with a Device ID and a key. A Session needs only a home Device. |
+| A move of a Session to another Device | The home Device is a fact of the Session, not of the UI. |
+| A sync of transcripts | The device link has versioned messages and a share for each stream. |
+| A new key for a Device | Remove and pair again. A key change can come later as a request that the old key signs. |
+| The usage of the other PCs | A new stream of the device link, with the share `stats`. |
+| More than one hop | One hop now. A longer chain needs the shares of each Device in the chain. |
+
+## Check before coding
+
+Each row is a fact that no test confirmed yet, with its fallback.
+
+| Fact | Fallback |
+|---|---|
+| The first HTTPS request after the first `tailscale serve` of a PC takes up to a minute. One real run took 54 seconds; the cause is most likely the first certificate. | The warm-up waits up to 120 seconds, and then the link turns on anyway. |
+| Serve replaces a `Tailscale-User-Login` that a client sends (one real run) | The header is never a proof. |
+| Serve keeps the query string of a WebSocket upgrade (one real run) | The window name is in the path of the socket. |
+| The serve status JSON keeps the form of the Tailscale client of December 2026 | A stop leaves an entry that it cannot read and logs it. The next start of the link replaces it. |
+| `ts.net` is on the public suffix list, so two tailnet names are two sites | The Origin check refuses each other name anyway. |
+| The Android WebView keeps a `Partitioned` cookie in a frame and over a restart of the app | The phone app enters again with a new ticket ([Android app](android-app.md)). |
+| A VPN program on a PC lets Tailscale through | The Devices page names the VPN in its "does not answer" text. |

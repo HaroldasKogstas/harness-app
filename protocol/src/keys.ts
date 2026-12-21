@@ -74,6 +74,7 @@ const coreRows = [
   { action: 'window.save', title: 'Save the window as a shortcut: a window preset and a .lnk file', keys: [], context: 'Whole window', terminal: 'kept' },
   { action: 'sounds.mute', title: 'Mute sounds: mute them until you turn them on, or turn them on', keys: [], context: 'Whole window', terminal: 'kept' },
   { action: 'settings.open', title: 'The Settings page', keys: ['Ctrl+Alt+S'], context: 'Whole window', terminal: 'kept' },
+  { action: 'devices.open', title: 'The Devices page', keys: ['Ctrl+Alt+D'], context: 'Whole window', terminal: 'kept' },
   { action: 'session.rename', title: 'Rename the Session in the label of the active Tab', keys: ['F2'], context: 'Whole window', terminal: 'program' },
   { action: 'session.nextNeedsYou', title: 'Open the next Session that needs you, the longest wait first', keys: ['Ctrl+Shift+F12', 'Alt+Shift+PageDown'], context: 'Whole window', terminal: 'kept' },
   { action: 'sidebar.focus', title: 'Focus the Sidebar, at the row of the Session of the active Tab', keys: ['Alt+1'], context: 'Whole window', terminal: 'program' },

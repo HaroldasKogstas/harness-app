@@ -32,7 +32,7 @@ const line = (sessionId: string, folder: string, uuid: string, parentUuid: strin
 
 const rows = (page: Page): Promise<string[]> => page.getByTestId('search-result').evaluateAll((items) => items.map((item) => item.getAttribute('data-session') ?? ''));
 
-test('filter the Search page by Project and Origin, sort by Size, open "+1 Fork", and see "1 new" when a transcript gets a match', async () => {
+test('filter the Search page by Project and Origin, sort by Last activity and Size, open "+1 Fork", and see "1 new" when a transcript gets a match', async () => {
   const instance = await createTestInstance();
   let harness: HarnessWindow | undefined;
   try {
@@ -58,7 +58,10 @@ test('filter the Search page by Project and Origin, sort by Size, open "+1 Fork"
     const main = page.getByRole('searchbox', { name: 'Main box' });
     await expect(main).toBeFocused();
     await page.keyboard.type('ebra');
-    await expect.poll(() => rows(page), { timeout: 15000 }).toEqual([ids.source, ids.app]);
+    await expect.poll(() => rows(page), { timeout: 15000 }).toHaveLength(2);
+    await page.getByRole('button', { name: /^Last activity/ }).click();
+    await expect(page.getByRole('button', { name: /^Last activity ↓/ })).toBeVisible();
+    await expect.poll(() => rows(page)).toEqual([ids.source, ids.app]);
 
     await page.getByRole('button', { name: '+1 Fork' }).click();
     await expect.poll(() => rows(page)).toEqual([ids.source, ids.fork, ids.app]);

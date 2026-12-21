@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { argsOf, type DiffSpec, type GitPart } from '../../shared.ts';
+import { argsOf, repoPathProblem, type DiffSpec, type GitPart } from '../../shared.ts';
 
 export type ToolsPart = GitPart<never, 'toolRun'>;
 
@@ -46,7 +46,7 @@ export function createTools(git: GitServer): ToolsPart {
         const ext = path.extname(base);
         const stem = base.slice(0, base.length - ext.length);
         const place = async (side: Side): Promise<string> => {
-          if (side !== null && 'file' in side) {
+          if (side !== null && 'file' in side && repoPathProblem(side.file) === null) {
             const full = path.join(folder, side.file);
             if (fs.existsSync(full)) return full;
           }

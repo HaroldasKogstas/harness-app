@@ -4,7 +4,7 @@ import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { compareTextLoose, parseGitDiff, type GitBlob, type GitReadKind, type z } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
-import type { BlobRef, ChangedFile, CommitDetails, DiffSpec, FileDiff, GitPart, RefLabel, TreeEntry } from '../shared.ts';
+import { repoPathProblem, saveTargetProblem, type BlobRef, type ChangedFile, type CommitDetails, type DiffSpec, type FileDiff, type GitPart, type RefLabel, type TreeEntry } from '../shared.ts';
 
 export type CommitPart = GitPart<never, 'commitDetails' | 'changedFiles' | 'fileDiff' | 'tree' | 'fileText' | 'saveFile'>;
 
@@ -130,7 +130,7 @@ function revArg(rev: string): string {
 
 function repoPath(file: string): string {
   const clean = file.replaceAll('\\', '/');
-  if (clean.startsWith('/') || /^[a-z]:/i.test(clean) || clean.split('/').some((part) => part === '..')) throw new Error(`"${file}" is not a path in the Repo.`);
+  if (repoPathProblem(clean) !== null) throw new Error(`"${file}" is not a path in the Repo.`);
   return clean;
 }
 
@@ -424,6 +424,8 @@ export function createCommit(git: GitServer): CommitPart {
 
   async function saveFile({ repo, rev, path: file, to }: { repo: string; rev: string; path: string; to: string | null }) {
     try {
+      const refused = to === null ? null : saveTargetProblem(to);
+      if (refused !== null) return { path: null, error: refused };
       const bytes = await bytesOf(repo, rev, file);
       const target = to ?? path.join(os.tmpdir(), 'harness-git-versions', rev === ':' ? 'index' : revArg(rev).replace(/[^\w.-]/g, '_').slice(0, 40), path.posix.basename(repoPath(file)));
       await fs.promises.mkdir(path.dirname(target), { recursive: true });

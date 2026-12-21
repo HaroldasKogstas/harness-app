@@ -15,6 +15,7 @@
     "./diff-comments": "./src/diff-comments.ts",
     "./crash-loop": "./src/crash-loop.ts",
     "./processes": "./src/processes.ts",
+    "./remote-frame": "./src/remote-frame.ts",
     "./programs": "./src/programs.ts",
     "./draft": "./src/draft.ts",
     "./directives": "./src/directives.ts",
@@ -53,7 +54,10 @@
     "./executables": "./src/executables.ts",
     "./terminal-output": "./src/terminal-output.ts",
     "./terminals": "./src/terminals.ts",
-    "./waits": "./src/waits.ts"
+    "./waits": "./src/waits.ts",
+    "./devices": "./src/devices.ts",
+    "./remote-access": "./src/remote-access.ts",
+    "./settings-copy": "./src/settings-copy.ts"
   },
   "dependencies": {
     "zod": "4.6.7"

@@ -29,6 +29,7 @@ import {
 } from '@harness/protocol/builds';
 import { changelogFile } from '@harness/protocol/changelog';
 import { loadConfig } from '@harness/protocol/config';
+import { keepPhoneApp } from './android.ts';
 import { stopInsidePackage } from './app-package.ts';
 import { harnessIco, harnessInfo, stampHarnessExe, writeAppIcons } from './harness-icon.ts';
 
@@ -394,4 +395,6 @@ if (import.meta.main) {
     process.stdout.write(`Build ${number} is in ${dir}. Build ${current} published after it, so build ${current} is the current build.\n`);
   }
   process.stdout.write('A Session host that runs keeps its build until npm run quit. Then start Harness.exe again.\n');
+  const phone = keepPhoneApp(config.dataDir, process.env);
+  if (phone !== null) process.stdout.write(`${phone}\n`);
 }

@@ -29,6 +29,8 @@ const scrollSaveMs = 400;
 const jumpMargin = 16;
 const pinMs = 2000;
 const lineStep = 40;
+const upInputMs = 500;
+const upKeys = new Set(['PageUp', 'ArrowUp', 'Home']);
 const views = TranscriptViewSchema.options;
 const takenFinds = new Set<number>();
 
@@ -233,7 +235,7 @@ export function ChatView({
   wrap = true,
   commands,
 }: {
-  link: Pick<ChatLink, 'watch' | 'output' | 'jump' | 'scroll' | 'view'> & Partial<Pick<ChatLink, 'detail'>>;
+  link: Pick<ChatLink, 'watch' | 'output' | 'scroll' | 'view'> & Partial<Pick<ChatLink, 'detail'>>;
   renderers?: readonly ChatRendererSpec[];
   turnEnds?: ReadonlyArray<TurnEndItemSpec & { extension: string }>;
   onTurnDiff?: (turn: string) => void;
@@ -266,12 +268,11 @@ export function ChatView({
   wrap?: boolean;
   commands?: readonly MenuCommand[];
 }) {
-  const { chat, jumping, jumpLate, load, find: findHits } = useChat(link, sessionId);
+  const { chat, jumping, jumpLate, load, find: findHits, jump } = useChat(link, sessionId);
   const errorNotice = useMemo(() => (chat === undefined ? null : lastErrorNotice(chat.order.flatMap((id) => chat.rows.get(id) ?? []))), [chat]);
   const focus = chat?.focus ?? null;
   const view = chat?.view ?? 'normal';
   const column = chat?.width === 'full' ? 'max-w-none' : 'max-w-[800px]';
-  const jump = useCallback((target: string) => link.jump(sessionId, target), [link, sessionId]);
   const topRows = (): HTMLElement[] => (content.current === null ? [] : [...content.current.querySelectorAll<HTMLElement>(':scope > [data-row]')]);
   const finder = useFinder(
     findHits,
@@ -356,13 +357,14 @@ export function ChatView({
   );
   const taskActions = useMemo<TaskActions>(
     () => ({
-      open: (task) => (task.toolUseId === null ? callbacks.current.onTasks?.show() : link.jump(sessionId, `item:${task.toolUseId}`)),
+      open: (task) => (task.toolUseId === null ? callbacks.current.onTasks?.show() : jump(`item:${task.toolUseId}`)),
       ...(onTasks === undefined ? {} : { stop: (task) => callbacks.current.onTasks?.stop(task.id) ?? Promise.resolve() }),
     }),
     [link, sessionId, onTasks === undefined],
   );
   const atEnd = useRef(true);
   const lastTop = useRef(0);
+  const upInput = useRef(Number.NEGATIVE_INFINITY);
   const focused = useRef<number | null>(null);
   const unpin = useRef<() => void>(() => {});
   const pinnedFocus = useRef<number | null>(null);
@@ -422,12 +424,16 @@ export function ChatView({
   function onScroll(): void {
     measure();
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(save, scrollSaveMs);
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = undefined;
+      save();
+    }, scrollSaveMs);
   }
 
   function scrollBy(distance: number): void {
     const element = scroller.current;
     unpin.current();
+    if (distance < 0) upInput.current = performance.now();
     if (element !== null) element.scrollTop += distance;
   }
 
@@ -445,7 +451,7 @@ export function ChatView({
     if (element === null || content.current === null) return;
     const top = element.getBoundingClientRect().top + jumpMargin + 1;
     const row = [...content.current.querySelectorAll<HTMLElement>(':scope > [data-row]')].find((item) => item.getBoundingClientRect().bottom > top);
-    if (row?.dataset.row !== undefined) link.jump(sessionId, finalReplyTarget(direction, row.dataset.row));
+    if (row?.dataset.row !== undefined) jump(finalReplyTarget(direction, row.dataset.row));
   }
 
   function pageStep(): number {
@@ -455,12 +461,22 @@ export function ChatView({
   function toEnd(): void {
     const element = scroller.current;
     unpin.current();
-    if (!endLoaded) link.jump(sessionId, endTarget);
+    if (!endLoaded) jump(endTarget);
     atEnd.current = true;
     if (element !== null) element.scrollTop = element.scrollHeight;
   }
 
-  useEffect(() => () => clearTimeout(saveTimer.current), []);
+  const saveLate = useRef(save);
+  saveLate.current = save;
+
+  useLayoutEffect(
+    () => () => {
+      if (saveTimer.current === undefined) return;
+      clearTimeout(saveTimer.current);
+      saveLate.current();
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -471,7 +487,7 @@ export function ChatView({
         atEnd.current = false;
         element.scrollTop += (row.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoomOf(element) + (focus.offset ?? -jumpMargin);
       }
-    } else if (atEnd.current) {
+    } else if (atEnd.current && !(element !== null && performance.now() - upInput.current < upInputMs && element.scrollTop < lastTop.current - 1 && element.scrollHeight - element.scrollTop - element.clientHeight >= 2)) {
       toEnd();
     }
     measure();
@@ -485,7 +501,29 @@ export function ChatView({
     });
     observer.observe(element);
     observer.observe(content.current);
-    return () => observer.disconnect();
+    const up = (): void => {
+      upInput.current = performance.now();
+    };
+    const wheel = (event: WheelEvent): void => {
+      if (event.deltaY < 0) up();
+    };
+    const key = (event: KeyboardEvent): void => {
+      if (upKeys.has(event.key)) up();
+    };
+    const press = (event: PointerEvent): void => {
+      if (event.target === element) up();
+    };
+    element.addEventListener('wheel', wheel, { passive: true });
+    element.addEventListener('keydown', key);
+    element.addEventListener('pointerdown', press);
+    element.addEventListener('touchmove', up, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('wheel', wheel);
+      element.removeEventListener('keydown', key);
+      element.removeEventListener('pointerdown', press);
+      element.removeEventListener('touchmove', up);
+    };
   }, []);
 
   useEffect(() => {
@@ -648,7 +686,7 @@ export function ChatView({
               <p role="status" data-testid="open-question" className="mb-2 flex items-center gap-2 rounded-[3px] border border-line2 bg-tint py-1 pr-1 pl-3 text-[12.5px] text-acc2">
                 <Icon name="ask" className="size-3.5 flex-none" />
                 <span className="min-w-0 flex-1">Claude asked you a question in an earlier Turn.</span>
-                <button type="button" className="btn btn-secondary h-6" onClick={() => chat.asked !== undefined && link.jump(sessionId, chat.asked)}>
+                <button type="button" className="btn btn-secondary h-6" onClick={() => chat.asked !== undefined && jump(chat.asked)}>
                   Show
                 </button>
               </p>

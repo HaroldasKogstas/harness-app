@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { parseQuery, type SearchKind, type SearchQuery } from '@harness/protocol/search';
+import { parseQuery, queryTerms, wordStarts, type SearchKind, type SearchQuery } from '@harness/protocol/search';
 
 export type SessionMatch = { session: string; hits: number };
 export type HitRow = { uuid: string; block: number; kind: SearchKind };
@@ -16,7 +16,7 @@ function caseForms(term: string): string[] {
   return forms;
 }
 
-function termMatch(term: string, name: string, params: Params): string {
+export function termMatch(term: string, name: string, params: Params): string {
   if ([...term].length >= 3) {
     params[name] = `"${term.replaceAll('"', '""')}"`;
     return `search MATCH $${name}`;
@@ -26,6 +26,22 @@ function termMatch(term: string, name: string, params: Params): string {
     return `text LIKE $${name}_${index} ESCAPE '\\'`;
   });
   return `(${likes.join(' OR ')})`;
+}
+
+export type FormTerm = { text: string; stem: string | null };
+
+const phrase = (text: string): string => `"${text.replaceAll('"', '""')}"`;
+
+export function formMatch(term: FormTerm, name: string, params: Params): string {
+  if (term.stem === null) return termMatch(term.text, name, params);
+  params[name] = [phrase(term.text), ...[...wordStarts].map((start) => phrase(`${start}${term.stem}`)), `^${phrase(term.stem)}`].join(' OR ');
+  return `search MATCH $${name}`;
+}
+
+function termsOf(text: string, forms: boolean): { include: FormTerm[]; exclude: string[] } {
+  if (forms) return queryTerms(text);
+  const terms = parseQuery(text);
+  return { include: terms.include.map((term) => ({ text: term, stem: null })), exclude: terms.exclude };
 }
 
 function plan(query: SearchQuery, session: string | null): Plan {
@@ -38,13 +54,13 @@ function plan(query: SearchQuery, session: string | null): Plan {
     })
     .join(', ');
   const ofSession = session === null ? '' : 'session = $session AND ';
-  const rowsWith = (term: string, kinds: string): string => {
+  const rowsWith = (term: FormTerm | string, kinds: string): string => {
     const name = `t${tables.length}`;
-    tables.push(`${name} AS MATERIALIZED (SELECT rowid AS row, session FROM search WHERE ${ofSession}${termMatch(term, name, params)} AND kind IN (${kinds}))`);
+    tables.push(`${name} AS MATERIALIZED (SELECT rowid AS row, session FROM search WHERE ${ofSession}${typeof term === 'string' ? termMatch(term, name, params) : formMatch(term, name, params)} AND kind IN (${kinds}))`);
     return name;
   };
-  const main = parseQuery(query.main);
-  const name = parseQuery(query.name);
+  const main = termsOf(query.main, query.forms === true);
+  const name = termsOf(query.name, query.forms === true);
   const hits = main.include.map((term) => rowsWith(term, scope));
   const includes = [...hits, ...name.include.map((term) => rowsWith(term, "'name'"))];
   const excludes = [...main.exclude.map((term) => rowsWith(term, scope)), ...name.exclude.map((term) => rowsWith(term, "'name'"))];
@@ -76,17 +92,4 @@ export function findHitRows(db: DatabaseSync, session: string, query: SearchQuer
   if (hits.length === 0) return [];
   const rows = `SELECT uuid, block, kind FROM search WHERE rowid IN (${hits.map((table) => `SELECT row FROM ${table}`).join(' UNION ')}) AND uuid IS NOT NULL AND EXISTS (SELECT 1 FROM matching) GROUP BY uuid, block, kind ORDER BY min(rowid)`;
   return run(db, `${sql} ${rows}`, params).map((row) => ({ uuid: String(row.uuid), block: Number(row.block), kind: row.kind as SearchKind }));
-}
-
-export type SnippetRow = { session: string; uuid: string | null; block: number; kind: SearchKind; text: string };
-
-export function findSnippetRows(db: DatabaseSync, sessions: readonly string[], query: SearchQuery, limit = 2): SnippetRow[] {
-  const { sql, params, hits } = plan(query, null);
-  if (hits.length === 0 || sessions.length === 0) return [];
-  const names = sessions.map((session, index) => {
-    params[`s${index}`] = session;
-    return `$s${index}`;
-  });
-  const rows = `SELECT session, uuid, block, kind, text FROM (SELECT session, uuid, block, kind, text, row_number() OVER (PARTITION BY session ORDER BY rowid) AS n FROM search WHERE rowid IN (${hits.map((table) => `SELECT row FROM ${table} WHERE session IN (${names.join(', ')})`).join(' UNION ')})) WHERE n <= ${Math.max(1, Math.floor(limit))}`;
-  return run(db, `${sql} ${rows}`, params).map((row) => ({ session: String(row.session), uuid: row.uuid === null ? null : String(row.uuid), block: Number(row.block), kind: row.kind as SearchKind, text: String(row.text) }));
 }

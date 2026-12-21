@@ -1,11 +1,12 @@
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { commands, userEvent } from 'vitest/browser';
 import { keyMap } from '@harness/protocol/keys';
-import { draftText, type Draft } from '@harness/protocol/draft';
+import { draftText, type Draft, type FilePart } from '@harness/protocol/draft';
+import { directives } from '@harness/protocol/directives';
 import './index.css';
 import { KeyMap } from './keys.tsx';
-import { PromptBox, type PromptBoxProps } from './PromptBox.tsx';
+import { PromptBox, readDraft, type PromptBoxProps } from './PromptBox.tsx';
 
 afterEach(cleanup);
 
@@ -69,6 +70,28 @@ test('Ctrl+V again with the same text, or a click, expands the chip in place', a
   expect(box.textContent).toBe(`${longPaste}${longPaste}\nmore`);
 });
 
+test('a copy or a cut of a selection with a paste chip puts the full text on the clipboard, so a paste brings the text back and not the chip label', async () => {
+  const { box } = renderBox();
+  const clip = (type: 'copy' | 'cut'): { prevented: boolean; text: string } => {
+    const data = new DataTransfer();
+    const event = new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true });
+    box.dispatchEvent(event);
+    return { prevented: event.defaultPrevented, text: data.getData('text/plain') };
+  };
+
+  await userEvent.keyboard('Look: ');
+  paste(box, longPaste);
+  await userEvent.keyboard(' and fix it.{Control>}a{/Control}');
+  expect(clip('copy')).toEqual({ prevented: true, text: `Look: ${longPaste} and fix it.` });
+  expect(box.textContent).toBe('Look: Pasted text #1 · 42 lines and fix it.');
+
+  expect(clip('cut')).toEqual({ prevented: true, text: `Look: ${longPaste} and fix it.` });
+  await vi.waitFor(() => expect(box.textContent).toBe(''));
+  paste(box, `Look: ${longPaste} and fix it.`);
+  expect(box.textContent).toBe('Pasted text #1 · 42 lines');
+  expect(readDraft(box).parts).toEqual([{ kind: 'paste', id: 1, text: `Look: ${longPaste} and fix it.` }]);
+});
+
 test('a paste of rich text puts plain text in the box, and a short paste stays text', () => {
   const { box } = renderBox();
 
@@ -87,6 +110,31 @@ test('Shift+Enter, and \\ then Enter, add a line, and Enter sends', async () => 
 
   await userEvent.keyboard('{Enter}');
   expect(sent(props).map((draft) => draft.parts)).toEqual([[{ kind: 'text', text: 'one\ntwo\nthree' }]]);
+});
+
+test('a line end that the box adds at the end of the text is one line in the Draft, and a paste that ends with a line end puts the caret on the new line', async () => {
+  const { box, props } = renderBox();
+
+  await userEvent.keyboard('one{Shift>}{Enter}{/Shift}');
+  expect(readDraft(box).parts).toEqual([{ kind: 'text', text: 'one\n' }]);
+  await userEvent.keyboard('{Control>}a{/Control}{Backspace}');
+  expect(readDraft(box).parts).toEqual([]);
+
+  await userEvent.keyboard('a');
+  paste(box, 'one\n');
+  await userEvent.keyboard('b');
+  expect(box.textContent).toBe('aone\nb');
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['aone\nb']);
+});
+
+test('Tab with no menu open does nothing: the caret stays in the box', async () => {
+  const { box } = renderBox();
+
+  await userEvent.keyboard('abc{Tab}d');
+
+  expect(document.activeElement).toBe(box);
+  expect(box.textContent).toBe('abcd');
 });
 
 test('on Enter the box removes hidden characters and puts the clean Prompt back with a note, and a second Enter sends it', async () => {
@@ -238,7 +286,7 @@ test('edits to a recalled Prompt stay until a send, a send of a recalled Prompt 
   await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{End} again{Enter}');
   expect(vi.mocked(props.onSend).mock.calls.map(([draft]) => draftText(draft.parts))).toEqual(['First again']);
   expect(box.textContent).toBe('Waiting');
-  expect(vi.mocked(props.onUnsent as (draft: Draft) => void).mock.calls.map(([draft]) => draftText(draft.parts))).toEqual(['Third!']);
+  expect(vi.mocked(props.onUnsent as (draft: Draft) => void).mock.calls.map(([draft]) => draftText(draft.parts))).toEqual(['Waiting', 'Third!']);
 
   await userEvent.keyboard('{ArrowUp} edited{Control>}c{/Control}');
   expect(vi.mocked(props.onUnsent as (draft: Draft) => void).mock.calls.map(([draft]) => draftText(draft.parts)).at(-1)).toBe('Third! edited');
@@ -246,6 +294,65 @@ test('edits to a recalled Prompt stay until a send, a send of a recalled Prompt 
   await userEvent.keyboard('{Home}{ArrowUp}');
   expect(box.textContent).toBe('Third! edited');
   expect(screen.getByTestId('unsent-mark').textContent).toBe('unsent');
+});
+
+test('text typed over a recalled unsent Prompt stays through Down past the Draft and Up again, also when the list gets a new entry, and is the saved Draft that a new box shows', async () => {
+  const closed = { parts: [{ kind: 'text' as const, text: 'Fix the build' }], sessionId: null, time: 5, unsent: true };
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), onUnsent: vi.fn(), history: [closed, ...recalls] };
+  const view = render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  const unsent = (): string[] => vi.mocked(props.onUnsent as (draft: Draft) => void).mock.calls.map(([draft]) => draftText(draft.parts));
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Fix the build');
+  await userEvent.keyboard(' and the tests');
+  await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+  expect(box.textContent).toBe('');
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Fix the build and the tests');
+
+  view.rerender(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} history={[{ parts: [{ kind: 'text', text: 'Newer' }], sessionId: 's1', time: 9, unsent: false }, closed, ...recalls]} />
+    </KeyMap>,
+  );
+  await userEvent.keyboard('{ArrowDown}{ArrowUp}{ArrowUp}');
+  expect(box.textContent).toBe('Fix the build and the tests');
+  expect(unsent()).toEqual([]);
+  const saved = (): Draft => vi.mocked(props.onSave).mock.calls.at(-1)?.[0] ?? { parts: [], cursor: 0 };
+  await vi.waitFor(() => expect(draftText(saved().parts)).toBe('Fix the build and the tests'));
+
+  view.unmount();
+  expect(unsent()).toEqual([]);
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} draft={saved()} />
+    </KeyMap>,
+  );
+  expect(screen.getByRole('textbox', { name: 'Prompt' }).textContent).toBe('Fix the build and the tests');
+});
+
+test('the first edit of a recalled Prompt sends the waiting Draft to the unsent drafts one time, and an edit that the box no longer shows goes to the unsent drafts when the box goes away', async () => {
+  const { box, props } = renderHistoryBox({ parts: [{ kind: 'text', text: 'My draft' }], cursor: 8 });
+  const unsent = (): string[] => vi.mocked(props.onUnsent as (draft: Draft) => void).mock.calls.map(([draft]) => draftText(draft.parts));
+
+  await userEvent.keyboard('{ArrowUp} more');
+  expect(unsent()).toEqual(['My draft']);
+  await userEvent.keyboard('{ArrowDown}');
+  expect(box.textContent).toBe('My draft');
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('My draft');
+  await userEvent.keyboard('{ArrowUp}x');
+  expect(box.textContent).toBe('Third morex');
+  expect(unsent()).toEqual(['My draft']);
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Two\nlines');
+  cleanup();
+  expect(unsent()).toEqual(['My draft', 'Third morex']);
 });
 
 test('in a Prompt that wraps, Up below its first visual line and Down above its last visual line move the cursor, and only the first and the last visual line go through the history', async () => {
@@ -440,6 +547,16 @@ test('Ctrl+R opens the search list at all Projects with the Draft at the bottom,
   expect(box.textContent).toBe('My draft');
 });
 
+test('Esc in the history search, or a pick of the Draft row, puts the caret back where it was', async () => {
+  const { box } = renderSearchBox({ parts: [{ kind: 'text', text: 'My draft' }], cursor: 8 });
+
+  await userEvent.keyboard('{ArrowLeft}{ArrowLeft}{Control>}r{/Control}{Escape}X');
+  expect(box.textContent).toBe('My draXft');
+
+  await userEvent.keyboard('{Control>}r{/Control}zzzz{Enter}Y');
+  expect(box.textContent).toBe('My draXYft');
+});
+
 test('Ctrl+S puts the Draft aside, an empty box takes it back with Ctrl+S or the Stashed chip, and a send that leaves the box empty brings the stash back', async () => {
   const { box, props, rerender } = renderSearchBox({ parts: [{ kind: 'text', text: 'Set aside' }], cursor: 9 });
 
@@ -551,7 +668,7 @@ test('Down in a long slash menu or @ list keeps the selected row in sight', asyn
 });
 
 test('a recalled Prompt brings its pills back', async () => {
-  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), history: [{ parts: [{ kind: 'text', text: 'Look at @src/main.ts#L3 now' }], sessionId: 's1', time: 1, unsent: false }] };
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), mentions: mentionItems, history: [{ parts: [{ kind: 'text', text: 'Look at @src/main.ts#L3 now' }], sessionId: 's1', time: 1, unsent: false }] };
   render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
       <PromptBox {...props} />
@@ -561,6 +678,81 @@ test('a recalled Prompt brings its pills back', async () => {
   await userEvent.keyboard('{ArrowUp}');
   expect(box.textContent).toBe('Look at @src/main.ts#L3 now');
   expect(box.querySelector('[data-mention]')?.textContent).toBe('@src/main.ts#L3');
+});
+
+const budgetLines = ['/overseer', '/weekly @40/@50', '/weekly-fable @60/@70', '/by 09:00', '/sub-min opus high', 'Fix the build in @src/main.ts and keep "/weekly @40/@50" as it is.'];
+const budgetPrompt = budgetLines.join('\n');
+const budgetCommands = [
+  ...Object.entries(directives).map(([name, info]) => ({ name, description: info.description, argumentHint: info.argumentHint, skill: false, directive: true })),
+  { name: 'plan', description: 'Fill in the plan', argumentHint: '', skill: false, template: budgetPrompt },
+];
+const argColored = (): string[] => [...(CSS.highlights.get('prompt-arg') ?? [])].map((range) => range.toString());
+const look = (box: HTMLElement) => ({ text: box.textContent, pills: [...box.querySelectorAll('[data-mention]')].map((pill) => pill.textContent), commands: commandColored(), args: argColored() });
+const budgetLook = { text: budgetPrompt, pills: ['@src/main.ts'], commands: ['/overseer', '/weekly', '/weekly-fable', '/by', '/sub-min'], args: ['@40/@50', '@60/@70', '09:00', 'opus', 'high'] };
+
+function renderBudgetBox(extra: Partial<PromptBoxProps> = {}) {
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), commands: budgetCommands, mentions: mentionItems, onMentions: vi.fn(), ...extra };
+  const view = render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const again = (next: Partial<PromptBoxProps>): void =>
+    view.rerender(
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PromptBox {...props} {...next} />
+      </KeyMap>,
+    );
+  return { box: screen.getByRole('textbox', { name: 'Prompt' }), props, again };
+}
+
+test('typed directive lines and a typed mention look the same after Up into the history and Down back to the Draft: a budget value is no pill', async () => {
+  const { box } = renderBudgetBox({ history: [{ parts: [{ kind: 'text', text: 'Older' }], sessionId: 's1', time: 1, unsent: false }] });
+
+  await userEvent.keyboard(budgetLines.join('{Shift>}{Enter}{/Shift}'));
+  const typed = look(box);
+  for (let press = 0; press < 20 && box.textContent !== 'Older'; press++) await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Older');
+  await userEvent.keyboard('{ArrowDown}');
+  expect(look(box)).toEqual(typed);
+  expect(typed).toEqual(budgetLook);
+});
+
+test('pasted, recalled, saved, and template text look the same as typed text', async () => {
+  const pasted = renderBudgetBox();
+  paste(pasted.box, budgetLines.slice(0, 3).join('\n'));
+  paste(pasted.box, `\n${budgetLines.slice(3, 5).join('\n')}`);
+  paste(pasted.box, `\n${budgetLines[5]}`);
+  expect(look(pasted.box)).toEqual(budgetLook);
+  cleanup();
+
+  const recalled = renderBudgetBox({ history: [{ parts: [{ kind: 'text', text: budgetPrompt }], sessionId: 's1', time: 1, unsent: false }] });
+  await userEvent.keyboard('{ArrowUp}');
+  expect(look(recalled.box)).toEqual(budgetLook);
+  cleanup();
+
+  const saved = renderBudgetBox({ draft: { parts: [{ kind: 'text', text: budgetPrompt }], cursor: 0 } });
+  expect(look(saved.box)).toEqual(budgetLook);
+  saved.again({ draft: { parts: [{ kind: 'text', text: 'Other Tab' }], cursor: 0 } });
+  saved.again({ draft: { parts: [{ kind: 'text', text: budgetPrompt }], cursor: 0 } });
+  expect(look(saved.box)).toEqual(budgetLook);
+  cleanup();
+
+  const template = renderBudgetBox();
+  await userEvent.keyboard('/plan{Tab}');
+  expect(look(template.box)).toEqual(budgetLook);
+});
+
+test('a pill needs a file or folder of the @ list or an absolute path: the box asks for the list, draws the pills when it comes, and keeps other @ words as text', async () => {
+  const text = 'Read @src/main.ts#L3 @src @"docs/my notes.md" @C:/work/demo/notes.md @src/gone.ts @90 @60/@70 and @someone';
+  const { box, props, again } = renderBudgetBox({ mentions: null, draft: { parts: [{ kind: 'text', text }], cursor: 0 } });
+  const pills = (): string[] => [...box.querySelectorAll('[data-mention]')].map((pill) => pill.textContent ?? '');
+
+  expect(pills()).toEqual(['@C:/work/demo/notes.md']);
+  expect(props.onMentions).toHaveBeenCalledTimes(1);
+  again({ mentions: mentionItems });
+  expect(box.textContent).toBe(text);
+  expect(pills()).toEqual(['@src/main.ts#L3', '@src', '@"docs/my notes.md"', '@C:/work/demo/notes.md']);
 });
 
 test('an @ mention after a paste chip keeps the chip, Esc closes the list, and the list asks for its items again at each new @', async () => {
@@ -602,6 +794,24 @@ test('! in an empty box sets shell mode with the ! label, Enter sends the comman
   expect(screen.getByTestId('shell-label')).toBeDefined();
 });
 
+test('a paste that starts with ! into an empty box, or a ! typed in front of the text, shows shell mode, because the Prompt goes out as a shell command', async () => {
+  const { box, props } = renderBox();
+
+  paste(box, '!git status');
+  await vi.waitFor(() => expect(screen.getByTestId('shell-label').textContent).toBe('!'));
+  expect(box.textContent).toBe('git status');
+  await userEvent.keyboard(' -s{Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['!git status -s']);
+
+  await userEvent.keyboard('{Backspace}');
+  expect(screen.queryByTestId('shell-label')).toBeNull();
+  await userEvent.keyboard('pwd{Home}!');
+  expect(screen.getByTestId('shell-label').textContent).toBe('!');
+  expect(box.textContent).toBe('pwd');
+  await userEvent.keyboard('X');
+  expect(box.textContent).toBe('Xpwd');
+});
+
 test('a pasted image and a dropped file show above the text as a numbered thumbnail and a chip, × takes a file out, the Draft sends them as file parts, and a recalled Prompt brings them back', async () => {
   const image = { kind: 'file' as const, text: '' as const, name: 'shot.png', path: 'C:\data\attachments\s1\ab-shot.png', size: 2048, mime: 'image/png' };
   const pdf = { kind: 'file' as const, text: '' as const, name: 'spec.pdf', path: 'C:\data\attachments\s1\cd-spec.pdf', size: 3, mime: 'application/pdf' };
@@ -635,6 +845,74 @@ test('a pasted image and a dropped file show above the text as a numbered thumbn
   await userEvent.keyboard('{ArrowUp}');
   expect(box.textContent).toBe('Old');
   expect(screen.getAllByTestId('file-thumb')).toHaveLength(1);
+});
+
+test('in a box at its largest height with the caret at the end, the caret line stays in view after a paste that adds lines and after a strip shows above the text', async () => {
+  const long = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of the Prompt`).join('\n');
+  const file = { kind: 'file' as const, text: '' as const, name: 'a.pdf', path: 'C:\\work\\demo\\a.pdf', size: 3, mime: 'application/pdf' };
+  const files = ['a.pdf', 'b.pdf', 'c.pdf'].map((name) => ({ ...file, name, path: `C:\\work\\demo\\${name}` }));
+  let attached: (parts: (typeof file)[]) => void = () => {};
+  const onAttach = vi.fn(() => new Promise<(typeof file)[]>((resolve) => (attached = resolve)));
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox draft={{ parts: [{ kind: 'text', text: long }], cursor: long.length }} onSend={vi.fn()} onSave={vi.fn()} onAttach={onAttach} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  await vi.waitFor(() => expect(box.scrollHeight).toBeGreaterThan(box.clientHeight + 100));
+  box.scrollTop = box.scrollHeight;
+  const caretInView = (): boolean => {
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    while (walker.nextNode()) if ((walker.currentNode as Text).length > 0) last = walker.currentNode as Text;
+    const end = document.createRange();
+    end.setStart(last!, last!.length - 1);
+    end.setEnd(last!, last!.length);
+    const caret = end.getBoundingClientRect();
+    const frame = box.getBoundingClientRect();
+    return caret.top >= frame.top && caret.bottom <= frame.bottom;
+  };
+
+  paste(box, '\nC:\\work\\demo\\one.png\nC:\\work\\demo\\two.png\nThe end');
+  await new Promise(requestAnimationFrame);
+  expect(caretInView()).toBe(true);
+
+  await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+  const pasted = new DataTransfer();
+  pasted.items.add(new File(['pdf'], 'shot.pdf', { type: 'application/pdf' }));
+  box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+  attached(files);
+  await vi.waitFor(() => expect(screen.getAllByTestId('file-chip')).toHaveLength(3));
+  const shrunk = box.clientHeight;
+  await vi.waitFor(() => expect(caretInView()).toBe(true));
+  await vi.waitFor(() => expect(box.scrollTop).toBeGreaterThanOrEqual(box.scrollHeight - box.clientHeight - 1));
+  expect(box.clientHeight).toBeLessThanOrEqual(shrunk);
+});
+
+test('Enter while a pasted file still attaches sends nothing, and the next Enter sends the text with the file', async () => {
+  const image = { kind: 'file' as const, text: '' as const, name: 'shot.png', path: 'C:\\data\\attachments\\s1\\ab-shot.png', size: 2048, mime: 'image/png' };
+  let attached: (files: FilePart[]) => void = () => {};
+  const onAttach = vi.fn(() => new Promise<FilePart[]>((resolve) => (attached = resolve)));
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), onAttach };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+
+  await userEvent.keyboard('Look');
+  const pasted = new DataTransfer();
+  pasted.items.add(new File(['png'], 'shot.png', { type: 'image/png' }));
+  box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props)).toEqual([]);
+  expect(box.textContent).toBe('Look');
+
+  attached([image]);
+  await vi.waitFor(() => expect(screen.getAllByTestId('file-thumb')).toHaveLength(1));
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props)).toEqual([{ parts: [{ kind: 'text', text: 'Look' }, image], cursor: 0 }]);
 });
 
 test('a paste from Word with text, HTML, and a picture inserts the text and attaches nothing, and a copied image alone attaches', async () => {
@@ -684,6 +962,7 @@ test('Alt+V pastes the images of the clipboard as files', async () => {
 declare module 'vitest/browser' {
   interface BrowserCommands {
     reduceMotion: (reduce: boolean) => Promise<void>;
+    mouse: (steps: Array<{ kind: 'move' | 'down' | 'up'; x: number; y: number; steps?: number }>) => Promise<void>;
   }
 }
 
@@ -748,4 +1027,128 @@ test('shell mode keeps its accent border with no focus, and a read-only box show
   screen.getByRole('textbox', { name: 'Prompt' }).focus();
   expect(getComputedStyle(screen.getByTestId('prompt-box')).borderTopColor).toBe('rgb(44, 44, 44)');
   expect(document.getAnimations()).toEqual([]);
+});
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('Ctrl+Z puts the caret at the place of the undone edit, and Ctrl+Y at the end of the edit that comes back', async () => {
+  const { box } = renderBox();
+
+  await userEvent.keyboard('Hello world');
+  await pause(700);
+  await userEvent.keyboard('{Home}X');
+  await pause(700);
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(box.textContent).toBe('Hello world');
+  expect(readDraft(box).cursor).toBe(0);
+  await userEvent.keyboard('{Control>}y{/Control}');
+  expect(box.textContent).toBe('XHello world');
+  expect(readDraft(box).cursor).toBe(1);
+  await userEvent.keyboard('{Control>}z{/Control}{End}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{Backspace}');
+  await pause(700);
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(box.textContent).toBe('Hello world');
+  expect(readDraft(box).cursor).toBe(6);
+});
+
+test('Up and a pick in the history search are undo steps: Ctrl+Z after an edit of a recalled Prompt shows the recalled Prompt, and one more Ctrl+Z brings back the Draft and ends the recall', async () => {
+  const { box } = renderHistoryBox({ parts: [{ kind: 'text', text: 'My draft' }], cursor: 8 });
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Third');
+  await userEvent.keyboard(' edit');
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(box.textContent).toBe('Third');
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(box.textContent).toBe('My draft');
+  expect(screen.queryByTestId('unsent-mark')).toBeNull();
+  await userEvent.keyboard('{Control>}y{/Control}');
+  expect(box.textContent).toBe('Third');
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Two\nlines');
+  expect(screen.getByTestId('unsent-mark')).toBeDefined();
+  await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+  expect(box.textContent).toBe('My draft');
+  cleanup();
+
+  const search = renderSearchBox({ parts: [{ kind: 'text', text: 'My draft' }], cursor: 8 });
+  await userEvent.keyboard('{Control>}r{/Control}{Enter}');
+  expect(search.box.textContent).toBe('fix the build');
+  await userEvent.keyboard(' now');
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(search.box.textContent).toBe('fix the build');
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(search.box.textContent).toBe('My draft');
+  expect(screen.queryByTestId('unsent-mark')).toBeNull();
+});
+
+test('Shift+Left and Shift+Right extend the selection over a paste chip', async () => {
+  const { box } = renderBox();
+
+  await userEvent.keyboard('ab');
+  paste(box, longPaste);
+  await userEvent.keyboard('cd{ArrowLeft}{ArrowLeft}{Shift>}{ArrowLeft}{/Shift}');
+  expect(document.getSelection()?.toString()).toBe('Pasted text #1 · 42 lines');
+  await userEvent.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+  expect(document.getSelection()?.toString()).toBe('bPasted text #1 · 42 lines');
+
+  await userEvent.keyboard('{Home}{ArrowRight}{ArrowRight}{Shift>}{ArrowRight}{/Shift}');
+  expect(document.getSelection()?.toString()).toBe('Pasted text #1 · 42 lines');
+  await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
+  expect(document.getSelection()?.toString()).toBe('Pasted text #1 · 42 linesc');
+});
+
+test('a mouse drag of a selection with a paste chip moves the chip with its text to the drop place, and the drag carries the full text', async () => {
+  const { box } = renderBox();
+  const rect = (node: Node, from: number, to: number): DOMRect => {
+    const range = document.createRange();
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    return range.getBoundingClientRect();
+  };
+  let carried = '';
+  const carry = (event: DragEvent): void => void (carried = event.dataTransfer?.getData('text/plain') ?? '');
+  document.addEventListener('dragstart', carry);
+  onTestFinished(() => document.removeEventListener('dragstart', carry));
+
+  await userEvent.keyboard('ab');
+  paste(box, longPaste);
+  await userEvent.keyboard('cd efgh{Home}{ArrowRight}{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}');
+  const from = rect(box.firstChild!, 1, 2);
+  const tail = box.lastChild!;
+  const to = rect(tail, tail.textContent!.length - 1, tail.textContent!.length);
+  await commands.mouse([
+    { kind: 'down', x: from.left + from.width / 2, y: from.top + from.height / 2 },
+    { kind: 'move', x: from.left + 20, y: from.top + 5, steps: 5 },
+    { kind: 'move', x: to.right + 2, y: to.top + to.height / 2, steps: 10 },
+    { kind: 'up', x: to.right + 2, y: to.top + to.height / 2 },
+  ]);
+
+  await vi.waitFor(() => expect(readDraft(box).parts).toEqual([{ kind: 'text', text: 'ad efghb' }, { kind: 'paste', id: 1, text: longPaste }, { kind: 'text', text: 'c' }]));
+  expect(carried).toBe(`b${longPaste}c`);
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(readDraft(box).parts).toEqual([{ kind: 'text', text: 'ab' }, { kind: 'paste', id: 1, text: longPaste }, { kind: 'text', text: 'cd efgh' }]);
+});
+
+test('a Draft that comes from the engine server while you browse the history, such as a Queue Edit, ends the browse, so Down does not put the old Draft back over it', async () => {
+  const props: PromptBoxProps = { draft: { parts: [{ kind: 'text', text: 'My draft' }], cursor: 8 }, onSend: vi.fn(), onSave: vi.fn(), onUnsent: vi.fn(), history: recalls };
+  const view = render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Third');
+  view.rerender(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} draft={{ parts: [{ kind: 'text', text: 'Queued one\nMy draft' }], cursor: 0 }} />
+    </KeyMap>,
+  );
+  expect(box.textContent).toBe('Queued one\nMy draft');
+  expect(screen.queryByTestId('unsent-mark')).toBeNull();
+  await userEvent.keyboard('{Control>}{End}{/Control}{ArrowDown}!');
+  expect(box.textContent).toBe('Queued one\nMy draft!');
+  await vi.waitFor(() => expect(draftText(vi.mocked(props.onSave).mock.calls.at(-1)?.[0].parts ?? [])).toBe('Queued one\nMy draft!'));
 });

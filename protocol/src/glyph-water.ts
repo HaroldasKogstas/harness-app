@@ -250,6 +250,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   let seen = false;
   let lost = false;
   let pending = ring;
+  let holding = false;
   const life = look === 'whiplash' ? REVEAL_LIFE : LIFE;
 
   const compile = (source: string): Program => {
@@ -505,12 +506,27 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   const wake = (): void => {
     if (raf === 0 || timer !== 0) run();
   };
+  const aim = (event: PointerEvent): void => {
+    const box = canvas.getBoundingClientRect();
+    if (scene?.hold === undefined || box.width < 1 || box.height < 1) return;
+    holding = true;
+    scene.hold(((event.clientX - box.left) * width) / box.width / cellSize[0], ((event.clientY - box.top) * height) / box.height / cellSize[1], clock);
+  };
+  const release = (): void => {
+    if (!holding) return;
+    holding = false;
+    scene?.hold?.(Number.NaN, Number.NaN, clock);
+  };
   const press = (event: PointerEvent): void => {
     if (still || event.button !== 0 || !moving()) return;
     if (event.target instanceof Element && event.target.closest(CONTROLS) !== null) return;
-    if (dropAt(event.clientX, event.clientY)) wake();
+    if (!dropAt(event.clientX, event.clientY)) return;
+    aim(event);
+    wake();
   };
   const hover = (event: PointerEvent): void => {
+    if (event.type === 'pointerleave' || (event.buttons & 1) === 0) release();
+    else if (holding) aim(event);
     if (still || scene?.point === undefined || !moving()) return;
     const box = canvas.getBoundingClientRect();
     if (box.width < 1 || box.height < 1) return;
@@ -563,6 +579,10 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   host.addEventListener('pointerdown', press);
   host.addEventListener('pointermove', hover);
   host.addEventListener('pointerleave', hover);
+  host.addEventListener('pointercancel', release);
+  window.addEventListener('pointerup', release);
+  window.addEventListener('blur', release);
+  document.addEventListener('visibilitychange', release);
   host.addEventListener(ringEvent, ringFromTarget);
   document.addEventListener('visibilitychange', run);
   reduce.addEventListener('change', run);
@@ -581,6 +601,10 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     host.removeEventListener('pointerdown', press);
     host.removeEventListener('pointermove', hover);
     host.removeEventListener('pointerleave', hover);
+    host.removeEventListener('pointercancel', release);
+    window.removeEventListener('pointerup', release);
+    window.removeEventListener('blur', release);
+    document.removeEventListener('visibilitychange', release);
     host.removeEventListener(ringEvent, ringFromTarget);
     document.removeEventListener('visibilitychange', run);
     reduce.removeEventListener('change', run);

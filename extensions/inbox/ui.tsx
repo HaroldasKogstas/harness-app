@@ -103,6 +103,7 @@ export default defineUi(shared, (api) => {
         data-testid="inbox-row"
         data-unread={row.unread}
         onClick={(event) => open(row, event.ctrlKey)}
+        onMouseDown={(event) => event.button === 1 && event.preventDefault()}
         onAuxClick={(event) => {
           if (event.button === 1) open(row, true);
         }}
@@ -406,6 +407,10 @@ export default defineUi(shared, (api) => {
   }
 
   function openAlert(alert: Alert): void {
+    if (alert.device !== undefined) {
+      api.openRemote(alert.device, alert.sessionId);
+      return;
+    }
     if (alert.sessionId === null) {
       void api.call('markEvent', { id: alert.id, read: true });
       void api.runCommand('stats.open');
@@ -499,7 +504,7 @@ export default defineUi(shared, (api) => {
         const queued = result === 'queued' && queue.enqueue(alert.kind, (played) => report(alert, played.result, played.file));
         report(alert, result === 'queued' && !queued ? 'merged' : result);
         if (notifies(alert, (kind) => settings.current.notifications?.[kind] !== false)) {
-          const id = alert.sessionId ?? 'limits';
+          const id = alert.device === undefined ? (alert.sessionId ?? 'limits') : `${alert.device}:${alert.sessionId ?? 'limits'}`;
           shown.current.set(id, alert);
           api.notify({ id, title: alert.project === null ? alert.name : `${alert.name} · ${alert.project}`, body: alert.text });
         }
@@ -582,7 +587,7 @@ export default defineUi(shared, (api) => {
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-2">
             Volume
-            <api.Range label="Volume" min={0} max={100} value={volume} onChange={(next) => api.setSetting('volume', next === 100 ? undefined : next)} />
+            <api.Range label="Volume" min={0} max={100} value={volume} onChange={(next) => api.setSetting('volume', next)} />
             <span className="text-muted">{volume}%</span>
           </label>
           <MuteButton />

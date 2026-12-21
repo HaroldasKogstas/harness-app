@@ -29,6 +29,7 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   filterMode: 'both',
   filterActive: false,
   filterUnread: false,
+  sessionDevices: 'all',
   listSorts: {},
   defaultTranscriptView: 'normal',
   proseWidth: 'text',
@@ -40,6 +41,7 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   snippetWrap: false,
   snippetLineNumbers: false,
   spellCheck: true,
+  screenFacts: false,
   activityPhrases: defaultActivityPhrases,
   spinnerAnimation: 'morph',
   runningDotAnimation: 'morph',
@@ -72,6 +74,8 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   updateCheck: 'day',
   updateCheckAtStart: true,
   extensionSettings: {},
+  devices: { enabled: false, name: null, icon: 'desktop', color: null, shares: {}, promptsFromDevices: true, alertsFromDevices: true },
+  devicePort: 47810,
 });
 
 beforeEach(() => {
@@ -113,19 +117,33 @@ test('a good edit applies the new values', async () => {
   expect([settings.current(), settings.notice()]).toEqual([inEffect(51235), null]);
 });
 
-test('a bad edit keeps the last good values and gives a notice, and the next good edit clears it', async () => {
+test('a file that is not valid JSON keeps the last good values and gives a notice, and the next good edit clears it', async () => {
   const settings = start();
-
-  await edit(settings, JSON.stringify({ port: 'high' }));
-  expect(settings.current()).toEqual(inEffect(51234));
-  expect(settings.notice()).toMatch(/^settings\.json has an error, so the Harness keeps the last good settings\. port: /);
 
   await edit(settings, '{ "port": ');
   expect(settings.current()).toEqual(inEffect(51234));
-  expect(settings.notice()).toMatch(/not valid JSON/);
+  expect(settings.notice()).toMatch(/^settings\.json has an error, so the Harness keeps the last good settings\. It is not valid JSON/);
 
   await edit(settings, JSON.stringify({ port: 51236 }));
   expect([settings.current(), settings.notice()]).toEqual([inEffect(51236), null]);
+});
+
+test('a value that the schema refuses costs only its own key: the other values stay in effect, the notice names the key, and a change of another key works and keeps the refused value in the file', async () => {
+  fs.writeFileSync(file(), JSON.stringify({ port: 51234, zoom: 125, tabDesign: 'a-design-of-an-older-build', sessionsPerProject: 12 }));
+  const settings = start();
+
+  expect(settings.current()).toEqual({ ...inEffect(51234, 125), sessionsPerProject: 12 });
+  expect(settings.notice()).toMatch(/^settings\.json has a value that this version of the Harness does not accept, so tabDesign uses its default\. All other settings stay in effect\..* tabDesign: /);
+
+  expect(settings.change({ grouping: 'none' })).toBe(true);
+  expect(saved()).toEqual({ port: 51234, zoom: 125, tabDesign: 'a-design-of-an-older-build', sessionsPerProject: 12, grouping: 'none' });
+  expect(settings.current()).toEqual({ ...inEffect(51234, 125), sessionsPerProject: 12, grouping: 'none' });
+  expect(settings.notice()).toMatch(/tabDesign uses its default/);
+
+  expect(settings.change({ zoom: 333 } as never)).toBe(false);
+  expect(settings.change({ tabDesign: 'edge' })).toBe(true);
+  expect(settings.notice()).toBeNull();
+  expect(saved()).toMatchObject({ tabDesign: 'edge' });
 });
 
 test('a bad edit gives the time of its edit, and a second bad edit with the same error gives a new time', async () => {
@@ -184,7 +202,7 @@ test('a change is written again when Windows refuses the rename for a moment, as
   expect([refused, saved()]).toEqual([3, { port: 51234, zoom: 125 }]);
 });
 
-test('a change to the default value removes the key, so settings.json holds only the values that you changed', () => {
+test('a reset removes the key, so settings.json holds only the values that you set', () => {
   fs.writeFileSync(file(), JSON.stringify({ port: 51234, zoom: 125 }));
   const settings = start();
 
@@ -212,14 +230,14 @@ test('a change never writes over a bad edit', async () => {
   expect(settings.current()).toEqual(inEffect(51234));
 });
 
-test('a change to a value equal to the default removes the key, and a value off the default stays', () => {
+test('a pick stays in settings.json also when it equals the default of today, so a later default does not change it; only a reset removes the key', () => {
   fs.writeFileSync(file(), JSON.stringify({ port: 51234, sessionsPerProject: 10, flairs: { device: true } }));
   const settings = start();
 
   settings.change({ sessionsPerProject: 5, flairs: {}, grouping: 'none', sessionSort: { by: 'name', direction: 'asc' } });
 
-  expect(saved()).toEqual({ port: 51234, grouping: 'none', sessionSort: { by: 'name', direction: 'asc' } });
+  expect(saved()).toEqual({ port: 51234, sessionsPerProject: 5, flairs: {}, grouping: 'none', sessionSort: { by: 'name', direction: 'asc' } });
   expect(settings.current()).toMatchObject({ sessionsPerProject: 5, flairs: {}, grouping: 'none' });
-  settings.change({ sessionsPerProject: 'all', defaultShell: 'git-bash', sessionSort: { by: 'activity', direction: 'desc' } });
-  expect(saved()).toEqual({ port: 51234, grouping: 'none', sessionsPerProject: 'all', defaultShell: 'git-bash' });
+  settings.change({ sessionsPerProject: undefined, flairs: undefined, defaultShell: 'powershell', sessionSort: { by: 'activity', direction: 'desc' } });
+  expect(saved()).toEqual({ port: 51234, grouping: 'none', defaultShell: 'powershell', sessionSort: { by: 'activity', direction: 'desc' } });
 });

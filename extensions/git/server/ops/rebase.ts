@@ -3,7 +3,7 @@ import { s3Titles, type GitPart } from '../../shared.ts';
 
 export type RebasePart = GitPart<never, 'rebase'>;
 
-export const rebaseArgs = (onto: string, branch: string | null, autostash: boolean, updateRefs: boolean): string[] => ['rebase', autostash ? '--autostash' : '--no-autostash', updateRefs ? '--update-refs' : '--no-update-refs', onto, ...(branch === null ? [] : [branch])];
+export const rebaseArgs = (onto: string, branch: string | null, autostash: boolean, updateRefs: boolean): string[] => ['rebase', autostash ? '--autostash' : '--no-autostash', updateRefs ? '--update-refs' : '--no-update-refs', '--end-of-options', onto, ...(branch === null ? [] : [branch])];
 
 export function createRebase(git: GitServer): RebasePart {
   return {

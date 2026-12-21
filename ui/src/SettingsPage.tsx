@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, use, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { BuildsView } from '@harness/protocol/builds';
-import type { UpdateState, UpdateStep } from '@harness/protocol/update';
+import type { UpdateChannel, UpdateState, UpdateStep } from '@harness/protocol/update';
 import { sortRows, type SortValue } from '@harness/protocol/list-sort';
 import { claudeCodeChoice, effortLevels, fileLinkPrompt, lastUsedChoice, modelName, noModels, type AccountStatus, type DefaultKey, type EngineFacts, type ModelList } from '@harness/protocol/launch';
 import type { DialogKind } from '@harness/protocol/terminals';
@@ -22,11 +22,16 @@ import { SortHeader, useListSort } from './sortable.tsx';
 import { Range, Select as Choice, Switch as Toggle } from './controls.tsx';
 import { colorRows } from './ColorScheme.tsx';
 import { templateError } from './promptTemplates.ts';
+import { useTaps } from './compact/ScreenFacts.tsx';
 import type { SlashCommand } from '@harness/protocol/slash';
+import { deviceSettingNames } from './devices/shares.ts';
+import { remote } from './bridge.ts';
 
 export type Change = (key: PageKey, value?: unknown) => void;
 
-export type Row = { name: string; changed: boolean; reset(): void; control: ReactNode };
+export type Row = { name: string; changed: boolean; reset(): void; control: ReactNode; setting?: PageKey };
+
+const PickedSettings = createContext<readonly string[] | null>(null);
 
 export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider(): void; onRebuildIndex?(): void; models?: ModelList; commands?: readonly SlashCommand[] };
 
@@ -38,11 +43,12 @@ const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session v
 
 const flairLabels: Record<Flair, string> = { origin: 'Origin', activity: 'Last activity', project: 'Project', worktree: 'Worktree', created: 'Created', device: 'Device', imported: 'Imported' };
 
-const sortLabels: Record<SessionSort['by'], string> = { activity: 'Last activity', created: 'Created', viewed: 'Last viewed', length: 'Length', name: 'Name' };
+const sortLabels: Record<SessionSort['by'], string> = { activity: 'Last activity', created: 'Created', viewed: 'Last viewed', length: 'Length', name: 'Name', device: 'Device' };
 
 function directions(by: SessionSort['by']): [SessionSort['direction'], string][] {
   if (by === 'name') return [['asc', 'A to Z'], ['desc', 'Z to A']];
   if (by === 'length') return [['desc', 'Longest first'], ['asc', 'Shortest first']];
+  if (by === 'device') return [['asc', 'This Device first'], ['desc', 'This Device last']];
   return [['desc', 'Newest first'], ['asc', 'Oldest first']];
 }
 
@@ -104,7 +110,7 @@ function useTypedText(stored: string, matches: (text: string) => boolean) {
   };
 }
 
-function PhraseList({ value, onChange }: { value: readonly string[]; onChange(value: string[]): void }) {
+function PhraseList({ value, onChange, onReset }: { value: readonly string[]; onChange(value: string[]): void; onReset(): void }) {
   const { setText, ...typed } = useTypedText(value.join('\n'), (text) => JSON.stringify(phrasesOf(text)) === JSON.stringify(value));
   const area = useRef<HTMLTextAreaElement>(null);
   const [box, setBox] = useState({ top: 0, width: 0, height: 0 });
@@ -148,7 +154,7 @@ function PhraseList({ value, onChange }: { value: readonly string[]; onChange(va
           </div>
         </div>
       </span>
-      <button type="button" className="btn btn-secondary" disabled={isDefault('activityPhrases', value)} onClick={() => onChange([...defaultSettings.activityPhrases])}>
+      <button type="button" className="btn btn-secondary" disabled={isDefault('activityPhrases', value)} onClick={onReset}>
         Reset to default
       </button>
     </span>
@@ -423,7 +429,7 @@ const waterHints: Record<WaterLook, string> = {
   whiplash: 'A click drops a ring that shows the Whiplash clip for a few seconds',
   rain: 'Falling code. A click sends a pulse and a burst of fast streams',
   ripples: 'A pond of real waves. A click drops a stone',
-  fire: 'Flames along the bottom edge. A click throws embers',
+  fire: 'Flames along the bottom edge. A click throws embers. Hold the mouse button to throw a steady stream',
   life: "Conway's Game of Life. A click plants a seed that grows",
   warp: 'A star field. A click jumps to warp toward the pointer',
   drift: 'Particles on slow currents. The pointer stirs them, and a click blows them apart',
@@ -475,17 +481,17 @@ function WaterPicker({ value, onChange }: { value: WaterLook; onChange(look: Wat
 }
 
 function simple<K extends PageKey>(settings: PageSettings, change: Change, key: K, name: string, control: (value: PageSettings[K], set: (value: PageSettings[K]) => void) => ReactNode): Row {
-  return { name, changed: !isDefault(key, settings[key]), reset: () => change(key, undefined), control: control(settings[key], (value) => change(key, value)) };
+  return { name, changed: !isDefault(key, settings[key]), reset: () => change(key, undefined), control: control(settings[key], (value) => change(key, value)), setting: key };
 }
 
-function flairRows(settings: PageSettings, change: Change): Row[] {
+function flairRows(settings: PageSettings, change: Change, devices: boolean): Row[] {
   const full = { ...defaultSettings, ...settings };
   const without = (flair: Flair) => Object.fromEntries(Object.entries(settings.flairs).filter(([name]) => name !== flair));
-  return flairNames.map((flair) => {
+  return flairNames.filter((flair) => devices || flair !== 'device' || settings.flairs.device !== undefined).map((flair) => {
     const name = `${flairLabels[flair]} flair`;
     const set = (on: boolean): void => {
       const rest = without(flair);
-      change('flairs', on === flairOn({ ...full, flairs: rest }, flair) ? rest : { ...rest, [flair]: on });
+      change('flairs', { ...rest, [flair]: on });
     };
     return { name, changed: settings.flairs[flair] !== undefined, reset: () => change('flairs', without(flair)), control: <Switch name={name} on={flairOn(full, flair)} onChange={set} /> };
   });
@@ -515,25 +521,25 @@ const generalRows = (settings: PageSettings, change: Change, general: GeneralFac
     </>
   )),
   simple(settings, change, 'zoom', 'Zoom', (value, set) => <Select name="Zoom" value={value} choices={zoomSteps.map((step): [Zoom, string] => [step, `${step}%`])} onChange={set} />),
-  simple(settings, change, 'panelZoom', 'Panel zooms', (value, set) => (
-    <button type="button" className="btn btn-secondary" disabled={isDefault('panelZoom', value)} onClick={() => set(defaultSettings.panelZoom)}>
+  simple(settings, change, 'panelZoom', 'Panel zooms', (value) => (
+    <button type="button" className="btn btn-secondary" disabled={isDefault('panelZoom', value)} onClick={() => change('panelZoom', undefined)}>
       Reset panel zooms
     </button>
   )),
-  simple(settings, change, 'listSorts', 'List sorts', (value, set) => (
-    <button type="button" className="btn btn-secondary" disabled={Object.keys(value).length === 0} onClick={() => set({})}>
+  simple(settings, change, 'listSorts', 'List sorts', (value) => (
+    <button type="button" className="btn btn-secondary" disabled={Object.keys(value).length === 0} onClick={() => change('listSorts', undefined)}>
       Reset list sorts
     </button>
   )),
 ];
 
-export const sidebarRows = (settings: PageSettings, change: Change): Row[] => [
+export const sidebarRows = (settings: PageSettings, change: Change, devices: boolean): Row[] => [
   simple(settings, change, 'grouping', 'Grouping', (value, set) => (
-    <Select name="Grouping" value={value} choices={[['project', 'By Project'], ['none', 'None']]} onChange={set} />
+    <Select name="Grouping" value={value} choices={([['project', 'By Project'], ['device', 'By Device'], ['none', 'None']] as [PageSettings['grouping'], string][]).filter(([choice]) => devices || choice !== 'device' || value === 'device')} onChange={set} />
   )),
   simple(settings, change, 'sessionSort', 'Session sort', (value, set) => (
     <>
-      <Select name="Session sort" value={value.by} choices={Object.entries(sortLabels) as [SessionSort['by'], string][]} onChange={(by) => set({ by, direction: by === 'name' ? 'asc' : 'desc' })} />
+      <Select name="Session sort" value={value.by} choices={(Object.entries(sortLabels) as [SessionSort['by'], string][]).filter(([by]) => devices || by !== 'device' || value.by === 'device')} onChange={(by) => set({ by, direction: by === 'name' || by === 'device' ? 'asc' : 'desc' })} />
       <Select name="Session sort direction" value={value.direction} choices={directions(value.by)} onChange={(direction) => set({ ...value, direction })} />
     </>
   )),
@@ -546,7 +552,14 @@ export const sidebarRows = (settings: PageSettings, change: Change): Row[] => [
       onChange={set}
     />
   )),
-  ...flairRows(settings, change),
+  ...flairRows(settings, change, devices),
+  ...(devices || !isDefault('sessionDevices', settings.sessionDevices)
+    ? [
+        simple(settings, change, 'sessionDevices', 'Sessions of', (value, set) => (
+          <Select name="Sessions of" value={value} choices={[['all', 'All Devices'], ['this', 'This Device']]} onChange={set} />
+        )),
+      ]
+    : []),
   simple(settings, change, 'sessionsPerProject', 'Sessions per Project', (value, set) => (
     <Select name="Sessions per Project" value={value} choices={[...Array.from({ length: 50 }, (_, index): [number, string] => [index + 1, String(index + 1)]), ['all', 'All']]} onChange={set} />
   )),
@@ -571,7 +584,7 @@ const sections: Section[] = [
   {
     id: 'sidebar',
     name: 'Sidebar',
-    rows: sidebarRows,
+    rows: (settings, change) => sidebarRows(settings, change, true),
   },
   {
     id: 'chat',
@@ -607,7 +620,7 @@ const sections: Section[] = [
           <span className="text-muted">Gives each new and each resumed Session of the Harness the commands /harness:new-session, /harness:find-session, /harness:overseer, /harness:harness-overseer, /harness:crew, and /harness:budget, and the Harness tools new_session, find_sessions, keep_warm, keep_going, move_session, and budget. A Session that runs gets the change at its next start.</span>
         </>
       )),
-      simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} />),
+      simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} onReset={() => change('activityPhrases', undefined)} />),
     ],
   },
   {
@@ -645,7 +658,7 @@ const sections: Section[] = [
         reset: () => change('agentsVideo', undefined),
         control: (
           <>
-            <Switch name="Agents running video" on={agentsVideoOn(settings)} onChange={(on) => change('agentsVideo', on === agentsVideoOn({ thinkingVideo: settings.thinkingVideo }) ? undefined : on)} />
+            <Switch name="Agents running video" on={agentsVideoOn(settings)} onChange={(on) => change('agentsVideo', on)} />
             {agentsVideoOn(settings) && (
               <span data-testid="agents-video-preview" className="relative block h-[100px] w-[240px] overflow-hidden rounded-[3px] border border-line">
                 <ThinkingVideo block clip="agents" />
@@ -772,10 +785,11 @@ const sections: Section[] = [
     ],
   },
   { id: 'search', name: 'Search', rows: (settings, change, general) => [{ name: 'Rebuild index', changed: false, reset: () => {}, control: <RebuildIndex onRebuild={general.onRebuildIndex} /> }, ...agentSearchRows(settings, change, general.models ?? noModels)] },
+  { id: 'devices', name: 'Devices', names: deviceSettingNames },
   { id: 'windows', name: 'Windows' },
   { id: 'keys', name: 'Keys' },
   { id: 'extensions', name: 'Extensions' },
-  { id: 'updates', name: 'Updates', names: ['Updates', 'Check for updates', 'Check at startup', 'Update now', 'Version'] },
+  { id: 'updates', name: 'Updates', names: ['Updates', 'Check for updates', 'Check at startup', 'Update now', 'Version', 'Show the screen facts'] },
   { id: 'builds', name: 'Builds' },
   { id: 'engine', name: 'Engine' },
 ];
@@ -783,14 +797,14 @@ const sections: Section[] = [
 function agentSearchRows(settings: PageSettings, change: Change, models: ModelList): Row[] {
   const value = settings.agentSearch;
   const base = defaultSettings.agentSearch;
-  const set = (next: Partial<PageSettings['agentSearch']>): void => {
+  const set = (next: Partial<PageSettings['agentSearch']>, reset = false): void => {
     const merged = { ...value, ...next };
-    change('agentSearch', isDefault('agentSearch', merged) ? undefined : merged);
+    change('agentSearch', reset && isDefault('agentSearch', merged) ? undefined : merged);
   };
   const modelChoices = [...new Set(['haiku', 'sonnet', 'opus', value.model])].map((model): [string, string] => [model, modelName(model, models)]);
   return [
-    { name: 'Agent search model', changed: value.model !== base.model, reset: () => set({ model: base.model }), control: <Select name="Agent search model" value={value.model} choices={modelChoices} onChange={(model) => set({ model })} /> },
-    { name: 'Agent search effort', changed: value.effort !== base.effort, reset: () => set({ effort: base.effort }), control: <Select name="Agent search effort" value={value.effort} choices={effortLevels.map((effort): [(typeof effortLevels)[number], string] => [effort, effort])} onChange={(effort) => set({ effort })} /> },
+    { name: 'Agent search model', changed: value.model !== base.model, reset: () => set({ model: base.model }, true), control: <Select name="Agent search model" value={value.model} choices={modelChoices} onChange={(model) => set({ model })} /> },
+    { name: 'Agent search effort', changed: value.effort !== base.effort, reset: () => set({ effort: base.effort }, true), control: <Select name="Agent search effort" value={value.effort} choices={effortLevels.map((effort): [(typeof effortLevels)[number], string] => [effort, effort])} onChange={(effort) => set({ effort })} /> },
   ];
 }
 
@@ -868,12 +882,14 @@ function Engine({ facts, account, accountRound, onAccountRead, onDialog }: { fac
 }
 
 function SettingRow({ row }: { row: Row }) {
+  const picked = use(PickedSettings);
+  const changed = picked !== null && row.setting !== undefined ? picked.includes(row.setting) : row.changed;
   return (
-    <div role="group" aria-label={row.name} data-changed={String(row.changed)} className={`@container border-l-2 py-1.5 pl-3 ${row.changed ? 'border-acc' : 'border-transparent'}`}>
+    <div role="group" aria-label={row.name} data-changed={String(changed)} className={`@container border-l-2 py-1.5 pl-3 ${changed ? 'border-acc' : 'border-transparent'}`}>
       <div className="setting-row">
         <span className="setting-label">{row.name}</span>
         <span className="setting-control">{row.control}</span>
-        {row.changed && (
+        {changed && (
           <button type="button" aria-label={`Reset ${row.name}`} className="setting-reset btn btn-plain text-muted" onClick={row.reset}>
             Reset
           </button>
@@ -971,6 +987,10 @@ export function WhatsNew({ update }: { update: UpdateState | undefined }) {
   );
 }
 
+export const sourceText = (channel: UpdateChannel): string => `the ${channel.branch} branch of ${channel.remote.replace(/^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:)/i, '').replace(/\.git$/i, '')}`;
+
+export const commitsText = (channel: UpdateChannel): string | null => (channel.branch === 'release' ? null : `This copy follows ${channel.branch}, not a release. The update brings the commits of ${channel.branch} that the version that runs does not have yet, for example commits that a Session pushed and did not apply.`);
+
 export const updateNowText = 'Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy.';
 
 export function runningVersion({ builds, update }: BuildsView): string {
@@ -984,6 +1004,7 @@ function Updates({ view, settings, change, onUpdate, onCheck }: { view: BuildsVi
   const { running } = view;
   const update: UpdateState = view.update ?? { available: false, running: false, checkedAt: null, last: null };
   const version = runningVersion(view);
+  const tapVersion = useTaps(5, () => change('screenFacts', !settings.screenFacts));
   const checking = update.checking === true;
   const result = checking
     ? null
@@ -1005,8 +1026,12 @@ function Updates({ view, settings, change, onUpdate, onCheck }: { view: BuildsVi
         <SettingRow row={simple(settings, change, 'updateCheckAtStart', 'Check at startup', (value, set) => <Switch name="Check at startup" on={value} onChange={set} />)} />
       </section>
       <section aria-label="Version" className="flex flex-col gap-1">
-        <p>Version: {version}.</p>
-        <p className="text-muted">{update.channel != null ? `Updates come from the ${update.channel.branch} branch of ${update.channel.remote}.` : 'Updates come from the git remote of the folder that the Harness was built from.'}</p>
+        <p data-testid="version-text" onClick={tapVersion}>
+          Version: {version}.
+        </p>
+        <SettingRow row={simple(settings, change, 'screenFacts', 'Show the screen facts', (value, set) => <Switch name="Show the screen facts" on={value} onChange={set} />)} />
+        <p className="text-muted">{update.channel != null ? `Updates come from ${sourceText(update.channel)}.` : 'Updates come from the git remote of the folder that the Harness was built from.'}</p>
+        {update.channel != null && commitsText(update.channel) !== null && <p className="text-muted">{commitsText(update.channel)}</p>}
       </section>
       <section aria-label="Check" className="flex flex-col gap-1">
         {checking && <Wait text="Looking for a new version." delay={0} />}
@@ -1118,6 +1143,8 @@ type PageProps = {
   onRestart?(parts: Array<'window' | 'server'>): void;
   onRebuildIndex?(): void;
   windows?: ReactNode;
+  devices?: ReactNode;
+  picked?: readonly string[];
 };
 
 function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { settings: PageSettings; builtIn: ReadonlyArray<{ name: string; server: boolean }>; onChange: Change; onRestart(parts: Array<'window' | 'server'>): void }) {
@@ -1148,11 +1175,13 @@ function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { setting
   );
 }
 
-export function SettingsPage({ settings, rows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null }: PageProps) {
+const localSections: ReadonlySet<string> = new Set(['windows', 'updates', 'builds']);
+
+export function SettingsPage({ settings, rows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null, devices = null, picked }: PageProps) {
   const general = { ...generalFacts, onRebuildIndex };
   const [filter, setFilter] = useState('');
   const searchBox = useSearchBox();
-  const all: Section[] = [...sections.filter((item) => item.rows !== undefined), ...extensionSections.map((extension) => ({ id: extension.id, name: extension.title, extension })), ...sections.filter((item) => item.rows === undefined)];
+  const all: Section[] = [...sections.filter((item) => item.rows !== undefined), ...extensionSections.map((extension) => ({ id: extension.id, name: extension.title, extension })), ...sections.filter((item) => item.rows === undefined)].filter((item) => remote === null || !localSections.has(item.id));
   const open = all.find((item) => item.id === (section === 'animations' ? 'visuals' : section)) ?? all[0];
   const query = filter.trim().toLowerCase();
   const shown =
@@ -1165,6 +1194,7 @@ export function SettingsPage({ settings, rows, builds, extensionSections, sectio
           return found.length === 0 ? [] : [{ section: item, rows: found }];
         });
   return (
+    <PickedSettings value={picked ?? null}>
     <div className="@container/settings flex min-h-0 flex-1 flex-col">
       <h1 className="p-6 pb-3 text-[15px] font-semibold">Settings</h1>
       <div className="px-6 pb-3">
@@ -1210,6 +1240,8 @@ export function SettingsPage({ settings, rows, builds, extensionSections, sectio
                   <Engine facts={engine} account={account} accountRound={accountRound} onAccountRead={onAccountRead} onDialog={onDialog} />
                 ) : item.id === 'windows' && query === '' ? (
                   windows
+                ) : item.id === 'devices' ? (
+                  devices
                 ) : item.id === 'keys' && query === '' ? (
                   <Keys rows={rows} />
                 ) : item.id === 'extensions' && query === '' ? (
@@ -1227,5 +1259,6 @@ export function SettingsPage({ settings, rows, builds, extensionSections, sectio
         </div>
       </div>
     </div>
+    </PickedSettings>
   );
 }

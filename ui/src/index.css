@@ -183,10 +183,12 @@
     transition-timing-function: var(--hover-ease);
   }
 
-  :where(button, a[href], [role='tab'], [role='menuitem'], [role='option'], label:has(> input), .pane, .slot, .prompt-frame:not(.prompt-shell), .path-glow):hover,
-  :where(.module-head:hover > *, .slot:hover .slot-icon, .toggle-label:hover :is(.check-mark, .radio-mark, .switch-mark)),
-  :where(.file-link:hover)::before {
-    transition-duration: var(--hover-in), var(--hover-in), var(--hover-in), var(--hover-in), var(--hover-in), 0s, 0s, 0s, 0s;
+  @media (hover: hover) {
+    :where(button, a[href], [role='tab'], [role='menuitem'], [role='option'], label:has(> input), .pane, .slot, .prompt-frame:not(.prompt-shell), .path-glow):hover,
+    :where(.module-head:hover > *, .slot:hover .slot-icon, .toggle-label:hover :is(.check-mark, .radio-mark, .switch-mark)),
+    :where(.file-link:hover)::before {
+      transition-duration: var(--hover-in), var(--hover-in), var(--hover-in), var(--hover-in), var(--hover-in), 0s, 0s, 0s, 0s;
+    }
   }
 
   :where(button, a[href], [role='tab'], [role='menuitem'], [role='option'], .slot):active {
@@ -1260,6 +1262,13 @@
     flex: none !important;
   }
 
+  :not([data-measure]) > .tab[data-held] {
+    flex: none !important;
+    width: var(--held-width);
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+
   [data-tab-form='expanded'] .tab {
     animation: tab-form-a .22s var(--hover-ease);
   }
@@ -1382,8 +1391,10 @@
     color: var(--acc);
   }
 
-  .tab :is(.tab-lock, .tab-close):hover {
-    color: var(--text);
+  @media (hover: hover) {
+    .tab :is(.tab-lock, .tab-close):hover {
+      color: var(--text);
+    }
   }
 
   [data-tab-form='squished']:not([data-measure]) .tab-buttons {
@@ -1450,8 +1461,10 @@
     pointer-events: auto;
   }
 
-  .tab .tab-warm:hover {
-    color: var(--text);
+  @media (hover: hover) {
+    .tab .tab-warm:hover {
+      color: var(--text);
+    }
   }
 
   .tab:is(:hover, :has(> .tab-buttons :focus-visible)) :is(.keep-warm-mark, .tab-marks:has(> .keep-warm-mark:only-child)),
@@ -1460,7 +1473,7 @@
     visibility: hidden;
   }
 
-  [data-tab-design='icon-row'] .tab:is(:hover, :has(> .tab-buttons :focus-visible)) :is(.keep-warm-mark, .tab-marks:has(> .keep-warm-mark:only-child)) {
+  [data-tab-design='icon-row']:not([data-measure]) .tab:is(:hover, :has(> .tab-buttons :focus-visible)) :is(.keep-warm-mark, .tab-marks:has(> .keep-warm-mark:only-child)) {
     display: none;
   }
 
@@ -1824,9 +1837,11 @@
     cursor: pointer;
   }
 
-  .answer:hover {
-    border-color: var(--line2);
-    background: var(--row-hover);
+  @media (hover: hover) {
+    .answer:hover {
+      border-color: var(--line2);
+      background: var(--row-hover);
+    }
   }
 
   .answer[data-on] {
@@ -1998,25 +2013,27 @@
     cursor: inherit;
   }
 
-  .toggle-label:hover:not(:has(input:disabled)) :is(.check-mark, .radio-mark, .switch-mark):not([data-on]) {
-    border-color: var(--muted);
-  }
+  @media (hover: hover) {
+    .toggle-label:hover:not(:has(input:disabled)) :is(.check-mark, .radio-mark, .switch-mark):not([data-on]) {
+      border-color: var(--muted);
+    }
 
-  .toggle-label:hover:not(:has(input:disabled)) .switch-mark:not([data-on])::after {
-    background: var(--muted);
-  }
+    .toggle-label:hover:not(:has(input:disabled)) .switch-mark:not([data-on])::after {
+      background: var(--muted);
+    }
 
-  .toggle-label:hover:not(:has(input:disabled)) :is(.check-mark, .switch-mark)[data-on] {
-    border-color: var(--acc2);
-    background: var(--acc2);
-  }
+    .toggle-label:hover:not(:has(input:disabled)) :is(.check-mark, .switch-mark)[data-on] {
+      border-color: var(--acc2);
+      background: var(--acc2);
+    }
 
-  .toggle-label:hover:not(:has(input:disabled)) .radio-mark[data-on] {
-    border-color: var(--acc2);
-  }
+    .toggle-label:hover:not(:has(input:disabled)) .radio-mark[data-on] {
+      border-color: var(--acc2);
+    }
 
-  .toggle-label:hover:not(:has(input:disabled)) .radio-mark[data-on]::after {
-    background: var(--acc2);
+    .toggle-label:hover:not(:has(input:disabled)) .radio-mark[data-on]::after {
+      background: var(--acc2);
+    }
   }
 
   .toggle > input:focus-visible + * {
@@ -2048,9 +2065,11 @@
     cursor: pointer;
   }
 
-  .select:hover:not(:disabled) {
-    border-color: var(--faint);
-    background: var(--hover);
+  @media (hover: hover) {
+    .select:hover:not(:disabled) {
+      border-color: var(--faint);
+      background: var(--hover);
+    }
   }
 
   .select[aria-expanded='true'] {
@@ -2135,9 +2154,11 @@
     color: var(--muted);
   }
 
-  .calendar-step:hover {
-    background: var(--hover);
-    color: var(--text);
+  @media (hover: hover) {
+    .calendar-step:hover {
+      background: var(--hover);
+      color: var(--text);
+    }
   }
 
   .calendar-head {
@@ -2163,8 +2184,10 @@
     color: var(--faint);
   }
 
-  .calendar-day:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .calendar-day:hover {
+      background: var(--hover);
+    }
   }
 
   .calendar-day[aria-current='date'] {
@@ -2203,8 +2226,10 @@
     background: var(--acc);
   }
 
-  .range:hover:not(:disabled)::-webkit-slider-thumb {
-    background: var(--acc2);
+  @media (hover: hover) {
+    .range:hover:not(:disabled)::-webkit-slider-thumb {
+      background: var(--acc2);
+    }
   }
 
   .range:focus-visible {
@@ -2227,8 +2252,10 @@
     outline: none;
   }
 
-  .field:hover:not(:disabled) {
-    border-color: var(--line2);
+  @media (hover: hover) {
+    .field:hover:not(:disabled) {
+      border-color: var(--line2);
+    }
   }
 
   .field:focus {
@@ -2265,8 +2292,10 @@
     color: var(--muted);
   }
 
-  .step-chip:enabled:not([aria-current='step']):hover {
-    color: var(--text);
+  @media (hover: hover) {
+    .step-chip:enabled:not([aria-current='step']):hover {
+      color: var(--text);
+    }
   }
 
   .step-chip[aria-current='step'] {
@@ -2288,8 +2317,10 @@
     background: var(--edge-fill);
   }
 
-  .prompt-frame:not(.prompt-shell):hover {
-    border-color: var(--line2);
+  @media (hover: hover) {
+    .prompt-frame:not(.prompt-shell):hover {
+      border-color: var(--line2);
+    }
   }
 
   .prompt-frame:not(.prompt-shell, [data-filled]):has([role='textbox']:focus, input:focus) {
@@ -2391,6 +2422,10 @@
     cursor: pointer;
     user-select: none;
     vertical-align: baseline;
+  }
+
+  .paste-chip[data-paste] {
+    user-select: all;
   }
 
   ::highlight(prompt-command) {
@@ -2692,8 +2727,10 @@
     color: var(--acc2);
   }
 
-  .markdown a:hover {
-    text-decoration: underline;
+  @media (hover: hover) {
+    .markdown a:hover {
+      text-decoration: underline;
+    }
   }
 
   .markdown .file-link {
@@ -2717,8 +2754,10 @@
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z'/%3E%3C/svg%3E");
   }
 
-  .markdown .file-link:hover::before {
-    background-color: var(--acc2);
+  @media (hover: hover) {
+    .markdown .file-link:hover::before {
+      background-color: var(--acc2);
+    }
   }
 
   .markdown .issue-link {
@@ -2732,8 +2771,10 @@
     vertical-align: 1px;
   }
 
-  .markdown .issue-link:hover {
-    text-decoration: none;
+  @media (hover: hover) {
+    .markdown .issue-link:hover {
+      text-decoration: none;
+    }
   }
 
   .markdown .session-link {
@@ -2876,113 +2917,117 @@
     background-color: var(--chat-code);
   }
 
-  :is(.btn-secondary, .strip-button, .hover-lift, :is(button, input).chip):not(:disabled, [aria-disabled='true']):hover {
-    border-color: var(--lift-line);
-  }
+  @media (hover: hover) {
+    :is(.btn-secondary, .strip-button, .hover-lift, :is(button, input).chip):not(:disabled, [aria-disabled='true']):hover {
+      border-color: var(--lift-line);
+    }
 
-  :is(.btn-secondary, .strip-button, .hover-lift, button.chip):not(:disabled, [aria-disabled='true']):hover {
-    background-color: var(--hover);
-  }
+    :is(.btn-secondary, .strip-button, .hover-lift, button.chip):not(:disabled, [aria-disabled='true']):hover {
+      background-color: var(--hover);
+    }
 
-  :is(.strip-button, .hover-lift, button.chip, .tab-arrow):not(:disabled, [aria-disabled='true']):hover {
-    color: var(--text);
-  }
+    :is(.strip-button, .hover-lift, button.chip, .tab-arrow):not(:disabled, [aria-disabled='true']):hover {
+      color: var(--text);
+    }
 
-  .btn-plain:not(:disabled, [aria-disabled='true']):hover {
-    background-color: var(--hover);
-    color: var(--text);
-  }
+    .btn-plain:not(:disabled, [aria-disabled='true']):hover {
+      background-color: var(--hover);
+      color: var(--text);
+    }
 
-  .btn-plain.border-line:not(:disabled, [aria-disabled='true']):hover {
-    border-color: var(--line2);
-  }
+    .btn-plain.border-line:not(:disabled, [aria-disabled='true']):hover {
+      border-color: var(--line2);
+    }
 
-  .btn-primary:not(:disabled, [aria-disabled='true']):hover {
-    box-shadow: var(--glow-button-hover);
-  }
+    .btn-primary:not(:disabled, [aria-disabled='true']):hover {
+      box-shadow: var(--glow-button-hover);
+    }
 
-  .hover-glow:not(:disabled, [aria-disabled='true']):hover {
-    border-color: var(--acc-line);
-    background-color: var(--hover);
-    box-shadow: var(--glow-lift);
-  }
+    .hover-glow:not(:disabled, [aria-disabled='true']):hover {
+      border-color: var(--acc-line);
+      background-color: var(--hover);
+      box-shadow: var(--glow-lift);
+    }
 
-  .edge:is(button, [role='tab']):not(:disabled, [aria-disabled='true']):hover {
-    box-shadow: var(--glow-edge-hover);
-  }
+    .edge:is(button, [role='tab']):not(:disabled, [aria-disabled='true']):hover {
+      box-shadow: var(--glow-edge-hover);
+    }
 
-  [role='tab'][data-testid='tab']:not([aria-selected='true']):hover {
-    border-color: var(--line2);
-    background-color: var(--hover);
-    color: var(--text);
-  }
+    [role='tab'][data-testid='tab']:not([aria-selected='true']):hover {
+      border-color: var(--line2);
+      background-color: var(--hover);
+      color: var(--text);
+    }
 
-  [role='tab'][data-testid='tab'][aria-selected='true']:not(.edge):hover {
-    border-color: var(--lift-line);
-  }
+    [role='tab'][data-testid='tab'][aria-selected='true']:not(.edge):hover {
+      border-color: var(--lift-line);
+    }
 
-  [role='group'] > button[aria-pressed='false']:not(:disabled):hover {
-    background-color: var(--hover);
-    color: var(--text);
-  }
+    [role='group'] > button[aria-pressed='false']:not(:disabled):hover {
+      background-color: var(--hover);
+      color: var(--text);
+    }
 
-  .slot-empty:hover {
-    border-color: var(--lift-line);
-    background-color: var(--row-hover);
-    color: var(--muted);
-  }
+    .slot-empty:hover {
+      border-color: var(--lift-line);
+      background-color: var(--row-hover);
+      color: var(--muted);
+    }
 
-  .slot:has(> button.flex-1:not(:disabled):hover) {
-    border-color: var(--line2);
-    background-color: var(--raised);
-  }
+    .slot:has(> button.flex-1:not(:disabled):hover) {
+      border-color: var(--line2);
+      background-color: var(--raised);
+    }
 
-  .slot > button:not(:disabled):hover > .slot-icon:not(.slot-icon-raised) {
-    background-color: var(--tint-hover);
-  }
+    .slot > button:not(:disabled):hover > .slot-icon:not(.slot-icon-raised) {
+      background-color: var(--tint-hover);
+    }
 
-  .slot > button:not(:disabled):hover > .slot-icon-raised {
-    color: var(--muted);
-  }
+    .slot > button:not(:disabled):hover > .slot-icon-raised {
+      color: var(--muted);
+    }
 
-  label.bg-field:has(> input:not(:disabled)):hover {
-    border-color: var(--line2);
-  }
+    label.bg-field:has(> input:not(:disabled)):hover {
+      border-color: var(--line2);
+    }
 
-  .module-head:hover > :is(.text-muted, h2) {
-    color: var(--text);
-  }
+    .module-head:hover > :is(.text-muted, h2) {
+      color: var(--text);
+    }
 
-  .module-head:hover > .text-faint {
-    color: var(--muted);
-  }
+    .module-head:hover > .text-faint {
+      color: var(--muted);
+    }
 
-  .module-head:hover > .bg-tint {
-    background-color: var(--tint-hover);
-  }
+    .module-head:hover > .bg-tint {
+      background-color: var(--tint-hover);
+    }
 
-  .pane:has(> .module-head:hover, > div > .module-head:hover) {
-    border-color: var(--line2);
-  }
+    .pane:has(> .module-head:hover, > div > .module-head:hover) {
+      border-color: var(--line2);
+    }
 
-  button[aria-expanded]:not(:disabled, .module-head, .select, .btn-primary):hover {
-    color: var(--text);
-  }
+    button[aria-expanded]:not(:disabled, .module-head, .select, .btn-primary):hover {
+      color: var(--text);
+    }
 
-  button[aria-expanded]:not(:disabled):hover > svg.text-faint {
-    color: var(--muted);
-  }
+    button[aria-expanded]:not(:disabled):hover > svg.text-faint {
+      color: var(--muted);
+    }
 
-  .hover-row:not(:disabled):hover {
-    background-color: var(--row-hover);
+    .hover-row:not(:disabled):hover {
+      background-color: var(--row-hover);
+    }
   }
 
   :is([role='option'][data-session]:not(.edge), [role='menuitem'], .option, .hover-row):not(:disabled, [aria-disabled='true']):active {
     background-color: var(--press);
   }
 
-  .markdown :is(.issue-link, .session-link):hover {
-    background-color: var(--tint);
+  @media (hover: hover) {
+    .markdown :is(.issue-link, .session-link):hover {
+      background-color: var(--tint);
+    }
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -2992,8 +3037,10 @@
       translate: 0 1px;
     }
 
-    :is(.btn-primary, .hover-glow):not(:disabled, [aria-disabled='true']):hover {
-      translate: 0 -1px;
+    @media (hover: hover) {
+      :is(.btn-primary, .hover-glow):not(:disabled, [aria-disabled='true']):hover {
+        translate: 0 -1px;
+      }
     }
 
     :is(.btn-primary, .hover-glow):not(:disabled, [aria-disabled='true']):active {

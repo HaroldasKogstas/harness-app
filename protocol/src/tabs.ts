@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { AppIcon } from './app-icons.ts';
 import { Shell } from './settings.ts';
 import { SplitNode } from './tab-groups.ts';
+import { DeviceId, isRemoteWindow, PeerSessionId, RemoteFolder, RemotePage, RemoteView } from './devices.ts';
 
 export const TabPage = z.object({ id: z.string().min(1), state: z.unknown().optional() });
 
@@ -45,6 +46,33 @@ export function terminalPageOf(page: TabPage | null | undefined): TerminalPageSt
 }
 
 export const mainWindow = 'main';
+
+export const realmOf = (window: string): string => (isRemoteWindow(window) ? window : mainWindow);
+
+export const sameRealm = (a: string, b: string): boolean => realmOf(a) === realmOf(b);
+
+export const remoteWindowKeptMs = 30 * 24 * 60 * 60 * 1000;
+
+export const remotePage = 'remote';
+
+export const RemoteTabState = z.object({
+  device: DeviceId,
+  view: RemoteView,
+  sessionId: PeerSessionId.optional(),
+  page: RemotePage.optional(),
+  folder: RemoteFolder.optional(),
+  title: z.string().max(300).optional(),
+});
+
+export type RemoteTabState = z.infer<typeof RemoteTabState>;
+
+export function remoteTabOf(page: TabPage | null | undefined): RemoteTabState | null {
+  if (page?.id !== remotePage) return null;
+  const parsed = RemoteTabState.safeParse(page.state ?? {});
+  return parsed.success ? parsed.data : null;
+}
+
+export const sameRemoteTab = (a: RemoteTabState, b: RemoteTabState): boolean => a.device === b.device && a.view === b.view && (a.sessionId ?? null) === (b.sessionId ?? null) && (a.page ?? null) === (b.page ?? null);
 
 const closedWindow = (tab: ClosedTab): string => tab.window ?? mainWindow;
 

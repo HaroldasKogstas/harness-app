@@ -177,3 +177,15 @@ test('Tab in a branch name completes the folder names of the branches', () => {
   expect(folderCompletion('feature/', names)).toBe('feature/ui/');
   expect(folderCompletion('main', names)).toBeNull();
 });
+
+test('an option-like remote or tag name in a tag action starts no program and reads no file', async () => {
+  const fixture = makeRepo();
+  const { tag } = serverFor(fixture);
+  const secret = path.join(fixture.root, 'secret.txt');
+  fs.writeFileSync(secret, 'made-up secret\n');
+  await Promise.resolve(tag.tagDelete({ repo, names: ['a', 'b'], remote: '--receive-pack=touch pushed-marker' })).catch(() => null);
+  expect.soft(fs.existsSync(path.join(fixture.path, 'pushed-marker')), 'push --receive-pack').toBe(false);
+  await Promise.resolve(tag.tagCreate({ repo, name: `--file=${secret}`, at: 'leak', message: null, push: false, remote: null })).catch(() => null);
+  const leaked = await Promise.resolve(tag.tagDetails({ repo, name: 'leak' })).catch(() => null);
+  expect.soft(leaked?.message ?? null, 'tag --file').toBeNull();
+});

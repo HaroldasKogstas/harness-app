@@ -2,6 +2,51 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.6.0 - 2026-12-21
+
+### New
+
+- More than one Device: pair your PCs and your phone over your own Tailscale network, so they work as one. Each Device has a name, an icon, and a color. The Device link is off by default: turn it on in Settings > Devices.
+- Devices page: the control panel of your Devices. It shows this Device, each paired Device with its online state and its count of Sessions, and the other machines of your tailnet. When Tailscale is not ready, it names the fault and the step that fixes it. Open it with the button next to the Settings gear, Ctrl+Alt+D, or `/devices`.
+- Pairing: a one-time code pairs two Devices. For a phone, the page also shows the code as a QR code.
+- Remote Tabs: open a Session, a page, or the whole Harness of another PC in a Tab. The Session runs on its own PC, and you see and control it live. The Tab shows the icon of that Device.
+- New Session on another PC: the + of a Project of another PC, and the entry New Session on that PC in the menu of one of its Sessions, open the New Session page of that PC in a remote Tab, with the folder of the Project. After you send the first Prompt, the Tab shows the new Session. That PC must share Control.
+- Sidebar: the Sessions of your other PCs show next to your own Sessions, with the icon of their Device, in the Project with the same folder. Group or sort the Sessions by Device, or show only the Sessions of this Device. While a Device is offline, its Sessions stay in the list, dim.
+- Shares: a switch for each kind of data that another Device gets from this PC: Sessions, Control, Terminal, Git, Files, Search, Stats, Settings, Prompts, Plugins, and Devices. All are on by default, except Devices for a phone. Set the defaults in Settings > Devices, and change them for one Device. Control gives full access to this PC.
+- Arrow Up in the Prompt box also shows the Prompts and the Drafts that you wrote on your other PCs, with the name of that Device. A switch in Settings > Devices turns it off.
+- Alerts from your other PCs: when a Session on another PC needs you or finishes, the PC where you sit plays the Alert. A click on the notification opens that Session in a remote Tab. A switch in Settings > Devices turns it off.
+- Search across Devices: the Search page also shows the results of each paired PC that shares Search, in one list, with the icon of the Device. The Devices filter shows all Devices, this Device, or one PC.
+- Copy settings from another PC: pick the groups, such as Look and animations or Sidebar and lists, see each change first, and copy them. Undo puts your old settings back. A setting that names a program or a path, or that changes your security, never copies.
+- Phone layout: under 600 px, the window shows one pane: the Session list or the open view. On the inner screen of a fold phone, it shows the list and the chat side by side. The layout changes at once when you fold, unfold, or turn the phone, and your Draft and your place stay. On a touch screen, the targets are larger, a long press opens the menus, Enter adds a new line, and Back closes the top menu or view.
+- Android app: a small app that shows the Harness of your PC on your phone. `npm run android` builds it on the PC. The phone opens the address of the QR code, installs the app, and pairs. The app updates itself from the PC, locks with your fingerprint or screen lock, and can show Alerts while it is closed (a switch in its menu). After the first `npm run android`, each build and each update of the Harness also builds the app when its source changed, so the phone needs only its first APK.
+- Search: Best match is the new default order, with no AI. It looks at where the words stand, how rare they are, and how close they stand together. Weak matches, such as a word that is only in a tool output, come after a line with their count, in each sort. A word also finds its other forms, such as "fixed" for `fixing`. When no Session holds all the words, near matches show the Sessions that hold some of them. Fix typos finds a word that you typed wrong, and the count line names the word that it found. A click on a result opens the Session at a marked hit. The column headers sort by Best match, Last activity, and Hits.
+- Prompts page: one list of all your sent Prompts and all your Drafts of all Projects. Filter by kind, Project, or text, and sort by date, Project, Session, or length. Copy a text, use it as a Draft, or open its Session at that Prompt. The button next to the search box of the Sidebar and Ctrl+Alt+P open it.
+- Up on a New Session page shows the unsent New Session Drafts of every folder. A New Session Draft goes to the unsent Drafts as soon as its Tab leaves the page.
+
+### Changed
+
+- Search page: Ask an agent asks at once with the text of the search box. Its model and effort chips are next to the button.
+- Search page: a saved sort by date becomes Best match one time. One click on Last activity brings it back.
+- Git page: a branch, tag, or remote name that starts with a dash is refused, and a file cannot be saved into a `.git` folder. The page does not open a bare Repo.
+- Git page: a new branch or tag starts at HEAD, the merges and the squash message work as in the Fork app, and a Repo tab keeps its selected commit only while the app runs. A long LFS push shows its progress.
+- Your settings: each setting that you picked stays, also when it equals the default, so a new default of a release does not change it. A stored value that a new build refuses resets only its own setting.
+- Updates: the update names its source. It puts back a `package-lock.json` that npm wrote again, and it no longer stops on files that only another git process touched.
+- A New Session Tab keeps its folder and its options, also when other Sessions change.
+- Prompt box: a mention pill shows only for an @ word that names a file, a folder, or a full path, so a value such as `@40` gets none. A `!` at the start shows shell mode, also after a paste. Tab does nothing when no menu is open.
+- The fire look throws embers while the mouse button is down.
+- The Prompt template `/micro-manage` has new budget lines: `/weekly @80/@90` and `/weekly-fable @70/@80`, with absolute marks. If you changed the template, your text stays.
+
+### Fixed
+
+- An update right before a Windows shutdown is no longer rolled back at the next start.
+- Prompt box: the edits of a recalled Prompt stay, the caret stays in view after a paste, and undo puts the caret at the edit. A paste chip copies, cuts, drags, and selects with its full text. Send waits while a file still attaches. The edits of a queued Prompt no longer get lost.
+- Tabs: the Tab strip no longer changes its form under the pointer, a middle-click closes a Tab while the strip scrolls, and a double-click on a Tab button no longer starts a rename. The active Tab stays in view when the strip gets narrower. The keys that you type right after a Tab opens go to the new Tab.
+- Sidebar: a Session name no longer shows a system reminder text. A row shows a lock while another program has the Session open. Rename works from each menu. Page Up and Page Down move one screen of rows.
+- Chat view: a scroll up during a streamed reply stays, and a Session opens at its last place after a quick switch. Find in one chat view of a split no longer moves or clears the other chat view.
+- Git page: a Repo tab whose folder is gone no longer takes down the page, and the commit message draft stays after a switch of the view.
+- Terminal Tabs: a Terminal Tab in a Tab group out of focus starts its shell, and Ctrl+` keeps the focus in its own Tab group.
+- The Slash menu no longer scrolls sideways. A new Session whose worktree folder is gone starts in the main folder.
+
 ## 0.5.0 - 2026-12-14
 
 ### New

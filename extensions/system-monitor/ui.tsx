@@ -287,7 +287,7 @@ export default defineUi(shared, (api) => {
     return useMemo(() => ({ cpu, memory, gpu, network, disk }), [cpu, memory, gpu, network, disk]);
   }
 
-  const setColor = (part: Part, value: string): void => api.setSetting(colorSettings[part], value === defaultColors[part] ? undefined : value);
+  const setColor = (part: Part, value: string): void => api.setSetting(colorSettings[part], value);
 
   function viewEntries(place: Place, part: Part): MenuEntry[] {
     const view = viewOf(place, part);

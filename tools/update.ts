@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { buildFolder, readBuildInfo, readCurrent } from '@harness/protocol/builds';
 import { loadConfig } from '@harness/protocol/config';
-import { git, stepLine, updateTarget, type UpdateStep } from '@harness/protocol/update';
+import { git, stepLine, toolFiles, updateTarget, type UpdateStep } from '@harness/protocol/update';
 import { stopInsidePackage } from './app-package.ts';
 
 export type Run = (command: string, args: string[], cwd: string) => { ok: boolean; output: string };
@@ -28,6 +28,8 @@ export async function runUpdate(checkout: string, run: Run, step: (step: UpdateS
   step('fetch');
   const target = await updateTarget(checkout);
   if (!target.ok) return { ok: false, text: target.text };
+  const restore = (): Promise<unknown> => git(checkout, ['checkout', 'HEAD', '--', ...toolFiles]);
+  await restore();
   const before = (await git(checkout, ['rev-parse', 'HEAD'])).output;
   const moved = await git(checkout, ['merge', '--ff-only', target.target]);
   if (!moved.ok) return { ok: false, text: `git could not update the files:\n${tail(moved.output)}` };
@@ -36,6 +38,7 @@ export async function runUpdate(checkout: string, run: Run, step: (step: UpdateS
     step('packages');
     const installed = run('npm', ['install'], checkout);
     if (!installed.ok) return { ok: false, text: `npm install failed:\n${tail(installed.output)}` };
+    await restore();
   }
   const installer = electronInstaller(checkout);
   if (installer !== null) {

@@ -1,0 +1,145 @@
+{
+  "port": 47900,
+  "pipeName": "\\\\.\\pipe\\harness-demo",
+  "claudeFolder": "C:\\work\\demo\\.claude",
+  "extensions": {
+    "stats": false
+  },
+  "zoom": 125,
+  "panelZoom": {
+    "sidebar": 100,
+    "rail": 80
+  },
+  "mergeTopBar": false,
+  "tabDesign": "classic",
+  "colorScheme": {
+    "on": true,
+    "hue": 200,
+    "colors": {
+      "--acc": "#336699"
+    }
+  },
+  "grouping": "device",
+  "sessionSort": {
+    "by": "device",
+    "direction": "asc"
+  },
+  "projectSort": "drag",
+  "flairs": {
+    "device": true,
+    "origin": false
+  },
+  "sessionsPerProject": "all",
+  "showArchived": true,
+  "filterMode": "sessions",
+  "filterActive": true,
+  "filterUnread": true,
+  "sessionDevices": "this",
+  "listSorts": {
+    "agents": {
+      "by": "name",
+      "direction": "asc"
+    }
+  },
+  "defaultTranscriptView": "verbose",
+  "proseWidth": "full",
+  "imagePreviewHeight": 600,
+  "pathPreviews": false,
+  "chatWrap": false,
+  "fileLinkPrompt": false,
+  "harnessCommands": false,
+  "snippetWrap": true,
+  "snippetLineNumbers": true,
+  "spellCheck": false,
+  "screenFacts": true,
+  "activityPhrases": [
+    "Thinking it over",
+    "Fixing the build"
+  ],
+  "spinnerAnimation": "ripple",
+  "runningDotAnimation": "orbit",
+  "taskbarAnimation": "none",
+  "glyphWater": false,
+  "glyphWaterLook": "rain",
+  "thinkingVideo": "off",
+  "agentsVideo": true,
+  "thinkingVideoFit": "width",
+  "thinkingVideoBacking": 70,
+  "thinkingVideoBackingShape": "halo",
+  "statusLine": [
+    "status-line.session",
+    "|",
+    "status-line.git"
+  ],
+  "statusLineRows": 3,
+  "moduleOptions": {
+    "status-line.git": {
+      "show": "branch"
+    }
+  },
+  "moduleSizes": {
+    "system-monitor.cpu-panel": "2x2"
+  },
+  "railLayout": [
+    [
+      "lot-map.map"
+    ],
+    [
+      "session-rail.context"
+    ]
+  ],
+  "railTree": {
+    "dir": "column",
+    "items": [
+      "session-rail.context",
+      "lot-map.map"
+    ],
+    "sizes": [
+      null,
+      2
+    ]
+  },
+  "defaultModel": "claude-sonnet-4-6",
+  "defaultEffort": "high",
+  "defaultPermissionMode": "plan",
+  "autoCompactWindow": 400000,
+  "subagentLimit": 4,
+  "defaultShell": "git-bash",
+  "riderPath": "C:\\work\\tools\\rider64.exe",
+  "keepGoingMinutes": 30,
+  "keepGoingPrompt": "Keep going with the demo.",
+  "keepWarmHours": 4,
+  "keepWarmMinutes": 45,
+  "promptTemplates": [
+    {
+      "name": "fix-build",
+      "text": "Fix the build"
+    }
+  ],
+  "sessionNames": false,
+  "sessionNameModel": "sonnet",
+  "agentSearch": {
+    "model": "haiku",
+    "effort": "low"
+  },
+  "updateCheck": "week",
+  "updateCheckAtStart": false,
+  "extensionSettings": {
+    "git": {
+      "commitOrder": "topo"
+    }
+  },
+  "devices": {
+    "enabled": true,
+    "name": "travel-laptop",
+    "icon": "laptop",
+    "color": "#3fb68b",
+    "shares": {
+      "terminal": false,
+      "files": false
+    },
+    "promptsFromDevices": false,
+    "alertsFromDevices": false
+  },
+  "devicePort": 47910
+}

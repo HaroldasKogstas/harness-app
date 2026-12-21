@@ -9,7 +9,7 @@ import { createLineSplitter } from '@harness/protocol/lines';
 import { createLog, keepRunning, type Log } from '@harness/protocol/log';
 import { hostLine, parseHostLine, type PipeMessage } from '@harness/protocol/pipe';
 import { connectHost, readToken, serverReady } from '@harness/protocol/pipe-client';
-import { defaultSettings, defaultWindowZoom, Settings, waterLooks, zoomFactor, type WaterLook } from '@harness/protocol/settings';
+import { defaultSettings, defaultWindowZoom, settingsFrom, waterLooks, zoomFactor, type WaterLook } from '@harness/protocol/settings';
 import { emptyTray, taskbarBadge, trayDot, trayTooltip, type TaskbarBadge, type TrayState } from '@harness/protocol/tray';
 import { appUserModelId, startMenuShortcut, toastActivatorClsid } from './identity.ts';
 import { copyText, devArea, devClipboardFile, devExtra, devKeepInside, devNotifyFile, devPlace, devSoundFile, devToggleDevTools, devWindows } from './dev-windows.ts';
@@ -36,6 +36,7 @@ import { createCrashNotices } from './crash-notices.ts';
 import { createImageJobs } from './images.ts';
 import { copyFile, explorerPlace, showInExplorer } from './explorer.ts';
 import { folderPicks, startFolder } from './folder-pick.ts';
+import { frameLoads, frameSources, noFrames, originOf, permitted } from './frames.ts';
 
 let harnessOrigin: string | null = null;
 let quitting = false;
@@ -46,7 +47,7 @@ const titleBarOverlay = (zoom: number): Electron.TitleBarOverlayOptions => ({ ..
 
 function savedZoom(settingsFile: string): number {
   try {
-    return zoomFactor(Settings.parse(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))).zoom);
+    return zoomFactor(settingsFrom(JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>).settings.zoom);
   } catch {
     return zoomFactor(defaultWindowZoom);
   }
@@ -107,6 +108,8 @@ let reloadUi = (): void => {};
 let onHostMessage = (_message: PipeMessage): void => {};
 let lastUpdate: UpdateState = noUpdate;
 let onHostGone = (): void => {};
+let sessionEndAt = -Infinity;
+const inSessionEnd = (): boolean => Date.now() - sessionEndAt < 120_000;
 let beforeLeave = (): void => {};
 
 const toHost = (message: PipeMessage): void => void hostSocket?.write(hostLine(message));
@@ -130,6 +133,11 @@ async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
       },
       runs: processRuns,
       fallBack: (to, failed) => fallBack(to, failed, 'The Session host ended without an answer.'),
+      sessionEnds(build) {
+        if (!inSessionEnd()) return false;
+        log('host-kept', { build });
+        return true;
+      },
       hangMs: Number(process.env.HARNESS_HOST_HANG_MS) || undefined,
     });
   let socket = await connect();
@@ -143,7 +151,7 @@ async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
     if (choice === 'roll-back' && builds !== null && builds.lastGood !== builds.current) fallBack(builds.lastGood, builds.current, 'The Session host did not answer.');
     socket = await connect();
   }
-  if (socket === null) throw new Error('The Session host did not start.');
+  if (socket === null) throw new Error(inSessionEnd() ? 'Windows ended the Session host for a shutdown or a sign-out. Retry starts it again.' : 'The Session host did not start.');
   socket.on(
     'data',
     createLineSplitter((line) => {
@@ -590,6 +598,7 @@ async function main(): Promise<void> {
   });
   ipcMain.on('show-window', (event) => showWindow(ownerOf(event.sender)));
   window.on('query-session-end', (event) => {
+    sessionEndAt = Date.now();
     log('query-session-end', { running });
     holdSessionEnd(running, window, event);
   });
@@ -613,6 +622,15 @@ async function main(): Promise<void> {
     updateWindowFile(stateFile, { closeNoticeShown: true });
   });
   session.defaultSession.setSpellCheckerLanguages(['en-US']);
+  const frameLists = new Map<number, ReadonlySet<string>>();
+  const framesOf = (id: number | undefined): ReadonlySet<string> => (id === undefined ? noFrames : (frameLists.get(id) ?? noFrames));
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (details.resourceType === 'mainFrame' && details.webContentsId !== undefined) frameLists.set(details.webContentsId, harnessOrigin !== null && originOf(details.url) === harnessOrigin ? frameSources(details.responseHeaders) : noFrames);
+    callback({});
+  });
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => callback({ cancel: details.resourceType === 'subFrame' && !frameLoads(details.url, harnessOrigin, framesOf(details.webContentsId)) }));
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(permitted({ permission, url: details.requestingUrl, mainFrame: details.isMainFrame, harness: harnessOrigin, frames: framesOf(contents.id), devClipboard: devClipboardFile !== null })));
+  session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => permitted({ permission, url: details.requestingUrl ?? origin, mainFrame: details.isMainFrame, harness: harnessOrigin, frames: framesOf(contents?.id), devClipboard: devClipboardFile !== null }));
   const water = savedWater(config.settingsFile);
   await window.loadFile(path.join(import.meta.dirname, 'starting.html'), water === null ? {} : { query: { water } });
   const template = fs.readFileSync(path.join(import.meta.dirname, 'rescue.html'), 'utf8');

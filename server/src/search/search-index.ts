@@ -3,6 +3,8 @@ import type { TranscriptEvent, TranscriptFile } from '@harness/extension-api';
 import type { SearchHit, SearchQuery, Snippet } from '@harness/protocol/search';
 import type { Log } from '@harness/protocol/log';
 import type { SessionMatch } from './query.ts';
+import type { Ranked } from './rank.ts';
+import type { PromptText } from './prompt-rows.ts';
 import { callEach } from '../listeners.ts';
 
 export type IndexProgress = { building: boolean; done: number; total: number; down?: boolean };
@@ -14,9 +16,11 @@ export type SearchIndex = {
   subscribe(listener: (progress: IndexProgress) => void): () => void;
   onChange(listener: (change: IndexChange) => void): () => void;
   search(query: SearchQuery): Promise<SessionMatch[]>;
+  rank(query: SearchQuery): Promise<Ranked>;
   searchSession(session: string, query: SearchQuery): Promise<SearchHit[]>;
   snippets(sessions: readonly string[], query: SearchQuery): Promise<Record<string, Snippet[]>>;
   copiedOnly(sessions: readonly string[], query: SearchQuery): Promise<string[]>;
+  prompts(sessions: readonly string[] | null): Promise<PromptText[] | null>;
   rebuild(): void;
   madeName(session: string, name: string): void;
   close(): Promise<void>;
@@ -34,7 +38,7 @@ export type FromWorker =
   | { type: 'skipped'; file: string; error: string }
   | { type: 'changed'; sessions: string[] }
   | { type: 'compacted'; before: number; after: number }
-  | { type: 'result'; id: number; result: SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] }
+  | { type: 'result'; id: number; result: SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | Ranked | PromptText[] | null }
   | { type: 'failed'; id: number; error: string };
 export type ToWorker =
   | { type: 'close' }
@@ -42,15 +46,17 @@ export type ToWorker =
   | { type: 'rebuild' }
   | { type: 'made-name'; session: string; name: string }
   | { type: 'search'; id: number; query: SearchQuery }
+  | { type: 'rank'; id: number; query: SearchQuery }
   | { type: 'search-session'; id: number; session: string; query: SearchQuery; read: SessionReads }
   | { type: 'snippets'; id: number; sessions: string[]; query: SearchQuery; reads: Record<string, SessionReads> }
-  | { type: 'copied-only'; id: number; sessions: string[]; query: SearchQuery };
+  | { type: 'copied-only'; id: number; sessions: string[]; query: SearchQuery }
+  | { type: 'prompts'; id: number; sessions: string[] | null };
 
 export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
   const readsOf = (session: string): SessionReads => options.readOptions?.(session) ?? { sentPrompts: [], olderFiles: [] };
   const listeners = new Set<(progress: IndexProgress) => void>();
   const changeListeners = new Set<(change: IndexChange) => void>();
-  const pending = new Map<number, (result: SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | null) => void>();
+  const pending = new Map<number, (result: SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | Ranked | PromptText[] | null) => void>();
   let gone = false;
   let closing = false;
   let restarts = 0;
@@ -117,7 +123,7 @@ export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
     if (event.file.kind === 'transcript' || event.file.kind === 'subagent') worker.postMessage({ type: 'refresh', file: event.file, sent: event.file.kind === 'transcript' ? readsOf(event.file.sessionId).sentPrompts : [] } satisfies ToWorker);
   });
 
-  function ask(request: (id: number) => ToWorker): Promise<SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | null> {
+  function ask(request: (id: number) => ToWorker): Promise<SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | Ranked | PromptText[] | null> {
     if (gone) return Promise.resolve(null);
     const id = nextId++;
     return new Promise((resolve) => {
@@ -137,8 +143,14 @@ export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
       return () => changeListeners.delete(listener);
     },
     search: async (query) => (((await ask((id) => ({ type: 'search', id, query }))) ?? []) as SessionMatch[]).filter((match) => options.hidden?.(match.session) !== true),
+    rank: async (query) => {
+      const ranked = ((await ask((id) => ({ type: 'rank', id, query }))) as Ranked | null) ?? { terms: [], phrase: null, sessions: 0, meanRows: 1, matches: [], near: [] };
+      const shown = (match: { session: string }): boolean => options.hidden?.(match.session) !== true;
+      return { ...ranked, matches: ranked.matches.filter(shown), near: ranked.near.filter(shown) };
+    },
     searchSession: async (session, query) => ((await ask((id) => ({ type: 'search-session', id, session, query, read: readsOf(session) }))) ?? []) as SearchHit[],
     copiedOnly: async (sessions, query) => (sessions.length === 0 ? [] : (((await ask((id) => ({ type: 'copied-only', id, sessions: [...sessions], query }))) ?? []) as string[])),
+    prompts: async (sessions) => (await ask((id) => ({ type: 'prompts', id, sessions: sessions === null ? null : [...sessions] }))) as PromptText[] | null,
     snippets: async (sessions, query) => ((await ask((id) => ({ type: 'snippets', id, sessions: [...sessions], query, reads: Object.fromEntries(sessions.map((session) => [session, readsOf(session)])) }))) ?? {}) as Record<string, Snippet[]>,
     rebuild() {
       report({ building: true, done: 0, total: 0 });

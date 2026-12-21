@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { GitBlob, GitReadKind, z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { s4Titles, type BlobRef, type Conflict, type ConflictSide, type ConflictSides, type GitPart } from '../../shared.ts';
+import { repoPathProblem, s4Titles, type BlobRef, type Conflict, type ConflictSide, type ConflictSides, type GitPart } from '../../shared.ts';
 import { isImage, largeText, parseLfsPointer } from '../commit.ts';
 import { readInProgress } from '../state.ts';
 
@@ -51,7 +51,7 @@ export function toolArgs(args: string, values: Readonly<Record<string, string>>)
 
 function repoPath(file: string): string {
   const clean = file.replaceAll('\\', '/');
-  if (clean.startsWith('/') || /^[a-z]:/i.test(clean) || clean.split('/').some((part) => part === '..' || part === '.git')) throw new Error(`"${file}" is not a path in the Repo.`);
+  if (repoPathProblem(clean) !== null) throw new Error(`"${file}" is not a path in the Repo.`);
   return clean;
 }
 

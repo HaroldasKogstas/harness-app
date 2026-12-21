@@ -2,6 +2,17 @@ import { useLayoutEffect, useRef } from 'react';
 
 const open: Array<{ close(): void }> = [];
 
+const watchers = new Set<() => void>();
+
+const changed = (): void => watchers.forEach((watcher) => watcher());
+
+export const popupCount = (): number => open.length;
+
+export function watchPopups(watcher: () => void): () => void {
+  watchers.add(watcher);
+  return () => watchers.delete(watcher);
+}
+
 export function usePopup(close: (() => void) | null, inside?: () => ReadonlyArray<Node | null | undefined>): void {
   const current = useRef(close);
   const parts = useRef(inside);
@@ -14,6 +25,7 @@ export function usePopup(close: (() => void) | null, inside?: () => ReadonlyArra
     if (!shown) return;
     const entry = { close: () => current.current?.() };
     open.push(entry);
+    changed();
     const away = (event: Event): void => {
       const target = event.target instanceof Node ? event.target : null;
       const list = parts.current?.();
@@ -23,6 +35,7 @@ export function usePopup(close: (() => void) | null, inside?: () => ReadonlyArra
     window.addEventListener('focusin', away, true);
     return () => {
       open.splice(open.indexOf(entry), 1);
+      changed();
       window.removeEventListener('pointerdown', away, true);
       window.removeEventListener('focusin', away, true);
     };

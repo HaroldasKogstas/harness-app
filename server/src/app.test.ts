@@ -3,11 +3,18 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import type { HarnessConfig } from '@harness/protocol/config';
 import { keepGoing as keepGoingCall } from '../../tools/keep-going.ts';
+import { diffReview } from '../../test/helpers/real-extensions.ts';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import WebSocket from 'ws';
+import { openDevices, type Devices } from './devices/devices.ts';
+import type { FileChange } from '@harness/protocol/diffs';
+import { loadIdentity } from './devices/identity.ts';
+import { createDeviceMessages } from './devices/messages.ts';
+import { createSigner } from './devices/signed.ts';
+import { fakeTailscale } from './devices/tailscale.ts';
 import type { ListedSession, RegistryProcess, SessionList, SessionListEvent, SessionRegistry, SessionState } from '@harness/extension-api';
 import type { LimitHitEvent, LimitView, ServerMessage } from '@harness/protocol';
 import type { BuildsList } from '@harness/protocol/builds';
@@ -18,6 +25,7 @@ import { createDrafts } from './drafts.ts';
 import { createStashes } from './stashes.ts';
 import { createAttachments } from './attachments.ts';
 import { createEngines } from './engines.ts';
+import { openExtensionStores } from './extension-stores.ts';
 import { startExtensions } from './extensions.ts';
 import { migrations } from './migrations.ts';
 import { openAcceptedProcesses, openElsewhere } from './elsewhere.ts';
@@ -36,6 +44,7 @@ import { createNewSessions } from './new-sessions.ts';
 import { openProjectViews } from './project-views.ts';
 import { openSearchIndex, type SearchIndex } from './search/search-index.ts';
 import { createGrants } from './grants.ts';
+import { createHistory, type History } from './history/history.ts';
 import { createSentPrompts } from './sent-prompts.ts';
 import { createSession } from './session.ts';
 import { watchSettings, type SettingsWatcher } from './settings.ts';
@@ -50,7 +59,7 @@ import { createCuts } from './cuts.ts';
 import { createTurnRecords } from './turn-records.ts';
 import { openLastUsed } from './last-used.ts';
 import { newSessionStateOf, noProjectSettings, type ProjectSettings } from '@harness/protocol/launch';
-import { terminalPageOf } from '@harness/protocol/tabs';
+import { terminalPageOf, type TabsState } from '@harness/protocol/tabs';
 import { createTerminals, type ChannelEvents, type TerminalLink, type TerminalRequest } from './terminals.ts';
 import { openRecentCommands } from './recent-commands.ts';
 import { hostStartRunner, startCheck, type StartEvents } from './start-commands.ts';
@@ -114,8 +123,14 @@ const settingsFile = (): string => path.join(tmp, 'data', 'settings.json');
 
 let extra: Partial<EngineServerOptions> = {};
 
+let extraExtensions: Array<{ name: string; load: () => Promise<unknown> }> = [];
+
+let gitDiff = async (_folder: string, _kind: string): Promise<FileChange[] | null> => null;
+
 beforeEach(() => {
   extra = {};
+  extraExtensions = [];
+  gitDiff = async () => null;
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-app-'));
   for (const dir of ['claude', 'project', 'ui', 'data']) fs.mkdirSync(path.join(tmp, dir));
   fs.copyFileSync(path.join(repo, 'test', 'fixtures', 'runs', 'hello.jsonl'), path.join(tmp, 'claude', 'fake-engine-run.jsonl'));
@@ -237,9 +252,10 @@ async function start(): Promise<EngineServer> {
   settings = watchSettings(settingsFile());
   const states = openSessionStates({ transcripts: { ready: Promise.resolve(), subscribe: () => () => {} }, sessions: { ready: Promise.resolve(), list: () => [] }, registry });
   sessionStates = states;
-  const extensions = startExtensions([{ name: 'sample', load: () => import('../../test/extensions/sample/server.ts') }], {
+  const extensions = startExtensions([{ name: 'sample', load: () => import('../../test/extensions/sample/server.ts') }, ...extraExtensions] as Parameters<typeof startExtensions>[0], {
     isOn: () => true,
-    core: { transcripts: { readSession, subscribe: () => () => {} }, sessions, registry, harnessEvents: { list: () => [], subscribe: () => () => {} }, states, usage: { totals: async () => ({ input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: 0, linesAdded: 0, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), sums: async () => ({ buckets: [], projects: [], sessions: [], noPrice: [] }), wordSums: async () => ({ buckets: [] }), stats: async () => ({ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [] }), heatmap: async () => [], ranks: async () => ({ models: [], projects: [] }), partialBefore: async () => null, progress: async () => ({ filling: false, done: 0, total: 0 }), subscribe: () => () => {} }, limits: { latest: async () => [], subscribe: () => () => {}, failedAt: async () => null, subscribeRun: () => () => {}, hits: async () => [], subscribeHits: () => () => {} }, ...noSeen, pageStates: { get: async () => null, set: async () => {} }, git: { facts: async () => null, watch: () => () => {}, diff: async () => null }, context: { get: async () => null, detail: async () => null, subscribe: () => () => {} }, place: { of: async () => ({ extraFolders: [], engine: null }), subscribe: () => () => {} }, mcp: { status: async () => null, reconnect: async () => {}, toggle: async () => {}, subscribe: () => () => {} }, tasks: { list: async () => null, stop: async () => {}, output: async () => '', subscribe: () => () => {} }, },
+    stores: openExtensionStores(store.db),
+    core: { transcripts: { readSession, subscribe: () => () => {} }, sessions, registry, harnessEvents: { list: () => [], subscribe: () => () => {} }, states, usage: { totals: async () => ({ input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: 0, linesAdded: 0, linesRemoved: 0, words: { you: { words: 0, chars: 0 }, claude: { words: 0, chars: 0 } } }), sums: async () => ({ buckets: [], projects: [], sessions: [], noPrice: [] }), wordSums: async () => ({ buckets: [] }), stats: async () => ({ heatmap: [], streaks: { current: 0, longest: 0, activeDays: 0 }, sessionsByOrigin: {}, promptsByOrigin: {}, workMs: 0, peakHour: null, linesByProject: [], models: [], favoriteModel: null, efforts: [], fastShare: 0, cacheShare: 0, averageContext: 0, tools: [], subagents: 0, webSearches: 0, webFetches: 0, compactions: { manual: 0, auto: 0 }, apiErrors: [], limitHits: 0, records: { biggestDay: null, longestSession: null, costliestSession: null }, limitHistory: [] }), heatmap: async () => [], ranks: async () => ({ models: [], projects: [] }), partialBefore: async () => null, progress: async () => ({ filling: false, done: 0, total: 0 }), subscribe: () => () => {} }, limits: { latest: async () => [], subscribe: () => () => {}, failedAt: async () => null, subscribeRun: () => () => {}, hits: async () => [], subscribeHits: () => () => {} }, ...noSeen, pageStates: { get: async () => null, set: async () => {} }, git: { facts: async () => null, watch: () => () => {}, diff: async (folder: string, kind: string) => gitDiff(folder, kind) }, context: { get: async () => null, detail: async () => null, subscribe: () => () => {} }, place: { of: async () => ({ extraFolders: [], engine: null }), subscribe: () => () => {} }, mcp: { status: async () => null, reconnect: async () => {}, toggle: async () => {}, subscribe: () => () => {} }, tasks: { list: async () => null, stop: async () => {}, output: async () => '', subscribe: () => () => {} }, },
   });
   search = openSearchIndex({ dataDir: path.join(tmp, 'data'), claudeFolder: path.join(tmp, 'claude'), log: () => {}, transcripts: { subscribe: () => () => {} } });
   chats = openChats({ ...chatFakes(), sessions, transcripts: { readSession, subscribe: () => () => {} }, search });
@@ -268,8 +284,8 @@ const good = (port: number): Record<string, string> => ({
   Cookie: `harness_token=${token}`,
 });
 
-function openSocket(port: number, headers: Record<string, string>): { socket: WebSocket; messages: ServerMessage[]; next(type: string): Promise<ServerMessage> } {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
+function openSocket(port: number, headers: Record<string, string>, socketPath = '/ws'): { socket: WebSocket; messages: ServerMessage[]; next(type: string): Promise<ServerMessage> } {
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath}`, { headers });
   const messages: ServerMessage[] = [];
   const waiters: Array<{ type: string; resolve: (message: ServerMessage) => void }> = [];
   socket.on('message', (data) => {
@@ -290,7 +306,7 @@ function openSocket(port: number, headers: Record<string, string>): { socket: We
   };
 }
 
-const { port: _port, pipeName: _pipeName, claudeFolder: _claudeFolder, ...pageDefaults } = defaultSettings;
+const { port: _port, pipeName: _pipeName, claudeFolder: _claudeFolder, devicePort: _devicePort, ...pageDefaults } = defaultSettings;
 
 const builds = {
   list: { builds: [], last: null } as BuildsList,
@@ -331,6 +347,25 @@ async function draftOf(port: number, owner: string): Promise<unknown> {
   const message = (await client.next('draft')) as Extract<ServerMessage, { type: 'draft' }>;
   client.socket.close();
   return message.draft;
+}
+
+function realHistory(): History {
+  let real: History | undefined;
+  const history = (): History => (real ??= createHistory({ db: (store as SideStore).db, claudeFolder: path.join(tmp, 'claude'), sessions: { list: () => [] } }));
+  return {
+    entries: (sessionId, project) => history().entries(sessionId, project),
+    search: (sessionId, project) => history().search(sessionId, project),
+    unsent: (project, sessionId, parts, owner) => history().unsent(project, sessionId, parts, owner),
+    drop: (owner) => history().drop(owner),
+    release: (owner) => history().release(owner),
+  };
+}
+
+type Unsent = { project: string; sessionId: string | null; text: string; owner: string | null };
+
+function unsentCalls(): { calls: Unsent[]; history: History } {
+  const calls: Unsent[] = [];
+  return { calls, history: { entries: async () => [], search: async () => [], unsent: (project, sessionId, parts, owner) => void calls.push({ project, sessionId, text: parts.map((part) => part.text).join(''), owner: owner ?? null }), drop: () => {}, release: () => {} } };
 }
 
 describe('engine server', () => {
@@ -389,6 +424,26 @@ describe('engine server', () => {
     const status = await new Promise((resolve) => socket.on('unexpected-response', (_req, res) => resolve(res.statusCode)));
 
     expect(status).toBe(403);
+  });
+
+  test('a client that resets its connection after a refused upgrade does not stop the engine server', async () => {
+    const { port } = await start();
+    const uncaught: unknown[] = [];
+    const keep = (error: unknown): void => void uncaught.push(error);
+    process.on('uncaughtException', keep);
+    try {
+      const client = net.connect(port, '127.0.0.1');
+      client.on('error', () => {});
+      await new Promise<void>((resolve) => client.once('connect', resolve));
+      client.write(`GET /no-such-path HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+      const status = await new Promise<string>((resolve) => client.once('data', (data) => resolve(String(data).split('\r\n')[0] ?? '')));
+      client.resetAndDestroy();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(status).toMatch(/^HTTP\/1\.1 40[34] /);
+    } finally {
+      process.off('uncaughtException', keep);
+    }
+    expect(uncaught).toEqual([]);
   });
 
   test('has no route that changes state on GET, and refuses other methods', async () => {
@@ -530,6 +585,7 @@ describe('engine server', () => {
       limits: [limitView],
       statusLine: defaultStatusLine,
       settings: pageDefaults,
+      settingsPicked: [],
       builds: { builds: [], last: null, running: null },
       terminals: { terminals: [], open: [], height: null, fill: false },
       engineFacts: null,
@@ -626,6 +682,42 @@ describe('engine server', () => {
     client.socket.send(JSON.stringify({ type: 'launch-change', sessionId, change: { permissionMode: 'acceptEdits' } }));
     await expect.poll(async () => await defaultsOf(motor)).toEqual({ model: 'claude-sonnet-5-5', effort: 'low', permissionMode: 'acceptEdits' });
     expect(await defaultsOf(demo)).toEqual({ model: 'claude-haiku-5-5', effort: 'low', permissionMode: 'plan' });
+  });
+
+  test('a New Session Tab with a typed Draft keeps its folder, model, effort, and mode when the newest Session, the "Last used" values, and the Claude Code settings change', async () => {
+    extra = { lastUsed: { get: (project) => openLastUsed(store?.db as never).get(project), record: (project, used, at) => openLastUsed(store?.db as never).record(project, used, at) } };
+    const listed: ListedSession[] = [];
+    sessions = memoryList(listed);
+    const entry = (sessionId: string, folder: string, lastActivity: number): ListedSession => ({ sessionId, file: `${sessionId}.jsonl`, name: null, project: { path: folder, name: path.basename(folder), folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity, length: 1, link: null });
+    const demo = path.join(tmp, 'demo');
+    const motor = path.join(tmp, 'motor');
+    fs.mkdirSync(demo);
+    fs.mkdirSync(motor);
+    const claudeSettings = path.join(tmp, 'claude', 'settings.json');
+    fs.writeFileSync(claudeSettings, JSON.stringify({ model: 'opus', effortLevel: 'xhigh', permissions: { defaultMode: 'plan' } }));
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    client.socket.send(JSON.stringify({ type: 'tab-new' }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.active;
+    const pageOf = async () => (await snapshotOf(port)).tabs.tabs.find((item) => item.id === tab)?.page?.state as Record<string, unknown> | undefined;
+    expect((await pageOf())?.folder).toBeNull();
+
+    listed.push(entry('older', demo, 100));
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${tab}`, draft: { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 13 } }));
+    await expect.poll(pageOf).toMatchObject({ folder: demo, model: null, held: { folder: demo, model: 'opus', effort: 'xhigh', permissionMode: 'plan' } });
+
+    listed.push(entry('newer', motor, 200));
+    fs.writeFileSync(claudeSettings, JSON.stringify({ model: 'sonnet', effortLevel: 'low', permissions: { defaultMode: 'acceptEdits' } }));
+    openLastUsed(store?.db as never).record(motor, { model: 'claude-haiku-5-5', effort: 'medium', permissionMode: 'auto' }, Date.now());
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, state: { folder: null, name: 'Demo', extraFolders: [], model: null, effort: null, permissionMode: null } }));
+    await expect.poll(pageOf).toMatchObject({ name: 'Demo' });
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 13 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.find((item) => item.id === tab)?.sessionId ?? null).not.toBeNull();
+    const sessionId = (await snapshotOf(port)).tabs.tabs.find((item) => item.id === tab)?.sessionId ?? '';
+    expect(openLaunchStore(store?.db as never).get(sessionId)).toMatchObject({ cwd: demo, model: 'opus', effort: 'xhigh', permissionMode: 'plan', title: 'Demo' });
+    await engineState(client, sessionId, 'idle');
   });
 
   test('a Prompt or an effort change in an older Session does not make its mode the "Last used" mode', async () => {
@@ -1790,7 +1882,7 @@ describe('engine server', () => {
 
   test('a closed New Session Tab keeps its Draft for Reopen closed Tab, and its text also goes to the unsent drafts of its folder; a Session Tab adds none', async () => {
     const unsent: unknown[] = [];
-    extra = { history: { entries: async () => [], search: async () => [], unsent: (project, sessionId, parts) => void (parts.length > 0 && unsent.push({ project, sessionId, parts })) } };
+    extra = { history: { entries: async () => [], search: async () => [], unsent: (project, sessionId, parts) => void (parts.length > 0 && unsent.push({ project, sessionId, parts })), drop: () => {}, release: () => {} } };
     const { port } = await start();
     const client = openSocket(port, good(port));
     await client.next('snapshot');
@@ -1821,9 +1913,9 @@ describe('engine server', () => {
     ]);
   });
 
-  test('a closed Tab that left its New Session page for another page or a Session still sends the Draft of that page to the unsent drafts of its folder', async () => {
+  test('a Tab that leaves its New Session page for another page or a Session sends the Draft of that page to the unsent drafts of its folder at once, and again when it closes', async () => {
     const unsent: unknown[] = [];
-    extra = { history: { entries: async () => [], search: async () => [], unsent: (project, sessionId, parts) => void (parts.length > 0 && unsent.push({ project, sessionId, parts })) } };
+    extra = { history: { entries: async () => [], search: async () => [], unsent: (project, sessionId, parts) => void (parts.length > 0 && unsent.push({ project, sessionId, parts })), drop: () => {}, release: () => {} } };
     const { port } = await start();
     const client = openSocket(port, good(port));
     await client.next('snapshot');
@@ -1842,13 +1934,140 @@ describe('engine server', () => {
     client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${toSession}`, draft: idea }));
     client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a' }));
     await expect.poll(async () => (await tabsNow()).tabs.map((tab) => [tab.page?.id ?? null, tab.sessionId]).slice(1)).toEqual([['settings', null], [null, 'session-a']]);
+    const left = [
+      { project: folder, sessionId: null, parts: list.parts },
+      { project: folder, sessionId: null, parts: idea.parts },
+    ];
+    expect(unsent).toEqual(left);
     for (const tab of [toPage, toSession]) client.socket.send(JSON.stringify({ type: 'tab-close', tab }));
     await expect.poll(async () => (await tabsNow()).closed.length).toBe(2);
 
-    expect(unsent).toEqual([
-      { project: folder, sessionId: null, parts: list.parts },
-      { project: folder, sessionId: null, parts: idea.parts },
-    ]);
+    expect(unsent).toEqual([...left, ...left]);
+  });
+
+  test('a New Session Draft left for the Search page is at once in Up of a new Tab on another folder, and Back in its Tab shows the form with the Draft again', async () => {
+    extra = { history: realHistory() };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    const folder = path.join(tmp, 'project');
+    const other = path.join(tmp, 'other-project');
+    fs.mkdirSync(other, { recursive: true });
+    const draft = { parts: [{ kind: 'text', text: 'Fix the build in the demo\n/weekly @40/@50' }], cursor: 12 };
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(2);
+    const typed = (await tabsNow()).active;
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${typed}`, draft }));
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'search.main' } }));
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder: other, newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(3);
+
+    client.socket.send(JSON.stringify({ type: 'prompt-history', sessionId: null, project: other }));
+    const up = (await client.next('prompt-history')) as Extract<ServerMessage, { type: 'prompt-history' }>;
+    expect(up.entries.map((entry) => [entry.parts, entry.unsent])).toEqual([[draft.parts, true]]);
+
+    client.socket.send(JSON.stringify({ type: 'tab-activate', tab: typed }));
+    client.socket.send(JSON.stringify({ type: 'history', to: 'back' }));
+    await expect.poll(async () => (await tabsNow()).tabs.find((tab) => tab.id === typed)?.page?.id).toBe('new-session');
+    expect(newSessionStateOf((await tabsNow()).tabs.find((tab) => tab.id === typed)?.page?.state).folder).toBe(folder);
+    expect(await draftOf(port, `tab:${typed}`)).toEqual(draft);
+  });
+
+  test('a New Session Draft that its Tab leaves again and again has one unsent record, a Draft cleared by hand keeps its record, and the first Prompt of the page removes the record of its Draft', async () => {
+    extra = { history: realHistory() };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    const texts = (): string[] => (store as SideStore).db.prepare('SELECT parts FROM unsent_drafts').all().map((row) => (JSON.parse(String(row.parts)) as Array<{ text: string }>).map((part) => part.text).join('')).sort();
+    client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 'session-a' }));
+    client.socket.send(JSON.stringify({ type: 'tab-new-session' }));
+    await expect.poll(async () => (await tabsNow()).tabs[0]).toMatchObject({ sessionId: 'session-a', page: { id: 'new-session' } });
+    const tab = (await tabsNow()).active;
+    const typeAndLeave = async (text: string): Promise<void> => {
+      client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${tab}`, draft: { parts: [{ kind: 'text', text }], cursor: 0 } }));
+      client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'settings' } }));
+      await expect.poll(async () => (await tabsNow()).tabs[0]?.page?.id).toBe('settings');
+      client.socket.send(JSON.stringify({ type: 'history', to: 'back' }));
+      await expect.poll(async () => (await tabsNow()).tabs[0]?.page?.id).toBe('new-session');
+    };
+    await typeAndLeave('Fix the');
+    await typeAndLeave('Fix the build');
+    expect(texts()).toEqual(['Fix the build']);
+
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${tab}`, draft: { parts: [], cursor: 0 } }));
+    await typeAndLeave('Add a test');
+    expect(texts()).toEqual(['Add a test', 'Fix the build']);
+
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Add a test now' }], cursor: 0 } }));
+    await expect.poll(async () => (await tabsNow()).tabs[0]?.sessionId).not.toBe('session-a');
+    expect(texts()).toEqual(['Fix the build']);
+    await engineState(client, (await tabsNow()).tabs[0]?.sessionId ?? '', 'idle');
+  });
+
+  test('a New Session page that gets a text from another page keeps the old Draft of the Tab in the unsent drafts', async () => {
+    extra = { history: realHistory() };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    const texts = (): string[] => (store as SideStore).db.prepare('SELECT parts FROM unsent_drafts').all().map((row) => (JSON.parse(String(row.parts)) as Array<{ text: string }>).map((part) => part.text).join('')).sort();
+    const folder = path.join(tmp, 'project');
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(2);
+    const tab = (await tabsNow()).active;
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${tab}`, draft: { parts: [{ kind: 'text', text: 'My own idea' }], cursor: 0 } }));
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'git.main' } }));
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, text: 'Review the made-up commit' }));
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'settings' } }));
+    await expect.poll(async () => (await tabsNow()).tabs.find((item) => item.id === tab)?.page?.id).toBe('settings');
+
+    expect(texts()).toEqual(['My own idea', 'Review the made-up commit']);
+  });
+
+  test('the stash of a New Session page goes to the unsent drafts with its own owner when its Tab leaves the page and when it closes', async () => {
+    const { calls, history } = unsentCalls();
+    extra = { history };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    const folder = path.join(tmp, 'project');
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', folder, newTab: true }));
+    await expect.poll(async () => (await tabsNow()).tabs.length).toBe(2);
+    const tab = (await tabsNow()).active;
+    client.socket.send(JSON.stringify({ type: 'stash', owner: `tab:${tab}`, sessionId: null, project: folder, parts: [{ kind: 'text', text: 'A stashed idea' }] }));
+    await client.next('stash');
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${tab}`, draft: { parts: [{ kind: 'text', text: 'The Draft' }], cursor: 0 } }));
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'settings' } }));
+    const left = [
+      { project: folder, sessionId: null, text: 'The Draft', owner: `tab:${tab}` },
+      { project: folder, sessionId: null, text: 'A stashed idea', owner: `stash:tab:${tab}` },
+    ];
+    await expect.poll(() => calls).toEqual(left);
+
+    client.socket.send(JSON.stringify({ type: 'tab-close', tab }));
+    await expect.poll(() => calls).toEqual([...left, ...left]);
+  });
+
+  test('a New Session Tab with no page state records its Draft and its unsent text in the same folder', async () => {
+    const { calls, history } = unsentCalls();
+    extra = { history };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const tabsNow = async () => (await snapshotOf(port)).tabs;
+    const [tab] = (await tabsNow()).tabs;
+    expect(tab).toMatchObject({ sessionId: null, page: null });
+    client.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${tab?.id}`, draft: { parts: [{ kind: 'text', text: 'Typed on a plain Tab' }], cursor: 0 } }));
+    client.socket.send(JSON.stringify({ type: 'tab-page', page: { id: 'settings' } }));
+    await expect.poll(() => calls.length).toBe(1);
+    client.socket.send(JSON.stringify({ type: 'unsent', sessionId: null, project: null, draft: { parts: [{ kind: 'text', text: 'Cleared with Ctrl+C' }], cursor: 0 } }));
+
+    await expect.poll(() => calls.map((call) => call.text)).toEqual(['Typed on a plain Tab', 'Cleared with Ctrl+C']);
+    expect(calls[0]?.project).toEqual(expect.any(String));
+    expect(calls[1]).toEqual({ project: calls[0]?.project, sessionId: null, text: 'Cleared with Ctrl+C', owner: null });
   });
 
   test('New Session in the active Tab shows the page in front of its Session, and the first Prompt there starts a new Session that the Tab then holds', async () => {
@@ -2435,7 +2654,7 @@ describe('engine server', () => {
     expect((await snapshotOf(port)).zoom).toBe(110);
   });
 
-  test('a settings change writes only the changed value to settings.json, each UI gets the new settings, and a change back to the default removes the key', async () => {
+  test('a settings change writes only the picked value to settings.json, each UI gets the new settings and the picked keys, a pick that equals the default stays, and a reset removes the key', async () => {
     fs.writeFileSync(settingsFile(), JSON.stringify({ keyOfANewerBuild: 1 }));
     const { port } = await start();
     const first = openSocket(port, good(port));
@@ -2445,24 +2664,27 @@ describe('engine server', () => {
     const latest = (client: { messages: ServerMessage[] }): unknown => client.messages.findLast((m) => m.type === 'settings');
 
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'sessionsPerProject', value: 12 }));
-    await expect.poll(() => latest(second)).toEqual({ type: 'settings', settings: { ...pageDefaults, sessionsPerProject: 12 } });
+    await expect.poll(() => latest(second)).toEqual({ type: 'settings', settings: { ...pageDefaults, sessionsPerProject: 12 }, settingsPicked: ['keyOfANewerBuild', 'sessionsPerProject'] });
     expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1, sessionsPerProject: 12 });
 
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'sessionsPerProject', value: 99 }));
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'sessionsPerProject', value: 5 }));
-    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults });
+    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults, settingsPicked: ['keyOfANewerBuild', 'sessionsPerProject'] });
+    expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1, sessionsPerProject: 5 });
+    first.socket.send(JSON.stringify({ type: 'settings-change', key: 'sessionsPerProject' }));
+    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults, settingsPicked: ['keyOfANewerBuild'] });
     expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1 });
 
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultShell', value: 'cmd' }));
     await expect.poll(() => latest(first)).toMatchObject({ settings: { defaultShell: 'cmd' } });
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultShell' }));
-    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults });
+    await expect.poll(() => latest(first)).toMatchObject({ type: 'settings', settings: pageDefaults });
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultModel', value: 'claude-haiku-5-5' }));
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultEffort', value: 'last-used' }));
     await expect.poll(() => latest(first)).toMatchObject({ settings: { defaultModel: 'claude-haiku-5-5', defaultEffort: 'last-used' } });
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultModel' }));
     first.socket.send(JSON.stringify({ type: 'settings-change', key: 'defaultEffort' }));
-    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults });
+    await expect.poll(() => latest(first)).toEqual({ type: 'settings', settings: pageDefaults, settingsPicked: ['keyOfANewerBuild'] });
     expect(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))).toEqual({ keyOfANewerBuild: 1 });
     expect(first.socket.readyState).toBe(WebSocket.OPEN);
 
@@ -2532,7 +2754,7 @@ describe('engine server', () => {
 
     fs.writeFileSync(settingsFile(), JSON.stringify({ showArchived: true }));
 
-    await expect.poll(() => client.messages.findLast((m) => m.type === 'settings')).toEqual({ type: 'settings', settings: { ...pageDefaults, showArchived: true } });
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'settings')).toEqual({ type: 'settings', settings: { ...pageDefaults, showArchived: true }, settingsPicked: ['showArchived'] });
   });
 
   test('a hand edit of the zoom in settings.json goes to the UI at once', async () => {
@@ -2600,5 +2822,512 @@ describe('engine server', () => {
     const code = await new Promise((resolve) => client.socket.on('close', resolve));
 
     expect(code).toBe(1008);
+  });
+});
+
+describe('a remote window through the device listener', () => {
+  let deviceStore: SideStore | null = null;
+
+  async function linkedDevices(): Promise<Devices> {
+    deviceStore = openSideStore(path.join(tmp, 'device-store'), migrations);
+    const deviceSettings = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name: 'desk-pc' } };
+    const devices = openDevices({ dataDir: path.join(tmp, 'device-data'), home: path.join(tmp, 'home'), db: deviceStore.db, settings: { current: () => deviceSettings, subscribe: () => () => {} }, tailscale: fakeTailscale(), hostName: 'desk-pc', log: () => {}, protect: () => {} });
+    await vi.waitFor(() => expect(devices.link().state).toBe('on'));
+    return devices;
+  }
+
+  test('two PCs pair over 127.0.0.1 with the device messages, and the ticket URL opens a remote socket with the Session list', async () => {
+    const home = await linkedDevices();
+    const viewerStore = openSideStore(path.join(tmp, 'viewer-store'), migrations);
+    const viewerSettings = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name: 'travel-laptop' } };
+    const viewer = openDevices({ dataDir: path.join(tmp, 'viewer-data'), home: path.join(tmp, 'home'), db: viewerStore.db, settings: { current: () => viewerSettings, subscribe: () => () => {} }, tailscale: fakeTailscale(), hostName: 'travel-laptop', log: () => {}, protect: () => {} });
+    try {
+      await vi.waitFor(() => expect(viewer.link().state).toBe('on'));
+      extra = { devices: home };
+      sessions = memoryList([{ sessionId: 's1', file: path.join(tmp, 'claude', 's1.jsonl'), name: 'Fix the build', project: { path: 'C:\\work\\demo', name: 'demo', folderGone: false }, folder: 'C:\\work\\demo', worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+      const engine = await start();
+      const local = openSocket(engine.port, good(engine.port));
+      await local.next('snapshot');
+      local.socket.send(JSON.stringify({ type: 'device-pair-offer', id: 1, kind: 'pc' }));
+      await vi.waitFor(() => expect(local.messages.some((message) => message.type === 'devices' && message.offer !== null)).toBe(true));
+      const offer = local.messages.findLast((message) => message.type === 'devices' && message.offer !== null);
+      const code = offer?.type === 'devices' ? (offer.offer?.code ?? '') : '';
+      expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+      const viewerMessages = createDeviceMessages({ devices: viewer, settings: { current: () => viewerSettings, change: () => true } });
+      const answers: ServerMessage[] = [];
+      await viewerMessages.handle({ type: 'device-pair-join', id: 2, origin: home.origin() ?? '', code }, (message) => answers.push(message), { enginePort: 47999 });
+      expect(answers.at(-1)).toEqual({ type: 'device-result', id: 2, error: null });
+      await viewerMessages.handle({ type: 'device-ticket', id: 3, device: home.identity().deviceId, view: 'session', session: 's1' }, (message) => answers.push(message), { enginePort: 47999 });
+      const result = answers.at(-1);
+      const url = result?.type === 'device-ticket-result' ? (result.url ?? '') : '';
+      const entered = await fetch(url, { redirect: 'manual' });
+      expect([entered.status, entered.headers.get('location')]).toEqual([303, `/?remote=1&window=remote%3A${viewer.identity().deviceId}%3As-s1&view=session&session=s1`]);
+      const cookie = (entered.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      const page = await fetch(new URL('/', url), { headers: { cookie } });
+      expect(page.headers.get('content-security-policy')).toContain('frame-ancestors http://127.0.0.1:47999');
+      const socket = new WebSocket(`${new URL('/ws/s-s1', url).toString().replace('http:', 'ws:')}`, { headers: { cookie } });
+      const messages: ServerMessage[] = [];
+      socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage));
+      await vi.waitFor(() => expect(messages.some((message) => message.type === 'snapshot')).toBe(true));
+      const snapshot = messages.find((message) => message.type === 'snapshot') as Snapshot;
+      expect(snapshot.sessions.map((session) => session.sessionId)).toEqual(['s1']);
+      expect(snapshot.remote?.viewer).toBe(viewer.identity().deviceId);
+      socket.close();
+      local.socket.close();
+    } finally {
+      await viewer.close();
+      viewerStore.close();
+      await home.close();
+      deviceStore?.close();
+    }
+  });
+
+  test('a paired PC gets a ticket, enters once, reads the Session list, and the gate refuses each share that is off', async () => {
+    const devices = await linkedDevices();
+    try {
+      const tabStore = openTabs(deviceStore?.db ?? (null as never));
+      const windowIds = new Set<string>();
+      extra = { devices, tabs: { ...tabStore, window: (id: string) => (windowIds.add(id), tabStore.window(id)) } };
+      sessions = memoryList([{ sessionId: 's1', file: path.join(tmp, 'claude', 's1.jsonl'), name: 'Fix the build', project: { path: 'C:\\work\\demo', name: 'demo', folderGone: false }, folder: 'C:\\work\\demo', worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+      await start();
+      const port = devices.port() ?? 0;
+      const viewer = loadIdentity(path.join(tmp, 'viewer'), () => {});
+      devices.trust.pair({ deviceId: viewer.deviceId, name: 'travel-laptop', kind: 'pc', icon: 'laptop', publicKey: viewer.publicKey, origin: 'https://travel-laptop.demo-net.ts.net:47811' }, Date.now());
+      const signer = createSigner({ identity: viewer, trust: { trusted: () => null } });
+      const home = { deviceId: devices.identity().deviceId, origin: devices.origin() };
+      const ticketOf = async (body: unknown) => (await signer.signedFetch(home, 'POST', '/device/ticket', body)).json() as Promise<{ ticket: string; window: string; error?: string }>;
+      expect(await (await fetch(`http://127.0.0.1:${port}/device/ticket`, { method: 'POST', body: '{}' })).status).toBe(401);
+      expect((await ticketOf({ window: 'main', hostOrigin: 'https://evil.example' })).error).toBeDefined();
+      const first = await ticketOf({ window: 'main', hostOrigin: null });
+      expect(first.window).toBe(`remote:${viewer.deviceId}:main`);
+      const enter = (ticket: string, next: string, cookie?: string) => fetch(`http://127.0.0.1:${port}/device/enter?ticket=${ticket}&next=${encodeURIComponent(next)}`, { redirect: 'manual', headers: cookie === undefined ? {} : { cookie } });
+      const entered = await enter(first.ticket, '/?remote=1');
+      expect([entered.status, entered.headers.get('location')]).toEqual([303, '/?remote=1']);
+      const cookie = (entered.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      expect(cookie).toMatch(/^harness_remote=[A-Za-z0-9_-]{43}$/);
+      expect((await enter(first.ticket, '/')).status).toBe(403);
+      const kept = await enter((await ticketOf({ window: 'other', hostOrigin: null })).ticket, '/', cookie);
+      expect([kept.status, kept.headers.get('set-cookie')]).toEqual([303, null]);
+      expect((await enter((await ticketOf({ window: 'main', hostOrigin: null })).ticket, '//evil.example/')).status).toBe(400);
+      expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(401);
+      const page = await fetch(`http://127.0.0.1:${port}/`, { headers: { cookie } });
+      expect([page.status, page.headers.get('content-security-policy')]).toEqual([200, expect.stringContaining("connect-src 'self'; frame-src https://travel-laptop.demo-net.ts.net:47811; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")]);
+
+      const upgradeStatus = (wsPath: string) =>
+        new Promise<number>((resolve) => {
+          const socket = new WebSocket(`ws://127.0.0.1:${port}${wsPath}`, { headers: { cookie } });
+          socket.on('unexpected-response', (req, res) => {
+            resolve(res.statusCode ?? 0);
+            req.destroy();
+          });
+          socket.on('open', () => {
+            resolve(101);
+            socket.close();
+          });
+          socket.on('error', () => resolve(-1));
+        });
+      expect(await Promise.all(['/ws', '/ws/', '/ws/a:b', '/ws/a/b', `/ws/${'x'.repeat(81)}`].map(upgradeStatus))).toEqual([400, 400, 400, 400, 400]);
+      type Remote = { socket: WebSocket; messages: ServerMessage[]; closed: Promise<number> };
+      const open = async (name: string): Promise<Remote> => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/${name}?window=main`, { headers: { cookie } });
+        const messages: ServerMessage[] = [];
+        socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage));
+        const closed = new Promise<number>((resolve) => socket.on('close', (code) => resolve(code)));
+        await vi.waitFor(() => expect(messages.some((message) => message.type === 'snapshot')).toBe(true));
+        return { socket, messages, closed };
+      };
+      let remote = await open('main');
+      const other = await open('other');
+      expect([...windowIds].filter((id) => id.startsWith('remote:'))).toEqual([`remote:${viewer.deviceId}:main`, `remote:${viewer.deviceId}:other`]);
+      other.socket.close();
+      const snapshot = remote.messages.find((message) => message.type === 'snapshot') as Snapshot;
+      expect(snapshot.remote).toMatchObject({ viewer: viewer.deviceId, device: { name: 'desk-pc' } });
+      expect(snapshot.sessions.length).toBeGreaterThan(0);
+      expect([snapshot.windows, snapshot.presets, snapshot.builds.builds]).toEqual([[], [], []]);
+
+      const refusedFor = async (message: unknown): Promise<string | null> => {
+        const before = remote.messages.length;
+        remote.socket.send(JSON.stringify(message));
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const refused = remote.messages.slice(before).find((item) => item.type === 'remote-refused');
+        return refused?.type === 'remote-refused' ? refused.share : null;
+      };
+      expect(await refusedFor({ type: 'window-new' })).toBe('never');
+      expect(await refusedFor({ type: 'build-update' })).toBe('never');
+      const cases: Array<[string, unknown]> = [
+        ['control', { type: 'stop', sessionId: 's1' }],
+        ['terminal', { type: 'terminal-input', id: 't1', data: 'dir' }],
+        ['git', { type: 'ext-watch', watch: 1, extension: 'git', data: 'status' }],
+        ['files', { type: 'path-kind', id: 1, path: 'C:\\work\\demo' }],
+        ['search', { type: 'search-rebuild' }],
+        ['stats', { type: 'session-words', sessionId: 's1' }],
+        ['settings', { type: 'settings-change', key: 'chatWrap', value: false }],
+        ['prompts', { type: 'draft-load', owner: 's1' }],
+        ['plugins', { type: 'command-definition', id: 1, name: 'review', sessionId: null, folder: null }],
+        ['devices', { type: 'devices-refresh' }],
+      ];
+      for (const [share, message] of cases) {
+        devices.trust.update(viewer.deviceId, { shares: { [share]: false } });
+        expect([share, await remote.closed]).toEqual([share, 4409]);
+        remote = await open('main');
+        expect(await refusedFor(message)).toBe(share);
+        devices.trust.update(viewer.deviceId, { shares: null });
+        expect(await remote.closed).toBe(4409);
+        remote = await open('main');
+      }
+      expect(await refusedFor({ type: 'session-words', sessionId: 's1' })).toBeNull();
+      expect(await refusedFor({ type: 'settings-change', key: 'extensionSettings', value: { git: { fileListMode: 'tree' } } })).toBeNull();
+      await vi.waitFor(() => expect((JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) as { extensionSettings?: unknown }).extensionSettings).toEqual({ git: { fileListMode: 'tree' } }));
+      expect(await refusedFor({ type: 'settings-change', key: 'extensionSettings', value: { git: { fileListMode: 'tree', externalDiffTools: [{ name: 'Demo', program: 'C:\\work\\demo\\tool.exe', args: '' }] } } })).toBe('never');
+      expect((await fetch(`http://127.0.0.1:${port}/token`, { headers: { cookie } })).status).toBe(403);
+      devices.trust.update(viewer.deviceId, { shares: { files: false } });
+      expect(await remote.closed).toBe(4409);
+      expect((await fetch(`http://127.0.0.1:${port}/path-preview?path=${encodeURIComponent('C:\\work\\demo\\shot.png')}`, { headers: { cookie } })).status).toBe(403);
+      devices.trust.update(viewer.deviceId, { shares: null });
+      remote = await open('main');
+      devices.trust.update(viewer.deviceId, { shares: { sessions: false } });
+      expect(await remote.closed).toBe(4403);
+      expect((await fetch(`http://127.0.0.1:${port}/`, { headers: { cookie } })).status).toBe(401);
+    } finally {
+      await devices.close();
+      deviceStore?.close();
+    }
+  });
+
+  test('a remote window reads and probes only the files of the Projects of this PC', async () => {
+    const devices = await linkedDevices();
+    try {
+      const project = path.join(tmp, 'work', 'demo');
+      fs.mkdirSync(project, { recursive: true });
+      for (const folder of [project, tmp]) fs.writeFileSync(path.join(folder, 'shot.png'), 'made up');
+      extra = { devices };
+      sessions = memoryList([{ sessionId: 's1', file: path.join(tmp, 'claude', 's1.jsonl'), name: 'Fix the build', project: { path: project, name: 'demo', folderGone: false }, folder: project, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+      await start();
+      const port = devices.port() ?? 0;
+      const viewer = loadIdentity(path.join(tmp, 'viewer'), () => {});
+      devices.trust.pair({ deviceId: viewer.deviceId, name: 'travel-laptop', kind: 'pc', icon: 'laptop', publicKey: viewer.publicKey, origin: 'https://travel-laptop.demo-net.ts.net:47811' }, Date.now());
+      const signer = createSigner({ identity: viewer, trust: { trusted: () => null } });
+      const { ticket } = (await (await signer.signedFetch({ deviceId: devices.identity().deviceId, origin: devices.origin() }, 'POST', '/device/ticket', { window: 'main', hostOrigin: null })).json()) as { ticket: string };
+      const entered = await fetch(`http://127.0.0.1:${port}/device/enter?ticket=${ticket}&next=%2F`, { redirect: 'manual' });
+      const cookie = (entered.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      const remote = openSocket(port, { cookie }, '/ws/main');
+      await remote.next('snapshot');
+      remote.socket.send(JSON.stringify({ type: 'path-kind', id: 1, path: tmp }));
+      remote.socket.send(JSON.stringify({ type: 'path-kind', id: 2, path: project }));
+      await vi.waitFor(() => expect(remote.messages).toContainEqual({ type: 'path-kind', id: 2, folder: true }));
+      expect(remote.messages).toContainEqual({ type: 'remote-refused', kind: 'path-kind', share: 'files', text: 'desk-pc shares only the files of its Projects.', id: 1 });
+      const preview = async (file: string) => (await fetch(`http://127.0.0.1:${port}/path-preview?path=${encodeURIComponent(file)}`, { headers: { cookie } })).status;
+      expect([await preview(path.join(tmp, 'shot.png')), await preview(path.join(project, 'shot.png')), await preview(`${project}\\..\\..\\shot.png`)]).toEqual([403, 200, 403]);
+      remote.socket.close();
+    } finally {
+      await devices.close();
+      deviceStore?.close();
+    }
+  });
+});
+
+describe('attacks on the device door', () => {
+  const opened: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    for (const close of opened.splice(0)) await close();
+  });
+
+  async function remoteWindow(shares: Record<string, boolean> = {}) {
+    const deviceStore = openSideStore(path.join(tmp, 'attack-store'), migrations);
+    const deviceSettings = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name: 'desk-pc' } };
+    const devices = openDevices({ dataDir: path.join(tmp, 'data'), home: path.join(tmp, 'home'), db: deviceStore.db, settings: { current: () => deviceSettings, subscribe: () => () => {} }, tailscale: fakeTailscale(), hostName: 'desk-pc', log: () => {}, protect: () => {} });
+    opened.push(async () => {
+      await devices.close();
+      deviceStore.close();
+    });
+    await vi.waitFor(() => expect(devices.link().state).toBe('on'));
+    extra = { devices };
+    const engine = await start();
+    const port = devices.port() ?? 0;
+    const viewer = loadIdentity(path.join(tmp, 'attack-viewer'), () => {});
+    devices.trust.pair({ deviceId: viewer.deviceId, name: 'travel-laptop', kind: 'pc', icon: 'laptop', publicKey: viewer.publicKey, origin: 'https://travel-laptop.demo-net.ts.net:47811' }, Date.now());
+    devices.trust.update(viewer.deviceId, { shares });
+    const signer = createSigner({ identity: viewer, trust: { trusted: () => null } });
+    const home = { deviceId: devices.identity().deviceId, origin: devices.origin() };
+    const { ticket } = (await (await signer.signedFetch(home, 'POST', '/device/ticket', { window: 'main', hostOrigin: null })).json()) as { ticket: string };
+    const entered = await fetch(`http://127.0.0.1:${port}/device/enter?ticket=${ticket}&next=%2F`, { redirect: 'manual' });
+    const cookie = (entered.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+    const client = openSocket(port, { cookie }, '/ws/main');
+    opened.unshift(async () => void client.socket.terminate());
+    await client.next('snapshot');
+    return { devices, engine, port, cookie, client, viewer };
+  }
+
+  test('a remote window with the files share writes no file outside the attachments folder', async () => {
+    const remote = await remoteWindow({ control: false, terminal: false });
+    remote.client.socket.send(JSON.stringify({ type: 'attach-data', id: 1, owner: '..\\..\\escaped', name: 'run.cmd', mime: 'text/plain', data: Buffer.from('echo made up').toString('base64') }));
+    await remote.client.next('attached');
+    expect(fs.existsSync(path.join(tmp, 'escaped'))).toBe(false);
+  });
+
+  test('a remote window that opens a Session of a local Tab gets its own Tab, and the local window keeps its Tabs and does not come to the front', async () => {
+    sessions = memoryList([{ sessionId: 's1', file: path.join(tmp, 'claude', 's1.jsonl'), name: 'Fix the build', project: { path: 'C:\\work\\demo', name: 'demo', folderGone: false }, folder: 'C:\\work\\demo', worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    const remote = await remoteWindow();
+    const local = openSocket(remote.engine.port, good(remote.engine.port));
+    opened.unshift(async () => void local.socket.terminate());
+    await local.next('snapshot');
+    const tabsOf = (client: typeof local): TabsState | undefined => client.messages.flatMap((message) => (message.type === 'tabs' ? [message.tabs] : message.type === 'snapshot' ? [message.tabs] : [])).at(-1);
+    local.socket.send(JSON.stringify({ type: 'open-session', sessionId: 's1' }));
+    await vi.waitFor(() => expect(tabsOf(local)?.tabs.some((tab) => tab.sessionId === 's1')).toBe(true));
+    const before = tabsOf(local);
+    remote.client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 's1', front: true }));
+    remote.client.socket.send(JSON.stringify({ type: 'history', to: 'session' }));
+    await vi.waitFor(() => expect(tabsOf(remote.client)?.tabs.find((tab) => tab.id === tabsOf(remote.client)?.active)?.sessionId).toBe('s1'));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(tabsOf(local)).toEqual(before);
+    expect(local.messages.filter((message) => message.type === 'window-front')).toEqual([]);
+  });
+
+  test('a remote window cannot read the device key of the PC through an attachment', async () => {
+    const remote = await remoteWindow({ control: false, terminal: false });
+    const keyFile = path.join(tmp, 'data', 'device-key');
+    remote.client.socket.send(JSON.stringify({ type: 'attach-path', id: 2, owner: 's1', path: keyFile }));
+    const answer = await Promise.race([remote.client.next('attached'), remote.client.next('remote-refused')]);
+    const part = answer.type === 'attached' ? answer.part : null;
+    const served = part === null ? null : await fetch(`http://127.0.0.1:${remote.port}/attachment?path=${encodeURIComponent(part.path)}`, { headers: { cookie: remote.cookie } });
+    const body = served === null ? '' : await served.text();
+    expect(body).not.toBe(fs.readFileSync(keyFile, 'utf8'));
+  });
+
+  function pathFixture() {
+    const work = path.join(tmp, 'work');
+    const outside = path.join(tmp, 'outside');
+    for (const folder of [work, path.join(outside, '.claude', 'commands')]) fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(work, 'shot.png'), 'made-up image');
+    fs.writeFileSync(path.join(outside, 'secret.png'), 'made-up secret');
+    fs.writeFileSync(path.join(outside, '.claude', 'commands', 'review.md'), 'made-up command');
+    const run = (...args: string[]): void => void execFileSync('git', args, { cwd: outside, env: gitEnv(), windowsHide: true });
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.email', 'made-up@example.invalid');
+    run('config', 'user.name', 'Made Up');
+    run('add', '-A');
+    run('commit', '-q', '-m', 'Add a secret');
+    const sessionId = 'c4a7e000-0000-4000-8000-0000000000a1';
+    const file = path.join(tmp, 'claude', 'projects', 'C--work', `${sessionId}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const text = `Saved \`shot.png\` and ${path.join(outside, 'secret.png')}.`;
+    const lines = [
+      { type: 'user', uuid: 'p1', parentUuid: null, cwd: work, message: { role: 'user', content: 'Draw.' }, origin: { kind: 'human' } },
+      { type: 'assistant', uuid: 'r1', parentUuid: 'p1', cwd: work, message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } },
+    ];
+    fs.writeFileSync(file, lines.map((item) => `${JSON.stringify(item)}\n`).join(''));
+    sessions = memoryList([{ sessionId, file, name: 'Made up', project: { path: work, name: 'work', folderGone: false }, folder: work, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 2, link: null }]);
+    return { work, outside, sessionId };
+  }
+
+  test('the path rule: a media route gives a remote window no file outside the known folders', async () => {
+    const { work, outside, sessionId } = pathFixture();
+    const remote = await remoteWindow();
+    const get = async (route: string) => (await fetch(`http://127.0.0.1:${remote.port}${route}`, { headers: { cookie: remote.cookie } })).status;
+    expect(await get(`/path-preview?path=${encodeURIComponent(path.join(work, 'shot.png'))}`)).toBe(200);
+    expect(await get(`/chat-file?session=${sessionId}&path=${encodeURIComponent(path.join(work, 'shot.png'))}`)).toBe(200);
+    expect.soft(await get(`/path-preview?path=${encodeURIComponent(path.join(outside, 'secret.png'))}`), 'path-preview').toBe(403);
+    expect.soft(await get(`/chat-file?session=${sessionId}&path=${encodeURIComponent(path.join(outside, 'secret.png'))}`), 'chat-file').toBe(403);
+    expect.soft(await get(`/git-blob?folder=${encodeURIComponent(outside)}&file=secret.png`), 'git-blob file').toBe(403);
+    expect.soft(await get(`/git-blob?folder=${encodeURIComponent(outside)}&rev=HEAD&path=secret.png`), 'git-blob rev').toBe(403);
+    expect.soft(await get(`/path-preview?path=${encodeURIComponent(`${path.join(work, '..', 'outside', 'secret.png')}`)}`), 'path-preview with parent folders').toBe(403);
+  });
+
+  test('the path rule: a message with a path outside the known folders gets remote-refused, also with control', async () => {
+    const { outside, sessionId } = pathFixture();
+    const remote = await remoteWindow();
+    const answerOf = async (message: Record<string, unknown>, answer: string): Promise<string> => {
+      const before = remote.client.messages.length;
+      remote.client.socket.send(JSON.stringify(message));
+      await vi.waitFor(() => expect(remote.client.messages.slice(before).some((item) => item.type === answer || item.type === 'remote-refused')).toBe(true), { timeout: 5000 });
+      return remote.client.messages.slice(before).find((item) => item.type === answer || item.type === 'remote-refused')?.type ?? 'none';
+    };
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ type: 'path-kind', id: 11, path: path.join(outside, 'secret.png') }, 'path-kind'],
+      [{ type: 'mentions', sessionId: null, folder: outside }, 'mentions'],
+      [{ type: 'command-definition', id: 12, name: 'review', sessionId: null, folder: outside }, 'command-definition'],
+      [{ type: 'folder-facts', folder: outside }, 'folder-facts'],
+      [{ type: 'project-settings-load', project: outside }, 'project-settings'],
+      [{ type: 'attach-mention', sessionId, path: path.join(outside, 'secret.png') }, 'draft'],
+      [{ type: 'ext-call', call: 13, extension: 'git', action: 'openRepo', input: { path: outside, activate: true } }, 'ext-result'],
+    ];
+    for (const [message, answer] of cases) expect.soft(await answerOf(message, answer), String(message.type)).toBe('remote-refused');
+  });
+
+  test('the path rule: a UNC path from a remote window reaches no file system call, so the PC opens no SMB connection and sends no NTLM hash', async () => {
+    const unc = '\\\\made-up-host.invalid\\share\\demo';
+    const touched = new Set<string>();
+    const isUnc = (value: unknown): boolean => typeof value === 'string' && (value.startsWith('\\\\') || value.startsWith('//'));
+    const guard = (target: object, key: string, kind: string): void => {
+      const methods = target as Record<string, (...args: unknown[]) => unknown>;
+      const original = methods[key] as (...args: unknown[]) => unknown;
+      vi.spyOn(methods, key).mockImplementation((...args: unknown[]) => {
+        if (!isUnc(args[0])) return original.apply(target, args);
+        touched.add(kind);
+        const error = Object.assign(new Error('made-up ENOENT'), { code: 'ENOENT' });
+        if (kind.startsWith('promises.')) return Promise.reject(error);
+        if (kind === 'existsSync') return false;
+        throw error;
+      });
+    };
+    guard(fs, 'existsSync', 'existsSync');
+    guard(fs, 'statSync', 'statSync');
+    guard(fs.promises, 'stat', 'promises.stat');
+    guard(fs.promises, 'readdir', 'promises.readdir');
+    guard(fs.promises, 'realpath', 'promises.realpath');
+    const remote = await remoteWindow();
+    const probes: Array<Record<string, unknown>> = [
+      { type: 'project-settings-load', project: unc },
+      { type: 'mentions', sessionId: null, folder: unc },
+      { type: 'folder-facts', folder: unc },
+      { type: 'tab-new-session', newTab: true, folder: unc },
+    ];
+    for (const message of probes) {
+      touched.clear();
+      remote.client.socket.send(JSON.stringify(message));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect.soft([...touched], String(message.type)).toEqual([]);
+    }
+    touched.clear();
+    await fetch(`http://127.0.0.1:${remote.port}/git-blob?folder=${encodeURIComponent(unc)}&file=x.png`, { headers: { cookie: remote.cookie } });
+    expect.soft([...touched], 'git-blob').toEqual([]);
+    vi.restoreAllMocks();
+  });
+
+  test('the path rule: a git action of a remote window writes no file into a .git folder or outside the known folders, and reads no patch file outside them', async () => {
+    const { work, outside } = pathFixture();
+    const remote = await remoteWindow({ control: false, terminal: false, files: false });
+    const answerOf = async (message: Record<string, unknown>): Promise<string> => {
+      const before = remote.client.messages.length;
+      remote.client.socket.send(JSON.stringify(message));
+      await vi.waitFor(() => expect(remote.client.messages.slice(before).some((item) => item.type === 'ext-result' || item.type === 'remote-refused')).toBe(true), { timeout: 5000 });
+      return remote.client.messages.slice(before).find((item) => item.type === 'ext-result' || item.type === 'remote-refused')?.type ?? 'none';
+    };
+    const call = (id: number, action: string, input: Record<string, unknown>) => ({ type: 'ext-call', call: id, extension: 'git', action, input: { repo: work, ...input } });
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['saveFile into .git', call(21, 'saveFile', { rev: ':', path: 'tools/run.sh', to: path.join(work, '.git', 'hooks', 'reference-transaction') })],
+      ['saveFile into .GIT', call(22, 'saveFile', { rev: ':', path: 'tools/run.sh', to: path.join(work, '.GIT', 'hooks', 'post-checkout') })],
+      ['patchSave outside', call(23, 'patchSave', { spec: { kind: 'index' }, paths: null, to: path.join(outside, 'run.cmd') })],
+      ['patchApply file outside', call(24, 'patchApply', { file: path.join(outside, 'secret.png'), mode: 'worktree' })],
+      ['patchCheck network file', call(25, 'patchCheck', { file: '\\\\made-up-host.invalid\\share\\demo.patch' })],
+    ];
+    for (const [label, message] of cases) expect.soft(await answerOf(message), label).toBe('remote-refused');
+  });
+
+  test('the path rule: a file part of a draft from a remote window names no file outside the known folders, so no later send reads it', async () => {
+    const { outside, sessionId } = pathFixture();
+    const remote = await remoteWindow({ files: false });
+    const secret = { kind: 'file', text: '', name: 'shot.png', path: path.join(outside, 'secret.png'), size: 14, mime: 'image/png' };
+    const draft = { parts: [{ kind: 'text', text: 'Fix the build, see the screenshot.' }, secret], cursor: 0 };
+    const refused = async (message: Record<string, unknown>): Promise<boolean> => {
+      const before = remote.client.messages.length;
+      remote.client.socket.send(JSON.stringify(message));
+      return vi
+        .waitFor(() => expect(remote.client.messages.slice(before).some((item) => item.type === 'remote-refused' && item.kind === message.type)).toBe(true), { timeout: 1500 })
+        .then(() => true, () => false);
+    };
+    expect.soft(await refused({ type: 'save-draft', owner: sessionId, draft }), 'save-draft').toBe(true);
+    expect.soft(await refused({ type: 'stash', owner: sessionId, sessionId, project: null, parts: draft.parts }), 'stash').toBe(true);
+    expect.soft(await refused({ type: 'unsent', sessionId, project: null, draft }), 'unsent').toBe(true);
+  });
+
+  test('the path rule: a New Session page that a remote window opens with tab-page names no folder outside the known folders', async () => {
+    const { outside } = pathFixture();
+    const remote = await remoteWindow({ files: false });
+    const refused = async (message: Record<string, unknown>): Promise<boolean> => {
+      const before = remote.client.messages.length;
+      remote.client.socket.send(JSON.stringify(message));
+      return vi
+        .waitFor(() => expect(remote.client.messages.slice(before).some((item) => item.type === 'remote-refused' && item.kind === message.type)).toBe(true), { timeout: 1500 })
+        .then(() => true, () => false);
+    };
+    const page = (state: Record<string, unknown>) => ({ type: 'tab-page', page: { id: 'new-session', state }, newTab: true });
+    expect.soft(await refused(page({ folder: '\\\\made-up-host.invalid\\share\\demo' })), 'network folder').toBe(true);
+    expect.soft(await refused(page({ folder: path.join(outside, 'x') + '\\..\\..\\data' })), 'data folder').toBe(true);
+    expect.soft(await refused(page({ folder: path.join(tmp, 'work'), extraFolders: ['\\\\made-up-host.invalid\\share\\more'] })), 'network extra folder').toBe(true);
+  });
+
+  test('a party with no pairing gets nothing: no session with no cookie or a made-up cookie, no socket from another origin, no second use of a ticket, and no open redirect', async () => {
+    const remote = await remoteWindow();
+    const { port, cookie, devices, viewer } = remote;
+    const status = async (url: string, headers: Record<string, string> = {}): Promise<number> => (await fetch(`http://127.0.0.1:${port}${url}`, { headers, redirect: 'manual' })).status;
+    const upgradeStatus = (url: string, headers: Record<string, string>): Promise<string> =>
+      new Promise((resolve) => {
+        const req = http.request({ host: '127.0.0.1', port, path: url, headers: { host: `127.0.0.1:${port}`, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', ...headers } });
+        req.on('upgrade', (res, socket) => {
+          socket.destroy();
+          resolve(String(res.statusCode));
+        });
+        req.on('response', (res) => resolve(String(res.statusCode)));
+        req.on('error', (error) => resolve(`error ${error.message}`));
+        req.end();
+      });
+    const madeUp = `harness_remote=${'A'.repeat(43)}`;
+    expect(await status('/')).toBe(401);
+    expect(await status('/', { cookie: madeUp })).toBe(401);
+    expect(await status(`/attachment?path=${encodeURIComponent(path.join(tmp, 'x.png'))}`)).toBe(401);
+    expect(await upgradeStatus('/ws/main', {})).not.toBe('101');
+    expect(await upgradeStatus('/ws/main', { cookie: madeUp })).not.toBe('101');
+    expect(await upgradeStatus('/ws/main', { cookie, origin: 'https://evil-node.demo-net.ts.net' })).toBe('403');
+    expect(await upgradeStatus('/ws/main', { cookie, origin: `http://127.0.0.1:${port}` })).toBe('101');
+    const hello = await (await fetch(`http://127.0.0.1:${port}/device/hello`)).text();
+    devices.pairing.open('phone');
+    const offered = await (await fetch(`http://127.0.0.1:${port}/device/hello`)).text();
+    const code = devices.pairing.offer()?.code ?? 'none';
+    expect([hello.includes(code), offered.includes(code)]).toEqual([false, false]);
+    const signer = createSigner({ identity: viewer, trust: { trusted: () => null } });
+    const home = { deviceId: devices.identity().deviceId, origin: devices.origin() };
+    const ticketOf = async (): Promise<string> => ((await (await signer.signedFetch(home, 'POST', '/device/ticket', { window: 'main', hostOrigin: null })).json()) as { ticket: string }).ticket;
+    const once = await ticketOf();
+    expect(await status(`/device/enter?ticket=${once}&next=%2F`)).toBe(303);
+    expect(await status(`/device/enter?ticket=${once}&next=%2F`)).toBe(403);
+    for (const next of ['//evil.example/', '/\\evil.example', 'https://evil.example/', 'javascript:alert(1)', '/%0a/evil.example', ' /evil.example']) {
+      const reply = await fetch(`http://127.0.0.1:${port}/device/enter?ticket=${await ticketOf()}&next=${encodeURIComponent(next)}`, { redirect: 'manual' });
+      const location = reply.headers.get('location');
+      expect.soft(location === null || new URL(location, `http://127.0.0.1:${port}`).origin === `http://127.0.0.1:${port}`, next).toBe(true);
+    }
+  });
+
+  test('the Tab rule: a remote window cannot answer the ask, reopen the closed Tab, or take the draft of a Tab of a local window', async () => {
+    const remote = await remoteWindow();
+    const local = openSocket(remote.engine.port, good(remote.engine.port));
+    opened.unshift(async () => void local.socket.terminate());
+    const shown = (await local.next('snapshot')) as Extract<ServerMessage, { type: 'snapshot' }>;
+    const kept = shown.tabs.active;
+    local.socket.send(JSON.stringify({ type: 'tab-new' }));
+    await vi.waitFor(() => expect(local.messages.some((item) => item.type === 'tabs' && item.tabs.tabs.length === 2)).toBe(true));
+    const fresh = (local.messages.findLast((item) => item.type === 'tabs') as Extract<ServerMessage, { type: 'tabs' }>).tabs.active;
+    local.socket.send(JSON.stringify({ type: 'tab-close', tab: fresh }));
+    await vi.waitFor(() => expect(local.messages.some((item) => item.type === 'tabs' && item.tabs.closed.some((tab) => tab.id === fresh))).toBe(true));
+    local.socket.send(JSON.stringify({ type: 'save-draft', owner: `tab:${kept}`, draft: { parts: [{ kind: 'text', text: 'Fix the build' }] } }));
+    const refused = async (message: Record<string, unknown>): Promise<boolean> => {
+      const before = remote.client.messages.length;
+      remote.client.socket.send(JSON.stringify(message));
+      return vi
+        .waitFor(() => expect(remote.client.messages.slice(before).some((item) => item.type === 'remote-refused' && item.kind === message.type)).toBe(true), { timeout: 1500 })
+        .then(() => true, () => false);
+    };
+    expect(await refused({ type: 'tab-close', tab: kept })).toBe(true);
+    expect.soft(await refused({ type: 'ask-answer', tab: kept, yes: true }), 'ask-answer').toBe(true);
+    expect.soft(await refused({ type: 'tab-reopen', tab: fresh }), 'tab-reopen').toBe(true);
+    expect.soft(await refused({ type: 'open-session', sessionId: 'c4a7e000-0000-4000-8000-0000000000a2', draftFrom: `tab:${kept}` }), 'open-session draftFrom').toBe(true);
+  });
+
+  test('a share that is off: a remote window with no git and no files share gets no working tree diff of a Project through an Extension watch', async () => {
+    const { sessionId } = pathFixture();
+    extraExtensions = [diffReview];
+    const secret = '+DEMO_TOKEN=made-up-secret-value';
+    gitDiff = async (_folder, kind) => (kind === 'uncommitted' ? [{ path: '.env', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: [secret] }], added: 1, removed: 0, created: true, deleted: false, partial: false, subagent: false, subagentOnly: false, outside: false, binary: null }] : []);
+    const remote = await remoteWindow({ git: false, files: false, control: false, terminal: false });
+    const local = openSocket(remote.engine.port, good(remote.engine.port));
+    opened.unshift(async () => void local.socket.terminate());
+    await local.next('snapshot');
+    const watch = { type: 'ext-watch', watch: 7, extension: 'diff-review', data: 'git', sessionId };
+    local.socket.send(JSON.stringify(watch));
+    await vi.waitFor(() => expect(JSON.stringify(local.messages.filter((item) => item.type === 'ext-data'))).toContain(secret));
+    remote.client.socket.send(JSON.stringify(watch));
+    await vi.waitFor(() => expect(remote.client.messages.some((item) => (item.type === 'ext-data' && item.watch === 7) || item.type === 'remote-refused')).toBe(true));
+    expect(JSON.stringify(remote.client.messages).includes(secret), 'the diff reached the remote window').toBe(false);
   });
 });

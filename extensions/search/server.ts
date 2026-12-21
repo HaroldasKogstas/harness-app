@@ -30,6 +30,7 @@ export default defineServer(shared, (api) => {
     },
     actions: {
       list: (request) => search.list(request),
+      device: async ({ device, request }) => (await search.device?.(device, request)) ?? { state: 'off' as const },
       remember: async (choices) => {
         await pageStates.set(page, choices);
         api.changed('last');

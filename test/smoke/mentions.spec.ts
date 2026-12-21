@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { createTestInstance, repo } from '../helpers/instance.ts';
 import { launchWindow } from '../helpers/window.ts';
 
-test('@ lists the files of the folder of the Session, Tab puts the mention in the box as a pill, and the Prompt reaches the Engine with @path', async () => {
+test('@ lists the files of the folder of the Session, Tab puts the mention in the box as a pill, the Prompt reaches the Engine with @path, and a Draft with a budget value keeps the same pills after Up and Down', async () => {
   const instance = await createTestInstance();
   instance.seedFakeEngine();
   instance.build();
@@ -29,6 +29,18 @@ test('@ lists the files of the folder of the Session, Tab puts the mention in th
     await expect(box.locator('[data-mention]')).toHaveText('@src/hello.ts');
     await box.press('Enter');
     await expect.poll(() => fs.readFileSync(input, 'utf8').includes('Read @src/hello.ts'), { timeout: 15000 }).toBe(true);
+
+    await box.pressSequentially('/weekly @40/@50');
+    await box.press('Shift+Enter');
+    await box.pressSequentially('Look at @src/hello.ts and @40/@50 again');
+    await expect(box.locator('[data-mention]')).toHaveText(['@src/hello.ts']);
+    await box.press('ArrowUp');
+    await box.press('ArrowUp');
+    await expect.poll(() => box.textContent()).toMatch(/^Read @src\/hello\.ts\s*$/);
+    await expect(box.locator('[data-mention]')).toHaveText(['@src/hello.ts']);
+    await box.press('ArrowDown');
+    await expect.poll(() => box.textContent()).toBe('/weekly @40/@50\nLook at @src/hello.ts and @40/@50 again');
+    await expect(box.locator('[data-mention]')).toHaveText(['@src/hello.ts']);
   } finally {
     await harness.close();
     instance.dispose();

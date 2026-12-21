@@ -1,0 +1,97 @@
+import { expect, test } from 'vitest';
+import { keyMap } from './keys.ts';
+import { checkEnds, firstOpenOf, followOf, frameOpenOf, hostKeyOf, hostKeys, pageIdOf, pageNameOf, remoteParams, remotePath, remoteSocketClose, remoteWindowName, socketUrl } from './remote-frame.ts';
+
+test('the remote parameters of a page give the view, and a bad view or ID falls back to the whole window', () => {
+  expect(remoteParams('')).toBeNull();
+  expect(remoteParams('?window=extra-1')).toBeNull();
+  expect(remoteParams('?remote=1&window=remote:desk-pc:s-abc&view=session&session=abc')).toEqual({ view: 'session', session: 'abc' });
+  expect(remoteParams('?remote=1&window=remote:desk-pc:p-git&view=page&page=git')).toEqual({ view: 'page', page: 'git' });
+  expect(remoteParams('?remote=1&view=page&page=git.main')).toEqual({ view: 'window' });
+  expect(remoteParams('?window=remote:desk-pc:main')).toEqual({ view: 'window' });
+  expect(remoteParams('?remote=1&view=session')).toEqual({ view: 'window' });
+  expect(remoteParams('?remote=1&view=session&session=..%2Fx')).toEqual({ view: 'window' });
+  expect(remoteParams('?remote=1&view=page&page=%3Cscript%3E')).toEqual({ view: 'window' });
+});
+
+test('the socket URL follows the page: wss on https, ws on http, with the window when it is not main', () => {
+  expect(socketUrl({ protocol: 'http:', host: '127.0.0.1:47800' }, 'main')).toBe('ws://127.0.0.1:47800/ws');
+  expect(socketUrl({ protocol: 'https:', host: 'desk-pc.demo-net.ts.net:47811' }, 'remote:a:s-b')).toBe('wss://desk-pc.demo-net.ts.net:47811/ws/s-b');
+  expect(socketUrl({ protocol: 'http:', host: '127.0.0.1:47800' }, 'second')).toBe('ws://127.0.0.1:47800/ws?window=second');
+});
+
+test('a remote window that fails to connect two times with no close code checks the page, and only a 401 or 403 answer ends it', () => {
+  expect(remoteSocketClose(4403, 0)).toEqual({ failures: 0, next: 'ended' });
+  expect(remoteSocketClose(4409, 1)).toEqual({ failures: 0, next: 'now' });
+  expect(remoteSocketClose(1006, 0)).toEqual({ failures: 1, next: 'later' });
+  expect(remoteSocketClose(1006, 1)).toEqual({ failures: 2, next: 'check' });
+  expect(remoteSocketClose(1006, 5)).toEqual({ failures: 6, next: 'check' });
+  expect(remoteSocketClose(1000, 1)).toEqual({ failures: 0, next: 'later' });
+  expect([checkEnds(401), checkEnds(403)]).toEqual([true, true]);
+  expect([checkEnds(200), checkEnds(404), checkEnds(502), checkEnds(null)]).toEqual([false, false, false, false]);
+});
+
+test('the window name, the page names, and the path of a remote window follow the view', () => {
+  expect(remoteWindowName({ view: 'session', session: 's1' })).toBe('s-s1');
+  expect(remoteWindowName({ view: 'page', page: 'git' })).toBe('p-git');
+  expect(remoteWindowName({ view: 'window' })).toBe('main');
+  expect([pageIdOf('git'), pageIdOf('settings'), pageIdOf('new-session')]).toEqual(['git.main', 'settings', 'new-session']);
+  expect([pageNameOf('search.main'), pageNameOf('settings'), pageNameOf('export-import.import')]).toEqual(['search', 'settings', null]);
+  const path = remotePath('remote:laptop-id:s-s1', { view: 'session', session: 's1' });
+  expect(remoteParams(path.slice(1))).toEqual({ view: 'session', session: 's1' });
+});
+
+test('the host takes the Tab, window, zoom, and panel keys of a frame, and in a Terminal only the kept ones', () => {
+  const keys = hostKeys(keyMap);
+  const press = (code: string, held: { ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean } = {}) => ({ code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...held });
+  expect(hostKeyOf(keys, press('KeyW', { ctrlKey: true }), false)).toBe('Ctrl+W');
+  expect(hostKeyOf(keys, press('KeyW', { ctrlKey: true }), true)).toBeNull();
+  expect(hostKeyOf(keys, press('Tab', { ctrlKey: true }), true)).toBe('Ctrl+Tab');
+  expect(hostKeyOf(keys, press('Digit3', { ctrlKey: true }), false)).toBe('Ctrl+3');
+  expect(hostKeyOf(keys, press('KeyS', { ctrlKey: true, altKey: true }), false)).toBe('Ctrl+Alt+S');
+  expect(hostKeyOf(keys, press('Enter'), false)).toBeNull();
+  expect(hostKeyOf(keys, press('KeyF', { ctrlKey: true }), false)).toBeNull();
+  expect(hostKeyOf(keys, press('Backquote', { ctrlKey: true }), false)).toBeNull();
+  expect(hostKeyOf(keys, press('F2'), false)).toBeNull();
+  expect(keys.combos.some((key) => key.includes('Wheel') || key.includes('Mouse'))).toBe(false);
+});
+
+test('a frame of one Session or one page gives an open of another Session or page to the host, and keeps its own', () => {
+  const session = { view: 'session', session: 's1' } as const;
+  expect(frameOpenOf(session, { type: 'open-session', sessionId: 's2' })).toEqual({ type: 'harness-remote-open', view: 'session', session: 's2' });
+  expect(frameOpenOf(session, { type: 'open-session', sessionId: 's1', at: 'u1' })).toBeNull();
+  expect(frameOpenOf(session, { type: 'tab-page', page: { id: 'git.main', state: { folder: 'C:/work/demo' } } })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'git' });
+  expect(frameOpenOf(session, { type: 'tab-page', page: { id: 'export-import.import' } })).toBeNull();
+  expect(frameOpenOf(session, { type: 'tab-new-session', folder: 'C:/work/demo' })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'new-session' });
+  expect(frameOpenOf(session, { type: 'tab-new-session', mode: 'terminal' })).toBeNull();
+  expect(frameOpenOf(session, { type: 'stop', sessionId: 's1' })).toBeNull();
+  expect(frameOpenOf({ view: 'page', page: 'git' }, { type: 'tab-page', page: { id: 'git.main' } })).toBeNull();
+  expect(frameOpenOf({ view: 'page', page: 'new-session' }, { type: 'tab-new' })).toBeNull();
+  expect(frameOpenOf({ view: 'window' }, { type: 'open-session', sessionId: 's2' })).toBeNull();
+});
+
+test('a remote window opens its Session or page once when the active Tab does not show it yet', () => {
+  expect(firstOpenOf({ view: 'session', session: 's1' }, { sessionId: null, page: null })).toEqual({ type: 'open-session', sessionId: 's1' });
+  expect(firstOpenOf({ view: 'session', session: 's1' }, { sessionId: 's1', page: null })).toBeNull();
+  expect(firstOpenOf({ view: 'page', page: 'git' }, { sessionId: null, page: null })).toEqual({ type: 'tab-page', page: { id: 'git.main' } });
+  expect(firstOpenOf({ view: 'page', page: 'new-session' }, { sessionId: null, page: null })).toBeNull();
+  expect(firstOpenOf({ view: 'page', page: 'new-session' }, { sessionId: 's1', page: null })).toEqual({ type: 'tab-new-session' });
+  expect(firstOpenOf({ view: 'window' }, undefined)).toBeNull();
+});
+
+test('the New Session page of a remote window takes a folder of at most 1000 characters from its address, opens it once, and follows the Session that starts in it', () => {
+  const folder = 'C:\\work\\demo';
+  const target = { view: 'page', page: 'new-session', folder } as const;
+  expect(remoteParams(remotePath('remote:laptop-id:p-new-session', target).slice(1))).toEqual(target);
+  expect(remoteParams(`?remote=1&view=page&page=new-session&folder=${'a'.repeat(1001)}`)).toEqual({ view: 'page', page: 'new-session' });
+  expect(remoteParams('?remote=1&view=page&page=new-session&folder=')).toEqual({ view: 'page', page: 'new-session' });
+  expect(remoteParams('?remote=1&view=page&page=git&folder=C%3A%5Cwork')).toEqual({ view: 'page', page: 'git' });
+  const draft = (shown: string) => ({ sessionId: null, page: { id: 'new-session', state: { folder: shown } } });
+  expect(firstOpenOf(target, draft(folder))).toBeNull();
+  expect(firstOpenOf(target, draft('C:\\work\\other'))).toEqual({ type: 'tab-new-session', folder });
+  expect(firstOpenOf(target, { sessionId: 's1', page: null })).toEqual({ type: 'tab-new-session', folder });
+  expect(followOf(target, { sessionId: 's1', page: null }, false)).toEqual({ armed: false, session: null });
+  expect(followOf(target, draft(folder), false)).toEqual({ armed: true, session: null });
+  expect(followOf(target, { sessionId: 's2', page: null }, true)).toEqual({ armed: false, session: 's2' });
+  expect(followOf({ view: 'page', page: 'git' }, { sessionId: 's2', page: null }, true)).toEqual({ armed: true, session: null });
+});

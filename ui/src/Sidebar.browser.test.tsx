@@ -1,5 +1,6 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { keyMap } from '@harness/protocol/keys';
 import type { ListedSession } from '@harness/protocol/sessions';
 import './index.css';
@@ -49,4 +50,45 @@ test.each([260, 292, 320, 480])('a nested row in a %i px Sidebar shows its name,
   if (name.scrollWidth > name.clientWidth + 1) expect(flair.getBoundingClientRect().width).toBeLessThanOrEqual(parseFloat(getComputedStyle(flair).minWidth) + 1);
   expect(flair.getAttribute('title')).toBe('confident-lamarr-35c52c-with-a-long-made-up-tail');
   expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(width + 1);
+});
+
+test('Page Down and Page Up move the selection by one screen of the list, also when Project headers sit between the rows', () => {
+  const sessions = ['alpha', 'beta', 'gamma', 'delta'].flatMap((name, project) =>
+    Array.from({ length: 7 }, (_, row) => session(`${name}-${row}`, `Task ${row} of ${name}`, { project: { path: `C:/work/${name}`, name, folderGone: false }, lastActivity: now - (project * 10 + row) * 60_000 })),
+  );
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <div data-testid="sidebar-modules" style={{ width: 292, height: 300, overflowY: 'auto' }}>
+        <Sidebar sessions={sessions} states={{}} held={new Map()} activeSessionId={null} projectViews={{}} now={now} onOpen={() => {}} onProjectView={() => {}} onLeave={() => {}} onMenu={() => {}} />
+      </div>
+    </KeyMap>,
+  );
+  const list = screen.getByTestId('sidebar-list');
+  const selected = (): HTMLElement => screen.getAllByRole('option').find((row) => row.getAttribute('aria-selected') === 'true') as HTMLElement;
+  const top = (row: HTMLElement): number => row.getBoundingClientRect().top + screen.getByTestId('sidebar-modules').scrollTop;
+  list.focus();
+  fireEvent.keyDown(list, { code: 'Home' });
+  const first = top(selected());
+  fireEvent.keyDown(list, { code: 'PageDown' });
+  const down = top(selected()) - first;
+  expect(down).toBeGreaterThan(150);
+  expect(down).toBeLessThanOrEqual(300 - 30);
+  fireEvent.keyDown(list, { code: 'PageUp' });
+  expect(top(selected())).toBe(first);
+});
+
+test('a middle-click on a row opens its Session in a new Tab also while the list scrolls, where a middle press starts the autoscroll of the browser', async () => {
+  const onOpen = vi.fn();
+  const sessions = Array.from({ length: 30 }, (_, row) => session(`s${row}`, `Fix the build ${row}`, { lastActivity: now - row * 60_000 }));
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <div data-testid="sidebar-modules" style={{ width: 292, height: 300, overflowY: 'auto' }}>
+        <Sidebar sessions={sessions} states={{}} held={new Map()} activeSessionId={null} projectViews={{ 'C:/work/Harness': { collapsed: false, more: true, fold: true } }} now={now} onOpen={onOpen} onProjectView={() => {}} onLeave={() => {}} onMenu={() => {}} />
+      </div>
+    </KeyMap>,
+  );
+  const modules = screen.getByTestId('sidebar-modules');
+  await expect.poll(() => modules.scrollHeight > modules.clientHeight).toBe(true);
+  await userEvent.click(screen.getAllByRole('option')[1] as HTMLElement, { button: 'middle' });
+  expect(onOpen).toHaveBeenCalledWith('s1', true);
 });

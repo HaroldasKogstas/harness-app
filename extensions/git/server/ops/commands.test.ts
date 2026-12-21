@@ -100,3 +100,9 @@ test('own commands save, run with the values of their dialog, and give a link fo
   await part.actions.commandMove({ repo: repo(), id: 'two', index: 0 });
   expect((await part.data.commands(repo()))?.rows.map((row) => row.id)).toEqual(['two', 'one']);
 });
+
+test('the commands of a Repo whose folder is gone read as no data, so the Git page can show the folder as gone', async () => {
+  const { git, part } = fakeGit();
+  (git.state as { meta: GitServer['state']['meta'] }).meta = async () => ({ error: 'The folder is gone.' });
+  expect(await part.data.commands(repo())).toBeNull();
+});

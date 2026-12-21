@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { s4Titles, type GitPart, type RebaseRow, type RebaseStep } from '../../shared.ts';
+import { Revision, checked, s4Titles, type GitPart, type RebaseRow, type RebaseStep } from '../../shared.ts';
 
 type Step = z.infer<typeof RebaseStep>;
 type Row = z.infer<typeof RebaseRow>;
@@ -97,19 +97,19 @@ export function createInteractive(git: GitServer): InteractivePart {
 
   async function resolveBase(repo: string, from: string | null, tip: string): Promise<string | null> {
     if (from === null) return null;
-    const sha = (await read(repo, ['rev-parse', '--verify', '--quiet', `${from}^{commit}`]))?.trim();
+    const sha = (await read(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${from}^{commit}`]))?.trim();
     if (sha === undefined || sha === '') {
       if (/[~^]\d*$/.test(from)) return null;
       throw new Error(`git does not know ${from}.`);
     }
-    const base = (await read(repo, ['merge-base', sha, tip]))?.trim();
+    const base = (await read(repo, ['merge-base', '--end-of-options', sha, tip]))?.trim();
     if (base === undefined || base === '') throw new Error(`${from} has no commit in common with ${tip}.`);
     return base;
   }
 
   async function commitsOf(repo: string, onto: string | null, tip: string): Promise<Row[]> {
     const range = onto === null ? [tip] : [`${onto}..${tip}`];
-    const rows = parsePlan(await must(repo, ['log', '--no-merges', '--topo-order', '--reverse', `--max-count=${planLimit + 1}`, '--format=%H%x00%aN%x00%at%x00%s%x00%b%x1e', ...range, '--'], 'log'));
+    const rows = parsePlan(await must(repo, ['log', '--no-merges', '--topo-order', '--reverse', `--max-count=${planLimit + 1}`, '--format=%H%x00%aN%x00%at%x00%s%x00%b%x1e', '--end-of-options', ...range, '--'], 'log'));
     if (rows.length > planLimit) throw new Error(`The plan has more than ${planLimit.toLocaleString('en-US')} commits. Pick a later commit.`);
     return rows;
   }
@@ -139,12 +139,12 @@ export function createInteractive(git: GitServer): InteractivePart {
     data: {},
     actions: {
       rebasePlan: async ({ repo, from, branch }) => {
-        const tip = branch ?? 'HEAD';
+        const tip = checked(Revision, branch ?? 'HEAD');
         const onto = await resolveBase(repo, from, tip);
         const rows = await commitsOf(repo, onto, tip);
         const range = onto === null ? [tip] : [`${onto}..${tip}`];
         const local = new Set((await read(repo, ['rev-list', ...range, '--not', '--remotes'], 'log'))?.split('\n').map((line) => line.trim()) ?? []);
-        const merges = (await read(repo, ['rev-list', '--count', '--merges', ...range], 'log'))?.trim();
+        const merges = (await read(repo, ['rev-list', '--count', '--merges', '--end-of-options', ...range], 'log'))?.trim();
         return { rows: rows.map((row) => ({ ...row, pushed: !local.has(row.sha) })), onto, merges: Number(merges ?? 0) || 0 };
       },
       rebaseRun: async ({ repo, onto, branch, rows, backup, updateRefs, autostash, expect }) => {
@@ -156,8 +156,8 @@ export function createInteractive(git: GitServer): InteractivePart {
         if (now.length !== planned.size || now.some((row) => !planned.has(row.sha))) throw new Error('The commits of the branch changed. Open the interactive rebase again.');
         const plan = writeTodo(rows, updateRefs ? await refsAt(repo, target ?? current) : new Map());
         const steps = [
-          ...(backup ? [{ args: ['branch', backupName(target ?? current, new Date()), tip] }] : []),
-          { args: ['rebase', '--interactive', ...(updateRefs ? ['--update-refs'] : []), ...(autostash ? ['--autostash'] : []), ...(onto === null ? ['--root'] : [onto]), ...(target === null ? [] : [target])] },
+          ...(backup ? [{ args: ['branch', '--end-of-options', backupName(target ?? current, new Date()), tip] }] : []),
+          { args: ['rebase', '--interactive', ...(updateRefs ? ['--update-refs'] : []), ...(autostash ? ['--autostash'] : []), ...(onto === null ? ['--root', '--end-of-options'] : ['--end-of-options', onto]), ...(target === null ? [] : [target])] },
         ];
         pending.set(repo, plan.bySha);
         return git.queue.runOperation(repo, { kind: 'interactive-rebase', title: s4Titles.rebaseRun, steps, network: false, expect, plan: { todo: plan.todo, bySha: plan.bySha, doneFile: await doneFile(repo), keep: true } });

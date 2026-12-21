@@ -18,10 +18,11 @@ The paths of the data folder are in [The data folder](architecture.md#the-data-f
 
 ### `settings.json`
 
-- The file holds only the values that you change. The defaults are in the code. So a new build can change a default, and the file stays short for hand edits.
+- The file holds only the values that you set. The defaults are in the code. So a new build can change a default, and the file stays short for hand edits.
+- **Your values stay yours:** the defaults of a release only fill the keys that you did not set. A value that you pick stays in the file, also when it equals the default of that day, so a later default does not change it. A toggle that you turn on and off again is a pick too. Only a Reset removes the key: the Reset of a row, a Reset button such as "Reset panel zooms", or the zoom reset key. Then the key follows the defaults again. The changed mark and the Reset of a row show for each key that the file holds. A record of single overrides, such as the Module options, removes the key when its last override goes.
 - A build only adds settings. Each part ignores the settings that it does not know ([Builds and apply](architecture.md#builds-and-apply)).
 - You or a Session can edit the file by hand. The Settings page writes the same file.
-- The engine server watches the file and checks it against the settings schema. After a bad edit, it keeps the last good values and shows a notice. The bad edit is also a Harness event in the Inbox ([Inbox events](inbox.md#inbox-events)).
+- The engine server watches the file and checks each key against the settings schema. When the file is not valid JSON, it keeps the last good values and shows a notice. A value that the schema refuses costs only its own key: that key uses its default, each other key stays in effect, and the notice names the key. A change in the Settings page still works, and the file keeps the refused value until you set that key again, so an older build still finds it. The window shell and the update check read the file with the same rule. The bad edit is also a Harness event in the Inbox ([Inbox events](inbox.md#inbox-events)).
 
 ### State in the side store
 
@@ -84,14 +85,28 @@ The core sections come first, then one section for each Extension, then the syst
 | 13 | Search | Core: the search index |
 | 14 | Audio | Extension `inbox` |
 | 15 | Stats | Extension `stats` |
-| 16 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
-| 17 | Keys | System |
-| 18 | Extensions | System |
-| 19 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
-| 20 | Builds | System |
-| 21 | Engine | System |
+| 16 | Devices | System: the Device link, the name and the icon of this Device, Arrow Up from other Devices, the shares ([Devices UI](devices-ui.md#settings-devices)), and [Copy settings from another PC](#copy-settings-from-another-pc) |
+| 17 | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
+| 18 | Keys | System |
+| 19 | Extensions | System |
+| 20 | Updates | System: the version that runs, Check for updates, and Update now ([Update](architecture.md#update)) |
+| 21 | Builds | System |
+| 22 | Engine | System |
 
 Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to 5, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) point 5, [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Core, Extensions, What an Extension adds).
+
+### Copy settings from another PC
+
+One PC can take the settings of a paired PC, so that the two PCs look and behave the same. It is a copy that you start, with a preview. It is not a live sync.
+
+- **Where:** "Copy settings from <Device>…" in Settings > Devices, one button for each paired PC, and on the card of each paired PC on the [Devices page](devices-ui.md). A remote window does not show it.
+- **Groups:** each key of the settings schema has one group or the class `never`, in one table (`protocol/src/settings-copy.ts`). A test fails when a key has no row. The groups: Look and animations, Zoom, Sidebar and lists, Chat view, Status line and rail, Prompt templates and Activity phrases, New Session defaults, Keep going, Keep warm, and helper models, Alerts and sounds, Stats, and Extension switches. The key map is fixed, so there is no group for keys.
+- **Never copied:** a key of one PC or a security choice: `port`, `pipeName`, `claudeFolder`, `devicePort`, `devices`, `riderPath`, `defaultShell`, `defaultPermissionMode`, `harnessCommands`, `keepGoingPrompt`, `updateCheck`, `updateCheckAtStart`, and `extensionSettings` as a whole. A short list names the parts of `extensionSettings` that hold no path and no command: the volume, the sound and notification switches, and the built-in sound picks of the `inbox` Extension; the plan fee and the model colors of `stats`; the looks of the `agents`, `pulse-line`, `status-line`, and `system-monitor` Modules. A sound pick that is the path of a file never travels, and a file pick of this PC stays.
+- **The other PC:** it answers the signed request `GET /device/settings` on its device listener only when it gives this PC the shares `sessions` and `settings`. It reads the shares at each request. Else it answers 403. The answer `{v: 1, version, values}` holds only the keys that its `settings.json` holds and that are not `never`.
+- **The check:** this PC checks each value with the schema of its own build. It drops a key that it does not know, a value of a wrong form, a `never` key, and a part of an Extension that this build does not have. A dropped key stays as it is here. The answer has a limit of 2 MB, and the read waits at most 10 seconds.
+- **The dialog:** a switch for each group (all on), the count of the changes of each group, and the list of the changes under each group, with the value of this PC and the value of the other PC in a short form. A group with no change is dimmed. The Copy button shows the count of the settings that change.
+- **Copy:** a key that the other PC does not hold follows the default there, so the copy removes it here, as a Reset does. The copy goes through the normal settings change, so each value is checked again, saved to `settings.json`, and sent to each window. A change of the Extension switches applies after a restart.
+- **Undo:** before the first change of a copy, the engine server saves `settings.json` as `settings.before-copy.json` in the data folder. "Undo the last copy" in the dialog puts back the keys that a copy can change, through the same settings change, and deletes the file. A change of a `never` key after the copy stays.
 
 ## Settings
 
@@ -102,12 +117,13 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | General | Autostart | On, Off | On | The Windows startup entry |
 | General | Rider path | The `rider64.exe` for "Open in Rider" and "Open in editor" | The newest `rider64.exe` in the JetBrains folders (Program Files and Toolbox) | `settings.json` |
 | General | Zoom | The Chromium zoom steps, from 25% to 500%. The zoom keys move one step ([Zoom](window.md#zoom)). | 110% | `settings.json` |
-| General | Panel zooms | One zoom for each panel, in the same steps: the Sidebar, the main area, the Diff pane, the terminal pane, the Session rail, and the status line. Ctrl+mouse wheel moves one step. The "Reset panel zooms" button sets all to their defaults. | 90% for the Sidebar, the main area, and the Session rail. 100% for the others. | `settings.json` (`panelZoom`, only when it differs from the default) |
+| General | Panel zooms | One zoom for each panel, in the same steps: the Sidebar, the main area, the Diff pane, the terminal pane, the Session rail, and the status line. Ctrl+mouse wheel moves one step. The "Reset panel zooms" button sets all to their defaults. | 90% for the Sidebar, the main area, and the Session rail. 100% for the others. | `settings.json` (`panelZoom`) |
 | General | List sorts | The sort of each list with a sortable column header: one column and one direction for each list ([Lists](window.md#lists)). The "Reset list sorts" button brings each list back to its own order. | No sort: each list shows its own order | `settings.json` (`listSorts`, by list ID, only the lists that you sorted) |
-| Sidebar | Grouping | By Project, None | By Project | `settings.json` |
-| Sidebar | Session sort | Last activity, Created, Last viewed, Length, Name. Each one goes up or down. When you pick a sort, it starts newest first, longest first, or A to Z. | Last activity, newest first | `settings.json` |
+| Sidebar | Grouping | By Project, By Device, None | By Project | `settings.json` |
+| Sidebar | Session sort | Last activity, Created, Last viewed, Length, Name, Device. Each one goes up or down. When you pick a sort, it starts newest first, longest first, A to Z, or this Device first. | Last activity, newest first | `settings.json` |
+| Sidebar | Sessions of | All Devices, This Device. This Device hides the Sessions of the other Devices ([Devices UI](devices-ui.md#sidebar)). | All Devices | `settings.json` (`sessionDevices`) |
 | Sidebar | Project sort | Name, Last activity, your own drag order. Only with the By Project grouping. | Name, A to Z | `settings.json`. The drag order is in the side store. |
-| Sidebar | Flairs | One switch each: Origin, Last activity, Project, Worktree, Created, Device, Imported | On: Origin, Last activity, Worktree, Imported. Project: on only with no grouping. Off: Created, Device. | `settings.json` |
+| Sidebar | Flairs | One switch each: Origin, Last activity, Project, Worktree, Created, Device, Imported | On: Origin, Last activity, Worktree, Imported. Project: on in each grouping that is not By Project. Off: Created, Device. | `settings.json` |
 | Sidebar | Sessions per Project | 1 to 50, or All | 5 | `settings.json` |
 | Sidebar | Show archived | On, Off | Off | `settings.json` |
 | Sidebar | Filter mode | Projects and Sessions, Only Projects, Only Sessions. The filter mode button next to the Sidebar filter sets it too. | Projects and Sessions | `settings.json` |
@@ -144,7 +160,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 | New Session | Default effort | Claude Code setting, Last used, low, medium, high, xhigh, max | Last used | `settings.json` (`defaultEffort`) |
 | New Session | Default permission mode | Claude Code setting, Last used, default, acceptEdits, bypassPermissions, plan, dontAsk, auto | Last used | `settings.json` (`defaultPermissionMode`) |
 | New Session | Auto-compact window | Auto, 200k, 300k, 400k, 500k, 600k, 800k, or 1M · full window, and a field for a custom size from 100k to 1M. It is the value of each Session that has no value of its own ([Auto-compact window](session-view.md#auto-compact-window)). The help text says that Auto compacts near 400k on most 1M models. | Auto | `settings.json` (`autoCompactWindow`) |
-| Prompt templates | Prompt templates | A list of entries under the line "Type the name in the Prompt box, and the Harness puts the text in its place. Nothing is sent until you send the Prompt." Each entry has a name field with `/` before it, a text area for the text, and Delete. "Add template" adds an empty entry. A name is valid with lower-case letters, digits, and hyphens, when no other entry has it, and when it is not the name of a Harness command, a [directive line](architecture.md#directive-lines), or a command or skill of the Engine (the full name or the part after the last `:`). An invalid name shows the reason below the field, and the Harness does not save it: the setting keeps the last valid list ([Slash menu](session-view.md#slash-menu)). | One entry: `micro-manage`, with the lines `/overseer`, `/weekly 20/30`, `/weekly-fable 25/40`, `/by 09:00`, `/sub-min opus high`, `/sub-max opus max`, `/overseer-max fable max`, and `/overseer-min fable xhigh` | `settings.json` (`promptTemplates`, a list of `{ name, text }`) |
+| Prompt templates | Prompt templates | A list of entries under the line "Type the name in the Prompt box, and the Harness puts the text in its place. Nothing is sent until you send the Prompt." Each entry has a name field with `/` before it, a text area for the text, and Delete. "Add template" adds an empty entry. A name is valid with lower-case letters, digits, and hyphens, when no other entry has it, and when it is not the name of a Harness command, a [directive line](architecture.md#directive-lines), or a command or skill of the Engine (the full name or the part after the last `:`). An invalid name shows the reason below the field, and the Harness does not save it: the setting keeps the last valid list ([Slash menu](session-view.md#slash-menu)). | One entry: `micro-manage`, with the lines `/overseer`, `/weekly @80/@90`, `/weekly-fable @70/@80`, `/by 09:00`, `/sub-min opus high`, `/sub-max opus max`, `/overseer-max fable max`, and `/overseer-min fable xhigh` | `settings.json` (`promptTemplates`, a list of `{ name, text }`) |
 | Subagents | Subagent limit | A number field: a whole number from 1 up, the count of Subagents that one Session runs at once. The Engine refuses each Agent call over the limit, and the Agents page names the refused calls ([Refused Agent calls](window.md#refused-agent-calls)). An empty field shows the limit of the Engine as its placeholder (20 with Engine 2.1.346), and the Harness then gives the Engine no value. Each Engine gets the value at its start as the environment variable `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, so an Engine that runs keeps its old limit until its next start. The hint says so. The Harness does not restart an Engine for it. | Empty: the limit of the Engine | `settings.json` (`subagentLimit`) |
 | Keep going | Idle time before a keep-going Prompt | 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, or 240 minutes ([Keep going](session-view.md#keep-going)) | 10 minutes | `settings.json` (`keepGoingMinutes`) |
 | Keep going | Keep-going Prompt | A text area. An empty text brings back the default. | "Keep going. Continue the work that is left. If you wait for something, start the wait again. If all work is done, or if you need the user, say so in one line and turn Keep going off with: npm run keep-going -- off" | `settings.json` (`keepGoingPrompt`) |
@@ -274,6 +290,8 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5 to
 | Whole window | Ctrl+, | The Search page with "Names", to go to a Session by name | To the program |
 | Whole window | Ctrl+Shift+F | The Search page with All | To the program |
 | Whole window | Ctrl+Alt+S | The Settings page | Kept |
+| Whole window | Ctrl+Alt+P | The Prompts page ([Prompts page](search-and-stats.md#prompts-page)) | Kept |
+| Whole window | Ctrl+Alt+D | The Devices page ([Devices UI](devices-ui.md#devices-page)) | Kept |
 | Whole window | Ctrl+Shift+F12, Alt+Shift+PageDown | Open the next Session that needs you, longest wait first, at its card: in the Tab that holds it, else in the active Tab | Kept |
 | Whole window | F2 | Rename the Session of the active Tab, in place in its Tab label. In the Sidebar: the selected row, in place. | To the program |
 | Whole window | Alt+Enter | The Session menu of the active Session. In the Sidebar: of the selected row. | To the program |
@@ -365,7 +383,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 5 to
 | Mouse: a rail Module title | Alt+click | Collapse all Modules | - |
 | Mouse: a status line Module | Right-click | The Module menu: the options of the Module, the sizes, the row items, and Remove ([Module options](window.md#module-options), [Module sizes](window.md#module-sizes)) | - |
 
-The Pages are the Search, Inbox, Stats, Storage, Settings, and Fork tree pages.
+The Pages are the Search, Prompts, Inbox, Stats, Storage, Settings, and Fork tree pages.
 
 Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 11 to 13 and its changes to other tickets, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) comment 3, [#27](https://github.com/HaroldasKogstas/Harness/issues/27) comment 2, [#17](https://github.com/HaroldasKogstas/Harness/issues/17) point 30, [#26](https://github.com/HaroldasKogstas/Harness/issues/26) point 34, [#28](https://github.com/HaroldasKogstas/Harness/issues/28) point 4, [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Close, One copy), [rider-keymap-effective.md](https://github.com/HaroldasKogstas/Harness/blob/research/settings-keys/docs/research/rider-keymap-effective.md).
 

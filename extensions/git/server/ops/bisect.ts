@@ -1,5 +1,5 @@
 import type { GitServer } from '../../server.ts';
-import { s4Titles, type GitPart } from '../../shared.ts';
+import { Revision, checked, s4Titles, type GitPart } from '../../shared.ts';
 
 export type BisectPart = GitPart<'bisectState', 'bisect'>;
 
@@ -53,11 +53,11 @@ export function createBisect(git: GitServer): BisectPart {
     actions: {
       bisect: async ({ repo, step, sha, expect }) => {
         const steps: Array<{ args: string[] }> = [];
-        if (step === 'start') steps.push({ args: ['bisect', 'start', ...(sha === undefined ? [] : [sha])] });
+        if (step === 'start') steps.push({ args: ['bisect', 'start', ...(sha === undefined ? [] : [checked(Revision, sha)])] });
         else if (step === 'end') steps.push({ args: ['bisect', 'reset'] });
         else {
           if (!(await active(repo))) steps.push({ args: ['bisect', 'start'] });
-          steps.push({ args: ['bisect', step, ...(sha === undefined ? [] : [sha])] });
+          steps.push({ args: ['bisect', step, ...(sha === undefined ? [] : [checked(Revision, sha)])] });
         }
         const result = await git.queue.runOperation(repo, { kind: 'bisect', title: s4Titles.bisect, steps, network: false, ...(expect === undefined ? {} : { expect }) });
         api.changed('bisectState', repo);

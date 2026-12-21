@@ -41,6 +41,12 @@ test('the launch options of a page with no folder use the newest Project, and wi
   expect(createNewSessions({ claudeFolder: 'C:/no-such-claude-folder', scratchFolder: 'C:/scratch', sessions: { list: () => [], get: () => undefined } }).launchOf({ name: 'Named' })).toEqual({ cwd: 'C:/scratch', model: null, effort: null, permissionMode: null, additionalDirectories: [], title: 'Named' });
 });
 
+test('a picked worktree that was deleted later launches in the main folder, as the Worktree select shows', () => {
+  const newSessions = createNewSessions({ claudeFolder: 'C:/no-such-claude-folder', scratchFolder: 'C:/scratch', sessions: { list: () => sessions, get: (sessionId: string) => sessions.find((item) => item.sessionId === sessionId) } });
+  expect(newSessions.launchOf({ folder: at('demo'), worktreeFolder: at('shared') }).cwd).toBe(at('shared'));
+  expect(newSessions.launchOf({ folder: at('demo'), worktreeFolder: at('demo-worktree-gone') }).cwd).toBe(at('demo'));
+});
+
 test('the resume of a CLI, app, or imported Session takes the model and the effort of its last reply, as a Fork does, and skips the model of an API error line', () => {
   const file = path.join(root, 'with-model.jsonl');
   const reply = (model: string, effort?: string): string => `${JSON.stringify({ type: 'assistant', uuid: model, ...(effort === undefined ? {} : { effort }), message: { id: `msg_${model}`, role: 'assistant', model, content: [] } })}\n`;

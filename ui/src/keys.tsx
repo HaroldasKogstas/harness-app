@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { CommandKeys } from '@harness/extension-api';
 import { keyOf, routeInTerminal, type Key, type KeyAction, type KeyContext, type KeyRow } from '@harness/protocol/keys';
 import { closeTopPopup } from './popups.ts';
+import { heldKey } from './typeAhead.ts';
 import { Page } from './Window.tsx';
 
 export type KeyHandlers = Partial<Record<KeyAction, (event: Event) => boolean | void>>;
@@ -63,6 +64,7 @@ export function KeyMap({
     }
 
     function dispatch(event: KeyboardEvent | MouseEvent): void {
+      if (event instanceof KeyboardEvent && heldKey(event)) return;
       const key = keyOf(event);
       if (key === null || event.defaultPrevented || ('isComposing' in event && event.isComposing)) return;
       if (event.type === 'keydown' && rows.some((row) => row.action === 'menu.close' && row.keys.includes(key)) && closeTopPopup()) {

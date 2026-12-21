@@ -1,3 +1,5 @@
+import { startsWord } from '@harness/protocol/search';
+
 const before = 110;
 const after = 190;
 
@@ -5,13 +7,13 @@ type Span = [number, number];
 
 const escaped = (term: string): string => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function spansOf(text: string, terms: readonly string[]): Span[] {
+function spansOf(text: string, terms: readonly string[], stems: readonly string[]): Span[] {
   const found: Span[] = [];
-  for (const term of terms) {
-    if (term === '') continue;
-    const pattern = new RegExp(escaped(term), 'giu');
+  const patterns = [...terms.filter((term) => term !== '').map((term) => ({ source: escaped(term), start: false })), ...stems.map((stem) => ({ source: `${escaped(stem)}\\p{L}*`, start: true }))];
+  for (const { source, start } of patterns) {
+    const pattern = new RegExp(source, 'giu');
     for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
-      found.push([match.index, match.index + match[0].length]);
+      if (!start || startsWord(text, match.index)) found.push([match.index, match.index + match[0].length]);
       pattern.lastIndex = match.index + 1;
     }
   }
@@ -24,9 +26,9 @@ function spansOf(text: string, terms: readonly string[]): Span[] {
 
 const lowSurrogate = (text: string, at: number): boolean => /[\uDC00-\uDFFF]/.test(text[at] ?? '');
 
-export function snippetOf(raw: string, terms: readonly string[]): { text: string; marks: Span[] } {
+export function snippetOf(raw: string, terms: readonly string[], stems: readonly string[] = []): { text: string; marks: Span[] } {
   const text = raw.replace(/\s+/g, ' ').trim();
-  const spans = spansOf(text, terms);
+  const spans = spansOf(text, terms, stems);
   const first = spans[0] ?? [0, 0];
   const cutStart = Math.max(0, first[0] - before);
   const cutEnd = Math.min(text.length, first[1] + after);

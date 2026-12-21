@@ -2,7 +2,7 @@ import { createContext, use, useEffect, useRef, useState, type ReactNode } from 
 import type { BuildsView } from '@harness/protocol/builds';
 import { Dialog } from './Dialog.tsx';
 import { Icon } from './icons.tsx';
-import { newerText, runningVersion, stepNames, updateNowText, WhatsNew } from './SettingsPage.tsx';
+import { commitsText, newerText, runningVersion, sourceText, stepNames, updateNowText, WhatsNew } from './SettingsPage.tsx';
 import { WhatsNewDialog } from './WhatsNewDialog.tsx';
 
 const shortestSearchMs = 1000;
@@ -81,11 +81,13 @@ export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, onWhatsNewSe
   const running = update?.running === true;
   const ready = update?.available === true && !running;
   const newer = update?.newer ?? null;
+  const channel = update?.channel ?? null;
+  const from = channel === null ? '' : ` from ${sourceText(channel)}`;
   const title = running
     ? `Updating: ${update?.step != null ? stepNames[update.step] : 'download'}…`
     : newer !== null
-      ? `Update ready: ${newerText(newer, update?.version)}, with ${changesText(newer.count)}. Click to update.`
-      : 'Update ready. Click to update.';
+      ? `Update ready${from}: ${newerText(newer, update?.version)}, with ${changesText(newer.count)}. Click to update.`
+      : `Update ready${from}. Click to update.`;
   const value: LogoUpdate = { searching, upToDate, ready, running, title, failed, ask: () => setAsking(true), openUpdates: onOpenUpdates, dismiss };
   return (
     <LogoUpdateContext value={value}>
@@ -127,6 +129,8 @@ export function LogoUpdateProvider({ view, onUpdate, onOpenUpdates, onWhatsNewSe
           <p>
             New version: {newer === null ? 'ready' : `${newerText(newer, update?.version)}, with ${changesText(newer.count)}`}. <WhatsNew update={update} />
           </p>
+          {channel !== null && <p>Source: {sourceText(channel)}.</p>}
+          {channel !== null && commitsText(channel) !== null && <p className="text-muted">{commitsText(channel)}</p>}
           <p className="text-muted">{updateNowText}</p>
         </Dialog>
       )}

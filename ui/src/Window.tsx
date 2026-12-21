@@ -10,6 +10,11 @@ import type { AppIcon } from '@harness/protocol/app-icons';
 import { NoPanelZoom, PanelZoomsContext, Zoomed } from './zoom.tsx';
 import { usePopup } from './popups.ts';
 import { RailTopContext, useRailWidth } from './railHead.tsx';
+import { bridge } from './bridge.ts';
+import { useLayoutMode } from './compact/mode.ts';
+import { opensView, usePhoneNav } from './compact/nav.ts';
+import { PhoneBar, type PhoneParts } from './compact/PhoneBar.tsx';
+import { useLongPress } from './compact/press.ts';
 
 const gap = 10;
 
@@ -110,7 +115,10 @@ export function Window({
   onSidebarOverlayClose,
   mainLeast = narrowestMain,
   merged = false,
+  phone,
+  bare = false,
 }: {
+  phone?: PhoneParts;
   logoDot?: TaskbarLook | null;
   logoIcon?: AppIcon;
   merged?: boolean;
@@ -135,17 +143,21 @@ export function Window({
   sidebarOverlay?: boolean;
   onSidebarOverlayClose?(): void;
   mainLeast?: number;
+  bare?: boolean;
 }) {
   const [dragged, setDragged] = useState<number | null>(null);
   const windowWidth = useInnerWidth();
+  const one = useLayoutMode() === 'one' && phone !== undefined && !bare;
+  const [screen, setScreen] = usePhoneNav(one, phone?.viewKey ?? null, phone !== undefined && bridge() === undefined);
+  useLongPress();
   const room = sidebarRoom(windowWidth, mainLeast);
   const fits = room >= sidebarLimits.min;
   const limits = upTo(sidebarLimits, room);
   const width = dragged ?? sizeIn(limits, sidebarWidth);
-  const inPlace = !sidebarHidden && fits;
-  const overlaid = sidebarOverlay && !fits;
+  const inPlace = !bare && !one && !sidebarHidden && fits;
+  const overlaid = !bare && (one ? screen === 'list' : sidebarOverlay && !fits);
   const overlayWidth = Math.max(sidebarLimits.min, Math.min(sizeIn(sidebarLimits, sidebarWidth), windowWidth - 16 - gap - 200));
-  usePopup(overlaid ? (onSidebarOverlayClose ?? null) : null);
+  usePopup(overlaid && !one ? (onSidebarOverlayClose ?? null) : null);
   const scrolled = useRef(0);
   const keepScroll = useCallback((element: HTMLDivElement | null) => {
     if (element !== null) element.scrollTop = scrolled.current;
@@ -165,6 +177,7 @@ export function Window({
           }}
           className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto"
         >
+          {one && phone?.tabs}
           {sidebar}
         </div>
       </Region>
@@ -179,9 +192,26 @@ export function Window({
   return (
     <PanelZoomsContext value={panelZooms}>
       <RailTopContext value={railTop}>
-      <div ref={root} data-testid="window" data-merged={merged || undefined} className={`dot-grid relative flex h-screen flex-col gap-2 overflow-hidden px-2 pb-2 ${merged ? 'pt-1.5' : ''}`} style={{ '--rail-room': `${railWidth === null ? 0 : railWidth + gap}px` } as CSSProperties}>
+      <div ref={root} data-testid="window" data-merged={merged || undefined} data-screen={one ? screen : undefined} className={`dot-grid relative flex h-dvh flex-col gap-2 overflow-hidden px-2 pb-2 ${merged ? 'pt-1.5' : bare ? 'pt-2' : ''}`} style={{ '--rail-room': `${railWidth === null ? 0 : railWidth + gap}px` } as CSSProperties}>
         <div data-testid="drag-band" className="title-bar absolute inset-x-0 top-0 -z-10 h-[52px]" />
-        {merged ? (
+        {one && phone !== undefined ? (
+          <PhoneBar
+            screen={screen}
+            parts={phone}
+            lead={<TitleLead logoDot={logoDot} logoIcon={logoIcon} />}
+            end={
+              screen === 'list' ? (
+                <>
+                  {mute}
+                  {settings}
+                </>
+              ) : (
+                onRailToggle !== undefined && <RailButton railHidden={railHidden} onRailToggle={onRailToggle} />
+              )
+            }
+            onBack={() => setScreen('list')}
+          />
+        ) : bare ? null : merged ? (
           <header ref={end} data-testid="tab-strip" className="title-bar absolute top-0 right-2 z-30 flex h-[50px] items-center pl-5 select-none">
             {panelButtons}
           </header>
@@ -197,24 +227,33 @@ export function Window({
         {!merged && barRow}
         <div className="relative flex min-h-0 flex-1 gap-2.5">
           {inPlace && (
-            <aside data-testid="sidebar" className="relative flex flex-none flex-col gap-2 select-none" style={{ width }}>
+            <aside data-testid="sidebar" onPointerDown={phone === undefined ? undefined : () => setScreen('list')} className="relative flex flex-none flex-col gap-2 select-none" style={{ width }}>
               {sidebarBody}
               <ResizeEdge label="Sidebar width" side="right" size={width} limits={limits} onDrag={setDragged} onSize={(next) => onSidebarWidth?.(next)} className="absolute inset-y-0 -right-2 w-1.5" />
             </aside>
           )}
           {overlaid && (
-            <div data-testid="sidebar-overlay" className="panel-overlay dot-grid left-0 z-30 flex pr-2.5 shadow-[var(--shadow-float)]">
-              <aside data-testid="sidebar" className="flex min-w-0 flex-col gap-2 select-none" style={{ width: overlayWidth }}>
+            <div
+              data-testid="sidebar-overlay"
+              onClick={(event) => {
+                if (one && !(event.target instanceof HTMLInputElement) && opensView(event.target)) setScreen('view');
+              }}
+              onInput={(event) => {
+                if (one && opensView(event.target)) setScreen('view');
+              }}
+              className={`panel-overlay dot-grid left-0 z-30 flex ${one ? 'right-0' : 'pr-2.5 shadow-[var(--shadow-float)]'}`}
+            >
+              <aside data-testid="sidebar" className={`flex min-w-0 flex-col gap-2 select-none ${one ? 'flex-1' : ''}`} style={one ? undefined : { width: overlayWidth }}>
                 {sidebarBody}
               </aside>
             </div>
           )}
-          <div data-testid="main-area" className="flex min-w-0 flex-1">
+          <div data-testid="main-area" onPointerDown={phone === undefined ? undefined : () => setScreen('view')} className="flex min-w-0 flex-1">
             <Region name="main area">{children}</Region>
           </div>
         </div>
         {merged && barRow}
-        {!statusHidden && (
+        {!statusHidden && !one && (
           <footer data-testid="status-line" className="max-h-[40vh] flex-none overflow-y-auto select-none" style={{ '--status-rows': statusRows } as CSSProperties}>
             <Zoomed panel="statusLine" className="grid auto-rows-[46px] grid-cols-8 grid-rows-[repeat(var(--status-rows),46px)] gap-1.5">
               <Region name="status line" className="col-span-8 row-span-2 items-center px-3">

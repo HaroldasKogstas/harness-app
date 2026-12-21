@@ -15,15 +15,18 @@ export type HistoryOptions = {
   claudeFolder: string;
   sessions: { list(): readonly ListedForHistory[] };
   now?: () => number;
+  devices?: () => ReadonlyArray<{ deviceId: string; kind: 'sent' | 'unsent'; text: string; at: number; remoteSession: string | null }>;
 };
 
 export type History = {
   entries(sessionId: string | null, project: string | null): Promise<HistoryEntry[]>;
   search(sessionId: string | null, project: string | null): Promise<SearchEntry[]>;
-  unsent(project: string, sessionId: string | null, parts: readonly DraftPart[]): void;
+  unsent(project: string, sessionId: string | null, parts: readonly DraftPart[], owner?: string): void;
+  drop(owner: string): void;
+  release(owner: string): void;
 };
 
-const unsentKept = 20;
+const unsentKept = 500;
 
 const filesKept = 300;
 
@@ -33,6 +36,8 @@ export const sameProject = (a: string | null | undefined, b: string | null | und
 };
 
 const partsOf = (data: unknown): DraftPart[] => z.array(DraftPart).catch([]).parse(typeof data === 'string' ? JSON.parse(data) : []);
+
+const textOf = (parts: readonly DraftPart[]): string => draftText(parts).trim();
 
 async function appPrompts(file: string, sessionId: string): Promise<HistoryEntry[]> {
   let body: string;
@@ -63,10 +68,12 @@ async function appPrompts(file: string, sessionId: string): Promise<HistoryEntry
 export function createHistory(options: HistoryOptions): History {
   const now = options.now ?? Date.now;
   const sent = options.db.prepare('SELECT session_id, sent_at, data FROM sent_prompts WHERE data IS NOT NULL');
-  const unsentRows = options.db.prepare('SELECT project, session_id, time, parts FROM unsent_drafts');
-  const insert = options.db.prepare('INSERT INTO unsent_drafts (id, project, session_id, time, parts) VALUES (?, ?, ?, ?, ?)');
+  const unsentRows = options.db.prepare('SELECT id, project, session_id, time, parts FROM unsent_drafts');
+  const insert = options.db.prepare('INSERT INTO unsent_drafts (id, project, session_id, time, parts, owner) VALUES (?, ?, ?, ?, ?, ?)');
   const ofProject = options.db.prepare('SELECT id, project FROM unsent_drafts ORDER BY time DESC');
   const remove = options.db.prepare('DELETE FROM unsent_drafts WHERE id = ?');
+  const removeOwner = options.db.prepare('DELETE FROM unsent_drafts WHERE owner = ?');
+  const releaseOwner = options.db.prepare('UPDATE unsent_drafts SET owner = NULL WHERE owner = ?');
   const memo = fileMemo<HistoryEntry[]>(filesKept, []);
   const cliMemo = fileMemo<Awaited<ReturnType<typeof readCliHistory>>>(1, []);
 
@@ -76,39 +83,63 @@ export function createHistory(options: HistoryOptions): History {
     const projectOf = new Map(listed.map((item) => [item.sessionId, item.project?.path ?? null]));
     const scopeOf = (id: string | null, path: string | null | undefined): HistoryScope => (id !== null && id === sessionId ? 'session' : sameProject(path, projectPath) ? 'project' : 'all');
     const all: SearchEntry[] = [];
-    const add = (entry: HistoryEntry, path: string | null | undefined): void => {
+    const sentAt = new Map<string, number>();
+    const add = (entry: HistoryEntry, path: string | null | undefined, anyFolder = false): void => {
       const scope = scopeOf(entry.sessionId, path);
-      if (everything || scope !== 'all') all.push({ ...entry, scope });
+      const text = textOf(entry.parts);
+      if (!entry.unsent) sentAt.set(text, Math.max(entry.time, sentAt.get(text) ?? entry.time));
+      if (everything || anyFolder || scope !== 'all') all.push({ ...entry, scope });
     };
     for (const row of sent.all()) {
       const id = String(row.session_id);
       add({ parts: partsOf(row.data), sessionId: id, time: Number(row.sent_at), unsent: false }, projectOf.get(id));
-    }
-    for (const row of unsentRows.all()) {
-      add({ parts: partsOf(row.parts), sessionId: row.session_id === null ? null : String(row.session_id), time: Number(row.time), unsent: true }, String(row.project));
     }
     for (const prompt of await cliMemo(path.join(options.claudeFolder, 'history.jsonl'), () => readCliHistory(options.claudeFolder))) add({ parts: prompt.parts, sessionId: prompt.sessionId, time: prompt.time, unsent: false }, prompt.project);
     for (const item of listed) {
       if (item.origin !== 'app' || (!everything && scopeOf(item.sessionId, item.project?.path) === 'all')) continue;
       for (const entry of await memo(item.file, () => appPrompts(item.file, item.sessionId))) add(entry, item.project?.path);
     }
+    const remote = (options.devices?.() ?? []).map((entry) => ({ ...entry, key: entry.text.trim() })).sort((a, b) => b.at - a.at);
+    for (const entry of remote) if (entry.kind === 'sent') sentAt.set(entry.key, Math.max(entry.at, sentAt.get(entry.key) ?? entry.at));
+    for (const row of unsentRows.all()) {
+      const parts = partsOf(row.parts);
+      const time = Number(row.time);
+      if ((sentAt.get(textOf(parts)) ?? -1) >= time) continue;
+      const id = row.session_id === null ? null : String(row.session_id);
+      add({ parts, sessionId: id, time, unsent: true }, String(row.project), sessionId === null && id === null);
+    }
+    const shown = new Set(all.map((entry) => textOf(entry.parts)));
+    for (const entry of remote) {
+      if (entry.key === '' || shown.has(entry.key) || (entry.kind === 'unsent' && (sentAt.get(entry.key) ?? -1) >= entry.at)) continue;
+      shown.add(entry.key);
+      all.push({ parts: [{ kind: 'text', text: entry.text }], sessionId: entry.remoteSession, time: entry.at, unsent: entry.kind === 'unsent', device: entry.deviceId, scope: 'all' });
+    }
     return all;
   }
 
   return {
-    unsent(project, sessionId, parts) {
-      if (draftText(parts).trim() === '') return;
-      insert.run(randomUUID(), project, sessionId, now(), JSON.stringify(parts));
+    unsent(project, sessionId, parts, owner) {
+      const text = textOf(parts);
+      if (text === '') return;
+      if (owner !== undefined) removeOwner.run(owner);
+      for (const row of unsentRows.all()) if (textOf(partsOf(row.parts)) === text) remove.run(String(row.id));
+      insert.run(randomUUID(), project, sessionId, now(), JSON.stringify(parts), owner ?? null);
       const rows = ofProject.all().filter((row) => sameProject(String(row.project), project));
       for (const row of rows.slice(unsentKept)) remove.run(String(row.id));
+    },
+    drop(owner) {
+      removeOwner.run(owner);
+    },
+    release(owner) {
+      releaseOwner.run(owner);
     },
     async entries(sessionId, project) {
       const all = await gather(sessionId, project, false);
       const newest = (a: SearchEntry, b: SearchEntry): number => b.time - a.time;
       const ordered = [...all.filter((entry) => entry.scope === 'session').sort(newest), ...all.filter((entry) => entry.scope !== 'session').sort(newest)];
       let lastSent: string | null = null;
-      return ordered.flatMap(({ parts, sessionId: id, time, unsent }) => {
-        const entry: HistoryEntry = { parts, sessionId: id, time, unsent };
+      return ordered.flatMap(({ parts, sessionId: id, time, unsent, device }) => {
+        const entry: HistoryEntry = { parts, sessionId: id, time, unsent, ...(device === undefined ? {} : { device }) };
         if (entry.unsent) return [entry];
         const value = draftText(entry.parts);
         const keep = value !== lastSent;

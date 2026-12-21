@@ -33,7 +33,7 @@ export function configSteps(current: Partial<Record<Field, string | null>>, patc
     const scope = field in globalKeys ? '--global' : '--local';
     const key = field in globalKeys ? globalKeys[field as keyof typeof globalKeys] : localKeys[field as keyof typeof localKeys];
     if (value === null) steps.push({ args: ['config', scope, '--unset', key] });
-    else steps.push({ args: ['config', scope, key, value] });
+    else steps.push({ args: ['config', scope, '--end-of-options', key, value] });
   }
   return steps;
 }
@@ -85,7 +85,7 @@ export function createRepoSettings(git: GitServer): RepoSettingsPart {
     data: {
       repoSettings: async (repo) => {
         const folder = git.repos.pathOf(repo);
-        if (folder === null) return null;
+        if (folder === null || 'error' in (await git.state.meta(folder))) return null;
         const [values, lean, lfs] = await Promise.all([current(folder), leanTarget(repo), Promise.resolve(git.lfs.data.lfsState(repo)).catch(() => null)]);
         return { ...values, leanTarget: lean, lfs: lfs ?? { installed: false, on: false, tracked: [], macro: [] } };
       },

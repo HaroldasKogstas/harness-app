@@ -51,16 +51,16 @@ function renderChat(found: FindHit[], find?: { query: string; id: number }, show
     output: async () => null,
     view: () => {},
     scroll: () => {},
-    jump(_sessionId: string, target: string) {
-      jumps.push(target);
-      const focus = focuses[target];
-      if (focus !== undefined) setTimeout(() => act(() => update({ id: jumps.length, ...focus })));
-    },
     watch(_sessionId: string, next: (update: ChatUpdate) => void) {
       listener = next;
       return {
         stop: () => {},
         load: () => {},
+        jump(target: string) {
+          jumps.push(target);
+          const focus = focuses[target];
+          if (focus !== undefined) setTimeout(() => act(() => update({ id: jumps.length, ...focus })));
+        },
         find: async (query: string) => {
           queries.push(query);
           return found;
@@ -348,4 +348,53 @@ test('the scope of the Find bar: You keeps only the hits in your Prompts, Claude
   expect(screen.getByRole('button', { name: 'You' }).getAttribute('aria-pressed')).toBe('true');
   await userEvent.click(screen.getByRole('button', { name: 'All' }));
   await vi.waitFor(() => expect(screen.getByTestId('find-count').textContent).toMatch(/ of 3$/));
+});
+
+test('the Find marks of one chat view stay while another chat view of a split view gets an update or closes', async () => {
+  const listeners = new Map<string, (update: ChatUpdate) => void>();
+  const linkOf = (found: FindHit[]) => ({
+    output: async () => null,
+    view: () => {},
+    scroll: () => {},
+    jump: () => {},
+    watch(sessionId: string, next: (update: ChatUpdate) => void) {
+      listeners.set(sessionId, next);
+      return { stop: () => {}, load: () => {}, find: async () => found, jump: () => {} };
+    },
+  });
+  const other: ChatRow[] = [{ kind: 'prompt', id: 'q0', text: 'Another Session', time: null, pastes: [] }];
+  const views = (both: boolean) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <div style={{ display: 'flex', height: '600px', width: '1200px' }}>
+        <div data-testid="left" style={{ display: 'flex', flex: 1 }}>
+          <ChatView link={linkOf(hits)} sessionId="s1" />
+        </div>
+        {both && (
+          <div style={{ display: 'flex', flex: 1 }}>
+            <ChatView link={linkOf([])} sessionId="s2" />
+          </div>
+        )}
+      </div>
+    </KeyMap>
+  );
+  const { rerender } = render(views(true));
+  const update = (sessionId: string, shown: ChatRow[]): void => act(() => listeners.get(sessionId)?.({ header, rows: shown, order: shown.map((row) => row.id), live: null, focus: null, view: 'normal', width: 'text' }));
+  update('s1', rows);
+  update('s2', other);
+  const left = screen.getByTestId('left');
+  left.querySelector<HTMLElement>('[data-testid="chat-scroll"]')?.focus();
+  await userEvent.keyboard('{Control>}f{/Control}');
+  await userEvent.keyboard('zebra');
+  await vi.waitFor(() => expect(left.querySelector('[data-testid="find-count"]')?.textContent).toBe('1 of 3'));
+  await vi.waitFor(() => expect(CSS.highlights.get('find-hit')?.size).toBe(1));
+
+  update('s2', [...other, { kind: 'prompt', id: 'q1', text: 'One more Prompt', time: null, pastes: [] }]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(CSS.highlights.get('find-hit')?.size).toBe(1);
+  expect(currentIn('[data-row="p0"]')).toBe(true);
+
+  rerender(views(false));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(CSS.highlights.get('find-hit')?.size).toBe(1);
+  expect(currentIn('[data-row="p0"]')).toBe(true);
 });

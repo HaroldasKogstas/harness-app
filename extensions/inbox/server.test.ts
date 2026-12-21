@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
-import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
+import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, PeerAlert, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
 import { resetTime } from '@harness/extension-api';
 import definition, { builtInSoundsIn, harnessRow, soundsFor, tables } from './server.ts';
 import { defaultFilters, muteForever, type Filters, type List } from './shared.ts';
@@ -33,6 +33,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
   const harnessListeners = new Set<(event: HarnessEvent) => void>();
   const marked: Array<[string, string]> = [];
   const sessionListeners = new Set<(event: SessionListEvent) => void>();
+  const peerListeners = new Set<(alert: PeerAlert) => void>();
   const changesOf = vi.fn(async (sessionId: string) => (sessionId === 's1' ? { session: [], turns: [{ id: 'p1', index: 1, prompt: 'Go.', tools: [], files: [{ path: 'a.ts', hunks: [], added: 3, removed: 1, created: false, deleted: false, partial: false, subagent: false, binary: null }] }] } : null));
   let kept: unknown = null;
   const core = {
@@ -56,6 +57,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     away: { get: () => false, ...(options.lastInput === undefined ? {} : { lastInput: options.lastInput }) },
     changes: { of: changesOf },
     pageStates: { get: async () => kept, set: async (_page: string, value: unknown) => void (kept = value) },
+    peerAlerts: { subscribe: (listener: (alert: PeerAlert) => void) => (peerListeners.add(listener), () => peerListeners.delete(listener)) },
   } as unknown as CoreServices;
   const half = await definition.setup({ name: 'inbox', core, store: options.store ?? memoryStore(), settings: { get: () => undefined as never, subscribe: () => () => {} }, changed });
   await vi.waitFor(() => expect(changed).toHaveBeenCalled());
@@ -66,6 +68,9 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     changesOf,
     sessionEvent(event: SessionListEvent) {
       for (const listener of sessionListeners) listener(event);
+    },
+    peer(alert: PeerAlert) {
+      for (const listener of peerListeners) listener(alert);
     },
     async emit(...events: LiveEvent[]) {
       changed.mockClear();
@@ -647,6 +652,14 @@ test('each new Alert event becomes an Alert with its kind, Session, Project, and
     { kind: 'finished', sessionId: 's4', project: null, name: 's4', text: 'Old.', seen: false, elsewhere: false, unimportant: true, quiet: false, late: true },
   ]);
   expect(list.map((alert) => (alert.seq as number) - (list[0]?.seq as number))).toEqual([0, 1, 2]);
+});
+
+test('an alert from another PC becomes one Alert that names the Device and the Session and keeps the Device for the click', async () => {
+  const inbox = await setup();
+  const at = Date.now();
+  inbox.peer({ device: 'dddddddd-0000-4000-8000-000000000001', deviceName: 'desk-pc', id: 7, sessionId: 'r1', name: 'Fix the build', project: 'demo', kind: 'finished', at, seen: false });
+  const list = (await inbox.half.data.alerts()) as Array<Record<string, unknown>>;
+  expect(list).toEqual([expect.objectContaining({ kind: 'finished', sessionId: 'r1', project: 'demo', name: 'desk-pc: Fix the build', text: 'Finished', at, seen: false, unimportant: false, quiet: false, late: false, device: 'dddddddd-0000-4000-8000-000000000001' })]);
 });
 
 test('each run of the Inbox gives its Alerts its own run mark, so the page knows the counts start again', async () => {

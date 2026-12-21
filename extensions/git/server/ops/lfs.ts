@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitOperationView, GitReadKind, z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { s4Titles, type GitPart, type LfsFile, type LfsLock, type LfsState, type LfsStep } from '../../shared.ts';
+import { Revision, checked, s4Titles, type GitPart, type LfsFile, type LfsLock, type LfsState, type LfsStep } from '../../shared.ts';
 import { parseLfsPointer } from '../commit.ts';
 
 export type LfsPart = GitPart<'lfsState', 'lfsFiles' | 'lfsLocks' | 'lfsPlan' | 'lfsRun'>;
@@ -235,7 +235,7 @@ export function createLfs(git: GitServer): LfsPart {
         if (input.ref === undefined) return { steps: [{ args: ['lfs', 'pull', include] }], network: true };
         const remote = await defaultRemote(repo);
         if (remote === null) throw new Error('The Repo has no remote.');
-        return { steps: [{ args: ['lfs', 'fetch', include, remote, input.ref] }], network: true };
+        return { steps: [{ args: ['lfs', 'fetch', include, remote, checked(Revision, input.ref)] }], network: true };
       }
       case 'lock':
         if (paths.length === 0) throw new Error('Give the files to lock.');

@@ -59,7 +59,10 @@ import { createCommandList } from './commands.ts';
 import { createCommandFiles } from './command-files.ts';
 import { askEngineCommands, createCommandAsk } from './command-ask.ts';
 import { createHistory } from './history/history.ts';
+import { openPeerLink } from './devices/link/link.ts';
 import { createStashes } from './stashes.ts';
+import { createPromptRecords } from './prompts/prompt-records.ts';
+import { promptTabs } from './prompts/prompt-tabs.ts';
 import { createQueueStore } from './queue.ts';
 import { createQueues } from './queues.ts';
 import { createTurnRecords } from './turn-records.ts';
@@ -86,6 +89,10 @@ import { createOutput } from './output.ts';
 import { madeNameList, namingChats, openMadeNames } from './sessions/made-names.ts';
 import { openSessionList } from './sessions/session-list.ts';
 import { watchSettings } from './settings.ts';
+import { openDevices } from './devices/devices.ts';
+import { createSettingsCopy } from './settings-copy.ts';
+import { createTailscale, fakeTailscale } from './devices/tailscale.ts';
+import { openDeviceSearch } from './devices/search.ts';
 import { copySideStore, openSideStore } from './side-store.ts';
 import { openExtensionStores } from './extension-stores.ts';
 import { harnessDataSizes } from './harness-data.ts';
@@ -102,6 +109,7 @@ import { sessionGuard } from '@harness/protocol/sessions';
 import { cacheMs } from '@harness/protocol/keep-warm';
 import { openRewindPoints, rewindTargets } from './rewind.ts';
 import { createSearchList } from './search/search-list.ts';
+import { bestFirst } from './search/score.ts';
 import { openTabs } from './tabs.ts';
 import { hideGitStatusOnce, openWindowPresets } from './window-presets.ts';
 import { watchTranscripts } from './transcript/watcher.ts';
@@ -230,7 +238,7 @@ const agentToolDeps: AgentToolDeps = {
   transcriptOf: (folder, sessionId) => path.join(config.claudeFolder, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`),
   find: (input) =>
     findSessions(input, {
-      search: (query) => searchIndex.search(query),
+      search: async (query) => bestFirst(await searchIndex.rank({ ...query, typos: false }), (sessionId) => sessionList.get(sessionId)?.lastActivity ?? null, Date.now()),
       sessions: sessionList,
       sentPrompts: (sessionId) => new Set(sentPrompts.of(sessionId)),
       building: () => {
@@ -361,7 +369,7 @@ const shutdown = createShutdown({
   operations: gitOperations,
   toHost: (message) => {
     log('shutdown-done', { message: message.__host });
-    link?.send(message);
+    void Promise.race([devices.close().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 10_000))]).then(() => link?.send(message));
   },
 });
 const limits = openLimitReadings({
@@ -398,7 +406,9 @@ const unwatchIndex = searchIndex.subscribe((progress) => {
   unwatchIndex();
   log('search-index-built', { sessions: progress.total, ms: Date.now() - started });
 });
+const promptRecords = createPromptRecords({ db: sideStore.db, claudeFolder: config.claudeFolder, index: searchIndex, sessions: sessionList, tabs: () => promptTabs(tabs, (state) => newSessions.launchOf(state).cwd) });
 const settings = watchSettings(config.settingsFile);
+const devices = openDevices({ dataDir: config.dataDir, claudeFolder: config.claudeFolder, db: sideStore.db, settings, tailscale: process.env.HARNESS_DATA_DIR === undefined || process.env.HARNESS_DEV_REAL_TAILSCALE === '1' ? createTailscale() : fakeTailscale(), hostName: os.hostname(), log });
 const sideChat = openSideChat({ db: sideStore.db });
 const sideRun = createSideRun({ enginePath, claudeFolder: config.claudeFolder, spawn: hostSpawner(config.pipeName, token) });
 const claudeAsk = createClaudeAsk({ enginePath, folder: path.join(config.dataDir, 'tmp', 'claude-ask'), spawn: hostSpawner(config.pipeName, token) });
@@ -445,6 +455,7 @@ const binHelper =
   process.env.HARNESS_RECYCLE_BIN_HELPER === undefined
     ? { command: recycleBinHelper(buildDir), args: [] }
     : { command: process.execPath, args: [process.env.HARNESS_RECYCLE_BIN_HELPER, path.join(config.dataDir, 'fake-recycle-bin')] };
+const peers = openPeerLink({ devices, db: sideStore.db, settings, sessions: sessionList, states: seen, marks, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
 const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
   away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused, lastInput: seen.lastInput },
   elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
@@ -453,6 +464,7 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
   output: { subscribe: output.subscribe },
   liveEvents: { subscribe: seen.subscribeEvents, past: (since) => readPastEvents(path.join(config.claudeFolder, 'projects'), since, [...sentPrompts.all()]) },
   marks: { all: marks.all, guard: marks.guard, set: marks.set, seen: seen.mark, subscribe: marks.subscribe },
+  peerAlerts: { subscribe: peers.subscribeAlerts },
   rewindPoint: rewindPoints.get,
   worktrees: { folders: worktreeFolders, made: async () => worktreeRecord.list() },
   harnessData: { sizes: () => harnessDataSizes(config.dataDir) },
@@ -524,8 +536,11 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
     progress: () => searchIndex.progress(),
     subscribe: (listener) => searchIndex.subscribe(listener),
     onChange: (listener) => searchIndex.onChange((change) => listener(change.sessions)),
+    device: (deviceId, request) => deviceSearch.ask(deviceId, request),
   },
+  prompts: promptRecords,
 });
+const deviceSearch = openDeviceSearch({ routes: devices.routes, trust: devices.trust, signer: devices.signer, settings: () => settings.current().devices, on: () => devices.link().state === 'on', list: (request) => core.search.list(request), log });
 const launchStore = openLaunchStore(sideStore.db);
 const launches: LaunchStore = {
   get: launchStore.get,
@@ -535,7 +550,7 @@ const launches: LaunchStore = {
     context.changed(sessionId);
   },
 };
-const history = createHistory({ db: sideStore.db, claudeFolder: config.claudeFolder, sessions: sessionList });
+const history = createHistory({ db: sideStore.db, claudeFolder: config.claudeFolder, sessions: sessionList, devices: () => peers.prompts() });
 const newSessions = createNewSessions({ claudeFolder: config.claudeFolder, scratchFolder: config.scratchFolder, sessions: sessionList, models: modelList.get });
 const folderTrust = openFolderTrust({ db: sideStore.db, configFile: claudeConfigFile(config.claudeFolder, defaultClaudeFolder()) });
 const commandAsk = createCommandAsk(
@@ -756,8 +771,12 @@ engines.subscribe((sessionId, engine) => {
 });
 const riderFound = (): string | null => findRider({ programFiles: [process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'], localAppData: process.env.LOCALAPPDATA ?? '' });
 const projectViews = openProjectViews(sideStore.db);
+const extensionHost = startExtensions(extensionEntries, { isOn: (name) => !off.includes(name), core, settings, stores: openExtensionStores(sideStore.db, () => copySideStore(sideStore.db, path.join(config.dataDir, 'side-store-copies'), sideStore.version, log)), log });
+const settingsCopy = createSettingsCopy({ devices, settings, settingsFile: config.settingsFile, version: build.version ?? String(build.number), extensionSchema: (extension, name) => extensionHost.settingSchema?.(extension, name) });
 const server = await startEngineServer({
   log,
+  devices,
+  settingsCopy,
   toolSessions,
   riderFound,
   rail: openRailState(sideStore.db),
@@ -789,6 +808,7 @@ const server = await startEngineServer({
   wantCommands: (folder) => commandAsk.want(folder),
   models: modelList,
   history,
+  peers,
   stashes: createStashes(sideStore.db, history),
   onCutOff: (sessionId) => states.harness(sessionId).stopped('cut-off'),
   grants,
@@ -820,7 +840,7 @@ const server = await startEngineServer({
   }),
   drafts: createDrafts(sideStore.db),
   settings,
-  extensions: startExtensions(extensionEntries, { isOn: (name) => !off.includes(name), core, settings, stores: openExtensionStores(sideStore.db, () => copySideStore(sideStore.db, path.join(config.dataDir, 'side-store-copies'), sideStore.version, log)), log }),
+  extensions: extensionHost,
   sessions: sessionList,
   registry,
   states: seen,

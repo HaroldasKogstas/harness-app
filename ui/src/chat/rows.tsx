@@ -264,6 +264,7 @@ export function ForkHere({ start, label }: { start: ForkStart; label?: string })
       aria-label="Fork from here"
       title="Fork from here (Ctrl+click: a new Tab)"
       onClick={(event) => fork(start, event.ctrlKey)}
+      onMouseDown={(event) => event.button === 1 && event.preventDefault()}
       onAuxClick={(event) => event.button === 1 && fork(start, true)}
       className="flex h-[22px] items-center gap-1 rounded-[2px] px-[7px] text-muted hover:bg-hover hover:text-text"
     >

@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import type { ListedSession, MarksView } from '@harness/protocol/sessions';
 import { allSearchFilters, searchPartSize, type SearchListRequest } from '@harness/protocol/search';
 import { createSearchList } from './search-list.ts';
+import type { RankedMatch } from './rank.ts';
 
 const day = 24 * 60 * 60 * 1000;
 const now = Date.UTC(2026, 10, 7, 12);
@@ -34,11 +35,15 @@ const listed = [
 const hits: Record<string, number> = { alpha: 3, Beta: 9, gamma: 1, delta: 5, hidden: 7 };
 const sizes: Record<string, number> = { alpha: 100, Beta: 50, gamma: 900, delta: 10 };
 
+const unranked = { terms: [], phrase: null, sessions: 10, meanRows: 10, matches: [], near: [] };
+
+const matchOf = ({ session, hits }: { session: string; hits: number }): RankedMatch => ({ session, hits, rows: 10, prompts: 0, terms: [], phrase: {}, close: {}, blocks: {}, turns: 0, talk: 0, spread: 0 });
+
 function setup(marks: MarksView = { sessions: {}, projects: {} }, sessions = listed, extra: { matches?: Array<{ session: string; hits: number }>; copied?: string[]; older?: Record<string, string[]> } = {}) {
   const asked: string[][] = [];
   const list = createSearchList({
     index: {
-      search: async () => extra.matches ?? sessions.map((item) => ({ session: item.sessionId, hits: hits[item.sessionId] ?? 0 })).concat([{ session: 'hidden', hits: 7 }]),
+      rank: async () => ({ ...unranked, matches: (extra.matches ?? sessions.map((item) => ({ session: item.sessionId, hits: hits[item.sessionId] ?? 0 })).concat([{ session: 'hidden', hits: 7 }])).map(matchOf) }),
       copiedOnly: async (ids) => ids.filter((id) => extra.copied?.includes(id) === true),
       snippets: async (ids) => {
         asked.push([...ids]);

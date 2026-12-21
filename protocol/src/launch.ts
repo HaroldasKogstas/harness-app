@@ -67,9 +67,30 @@ export const NewSessionState = z.object({
   mode: z.enum(['claude', 'terminal']).catch('claude'),
   command: z.string().catch(''),
   continue: z.boolean().optional().catch(undefined),
+  held: z
+    .object({
+      folder: z.string(),
+      model: z.string().nullable(),
+      effort: z.string().nullable(),
+      permissionMode: z.string().nullable(),
+      claudeEfforts: z.object({ global: z.string().nullable(), models: z.record(z.string(), z.string()) }).optional(),
+    })
+    .optional()
+    .catch(undefined),
 });
 
 export type NewSessionState = z.infer<typeof NewSessionState>;
+
+export function heldDefaults(state: NewSessionState): EngineDefaults | null {
+  if (state.held === undefined || state.held.folder !== state.folder) return null;
+  const { folder: _folder, ...held } = state.held;
+  return held;
+}
+
+export function keptHeld(old: NewSessionState, next: NewSessionState): NewSessionState {
+  if (old.held === undefined || next.held !== undefined) return next;
+  return { ...next, folder: next.folder ?? old.folder, held: old.held };
+}
 
 export type WorktreeRow = { path: string; name: string; branch: string | null; commit: string | null; main: boolean; off: string | null };
 

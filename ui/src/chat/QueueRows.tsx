@@ -11,8 +11,9 @@ export function QueueRows({ rows, waitsFor = null, commands = [], onEdit, onSend
   if (rows.length === 0) return null;
   const drop = (target: string): void => {
     if (dragged === null || dragged === target) return;
-    const order = rows.map((row) => row.uuid).filter((uuid) => uuid !== dragged);
-    order.splice(order.indexOf(target), 0, dragged);
+    const ids = rows.map((row) => row.uuid);
+    const order = ids.filter((uuid) => uuid !== dragged);
+    order.splice(order.indexOf(target) + (ids.indexOf(dragged) < ids.indexOf(target) ? 1 : 0), 0, dragged);
     onMove(order);
     setDragged(null);
   };

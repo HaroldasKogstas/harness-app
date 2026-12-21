@@ -17,7 +17,7 @@ function FakeView({ id, handlers }: XtermProps) {
 const view = (extra: Partial<TerminalView> = {}): TerminalView => ({ id: 't1', sessionId: 'run:1', shell: 'powershell', folder: 'C:\\work\\motor', name: 'Windows PowerShell', code: null, asleep: false, ...extra });
 
 function renderTab(extra: Partial<TerminalTabProps>, windowHandlers = {}) {
-  const props: TerminalTabProps = { terminal: view({ line: 'worktree-01' }), command: 'worktree-01', outputs: createTerminalOutputs(), focus: 0, onOpen: vi.fn(), onRunAgain: vi.fn(), onClose: vi.fn(), onInput: vi.fn(), onResize: vi.fn(), onWake: vi.fn(), View: FakeView, ...extra };
+  const props: TerminalTabProps = { terminal: view({ line: 'worktree-01' }), command: 'worktree-01', outputs: createTerminalOutputs(), onOpen: vi.fn(), onRunAgain: vi.fn(), onClose: vi.fn(), onInput: vi.fn(), onResize: vi.fn(), onWake: vi.fn(), View: FakeView, ...extra };
   render(
     <KeyMap rows={keyMap} runCommand={() => {}} handlers={windowHandlers}>
       <TerminalTab {...props} />

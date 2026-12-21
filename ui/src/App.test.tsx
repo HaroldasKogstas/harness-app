@@ -1,7 +1,7 @@
 import { emptyTerminals, type TerminalsState } from '@harness/protocol/terminals';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { defineUi, z } from '@harness/extension-api';
+import { defineUi, z, type UiApi } from '@harness/extension-api';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import { noProjectSettings, type ModelList } from '@harness/protocol/launch';
 import type { ListedSession } from '@harness/protocol/sessions';
@@ -177,7 +177,7 @@ function startApp(entries: UiExtensionEntry[] = [sample, broken], extensionsOff:
   return FakeEngineServer.current;
 }
 
-vi.mock('./XtermView.tsx', () => ({ XtermView: ({ id }: { id: string }) => <div data-testid="terminal" data-terminal={id} /> }));
+vi.mock('./XtermView.tsx', () => ({ XtermView: ({ id, focus }: { id: string; focus: number }) => <div data-testid="terminal" data-terminal={id} data-focus={focus} /> }));
 
 const renders = vi.hoisted(() => ({ tabStrip: 0, chatView: 0, statusLine: 0, dots: 0 }));
 
@@ -342,6 +342,18 @@ test('Ctrl+Tab and a click on a Tab show the Tab at once, before the engine serv
   ]);
 });
 
+test('a drop that moves the active Tab into another Tab group gives the Prompt box of that group the focus, so keys typed next go to the moved Tab', async () => {
+  const twoTabs: TabsState = { tabs: [{ id: 't1', sessionId: 'session-1', page: null }, { id: 't2', sessionId: 's2', page: null }], active: 't1', closed: [] };
+  const engine = startApp([], [], twoTabs);
+  const box = await boxOf();
+  box.focus();
+
+  engine.deliver({ type: 'tabs', tabs: { ...twoTabs, layout: { kind: 'split', id: 'split', dir: 'row', ratio: 0.5, first: { kind: 'group', id: 'left', tabs: ['t2'], active: 't2' }, second: { kind: 'group', id: 'right', tabs: ['t1'], active: 't1' } } } });
+  await act(async () => {});
+
+  expect(document.activeElement?.closest('[data-group]')?.getAttribute('data-group')).toBe('right');
+});
+
 test('a Tab state that the engine server sent before it got a Tab switch does not show the old Tab again, so keys typed right after the switch stay in the new Tab', async () => {
   const engine = startApp([], [], threeTabs);
   const box = await boxOf();
@@ -480,6 +492,14 @@ test('a page opens in the active Tab with its Tab label, keeps its page state, g
   expect(screen.queryByRole('heading', { name: 'The sample page' })).toBeNull();
   expect(screen.getByRole('region', { name: 'Launch options' })).toBeTruthy();
   await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Prompt' })));
+});
+
+test('text typed on the New Session page right before the Tab opens a page goes to the engine server before the page change', async () => {
+  const engine = startApp([sample], [], { tabs: [{ id: 't1', sessionId: null, page: { id: 'new-session', state: { folder: 'C:\\work\\demo' } } }], active: 't1', closed: [] });
+  typeInto(await boxOf(), 'Fix the build');
+  fireEvent.click(await within(screen.getByTestId('top-module')).findByRole('button', { name: /^Sample/ }));
+
+  expect(engine.sent.filter((message) => message.type === 'save-draft' || message.type === 'tab-page').map((message) => (message.type === 'save-draft' ? draftText(message.draft.parts) : message.type))).toEqual(['Fix the build', 'tab-page']);
 });
 
 test('the Modules of an Extension show in the Sidebar, the Session rail, and the status line, with their named data', async () => {
@@ -683,7 +703,7 @@ test('Ctrl with the wheel over a panel zooms only that panel, writes the panel z
     press(document.body, 'Digit0', { altKey: true, shiftKey: true });
     expect(panel('sidebar')?.style.zoom).toBe('0.9');
     act(() => vi.advanceTimersByTime(400));
-    expect(engine.sent.flatMap((message) => (message.type === 'zoom' ? [message.step] : message.type === 'settings-change' && message.key === 'panelZoom' ? [message.value] : []))).toEqual([{ rail: 90, main: 90, sidebar: 110 }, 'out', 'reset', { sidebar: 90, rail: 90, main: 90 }]);
+    expect(engine.sent.flatMap((message) => (message.type === 'zoom' ? [message.step] : message.type === 'settings-change' && message.key === 'panelZoom' ? [message.value] : []))).toEqual([{ rail: 90, main: 90, sidebar: 110 }, 'out', 'reset', undefined]);
   } finally {
     vi.useRealTimers();
   }
@@ -700,13 +720,18 @@ test('the UI applies the zoom of settings.json through the bridge of the window 
   expect(setZoom.mock.calls).toEqual([[1.25], [1 / 3]]);
 });
 
-test('the top Module: the first character in the search box runs the search command, the Fork tree button and the Settings gear open their pages, and the Back and Forward keys walk the history', async () => {
+test('the top Module: the first character in the search box runs the search command, the Prompts button, the Fork tree button, and the Settings gear open their pages, and the Back and Forward keys walk the history', async () => {
   const typed: unknown[] = [];
   const search: UiExtensionEntry = { name: 'search', load: async () => ({ default: defineUi({}, () => ({ commands: [{ name: 'open', title: 'Search', run: (input) => void typed.push(input.args) }] })) }) };
   const forkTree: UiExtensionEntry = { name: 'fork-tree', load: async () => ({ default: defineUi({}, () => ({ pages: [{ id: 'main', title: 'Fork tree', component: () => <h1>The Fork tree</h1>, button: {} }] })) }) };
-  const engine = startApp([search, forkTree]);
+  const prompts: UiExtensionEntry = { name: 'prompts', load: async () => ({ default: defineUi({}, () => ({ pages: [{ id: 'main', title: 'Prompts', component: () => <h1>The Prompts</h1> }] })) }) };
+  const engine = startApp([search, forkTree, prompts]);
   fireEvent.change(await screen.findByRole('searchbox', { name: 'Search Sessions' }), { target: { value: 'h' } });
   await vi.waitFor(() => expect(typed).toEqual(['h']));
+  fireEvent.click(await screen.findByRole('button', { name: 'Prompts' }));
+  expect(engine.sent).toContainEqual({ type: 'tab-page', page: { id: 'prompts.main' }, newTab: false });
+  fireEvent.click(screen.getByRole('button', { name: 'Prompts' }), { ctrlKey: true });
+  expect(engine.sent).toContainEqual({ type: 'tab-page', page: { id: 'prompts.main' }, newTab: true });
   fireEvent.click(screen.getByRole('button', { name: 'Fork tree' }));
   expect(engine.sent).toContainEqual({ type: 'tab-page', page: { id: 'fork-tree.main' }, newTab: false });
   expect(within(screen.getByTestId('page-buttons')).queryByRole('button', { name: 'Fork tree' })).toBeNull();
@@ -744,6 +769,18 @@ test('Ctrl+Alt+S opens the Settings page, which shows the settings of the engine
   fireEvent.click(page.getByRole('button', { name: 'Keys' }));
   expect(engine.sent).toContainEqual({ type: 'tab-page-state', tab: 't1', state: { section: 'keys' } });
   expect(page.getByRole('table', { name: 'Whole window' })).toBeTruthy();
+});
+
+test('the Prompt box asks for its Arrow Up history again when the Prompts of other Devices go off', async () => {
+  const engine = startApp([]);
+  await act(async () => {});
+  const asks = (): number => engine.sent.filter((message) => message.type === 'prompt-history').length;
+  const before = asks();
+  expect(before).toBeGreaterThan(0);
+  const page = pageSettings(defaultSettings);
+  engine.deliver({ type: 'settings', settings: { ...page, devices: { ...page.devices, promptsFromDevices: false } } });
+  await act(async () => {});
+  expect(asks()).toBe(before + 1);
 });
 
 test('the Builds section shows the Builds list of the engine server, and its Apply and Roll back send the build requests', () => {
@@ -1534,4 +1571,102 @@ test('a new UI reports no input until the user gives one, so a reload does not c
   expect(views().at(-1)).toMatchObject({ input: 0 });
   fireEvent.keyDown(document.body, { key: 'Shift', code: 'ShiftLeft' });
   expect(views().at(-1)?.input).toBeGreaterThan(0);
+});
+
+test('Rename in the menu of the active Session (Alt+Enter) opens the name edit in the Tab label while the Sidebar shows no row of the Session', async () => {
+  const engine = startApp([]);
+  await boxOf();
+  press(document.body, 'Enter', { altKey: true });
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Rename' }));
+  const field = screen.getByRole('textbox', { name: 'Session name' });
+  expect(within(screen.getAllByRole('tab')[0] as HTMLElement).queryByRole('textbox', { name: 'Session name' })).toBe(field);
+  fireEvent.change(field, { target: { value: 'Parser work' } });
+  fireEvent.keyDown(field, { key: 'Enter', code: 'Enter' });
+  expect(engine.sent).toContainEqual({ type: 'session-rename', sessionId: 'session-1', name: 'Parser work' });
+});
+
+test('Rename in the Session menu of a Session with no Tab and no Sidebar row opens a name dialog that renames it', async () => {
+  let api: UiApi | null = null;
+  const opener: UiExtensionEntry = { name: 'opener', load: async () => ({ default: defineUi({}, (given) => ((api = given), {})) }) };
+  const engine = startApp([opener]);
+  await boxOf();
+  engine.deliver({ type: 'session-added', session: motor });
+  engine.deliver({ type: 'project-views', views: { 'C:/work/motor': { collapsed: true, more: false, fold: true } } });
+  await vi.waitFor(() => expect(api).not.toBeNull());
+  act(() => (api as unknown as UiApi).openSessionMenu('s2', { x: 10, y: 10 }));
+  fireEvent.click(within(await screen.findByRole('menu', { name: 'Session menu' })).getByRole('menuitem', { name: 'Rename' }));
+  const dialog = screen.getByRole('dialog', { name: 'Rename Session' });
+  const field = within(dialog).getByRole('textbox', { name: 'Session name' });
+  expect((field as HTMLInputElement).value).toBe('Fix the motor');
+  fireEvent.change(field, { target: { value: 'Parser work' } });
+  fireEvent.keyDown(field, { key: 'Enter', code: 'Enter' });
+  expect(engine.sent).toContainEqual({ type: 'session-rename', sessionId: 's2', name: 'Parser work' });
+  await act(async () => engine.deliver({ type: 'session-rename-result', sessionId: 's2', error: null }));
+  expect(screen.queryByRole('dialog', { name: 'Rename Session' })).toBeNull();
+});
+
+test('the Move to Project dialog closes when its Session is deleted, and it does not come back when a Session with that ID shows again', async () => {
+  const engine = startApp([], [], threeTabs);
+  engine.deliver({ type: 'session-added', session: motor });
+  fireEvent.contextMenu(within(screen.getByRole('region', { name: 'the-motor' })).getByRole('option'), { clientX: 40, clientY: 50 });
+  fireEvent.click(within(await screen.findByRole('menu', { name: 'Session menu' })).getByRole('menuitem', { name: 'Move to Project…' }));
+  expect(screen.getByRole('dialog', { name: 'Move to Project' })).toBeTruthy();
+  engine.deliver({ type: 'session-removed', sessionId: 's2' });
+  expect(screen.queryByRole('dialog', { name: 'Move to Project' })).toBeNull();
+  engine.deliver({ type: 'session-added', session: motor });
+  expect(screen.queryByRole('dialog', { name: 'Move to Project' })).toBeNull();
+});
+
+test('two fast clicks on the lock button of a Tab lock it and unlock it, also before the engine server answers', () => {
+  const engine = startApp([], [], threeTabs);
+  const tab = screen.getAllByRole('tab')[1] as HTMLElement;
+  fireEvent.click(within(tab).getByTestId('tab-lock-button'));
+  fireEvent.click(within(tab).getByTestId('tab-lock-button'));
+  expect(engine.sent.filter((message) => message.type === 'tab-lock')).toEqual([
+    { type: 'tab-lock', tab: 't2', locked: true },
+    { type: 'tab-lock', tab: 't2', locked: false },
+  ]);
+});
+
+test('two Tab groups that each show a Terminal Tab with no Terminal, as after a restart, each start the Terminal of their own Tab', async () => {
+  const runOf = (owner: string, folder: string) => ({ id: 'terminal', state: { owner, folder, project: folder, command: '', shell: 'powershell' } });
+  const tabs: TabsState = {
+    tabs: [
+      { id: 't1', sessionId: null, page: runOf('run:1', 'C:/work/demo') },
+      { id: 't2', sessionId: null, page: runOf('run:2', 'C:/work/demo-game') },
+    ],
+    active: 't1',
+    closed: [],
+    layout: { kind: 'split', id: 'split', dir: 'row', ratio: 0.5, first: { kind: 'group', id: 'left', tabs: ['t1'], active: 't1' }, second: { kind: 'group', id: 'right', tabs: ['t2'], active: 't2' } },
+  };
+  const engine = startApp([], [], tabs);
+  await act(async () => {});
+  const opened = engine.sent.filter((message) => message.type === 'terminal-tab').map((message) => (message as { tab: string }).tab);
+  expect([...new Set(opened)].sort()).toEqual(['t1', 't2']);
+});
+
+test('Ctrl+` in the Session of one Tab group focuses its own terminal pane and does not move the focus to the Terminal Tab of another group', async () => {
+  const tabs: TabsState = {
+    tabs: [
+      { id: 't1', sessionId: 'session-1', page: null },
+      { id: 't2', sessionId: null, page: { id: 'terminal', state: { owner: 'run:2', folder: 'C:/work/demo', project: 'C:/work/demo', command: '', shell: 'powershell' } } },
+    ],
+    active: 't1',
+    closed: [],
+    layout: { kind: 'split', id: 'split', dir: 'row', ratio: 0.5, first: { kind: 'group', id: 'left', tabs: ['t1'], active: 't1' }, second: { kind: 'group', id: 'right', tabs: ['t2'], active: 't2' } },
+  };
+  const terminal = (id: string, sessionId: string) => ({ id, sessionId, shell: 'powershell' as const, folder: 'C:/work/demo', name: 'Windows PowerShell', code: null, asleep: false });
+  render(<App extensions={[]} />);
+  const engine = FakeEngineServer.current;
+  engine.snapshot([], 100, tabs, { terminals: [terminal('x1', 'session-1'), terminal('x2', 'run:2')], open: [], height: null, fill: false });
+  await act(async () => {});
+  const focusOf = (id: string): string | undefined => screen.getAllByTestId('terminal').find((element) => element.dataset.terminal === id)?.dataset.focus;
+  const before = focusOf('x2');
+
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Prompt' }), { key: '`', code: 'Backquote', ctrlKey: true });
+  engine.deliver({ type: 'terminals', terminals: { terminals: [terminal('x1', 'session-1'), terminal('x2', 'run:2')], open: ['session-1'], height: null, fill: false } });
+  await act(async () => {});
+
+  expect(focusOf('x1')).toBeDefined();
+  expect(focusOf('x2')).toBe(before);
 });

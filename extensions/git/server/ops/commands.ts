@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitOperationStart, z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { argsOf, bashArgs, CustomCommand, expandValues, urlValue, type CommandTarget, type GitPart, type SharedCommand, type Step } from '../../shared.ts';
+import { argsOf, bashArgs, checked, CustomCommand, expandValues, Revision, urlValue, type CommandTarget, type GitPart, type SharedCommand, type Step } from '../../shared.ts';
 
 export type CommandsPart = GitPart<'commands', 'commandSave' | 'commandRemove' | 'commandMove' | 'commandRun' | 'commandAllow'>;
 
@@ -118,8 +118,8 @@ export function createCommands(git: GitServer): CommandsPart {
     for (const control of command.controls) values[control.name] = input[control.name] ?? (control.kind === 'check' ? '' : control.value);
     const ref = target.ref ?? null;
     if (ref !== null && ref.startsWith('-')) throw new Error(`"${ref}" is not a ref.`);
-    const full = ref === null ? ((await read(folder, ['symbolic-ref', '-q', 'HEAD'])) ?? '') : ref.startsWith('refs/') ? ref : (await read(folder, ['rev-parse', '--symbolic-full-name', ref])) || ref;
-    const sha = target.sha ?? (await read(folder, ['rev-parse', '--verify', '-q', `${full === '' ? 'HEAD' : full}^{commit}`])) ?? '';
+    const full = ref === null ? ((await read(folder, ['symbolic-ref', '-q', 'HEAD'])) ?? '') : ref.startsWith('refs/') ? ref : (await read(folder, ['rev-parse', '--symbolic-full-name', checked(Revision, ref)])) || ref;
+    const sha = target.sha ?? (await read(folder, ['rev-parse', '--verify', '-q', '--end-of-options', `${full === '' ? 'HEAD' : full}^{commit}`])) ?? '';
     const file = target.file ?? '';
     return {
       ...values,
@@ -137,8 +137,11 @@ export function createCommands(git: GitServer): CommandsPart {
   return {
     data: {
       commands: async (repo) => {
-        if (git.repos.pathOf(repo) === null) return null;
-        const common = await commonOf(repo);
+        const folder = git.repos.pathOf(repo);
+        if (folder === null) return null;
+        const meta = await git.state.meta(folder);
+        if ('error' in meta) return null;
+        const common = path.resolve(meta.commonDir).toLowerCase();
         const [rows, found] = await Promise.all([own(common), shared(repo, common)]);
         return { rows, shared: found.rows, sharedError: found.error };
       },

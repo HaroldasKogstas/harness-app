@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
 export const narrowestChat = 640;
 
@@ -100,9 +100,14 @@ export function ResizeEdge({
   className?: string;
   testId?: string;
 }) {
+  const keyed = useRef<number | null>(null);
+  useEffect(() => {
+    if (keyed.current === size) keyed.current = null;
+  }, [size]);
   const down = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
     event.preventDefault();
+    keyed.current = null;
     const edge = event.currentTarget;
     const pointer = event.pointerId;
     edge.setPointerCapture?.(pointer);
@@ -146,7 +151,9 @@ export function ResizeEdge({
     const by = side === 'top' ? { ArrowUp: 10, ArrowDown: -10 }[event.key] : side === 'bottom' ? { ArrowUp: -10, ArrowDown: 10 }[event.key] : { ArrowRight: 10 * step, ArrowLeft: -10 * step }[event.key];
     if (by === undefined) return;
     event.preventDefault();
-    onSize(Math.min(Math.max(limits.min, Math.min(limits.max, size + room())), Math.max(limits.min, size + by)));
+    const next = Math.min(Math.max(limits.min, Math.min(limits.max, size + room())), Math.max(limits.min, (keyed.current ?? size) + by));
+    keyed.current = next;
+    onSize(next);
   };
   return (
     <div
@@ -160,7 +167,11 @@ export function ResizeEdge({
       data-testid={testId}
       onPointerDown={down}
       onKeyDown={key}
-      onDoubleClick={() => onSize(null)}
+      onBlur={() => (keyed.current = null)}
+      onDoubleClick={() => {
+        keyed.current = null;
+        onSize(null);
+      }}
       className={`resize-edge ${side === 'top' || side === 'bottom' ? 'cursor-row-resize' : 'cursor-col-resize'} ${className}`}
     />
   );

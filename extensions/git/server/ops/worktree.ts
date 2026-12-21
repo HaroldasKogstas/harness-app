@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { GitReadKind, z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import { s3Titles, type GitPart, type Refs, type WorktreePlan } from '../../shared.ts';
+import { checked, s3Titles, SaveTarget, type GitPart, type Refs, type WorktreePlan } from '../../shared.ts';
 import { parseWorktrees } from '../refs.ts';
 
 export type WorktreePart = GitPart<never, 'worktreeAdd' | 'worktreeRemove' | 'worktreePlan' | 'worktreePrune' | 'worktreeLock' | 'worktreeUnlock' | 'worktreeMove'>;
@@ -96,8 +96,9 @@ export function createWorktree(git: GitServer): WorktreePart {
     actions: {
       worktreeAdd: async ({ repo, folder, branch, create, from }) => {
         if (!path.isAbsolute(folder)) throw new Error('The folder must be a full path.');
+        checked(SaveTarget, folder);
         const rows = await list(repo);
-        const args = create ? ['worktree', 'add', '-b', argOf(branch, 'branch name'), folder, argOf(from ?? 'HEAD', 'commit')] : ['worktree', 'add', folder, argOf(branch, 'branch name')];
+        const args = create ? ['worktree', 'add', '-b', argOf(branch, 'branch name'), '--end-of-options', folder, argOf(from ?? 'HEAD', 'commit')] : ['worktree', 'add', '--end-of-options', folder, argOf(branch, 'branch name')];
         return run(repo, 'worktreeAdd', args, rows);
       },
       worktreeRemove: async ({ repo, path: folder, force }) => {
@@ -129,10 +130,11 @@ export function createWorktree(git: GitServer): WorktreePart {
       },
       worktreeMove: async ({ repo, path: folder, to }) => {
         if (!path.isAbsolute(to)) throw new Error('The new folder must be a full path.');
+        checked(SaveTarget, to);
         const { row, rows } = await find(repo, folder);
         if (row.main) throw new Error('The main worktree cannot be moved.');
         const wasOpen = git.repos.openIds().includes(idOf(row.path));
-        const result = await run(repo, 'worktreeMove', ['worktree', 'move', row.path, to], rows, row.path);
+        const result = await run(repo, 'worktreeMove', ['worktree', 'move', '--end-of-options', row.path, to], rows, row.path);
         if (result.operation.state === 'done' && wasOpen) {
           await git.repos.actions.closeRepos({ repos: [idOf(row.path)] });
           await git.repos.actions.openRepo({ path: to, activate: false });

@@ -69,7 +69,7 @@ const optionsOf = (name: string): string[] => {
 test('the sections are in the order of the Sections table, and the Sidebar section shows each Sidebar setting with its default and no changed mark', () => {
   setup({}, 'sidebar');
 
-  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'Colors', 'New Session', 'Prompt templates', 'Subagents', 'Keep going', 'Keep warm', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
+  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'Colors', 'New Session', 'Prompt templates', 'Subagents', 'Keep going', 'Keep warm', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Devices', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Sidebar');
   expect([value('Grouping'), value('Session sort'), value('Session sort direction'), value('Project sort'), value('Sessions per Project')]).toEqual(['project', 'activity', 'desc', 'name', '5']);
   expect(optionsOf('Session sort direction')).toEqual(['Newest first', 'Oldest first']);
@@ -125,7 +125,7 @@ test('each changed value has a mark and a Reset, and a Reset sends the key with 
   ]);
 });
 
-test('the Chat section shows the Activity phrases one per line; an edit sends the trimmed lines, an empty area sends no phrases, and Reset to default sends the default list', () => {
+test('the Chat section shows the Activity phrases one per line; an edit sends the trimmed lines, an empty area sends no phrases, and Reset to default removes the key', () => {
   const { onChange } = setup({}, 'chat');
   const area = screen.getByRole('textbox', { name: 'Activity phrases' }) as HTMLTextAreaElement;
   const reset = screen.getByRole('button', { name: 'Reset to default' }) as HTMLButtonElement;
@@ -144,7 +144,7 @@ test('the Chat section shows the Activity phrases one per line; an edit sends th
   expect((screen.getByRole('textbox', { name: 'Activity phrases' }) as HTMLTextAreaElement).value).toBe('Baking');
   expect(screen.getByRole('group', { name: 'Activity phrases' }).getAttribute('data-changed')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
-  expect(changed.onChange).toHaveBeenCalledWith('activityPhrases', defaultSettings.activityPhrases);
+  expect(changed.onChange).toHaveBeenCalledWith('activityPhrases', undefined);
 });
 
 test('a text box of the Settings page keeps the typed text while the stored value has not come back yet, so the caret does not jump to the end', () => {
@@ -392,7 +392,7 @@ test('Reset panel zooms sits next to the Zoom, and it is off while each panel is
   const { onChange } = setup({ panelZoom: { sidebar: 150, rail: 90 } }, 'general');
 
   fireEvent.click(screen.getByRole('button', { name: 'Reset panel zooms' }));
-  expect(onChange).toHaveBeenCalledWith('panelZoom', { sidebar: 90, rail: 90, main: 90 });
+  expect(onChange).toHaveBeenCalledWith('panelZoom', undefined);
   cleanup();
   setup({}, 'general');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset panel zooms' }).disabled).toBe(true);
@@ -402,7 +402,7 @@ test('Reset list sorts brings each list back to its own order, and it is off whi
   const { onChange } = setup({ listSorts: { 'stats.projects': { by: 'cost', direction: 'desc' } } }, 'general');
 
   fireEvent.click(screen.getByRole('button', { name: 'Reset list sorts' }));
-  expect(onChange).toHaveBeenCalledWith('listSorts', {});
+  expect(onChange).toHaveBeenCalledWith('listSorts', undefined);
   cleanup();
   setup({}, 'general');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset list sorts' }).disabled).toBe(true);

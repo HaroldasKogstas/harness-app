@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, type RefObject } from 'react';
+import { touchFirst } from './compact/mode.ts';
 
 type Box = { left: number; top: number; width: number; height: number };
 type Point = { x: number; y: number };
@@ -91,12 +92,15 @@ export function useCloseOnLeave(ref: RefObject<HTMLElement | null>, onClose: () 
     const scrolled = (event: Event): void => {
       if (!(event.target instanceof Node && ref.current?.contains(event.target))) onClose();
     };
+    const resized = (): void => {
+      if (!touchFirst()) onClose();
+    };
     window.addEventListener('blur', onClose);
-    window.addEventListener('resize', onClose);
+    window.addEventListener('resize', resized);
     window.addEventListener('wheel', scrolled, true);
     return () => {
       window.removeEventListener('blur', onClose);
-      window.removeEventListener('resize', onClose);
+      window.removeEventListener('resize', resized);
       window.removeEventListener('wheel', scrolled, true);
     };
   }, [ref, onClose]);

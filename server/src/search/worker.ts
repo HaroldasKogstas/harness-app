@@ -3,12 +3,16 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { TranscriptFile } from '@harness/extension-api';
-import { parseQuery, type SearchHit, type Snippet } from '@harness/protocol/search';
+import { keyTerms, queryTerms, type SearchHit, type Snippet } from '@harness/protocol/search';
 import { buildSession } from '../transcript/model.ts';
 import { readLines, startOf, type FilePoint } from './file-reads.ts';
 import { placeHits } from './hits.ts';
 import { openIndexFile } from './index-file.ts';
-import { findHitRows, findSessions, findSnippetRows, type SessionMatch } from './query.ts';
+import { findHitRows, findSessions, type SessionMatch } from './query.ts';
+import { rankSessions, snippetRows, type Ranked } from './rank.ts';
+import { createRowTable } from './row-table.ts';
+import { createVocabulary } from './vocabulary.ts';
+import { promptRows, type PromptText } from './prompt-rows.ts';
 import { snippetOf } from './snippets.ts';
 import { copiedLines, createModelCache, takeNext } from './worker-parts.ts';
 import { linesRows, nameRows, noNames, withNames, type IndexRow, type NameState } from './rows.ts';
@@ -70,6 +74,8 @@ let sql = statements(db);
 let built = builtSessions(db);
 let files = fileStates(db);
 const pending = new Map<string, TranscriptFile>();
+const rowTable = createRowTable();
+const vocabulary = createVocabulary();
 let draining = false;
 let closing = false;
 let generation = 0;
@@ -109,6 +115,8 @@ function addRows(file: FileState, rows: readonly IndexRow[]): number {
     }
     const { lastInsertRowid } = sql.insert.run(file.session, row.uuid, row.block, row.kind, row.text);
     sql.key.run(lastInsertRowid, file.id, row.uuid);
+    rowTable.put(Number(lastInsertRowid), file.session, row.kind);
+    vocabulary.add(row.kind, row.text);
     added++;
   }
   return added;
@@ -305,20 +313,21 @@ const models = createModelCache((file, key) => {
 const modelOf = (file: string, read: SessionReads | undefined) => models(file, JSON.stringify(read ?? { sentPrompts: [], olderFiles: [] }));
 
 function snippets(sessions: readonly string[], query: Extract<ToWorker, { type: 'snippets' }>['query'], reads: Record<string, SessionReads>): Record<string, Snippet[]> {
-  const terms = parseQuery(query.main).include;
+  const terms = keyTerms(queryTerms(query.main).include);
+  const typos = query.typos === false ? [] : terms.flatMap((term) => (term.quoted ? [] : vocabulary.nearWords(term.text, term.stem)));
   const result: Record<string, Snippet[]> = {};
-  for (const [session, rows] of Map.groupBy(findSnippetRows(db, sessions, query), (row) => row.session)) {
+  for (const [session, rows] of Map.groupBy(snippetRows(db, rowTable, sessions, query, 2, typos), (row) => row.session)) {
     const lined = rows.flatMap((row) => (row.uuid === null ? [] : [{ uuid: row.uuid, block: row.block, kind: row.kind }]));
     const file = lined.length === 0 ? undefined : transcriptOf(session);
     const placed = file === undefined ? [] : placeHits(modelOf(file, reads[session]), lined);
-    result[session] = rows.map((row) => ({ kind: row.kind, ...snippetOf(row.text, terms), sidePath: placed.some((hit) => hit.uuid === row.uuid && hit.block === row.block && hit.sidePath) }));
+    result[session] = rows.map((row) => ({ kind: row.kind, ...snippetOf(row.text, [...terms.map((term) => term.text), ...typos], terms.flatMap((term) => (term.stem === null ? [] : [term.stem]))), sidePath: placed.some((hit) => hit.uuid === row.uuid && hit.block === row.block && hit.sidePath) }));
   }
   return result;
 }
 
 function copiedOnly(sessions: readonly string[], query: Extract<ToWorker, { type: 'copied-only' }>['query']): string[] {
   return sessions.filter((session) => {
-    const rows = findHitRows(db, session, query);
+    const rows = findHitRows(db, session, { ...query, forms: true });
     const file = rows.length === 0 ? undefined : transcriptOf(session);
     if (file === undefined || rows.some((row) => row.kind === 'subagent')) return false;
     const copied = copiedLines(file);
@@ -326,7 +335,9 @@ function copiedOnly(sessions: readonly string[], query: Extract<ToWorker, { type
   });
 }
 
-function answer(request: Extract<ToWorker, { type: 'search' | 'search-session' | 'snippets' | 'copied-only' }>): SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] {
+function answer(request: Ask): SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | Ranked | PromptText[] {
+  if (request.type === 'prompts') return promptRows(db, request.sessions);
+  if (request.type === 'rank') return rankSessions(db, rowTable, request.query, vocabulary);
   if (request.type === 'copied-only') return copiedOnly(request.sessions, request.query);
   if (request.type === 'snippets') return snippets(request.sessions, request.query, request.reads);
   if (request.type === 'search') return findSessions(db, request.query);
@@ -375,6 +386,8 @@ async function start(run: number): Promise<void> {
   }
   if (stopped(run)) return;
   guarded(indexFile, () => db.exec('PRAGMA wal_checkpoint(TRUNCATE)'));
+  guarded(indexFile, () => rowTable.fill(db));
+  guarded(indexFile, () => vocabulary.fill(db));
   report(false);
 }
 
@@ -387,6 +400,8 @@ function rebuild(): void {
     for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${indexFile}${suffix}`, { force: true });
   });
   db = openIndexFile(indexFile);
+  rowTable.reset();
+  vocabulary.reset();
   sql = statements(db);
   built = builtSessions(db);
   files = fileStates(db);
@@ -415,12 +430,12 @@ parentPort?.on('message', (message: ToWorker) => {
   }
 });
 
-type Ask = Extract<ToWorker, { type: 'search' | 'search-session' | 'snippets' | 'copied-only' }>;
+type Ask = Extract<ToWorker, { type: 'search' | 'rank' | 'search-session' | 'snippets' | 'copied-only' | 'prompts' }>;
 const asks: Ask[] = [];
 
 function nextAsk(): void {
-  const { next, dropped } = takeNext(asks, (kind) => kind === 'search' || kind === 'snippets');
-  for (const old of dropped) post({ type: 'result', id: old.id, result: old.type === 'snippets' ? {} : [] });
+  const { next, dropped } = takeNext(asks, (kind) => kind === 'search' || kind === 'rank' || kind === 'snippets');
+  for (const old of dropped) post({ type: 'result', id: old.id, result: old.type === 'snippets' ? {} : old.type === 'rank' ? null : [] });
   if (next !== undefined) {
     try {
       post({ type: 'result', id: next.id, result: answer(next) });

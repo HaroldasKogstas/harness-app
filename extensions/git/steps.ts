@@ -118,35 +118,35 @@ export function flowKindOf(config: Config, branch: string | null): { kind: Kind;
 
 export function flowInitSteps(config: Config, developExists: boolean): Step[] {
   return [
-    git('config', 'gitflow.branch.master', config.main),
-    git('config', 'gitflow.branch.develop', config.develop),
-    git('config', 'gitflow.prefix.feature', config.feature),
-    git('config', 'gitflow.prefix.bugfix', 'bugfix/'),
-    git('config', 'gitflow.prefix.release', config.release),
-    git('config', 'gitflow.prefix.hotfix', config.hotfix),
-    git('config', 'gitflow.prefix.support', 'support/'),
-    git('config', 'gitflow.prefix.versiontag', config.versionTag),
-    ...(developExists ? [] : [git('branch', config.develop, config.main), git('checkout', config.develop)]),
+    git('config', '--end-of-options', 'gitflow.branch.master', config.main),
+    git('config', '--end-of-options', 'gitflow.branch.develop', config.develop),
+    git('config', '--end-of-options', 'gitflow.prefix.feature', config.feature),
+    git('config', '--end-of-options', 'gitflow.prefix.bugfix', 'bugfix/'),
+    git('config', '--end-of-options', 'gitflow.prefix.release', config.release),
+    git('config', '--end-of-options', 'gitflow.prefix.hotfix', config.hotfix),
+    git('config', '--end-of-options', 'gitflow.prefix.support', 'support/'),
+    git('config', '--end-of-options', 'gitflow.prefix.versiontag', config.versionTag),
+    ...(developExists ? [] : [git('branch', '--end-of-options', config.develop, config.main), git('checkout', '--end-of-options', config.develop)]),
   ];
 }
 
 export function flowStartSteps(config: Config, kind: Kind, name: string): Step[] {
-  return [git('checkout', '-b', flowBranch(config, kind, name), kind === 'hotfix' ? config.main : config.develop)];
+  return [git('checkout', '-b', flowBranch(config, kind, name), '--end-of-options', kind === 'hotfix' ? config.main : config.develop)];
 }
 
-export function flowFinishSteps(config: Config, kind: Kind, name: string, finish: Finish, tagMessage: string | null): Step[] {
+export function flowFinishSteps(config: Config, kind: Kind, name: string, finish: Finish, tagMessage: string | null, featureCommits: number | null = null): Step[] {
   const branch = flowBranch(config, kind, name);
-  const merge = (from: string): Step => git('merge', ...(finish.noFastForward ? ['--no-ff'] : []), '--no-edit', from);
-  const remove = finish.deleteBranch ? [git('branch', '-D', branch)] : [];
-  if (kind === 'feature') return [...(finish.rebaseFeature ? [git('rebase', config.develop, branch)] : []), git('checkout', config.develop), merge(branch), ...remove];
+  const merge = (from: string, noFf: boolean): Step => git('merge', ...(noFf ? ['--no-ff'] : []), '--no-edit', '--end-of-options', from);
+  const remove = finish.deleteBranch ? [git('branch', '-D', '--end-of-options', branch)] : [];
+  if (kind === 'feature') return [...(finish.rebaseFeature ? [git('rebase', '--end-of-options', config.develop, branch)] : []), git('checkout', '--end-of-options', config.develop), merge(branch, finish.noFastForward || featureCommits !== 1), ...remove];
   const tag = `${config.versionTag}${name}`;
   const message = tagMessage?.trim() ?? '';
   return [
-    git('checkout', config.main),
-    merge(branch),
-    message === '' ? git('tag', tag) : git('tag', '-a', tag, '-m', message),
-    git('checkout', config.develop),
-    merge(finish.mergeReleaseBack ? config.main : branch),
+    git('checkout', '--end-of-options', config.main),
+    merge(branch, true),
+    message === '' ? git('tag', '--end-of-options', tag) : git('tag', '-a', '-m', message, '--end-of-options', tag),
+    git('checkout', '--end-of-options', config.develop),
+    merge(finish.mergeReleaseBack ? tag : branch, true),
     ...remove,
   ];
 }
@@ -156,8 +156,8 @@ export function flowRemoveSteps(keys: readonly string[]): Step[] {
   return sections.map((section) => git('config', '--remove-section', section));
 }
 
-export function leanSteps(step: 'start' | 'sync' | 'finish', name: string, target: string, noFf: boolean, deleteBranch: boolean): Step[] {
-  if (step === 'start') return [git('checkout', '-b', name, target)];
-  if (step === 'sync') return [git('rebase', '--autostash', target, name)];
-  return [git('checkout', target), git('merge', ...(noFf ? ['--no-ff'] : []), '--no-edit', name), ...(deleteBranch ? [git('branch', '-D', name)] : [])];
+export function leanSteps(step: 'start' | 'sync' | 'finish', name: string, target: string, noFf: boolean, deleteBranch: boolean, branchCommits: number | null = null): Step[] {
+  if (step === 'start') return [git('checkout', '-b', name, '--end-of-options', target)];
+  if (step === 'sync') return [git('rebase', '--autostash', '--end-of-options', target, name)];
+  return [git('checkout', '--end-of-options', target), git('merge', ...(noFf || branchCommits !== 1 ? ['--no-ff'] : []), '--no-edit', '--end-of-options', name), ...(deleteBranch ? [git('branch', '-D', '--end-of-options', name)] : [])];
 }

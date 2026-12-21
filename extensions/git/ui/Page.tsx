@@ -170,7 +170,7 @@ export function GitPage({ api, state, setState }: PageProps & { api: GitUi }) {
         )}
         <div ref={column} className={`flex min-h-0 min-w-0 flex-1 ${side ? 'flex-row' : 'flex-col'}`}>
           <Region name="Main view" className="flex-1">
-            <MainView {...region} />
+            <MainView key={MainView === CommitList ? (page.repo ?? '') : undefined} {...region} />
           </Region>
           {showDetails && (
             <Region name="Details pane" style={side ? { width: details } : { height: details }} className={`flex-none ${side ? 'border-l' : 'border-t'} border-line`}>

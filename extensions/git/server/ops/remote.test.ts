@@ -97,3 +97,34 @@ test('a force push stops when the remote branch moved after the last fetch, so i
   expect(forced.operation.output).toMatch(/stale info/);
   expect(made.git(made.remote, 'rev-parse', 'main').trim()).toBe(theirs);
 });
+
+test('a pull with merge makes the message of the Fork app, the one of its Pull dialog and of its Quick Pull', async () => {
+  const made = makeFixture(1);
+  const remote = setup(made);
+  const before = made.git(made.repo, 'rev-parse', 'HEAD').trim();
+  const subject = (): string => made.git(made.repo, 'log', '-1', '--format=%s').trim();
+  expect((await remote.pull({ repo: 'repo', remote: 'origin', branch: 'main', rebase: false, stash: false, into: null })).operation.state).toBe('done');
+  const harness = subject();
+  expect(harness).toMatch(/^Merge branch 'main' of .+$/);
+  for (const fork of [
+    ['pull', '--rebase=false', 'origin', 'main', '--progress'],
+    ['pull', '--rebase=false', 'origin', '--prune', '--progress'],
+  ]) {
+    made.git(made.repo, 'reset', '-q', '--hard', before);
+    made.git(made.repo, ...fork);
+    expect(subject()).toBe(harness);
+  }
+});
+
+test('an option-like remote or a transport form of a URL in a remote action starts no program', async () => {
+  const made = makeFixture(0);
+  const actions = setup(made);
+  const marker = path.join(path.dirname(made.repo), 'remote-marker');
+  const command = `touch '${marker.split(path.sep).join('/')}'`;
+  await Promise.resolve().then(() => actions.pull({ repo: 'repo', remote: `--upload-pack=${command}`, branch: 'main', rebase: false, stash: false, into: null })).catch(() => null);
+  await Promise.resolve().then(() => actions.pushTags({ repo: 'repo', names: ['v1'], remote: `--receive-pack=${command}`, delete: false })).catch(() => null);
+  await Promise.resolve().then(() => actions.remoteSave({ repo: 'repo', name: 'demo', url: `ext::sh -c ${command.replaceAll(' ', '% ')}`, was: null })).catch(() => null);
+  await Promise.resolve().then(() => actions.clone({ url: `ext::sh -c ${command.replaceAll(' ', '% ')}`, folder: path.join(path.dirname(made.repo), 'demo-game') })).catch(() => null);
+  expect(fs.existsSync(marker)).toBe(false);
+  expect(made.git(made.repo, 'remote').trim()).toBe('origin');
+});

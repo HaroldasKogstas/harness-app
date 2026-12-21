@@ -89,7 +89,7 @@ export function SlashMenu({ rows, selected, footer, onPick, onDefinition }: { ro
   }, [selected, rows]);
   return (
     <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
-      <div ref={list} role="listbox" aria-label="Commands" className="min-h-0 overflow-y-auto py-1">
+      <div ref={list} role="listbox" aria-label="Commands" className="min-h-0 overflow-x-hidden overflow-y-auto py-1">
         {rows.map((row, index) => (
           <div
             key={row.name}
@@ -105,8 +105,8 @@ export function SlashMenu({ rows, selected, footer, onPick, onDefinition }: { ro
             }}
             className={`group flex items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
           >
-            <span className="font-mono text-[12.5px] whitespace-nowrap text-acc2">/{row.name}</span>
-            {row.argumentHint !== '' && <span className="font-mono text-[11.5px] text-faint">{row.argumentHint}</span>}
+            <span className="max-w-[calc(100%-20px-1rem)] flex-none truncate font-mono text-[12.5px] text-acc2">/{row.name}</span>
+            {row.argumentHint !== '' && <span className="max-w-1/2 font-mono text-[11.5px] break-words text-faint">{row.argumentHint}</span>}
             <span className="min-w-0 truncate">{row.description}</span>
             {onDefinition !== undefined && (
               <button

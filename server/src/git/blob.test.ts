@@ -57,7 +57,7 @@ test('the blob route gives the exact bytes of a binary file at a commit and of a
 });
 
 test('the blob route refuses a path outside the Repo, a path in the git folder, and an option in place of a commit', async () => {
-  for (const file of ['../secret.txt', '..\\secret.txt', path.join(fixture.root, 'secret.txt'), '.git/config', 'files/../../secret.txt']) {
+  for (const file of ['../secret.txt', '..\\secret.txt', path.join(fixture.root, 'secret.txt'), '.git/config', '.GIT/config', '.git./config', '.git /config', 'GIT~1/config', 'files/../../secret.txt']) {
     expect((await get(blobUrl({ folder: fixture.path, file }))).status, file).toBe(403);
     expect((await get(blobUrl({ folder: fixture.path, rev: 'HEAD', path: file }))).status, file).toBe(403);
   }

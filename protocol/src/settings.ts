@@ -6,6 +6,7 @@ import { videoFits, waterLooks } from './water-looks.ts';
 import { RailTree } from './rail-tree.ts';
 import { CompactWindow, defaultCompactWindow } from './compact.ts';
 import { microManage } from './directives.ts';
+import { devicePortDefault, DevicesSettings } from './devices.ts';
 
 export { videoFits, waterLooks, type VideoFit, type WaterLook } from './water-looks.ts';
 
@@ -64,9 +65,9 @@ export const ProseWidth = z.enum(['text', 'full']);
 
 export type ProseWidth = z.infer<typeof ProseWidth>;
 
-export const Grouping = z.enum(['project', 'none']);
+export const Grouping = z.enum(['project', 'device', 'none']);
 
-export const SessionSort = z.object({ by: z.enum(['activity', 'created', 'viewed', 'length', 'name']), direction: z.enum(['desc', 'asc']) });
+export const SessionSort = z.object({ by: z.enum(['activity', 'created', 'viewed', 'length', 'name', 'device']), direction: z.enum(['desc', 'asc']) });
 
 export type SessionSort = z.infer<typeof SessionSort>;
 
@@ -207,6 +208,7 @@ export const Settings = z.object({
   filterMode: FilterMode.default('both'),
   filterActive: z.boolean().default(false),
   filterUnread: z.boolean().default(false),
+  sessionDevices: z.enum(['all', 'this']).default('all'),
   listSorts: z.record(z.string(), ListSort).default({}),
   defaultTranscriptView: TranscriptView.default('normal'),
   proseWidth: ProseWidth.default('text'),
@@ -218,6 +220,7 @@ export const Settings = z.object({
   snippetWrap: z.boolean().default(false),
   snippetLineNumbers: z.boolean().default(false),
   spellCheck: z.boolean().default(true),
+  screenFacts: z.boolean().default(false),
   activityPhrases: z.array(z.string()).default(defaultActivityPhrases),
   spinnerAnimation: z.enum(liveLooks).default('morph'),
   runningDotAnimation: z.enum(dotLooks).default('morph'),
@@ -253,15 +256,29 @@ export const Settings = z.object({
   updateCheck: z.enum(updateChecks).default('day'),
   updateCheckAtStart: z.boolean().default(true),
   extensionSettings: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+  devices: DevicesSettings.default(DevicesSettings.parse({})),
+  devicePort: z.number().int().min(1).max(65535).default(devicePortDefault),
 });
 
 export type Settings = z.infer<typeof Settings>;
 
 export const defaultSettings: Settings = Settings.parse({});
 
+export type RefusedSetting = { key: string; value: unknown; problem: string };
+
+export function settingsFrom(given: Record<string, unknown>): { settings: Settings; refused: RefusedSetting[] } {
+  const shape: Record<string, z.ZodType> = Settings.shape;
+  const refused: RefusedSetting[] = [];
+  for (const [key, value] of Object.entries(given)) {
+    const parsed = Object.hasOwn(shape, key) ? shape[key]?.safeParse(value) : undefined;
+    if (parsed !== undefined && !parsed.success) refused.push({ key, value, problem: parsed.error.issues.map((issue) => `${[key, ...issue.path].join('.')}: ${issue.message}`).join('; ') });
+  }
+  return { settings: Settings.parse(Object.fromEntries(Object.entries(given).filter(([key]) => !refused.some((item) => item.key === key)))), refused };
+}
+
 export const isDefault = (key: keyof Settings, value: unknown): boolean => JSON.stringify(value) === JSON.stringify(defaultSettings[key]);
 
-export const handEditKeys = ['port', 'pipeName', 'claudeFolder'] as const;
+export const handEditKeys = ['port', 'pipeName', 'claudeFolder', 'devicePort'] as const;
 
 export type PageSettings = Omit<Settings, (typeof handEditKeys)[number]>;
 
@@ -270,12 +287,12 @@ export type PageKey = keyof PageSettings;
 export const pageKeys = Object.keys(Settings.shape).filter((key): key is PageKey => !(handEditKeys as readonly string[]).includes(key));
 
 export function pageSettings(settings: Settings): PageSettings {
-  const { port: _port, pipeName: _pipeName, claudeFolder: _claudeFolder, ...page } = settings;
+  const { port: _port, pipeName: _pipeName, claudeFolder: _claudeFolder, devicePort: _devicePort, ...page } = settings;
   return page;
 }
 
 export function flairOn(settings: Pick<Settings, 'flairs' | 'grouping'>, flair: Flair): boolean {
-  return settings.flairs[flair] ?? (flair === 'project' ? settings.grouping === 'none' : flair !== 'created' && flair !== 'device');
+  return settings.flairs[flair] ?? (flair === 'project' ? settings.grouping !== 'project' : flair !== 'created' && flair !== 'device');
 }
 
 export function agentsVideoOn(settings: Pick<Settings, 'agentsVideo' | 'thinkingVideo'>): boolean {

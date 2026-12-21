@@ -72,6 +72,7 @@ export const harnessRoutes: Readonly<Record<string, HarnessRoute>> = {
   stop: route('engines.stop', 'Stop the Engine of the Session'),
   'add-dir': route('engines.add-dir', 'Add a folder to the Session', '[path]'),
   config: route('settings.open', 'Open the Settings page'),
+  devices: route('devices.open', 'Open the Devices page'),
   status: route('settings.engine', 'Open the Engine section of the Settings page'),
   export: route('export-import.export', 'Write the Markdown export', '[file]', 'export-import'),
   stats: route('stats.page', 'Open the Stats page', '', 'stats'),

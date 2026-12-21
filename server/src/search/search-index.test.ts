@@ -190,6 +190,15 @@ describe('the first build of Sessions of each kind', () => {
     expect(prompts(ids.commandsOnly)).toEqual([['cmd2', 0, 'prompt', '/effort max']]);
   });
 
+  test('the worker gives the Prompt texts of the Prompts page, of all Sessions or of some Sessions', async () => {
+    const all = await index.prompts(null);
+    expect(all?.filter((row) => row.session === ids.kinds)).toEqual([
+      { session: ids.kinds, uuid: 'cmd1', text: '/effort high' },
+      { session: ids.kinds, uuid: 'p1', text: 'Why does the parser drop the last line?' },
+    ]);
+    expect(await index.prompts([ids.commandsOnly])).toEqual([{ session: ids.commandsOnly, uuid: 'cmd2', text: '/effort max' }]);
+  });
+
   test('Claude replies and Thinking: one row for each text block of a reply, and one for each thinking block that has text', () => {
     const rows = rowsOf(at.dataDir, ids.kinds).filter(([, , kind]) => kind === 'reply' || kind === 'thinking');
 

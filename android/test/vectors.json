@@ -1,0 +1,183 @@
+{
+  "v": 1,
+  "pair": [
+    {
+      "code": "7K3M-9QXA-2HDR",
+      "plain": "7K3M9QXA2HDR",
+      "card": true,
+      "nonce": "mgmohNrMD+FdlTNrx3ol9hn4Xz0Ce7KBmlIHawTXYLE=",
+      "key": "c186f94802e453a702c07a8117ee87dbf4e0d82a3ee11bf5230381fc534e5a10",
+      "phone": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+        "name": "pocket-phone",
+        "kind": "phone",
+        "icon": "phone",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
+        "origin": null
+      },
+      "phoneCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000f0f1\",\"name\":\"pocket-phone\",\"kind\":\"phone\",\"icon\":\"phone\",\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==\",\"origin\":null}",
+      "phoneProof": "We/j6VYtUizYbYhqP1LzHmTmc2X3QLcD5gtqZWD6fIM=",
+      "host": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000d35c",
+        "name": "desk-pc",
+        "kind": "pc",
+        "icon": "monitor",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==",
+        "origin": "https://desk-pc.demo-net.ts.net:47811"
+      },
+      "hostCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000d35c\",\"name\":\"desk-pc\",\"kind\":\"pc\",\"icon\":\"monitor\",\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==\",\"origin\":\"https://desk-pc.demo-net.ts.net:47811\"}",
+      "hostProof": "H4ZfuO6qW+9TBnqYTAw1zK4CgjgsvdZ30AaTKPuF6cc="
+    },
+    {
+      "code": "pq4w-zt8v-0bnc",
+      "plain": "PQ4WZT8V0BNC",
+      "card": true,
+      "nonce": "qYavcGSOq4xyxpmamm6rS7K+CQHOmi6MlwfLGA5+1k0=",
+      "key": "67417b53f33b5fb0ac64412be78582da23662f43abd6f9a629665d3896fb1035",
+      "phone": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+        "name": "Pocket \"phone\" \\ é",
+        "kind": "phone",
+        "icon": "phone",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
+        "origin": null
+      },
+      "phoneCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000f0f1\",\"name\":\"Pocket \\\"phone\\\" \\\\ é\",\"kind\":\"phone\",\"icon\":\"phone\",\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==\",\"origin\":null}",
+      "phoneProof": "FKSiFjHR2HxiSNxaJeO7vnU87nck1c8/a9OTNy+NP0E=",
+      "host": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000d35c",
+        "name": "travel-laptop / ü",
+        "kind": "pc",
+        "icon": "laptop",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==",
+        "origin": "https://travel-laptop.demo-net.ts.net"
+      },
+      "hostCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000d35c\",\"name\":\"travel-laptop / ü\",\"kind\":\"pc\",\"icon\":\"laptop\",\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==\",\"origin\":\"https://travel-laptop.demo-net.ts.net\"}",
+      "hostProof": "kb2OghMV08BIKupaHeksqXX8e5xQHsaL6brJqXJ7DWc="
+    },
+    {
+      "code": "abcd-efgh-jkol",
+      "plain": "ABCDEFGHJK01",
+      "card": false,
+      "nonce": "nLBB+ZW2IODEwkUuEw2bh/0RF727s0HUmC3MS3iM40Q=",
+      "key": "fbbb895862890512ee9c0bc353efd3d3ae363a3ca9a793d1c03040cba50a4264",
+      "phone": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+        "name": "Pocket \"phone\" \\ </script> \u0007 tab\t nl\n cr\r é 漢字 😀    lone \ud800 end \udc00  ",
+        "kind": "phone",
+        "icon": null,
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
+        "origin": null
+      },
+      "phoneCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000f0f1\",\"name\":\"Pocket \\\"phone\\\" \\\\ </script> \\u0007 tab\\t nl\\n cr\\r é 漢字 😀    lone \\ud800 end \\udc00  \",\"kind\":\"phone\",\"icon\":null,\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==\",\"origin\":null}",
+      "phoneProof": "apJUD1gS6GCO/nx6UUmUpZyNn0mIfS6S6VgNN/MuBgE=",
+      "host": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000d35c",
+        "name": "travel-laptop / ü",
+        "kind": "pc",
+        "icon": "laptop\u001f",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==",
+        "origin": "https://desk-pc.demo-net.ts.net:47811"
+      },
+      "hostCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000d35c\",\"name\":\"travel-laptop / ü\",\"kind\":\"pc\",\"icon\":\"laptop\\u001f\",\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==\",\"origin\":\"https://desk-pc.demo-net.ts.net:47811\"}",
+      "hostProof": "KVDpuX5KS2oNtzSmDw5WEedZNcacNZMkcMiAZyOiWpk="
+    },
+    {
+      "code": "W1XY-Z0AB-CDEF",
+      "plain": "W1XYZ0ABCDEF",
+      "card": false,
+      "nonce": "qnXAYqCZFjCNpJu4l0hWfszroGZ1DXMwZZS3UAZaU9Q=",
+      "key": "d48b8b1dcc777b9859ce1e756a6b34610b26bf8dd0dfd34cd840300d54ef6a28",
+      "phone": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+        "name": "pocket-phone",
+        "kind": "phone",
+        "icon": "phone",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
+        "origin": null
+      },
+      "phoneCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000f0f1\",\"name\":\"pocket-phone\",\"kind\":\"phone\",\"icon\":\"phone\",\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==\",\"origin\":null}",
+      "phoneProof": "G1wQpgfPj1FwOCH5c99Y7U6HgheZL4VFuAXL5CVQnUg=",
+      "host": {
+        "deviceId": "0a1b2c3d-0000-4000-8000-00000000d35c",
+        "name": "desk-pc",
+        "kind": "pc",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==",
+        "origin": "https://desk-pc.demo-net.ts.net:47811"
+      },
+      "hostCanonical": "{\"deviceId\":\"0a1b2c3d-0000-4000-8000-00000000d35c\",\"name\":\"desk-pc\",\"kind\":\"pc\",\"publicKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGLLux+ttVKOZ9Acxuddvmghvoh1a/DCmd6TU5I62uKq9wT9aGyEGAFfof/+DBJ3iwYtuHylcfnura3cMyBxN5g==\",\"origin\":\"https://desk-pc.demo-net.ts.net:47811\"}",
+      "hostProof": "M7nIjAMbF6CDbkKwIi9muKzyY/VHhLb5bN/vvEIsj9M="
+    }
+  ],
+  "names": [
+    {
+      "raw": "  Pocket\u0007 phone  ",
+      "name": "Pocket phone"
+    },
+    {
+      "raw": "　﻿Demo phone ",
+      "name": "Demo phone"
+    },
+    {
+      "raw": "",
+      "name": "Phone"
+    },
+    {
+      "raw": " \t\n ",
+      "name": "Phone"
+    },
+    {
+      "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 tail",
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "raw": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy 😀",
+      "name": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    {
+      "raw": "Pocket \"phone\" \\ é",
+      "name": "Pocket \"phone\" \\ é"
+    }
+  ],
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/device/ticket",
+      "time": 1798000611110,
+      "nonce": "DHeO2sA7MYHuc82bJWgNYQ",
+      "body": "{\"window\":\"main\",\"hostOrigin\":null}",
+      "phone": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+      "receiver": "0a1b2c3d-0000-4000-8000-00000000d35c",
+      "bodyHash": "b65338b62c2e17acc8b032471165044883cf3632bcb9dddeb4fb210bfafc471e",
+      "text": "harness-device-v1\nPOST\n/device/ticket\n1798000611110\nDHeO2sA7MYHuc82bJWgNYQ\nb65338b62c2e17acc8b032471165044883cf3632bcb9dddeb4fb210bfafc471e\n0a1b2c3d-0000-4000-8000-00000000d35c",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
+      "signature": "MEQCIAmnk+nb45UBcLJp4Lcw3V8lRVNOGnqaZ0vqCdFB1tzbAiA+jBODGG/MJswzvldgucEIdVQQ3f6BE3SuJxc/f8hLww=="
+    },
+    {
+      "method": "GET",
+      "path": "/device/alerts?cursor=abc%2F12",
+      "time": 1798000551352,
+      "nonce": "DlefaMpBeg9Cwu4ETBn9KQ",
+      "body": "",
+      "phone": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+      "receiver": "0a1b2c3d-0000-4000-8000-00000000d35c",
+      "bodyHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text": "harness-device-v1\nGET\n/device/alerts?cursor=abc%2F12\n1798000551352\nDlefaMpBeg9Cwu4ETBn9KQ\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n0a1b2c3d-0000-4000-8000-00000000d35c",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
+      "signature": "MEQCIFX2WCRv73FP/ELFiX3GP5XP43TgvTRMFTpuf+4NtOS2AiAI4oPZg80ezzhhEnAu6Cztnx1/FNKGhTDDC/278SeX+w=="
+    },
+    {
+      "method": "POST",
+      "path": "/device/ticket",
+      "time": 1798000864831,
+      "nonce": "mVr2Eguire8fIJ2e6lAkzQ",
+      "body": "{\"window\":\"main\",\"hostOrigin\":\"https://travel-laptop.demo-net.ts.net:47811\",\"note\":\"é /\"}",
+      "phone": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+      "receiver": "0a1b2c3d-0000-4000-8000-00000000d35c",
+      "bodyHash": "0a8c321b0fd9ee302780848bd8b9365d7ddaf2402b0b8790ade68735976d86a6",
+      "text": "harness-device-v1\nPOST\n/device/ticket\n1798000864831\nmVr2Eguire8fIJ2e6lAkzQ\n0a8c321b0fd9ee302780848bd8b9365d7ddaf2402b0b8790ade68735976d86a6\n0a1b2c3d-0000-4000-8000-00000000d35c",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
+      "signature": "MEUCICrFFXsotTr5sQ9bbxoVh3IUyIYIu4/4m11mPw6bloAWAiEA/6+qI28VZ/Fl5ld9I2pniwoOZ8a/2My+tS3fa80eAU4="
+    }
+  ]
+}

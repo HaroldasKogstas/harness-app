@@ -8,7 +8,7 @@ export type Drafts = {
 
 export function createDrafts(db: DatabaseSync): Drafts {
   const select = db.prepare('SELECT text, data FROM drafts WHERE owner = ?');
-  const upsert = db.prepare('INSERT INTO drafts (owner, text, data) VALUES (?, ?, ?) ON CONFLICT (owner) DO UPDATE SET text = excluded.text, data = excluded.data');
+  const upsert = db.prepare('INSERT INTO drafts (owner, text, data, saved_at) VALUES (?, ?, ?, ?) ON CONFLICT (owner) DO UPDATE SET text = excluded.text, data = excluded.data, saved_at = CASE WHEN drafts.text = excluded.text THEN drafts.saved_at ELSE excluded.saved_at END');
   return {
     load(owner) {
       const row = select.get(owner);
@@ -20,7 +20,7 @@ export function createDrafts(db: DatabaseSync): Drafts {
       return draftOf(String(row.text ?? ''));
     },
     save(owner, draft) {
-      upsert.run(owner, draftText(draft.parts), JSON.stringify(draft));
+      upsert.run(owner, draftText(draft.parts), JSON.stringify(draft), Date.now());
     },
   };
 }

@@ -6,7 +6,7 @@ import { mainWindow, terminalPageOf, type TabsState, type WindowPreset } from '@
 import { migrations } from './migrations.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 import { groupsOf, layoutOf } from '@harness/protocol/tab-groups';
-import { openTabs } from './tabs.ts';
+import { foreignTab, openTabs } from './tabs.ts';
 
 let tmp: string;
 let store: SideStore;
@@ -604,4 +604,87 @@ test('window presets: a preset opens a window with new Tab IDs, takes in a held 
   expect(tabs.panels(window)).toEqual({ sidebarHidden: true, railHidden: false, statusHidden: false, pageRailHidden: true });
   expect(tabs.openPreset(preset)).toBe(window);
   expect(tabs.snapshot(window)?.tabs.map((tab) => tab.page?.id ?? tab.sessionId)).toEqual(['session-b', 'git.main', 'terminal']);
+});
+
+test('a remote window keeps its own Tabs: no local window lists it, finds its Sessions, or gets its closed Tabs', () => {
+  const tabs = openTabs(store.db, clock);
+  tabs.openSession('session-a');
+  const remote = 'remote:travel-laptop:s-session-a';
+  tabs.touch(remote);
+  const own = tabs.window(remote);
+  own.openSession('session-a');
+  expect(sessionsOf(own.state())).toEqual(['session-a']);
+  expect(sessionsOf(tabs.state())).toEqual(['session-a']);
+  expect(tabs.windows()).toEqual([]);
+  own.openSession('session-b', { newTab: true });
+  const closing = own.state().tabs.find((tab) => tab.sessionId === 'session-b')?.id ?? '';
+  tabs.window(mainWindow).close(closing);
+  expect(own.state().tabs).toHaveLength(2);
+  own.close(closing);
+  expect(tabs.state().closed).toEqual([]);
+  expect(own.state().closed.map((tab) => tab.sessionId)).toEqual(['session-b']);
+  tabs.openSession('session-b');
+  expect(own.state().tabs).toHaveLength(1);
+  expect(tabs.toNewWindow(own.state().tabs[0]?.id ?? '')).toBeNull();
+  tabs.closeWindow(remote);
+  expect(tabs.state().closed).toEqual([]);
+  expect(tabs.state(remote).tabs).toEqual([]);
+});
+
+test('a remote window stays through a restart and goes after 30 days with no client', () => {
+  const day = 24 * 60 * 60 * 1000;
+  let at = 5 * day;
+  const tabs = openTabs(store.db, () => at);
+  const remote = 'remote:travel-laptop:p-git.main';
+  tabs.touch(remote);
+  tabs.window(remote).openPage({ id: 'git.main' });
+  at += 29 * day;
+  expect(openTabs(store.db, () => at).state(remote).tabs.map((tab) => tab.page?.id)).toEqual(['git.main']);
+  at += 2 * day;
+  const later = openTabs(store.db, () => at);
+  expect(later.state(remote).tabs).toEqual([]);
+  expect(later.state().tabs.map((tab) => tab.page?.id ?? null)).toEqual([null]);
+});
+
+test('open-remote opens a remote Tab once, and the same Device and Session again activates it', () => {
+  const tabs = openTabs(store.db, clock);
+  const state = { device: '6f1c2a90-3b4d-4e5f-8a7b-1c2d3e4f5a6b', view: 'session' as const, sessionId: 'session-x', title: 'Fix the build' };
+  tabs.openRemote(state);
+  tabs.newTab();
+  tabs.openRemote({ ...state, title: 'Other title' });
+  const now = tabs.state();
+  const remote = now.tabs.filter((tab) => tab.page?.id === 'remote');
+  expect(remote).toHaveLength(1);
+  expect(now.active).toBe(remote[0]?.id);
+  expect(remote[0]?.sessionId).toBeNull();
+  tabs.openRemote({ device: '6f1c2a90-3b4d-4e5f-8a7b-1c2d3e4f5a6b', view: 'page', page: 'git' });
+  expect(openTabs(store.db, clock).state().tabs.map((tab) => (tab.page?.state as { view?: string } | undefined)?.view ?? null)).toEqual([null, 'session', null, 'page']);
+});
+
+test('a second New Session open of the same Device with another folder activates its remote Tab with that folder, and one with no folder keeps it', () => {
+  const tabs = openTabs(store.db, clock);
+  const page = { device: '6f1c2a90-3b4d-4e5f-8a7b-1c2d3e4f5a6b', view: 'page' as const, page: 'new-session' };
+  tabs.openRemote({ ...page, folder: 'C:\\work\\demo' });
+  tabs.newTab();
+  tabs.openRemote({ ...page, folder: 'C:\\work\\demo-game' });
+  const folders = (): unknown[] => tabs.state().tabs.flatMap((tab) => (tab.page?.id === 'remote' ? [(tab.page.state as { folder?: string }).folder] : []));
+  expect(folders()).toEqual(['C:\\work\\demo-game']);
+  expect(tabs.state().tabs.find((tab) => tab.id === tabs.state().active)?.page?.id).toBe('remote');
+  tabs.openRemote(page);
+  expect(folders()).toEqual(['C:\\work\\demo-game']);
+});
+
+test('a message of a remote window that names a Tab or a Tab Draft of another window is foreign', () => {
+  const tabs = openTabs(store.db, clock);
+  const local = tabs.state().active;
+  const remote = 'remote:travel-laptop:main';
+  tabs.touch(remote);
+  const own = tabs.state(remote).active;
+  const draft = { parts: [{ kind: 'text' as const, text: 'Fix the build' }], cursor: 0 };
+  expect(foreignTab(tabs, { type: 'send-prompt', tab: local, draft }, remote)).toBe(true);
+  expect(foreignTab(tabs, { type: 'draft-load', owner: `tab:${local}` }, remote)).toBe(true);
+  expect(foreignTab(tabs, { type: 'tab-close', tab: own }, mainWindow)).toBe(true);
+  expect(foreignTab(tabs, { type: 'send-prompt', tab: own, draft }, remote)).toBe(false);
+  expect(foreignTab(tabs, { type: 'fork', source: 'session-a', start: { kind: 'end' }, tab: 'new' }, remote)).toBe(false);
+  expect(foreignTab(tabs, { type: 'tab-close', tab: local }, 'extra-window')).toBe(false);
 });

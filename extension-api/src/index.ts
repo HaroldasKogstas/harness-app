@@ -39,7 +39,7 @@ import type { DateRange, SearchFilters, SearchKind, SearchList, SearchListReques
 export { sentFiles, toolSummary } from '@harness/protocol/tools';
 export { colorsVersion, onColors } from '@harness/protocol/color-scheme';
 export { AgentSearchHit as AgentSearchHitSchema, AgentSearchRun as AgentSearchRunSchema, idleAgentSearch, type AgentSearch, type AgentSearchHit, type AgentSearchRun } from '@harness/protocol/agent-search';
-export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, rangeBounds, parseQuery, searchKinds, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
+export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, formSpans, rangeBounds, parseQuery, queryTerms, searchKinds, withoutTerms, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
 export type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet };
 import type { ChatTask, OpenAt, SubagentLane, ToolDetail, ToolFile, ToolResultPart } from '@harness/protocol/chat';
 import type { DiffCounts, DiffHunk, FileChange, SessionChanges, TurnChange } from '@harness/protocol/diffs';
@@ -120,11 +120,27 @@ export type Marks = {
 
 export type SearchProgress = { building: boolean; done: number; total: number; down?: boolean };
 
+export type DeviceSearchList = { results: SearchResult[]; total: number; weak: number; near: number; top: number | null; resultProjects: number };
+
+export type DeviceSearch = { state: 'ok'; list: DeviceSearchList } | { state: 'refused' | 'silent' | 'off' };
+
+export type PeerDevice = { deviceId: string; name: string; online: boolean };
+
 export type Search = {
   list(request: SearchListRequest): Promise<SearchList>;
+  device?(deviceId: string, request: SearchListRequest): Promise<DeviceSearch>;
   progress(): SearchProgress;
   subscribe(listener: (progress: SearchProgress) => void): () => void;
   onChange(listener: (sessions: readonly string[]) => void): () => void;
+};
+
+export type PromptPlace = 'sent' | 'tab' | 'closed-tab' | 'session' | 'stash' | 'kept';
+
+export type PromptRecord = { key: string; place: PromptPlace; text: string; sessionId: string | null; uuid: string | null; project: string | null; time: number | null; first: boolean };
+
+export type PromptRecords = {
+  list(): Promise<PromptRecord[]>;
+  subscribe(listener: () => void): () => void;
 };
 
 export type HarnessEvent = (
@@ -320,6 +336,9 @@ export type SystemStats = {
 export type ClaudeAskRequest = { folder: string; prompt: string; input: string };
 export type ClaudeAsk = { ask(request: ClaudeAskRequest): { done: Promise<{ text: string } | { error: string }>; cancel(): void } };
 
+export type PeerAlert = { device: string; deviceName: string; id: number; sessionId: string | null; name: string; project: string | null; kind: 'permission' | 'question' | 'plan' | 'finished' | 'error' | 'limit'; at: number; seen: boolean };
+export type PeerAlerts = { subscribe(listener: (alert: PeerAlert) => void): () => void };
+
 export type CoreServices = {
   transcripts: TranscriptReader;
   changes: Changes;
@@ -335,6 +354,7 @@ export type CoreServices = {
   away: Away;
   marks: Marks;
   search: Search;
+  prompts: PromptRecords;
   sessionFiles: { list(sessionId: string): Promise<SessionFiles>; copiedPart(sessionId: string): Promise<Array<{ from: string; name: string }>> };
   deletes: { plan(sessionIds: readonly string[], options?: { storage?: boolean }): Promise<DeletePlan>; run(sessionIds: readonly string[], options?: { storage?: boolean }): Promise<DeleteResult> };
   usage: Usage;
@@ -356,6 +376,7 @@ export type CoreServices = {
   claude: ClaudeAsk;
   agentSearch: AgentSearch;
   system: SystemStats;
+  peerAlerts: PeerAlerts;
 };
 
 export type DataSpec = { scope: 'session' | 'key' | 'all'; schema: z.ZodType };
@@ -513,6 +534,10 @@ export type UiApi<S = Shared> = {
   openMenu(menu: MenuSpec): void;
   openSession(sessionId: string, options?: OpenSessionOptions): void;
   openSessionMenu(sessionId: string, at: { x: number; y: number }): void;
+  openRemote(device: string, sessionId: string | null): void;
+  openRemoteSession(device: string, sessionId: string): void;
+  usePeerDevices(): readonly PeerDevice[];
+  DeviceIcon: ComponentType<{ device: string; className?: string }>;
   openNewSessionPage(options?: { folder?: string; text?: string; newTab?: boolean }): void;
   fork(sessionId: string, options?: ForkOptions): void;
   renameSession(sessionId: string, name: string): Promise<string | null>;

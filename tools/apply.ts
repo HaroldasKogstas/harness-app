@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readCurrent, writeCurrent } from '@harness/protocol/builds';
 import { loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import { awaitApplied, connectHost, type Applied } from '@harness/protocol/pipe-client';
+import { keepPhoneApp } from './android.ts';
 import { stopInsidePackage } from './app-package.ts';
 import { makeBuild, realSource } from './build.ts';
 
@@ -39,5 +40,7 @@ if (import.meta.main) {
   const { number } = await makeBuild(config.dataDir, realSource(), { publish: false });
   const { ok, text } = await applyOrMakeCurrent(config, number).catch((error: unknown) => ({ ok: false, text: error instanceof Error ? error.message : String(error) }));
   process.stdout.write(`${text}\n`);
+  const phone = ok ? keepPhoneApp(config.dataDir, process.env) : null;
+  if (phone !== null) process.stdout.write(`${phone}\n`);
   process.exit(ok ? 0 : 1);
 }

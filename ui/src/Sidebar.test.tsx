@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import type { ListedSession, MarksView, ProjectView, SessionState } from '@harness/protocol/sessions';
@@ -272,6 +272,14 @@ test('the default Flairs are Worktree, Origin, and Last activity; Project shows 
   expect(within(changed).queryByTestId('row-ago')).toBeNull();
 });
 
+test('a right press on a Session row keeps the focus where it is, so the focus never goes back into a remote frame while the menu of the row opens', () => {
+  renderSidebar({ sessions: [session('r1', 'Harness', 'Fix the build', 5)] });
+  const row = within(project('Harness')).getByRole('option');
+  const right = createEvent.mouseDown(row, { button: 2 });
+  fireEvent(row, right);
+  expect(right.defaultPrevented).toBe(true);
+});
+
 test('the row of an imported Session shows the Imported Flair after Created, and its switch hides it', () => {
   const sessions = [{ ...session('i1', 'Harness', 'From a bundle', 5), created: now - minute, imported: { at: now, file: 'a.zip', resumeFailed: null, engineVersion: null } }];
   renderSidebar({ sessions, view: view({ flairs: { created: true } }) });
@@ -412,6 +420,15 @@ test('in the None grouping, the unimportant rows sink to the end of the list in 
   expect(rowNames('All Sessions')).not.toContain('Chat view mockups');
 });
 
+test('the fold of the None grouping keeps its own state, apart from the No Project Module', () => {
+  const { onProjectView } = renderSidebar({ states: {}, held: new Map(), view: view({ grouping: 'none' }), projectViews: { '': { collapsed: false, more: false, fold: true } }, marks: marked({ a1: { pinned: false, unimportant: true, archived: false } }) });
+  const fold = within(project('All Sessions')).getByRole('button', { name: '1 unimportant' });
+  expect(fold.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(fold);
+  expect(onProjectView).toHaveBeenCalledTimes(1);
+  expect(onProjectView.mock.calls[0]?.[0]).not.toBe('');
+});
+
 test('a right-click on a Project header opens the Project menu', () => {
   const onProjectMenu = vi.fn();
   renderSidebar({ onProjectMenu });
@@ -517,4 +534,12 @@ test('the state filter lists only active or unread Sessions, keeps the open Sess
   expect(screen.getByTestId('filter-empty').textContent).toBe('No unread Session matches the filter.');
   rerender(tree('m1', { ...props.states, m0: idle }, { filterActive: true, filterUnread: true }));
   expect(shown()).toEqual(['Chat view mockups', 'Fix the build', 'Motor task 3']);
+});
+
+test('a row of a Session that is open elsewhere shows a lock, and its hover says App or CLI', () => {
+  renderSidebar({ elsewhere: { a1: { program: 'cli', status: 'idle', waitingFor: null }, a2: { program: 'app', status: 'busy', waitingFor: null } } });
+  const lockOf = (name: string) => within(screen.getByRole('option', { name: new RegExp(name) })).queryByTestId('lock-icon');
+  expect(lockOf('Chat view mockups')?.getAttribute('title')).toBe('CLI');
+  expect(lockOf('Fix the build')?.getAttribute('title')).toBe('App');
+  expect(lockOf('Old work')).toBeNull();
 });

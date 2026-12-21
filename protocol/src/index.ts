@@ -20,6 +20,8 @@ import type { ExplorerRequest } from './programs.ts';
 import type { WordCounts } from './usage.ts';
 import { DialogKind, type TerminalsState } from './terminals.ts';
 import { railColumnLimit, Shell } from './settings.ts';
+import { deviceClientMessages, type DeviceServerMessage, type RemoteWindowView } from './devices.ts';
+import { settingsCopyClientMessages, type SettingsCopyServerMessage } from './settings-copy.ts';
 
 export type RailState = { hidden: boolean; collapsed: string[]; width: number | null; sidebarWidth: number | null; sidebarHidden: boolean; statusHidden: boolean; pageHidden: boolean; parts: string[]; partsInLayout: boolean; columns: Array<number | null>; overlayWidth: number | null; heights: Record<string, number> };
 
@@ -89,6 +91,7 @@ export type ServerMessage =
       limits: LimitView[];
       statusLine: string[];
       settings: PageSettings;
+      settingsPicked?: string[];
       builds: BuildsView;
       terminals: TerminalsState;
       engineFacts: EngineFacts | null;
@@ -101,6 +104,7 @@ export type ServerMessage =
       remoteControl?: Record<string, RemoteControlView>;
       windows?: WindowInfo[];
       presets?: WindowPreset[];
+      remote?: RemoteWindowView;
     }
   | { type: 'windows'; windows: WindowInfo[] }
   | { type: 'window-front'; window: string }
@@ -148,7 +152,7 @@ export type ServerMessage =
   | { type: 'attached'; id: number; part: FilePart | null; error: string | null }
   | { type: 'session-rename-result'; sessionId: string; error: string | null }
   | { type: 'settings-notice'; notice: string | null }
-  | { type: 'settings'; settings: PageSettings }
+  | { type: 'settings'; settings: PageSettings; settingsPicked?: string[] }
   | { type: 'builds'; builds: BuildsView }
   | { type: 'terminals'; terminals: TerminalsState }
   | { type: 'engine-facts'; facts: EngineFacts }
@@ -177,7 +181,9 @@ export type ServerMessage =
   | { type: 'limit'; limit: LimitView }
   | LimitHitEvent
   | SessionStateEvent
-  | SessionListEvent;
+  | SessionListEvent
+  | DeviceServerMessage
+  | SettingsCopyServerMessage;
 
 export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('send-prompt'), tab: z.string().min(1), draft: Draft.refine((draft) => draftText(draft.parts).trim() !== '' || draft.parts.some((part) => part.kind === 'file')) }),
@@ -326,6 +332,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('terminal-busy'), id: z.number().int(), owners: z.array(z.string().min(1)) }),
   z.object({ type: z.literal('recent-commands'), folder: z.string().min(1) }),
   z.object({ type: z.literal('recent-command-remove'), folder: z.string().min(1), command: z.string().min(1) }),
+  ...deviceClientMessages,
+  ...settingsCopyClientMessages,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessage>;

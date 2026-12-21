@@ -77,3 +77,24 @@ test('an Other answer comes back into the Prompt box with the cursor at its end,
 
   expect(answers).toEqual([{ answers: { 'Which file?': 'abc', 'Which checks?': 'lint, xyz' } }]);
 });
+
+test('in shell mode a number key types into the Prompt box and does not pick a card answer, because the box holds the ! of a shell command', async () => {
+  const answers: WaitAnswer[] = [];
+  const handlers: { current: CardHandlers | null } = { current: null };
+  const permission = { kind: 'permission' as const, id: 'toolu_shell_digit', tool: 'Bash', target: 'npm run build', input: { command: 'npm run build' }, reason: null };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <DockedArea card={<WaitCard wait={permission} project="demo" onAnswer={(answer) => answers.push(answer)} />} handlers={handlers}>
+        <PromptBox draft={{ parts: [], cursor: 0 }} card running onSend={() => {}} onSave={() => {}} />
+      </DockedArea>
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+
+  box.focus();
+  await userEvent.keyboard('!');
+  expect(screen.getByTestId('shell-label')).toBeDefined();
+  await userEvent.keyboard('1');
+  expect(answers).toEqual([]);
+  expect(box.textContent).toBe('1');
+});

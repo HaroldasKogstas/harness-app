@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { z } from '@harness/extension-api';
 import { commandLine, defaultFlowConfig, flowFinishSteps, flowInitSteps, flowStartSteps, leanSteps, type FlowConfig, type FlowKind } from '../../shared.ts';
 import type { GitUi, RegionProps } from '../Page.tsx';
@@ -11,6 +11,23 @@ export type LeanStep = 'start' | 'sync' | 'finish';
 
 const kindLabels: Record<Kind, string> = { feature: 'Feature', release: 'Release', hotfix: 'Hotfix' };
 const nameLabels: Record<Kind, string> = { feature: 'Name', release: 'Version', hotfix: 'Version' };
+
+function useCommitCount(api: GitUi, repo: string, from: string, to: string | null): number | null {
+  const [found, setFound] = useState<{ key: string; count: number | null } | null>(null);
+  const key = to === null ? '' : `${from}..${to}`;
+  useEffect(() => {
+    if (to === null) return;
+    let live = true;
+    api.call('commitCount', { repo, from, to }).then(
+      (count) => live && setFound({ key, count }),
+      () => live && setFound({ key, count: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, repo, key]);
+  return found?.key === key ? found.count : null;
+}
 
 function Row({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
@@ -100,11 +117,12 @@ export function FlowFinishDialog({ region, kind, name: first, onClose }: { regio
   const [finish, setFinish] = useSettingChoice(api, 'gitFlow');
   const [picked, setPicked] = useState<string | null>(first);
   const [message, setMessage] = useState('');
-  if (config === null) return <GitDialog api={api} repo={repo} title="Finish" command="" confirm="Finish" off="Git flow is not on." onRun={async () => null} onClose={onClose} />;
-  const names = (branches ?? []).filter((branch) => branch.startsWith(config[kind]) && branch.length > config[kind].length).map((branch) => branch.slice(config[kind].length));
+  const names = config === null ? [] : (branches ?? []).filter((branch) => branch.startsWith(config[kind]) && branch.length > config[kind].length).map((branch) => branch.slice(config[kind].length));
   const name = picked ?? names[0] ?? null;
+  const featureCommits = useCommitCount(api, repo, config?.develop ?? '', kind === 'feature' && config !== null && name !== null ? `${config.feature}${name}` : null);
+  if (config === null) return <GitDialog api={api} repo={repo} title="Finish" command="" confirm="Finish" off="Git flow is not on." onRun={async () => null} onClose={onClose} />;
   const tagged = kind !== 'feature';
-  const steps = name === null ? [] : flowFinishSteps(config, kind, name, finish, message);
+  const steps = name === null ? [] : flowFinishSteps(config, kind, name, finish, message, featureCommits);
   return (
     <GitDialog
       api={api}
@@ -132,9 +150,11 @@ export function FlowFinishDialog({ region, kind, name: first, onClose }: { regio
             Rebase on {config.develop} first
           </api.Checkbox>
         )}
-        <api.Checkbox checked={finish.noFastForward} onChange={(noFastForward) => setFinish({ ...finish, noFastForward })}>
-          No fast-forward (always a merge commit)
-        </api.Checkbox>
+        {!tagged && (
+          <api.Checkbox checked={finish.noFastForward} onChange={(noFastForward) => setFinish({ ...finish, noFastForward })}>
+            No fast-forward (always a merge commit)
+          </api.Checkbox>
+        )}
         {tagged && (
           <api.Checkbox checked={finish.mergeReleaseBack} onChange={(mergeReleaseBack) => setFinish({ ...finish, mergeReleaseBack })}>
             Back merge {config.main} into {config.develop}
@@ -159,7 +179,8 @@ export function LeanDialog({ region, step, onClose }: { region: RegionProps; ste
   const main = target ?? saved ?? guessMain(branches ?? []);
   const others = (branches ?? []).filter((branch) => branch !== main);
   const branch = step === 'start' ? (name ?? '').trim().replace(/\s+/g, space) : (name ?? (head !== main ? head : null) ?? others[0] ?? '');
-  const steps = leanSteps(step, branch === '' ? '<name>' : branch, main, noFf, deleteBranch);
+  const branchCommits = useCommitCount(api, repo, main, step === 'finish' && branch !== '' ? branch : null);
+  const steps = leanSteps(step, branch === '' ? '<name>' : branch, main, noFf, deleteBranch, branchCommits);
   const titles: Record<LeanStep, string> = { start: 'Start a branch', sync: `Sync with ${main}`, finish: `Finish into ${main}` };
   const run = async () => {
     if (main !== saved) await api.call('setRepoSettings', { repo, leanTarget: main });

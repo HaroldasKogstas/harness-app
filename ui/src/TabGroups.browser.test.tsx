@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import './index.css';
 import type { SplitNode } from '@harness/protocol/tab-groups';
 import type { Tab } from '@harness/protocol/tabs';
@@ -64,4 +64,18 @@ test('a drop on the empty part of the top band of another Tab group moves the Ta
   expect(onPlace).toHaveBeenCalledWith('a', { group: 'g2', index: 2 });
   await new Promise((done) => setTimeout(done, 400));
   expect(onDragOut).not.toHaveBeenCalled();
+});
+
+test('fast Arrow presses on a focused divider add up before the engine server answers', async () => {
+  await page.viewport(1600, 800);
+  const onResize = vi.fn();
+  render(
+    <div style={{ display: 'flex', width: 1600, height: 800 }}>
+      <SplitArea layout={layout} focus="g1" strip={() => null} render={() => <div className="flex-1" />} railAfter={() => 0} onPlace={vi.fn()} onResize={onResize} onFocus={vi.fn()} />
+    </div>,
+  );
+  const divider = screen.getByRole('separator', { name: 'Tab group size' });
+  divider.focus();
+  await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
+  expect(onResize.mock.calls.map(([, ratio]) => Math.round((ratio as number) * 100))).toEqual([52, 54, 56]);
 });

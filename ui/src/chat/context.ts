@@ -46,10 +46,13 @@ export type ChatActions = {
 
 export const ChatContext = createContext<ChatActions>({ output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal', page: () => {} });
 
-export function useSessionLink(): (sessionId: string, at?: OpenAt) => { onClick(event: MouseEvent): void; onAuxClick(event: MouseEvent): void; onContextMenu(event: MouseEvent): void } {
+export function useSessionLink(): (sessionId: string, at?: OpenAt) => { onClick(event: MouseEvent): void; onMouseDown(event: MouseEvent): void; onAuxClick(event: MouseEvent): void; onContextMenu(event: MouseEvent): void } {
   const { openSession, sessionMenu } = useContext(ChatContext);
   return (sessionId, at) => ({
     onClick: (event) => openSession(sessionId, { newTab: event.ctrlKey, ...(at === undefined ? {} : { at }) }),
+    onMouseDown: (event) => {
+      if (event.button === 1) event.preventDefault();
+    },
     onAuxClick: (event) => {
       if (event.button === 1) openSession(sessionId, { newTab: true, ...(at === undefined ? {} : { at }) });
     },

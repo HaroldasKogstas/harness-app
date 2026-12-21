@@ -10,8 +10,8 @@ export function createPick(git: GitServer): PickPart {
     data: {},
     actions: {
       cherryPick: ({ repo, shas, origin, noCommit, parent, expect }) =>
-        git.queue.runOperation(repo, { kind: 'cherryPick', title: s3Titles.cherryPick, network: false, expect, steps: [{ args: ['cherry-pick', ...(origin ? ['-x'] : []), ...(noCommit ? ['--no-commit'] : []), ...parentArgs(parent), ...shas] }] }),
-      revert: ({ repo, sha, noCommit, parent, expect }) => git.queue.runOperation(repo, { kind: 'revert', title: s3Titles.revert, network: false, expect, steps: [{ args: ['revert', '--no-edit', ...(noCommit ? ['--no-commit'] : []), ...parentArgs(parent), sha] }] }),
+        git.queue.runOperation(repo, { kind: 'cherryPick', title: s3Titles.cherryPick, network: false, expect, steps: [{ args: ['cherry-pick', ...(origin ? ['-x'] : []), ...(noCommit ? ['--no-commit'] : []), ...parentArgs(parent), '--end-of-options', ...shas] }] }),
+      revert: ({ repo, sha, noCommit, parent, expect }) => git.queue.runOperation(repo, { kind: 'revert', title: s3Titles.revert, network: false, expect, steps: [{ args: ['revert', '--no-edit', ...(noCommit ? ['--no-commit'] : []), ...parentArgs(parent), '--end-of-options', sha] }] }),
     },
   };
 }

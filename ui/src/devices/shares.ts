@@ -1,0 +1,34 @@
+import { shareClasses, shareNames, sharesFor, type DeviceKind, type ShareClass, type Shares } from '@harness/protocol/devices';
+
+export const shareTexts: Record<ShareClass, { name: string; line: string }> = {
+  sessions: { name: shareNames.sessions, line: 'See the Sessions, the Projects, and the chats. A remote window needs it.' },
+  control: { name: shareNames.control, line: 'Send Prompts and answers. Start, stop, rename, fork, and delete Sessions. This gives full access to this PC: an agent that gets a Prompt can read each file and run each command.' },
+  terminal: { name: shareNames.terminal, line: 'Open Terminal Tabs and run shell commands directly.' },
+  git: { name: shareNames.git, line: 'Use the Git page. This can change the files of the Projects: checkout, pull, and discard.' },
+  files: { name: shareNames.files, line: 'See file and picture previews, and attach files.' },
+  search: { name: shareNames.search, line: 'Search the Sessions.' },
+  stats: { name: shareNames.stats, line: 'See the usage, the limits, and the Stats page.' },
+  settings: { name: shareNames.settings, line: 'Read and change the settings.' },
+  prompts: { name: shareNames.prompts, line: 'Get the Drafts and the Prompt history for Arrow Up.' },
+  plugins: { name: shareNames.plugins, line: 'See and use the plugins, skills, MCP servers, and commands.' },
+  devices: { name: shareNames.devices, line: 'Approve, remove, and rename Devices. Off for a phone until you turn it on.' },
+};
+
+export const kindDefault = (share: ShareClass, kind: DeviceKind): boolean => !(share === 'devices' && kind === 'phone');
+
+export const globalShare = (shares: Shares, share: ShareClass): boolean => shares[share] ?? true;
+
+export const deviceShare = (global: Shares, own: Shares | null, kind: DeviceKind, share: ShareClass): boolean => sharesFor(kind, global, own)[share];
+
+export function changedShares(global: Shares, own: Shares | null, kind: DeviceKind, share: ShareClass, on: boolean): Shares | null {
+  const next: Shares = { ...own };
+  if (on === (globalShare(global, share) && kindDefault(share, kind))) delete next[share];
+  else next[share] = on;
+  return Object.keys(next).length === 0 ? null : next;
+}
+
+export const offShares = (global: Shares, own: Shares | null, kind: DeviceKind): ShareClass[] => shareClasses.filter((share) => !deviceShare(global, own, kind, share));
+
+export const differing = (own: Shares | null): ShareClass[] => shareClasses.filter((share) => own?.[share] !== undefined);
+
+export const deviceSettingNames = ['Devices', 'Device link', 'Device name', 'Device icon', 'Shares', 'Arrow Up shows the Prompts of my other Devices', 'Alerts from the other Devices', ...shareClasses.map((share) => shareTexts[share].name)];

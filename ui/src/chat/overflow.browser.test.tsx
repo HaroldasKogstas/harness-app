@@ -96,7 +96,7 @@ test('a text with 30 lines, with tabs, or with 5000 characters and no space neve
     scroll: () => {},
     watch(_sessionId: string, next: (update: ChatUpdate) => void) {
       listener = next;
-      return { stop: () => {}, load: () => {}, find: async () => [] };
+      return { stop: () => {}, load: () => {}, find: async () => [], jump: () => {} };
     },
   };
   const rows = nasty.flatMap(rowsOf);

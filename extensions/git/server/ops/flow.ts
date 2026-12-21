@@ -1,6 +1,7 @@
 import type { z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
 import { defaultFlowConfig, flowFinishSteps, flowInitSteps, flowKindOf, flowRemoveSteps, flowStartSteps, s4Titles, type FlowConfig, type GitPart, type Step } from '../../shared.ts';
+import { commitsBetween } from './lean.ts';
 
 export type FlowPart = GitPart<'flowState', 'flow'>;
 
@@ -92,7 +93,8 @@ export function createFlow(git: GitServer): FlowPart {
         const current = flowKindOf(config, await currentBranch(repo));
         const target = name?.trim() || (current?.kind === kind ? current.name : '');
         if (target === '') throw new Error(`Name the ${kind} to finish.`);
-        const steps = flowFinishSteps(config, kind, target, finish ?? git.api.settings.get('gitFlow'), tagMessage ?? null);
+        const featureCommits = kind === 'feature' ? await commitsBetween(git, folderOf(repo), config.develop, `${config.feature}${target}`) : null;
+        const steps = flowFinishSteps(config, kind, target, finish ?? git.api.settings.get('gitFlow'), tagMessage ?? null, featureCommits);
         if (!(await branchExists(repo, `${config[kind]}${target}`))) throw new Error(`The branch ${config[kind]}${target} is not there.`);
         return run(repo, `${s4Titles.flow}: finish ${kind} ${target}`, steps);
       },

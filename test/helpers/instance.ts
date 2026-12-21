@@ -31,6 +31,7 @@ export type TestInstance = {
   dataDir: string;
   claudeDir: string;
   port: number;
+  devicePort: number;
   pipeName: string;
   env: Record<string, string>;
   token(): string;
@@ -42,7 +43,7 @@ export type TestInstance = {
   dispose(): void;
 };
 
-const reservedPorts = [47800, 8765];
+const reservedPorts = [47800, 8765, 47810, 47811];
 
 async function freePort(): Promise<number> {
   for (;;) {
@@ -63,6 +64,7 @@ export async function createTestInstance(options: { claudeFolder?: string; setti
   const dataDir = path.join(root, 'data');
   const claudeDir = options.claudeFolder ?? path.join(root, 'claude');
   const port = await freePort();
+  const devicePort = await freePort();
   const pipeName = `\\\\.\\pipe\\harness-test-${randomUUID()}`;
   const appData = path.join(root, 'appdata');
   const localAppData = path.join(root, 'localappdata');
@@ -75,7 +77,7 @@ export async function createTestInstance(options: { claudeFolder?: string; setti
   fs.mkdirSync(temp);
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = Fixture Author\n\temail = fixture@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n');
-  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ port, pipeName, claudeFolder: claudeDir, ...options.settings }));
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ port, pipeName, claudeFolder: claudeDir, devicePort, ...options.settings }));
   const token = (): string => fs.readFileSync(path.join(dataDir, 'token'), 'utf8').trim();
   const ownHome: Record<string, string> = options.claudeFolder === undefined ? { USERPROFILE: home, HOME: home } : {};
   const env = { HARNESS_DATA_DIR: dataDir, APPDATA: appData, LOCALAPPDATA: localAppData, TEMP: temp, ...ownHome };
@@ -83,6 +85,7 @@ export async function createTestInstance(options: { claudeFolder?: string; setti
     dataDir,
     claudeDir,
     port,
+    devicePort,
     pipeName,
     env,
     token,

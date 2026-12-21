@@ -52,7 +52,7 @@ test('the sample Extension shows its Modules and its page, its action runs, the 
 
     await expect(harness.page.getByTestId('sidebar').getByRole('region', { name: 'Broken' })).toBeVisible();
     await expect(harness.page.getByRole('region', { name: /^Sample/ })).toHaveCount(0);
-    await expect(harness.page.getByTestId('page-buttons').getByRole('button')).toHaveText(['Session', 'Git', /^Inbox/, 'Stats', 'Storage', 'Broken', 'Agents', '']);
+    await expect(harness.page.getByTestId('page-buttons').getByRole('button')).toHaveText(['Session', 'Git', /^Inbox/, 'Stats', 'Storage', 'Broken', 'Agents', '', '']);
   } finally {
     await harness.close();
     instance.dispose();

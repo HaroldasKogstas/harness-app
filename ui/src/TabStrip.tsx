@@ -293,7 +293,7 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
   const row = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const [form, setForm] = useState<TabForm>('expanded');
-  const [held, setHeld] = useState<{ id: string; width: number } | null>(null);
+  const [held, setHeld] = useState<{ id: string; width: number; form: TabForm; label: string } | null>(null);
   const [more, setMore] = useState<More>({ left: false, right: false });
   const drop = useTabDrop();
   const readMore = useCallback(() => {
@@ -312,8 +312,11 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
   useEffect(() => {
     const element = row.current;
     if (element === null || typeof ResizeObserver === 'undefined') return;
+    let width = element.clientWidth;
     const observer = new ResizeObserver(() => {
       if (tabDrop.get() === null) setForm(measureForm(element));
+      if (element.clientWidth < width) element.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      width = element.clientWidth;
       readMore();
     });
     observer.observe(element);
@@ -356,6 +359,7 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
           const moving = drop?.tab === tab.id;
           const before = !moving && others++ === slotAt;
           const frame = tabFrame({ active, focused, locked, label });
+          const hold = held !== null && held.id === tab.id && held.form === form && held.label === JSON.stringify(label);
           return (
             <Fragment key={tab.id}>
               {before && dropSlot}
@@ -365,12 +369,14 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
                 data-testid="tab"
                 data-tab={tab.id}
                 {...frame}
-                style={moving ? { ...frame.style, ...hiddenTab } : held?.id === tab.id ? { ...frame.style, width: held.width, minWidth: 0, maxWidth: 'none', flex: 'none' } : frame.style}
+                data-held={hold || undefined}
+                style={moving ? { ...frame.style, ...hiddenTab } : hold ? ({ ...frame.style, '--held-width': `${held.width}px` } as CSSProperties) : frame.style}
                 draggable
-                onMouseEnter={(event) => setHeld({ id: tab.id, width: event.currentTarget.getBoundingClientRect().width })}
+                onMouseEnter={(event) => setHeld({ id: tab.id, width: event.currentTarget.getBoundingClientRect().width, form, label: JSON.stringify(label) })}
                 onMouseLeave={() => setHeld(null)}
                 onMouseDown={(event) => {
                   if (event.button === 0) onActivate(tab.id);
+                  if (event.button === 1) event.preventDefault();
                 }}
                 onAuxClick={(event) => {
                   if (event.button === 1) onClose(tab.id);
@@ -379,7 +385,9 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
                   event.preventDefault();
                   onMenu(tab.id, { x: event.clientX, y: event.clientY });
                 }}
-                onDoubleClick={() => onEdit(tab.id)}
+                onDoubleClick={(event) => {
+                  if (!(event.target instanceof Element && event.target.closest('button') !== null)) onEdit(tab.id);
+                }}
                 onDragStart={(event) => {
                   setHeld(null);
                   event.dataTransfer.setData(dragType, tab.id);

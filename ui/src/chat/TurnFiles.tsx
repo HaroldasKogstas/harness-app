@@ -2,6 +2,7 @@ import { useContext, useEffect, useState, type CSSProperties } from 'react';
 import type { ChatFile } from '@harness/protocol/chat';
 import { bridge } from '../bridge.ts';
 import { useKeyPart } from '../keys.tsx';
+import { showsKind } from '../remote/access.ts';
 import { ChatContext } from './context.ts';
 import { openImages } from './previews.tsx';
 
@@ -103,7 +104,7 @@ export function TurnFiles({ files }: { files: readonly ChatFile[] }) {
           <div key={file.path} data-testid="turn-file-card" className={`flex items-center gap-2.5 rounded-[3px] border border-line2 bg-field p-2 text-[12.5px] ${file.exists ? '' : 'opacity-50'}`}>
             <b className="min-w-0 flex-1 truncate font-semibold text-text">{file.name}</b>
             <span className="font-mono text-[11px] text-faint">{file.exists ? sizeText(file.size) : 'Not found'}</span>
-            {file.exists && (
+            {file.exists && showsKind('path-action') && (
               <>
                 <button type="button" onClick={() => actions?.open(file.path)} className="btn btn-secondary">
                   Open

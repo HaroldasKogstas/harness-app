@@ -163,7 +163,7 @@ test('the ways in open the Repo of the Session folder, and with no folder they o
   expect(openPage).toHaveBeenLastCalledWith('git.main', { state: { repo: null, name: null, view: 'commits', commit: null, commits: [] } });
 });
 
-test('the Git settings section writes a changed setting and removes a setting that is back at its default', () => {
+test('the Git settings section writes each pick, also a pick that equals the default', () => {
   const { api, setSetting } = fakeApi({ commitOrder: 'topo' });
   const half = definition.setup(api);
   const Section = half.settings?.component as () => React.JSX.Element;
@@ -173,7 +173,7 @@ test('the Git settings section writes a changed setting and removes a setting th
   fireEvent.change(screen.getByLabelText('Font size of code (px)'), { target: { value: '15' } });
   fireEvent.change(screen.getByLabelText('Font size of code (px)'), { target: { value: '99' } });
   expect(setSetting.mock.calls).toEqual([
-    ['commitOrder', undefined],
+    ['commitOrder', 'date'],
     ['syntaxColors', false],
     ['diffFontSize', 15],
   ]);

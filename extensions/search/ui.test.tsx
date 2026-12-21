@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { PageProps, SearchList, SearchResult, UiApi } from '@harness/extension-api';
-import { defaultChoices, type shared } from './shared.ts';
-import definition, { marksOf, pickScope, searchDelayMs, searchingAfterMs } from './ui.tsx';
+import { defaultChoices, upgraded, type shared } from './shared.ts';
+import definition, { askAtOnce, marksOf, pickScope, searchDelayMs, searchingAfterMs } from './ui.tsx';
 
 afterEach(() => {
   cleanup();
@@ -58,6 +58,8 @@ function setup({ list = { results: [result('s1')], total: 1, resultProjects: 1, 
     Spinner: () => <span data-testid="spinner" />,
     Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
     GlyphWater: () => null,
+    ModelChips: () => <span data-testid="model-chips" />,
+    usePeerDevices: () => [],
   } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
   const Page = half.pages?.[0]?.component as (props: PageProps) => React.JSX.Element;
@@ -375,4 +377,38 @@ test('a failed search shows its error and no Searching wait', async () => {
   expect(screen.getByRole('alert').textContent).toBe('The search failed: made-up search error');
   await new Promise((resolve) => setTimeout(resolve, searchingAfterMs + 20));
   expect(screen.queryByTestId('searching')).toBeNull();
+});
+
+test('Ask an agent asks the text of the search box at once, but not again while the same ask runs or after it found its answer', () => {
+  const idle = { state: 'idle' as const, prompt: '' };
+  expect(askAtOnce({ main: ' fix the build ', name: 'demo' }, idle)).toEqual({ ask: 'fix the build', find: true });
+  expect(askAtOnce({ main: '', name: 'demo' }, idle)).toEqual({ ask: 'demo', find: true });
+  expect(askAtOnce({ main: '', name: ' ' }, idle)).toEqual({ find: false });
+  expect(askAtOnce({ main: 'fix the build', name: '' }, { state: 'running', prompt: 'fix the build' })).toEqual({ ask: 'fix the build', find: false });
+  expect(askAtOnce({ main: 'fix the build', name: '' }, { state: 'done', prompt: 'fix the build' })).toEqual({ ask: 'fix the build', find: false });
+  expect(askAtOnce({ main: 'fix the build', name: '' }, { state: 'failed', prompt: 'fix the build' })).toEqual({ ask: 'fix the build', find: true });
+  expect(askAtOnce({ main: 'new words', name: '' }, { state: 'done', prompt: 'old words' })).toEqual({ ask: 'new words', find: true });
+});
+
+test('a stored sort by date becomes Best match one time, also after the Match sort of batch 14, and a pick after that stays', () => {
+  const { best: _, ...old } = defaultChoices;
+  expect(upgraded({ ...old, sort: 'activity', ranked: true })).toMatchObject({ sort: 'match', ranked: true, best: true });
+  expect(upgraded({ ...old, sort: 'activity', reversed: true }).sort).toBe('activity');
+  expect(upgraded({ ...old, sort: 'hits' }).sort).toBe('hits');
+  expect(upgraded({ ...old, sort: 'activity', best: true }).sort).toBe('activity');
+  expect(marksOf('We painted it', ['painting'], ['paint'])).toEqual([[3, 10]]);
+});
+
+test('the weak matches show under a row with their count, the typo words show in the count line, and Fix typos turns them off', async () => {
+  const { calls } = setup({ list: { results: [result('s1'), result('s2', { weak: true }), result('s3', { weak: true })], total: 3, weak: 2, typos: [{ term: 'recieve', words: ['receive'] }], resultProjects: 1, part: 0, projects: [] } });
+  await flush();
+  const rows = screen.getAllByRole('row').map((row) => row.dataset.session ?? row.dataset.testid);
+  expect(rows.slice(1)).toEqual(['s1', 'weak-row', 's2', 's3']);
+  expect(screen.getByTestId('weak-row').textContent).toBe('2 weak matches: the terms are far apart, only in tool calls or tool output, or only inside longer words');
+  expect(screen.getByTestId('typo-line').textContent).toBe(' · "recieve" also finds "receive"');
+  expect(screen.getByRole('button', { name: /^Best match/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Fix typos' }));
+  await flush();
+  expect(calls.filter(([action]) => action === 'list').at(-1)?.[1]).toMatchObject({ query: { typos: false } });
+  expect(calls.filter(([action]) => action === 'remember').at(-1)?.[1]).toMatchObject({ typos: false, best: true });
 });

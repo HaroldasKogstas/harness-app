@@ -6,6 +6,7 @@ export type SessionKeys = {
   activity(session: ListedSession): number | null;
   length(session: ListedSession): number;
   viewed(session: ListedSession): number | null;
+  device?(session: ListedSession): number;
 };
 
 export const rowName = (session: ListedSession): string => session.name ?? session.sessionId.slice(0, 8);
@@ -44,13 +45,34 @@ export function compareSessions(sort: SessionSort, keys: SessionKeys): (a: Liste
     if (left === null || right === null) return left === right ? 0 : left === null ? 1 : -1;
     return sign * (left - right);
   };
+  const device = keys.device ?? (() => 0);
+  const newest = (a: ListedSession, b: ListedSession): number => {
+    const left = keys.activity(a);
+    const right = keys.activity(b);
+    return left === null || right === null ? (left === right ? 0 : left === null ? 1 : -1) : right - left;
+  };
   const main =
     sort.by === 'name'
       ? (a: ListedSession, b: ListedSession) => sign * byText(rowName(a), rowName(b))
       : sort.by === 'length'
         ? (a: ListedSession, b: ListedSession) => sign * (keys.length(a) - keys.length(b))
-        : time(sort.by === 'created' ? (session) => session.created : sort.by === 'viewed' ? keys.viewed : keys.activity);
+        : sort.by === 'device'
+          ? (a: ListedSession, b: ListedSession) => sign * (device(a) - device(b)) || newest(a, b)
+          : time(sort.by === 'created' ? (session) => session.created : sort.by === 'viewed' ? keys.viewed : keys.activity);
   return (a, b) => main(a, b) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
+}
+
+export function deviceSections<D extends { id: string; name: string }>(sessions: readonly ListedSession[], deviceOf: (session: ListedSession) => string | null, own: D, others: readonly D[]): Array<{ device: D; sessions: ListedSession[] }> {
+  const known = new Map(others.map((device) => [device.id, device]));
+  const mine: ListedSession[] = [];
+  const byDevice = new Map<string, ListedSession[]>();
+  for (const session of sessions) {
+    const id = deviceOf(session);
+    if (id === null || !known.has(id)) mine.push(session);
+    else byDevice.set(id, [...(byDevice.get(id) ?? []), session]);
+  }
+  const rest = [...known.values()].filter((device) => byDevice.has(device.id)).sort((a, b) => byText(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return [...(mine.length === 0 ? [] : [{ device: own, sessions: mine }]), ...rest.map((device) => ({ device, sessions: byDevice.get(device.id) ?? [] }))];
 }
 
 export function sortProjects<G extends { path: string; name: string; newest: number }>(groups: readonly G[], sort: 'name' | 'activity' | 'drag', positions: Readonly<Record<string, number>>): G[] {

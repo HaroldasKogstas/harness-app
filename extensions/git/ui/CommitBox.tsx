@@ -14,6 +14,8 @@ type Draft = { subject: string; description: string; amend: boolean };
 type Active = { focus(): void; setMessage(subject: string, description: string): void };
 
 let active: Active | null = null;
+const saving = new Map<string, Draft>();
+const lastSent = new Map<string, Draft>();
 let focusOnMount = false;
 
 export function focusCommitSubject(): void {
@@ -113,7 +115,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const spellSetting = api.useSetting('commitSpellCheck');
   const pushOnCommit = api.useSetting('pushOnCommit');
   const spellCheck = api.useSpellCheck() && spellSetting;
-  const [draft, setDraft] = useState<Draft>({ subject: '', description: '', amend: false });
+  const [draft, setDraft] = useState<Draft>(() => lastSent.get(repo) ?? { subject: '', description: '', amend: false });
   const [noVerify, setNoVerify] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<GitOperationView | null>(null);
@@ -121,6 +123,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const [caret, setCaret] = useState<number | null>(null);
   const [pick, setPick] = useState(0);
   const pending = useRef(false);
+  const peeked = useRef(box);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const beforeAmend = useRef<Draft | null>(null);
   const subjectField = useRef<HTMLInputElement>(null);
@@ -128,7 +131,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (box == null || pending.current) return;
+    if (box == null || pending.current || saving.has(repo) || (box === peeked.current && lastSent.has(repo))) return;
     setDraft({ subject: box.subject, description: box.description, amend: box.amend });
   }, [box]);
 
@@ -136,7 +139,14 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
     pending.current = false;
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
-    void api.call('setDraft', { repo, ...next }).catch(() => null);
+    saving.set(repo, next);
+    lastSent.set(repo, next);
+    void api
+      .call('setDraft', { repo, ...next })
+      .catch(() => null)
+      .finally(() => {
+        if (saving.get(repo) === next) saving.delete(repo);
+      });
   };
 
   const latestDraft = useRef(draft);
@@ -207,6 +217,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
       }
       beforeAmend.current = null;
       const cleared = { subject: '', description: '', amend: false };
+      lastSent.set(repo, cleared);
       latestDraft.current = cleared;
       setDraft(cleared);
       setCommitted({ was: last?.sha ?? null, last: { sha: '', subject: sent.subject, description: sent.description, pushed: push || pushOnCommit } });

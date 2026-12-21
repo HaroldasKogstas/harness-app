@@ -18,6 +18,8 @@ export async function sendPhrases(checkout: string, env: Record<string, string |
   }
   if (phrases === undefined) return { ok: true, text: `${settingsFile} has no activityPhrases, so your list is the default list. Nothing to commit.` };
   if (!Array.isArray(phrases) || !phrases.every((phrase) => typeof phrase === 'string')) return { ok: false, text: `activityPhrases in ${settingsFile} is not a list of strings.` };
+  const branch = await git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (branch.output !== 'master') return { ok: false, text: `The default list lives on master of the private repo, and this checkout is on ${branch.output}. A commit here would stop the updates of this copy, so nothing is committed.` };
   const file = path.join(checkout, phrasesFile);
   const before = fs.readFileSync(file, 'utf8');
   const text = phrasesText(phrases);

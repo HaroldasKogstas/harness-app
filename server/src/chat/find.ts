@@ -1,5 +1,5 @@
 import type { ChatRow, FindHit, WorkItem } from '@harness/protocol/chat';
-import { parseQuery, searchKinds, type SearchHit, type SearchQuery } from '@harness/protocol/search';
+import { formSpans, queryTerms, searchKinds, type QueryTerm, type SearchHit, type SearchQuery } from '@harness/protocol/search';
 import type { ChatTarget } from './model.ts';
 
 export type FindSearch = { searchSession(session: string, query: SearchQuery): Promise<SearchHit[]> };
@@ -44,15 +44,16 @@ function walk(rows: readonly ChatRow[], targets: ReadonlyMap<string, ChatTarget>
 const termQuery = (term: string): string => (/\s/.test(term) || term.startsWith('-') ? `"${term}"` : term);
 
 export async function findInChat(search: FindSearch, sessionId: string, rows: readonly ChatRow[], targets: ReadonlyMap<string, ChatTarget>, query: string): Promise<FindHit[]> {
-  const terms = parseQuery(query);
+  const parsed = queryTerms(query);
+  const terms = { include: parsed.include, exclude: parsed.exclude.map((text): QueryTerm => ({ text, stem: null, quoted: true })) };
   if (terms.include.length === 0) return [];
   const seen: Seen[] = [];
   walk(rows, targets, null, seen);
-  const has = (text: string | null, term: string): boolean => text !== null && text.toLowerCase().includes(term.toLowerCase());
-  const indexed = async (term: string): Promise<SearchHit[]> => search.searchSession(sessionId, { main: termQuery(term), name: '', scope: [...searchKinds] });
+  const has = (text: string | null, term: QueryTerm | undefined): boolean => text !== null && term !== undefined && formSpans(text, [term]).length > 0;
+  const indexed = async (term: QueryTerm): Promise<SearchHit[]> => search.searchSession(sessionId, { main: term.quoted ? `"${term.text}"` : termQuery(term.text), name: '', scope: [...searchKinds], forms: true });
   const [included, excluded] = await Promise.all([Promise.all(terms.include.map(indexed)), Promise.all(terms.exclude.map(indexed))]);
-  if (excluded.some((hits, at) => hits.length > 0 || seen.some((spot) => has(spot.text, terms.exclude[at] ?? '')))) return [];
-  if (included.some((hits, at) => hits.length === 0 && !seen.some((spot) => has(spot.text, terms.include[at] ?? '')))) return [];
+  if (excluded.some((hits, at) => hits.length > 0 || seen.some((spot) => has(spot.text, terms.exclude[at])))) return [];
+  if (included.some((hits, at) => hits.length === 0 && !seen.some((spot) => has(spot.text, terms.include[at])))) return [];
   const order = new Map(seen.map((spot, at) => [spot.mark, at]));
   const placed = new Map<string, { hit: FindHit; at: number }>();
   for (const hit of included.flat()) {

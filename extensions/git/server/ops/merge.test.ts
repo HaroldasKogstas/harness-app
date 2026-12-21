@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import type { GitOperationView, GitRead, GitReadResult } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
+import { messageFileOf } from './commit.ts';
 import { createMerge, mergeArgs, parseMergeTree } from './merge.ts';
 import { createProgress, mergeSource, progressSteps, withoutConflicts } from './progress.ts';
 import { createReset } from './reset.ts';
@@ -20,10 +21,10 @@ test('the merge-tree parser reads the status, the tree, and the conflicted files
 });
 
 test('the merge arguments follow the merge type, and Do not commit never fast-forwards', () => {
-  expect(mergeArgs('topic', 'default', false, false)).toEqual(['merge', '--no-edit', 'topic']);
-  expect(mergeArgs('topic', 'default', true, false)).toEqual(['merge', '--no-ff', '--no-commit', '--no-edit', 'topic']);
-  expect(mergeArgs('topic', 'squash', true, true)).toEqual(['merge', '--squash', '--allow-unrelated-histories', '--no-edit', 'topic']);
-  expect(mergeArgs('v1', 'ff-only', false, false)).toEqual(['merge', '--ff-only', '--no-edit', 'v1']);
+  expect(mergeArgs('topic', 'default', false, false)).toEqual(['merge', '--no-edit', '--end-of-options', 'topic']);
+  expect(mergeArgs('topic', 'default', true, false)).toEqual(['merge', '--no-ff', '--no-commit', '--no-edit', '--end-of-options', 'topic']);
+  expect(mergeArgs('topic', 'squash', true, true)).toEqual(['merge', '--squash', '--allow-unrelated-histories', '--no-edit', '--end-of-options', 'topic']);
+  expect(mergeArgs('v1', 'ff-only', false, false)).toEqual(['merge', '--ff-only', '--no-edit', '--end-of-options', 'v1']);
 });
 
 test('Continue commits with no editor, keeps the author of a rebase, and refuses Skip for a merge', () => {
@@ -176,4 +177,39 @@ test('the forecast says a rebase conflicts, Continue after a resolve keeps the a
   expect((await progress.progress({ repo: 'r', step: 'abort' })).operation.state).toBe('done');
   expect(git(['rev-parse', 'HEAD']).trim()).toBe(before);
   expect(runs.at(-1)?.steps).toEqual([{ args: ['rebase', '--abort'] }]);
+});
+
+test('each merge of the Git page makes the message of the Fork app, which runs git merge with the ref name and no message: a local branch, a remote-tracking branch, a tag, and a squash that leaves SQUASH_MSG for the commit box', async () => {
+  const { folder, git, commit, server } = fixture();
+  git(['checkout', '-q', '-b', 'feature/demo']);
+  commit('demo.txt', 'demo\n', 'Demo work');
+  git(['checkout', '-q', '-b', 'remote-work', 'main']);
+  commit('remote.txt', 'remote\n', 'Remote work');
+  git(['update-ref', 'refs/remotes/origin/feature/remote', 'HEAD']);
+  git(['checkout', '-q', '-b', 'tagged', 'main']);
+  commit('tag.txt', 'tag\n', 'Tagged work');
+  git(['tag', 'v1']);
+  git(['checkout', '-q', '-b', 'work', 'main']);
+  commit('work.txt', 'work\n', 'Work');
+  const merge = createMerge(server).actions;
+  const subjectAfter = async (run: () => unknown): Promise<string> => {
+    await run();
+    const subject = git(['log', '-1', '--format=%s']).trim();
+    git(['reset', '-q', '--hard', 'HEAD~1']);
+    return subject;
+  };
+  for (const [ref, fork] of [
+    ['feature/demo', "Merge branch 'feature/demo' into work"],
+    ['origin/feature/remote', "Merge remote-tracking branch 'origin/feature/remote' into work"],
+    ['v1', "Merge tag 'v1' into work"],
+  ] as const) {
+    expect(await subjectAfter(() => merge.merge({ repo: 'r', ref, type: 'default', noCommit: false, unrelated: false, expect: {} }))).toBe(fork);
+    expect(await subjectAfter(() => git(['merge', ref]))).toBe(fork);
+  }
+  expect((await merge.merge({ repo: 'r', ref: 'feature/demo', type: 'squash', noCommit: false, unrelated: false, expect: {} })).operation.state).toBe('done');
+  const squash = messageFileOf(path.join(folder, '.git'));
+  expect(squash).toBe(path.join(folder, '.git', 'SQUASH_MSG'));
+  expect(fs.readFileSync(squash ?? '', 'utf8')).toMatch(/^Squashed commit of the following:\n\ncommit [0-9a-f]{40}\n/);
+  git(['commit', '-q', '--file', squash ?? '']);
+  expect(messageFileOf(path.join(folder, '.git'))).toBeNull();
 });

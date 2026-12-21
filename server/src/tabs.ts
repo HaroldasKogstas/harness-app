@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { gitPreset, lastClosed, closedOf, withClosed, historySteps, mainWindow, runOwnerPrefix, showsSession, TabPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
+import type { ClientMessage } from '@harness/protocol';
+import { isRemoteWindow } from '@harness/protocol/devices';
+import { gitPreset, lastClosed, closedOf, withClosed, historySteps, mainWindow, realmOf, remotePage, remoteTabOf, remoteWindowKeptMs, runOwnerPrefix, sameRealm, sameRemoteTab, showsSession, TabPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type RemoteTabState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
 import { groupOf, groupsOf, insert, normalize, place, removeTab, renamed, resize, SplitNode, tabOrder, type GroupTarget } from '@harness/protocol/tab-groups';
 import { callEach } from './listeners.ts';
 
@@ -19,6 +21,7 @@ export type Tabs = {
   reopenLast(): void;
   openSession(sessionId: string, options?: { newTab?: boolean }): void;
   openPage(page: TabPage, options?: { newTab?: boolean }): void;
+  openRemote(state: RemoteTabState): void;
   runPage(tabId: string, page: TabPage): void;
   pages(): TabPage[];
   historyPages(tabId: string): TabPage[];
@@ -47,11 +50,18 @@ export type TabStore = Tabs & {
   toNewWindow(tabId: string, place?: WindowPlace): string | null;
   newWindow(page?: TabPage): string;
   closeWindow(window: string): void;
+  touch(window: string): void;
   openPreset(preset: WindowPreset): string;
   snapshot(window: string): Omit<PresetState, 'panels'> | null;
   setPreset(window: string | null, preset: string): void;
   onFront(listener: (window: string) => void): () => void;
 };
+
+export function foreignTab(store: Pick<TabStore, 'windowOf'>, message: ClientMessage, window: string): boolean {
+  const tab = message.type === 'fork' ? null : 'tab' in message ? message.tab : 'owner' in message && message.owner.startsWith('tab:') ? message.owner.slice('tab:'.length) : null;
+  const holder = tab === null ? undefined : store.windowOf(tab);
+  return holder !== undefined && !sameRealm(holder, window);
+}
 
 const Step = z.object({ sessionId: z.string().nullable(), page: TabPage.nullable() });
 
@@ -63,9 +73,9 @@ type History = z.infer<typeof History>;
 
 type Row = { id: string; session_id: string | null; page: string | null; active: number; closed_at: number | null; history: string | null; locked: number; window_id: string | null; closed_group: string | null; closed_index: number | null };
 
-type WindowRowData = { id: string; layout: string | null; preset: string | null; sidebar_hidden: number; rail_hidden: number; status_hidden: number | null; page_rail_hidden: number | null };
+type WindowRowData = { id: string; layout: string | null; preset: string | null; sidebar_hidden: number; rail_hidden: number; status_hidden: number | null; page_rail_hidden: number | null; used_at: number | null };
 
-type Part = { id: string; tabs: Tab[]; active: string; layout: SplitNode; preset: string | null; panels: Panels };
+type Part = { id: string; tabs: Tab[]; active: string; layout: SplitNode; preset: string | null; panels: Panels; usedAt?: number };
 
 const shownPanels: Panels = { sidebarHidden: false, railHidden: false, statusHidden: false, pageRailHidden: true };
 
@@ -89,7 +99,7 @@ function arranged(part: Part, tabs: Tab[], active: string, layout: SplitNode | n
   return { ...part, tabs: [...tabs].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)), active: next, layout: tree };
 }
 
-function load(db: DatabaseSync): { parts: Part[]; closed: ClosedTab[]; histories: Map<string, History> } {
+function load(db: DatabaseSync, now: number): { parts: Part[]; closed: ClosedTab[]; histories: Map<string, History> } {
   const rows = db.prepare('SELECT id, session_id, page, active, closed_at, history, locked, window_id, closed_group, closed_index FROM tabs ORDER BY position').all() as Row[];
   const tabOf = (row: Row): Tab => ({ id: row.id, sessionId: row.session_id, page: parsed(TabPage, row.page), locked: row.locked === 1 });
   const open = rows.filter((row) => row.closed_at === null);
@@ -97,29 +107,30 @@ function load(db: DatabaseSync): { parts: Part[]; closed: ClosedTab[]; histories
     const history = parsed(History, row.history);
     return history === null ? [] : [[row.id, history] as const];
   }));
-  const stored = db.prepare('SELECT id, layout, preset, sidebar_hidden, rail_hidden, status_hidden, page_rail_hidden FROM tab_windows ORDER BY position').all() as WindowRowData[];
+  const stored = db.prepare('SELECT id, layout, preset, sidebar_hidden, rail_hidden, status_hidden, page_rail_hidden, used_at FROM tab_windows ORDER BY position').all() as WindowRowData[];
   const extras = stored.flatMap((window): Part[] => {
     const own = open.filter((row) => row.window_id === window.id);
     if (window.id === mainWindow || own.length === 0) return [];
+    if (isRemoteWindow(window.id) && (window.used_at === null || now - window.used_at > remoteWindowKeptMs)) return [];
     const tabs = own.map(tabOf);
-    const part: Part = { id: window.id, tabs, active: '', layout: { kind: 'group', id: randomUUID(), tabs: [], active: '' }, preset: window.preset, panels: { sidebarHidden: window.sidebar_hidden === 1, railHidden: window.rail_hidden === 1, statusHidden: window.status_hidden === 1, pageRailHidden: window.page_rail_hidden !== 0 } };
+    const part: Part = { id: window.id, tabs, active: '', layout: { kind: 'group', id: randomUUID(), tabs: [], active: '' }, preset: window.preset, panels: { sidebarHidden: window.sidebar_hidden === 1, railHidden: window.rail_hidden === 1, statusHidden: window.status_hidden === 1, pageRailHidden: window.page_rail_hidden !== 0 }, ...(window.used_at === null ? {} : { usedAt: window.used_at }) };
     return [arranged(part, tabs, own.find((row) => row.active === 1)?.id ?? tabs[0]?.id ?? '', parsed(SplitNode, window.layout), undefined)];
   });
   const kept = new Set(extras.map((part) => part.id));
-  const own = open.filter((row) => row.window_id === null || !kept.has(row.window_id));
+  const own = open.filter((row) => row.window_id === null || (!kept.has(row.window_id) && !isRemoteWindow(row.window_id)));
   const tabs = own.length === 0 ? [newTabOf()] : own.map(tabOf);
   const active = own.find((row) => row.active === 1)?.id ?? tabs[0]?.id ?? '';
   const saved = db.prepare('SELECT layout FROM tab_layout WHERE id = 1').get() as { layout: string } | undefined;
   const main: Part = { id: mainWindow, tabs, active, layout: { kind: 'group', id: randomUUID(), tabs: [], active: '' }, preset: null, panels: shownPanels };
   const closed = rows
-    .filter((row) => row.closed_at !== null)
+    .filter((row) => row.closed_at !== null && (row.window_id === null || kept.has(row.window_id) || !isRemoteWindow(row.window_id)))
     .map((row): ClosedTab => ({ ...tabOf(row), closedAt: row.closed_at ?? 0, window: row.window_id !== null && kept.has(row.window_id) ? row.window_id : mainWindow, ...(row.closed_group === null ? {} : { group: row.closed_group }), ...(row.closed_index === null ? {} : { index: row.closed_index }) }))
     .sort((a, b) => b.closedAt - a.closedAt);
   return { parts: [arranged(main, tabs, active, parsed(SplitNode, saved?.layout ?? null), undefined), ...extras], closed: withClosed(closed, []), histories };
 }
 
 export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists: (sessionId: string) => boolean = () => true): TabStore {
-  const loaded = load(db);
+  const loaded = load(db, now());
   let parts = loaded.parts;
   let closed = loaded.closed;
   const histories = loaded.histories;
@@ -132,7 +143,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
   const prune = db.prepare('DELETE FROM tabs WHERE id NOT IN (SELECT value FROM json_each(?))');
   const saveLayout = db.prepare('INSERT INTO tab_layout (id, layout) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET layout = excluded.layout');
   const saveWindow = db.prepare(
-    'INSERT INTO tab_windows (id, position, layout, preset, sidebar_hidden, rail_hidden, status_hidden, page_rail_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET position = excluded.position, layout = excluded.layout, preset = excluded.preset, sidebar_hidden = excluded.sidebar_hidden, rail_hidden = excluded.rail_hidden, status_hidden = excluded.status_hidden, page_rail_hidden = excluded.page_rail_hidden',
+    'INSERT INTO tab_windows (id, position, layout, preset, sidebar_hidden, rail_hidden, status_hidden, page_rail_hidden, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET position = excluded.position, layout = excluded.layout, preset = excluded.preset, sidebar_hidden = excluded.sidebar_hidden, rail_hidden = excluded.rail_hidden, status_hidden = excluded.status_hidden, page_rail_hidden = excluded.page_rail_hidden, used_at = excluded.used_at',
   );
   const pruneWindows = db.prepare('DELETE FROM tab_windows WHERE id NOT IN (SELECT value FROM json_each(?))');
 
@@ -152,7 +163,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       prune.run(JSON.stringify(kept));
       saveLayout.run(JSON.stringify(mainPart().layout));
       const extras = parts.filter((part) => part.id !== mainWindow);
-      extras.forEach((part, index) => saveWindow.run(part.id, index, JSON.stringify(part.layout), part.preset, part.panels.sidebarHidden ? 1 : 0, part.panels.railHidden ? 1 : 0, part.panels.statusHidden ? 1 : 0, part.panels.pageRailHidden ? 1 : 0));
+      extras.forEach((part, index) => saveWindow.run(part.id, index, JSON.stringify(part.layout), part.preset, part.panels.sidebarHidden ? 1 : 0, part.panels.railHidden ? 1 : 0, part.panels.statusHidden ? 1 : 0, part.panels.pageRailHidden ? 1 : 0, part.usedAt ?? null));
       pruneWindows.run(JSON.stringify(extras.map((part) => part.id)));
       db.exec('COMMIT');
     } catch (error) {
@@ -195,7 +206,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     }
     parts = next;
     const open = new Set(next.map((part) => part.id));
-    closed = nextClosed === closed && closed.every((tab) => open.has(tab.window ?? mainWindow)) ? closed : withClosed(nextClosed.map((tab) => (open.has(tab.window ?? mainWindow) ? tab : { ...tab, window: mainWindow })), []);
+    closed = nextClosed === closed && closed.every((tab) => open.has(tab.window ?? mainWindow)) ? closed : withClosed(nextClosed.flatMap((tab) => (open.has(tab.window ?? mainWindow) ? [tab] : isRemoteWindow(tab.window ?? mainWindow) ? [] : [{ ...tab, window: mainWindow }])), []);
     save();
     callEach(listeners, []);
   }
@@ -204,9 +215,12 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     commit([[part.id, settled(part, tabs, active, layout)]], nextClosed);
   }
 
-  const front = (window: string): void => callEach(fronts, [window]);
-  const holder = (sessionId: string): { part: Part; tab: Tab } | undefined => {
+  const front = (window: string): void => {
+    if (!isRemoteWindow(window)) callEach(fronts, [window]);
+  };
+  const holder = (sessionId: string, realm: string | null = null): { part: Part; tab: Tab } | undefined => {
     for (const part of parts) {
+      if (realm !== null && realmOf(part.id) !== realm) continue;
       const tab = part.tabs.find((item) => item.sessionId === sessionId);
       if (tab !== undefined) return { part, tab };
     }
@@ -243,7 +257,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     const to = from === 'back' ? 'forward' : 'back';
     for (let step = history[from].pop(); step !== undefined; step = history[from].pop()) {
       if (step.sessionId !== null && !exists(step.sessionId)) continue;
-      const other = step.sessionId === null ? undefined : holder(step.sessionId);
+      const other = step.sessionId === null ? undefined : holder(step.sessionId, realmOf(part.id));
       if (other !== undefined && other.tab.id !== tab.id && fallback !== null) continue;
       if (other !== undefined && other.tab.id !== tab.id) {
         showIn(other, part);
@@ -359,12 +373,19 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
 
   function scoped(window: string): Tabs {
     const own = (): Part | undefined => partOf(window);
+    const realm = realmOf(window);
+    const only =
+      <A extends unknown[]>(run: (tabId: string, ...rest: A) => void) =>
+      (tabId: string, ...rest: A): void => {
+        const part = holderPart(tabId);
+        if (part !== undefined && sameRealm(part.id, window)) run(tabId, ...rest);
+      };
     const reopen = (found: ClosedTab, rest: ClosedTab[]): void => {
       const part = own();
       if (part === undefined) return;
       const { closedAt: _, window: __, group, index, ...kept } = found;
       const tab = { ...kept, page: freshPage(kept.page) };
-      const other = tab.sessionId === null ? undefined : holder(tab.sessionId);
+      const other = tab.sessionId === null ? undefined : holder(tab.sessionId, realm);
       if (other !== undefined) {
         change(other.part, other.part.tabs, other.tab.id, other.part.layout, rest);
         if (other.part.id !== part.id) front(other.part.id);
@@ -372,6 +393,15 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     };
     return {
       ...global,
+      close: only(global.close),
+      closeOthers: only(global.closeOthers),
+      activate: only(global.activate),
+      move: only(global.move),
+      runPage: only(global.runPage),
+      lock: only(global.lock),
+      setPageState: only(global.setPageState),
+      follow: only(global.follow),
+      hold: only(global.hold),
       state: () => stateOf(window),
       newTab(page) {
         const part = own();
@@ -381,7 +411,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
         const part = own();
         const from = holderPart(tabId);
         const tab = from?.tabs.find((item) => item.id === tabId);
-        if (part === undefined || from === undefined || tab === undefined) return;
+        if (part === undefined || from === undefined || tab === undefined || !sameRealm(from.id, window)) return;
         if (from.id === part.id) {
           const next = place(part.layout, tabId, target, randomUUID);
           if (next !== part.layout) change(part, part.tabs, tabId, next);
@@ -397,7 +427,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       },
       reopen(closedId) {
         const found = closed.find((tab) => tab.id === closedId);
-        if (found !== undefined) reopen(found, closed.filter((item) => item.id !== closedId));
+        if (found !== undefined && sameRealm(found.window ?? mainWindow, window)) reopen(found, closed.filter((item) => item.id !== closedId));
       },
       reopenLast() {
         const { tab, rest } = lastClosed(closed, window, exists);
@@ -407,11 +437,11 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       openSession(sessionId, options = {}) {
         const part = own();
         if (part === undefined) return;
-        const other = holder(sessionId);
+        const other = holder(sessionId, realm);
         const tab = activeOf(part);
         if (other !== undefined) {
           if (other.tab.page !== null) push(other.tab, { sessionId, page: null });
-          const again = holder(sessionId);
+          const again = holder(sessionId, realm);
           if (again !== undefined) showIn(again, part);
         } else if (inPlace(tab, options.newTab)) push(tab, { sessionId, page: null });
         else append(part, { id: randomUUID(), sessionId, page: null, locked: false });
@@ -422,6 +452,21 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
         const tab = activeOf(part);
         if (inPlace(tab, options.newTab, page)) push(tab, { sessionId: tab.sessionId, page });
         else append(part, { id: randomUUID(), sessionId: null, page, locked: false });
+      },
+      openRemote(state) {
+        const part = own();
+        if (part === undefined) return;
+        for (const holding of parts.filter((item) => realmOf(item.id) === realm)) {
+          const tab = holding.tabs.find((item) => {
+            const remote = remoteTabOf(item.page);
+            return remote !== null && sameRemoteTab(remote, state);
+          });
+          if (tab === undefined) continue;
+          const remote = remoteTabOf(tab.page);
+          const moved = state.folder === undefined || remote === null || remote.folder === state.folder ? holding : { ...holding, tabs: replaced(holding, tab.id, { page: { id: remotePage, state: { ...remote, folder: state.folder } } }) };
+          return showIn({ part: moved, tab }, part);
+        }
+        append(part, { id: randomUUID(), sessionId: null, page: { id: remotePage, state }, locked: false });
       },
       back() {
         const tab = own() === undefined ? undefined : activeOf(own() as Part);
@@ -472,6 +517,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
   const main = scoped(mainWindow);
   return {
     ...main,
+    ...global,
     state: (window: string = mainWindow) => stateOf(window),
     subscribe(listener) {
       const call = (): void => listener(stateOf(mainWindow));
@@ -481,7 +527,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     window: scoped,
     all: allTabs,
     windowOf: (tabId) => holderPart(tabId)?.id,
-    windows: () => parts.filter((part) => part.id !== mainWindow).map((part) => ({ id: part.id, preset: part.preset, ...(places.has(part.id) ? { place: places.get(part.id) as WindowPlace } : {}) })),
+    windows: () => parts.filter((part) => part.id !== mainWindow && !isRemoteWindow(part.id)).map((part) => ({ id: part.id, preset: part.preset, ...(places.has(part.id) ? { place: places.get(part.id) as WindowPlace } : {}) })),
     panels: (window) => partOf(window)?.panels ?? shownPanels,
     setPanels(window, next) {
       const part = partOf(window);
@@ -492,7 +538,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     toNewWindow(tabId, at) {
       const from = holderPart(tabId);
       const tab = from?.tabs.find((item) => item.id === tabId);
-      if (from === undefined || tab === undefined || from.tabs.length < 2) return null;
+      if (from === undefined || tab === undefined || from.tabs.length < 2 || isRemoteWindow(from.id)) return null;
       const id = randomUUID();
       if (at !== undefined) places.set(id, at);
       const part: Part = { id, tabs: [tab], active: tab.id, layout: { kind: 'group', id: randomUUID(), tabs: [tab.id], active: tab.id }, preset: null, panels: { sidebarHidden: true, railHidden: true, statusHidden: false, pageRailHidden: true } };
@@ -508,12 +554,22 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     closeWindow(window) {
       const part = partOf(window);
       if (part === undefined || part.id === mainWindow) return;
+      if (isRemoteWindow(part.id)) return commit([[part.id, null]]);
       const closedAt = now();
       const gone = tabOrder(part.layout).flatMap((id, index) => {
         const tab = part.tabs.find((item) => item.id === id);
         return tab === undefined ? [] : [{ ...tab, closedAt: closedAt + index }];
       });
       commit([[part.id, null]], withClosed(closed, gone.reverse()));
+    },
+    touch(window) {
+      if (!isRemoteWindow(window)) return;
+      const at = now();
+      const part = partOf(window);
+      const stale = parts.filter((item) => item.id !== window && isRemoteWindow(item.id) && at - (item.usedAt ?? 0) > remoteWindowKeptMs);
+      const tab = newTabOf();
+      const next: Part = part === undefined ? { id: window, tabs: [tab], active: tab.id, layout: { kind: 'group', id: randomUUID(), tabs: [tab.id], active: tab.id }, preset: null, panels: shownPanels, usedAt: at } : { ...part, usedAt: at };
+      commit([...stale.map((item) => [item.id, null] as const), [window, next]]);
     },
     openPreset(preset) {
       const open = parts.find((part) => part.preset === preset.id);
@@ -524,7 +580,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       const changed = new Map<string, Part | null>();
       for (const saved of preset.state.tabs) {
         if (saved.sessionId !== null && !exists(saved.sessionId)) continue;
-        const held = saved.sessionId === null ? undefined : holder(saved.sessionId);
+        const held = saved.sessionId === null ? undefined : holder(saved.sessionId, mainWindow);
         if (held === undefined) {
           const tab = freshTab(saved);
           ids.set(saved.id, tab.id);
@@ -545,10 +601,11 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     },
     snapshot(window) {
       const part = partOf(window);
-      if (part === undefined) return null;
+      if (part === undefined || isRemoteWindow(part.id)) return null;
       return { tabs: part.tabs.map((tab) => ({ id: tab.id, sessionId: tab.sessionId, page: tab.page, locked: tab.locked === true })), active: part.active, layout: part.layout };
     },
     setPreset(window, preset) {
+      if (window !== null && isRemoteWindow(window)) return;
       const changes = parts.flatMap((part): Array<readonly [string, Part]> => {
         const next = part.id === window && part.id !== mainWindow ? preset : part.preset === preset ? null : part.preset;
         return next === part.preset ? [] : [[part.id, { ...part, preset: next }]];

@@ -34,6 +34,7 @@ export default defineUi(shared, (api) => {
           data-link={kind ?? 'none'}
           aria-current={row.sessionId === focus ? 'true' : undefined}
           onClick={(event) => open(event, event.ctrlKey)}
+          onMouseDown={(event) => event.button === 1 && event.preventDefault()}
           onAuxClick={(event) => {
             if (event.button === 1) open(event, true);
           }}

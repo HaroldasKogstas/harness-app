@@ -347,7 +347,7 @@ export default defineUi(shared, (api) => {
   function turnView(id: UsageView, on: boolean): void {
     const off = api.getSetting('usageOff') ?? [];
     const next = on ? off.filter((each) => each !== id) : [...off.filter((each) => each !== id), id];
-    api.setSetting('usageOff', next.length === 0 ? undefined : next);
+    api.setSetting('usageOff', next);
   }
 
   function UsageSettings() {

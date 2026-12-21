@@ -1,4 +1,4 @@
-import { useEffect, type ComponentType } from 'react';
+import { useEffect, useRef, type ComponentType } from 'react';
 import type { Shell } from '@harness/protocol/settings';
 import { shellNames, type TerminalView } from '@harness/protocol/terminals';
 import type { KeyHandlers } from './keys.tsx';
@@ -73,7 +73,6 @@ export type TerminalTabProps = {
   command: string;
   windowsEnd?: boolean;
   outputs: TerminalOutputs;
-  focus: number;
   onOpen(): void;
   onRunAgain(): void;
   onClose(): void;
@@ -83,14 +82,16 @@ export type TerminalTabProps = {
   View?: ComponentType<XtermProps>;
 };
 
-export function TerminalTab({ terminal, command, windowsEnd = false, outputs, focus, onOpen, onRunAgain, onClose, onInput, onResize, onWake, View = XtermView }: TerminalTabProps) {
+export function TerminalTab({ terminal, command, windowsEnd = false, outputs, onOpen, onRunAgain, onClose, onInput, onResize, onWake, View = XtermView }: TerminalTabProps) {
   const missing = terminal === undefined;
   const wait = useAnswerWait(terminal === undefined ? null : `${terminal.id}|${terminal.line ?? ''}|${terminal.code ?? ''}`, shellStartMs);
+  const open = useRef(onOpen);
+  open.current = onOpen;
   useEffect(() => {
     if (!missing) return;
     wait.start();
-    onOpen();
-  }, [missing, onOpen]);
+    open.current();
+  }, [missing]);
   const runAgain = (): void => {
     wait.start();
     onRunAgain();
@@ -132,7 +133,7 @@ export function TerminalTab({ terminal, command, windowsEnd = false, outputs, fo
             outputs={outputs}
             shown
             asleep={terminal.asleep}
-            focus={focus}
+            focus={0}
             handlers={handlers}
             onInput={(data) => onInput(terminal.id, data)}
             onResize={(cols, rows) => onResize(terminal.id, cols, rows)}

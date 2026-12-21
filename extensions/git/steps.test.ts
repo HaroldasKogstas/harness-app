@@ -38,30 +38,31 @@ test('commandLine quotes arguments with spaces', () => {
   expect(commandLine([{ args: ['tag', '-a', 'v1', '-m', 'Release one'] }, { program: 'C:\\Tools\\x.exe', args: [''] }])).toBe('git tag -a v1 -m "Release one" && C:\\Tools\\x.exe ""');
 });
 
-test('a release finish merges into main, tags, merges main back into develop, and deletes the branch last', () => {
+test('a Git flow finish merges as git-flow of the Fork app: a release with --no-ff into main, a tag, the tag back into develop, and a feature with --no-ff unless it has one commit', () => {
   const finish = { deleteBranch: true, rebaseFeature: false, noFastForward: false, mergeReleaseBack: true };
   const config = { ...defaultFlowConfig, main: 'main', versionTag: 'v' };
   expect(flowFinishSteps(config, 'release', '1.0', finish, 'First').map((step) => step.args)).toEqual([
-    ['checkout', 'main'],
-    ['merge', '--no-edit', 'release/1.0'],
-    ['tag', '-a', 'v1.0', '-m', 'First'],
-    ['checkout', 'develop'],
-    ['merge', '--no-edit', 'main'],
-    ['branch', '-D', 'release/1.0'],
+    ['checkout', '--end-of-options', 'main'],
+    ['merge', '--no-ff', '--no-edit', '--end-of-options', 'release/1.0'],
+    ['tag', '-a', '-m', 'First', '--end-of-options', 'v1.0'],
+    ['checkout', '--end-of-options', 'develop'],
+    ['merge', '--no-ff', '--no-edit', '--end-of-options', 'v1.0'],
+    ['branch', '-D', '--end-of-options', 'release/1.0'],
   ]);
   expect(flowFinishSteps(config, 'hotfix', '1.0.1', { ...finish, deleteBranch: false, mergeReleaseBack: false, noFastForward: true }, '').map((step) => step.args)).toEqual([
-    ['checkout', 'main'],
-    ['merge', '--no-ff', '--no-edit', 'hotfix/1.0.1'],
-    ['tag', 'v1.0.1'],
-    ['checkout', 'develop'],
-    ['merge', '--no-ff', '--no-edit', 'hotfix/1.0.1'],
+    ['checkout', '--end-of-options', 'main'],
+    ['merge', '--no-ff', '--no-edit', '--end-of-options', 'hotfix/1.0.1'],
+    ['tag', '--end-of-options', 'v1.0.1'],
+    ['checkout', '--end-of-options', 'develop'],
+    ['merge', '--no-ff', '--no-edit', '--end-of-options', 'hotfix/1.0.1'],
   ]);
-  expect(flowFinishSteps(config, 'feature', 'x', { ...finish, rebaseFeature: true }, null).map((step) => step.args)).toEqual([
-    ['rebase', 'develop', 'feature/x'],
-    ['checkout', 'develop'],
-    ['merge', '--no-edit', 'feature/x'],
-    ['branch', '-D', 'feature/x'],
+  expect(flowFinishSteps(config, 'feature', 'x', { ...finish, rebaseFeature: true }, null, 3).map((step) => step.args)).toEqual([
+    ['rebase', '--end-of-options', 'develop', 'feature/x'],
+    ['checkout', '--end-of-options', 'develop'],
+    ['merge', '--no-ff', '--no-edit', '--end-of-options', 'feature/x'],
+    ['branch', '-D', '--end-of-options', 'feature/x'],
   ]);
+  expect(flowFinishSteps(config, 'feature', 'x', finish, null, 1).map((step) => step.args)[1]).toEqual(['merge', '--no-edit', '--end-of-options', 'feature/x']);
 });
 
 test('flowKindOf finds the kind by prefix, and flowRemoveSteps removes each section once', () => {
@@ -75,11 +76,13 @@ test('flowKindOf finds the kind by prefix, and flowRemoveSteps removes each sect
   ]);
 });
 
-test('lean branching syncs the named branch and deletes it only after the merge', () => {
-  expect(leanSteps('sync', 'topic', 'main', false, true).map((step) => step.args)).toEqual([['rebase', '--autostash', 'main', 'topic']]);
+test('lean branching syncs the named branch, merges with --no-ff unless the branch has one commit as in the Fork app, and deletes it only after the merge', () => {
+  expect(leanSteps('sync', 'topic', 'main', false, true).map((step) => step.args)).toEqual([['rebase', '--autostash', '--end-of-options', 'main', 'topic']]);
   expect(leanSteps('finish', 'topic', 'main', true, true).map((step) => step.args)).toEqual([
-    ['checkout', 'main'],
-    ['merge', '--no-ff', '--no-edit', 'topic'],
-    ['branch', '-D', 'topic'],
+    ['checkout', '--end-of-options', 'main'],
+    ['merge', '--no-ff', '--no-edit', '--end-of-options', 'topic'],
+    ['branch', '-D', '--end-of-options', 'topic'],
   ]);
+  expect(leanSteps('finish', 'topic', 'main', false, false, 1).map((step) => step.args)).toEqual([['checkout', '--end-of-options', 'main'], ['merge', '--no-edit', '--end-of-options', 'topic']]);
+  expect(leanSteps('finish', 'topic', 'main', false, false, 2).map((step) => step.args)[1]).toEqual(['merge', '--no-ff', '--no-edit', '--end-of-options', 'topic']);
 });

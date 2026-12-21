@@ -96,6 +96,7 @@ export const Alert = z.object({
   focused: z.boolean(),
   open: z.boolean(),
   target: z.string().nullable(),
+  device: z.string().optional(),
 });
 
 export type Alert = z.infer<typeof Alert>;

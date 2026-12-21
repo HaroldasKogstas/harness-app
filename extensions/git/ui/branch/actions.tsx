@@ -18,6 +18,7 @@ const syncArgs = { 'fast-forward': ['merge', '--ff-only'], merge: ['merge', '--n
 
 export const refName = (ref: string): string => ref.replace(/^refs\/(heads|remotes|tags)\//, '');
 const shortSha = (sha: string): string => sha.slice(0, 7);
+const isSha = (value: string): boolean => /^[0-9a-f]{40,64}$/.test(value);
 const quote = (arg: string): string => (/^[\w./@{}:=^~-]+$/.test(arg) ? arg : `"${arg.replaceAll('"', '\\"')}"`);
 const line = (...args: string[]): string => `git ${args.map(quote).join(' ')}`;
 const baseName = (folder: string): string => folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? folder;
@@ -86,19 +87,44 @@ function NameField({ api, repo, label, value, onChange, kind, error, completion 
   );
 }
 
+function useStartCommit(api: GitUi, repo: string, value: string): { sha: string; subject: string } | null {
+  const [found, setFound] = useState<{ value: string; sha: string; subject: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.call('commitDetails', { repo, sha: isSha(value) ? value : `${value}^{commit}` }).then(
+      (details) => live && setFound({ value, sha: details.sha, subject: details.subject }),
+      () => live && setFound(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, repo, value]);
+  return found?.value === value ? found : null;
+}
+
 function StartPoint({ api, repo, value, onChange, label = 'Start point' }: { api: GitUi; repo: string; value: string; onChange(value: string): void; label?: string }) {
   const refs = useKnownRefs(api, repo);
+  const head = useKnownInfo(api, repo)?.head;
   const [first] = useState(value);
+  const target = useStartCommit(api, repo, value);
   const names = [
     ...(refs?.branches.map((branch) => branch.name) ?? []),
     ...(refs?.remotes.flatMap((remote) => remote.branches.map((branch) => (branch.name.startsWith(`${remote.name}/`) ? branch.name : `${remote.name}/${branch.name}`))) ?? []),
     ...(refs?.tags.map((tag) => tag.name) ?? []),
   ];
-  const commit = /^[0-9a-f]{40,64}$/.test(first) ? [{ value: first, label: `commit ${shortSha(first)}` }] : [];
+  const commit = isSha(first) ? [{ value: first, label: `commit ${shortSha(first)}` }] : [];
+  const atHead = target !== null && head?.sha != null && target.sha === head.sha;
   return (
-    <div className="flex items-center gap-3">
-      <span className="flex-none text-muted">{label}</span>
-      <RefCombo api={api} label={label} value={value} options={[...commit, ...names.filter((name) => name !== first).map((name) => ({ value: name, label: name }))]} onChange={onChange} className="min-w-0 flex-1" />
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-3">
+        <span className="flex-none text-muted">{label}</span>
+        <RefCombo api={api} label={label} value={value} options={[...commit, ...names.map((name) => ({ value: name, label: name === head?.branch ? `${name} (HEAD)` : name }))]} onChange={onChange} className="min-w-0 flex-1" />
+      </div>
+      {target !== null && (
+        <p data-testid="git-start-commit" className={`truncate text-[12px] ${atHead ? 'text-muted' : 'text-acc'}`}>
+          {atHead ? 'HEAD' : 'Not HEAD'}: <span className="font-mono">{shortSha(target.sha)}</span> {target.subject}
+        </p>
+      )}
     </div>
   );
 }
@@ -148,7 +174,7 @@ export function openNewBranch(region: RegionProps, from?: string | null): void {
   const repo = region.page.repo;
   if (repo === null) return;
   const head = knownOf(repo).info?.head;
-  const start = from ?? region.page.commit ?? head?.branch ?? head?.sha ?? 'HEAD';
+  const start = from ?? head?.branch ?? head?.sha ?? 'HEAD';
   show((close) => <NewBranchDialog region={region} repo={repo} from={start} onClose={close} />);
 }
 
@@ -524,7 +550,7 @@ export function openNewTag(region: RegionProps, at?: string | null): void {
   const repo = region.page.repo;
   if (repo === null) return;
   const head = knownOf(repo).info?.head;
-  const start = at ?? region.page.commit ?? head?.branch ?? head?.sha ?? 'HEAD';
+  const start = at ?? head?.branch ?? head?.sha ?? 'HEAD';
   show((close) => <NewTagDialog region={region} repo={repo} at={start} onClose={close} />);
 }
 

@@ -181,6 +181,16 @@ test('a Session with no title is named by a short form of its first Prompt: no l
   });
 });
 
+test('a Session whose first Prompt starts with system reminder blocks is named by the words of the user, and a Prompt of only reminders does not count', async () => {
+  const reminder = '<system-reminder>\nLinked sessions now: none.\n</system-reminder>';
+  writeTranscript(id(1), [prompt('p1', null, '', { message: { role: 'user', content: [{ type: 'text', text: reminder }, { type: 'text', text: 'Feed the made-up gamma' }] } })]);
+  writeTranscript(id(2), [prompt('p1', null, reminder), prompt('p2', 'p1', 'Fix the build of the demo')]);
+
+  const list = await start();
+
+  expect(byId(list, (session) => session.name)).toEqual({ [id(1)]: 'Feed the made-up gamma', [id(2)]: 'Fix the build of the demo' });
+});
+
 test('a Session that starts with a skill and no text is named by the skill, not by a short later Prompt such as "go", and a local command before the first Prompt does not count', async () => {
   const user = (uuid: string, parentUuid: string | null, content: string, extra: Line = {}): Line => message(uuid, parentUuid, { type: 'user', message: { role: 'user', content }, entrypoint: 'sdk-ts', ...extra });
   const reply = (uuid: string, parentUuid: string, text: string): Line => message(uuid, parentUuid, { type: 'assistant', message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'text', text }] } });

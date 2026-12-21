@@ -8,6 +8,7 @@ export * from './schemas/s1.ts';
 export * from './schemas/s2.ts';
 export * from './schemas/s3.ts';
 export * from './schemas/s4.ts';
+export * from './schemas/forms.ts';
 export * from './steps.ts';
 export * from './ref-names.ts';
 

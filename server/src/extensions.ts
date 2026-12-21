@@ -11,6 +11,7 @@ export type ExtensionResult = { ok: true; value: unknown } | { ok: false; error:
 export type ExtensionHost = {
   call(extension: string, action: string, input: unknown): Promise<ExtensionResult>;
   watch(extension: string, data: string, sessionId: string | undefined, listener: (result: ExtensionResult) => void): () => void;
+  settingSchema?(extension: string, name: string): z.ZodType | undefined;
 };
 
 export type ExtensionHostOptions = {
@@ -87,6 +88,7 @@ function guardedCore(core: CoreServices, onError: (error: unknown) => void): Cor
     sessionFiles: core.sessionFiles,
     deletes: core.deletes,
     search: { ...core.search, subscribe: wrap(core.search.subscribe), onChange: wrap(core.search.onChange) },
+    prompts: { ...core.prompts, subscribe: wrap(core.prompts.subscribe) },
     usage: { ...core.usage, subscribe: wrap(core.usage.subscribe) },
     limits: { ...core.limits, subscribe: wrap(core.limits.subscribe), subscribeRun: wrap(core.limits.subscribeRun), subscribeHits: wrap(core.limits.subscribeHits) },
     pageStates: core.pageStates,
@@ -106,6 +108,7 @@ function guardedCore(core: CoreServices, onError: (error: unknown) => void): Cor
     claude: core.claude,
     agentSearch: core.agentSearch,
     system: { ...core.system, subscribe: wrap(core.system.subscribe) },
+    peerAlerts: { subscribe: wrap(core.peerAlerts.subscribe) },
   };
 }
 
@@ -120,6 +123,7 @@ async function guard(body: () => Promise<unknown>): Promise<ExtensionResult> {
 export function startExtensions(entries: readonly ServerExtensionEntry[], options: ExtensionHostOptions): ExtensionHost {
   const started = new Map<string, Promise<Started>>();
   const watchers = new Set<Watcher>();
+  const schemas = new Map<string, Record<string, z.ZodType>>();
 
   const listSessionTables = (extension: string, definition: unknown): void => {
     const listed = (definition as { sessionTables?: unknown } | null)?.sessionTables;
@@ -137,7 +141,11 @@ export function startExtensions(entries: readonly ServerExtensionEntry[], option
         entry.name,
         entry
           .load()
-          .then((module) => listSessionTables(entry.name, (module as { default?: unknown }).default))
+          .then((module) => {
+            const definition = (module as { default?: unknown }).default;
+            listSessionTables(entry.name, definition);
+            if (isDefinition(definition)) schemas.set(entry.name, definition.shared.settings ?? {});
+          })
           .catch((error: unknown) => options.log?.('extension-load-failed', { extension: entry.name, error: messageOf(error) }))
           .then(() => off),
       );
@@ -190,6 +198,7 @@ export function startExtensions(entries: readonly ServerExtensionEntry[], option
         if (!isDefinition(definition)) throw new Error('server.ts has no default export from defineServer.');
         listSessionTables(entry.name, definition);
         settingSpecs = definition.shared.settings ?? {};
+        schemas.set(entry.name, settingSpecs);
         if (definition.tables !== undefined && definition.tables.length > 0) {
           if (options.stores === undefined) throw new Error('There is no side store for its tables.');
           options.stores.migrate(entry.name, definition.tables);
@@ -261,6 +270,7 @@ export function startExtensions(entries: readonly ServerExtensionEntry[], option
   }
 
   return {
+    settingSchema: (extension, name) => own(schemas.get(extension), name),
     call: (extension, action, input) =>
       guard(async () => {
         const { shared, half } = await startedOf(extension);

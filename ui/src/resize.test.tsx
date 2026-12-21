@@ -11,18 +11,18 @@ function edge(size = 300) {
   return { onDrag, onSize, element: screen.getByRole('separator', { name: 'Sidebar width' }) };
 }
 
-test('the focused edge takes Left and Right in steps of 10 px within its limits', () => {
+test('the focused edge takes Left and Right in steps of 10 px within its limits, and fast steps add up before the new size comes back', () => {
   const { onSize, element } = edge();
   expect(element.tabIndex).toBe(0);
   expect(element.getAttribute('aria-valuenow')).toBe('300');
   fireEvent.keyDown(element, { key: 'ArrowRight' });
+  fireEvent.keyDown(element, { key: 'ArrowRight' });
   fireEvent.keyDown(element, { key: 'ArrowLeft' });
-  expect(onSize.mock.calls).toEqual([[310], [290]]);
+  expect(onSize.mock.calls).toEqual([[310], [320], [310]]);
   cleanup();
   const wide = edge(345);
-  fireEvent.keyDown(wide.element, { key: 'ArrowRight' });
-  fireEvent.keyDown(wide.element, { key: 'ArrowRight' });
-  expect(wide.onSize.mock.calls).toEqual([[355], [355]]);
+  for (let press = 0; press < 6; press++) fireEvent.keyDown(wide.element, { key: 'ArrowRight' });
+  expect(wide.onSize.mock.calls).toEqual([[355], [365], [375], [385], [395], [395]]);
 });
 
 test('a drag captures the pointer, shows the active line, and ends with the last size on a pointer cancel or a window blur', () => {

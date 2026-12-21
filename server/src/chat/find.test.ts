@@ -109,6 +109,12 @@ test('the query uses the syntax of Harness search: ANDed terms, exclude terms, a
   expect(marks(await chat.find(''))).toEqual([]);
 });
 
+test('a plain word also finds its other forms, as on the Search page, and a word in quotes matches only as typed', async () => {
+  expect(marks(await chat.find('clocks'))).toEqual(['reply-turn-p1', 'reply-turn-p2', 'toolu_13']);
+  expect(marks(await chat.find('"clocks"'))).toEqual([]);
+  expect(marks(await chat.find('clock -"flakes"'))).toEqual(['reply-turn-p1', 'reply-turn-p2', 'toolu_13']);
+});
+
 test('a jump to turn:<uuid> goes to the Turn row of that Prompt with its Work line folded, and a tool call jump opens the call', async () => {
   const focusOf = async (target: string): Promise<ChatUpdate['focus']> => {
     const before = updates.length;

@@ -8,7 +8,7 @@ const fixtureId = '5ea4c000-0000-4000-8000-0000000000b1';
 
 type Held = Window & { holdSearch?: boolean; releaseSearch?(): void; sawSearching?: boolean };
 
-test('the Search page shows Searching with the spinner while an answer is late, never "No matches" or the old rows before the answer, and a fast answer never shows it', async () => {
+test('the Search page shows Searching with the spinner while an answer is late, never "No matches" or the old rows before the answer, then the near match or "No matches", and a fast answer never shows it', async () => {
   const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
@@ -71,8 +71,23 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     await page.waitForTimeout(300);
     await page.getByTestId('page').screenshot({ path: path.join(repo, 'test-results', 'a5-searching.png') });
     await page.evaluate(() => (window as Held).releaseSearch?.());
+    await expect(searching).toHaveCount(0);
+    await expect(page.getByTestId('near-row')).toContainText('1 more Session holds some of the terms');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first().getByTestId('lacks')).toHaveText('Lacks "quagga"');
+    await expect(page.getByText('No matches')).toHaveCount(0);
+
+    await page.evaluate(() => {
+      (window as Held).holdSearch = true;
+    });
+    await main.fill('quagga');
+    await expect(searching).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByText('No matches')).toHaveCount(0);
+    await page.evaluate(() => (window as Held).releaseSearch?.());
     await expect(page.getByText('No matches')).toBeVisible();
     await expect(searching).toHaveCount(0);
+    await expect(rows).toHaveCount(0);
 
     await page.evaluate(() => {
       (window as Held).holdSearch = true;

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { isPingContent } from '@harness/protocol/keep-warm';
 import type { ListedSession } from '@harness/protocol/sessions';
 import { effortLevels, permissionModes } from '@harness/protocol/launch';
-import { parseQuery, type SearchKind, type SearchQuery, type Terms } from '@harness/protocol/search';
+import { formSpans, queryTerms, type QueryTerm, type SearchKind, type SearchQuery } from '@harness/protocol/search';
 import { queuedPrompt } from './transcript/lines.ts';
 
 export const harnessServerName = 'harness';
@@ -90,16 +90,23 @@ export type Hit = { time: string; project: string; sessionId: string; name: stri
 
 const nearWidth = 400;
 
+type Terms = ReturnType<typeof queryTerms>;
+
+const placeOf = (lower: string, term: QueryTerm): number => {
+  const typed = lower.indexOf(term.text.toLowerCase());
+  return typed >= 0 || term.stem === null ? typed : (formSpans(lower, [term])[0]?.[0] ?? -1);
+};
+
 export function nearText(text: string, terms: Terms): string {
   const lower = text.toLowerCase();
-  const at = terms.include.map((term) => lower.indexOf(term.toLowerCase())).find((index) => index >= 0) ?? -1;
+  const at = terms.include.map((term) => placeOf(lower, term)).find((index) => index >= 0) ?? -1;
   const start = at < 0 ? 0 : Math.min(Math.max(0, at - 150), Math.max(0, text.length - nearWidth));
   return text.slice(start, start + nearWidth).split(/\s+/).filter((word) => word !== '').join(' ');
 }
 
 export function matches(text: string, terms: Terms): boolean {
   const lower = text.toLowerCase();
-  return terms.include.every((term) => lower.includes(term.toLowerCase())) && !terms.exclude.some((term) => lower.includes(term.toLowerCase()));
+  return terms.include.every((term) => placeOf(lower, term) >= 0) && !terms.exclude.some((term) => lower.includes(term.toLowerCase()));
 }
 
 const pad = (value: number): string => String(value).padStart(2, '0');
@@ -168,7 +175,7 @@ const roleKinds: Record<'user' | 'assistant', SearchKind> = { user: 'prompt', as
 export async function findSessions(input: FindInput, deps: FindDeps): Promise<string> {
   const limit = Math.max(1, Math.min(findLimit.most, Math.floor(input.limit ?? findLimit.standard)));
   const roles: Array<'user' | 'assistant'> = input.role === 'user' || input.role === 'assistant' ? [input.role] : ['user', 'assistant'];
-  const terms = parseQuery(input.query ?? '');
+  const terms = queryTerms(input.query ?? '');
   const projectOf = (session: ListedSession): string => session.project?.name ?? session.folder ?? '-';
   const hitOf = (session: ListedSession, message: NonNullable<ReturnType<typeof messageOf>>): Hit => ({ time: message.time, project: projectOf(session), sessionId: session.sessionId, name: session.name ?? '', role: message.role, uuid: message.uuid, text: nearText(message.text, terms) });
   const fits = (message: NonNullable<ReturnType<typeof messageOf>>): boolean => roles.includes(message.role) && matches(message.text, terms);
@@ -190,21 +197,23 @@ export async function findSessions(input: FindInput, deps: FindDeps): Promise<st
     const session = deps.sessions.get(match.session);
     return session !== undefined && inProject(session) ? [session] : [];
   });
-  sessions.sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
+  const perSession = Math.max(1, Math.ceil(limit / 4));
   const hits: Hit[] = [];
+  let total = 0;
   let scanned = 0;
   for (const session of sessions) {
-    const oldest = hits.length >= limit ? (hits.map((hit) => timeOf(hit.time)).sort((a, b) => b - a)[limit - 1] ?? Number.NaN) : Number.NaN;
-    if (!Number.isNaN(oldest) && (session.lastActivity ?? 0) < oldest) break;
-    if (scanned >= scanMost) break;
+    if (hits.length >= limit || scanned >= scanMost) break;
     scanned += 1;
+    const own: Hit[] = [];
     await scan(session.file, deps.sentPrompts?.(session.sessionId) ?? new Set(), (message) => {
-      if (fits(message)) hits.push(hitOf(session, message));
+      if (fits(message)) own.push(hitOf(session, message));
     });
+    own.sort((a, b) => timeOf(b.time) - timeOf(a.time));
+    total += own.length;
+    hits.push(...own.slice(0, perSession));
   }
-  hits.sort((a, b) => timeOf(b.time) - timeOf(a.time));
-  const notes = [deps.building(), scanned >= scanMost && scanned < sessions.length ? `The search read the newest ${scanMost} of ${sessions.length} Sessions that hold the words. Add words or a project to narrow it.` : null].filter((note) => note !== null);
-  return hitsText(hits.slice(0, limit), hits.length, notes.length === 0 ? null : notes.join('\n'));
+  const notes = [deps.building(), scanned >= scanMost && scanned < sessions.length ? `The search read the best ${scanMost} of ${sessions.length} Sessions that hold the words. Add words or a project to narrow it.` : null].filter((note) => note !== null);
+  return hitsText(hits.slice(0, limit), total, notes.length === 0 ? null : notes.join('\n'));
 }
 
 const reply = (value: string) => ({ content: [{ type: 'text' as const, text: value }] });
@@ -222,7 +231,7 @@ export const quietTools = ['find_sessions', 'keep_warm', 'keep_going', 'budget']
 export function findTool(find: (input: FindInput) => Promise<string>) {
   return tool(
     'find_sessions',
-    'Search the Sessions (conversations) of the user through the search index of the Harness. It only reads. The query holds words that must all be in one message, in any case; a phrase in "double quotes"; and -word to exclude a word. Each hit gives the time, the Project, the Session ID, the Session name, the role, the uuid of the message, and the text near the match, newest first. Build a link to a message as harness://session/<Session ID>?at=<uuid>. With sessionId and no query, it gives the messages of that Session in order.',
+    'Search the Sessions (conversations) of the user through the search index of the Harness. It only reads. The query holds words that must all be in one message, in any case, and a plain word also matches its other forms (renaming finds rename); a phrase in "double quotes"; and -word to exclude a word. Each hit gives the time, the Project, the Session ID, the Session name, the role, the uuid of the message, and the text near the match. The Sessions that match the words best come first, with at most a quarter of the hits from one Session; in a Session, the newest hit comes first. Build a link to a message as harness://session/<Session ID>?at=<uuid>. With sessionId and no query, it gives the messages of that Session in order.',
     {
       query: z.string().optional().describe('Words, "a phrase", -excluded. Needed unless sessionId is given.'),
       role: z.enum(['user', 'assistant', 'both']).optional().describe('user: the messages of the user only; assistant: the replies only. Default: both.'),

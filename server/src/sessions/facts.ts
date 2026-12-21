@@ -1,4 +1,5 @@
 import type { TranscriptLine } from '@harness/extension-api';
+import { withoutReminders } from '../prompts/merge.ts';
 import { callsOf, isPingLine, lostParent, newestUnder, replyGroupOf, type GroupLine, type GroupLookup } from '../transcript/rules.ts';
 
 export type Facts = {
@@ -57,10 +58,12 @@ function cut(text: string): string {
 
 function promptName(line: Read['lines'][number]): string | null {
   if (line.kind !== 'prompt') return null;
-  const text = textBlocks(line.content)
-    .filter((item) => item.trim() !== '')
-    .join('\n')
-    .trim();
+  const text = withoutReminders(
+    textBlocks(line.content)
+      .filter((item) => item.trim() !== '')
+      .join('\n')
+      .trim(),
+  );
   return text === '' ? null : cut(text);
 }
 

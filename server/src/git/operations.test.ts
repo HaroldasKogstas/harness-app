@@ -14,7 +14,7 @@ import { migrations } from '../migrations.ts';
 import { openSideStore } from '../side-store.ts';
 import { createGitHelper } from './helper.ts';
 import { createOperations, failureOf } from './operations.ts';
-import type { OperationHost } from './runner.ts';
+import { readArgs, readLane, type OperationHost } from './runner.ts';
 
 let tmp: string;
 let script: string;
@@ -115,7 +115,7 @@ test('an operation gets no GIT_ variable of the caller, no terminal prompt, and 
     const view = await createOperations({ helper }).run({ folder: folder(), kind: 'test', title: 'Env', steps: [{ args: ['-c', 'alias.env=!env', 'env'] }], network: false });
     expect(view.state).toBe('done');
     const lines = view.output.split(/\r?\n/);
-    expect(lines).toEqual(expect.arrayContaining(['GIT_TERMINAL_PROMPT=0', 'LC_ALL=C', 'GCM_INTERACTIVE=auto', 'SSH_ASKPASS_REQUIRE=force', 'GIT_ASKPASS=helper-askpass', 'SSH_ASKPASS=helper-askpass', 'GIT_EDITOR=helper-editor', 'GIT_SEQUENCE_EDITOR=helper-sequence']));
+    expect(lines).toEqual(expect.arrayContaining(['GIT_TERMINAL_PROMPT=0', 'LC_ALL=C', 'GCM_INTERACTIVE=auto', 'SSH_ASKPASS_REQUIRE=force', 'GIT_LFS_FORCE_PROGRESS=1', 'GIT_ASKPASS=helper-askpass', 'SSH_ASKPASS=helper-askpass', 'GIT_EDITOR=helper-editor', 'GIT_SEQUENCE_EDITOR=helper-sequence']));
     expect(view.output).not.toContain('GIT_CALLER_ONLY');
   } finally {
     delete process.env.GIT_CALLER_ONLY;
@@ -232,4 +232,32 @@ test('the failure kinds come from the text of git', () => {
   expect(failureOf('git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.')).toBe('auth');
   expect(failureOf('user@host: Permission denied (password).\nfatal: Could not read from remote repository.')).toBe('auth');
   expect(failureOf("error: pathspec 'nothing' did not match any file(s) known to git")).toBe('other');
+});
+
+test('an operation starts no fsmonitor program of the Repo config, a bare Repo folder inside a Repo runs no hook on an operation or a read, and a bare remote folder still takes a push and a fetch', async () => {
+  repo = makeRepo({ commits: 1, remote: true });
+  const fixture = repo;
+  const marker = (name: string): string => slash(path.join(fixture.root, name));
+  fixture.git('config', 'core.fsmonitor', `touch '${marker('fsmonitor-ran')}'`);
+  fs.writeFileSync(path.join(fixture.path, 'new.txt'), 'new\n');
+  const operations = createOperations();
+  expect(await operations.run({ folder: fixture.path, kind: 'stage', title: 'Stage', steps: [{ args: ['add', '-A'] }], network: false })).toMatchObject({ state: 'done' });
+  expect(fs.existsSync(marker('fsmonitor-ran'))).toBe(false);
+  fixture.git('config', '--unset', 'core.fsmonitor');
+
+  const nested = path.join(fixture.path, 'nested.git');
+  fixture.git('init', '-q', '--bare', nested);
+  fixture.git('push', '-q', nested, 'HEAD:refs/heads/main');
+  fs.writeFileSync(path.join(nested, 'hooks', 'reference-transaction'), `#!/bin/sh\necho ran > '${marker('hook-ran')}'\n`);
+  fs.appendFileSync(path.join(nested, 'config'), `[core]\n\tfsmonitor = touch '${marker('nested-fsmonitor-ran')}'\n`);
+  expect(await operations.run({ folder: nested, kind: 'branchCreate', title: 'New branch', steps: [{ args: ['branch', 'topic', 'main'] }], network: false })).toMatchObject({ state: 'failed' });
+  const read = await readLane.run({ folder: nested, args: readArgs('refs', ['for-each-ref', '--format=%(refname)']), limitMs: 10_000 }).done;
+  expect(read.ok).toBe(false);
+  expect(read.ok ? '' : read.stderr).toContain('safe.bareRepository');
+  expect(fs.existsSync(marker('hook-ran'))).toBe(false);
+  expect(fs.existsSync(marker('nested-fsmonitor-ran'))).toBe(false);
+
+  expect(await operations.run({ folder: fixture.path, kind: 'push', title: 'Push', steps: [{ args: ['push', '--end-of-options', 'origin', 'HEAD:refs/heads/pushed'] }], network: true })).toMatchObject({ state: 'done' });
+  expect(await operations.run({ folder: fixture.path, kind: 'fetch', title: 'Fetch', steps: [{ args: ['fetch', '--end-of-options', 'origin'] }], network: true })).toMatchObject({ state: 'done' });
+  expect(fixture.git('rev-parse', 'refs/remotes/origin/pushed').trim()).toBe(fixture.git('rev-parse', 'HEAD').trim());
 });

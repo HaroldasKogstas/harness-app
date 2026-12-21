@@ -6,10 +6,20 @@ import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { SessionList, SessionRegistry, SessionStates } from '@harness/extension-api';
 import { ClientMessage, type LimitHitEvent, type RailState, type ServerMessage } from '@harness/protocol';
+import { isDeviceMessage, RemoteWindowName } from '@harness/protocol/devices';
+import { isSettingsCopyMessage } from '@harness/protocol/settings-copy';
+import { createDeviceMessages, noDevices } from './devices/messages.ts';
+import { accessOf, allows, routeAccess, type Access } from '@harness/protocol/remote-access';
+import { outgoing, refusal, tabNamed, type RemoteSocket } from './devices/gate.ts';
+import { createPathRule, filesText, pathsOf, pathsOfUrl } from './devices/paths.ts';
+import { refuseUpgrade } from './devices/listener.ts';
+import type { Devices } from './devices/devices.ts';
+import type { SettingsCopy } from './settings-copy.ts';
 import type { BuildRequest, BuildsList, BuildsView } from '@harness/protocol/builds';
 import { draftAtEnd, draftOwner, draftText, emptyDraft, joinDrafts, type Draft, type DraftPart } from '@harness/protocol/draft';
 import type { Log } from '@harness/protocol/log';
 import type { ExplorerRequest } from '@harness/protocol/programs';
+import { remoteTabStateOf } from '@harness/protocol/remote-frame';
 import type { SentPrompts } from './sent-prompts.ts';
 import { sameToken } from '@harness/protocol/pipe-client';
 import { defaultRailLayout, offExtensions, pageSettings, Settings, stepZoom } from '@harness/protocol/settings';
@@ -18,7 +28,7 @@ import { isRemotePath } from '@harness/protocol/executables';
 import { picturePathOf, previewMax } from './path-preview.ts';
 import type { Drafts } from './drafts.ts';
 import type { Engines } from './engines.ts';
-import { mainWindow, runOwnerPrefix, tabKind, tabOwnsDraft, terminalPage, terminalPageOf, type Tab, type TerminalPageState } from '@harness/protocol/tabs';
+import { mainWindow, runOwnerPrefix, tabKind, tabOwnsDraft, terminalPage, terminalPageOf, type Tab, type TabPage, type TerminalPageState } from '@harness/protocol/tabs';
 import type { RecentCommands } from './recent-commands.ts';
 import { endLooseRuns } from './terminal-tabs.ts';
 import type { Session } from './session.ts';
@@ -32,6 +42,7 @@ import type { ModelLists } from './models.ts';
 import { contextOf, type ContextSize } from './context-size.ts';
 import { fileMemo } from './file-memo.ts';
 import type { History } from './history/history.ts';
+import type { PeerLink } from './devices/link/link.ts';
 import type { Stashes } from './stashes.ts';
 import { backIntoDraft, type Queues } from './queues.ts';
 import { cutOffRule, maxCutAgeMs, type TurnRecords } from './turn-records.ts';
@@ -44,9 +55,9 @@ import type { NewSessions } from './new-sessions.ts';
 import type { ProjectViews } from './project-views.ts';
 import type { ProjectGroups } from './project-groups.ts';
 import type { SessionActions } from './session-actions.ts';
-import { defaultKeys, effortLevels, modelName, newSessionStateOf, noModels, noProjectSettings, type AccountStatus, type DefaultKey, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
+import { defaultKeys, effortLevels, heldDefaults, keptHeld, modelName, newSessionStateOf, noModels, noProjectSettings, type AccountStatus, type DefaultKey, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
 import type { SettingsWatcher } from './settings.ts';
-import type { Tabs, TabStore } from './tabs.ts';
+import { foreignTab, type Tabs, type TabStore } from './tabs.ts';
 import type { WindowPresets } from './window-presets.ts';
 import type { Marks } from './marks.ts';
 import type { KeepGoing } from './keep-going.ts';
@@ -66,7 +77,7 @@ import type { Renames } from './rename.ts';
 import { sessionGuard, type GuardAnswer, type GuardedAction, type ImportedRecord, type RewindRestore, type RewindTarget } from '@harness/protocol/sessions';
 import type { OpenElsewhere } from './elsewhere.ts';
 import type { Shutdown } from './shutdown.ts';
-import { folderFacts, makeWorktree, shortName, type WorktreeRecord } from './worktrees.ts';
+import { folderFacts, gitResult, makeWorktree, shortName, type WorktreeRecord } from './worktrees.ts';
 import { withoutCommand } from './sessions/facts.ts';
 import { cappedMode, startRefusal, trustRefusal, type NewSessionInput, type Started, type ToolSessions } from './agent-tools.ts';
 import { gitWorktrees } from './git/git-facts.ts';
@@ -89,6 +100,8 @@ import type { GitHelper } from './git/helper.ts';
 export type EngineServer = { port: number; continueCuts(attached: ReadonlySet<string>): void; resume(sessionId: string, text?: string, from?: 'harness'): void; notice(sessionId: string, text: string): void; startSession(input: NewSessionInput, caller: string): Promise<Started | { refused: string }>; close(): Promise<void> };
 
 export type EngineServerOptions = {
+  devices?: Devices;
+  settingsCopy?: SettingsCopy;
   port: number;
   token: string;
   gitHelper?: Pick<GitHelper, 'serve'>;
@@ -109,6 +122,7 @@ export type EngineServerOptions = {
   wantCommands?: (folder: string) => void;
   models?: ModelLists;
   history?: History;
+  peers?: Pick<PeerLink, 'attach' | 'bind'>;
   stashes?: Stashes;
   mentions?: Mentions;
   shells?: Shells;
@@ -173,7 +187,11 @@ export type EngineServerOptions = {
 
 const chatFileMax = 50 * 1024 * 1024;
 
+const remotePayloadMax = 32 * 1024 * 1024;
+
 const keepGoingBodyMax = 4096;
+
+const noSettingsCopy = 'This engine server has no device link.';
 
 const forkWaitMs = 300;
 
@@ -275,11 +293,34 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return draft;
   }
 
-  function keepClosedDraft(tab: Tab): void {
-    const page = [tab.page, ...tabs.historyPages(tab.id)].find((item) => item?.id === 'new-session');
-    const folder = page == null ? null : newSessionStateOf(page.state).folder;
-    if (folder != null) options.history?.unsent(folder, null, drafts.load(`tab:${tab.id}`).parts);
+  function formFolder(page: TabPage | null): string {
+    const state = page?.id === 'new-session' ? page.state : undefined;
+    return newSessionStateOf(state).folder ?? newSessions.launchOf(state).cwd;
   }
+
+  const projectFor = (sessionId: string | null, project: string | null): string | null => project ?? (sessionId === null ? formFolder(null) : (sessions.get(sessionId)?.project?.path ?? null));
+
+  function keepFormDraft(tabId: string, page: TabPage | null): void {
+    const owner = `tab:${tabId}`;
+    for (const [parts, key] of [[drafts.load(owner).parts, owner], [options.stashes?.load(owner) ?? [], `stash:${owner}`]] as const) {
+      if (draftText(parts).trim() !== '') options.history?.unsent(formFolder(page), null, parts, key);
+    }
+  }
+
+  function keepClosedDraft(tab: Tab): void {
+    if (tabKind(tab) === 'new-session') return keepFormDraft(tab.id, tab.page);
+    const page = tabs.historyPages(tab.id).find((item) => item.id === 'new-session');
+    if (page !== undefined) keepFormDraft(tab.id, page);
+  }
+
+  const formsNow = (): Map<string, TabPage | null> => new Map(tabs.all().flatMap((tab) => (tabKind(tab) === 'new-session' ? [[tab.id, tab.page] as const] : [])));
+  let forms = formsNow();
+  const stopForms = tabs.subscribe(() => {
+    const open = new Set(tabs.all().map((tab) => tab.id));
+    const next = formsNow();
+    for (const [tabId, page] of forms) if (open.has(tabId) && !next.has(tabId)) keepFormDraft(tabId, page);
+    forms = next;
+  });
 
   function moveDraft(from: string, to: string): void {
     const moved = drafts.load(from);
@@ -547,6 +588,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (fresh && place !== undefined) worktrees.record(place.folder, place.branch, session.id);
       worktreeOf.delete(tabId);
       drafts.save(owner, emptyDraft);
+      if (fresh) for (const key of [owner, `stash:${owner}`]) options.history?.drop(key);
       const stashed = fresh ? options.stashes?.take(owner) : null;
       if (stashed != null) drafts.save(session.id, draftAtEnd(options.attachments?.relocate(owner, session.id, stashed) ?? stashed));
       if (fresh) options.terminals?.adopt(`tab:${tab.id}`, session.id);
@@ -688,6 +730,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   }
 
+  async function holdNewSession(tabId: string): Promise<void> {
+    const pageOf = () => {
+      const page = tabs.all().find((item) => item.id === tabId)?.page;
+      return page?.id === 'new-session' ? { raw: page.state, state: newSessionStateOf(page.state) } : null;
+    };
+    const before = pageOf();
+    if (before === null || heldDefaults(before.state) !== null) return;
+    const folder = before.state.folder ?? newSessions.stateFor(null).folder;
+    if (folder === null) return;
+    const cwd = newSessions.launchOf({ ...before.state, folder }).cwd;
+    const project = (await folderFacts(cwd).catch(() => null))?.repo ?? cwd;
+    const now = pageOf();
+    if (now === null || heldDefaults(now.state) !== null || now.state.folder !== before.state.folder || now.state.worktreeFolder !== before.state.worktreeFolder) return;
+    tabs.setPageState(tabId, { ...(now.raw as object), ...newSessions.held(now.state, folder, defaultsFor(project)) });
+  }
+
   const newSessionPage = (tabs: Tabs, folder?: string, mode?: 'claude' | 'terminal') => {
     const active = tabs.state().tabs.find((tab) => tab.id === tabs.state().active);
     return { id: 'new-session', state: { ...newSessions.stateFor(active?.sessionId ?? null, folder), ...(mode === undefined ? {} : { mode }) } };
@@ -748,6 +806,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   let port = options.port;
 
+  const frameSources = (): string[] => {
+    const origins = options.devices?.frameOrigins() ?? [];
+    return origins.length === 0 ? [] : [`frame-src ${origins.join(' ')}`];
+  };
+
+  const remoteHeaders = (hostOrigin: string | null): Record<string, string> => ({
+    ...headers(),
+    'Content-Security-Policy': ["default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "media-src 'self'", "font-src 'self'", "connect-src 'self'", ...frameSources(), "base-uri 'none'", "form-action 'none'", `frame-ancestors ${hostOrigin ?? "'none'"}`].join('; '),
+  });
+
   const headers = (): Record<string, string> => ({
     'Content-Security-Policy': [
       "default-src 'none'",
@@ -757,6 +825,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       "media-src 'self'",
       "font-src 'self'",
       `connect-src 'self' ws://127.0.0.1:${port}`,
+      ...frameSources(),
       "base-uri 'none'",
       "form-action 'none'",
       "frame-ancestors 'none'",
@@ -843,7 +912,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     else res.writeHead(200, { ...headers(), 'Content-Type': part.mime }).end(req.method === 'HEAD' ? undefined : part.body);
   }
 
-  function serveFile(req: http.IncomingMessage, res: http.ServerResponse): void {
+  function serveFile(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string> = headers()): void {
     let pathname: string;
     try {
       pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
@@ -862,7 +931,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         status(res, 404);
         return;
       }
-      res.writeHead(200, { ...headers(), 'Content-Type': contentTypes[path.extname(file)] ?? 'application/octet-stream' });
+      res.writeHead(200, { ...fileHeaders, 'Content-Type': contentTypes[path.extname(file)] ?? 'application/octet-stream' });
       res.end(req.method === 'HEAD' ? undefined : body);
     });
   }
@@ -910,12 +979,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (active !== undefined) notice(draftOwner(active), 'The window preset of this shortcut is gone. Make a new one with "Save window as shortcut…".');
   }
 
-  function onSocket(ws: WebSocket, req: http.IncomingMessage): void {
+  function onSocket(ws: WebSocket, req: http.IncomingMessage, remote?: RemoteSocket): void {
     const store = options.tabs;
-    const win = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('window') ?? mainWindow;
+    const win = remote?.windowId ?? new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('window') ?? mainWindow;
+    store.touch(win);
     const tabs = store.window(win);
+    const ownTab = (tabId: string): boolean => tabs.state().tabs.some((tab) => tab.id === tabId);
+    const untrack = remote?.track(ws) ?? (() => {});
+    const refusedKinds = new Set<string>();
     const railOf = (rail: RailState): RailState => (win === mainWindow ? rail : { ...rail, hidden: store.panels(win).railHidden, sidebarHidden: store.panels(win).sidebarHidden, statusHidden: store.panels(win).statusHidden, pageHidden: store.panels(win).pageRailHidden });
-    const send = (message: ServerMessage): void => ws.send(JSON.stringify(message));
+    const send = (message: ServerMessage): void => {
+      const out = remote === undefined ? message : outgoing(message, remote, ownTab);
+      if (out !== null) ws.send(JSON.stringify(out));
+    };
     const showExplorer = (request: ExplorerRequest): Promise<string | null> => {
       send({ type: 'explorer-show', request });
       return Promise.resolve(null);
@@ -962,6 +1038,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       limits: limits.latest(),
       statusLine: settings.current().statusLine,
       settings: pageSettings(settings.current()),
+      settingsPicked: settings.picked(),
       builds: buildsView(),
       terminals: options.terminals?.state() ?? emptyTerminals,
       engineFacts: options.engineFacts?.get() ?? null,
@@ -976,7 +1053,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       remoteControl: options.remoteControl?.views() ?? {},
     });
     for (const terminal of options.terminals?.state().terminals ?? []) send({ type: 'terminal-output', id: terminal.id, data: options.terminals?.output(terminal.id) ?? '', replay: true });
+    if (deviceMessages !== undefined) {
+      send({ type: 'devices', ...deviceMessages.view() });
+      void deviceMessages.refresh().catch(() => {});
+    }
     const unsubscribers = [
+      deviceMessages?.subscribe(() => send({ type: 'devices', ...deviceMessages.view() })) ?? (() => {}),
       options.cuts.subscribe((cuts) => send({ type: 'cuts', cuts })),
       ...(options.commands === undefined ? [] : [options.commands.subscribe((commands, folder) => send({ type: 'commands', commands, folder }))]),
       ...(options.models === undefined ? [] : [options.models.subscribe((models) => send({ type: 'models', models }))]),
@@ -1022,6 +1104,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       options.remoteControl?.subscribe((views) => send({ type: 'remote-control', sessions: views })) ?? (() => {}),
       options.compactWindows?.subscribe((sessionId, view) => send({ type: 'compact-window', sessionId, view })) ?? (() => {}),
       options.sideChat?.subscribe((sessionId, chat) => send({ type: 'side-chat', sessionId, chat })) ?? (() => {}),
+      options.peers?.attach(send, win) ?? (() => {}),
       (() => {
         const sendBuilds = (): void => send({ type: 'builds', builds: buildsView() });
         buildWatchers.add(sendBuilds);
@@ -1032,7 +1115,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         send({ type: 'spell-check', on: settings.current().spellCheck });
         send({ type: 'zoom', zoom: settings.current().zoom });
         send({ type: 'status-line', layout: settings.current().statusLine });
-        send({ type: 'settings', settings: pageSettings(settings.current()) });
+        send({ type: 'settings', settings: pageSettings(settings.current()), settingsPicked: settings.picked() });
       }),
       sessions.subscribe(send),
       ...(sessionsReady ? [] : [(() => {
@@ -1069,6 +1152,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const watches = new Map<number, () => void>();
     const chatViews = new Map<number, ChatHandle>();
     ws.on('close', () => {
+      untrack();
       if (shownSockets.delete(ws)) limits.windowShown(shownSockets.size > 0);
       options.seen?.view(ws, null);
       for (const unsubscribe of [...unsubscribers, ...watches.values()]) unsubscribe();
@@ -1085,8 +1169,31 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return;
       }
       const message = parsed.data;
+      if (remote === undefined) {
+        if (!foreignTab(store, message, win)) handle(message);
+      } else remoteTurn = remoteTurn.then(() => remoteStep(remote, message)).catch((error: unknown) => options.log?.('remote-message-failed', { kind: message.type, error: String(error) }));
+    });
+    let remoteTurn: Promise<void> = Promise.resolve();
+    const refuse = (message: ClientMessage, access: Access, why: string, text?: string): void => {
+      if (!refusedKinds.has(message.type)) options.log?.('remote-refused', { kind: message.type, access, why });
+      refusedKinds.add(message.type);
+      for (const answer of refusal(message, access, remote?.homeName() ?? '', text)) send(answer);
+    };
+    const remoteStep = async (gated: RemoteSocket, message: ClientMessage): Promise<void> => {
+      const access = accessOf(message, settings.current().extensionSettings);
+      if (!allows(access, gated.shares())) return refuse(message, access, 'share');
+      const named = tabNamed(message);
+      if (named !== null && !ownTab(named)) return refuse(message, 'window', 'tab', `This Tab is not in this window of ${gated.homeName()}.`);
+      if (message.type === 'tab-reopen' && !tabs.state().closed.some((tab) => tab.id === message.tab)) return refuse(message, 'window', 'tab', `This Tab is not in this window of ${gated.homeName()}.`);
+      const paths = pathsOf(message);
+      if (paths.read.length + paths.place.length + paths.repos.length + paths.urls.length + paths.inner.length > 0 && !(await (remotePaths?.check(paths, gated.shares().control) ?? Promise.resolve(false)).catch(() => false))) return refuse(message, 'files', 'path', filesText(gated.homeName()));
+      if (ws.readyState === ws.OPEN) handle(message);
+    };
+    const handle = (message: ClientMessage): void => {
       if (message.type === 'save-draft') {
         drafts.save(message.owner, message.draft);
+        if (message.owner.startsWith('tab:') && draftText(message.draft.parts).trim() === '') options.history?.release(message.owner);
+        if (message.owner.startsWith('tab:') && message.draft.parts.length > 0) void holdNewSession(message.owner.slice('tab:'.length));
       } else if (message.type === 'draft-load') {
         send({ type: 'draft', owner: message.owner, draft: drafts.load(message.owner), load: true });
       } else if (message.type === 'send-prompt') {
@@ -1271,12 +1378,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'stash-load') {
         send({ type: 'stash', owner: message.owner, parts: options.stashes?.load(message.owner) ?? null });
       } else if (message.type === 'stash') {
-        const project = message.project ?? sessions.list().find((item) => item.sessionId === message.sessionId)?.project?.path ?? null;
+        const project = projectFor(message.sessionId, message.project);
         if (message.parts === null) options.stashes?.take(message.owner);
         else options.stashes?.put(message.owner, message.parts, project, message.sessionId);
+        if (message.parts === null && message.owner.startsWith('tab:')) options.history?.release(`stash:${message.owner}`);
         send({ type: 'stash', owner: message.owner, parts: message.parts });
       } else if (message.type === 'unsent') {
-        const project = message.project ?? (message.sessionId === null ? undefined : sessions.get(message.sessionId))?.project?.path ?? null;
+        const project = projectFor(message.sessionId, message.project);
         if (project !== null) options.history?.unsent(project, message.sessionId, message.draft.parts);
       } else if (message.type === 'launch-change' || message.type === 'session-facts') {
         if (message.type === 'launch-change') changeLaunch(message.sessionId, message.change);
@@ -1315,17 +1423,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const page = newSessionPage(tabs, message.folder, message.mode);
         if (message.newTab === true) tabs.newTab(page);
         else tabs.openPage(page);
-        if (message.text !== undefined) {
-          const owner = `tab:${tabs.state().active}`;
-          const draft = { parts: [{ kind: 'text' as const, text: message.text }], cursor: message.text.length };
-          drafts.save(owner, draft);
-          send({ type: 'draft', owner, draft });
-        }
+        if (message.text !== undefined) promptIntoDraft(`tab:${tabs.state().active}`, [{ kind: 'text', text: message.text }], page.state.folder, null);
       } else if (message.type === 'tab-page') {
         tabs.openPage(message.page, { newTab: message.newTab });
-        if (message.front === true) front(win);
+        if (message.front === true && remote === undefined) front(win);
       } else if (message.type === 'tab-page-state') {
-        tabs.setPageState(message.tab, message.state);
+        const old = store.all().find((item) => item.id === message.tab)?.page;
+        tabs.setPageState(message.tab, old?.id === 'new-session' ? { ...(message.state as object), ...keptHeld(newSessionStateOf(old.state), newSessionStateOf(message.state)) } : message.state);
+        void holdNewSession(message.tab);
       } else if (message.type === 'history') {
         if (message.to === 'back') tabs.back();
         else if (message.to === 'forward') tabs.forward();
@@ -1438,7 +1543,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'open-session') {
         if (message.draftFrom !== undefined) carryDraft(message.draftFrom, message.sessionId);
         tabs.openSession(message.sessionId, { newTab: message.newTab });
-        if (message.front === true) front(store.windowOf(store.all().find((tab) => tab.sessionId === message.sessionId)?.id ?? '') ?? win);
+        if (message.front === true && remote === undefined) front(store.windowOf(store.all().find((tab) => tab.sessionId === message.sessionId)?.id ?? '') ?? win);
         const at = message.at;
         if (at !== undefined) callEach(openAt, [{ type: 'open-at', sessionId: message.sessionId, at }]);
       } else if (message.type === 'window-shown') {
@@ -1519,8 +1624,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'keep-warm-list') {
         void options.keepWarm?.candidates().then((sessions) => send({ type: 'keep-warm-list', sessions }), () => send({ type: 'keep-warm-list', sessions: [] }));
       } else if (message.type === 'zoom') {
-        const next = stepZoom(settings.current().zoom, message.step);
-        settings.change({ zoom: next });
+        settings.change({ zoom: message.step === 'reset' ? undefined : stepZoom(settings.current().zoom, message.step) });
       } else if (message.type === 'build-apply') {
         requestBuild({ __host: 'apply', build: message.build });
       } else if (message.type === 'build-roll-back') {
@@ -1572,11 +1676,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'chat-close') {
         chatViews.get(message.chat)?.close();
         chatViews.delete(message.chat);
+      } else if (message.type === 'open-remote') {
+        const state = remoteTabStateOf(message);
+        if (state !== null) tabs.openRemote(state);
+      } else if (isSettingsCopyMessage(message)) {
+        if (options.settingsCopy === undefined) send(message.type === 'device-settings-read' ? { type: 'device-settings', id: message.id, preview: null, undo: null, error: noSettingsCopy } : { type: 'device-settings-done', id: message.id, changed: 0, restart: false, undo: null, error: noSettingsCopy });
+        else void options.settingsCopy.handle(message, send);
+      } else if (isDeviceMessage(message)) {
+        if (deviceMessages === undefined) noDevices(message, send);
+        else void deviceMessages.handle(message, send, { remote, enginePort: port }).catch((error: unknown) => options.log?.('device-message-failed', { kind: message.type, error: String(error) }));
       } else {
         watches.get(message.watch)?.();
         watches.delete(message.watch);
       }
-    });
+    };
   }
 
   async function serveKeepGoing(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -1600,19 +1713,53 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     else if (!trusted(req)) status(res, 403);
     else if (req.method === 'POST' && req.url === '/keep-going') guarded(serveKeepGoing, req, res);
     else if (req.method !== 'GET' && req.method !== 'HEAD') status(res, 405);
-    else if (req.url?.startsWith('/attachment?') === true) serveAttachment(req, res);
+    else serveGet(req, res, headers());
+  });
+
+  function serveGet(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string>): void {
+    if (req.url?.startsWith('/attachment?') === true) serveAttachment(req, res);
     else if (req.url?.startsWith('/tool-media?') === true || req.url?.startsWith('/tool-file?') === true || req.url?.startsWith('/prompt-media?') === true) guarded(serveToolPart, req, res);
     else if (req.url?.startsWith('/chat-file?') === true) guarded(serveChatFile, req, res);
     else if (req.url?.startsWith('/path-preview?') === true) guarded(servePathPreview, req, res);
     else if (req.url?.startsWith('/git-blob?') === true) guarded((request, response) => serveGitBlob(request, response, headers()), req, res);
-    else serveFile(req, res);
+    else serveFile(req, res, fileHeaders);
+  }
+
+  const remoteWss = new WebSocketServer({ noServer: true, maxPayload: remotePayloadMax });
+  const devices = options.devices;
+  const deviceMessages = devices === undefined ? undefined : createDeviceMessages({ devices, settings });
+  const knownFolders = (): Array<string | null | undefined> => [...sessions.list()].flatMap((session) => [session.project?.path, session.folder, session.worktree, ...(options.launches.get(session.sessionId)?.additionalDirectories ?? [])]);
+  const remotePaths = devices === undefined ? undefined : createPathRule({ ...devices.places(), folders: knownFolders, repoTop: async (folder) => (await gitResult(folder, ['-c', 'core.fsmonitor=false', 'rev-parse', '--path-format=absolute', '--show-toplevel'], { limitMs: 10_000 })).stdout?.trim().split('\n')[0] || null });
+  devices?.routes.setFallback({
+    request(req, res) {
+      const session = devices.remote.find(req);
+      const paths = pathsOfUrl(req.url ?? '/');
+      if (session === null) status(res, 401);
+      else if (req.method !== 'GET' && req.method !== 'HEAD') status(res, 405);
+      else if (!allows(routeAccess(new URL(req.url ?? '/', 'http://127.0.0.1').pathname), session.shares())) status(res, 403);
+      else if (paths.read.length + paths.repos.length + paths.inner.length === 0) serveGet(req, res, remoteHeaders(session.hostOrigin));
+      else void (remotePaths?.check(paths, false) ?? Promise.resolve(false)).catch(() => false).then((ok) => (ok ? serveGet(req, res, remoteHeaders(session.hostOrigin)) : status(res, 403)));
+      return true;
+    },
+    upgrade(req, socket, head) {
+      const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+      if (pathname !== '/ws' && !pathname.startsWith('/ws/')) return false;
+      const session = devices.remote.find(req);
+      const name = RemoteWindowName.safeParse(pathname.slice('/ws/'.length));
+      if (session === null) refuseUpgrade(socket, 401);
+      else if (!name.success) refuseUpgrade(socket, 400);
+      else remoteWss.handleUpgrade(req, socket, head, (ws) => onSocket(ws, req, devices.remoteSocket(session, name.data)));
+      return true;
+    },
   });
 
   server.on('upgrade', (req, socket, head) => {
-    if (!trusted(req)) socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-    else if (new URL(req.url ?? '/', 'http://127.0.0.1').pathname !== '/ws') socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+    if (!trusted(req)) refuseUpgrade(socket, 403);
+    else if (new URL(req.url ?? '/', 'http://127.0.0.1').pathname !== '/ws') refuseUpgrade(socket, 404);
     else wss.handleUpgrade(req, socket, head, (ws) => onSocket(ws, req));
   });
+
+  if (deviceMessages !== undefined) options.peers?.bind(deviceMessages);
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -1641,7 +1788,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     startSession,
     async close() {
       stopBuilds?.();
-      for (const client of wss.clients) client.terminate();
+      stopForms();
+      for (const client of [...wss.clients, ...remoteWss.clients]) client.terminate();
+      devices?.routes.setFallback(null);
       server.closeAllConnections();
       await Promise.all([engines.close(), new Promise<void>((resolve) => server.close(() => resolve()))]);
     },

@@ -1,6 +1,6 @@
 # Search and stats
 
-This file tells how the Harness finds Sessions and how it counts their use. It covers the Search page, the search index, the Open in the Claude app action, the Stats page and the content of its summary on the New Session page, the usage record, and the Limit readings. Find in page uses the search index, but its bar belongs to [Chat view](session-view.md#chat-view). The 5-hour and Weekly Modules show the Limit readings, but they belong to [Status line](window.md#status-line). Disk use belongs to [Delete and the Storage page](sessions.md#delete-and-the-storage-page).
+This file tells how the Harness finds Sessions and how it counts their use. It covers the Search page, the Prompts page, the search index, the Open in the Claude app action, the Stats page and the content of its summary on the New Session page, the usage record, and the Limit readings. Find in page uses the search index, but its bar belongs to [Chat view](session-view.md#chat-view). The 5-hour and Weekly Modules show the Limit readings, but they belong to [Status line](window.md#status-line). Disk use belongs to [Delete and the Storage page](sessions.md#delete-and-the-storage-page).
 
 ## Search page
 
@@ -38,6 +38,9 @@ Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 1 an
 | `-` alone, `""` | Ignored. |
 
 - **Match:** case does not matter. A term matches any part of a word: `rktre` finds "worktree", and `Store` finds "SessionStore". Punctuation matches as typed. A box with only exclude terms lists every Session that has none of them.
+- **Word forms:** a plain word of the query also matches its other forms, so `renaming` finds "rename" and "renamed", `anchors` finds "anchor", and `checking` finds "check". The rule cuts one common English ending: `-ing` or `-ed` (with a doubled last letter), `-es` after s, x, z, ch, or sh, `-s`, or `-e`. After `-es` or `-s`, the stem is the singular word, and it keeps at least 4 letters. After the other endings, the stem keeps at least 5 letters. A shorter stem is not used, so `game`, `file`, `theme`, `state`, `missing`, and `pending` match only as typed: a short stem such as "them", "stat", or "miss" is the start of too many other words. Another form matches only at the start of a word: the stem comes at the start of the text or after a space or a character such as `(`, `/`, `_`, `-`, or `.`, and the mark covers the letters that follow. So `lighting` finds "light" and "lights", but not "highlight" or "slightly". The typed form matches anywhere, as before. A term in quotes, an exclude term, and a term with a digit or a character that is not an ASCII letter match only as typed. A match of the typed form counts more in the Match score than a match of another form.
+- **Stop words:** a word of one letter and a common short word, such as "a", "for", "the", "this", or "with", do not count when the box has other words. So `notes for a demo` searches for "notes" and "demo". A stop word in quotes counts. A box with only stop words searches for all of them. The phrase of the whole box keeps its stop words.
+- **Typos:** a plain word of 5 letters or more that the index almost does not know (fewer than 3 blocks of names, Prompts, replies, and thinking hold it) also finds the known words that are one change away from it, or two changes for a word of 9 letters or more. A change is a letter that is different, added, or dropped, or two letters that swapped places. A known word has 5 letters or more and is in 2 blocks or more. A known word that holds the typed word, or that starts with its stem, is another form and not a typo. At most 4 words, the most frequent first. So `recieve` finds "receive", and `buidl` finds "build". A hit through a typo counts half of a hit in the typed form. The count line shows the words that a typo found: `"recieve" also finds "receive"`. The Fix typos chip turns typos off ([Filters](#filters)). A term in quotes and an exclude term never find typos. `find_sessions` does not use typos.
 - **Not in the syntax:** OR, regex, wildcards, and saved searches.
 - **Hints:** an empty box shows an example query. The main box shows a phrase and an exclude term. The Name box shows an exclude term.
 - **Live:** a search runs 160 ms after the last key, and at once after a change of a chip, a filter, or the sort.
@@ -77,8 +80,10 @@ Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) point 5.
 | Date range | The last activity of the Session, in the ranges of the Stats graph: today, 7 days, 30 days, this month, this year, all time, or custom | All time |
 | Origin | App, CLI, Rider, and Harness ([Origin and Device](sessions.md#origin-and-device)) | All on |
 | Marks | "Show Archived" shows or hides the Archived Sessions. "Show Unimportant" shows or hides the Unimportant Sessions (the Session or its Project has the Mark). | Shown |
+| Fix typos | A chip: a word with a small typo also finds its word ([Query](#query)). The page keeps the choice with its other choices. | On |
+| Devices | All Devices, This Device, or one paired PC ([Search across Devices](#search-across-devices)). It shows only when a PC is paired. The page keeps the choice with its other choices. | All Devices |
 
-- **Look:** the Project and date filters are lists with a ▾ mark. Each Origin and Marks filter is a chip with a check box: an on chip has a check mark and the raised background, and an off chip has an empty box and faint text. A click turns only that chip on or off. A hover hint tells what each chip shows.
+- **Look:** the Project and date filters are lists with a ▾ mark. Each Origin, Marks, and Fix typos filter is a chip with a check box: an on chip has a check mark and the raised background, and an off chip has an empty box and faint text. A click turns only that chip on or off. A hover hint tells what each chip shows.
 
 The Fork tree uses the Project and date filters of this page ([Fork tree](sessions.md#fork-tree)).
 
@@ -99,13 +104,40 @@ Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 6 an
 | Messages | The number of your Prompts and of Claude's replies on the main line: the Length of the Session list ([Session list and Projects](sessions.md#session-list-and-projects)) |
 | Size | The size of the transcript file |
 | Hits | The number of index rows of the Session that match an include term of the main box |
+| Best match | The Match score as a short bar, relative to the best full match of the query. The hover text names its main parts in plain words, for example "Both terms in the name. 14 Turns hold both terms." The hover text of a weak match starts with its reason. With two empty boxes, the cell is empty. |
 
-- **Snippet text:** about 110 characters before the first hit in the block and 190 characters after it. White space is collapsed, and "…" shows a cut end. A cut never splits a character, such as an emoji. When highlighted terms overlap, the longest term wins.
-- **Sort:** a click on a column header sorts all results by that column, and a second click reverses the order. Origin, Name, and Project start from A. The other columns start from the largest or the newest value. The arrow follows the rule of [Lists](window.md#lists): ↑ for A to Z and smallest first, ↓ for Z to A and largest or newest first. The default sort is the newest activity first. The engine server sorts all results before it sends a part. The Search page keeps its sort in its page state, with its scope and filters, not in `listSorts`.
+- **Snippet text:** about 110 characters before the first hit in the block and 190 characters after it. A hit in another form of a word highlights the whole word ("renamed" for `renaming`). White space is collapsed, and "…" shows a cut end. A cut never splits a character, such as an emoji. When highlighted terms overlap, the longest term wins.
+- **Sort:** a click on a column header sorts all results by that column, and a second click reverses the order. Origin, Name, and Project start from A. The other columns start from the largest or the newest value. The arrow follows the rule of [Lists](window.md#lists): ↑ for A to Z and smallest first, ↓ for Z to A and largest or newest first. The default sort is Best match: the Match score, the best first. Last activity gives the newest or the oldest first, and Hits gives the Sessions with the most hits first. With two empty boxes no row has a score, so the order is the newest activity first, and the arrow shows on Last activity. The engine server sorts all results before it sends a part. The Search page keeps its sort in its page state, with its scope and filters, not in `listSorts`.
+- **Strong and weak matches:** each sort shows the strong matches first, and the weak matches under them in the same sort. A row before the first weak match counts them: "N weak matches: the terms are far apart, only in tool calls or tool output, or only inside longer words". So a weak match never stands above a strong match, also in the sort by date.
+- **Weak rule:** a full match is weak when one of these is true. A key term is a term that 90% of the Sessions or fewer hold; when each term is in more Sessions than that, all terms are key terms.
+  - A key term of fewer than 5 characters is only inside longer words, in the hit blocks that the engine server reads ("ui" only in "build").
+  - A key term is only in tool calls, tool output, or Subagents: not in the name, the Prompts, the replies, or the thinking.
+  - With 2 or more key terms: the name does not hold them all, the name and the Prompts do not hold them all, no Prompt, reply, or thinking block holds them all (also not close together or as the phrase), and no Turn holds them all in its Prompt, replies, or thinking.
+- **Why this rule:** on 49 judged queries of real searches (2026-12-21), the wanted Session was strong in each query, and the strong group held a median of 5 Sessions. In the first case of the user, a search of two words by date, the Session that he wanted is now first. The Session that stood above it before is weak: one of the words was only in its tool output.
+- **Old stored sort:** a stored sort from a build before Best match, which sorts by the newest activity first, not reversed, loads as Best match one time. Also a sort that a build with the first Match score stored loads so. The page then stores a mark with its choices, so a later pick of Last activity stays.
+- **Match score:** a pure function gives each result a score from parts that the index gives fast. It follows BM25F for the terms, and the ranking rules of Algolia and Meilisearch for the rest: the place of the terms, how close they are, and how exact they are. Each kind of text has a weight, the count of hits saturates, and the length of the Session (its index rows against the mean) damps the count.
+
+| Part | Rule |
+|---|---|
+| Where | The weight of a hit: name 8, My messages 4, Claude's replies 2, Thinking 1, Tool calls 0.8, Tool output and Subagents 0.5. The best place of each term also adds a fixed share (name 1, My messages 0.8, replies 0.6, thinking 0.45, tool calls 0.4, tool output and Subagents 0.3). The share counts 0.85 when the term has only hits in other forms, and 0.75 when it has only hits through a typo. |
+| How often | For each term, the weighted hit count *f* gives *f* / (*f* + 2 × (0.5 + 0.5 × rows / mean rows)). A hit in another form of a word counts 0.6, and a hit through a typo 0.5. A term part is half this value and half the best-place share, times the word fit. |
+| Word fit | A whole word counts 1, the start of a word 0.93, and the inside of a word 0.85 ("boat" in "houseboat"). The engine server reads up to 3 hit blocks of each term in the best 150 full matches and the best 50 near matches. When a key term has fewer than 5 characters, it reads them in all full matches, up to 3,000, for the weak rule. A Session that it does not read counts as the start of a word. |
+| Terms | The term parts add up with the BM25 weight ln(1 + (N − n + 0.5) / (n + 0.5)) of each term, with N Sessions and n Sessions that hold the term, so a rare term counts more. |
+| Name | The share of the key terms in the name, by their BM25 weight. A term that is in the name only through a typo counts 0.8. |
+| About | How much of the Session is about the terms: the square root of the Turns that hold a key term, divided by the Prompts of the Session, at most 1. A Turn is a Prompt and the index rows after it, up to the next Prompt. |
+| Together | With 2 or more key terms, the best of these: all key terms in the name 1; the phrase of the main box in the name or a Prompt, reply, or thinking block 1, in another block 0.75; the key terms close together (FTS5 `NEAR`, at most 12 characters apart for each term after the first) in the name or a Prompt, reply, or thinking block 0.9, in another block 0.65; one block with all key terms: name 1, Prompt 0.85, reply 0.75, thinking 0.6, tool call 0.5, tool output or Subagent 0.4; one Turn with all key terms in its Prompt, replies, or thinking 0.55, in any kind 0.4. |
+| Often | With 2 or more key terms, how often they stand together: the weighted blocks with all key terms, plus the weighted blocks with the terms close together, plus 2 × the Turns with all key terms in the talk, saturated as in How often. |
+| Exact | With 2 or more key terms: 1 when the phrase of the main box is in the name or a Prompt, reply, or thinking block, else 0. So "Fix the invoice export" beats "Export each invoice" for `invoice export`. |
+| Sum | With one key term: 0.6 × Terms + 0.25 × Name + 0.15 × About. With more: 0.35 × Terms + 0.2 × Name + 0.25 × Together + 0.1 × Often + 0.1 × About + 0.05 × Exact. |
+| Age | The sum times 0.9 + 0.1 × 0.5^(days since the last activity / 90). The newest activity breaks a tie. |
+
+- **Judged set:** the user's real searches and Ask an agent asks, and queries in his words from the names and first Prompts of real Sessions, each with the Session that he wanted. On 49 queries (2026-12-21, a copy of the real index), the wanted Session was first in 43 for Best match (38 with the first Match score), in the top 3 in 49 (43), and in the top 10 in 49 (46). In the sort by date it was first in 16 (3), in the top 3 in 36 (8), and in the top 10 in 45 (16). In the sort by Hits: 17 (4), 31 (11), and 44 (20). One query got worse, for a reason: a query with a typo had no full match before, so its near matches showed at once in the order of the Match score, with the wanted Session first. Now the typo gives full matches, and the sort by Hits puts the wanted Session eighth. The set holds real data, so it stays out of the repo.
+
+- **Near matches:** when Sessions hold most of the include terms of the main box but not all, one row after the full matches says "N more Sessions hold some of the terms". A click shows them, sorted by the Match score, each with the terms that it lacks ("Lacks "boat""). With 2 terms a near match holds 1 term; with 3 or more terms it holds more than half of them. A term in quotes, an exclude term, and a Name box term are never optional. When there is no full match, the near matches show at once in place of "No matches". The count line counts only the full matches.
 - **Forks:** a Fork whose hits are all in its copied part folds under the result row of its source, as "+N Forks". A click on it shows their rows. A Fork with a hit in its own part gets its own row. A Fork whose source is not in the results gets its own row too. The copied part comes from the Fork link ([Forks and rewinds](sessions.md#forks-and-rewinds)).
 - **Side paths:** a hit on a side path shows "side path" in its snippet ([Search index](#search-index)).
 - **Live results:** new matches show as an "N new · refresh" bar, so rows do not move.
-- **Count line:** under the boxes, the count line shows the number of Sessions and of Projects in the results. While the index builds, it shows the progress of the build instead, and search works on the part that is built. It is never called the status line, which is the Module grid of the window ([Status line](window.md#status-line)).
+- **Count line:** under the boxes, the count line shows the number of Sessions and of Projects in the results, and the words that a typo found ([Query](#query)). While the index builds, it shows the progress of the build instead, and search works on the part that is built. It is never called the status line, which is the Module grid of the window ([Status line](window.md#status-line)).
 - **Searching:** when the answer for the current text is more than 250 ms late, the table shows "Searching" with three dots that pulse in the accent gradient. Until then, the rows of the last answer stay, so a fast answer shows no flash. With reduced motion, the dots do not move.
 - **Empty:** the table shows "No matches" only for an answer that came, over a still [Glyph water](window.md#glyph-water) with one ring. While the index builds, it shows "No matches yet. The index is still being built."
 - **Worker down:** while the worker thread of the index is stopped, the table shows an error line in place of "No matches". The engine server starts the worker again, after 5 s, then after a wait that doubles up to 10 minutes.
@@ -114,28 +146,41 @@ Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 8 to
 
 ### Open a result
 
-- **Click:** it acts as a click on that Session in the Sidebar. The Session opens in the active Tab, or the Harness moves you to the Tab that holds it ([Tabs](window.md#tabs)). Then the chat view jumps to the first hit, with the Find bar open on the query ([Chat view](session-view.md#chat-view)).
+- **Click:** it acts as a click on that Session in the Sidebar. The Session opens in the active Tab, or the Harness moves you to the Tab that holds it ([Tabs](window.md#tabs)). Then the chat view jumps to the first hit, with the Find bar open on the query ([Chat view](session-view.md#chat-view)). A near match opens with only the terms that it holds: the query leaves out the terms that it lacks, keeps the other terms in their order, and keeps quoted terms and exclude terms as typed.
 - **Ctrl+click, middle-click:** the Session opens in a new Tab.
 - **Right-click:** the [Session menu](window.md#session-menu), the same menu as in the Sidebar.
 - **Back:** it returns to the results, with the query and the scroll position.
 - **Side path and Subagent hits:** the chat view opens a side path hit at the point where the side path leaves, with the side path in view. It opens a Subagent hit at the Agent tool call that started the Subagent ([Chat view](session-view.md#chat-view)).
 - **No Engine:** opening a Session starts no Engine and uses no tokens until you send a Prompt.
-- **Find in page:** Ctrl+F in the chat uses the same syntax and the same search call, so it finds hits in the whole Session, also in the parts that are not loaded ([Chat view](session-view.md#chat-view)).
+- **Find in page:** Ctrl+F in the chat uses the same syntax, the same word forms, and the same search call, so it finds hits in the whole Session, also in the parts that are not loaded ([Chat view](session-view.md#chat-view)). So a result that matched through another form of a word opens on a marked hit.
 - The chat view replaces the drawer and the Immersive view of the old searcher.
 
 Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 15 to 20, [#12](https://github.com/HaroldasKogstas/Harness/issues/12) points 8, 9, and 12, [#28](https://github.com/HaroldasKogstas/Harness/issues/28) points 4 and 5.
+
+### Search across Devices
+
+The Search page also finds the Sessions of the paired PCs ([Devices](devices-ui.md)), in one list with the Sessions of this PC.
+
+- **Ask:** when the page searches, the engine server also asks each trusted PC, all at the same time, with a signed `POST /device/search` (a wait of at most 5 s). It also asks a PC that the Devices page shows as offline, because that state can be late. The local results show at once. The results of each PC come in when its answer comes.
+- **Home side:** the PC that is asked reads its shares at each request. It answers only when it shares `sessions` and `search` with the asking Device, else 403. It runs its own Search list, with the same query, sort, filters, and part, and answers with the stable fields of each result: the Session ID, the name, the Project, the Origin, the dates, the Messages, the Size, the Hits, the Match score with its hover text, the weak mark, and up to 2 snippets with their marks. Forks do not fold under their source.
+- **Wire form:** the request has `v: 1`, the main box text and the Name box text (at most 2,000 characters each), the scope kinds, Fix typos, the sort, the reverse flag, the part, and the filters (Projects by path, dates, Origins, Marks). The answer has `v: 1`, `total`, `weak`, `near`, `top`, `resultProjects`, and at most 50 results. Each side ignores a field, a kind, a sort, or an Origin that it does not know, so two builds can talk. An answer of a wrong form is dropped. A bad snippet or mark is dropped alone.
+- **One order:** each PC gives its best raw Match score (`top`), so the page puts the scores of all PCs on one scale. Then the rules of [Results](#results) sort the merged list: strong matches first, then the sort key, then the newest activity. The page shows a row only when each PC with more results has sent the results before it, and it reads the next part of that PC when you scroll.
+- **Count line:** the counts add up the Sessions and the Projects of all PCs. Under it, one quiet line for each PC that has no results in the list: "travel-laptop does not share Search" (it answered 403), "travel-laptop is offline: its Sessions are not in the results" (the Devices page shows it offline, and it did not answer yet), or "travel-laptop does not answer: its Sessions are not in the results" (an online PC that did not answer in 5 s, gave an error, or gave an answer of a wrong form; also a PC of an older build with no such route). "No matches" waits for the answers of the online PCs.
+- **Rows:** a result of another PC shows the icon of that PC before its Origin Flair, with its name on hover. A click opens a remote Tab of the Session ([Remote window](remote-window.md)), as a click in the Sidebar does. The Find bar of the remote chat does not open with the query. A right-click opens no menu.
+- **Not across Devices:** the near matches, the "N new · refresh" bar, the Project list of the Project filter, Ask an agent, and the `find_sessions` tool stay local. A remote window asks no other PC. With no paired PC, the page shows nothing new.
 
 ### Agent search
 
 An Agent search finds a message that you describe in your own words, when you do not know the words of the message.
 
-- **Place:** the button "Ask an agent" after the Search scope row. While it is on, a text box, a Find button, a model chip, and an effort chip replace the two boxes, the filters, and the list. A click on a Search scope button goes back to the list. Text that you type in the search box of the top row also goes back to the list.
-- **Find:** write what was said, about when, and in which Project, and click Find or push Ctrl+Enter in the box. The Harness starts a short run of the Engine with no Session: it writes no transcript and shows in no list. The run has only two tools: `find_sessions`, the read-only search tool of the [Harness commands](architecture.md#harness-commands), and `report_results`, which gives its answer. It has no built-in tool, no file tool, no Bash, and no web, and each other tool is refused. Its system prompt follows the `find-session` skill: search with several queries, read around the hits, and give 1 to 5 results, best first.
+- **Place:** the button "Ask an agent" after the Search scope row, with a model chip and an effort chip after it. The chips show on the list too, so you pick the model and the effort before you ask. While "Ask an agent" is on, a text box and a Find button replace the two boxes, the filters, and the list. A click on a Search scope button, or a second click on "Ask an agent", goes back to the list. Text that you type in the search box of the top row also goes back to the list.
+- **Ask at once:** a click on "Ask an agent" asks the agent at once with the text of the main box, or of the Name box when the main box is empty. The agent box shows that text, and you do not click Find. When the last run asked the same text and it still runs or has its answer, the click only shows that run, so a click back and forth does not ask again. With two empty boxes, the click only opens the agent box, with the focus in it.
+- **Find:** write what was said, about when, and in which Project, and click Find or push Ctrl+Enter in the box. Find also asks again after you change the text, the model, or the effort. The Harness starts a short run of the Engine with no Session: it writes no transcript and shows in no list. The run has only two tools: `find_sessions`, the read-only search tool of the [Harness commands](architecture.md#harness-commands), and `report_results`, which gives its answer. It has no built-in tool, no file tool, no Bash, and no web, and each other tool is refused. Its system prompt follows the `find-session` skill: search with several queries, read around the hits, and give 1 to 5 results, best first.
 - **Model and effort:** the chips use the menus of the [Prompt row](session-view.md#prompt-row). The default is Sonnet with the effort medium. The setting `agentSearch` keeps the last pick, and the Search section of the Settings page shows it.
 - **While it runs:** the Spinner, each query of the agent as a short live line, and a Stop button.
 - **Results:** a row for each result: the name of the Session, its Project, the time of the message, a short quote of the message, the reason of the agent, and its confidence (high, medium, or low). A click opens the Session at that message, as a Session link with `?at=<uuid>` does ([Chat view](session-view.md#chat-view)). Ctrl+click and middle-click open it in a new Tab, and a right-click opens the [Session menu](window.md#session-menu). A result of a Session that the Harness does not know does not show. An error, a stop, or no result shows one short line.
 - **One run at a time:** a new Find stops the run before it. A run goes on when you leave the Search page, and its result stays until the next Find.
-- **Tokens:** a run uses plan tokens, so it starts only on a click of Find. It stops after 5 minutes or 30 turns.
+- **Tokens:** a run uses plan tokens, so it starts only on a click of "Ask an agent" with text in a box, or on Find. It stops after 5 minutes or 30 turns.
 
 ### Keys
 
@@ -150,6 +195,86 @@ An Agent search finds a message that you describe in your own words, when you do
 [Key map](settings-and-keys.md#key-map) is the table of record.
 
 Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) point 12.
+
+## Prompts page
+
+The Prompts page lists all your Prompts and all your Drafts of all Projects in one place. You can scroll back to a Draft that you lost and use it again.
+
+### Place
+
+- **A page in a Tab:** as the Search page. The Tab label shows "Prompts" with the filter text below it, or "Sent" or "Drafts" when that filter is on ([Tabs](window.md#tabs)).
+- **Open it:** the Prompts button (a speech bubble) right of the search box in the top Module of the Sidebar, or Ctrl+Alt+P. Ctrl+click and middle-click on the button open the page in a new Tab. In a Terminal, Ctrl+Alt+P stays with the Harness.
+- **State:** each Tab keeps the filters, the filter text, the open rows, and the scroll position in its page state, so Back and a restart bring them back. The sort is in `listSorts` (list `prompts.list`), so all Prompts pages share it.
+- **Extension:** the Prompts page is the Prompts Extension. The core service `prompts` gives it the rows ([Code layout](architecture.md#code-layout)).
+
+### Sources
+
+| Source | What it gives |
+|---|---|
+| Search index, the My messages rows | The text of each Prompt of each transcript, from the CLI, the Claude app, Rider, and the Harness. The engine server reads all of them one time, then only the Sessions that change ([Search index](#search-index)). |
+| Usage record | The time of each Prompt ([Usage record](#usage-record)) |
+| Sent Prompts of the Harness | A Prompt that the Harness sent and that no transcript holds yet |
+| CLI history (`history.jsonl`) | A CLI Prompt whose transcript is gone, and the bare slash commands. A paste shows its text. |
+| Drafts | The Draft of each Prompt box: of a Session, or of the New Session page of a Tab ([The Draft](session-view.md#the-draft)) |
+| Stashes | The stash of each Prompt box ([Stash](session-view.md#stash)) |
+| Unsent drafts | The Drafts that left their box without a send ([Prompt history](session-view.md#prompt-history)) |
+
+- **One row for each Prompt:** the sources join by the ID of the message, else by the same text in the same Session. A copy of a message in a Fork shows one time, in the Session that the usage record names. A Prompt of an older transcript of a Session counts for the newest Session. A Dialog run does not show.
+- **One row for each Draft text:** Drafts with the same text show as one row. The row takes the best place: an open Tab, then a Session, a closed Tab, the stash, and the unsent drafts last. It takes the newest time. So the live Draft of a Tab and its unsent record show as one row.
+- **Sent Drafts:** a Draft does not show when you sent a Prompt with the same trimmed text at or after the time of the Draft. This is the read rule of the unsent drafts. A Draft with no time does not show when you sent its text at any time.
+- **Time:** a Prompt has its time from the usage record, else from the other sources. A Draft has the time of its last text change, else the close time of its Tab. A stash has no time. A row with no time shows "–" and goes last in the Date sort.
+- **First Prompt:** the oldest Prompt of a Session that has a time and is not a bare slash command.
+
+### Rows
+
+| Part | Shows |
+|---|---|
+| Mark | "Sent", or "Draft" in the accent look, then where the Draft lives: in an open Tab, in a closed Tab, in its Session, in the stash, or kept (an unsent draft) |
+| First | "First" on the first Prompt of a Session |
+| Project | The Project name, with its path on hover. "No Project" when the row has none. |
+| Session | The Session name. "New Session" for a Draft that has no Session. "Session" and the first 8 characters of the ID for a Session that the Session list does not hold. |
+| Time | The same text as the Last activity Flair, with the local date and time on hover |
+| Text | The first 2 lines, with the terms of the filter box marked. A longer text has "More", which shows all the text, and "Less". |
+| Copy | Copies the text |
+| Use | Opens a new Tab with a New Session page. The text is its Draft, and the Project of the row is its Folder. |
+| Open | A sent Prompt: opens its Session at that Prompt, as a Session link with `?at=<uuid>` does. A Draft of a Session: opens the Session. Ctrl+click and middle-click open a new Tab. It is off for a Session that the Session list does not hold. |
+
+- **Right-click:** a row of a Session opens the [Session menu](window.md#session-menu).
+- **No delete:** the page changes no record.
+
+### Filters and sorts
+
+| Filter | Choices | Default |
+|---|---|---|
+| Show | All, Sent, Drafts | All |
+| First Prompts only | A chip | Off |
+| Bare commands | A chip. It shows the slash commands with no text after them, such as `/clear`. The CLI history holds many of them. | Off |
+| Project | The Project checklist of the Search page. Its counts are the rows of each Project. | All on |
+| Filter box | The syntax of the main box of the Search page: terms, phrases in quotes, and `-` exclude terms. A term matches any part of the text, and case does not matter. Word forms do not apply. The list changes 160 ms after the last key. | Empty |
+
+| Sort | Order |
+|---|---|
+| Date | The newest first. This is the default. |
+| Project | Groups by Project name, from A. Inside a group, the newest first. A label line with the name and the row count stands above each group. |
+| Session | Groups by Session: the Session with the newest row first. Inside a group, the rows in the order of the conversation. The Drafts with no Session make the group "New Session". |
+| Length | The longest text first |
+
+- **Sort menu:** the Sort list and the arrow of [Lists](window.md#lists). The arrow turns the order. For Project and Session, it turns only the order of the groups.
+
+### Size and speed
+
+- **Pages:** the engine server keeps one snapshot of all rows and sends pages of 100 rows. It sorts and filters the snapshot. The page draws only the rows in view, so a list of 50,000 rows scrolls smoothly. A scroll to rows that did not come yet shows empty rows until their page comes.
+- **Fresh:** the first page of a new view reads a new snapshot when the old one changed or is older than 2 s. When a transcript changes, the list reads it again if it is at the top. Else a "The list changed · refresh" bar shows, so rows do not move.
+- **Measured** on 2026-12-19 on 6,400 real rows: the first rows show about 0.1 s after the click. With 50,000 rows, a filter or a sort takes 6 ms to 25 ms in the engine server, and a scroll step draws in one frame.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| Ctrl+Alt+P | Open the Prompts page |
+| Ctrl+F | Focus the filter box |
+
+[Key map](settings-and-keys.md#key-map) is the table of record.
 
 ## Search index
 
@@ -196,8 +321,9 @@ Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 12, 
 - **Small rows:** each index row holds one block of one message. Reason: large text must go in small rows. With the trigram tokenizer, `snippet()` took about 20 s on one row of 19.8 million characters, but 12.8 ms on rows of up to 100,000 characters. So no row holds a whole side file, and a block of more than 100,000 characters splits into rows of at most 100,000 characters.
 - **Key:** each index row has the key of its Session, its message `uuid`, and its block. So a `uuid` that repeats in one file makes no second row (3.1% of the text of names, Prompts, and replies, in 6 files). A message that a copy carries into a second transcript, as a Fork of the Claude app does, gets a row in each Session (0.5% of that text). The Fork fold of the Search page handles these.
 - **Table:** one SQLite FTS5 table with `tokenize='trigram case_sensitive 0'` and normal FTS5 content, so `snippet()` works. The Session ID, the `uuid`, and the kind are `UNINDEXED` columns.
-- **Match rule:** a Session matches when each include term occurs in it, in the kinds that the chips turn on, and no exclude term occurs in it. The terms can match in different rows. The set logic runs in SQL: `INTERSECT` and `EXCEPT` over the Session IDs of each `MATCH`.
-- **Short terms:** the trigram index finds nothing for a term of 1 or 2 characters. So such a term uses a `LIKE` scan of the indexed text, which takes about 0.1 s.
+- **Match rule:** a Session matches when each include term occurs in it, in the kinds that the chips turn on, and no exclude term occurs in it. The terms can match in different rows. For the list and `find_sessions`, the worker thread asks the index only for the row IDs of each `MATCH`, and it does the set logic and the counts of the Match score in memory. A row table in memory gives the Session, the kind, and the Turn of each row ID. The worker thread fills it with one read of the index (0.8 s for 455,000 rows) when the build ends, and keeps it current with each new row. It also counts the Prompts of each Session. For the terms that stand close together, the worker thread asks one FTS5 `NEAR` query of the key terms. Find in page runs the set logic in SQL: `INTERSECT` and `EXCEPT` over the Session IDs of each `MATCH`.
+- **Typo words:** the worker thread keeps the words of 3 letters or more of the names, Prompts, replies, and thinking in memory, each with the count of blocks that hold it. It fills the list with one read of the index when the build ends (0.5 s for 32,000 words in about 450,000 rows), and keeps it current with each new row. A typo of a query looks through this list in about 5 ms ([Query](#query)).
+- **Short terms:** the trigram index finds nothing for a term of 1 or 2 characters. So such a term uses a `LIKE` scan of the indexed text, which takes about 0.6 s on about 450,000 rows. A term of 1 character is a stop word, so it makes no scan when the query has other words ([Query](#query)).
 - **Trigram, not words:** a word index (`unicode61`) is 2.5 times smaller, but it cannot match inside words.
 
 Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 4 and 24, [#14](https://github.com/HaroldasKogstas/Harness/issues/14), [search-index research](https://github.com/HaroldasKogstas/Harness/blob/research/search-index/docs/research/search-index.md) sections B, C, E, F, and G.
@@ -210,8 +336,8 @@ Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 4 an
 | Index rows | 124,522, with 75.2 million characters |
 | Index file | 361 MiB |
 | Growth | 37 MiB a week (the mean of 8 weeks), and up to 94 MiB in the busiest October weeks: about 2 to 5 GiB a year |
-| Query | Under 0.3 s for the list of Sessions |
-| Snippets | About 0.1 s for the snippets of one screen of results |
+| Query | Under 0.3 s for the list of Sessions with the Match score. On 2026-12-19 (about 1,000 Sessions, about 450,000 index rows, 1.5 GB): 0.05 s for "boat anchor", 0.09 s for "file", 0.27 s for five frequent words. The SQL set logic before it took 0.2 s, 0.34 s, and 1.2 s. On 2026-12-21 (about 1,000 Sessions, about 450,000 index rows, 1.6 GB), the list call of the 49 judged queries took a median of 0.076 s with Best match (0.063 s with the first Match score), and at most 0.77 s (0.88 s). A query with a term of 2 characters is the slowest, because of its `LIKE` scan. |
+| Snippets | About 0.1 s for the snippets of one screen of results (0.03 s to 0.15 s on 2026-12-19, before 0.2 s to 0.9 s) |
 | First build | About 15 s to read the store and 13 s to index it |
 
 Sources: [#19](https://github.com/HaroldasKogstas/Harness/issues/19) points 24 to 26, [search-index research](https://github.com/HaroldasKogstas/Harness/blob/research/search-index/docs/research/search-index.md) sections B to D.

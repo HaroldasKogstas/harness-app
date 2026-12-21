@@ -44,7 +44,7 @@ function renderChat(rows: ChatRow[], focus: ChatUpdate['focus'] = null, loads: n
     },
     watch(_sessionId: string, next: (update: ChatUpdate) => void) {
       listener = next;
-      return { stop: () => {}, load: (part: number) => loads.push(part), find: async () => [] };
+      return { stop: () => {}, load: (part: number) => loads.push(part), find: async () => [], jump: () => {} };
     },
   };
   render(
@@ -256,7 +256,7 @@ test('typing in the chat view goes to the Prompt box, Ctrl+V pastes into it, and
 test('the Activity line above the Prompt box keeps the chat view at the end when it shows and hides, and it does not move the rows while you read above the end', async () => {
   await page.viewport(1280, 800);
   let listener: ((update: ChatUpdate) => void) | undefined;
-  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [] }) };
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [], jump: () => {} }) };
   render(
     <div style={{ display: 'flex', height: '600px', width: '900px' }}>
       <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} phrases={['Baking']} />
@@ -289,7 +289,7 @@ test('the Activity line above the Prompt box keeps the chat view at the end when
 test('a Keep warm row after the running Turn adds no second starting Turn, and the running Turn keeps its live reply', async () => {
   await page.viewport(1280, 800);
   let listener: ((update: ChatUpdate) => void) | undefined;
-  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [] }) };
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [], jump: () => {} }) };
   render(
     <div style={{ display: 'flex', height: '600px', width: '900px' }}>
       <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} />
@@ -307,7 +307,7 @@ test('a Keep warm row after the running Turn adds no second starting Turn, and t
 test('a side question row after the running Turn adds no second starting Turn, sits inside the Turn, and the Turn keeps its live reply', async () => {
   await page.viewport(1280, 800);
   let listener: ((update: ChatUpdate) => void) | undefined;
-  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [] }) };
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [], jump: () => {} }) };
   render(
     <div style={{ display: 'flex', height: '600px', width: '900px' }}>
       <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} />
@@ -325,7 +325,7 @@ test('a side question row after the running Turn adds no second starting Turn, s
 test('in the Normal view, a notice that comes while a Turn runs with no reply sits inside that Turn, also when a hidden Keep warm row comes after the Turn', async () => {
   await page.viewport(1280, 800);
   let listener: ((update: ChatUpdate) => void) | undefined;
-  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [] }) };
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [], jump: () => {} }) };
   const [prompt, turn] = rowsOf(1) as [ChatRow, ChatRow & { kind: 'turn' }];
   const rows: ChatRow[] = [prompt, { ...turn, reply: '', end: null }, { kind: 'warm-switch', id: 'warm-switch-2', at: Date.now(), on: true, until: Date.now() + 3_600_000, minutes: 55, cause: 'you' }];
   const live = { startedAt: Date.now(), outputTokens: 10, now: null, reply: '', toolSeconds: null, waiting: null, activity: null };
@@ -341,3 +341,70 @@ test('in the Normal view, a notice that comes while a Turn runs with no reply si
   const notice = await vi.waitFor(() => screen.getByTestId('local-notice'));
   expect(notice.closest('[data-testid="turn"]')).not.toBeNull();
 });
+
+test('a scroll right before the chat view closes, as at a quick switch to another Session, still saves the place', async () => {
+  await page.viewport(1280, 800);
+  const saved: Array<[string | null, number]> = [];
+  const scroll = renderChat(rowsOf(12), null, [], saved);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  saved.length = 0;
+  scroll.scrollTop = 600;
+  fireEvent.scroll(scroll);
+  cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(saved.at(-1)?.[0]).toMatch(/^(p|turn-p)\d+$/);
+});
+
+test('a scroll up that comes in the same frame as a streamed update stays, so the reply does not pull the view back to the end', async () => {
+  await page.viewport(1280, 800);
+  let listener: ((update: ChatUpdate) => void) | undefined;
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [], jump: () => {} }) };
+  render(
+    <div style={{ display: 'flex', height: '600px', width: '900px' }}>
+      <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} />
+    </div>,
+  );
+  const rows = rowsOf(12);
+  const send = (reply: string): void => act(() => listener?.({ header, rows, order: rows.map((row) => row.id), live: { startedAt: Date.now(), outputTokens: 10, now: null, reply, toolSeconds: null, waiting: null, activity: null }, focus: null, view: 'normal', width: 'text' }));
+  send('The first words');
+  const scroll = screen.getByTestId('chat-scroll');
+  await vi.waitFor(() => expect(fromEnd(scroll)).toBeLessThan(2));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }));
+  scroll.scrollTop -= 300;
+  send('The first words and more words of the streamed reply.\n\nA new paragraph.');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(fromEnd(scroll)).toBeGreaterThan(250);
+  send('The first words and more words of the streamed reply.\n\nA new paragraph.\n\nOne more paragraph.');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(fromEnd(scroll)).toBeGreaterThan(250);
+});
+
+test('rows above the view and in the view that get shorter in the same frame as new rows keep the chat view at the end, with no scroll input', async () => {
+  await page.viewport(1280, 800);
+  const scroll = renderChatWith(rowsOf(12));
+  await vi.waitFor(() => expect(fromEnd(scroll.element)).toBeLessThan(2));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const shorter = (rows: ChatRow[], ids: string[]): ChatRow[] => rows.map((row) => (row.kind === 'turn' && ids.includes(row.id) ? { ...row, reply: 'Short.' } : row));
+  const next = [...shorter(rowsOf(12), ['turn-p8', 'turn-p9', 'turn-p11']), ...rowsOf(13).slice(-2)];
+  scroll.send(next);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(fromEnd(scroll.element)).toBeLessThan(2);
+  scroll.send([...next, ...rowsOf(14).slice(-2)]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(fromEnd(scroll.element)).toBeLessThan(2);
+});
+
+function renderChatWith(rows: ChatRow[]): { element: HTMLElement; send(rows: ChatRow[]): void } {
+  let listener: ((update: ChatUpdate) => void) | undefined;
+  const link = { output: async () => null, jump: () => {}, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [], jump: () => {} }) };
+  render(
+    <div style={{ display: 'flex', height: '600px', width: '900px' }}>
+      <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} />
+    </div>,
+  );
+  const send = (shown: ChatRow[]): void => act(() => listener?.({ header, rows: shown, order: shown.map((row) => row.id), live: null, focus: null, view: 'normal', width: 'text' }));
+  send(rows);
+  return { element: screen.getByTestId('chat-scroll'), send };
+}

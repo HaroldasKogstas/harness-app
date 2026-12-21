@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitOperationView, z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
-import type { ChangedFile, ChangesView, GitPart } from '../../shared.ts';
+import { hasGitPart, type ChangedFile, type ChangesView, type GitPart } from '../../shared.ts';
 import { listLimit, parseStatus, type ParsedStatus } from '../state.ts';
 import type { OperationStart } from './queue.ts';
 
@@ -59,7 +59,7 @@ const pathspec = (args: string[], paths: readonly string[]): OperationStart['ste
 const inside = (top: string, file: string): string | null => {
   const full = path.resolve(top, file);
   const base = path.resolve(top);
-  return full.toLowerCase().startsWith(`${base.toLowerCase()}${path.sep}`) ? full : null;
+  return full.toLowerCase().startsWith(`${base.toLowerCase()}${path.sep}`) && !hasGitPart(file) ? full : null;
 };
 
 export function createChanges(git: GitServer): ChangesPart {

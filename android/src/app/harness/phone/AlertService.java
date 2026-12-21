@@ -1,0 +1,206 @@
+package app.harness.phone;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.IBinder;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+public final class AlertService extends Service {
+    static final String EXTRA_PC = "app.harness.phone.PC";
+    static final String EXTRA_SESSION = "app.harness.phone.SESSION";
+    static final String ALERTS = "alerts";
+    private static final String RUNNING = "running";
+    private static final int ONGOING = 1;
+    private static final int POLL_READ = 65000;
+    private static final long WAIT_MAX = 5 * 60 * 1000;
+
+    private final Map<String, Thread> polls = new HashMap<>();
+    private final Map<String, String> problems = new LinkedHashMap<>();
+    private final Object pause = new Object();
+    private volatile boolean stopped;
+    private Store store;
+    private Link link;
+
+    public static void sync(Context context) {
+        Store store = new Store(context, true);
+        Intent intent = new Intent(context, AlertService.class);
+        if (store.alerts()) context.startForegroundService(intent);
+        else context.stopService(intent);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        store = new Store(this, true);
+        link = new Link(store, "");
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(ALERTS, "Alerts of your PCs", NotificationManager.IMPORTANCE_HIGH));
+        NotificationChannel running = new NotificationChannel(RUNNING, "Alerts are on", NotificationManager.IMPORTANCE_MIN);
+        running.setShowBadge(false);
+        manager.createNotificationChannel(running);
+        startForeground(ONGOING, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!store.alerts() || store.pcs().isEmpty()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        synchronized (polls) {
+            for (Store.Pc pc : store.pcs()) {
+                Thread running = polls.get(pc.deviceId);
+                if (running != null && running.isAlive()) continue;
+                Thread poll = new Thread(() -> poll(pc.deviceId), "alerts of " + pc.name);
+                polls.put(pc.deviceId, poll);
+                poll.start();
+            }
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        stopped = true;
+        synchronized (pause) {
+            pause.notifyAll();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void poll(String deviceId) {
+        long wait = 0;
+        while (!stopped) {
+            Store.Pc pc = store.pc(deviceId);
+            if (pc == null || !store.alerts()) {
+                problem(deviceId, null);
+                return;
+            }
+            long cursor = store.alertCursor(deviceId);
+            try {
+                Link.Reply reply = link.signed(pc, "GET", cursor < 0 ? "/device/alerts" : "/device/alerts?cursor=" + cursor, null, POLL_READ);
+                if (reply.status == 200) {
+                    JSONObject answer = new JSONObject(reply.body);
+                    JSONArray alerts = answer.optJSONArray("alerts");
+                    for (int i = 0; alerts != null && i < alerts.length() && !stopped; i++) show(pc, alerts.getJSONObject(i));
+                    store.setAlertCursor(deviceId, answer.getLong("cursor"));
+                    problem(deviceId, null);
+                    wait = 0;
+                } else if (reply.status == 401 || reply.status == 403) {
+                    problem(deviceId, pc.name + " does not give alerts to this phone (" + reply.status + "). Check the phone on the Devices page of the PC.");
+                    wait = WAIT_MAX;
+                } else {
+                    problem(deviceId, pc.name + " answered " + reply.status + ".");
+                    wait = next(wait);
+                }
+            } catch (Link.Failure | JSONException e) {
+                problem(deviceId, pc.name + ": " + e.getMessage());
+                wait = next(wait);
+            }
+            if (wait > 0) {
+                synchronized (pause) {
+                    try {
+                        pause.wait(wait);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private static long next(long wait) {
+        return wait == 0 ? 5000 : Math.min(wait * 2, WAIT_MAX);
+    }
+
+    private void problem(String deviceId, String text) {
+        synchronized (problems) {
+            boolean same = text == null ? !problems.containsKey(deviceId) : text.equals(problems.get(deviceId));
+            if (same) return;
+            if (text == null) problems.remove(deviceId);
+            else problems.put(deviceId, text);
+        }
+        if (!stopped) getSystemService(NotificationManager.class).notify(ONGOING, ongoing());
+    }
+
+    private Notification ongoing() {
+        String text;
+        synchronized (problems) {
+            text = problems.isEmpty() ? "The app asks your PCs for new Alerts." : String.join("\n", problems.values());
+        }
+        return new Notification.Builder(this, RUNNING)
+                .setSmallIcon(icon())
+                .setContentTitle("Harness alerts are on")
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentIntent(open(null, null, ONGOING))
+                .setOngoing(true)
+                .build();
+    }
+
+    private void show(Store.Pc pc, JSONObject alert) {
+        String kind = alert.optString("kind");
+        String session = alert.isNull("sessionId") ? null : alert.optString("sessionId", null);
+        String name = alert.optString("name", "A Session");
+        int id = (pc.deviceId + "|" + (session == null ? kind : session)).hashCode();
+        if (id == ONGOING) id++;
+        Notification hidden = new Notification.Builder(this, ALERTS)
+                .setSmallIcon(icon())
+                .setContentTitle("A Session needs you")
+                .setContentText("Harness")
+                .build();
+        Notification shown = new Notification.Builder(this, ALERTS)
+                .setSmallIcon(icon())
+                .setContentTitle(title(kind, name))
+                .setContentText(pc.name)
+                .setWhen(alert.optLong("at", System.currentTimeMillis()))
+                .setShowWhen(true)
+                .setAutoCancel(true)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(hidden)
+                .setContentIntent(open(pc.deviceId, session, id))
+                .build();
+        getSystemService(NotificationManager.class).notify(id, shown);
+    }
+
+    private static String title(String kind, String name) {
+        switch (kind) {
+            case "permission": return name + " needs your permission";
+            case "question": return name + " asks you a question";
+            case "plan": return name + " has a plan for you";
+            case "finished": return name + " finished";
+            case "error": return name + " stopped with an error";
+            case "limit": return "A usage limit was reached";
+            default: return name + ": " + kind;
+        }
+    }
+
+    private PendingIntent open(String pc, String session, int code) {
+        Intent intent = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (pc != null) intent.putExtra(EXTRA_PC, pc);
+        if (session != null) intent.putExtra(EXTRA_SESSION, session);
+        return PendingIntent.getActivity(this, code, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private int icon() {
+        int id = getResources().getIdentifier("ic_launcher_mark", "drawable", "app.harness.phone");
+        return id != 0 ? id : getApplicationInfo().icon;
+    }
+}

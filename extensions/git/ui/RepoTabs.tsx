@@ -3,6 +3,7 @@ import type { MenuEntry, z } from '@harness/extension-api';
 import type { InProgressKind, RepoTab } from '../shared.ts';
 import type { RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
+import { rememberedSelection } from './CommitList.tsx';
 import { isUnsafe, trustFolder } from './remote/actions.tsx';
 import { openDialog } from './dialog/host.tsx';
 import { switchWorkspace, workspaceTree } from './workspace/actions.tsx';
@@ -191,10 +192,10 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
   const live = useRef({ page, tabs, show: (_tab: Target): void => {}, close: (_ids: readonly string[]): void => {}, reopen: (): void => {}, open: (): void => {} });
 
   const show = (tab: Target): void => {
-    if (tab.id === page.repo && view != null) setPage({ name: tab.name, view: view.view, commit: view.commit });
+    if (tab.id === page.repo && view != null) setPage({ name: tab.name, view: view.view });
     else {
       restore.current = tab.id;
-      setPage({ repo: tab.id, name: tab.name, view: page.view === 'open' ? 'commits' : page.view, commit: null });
+      setPage({ repo: tab.id, name: tab.name, view: page.view === 'open' ? 'commits' : page.view, ...rememberedSelection(tab.id) });
     }
     void api.call('activateRepo', { repo: tab.id });
   };
@@ -231,18 +232,15 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
     if (page.repo === null || view == null) return;
     if (restore.current === page.repo) {
       restore.current = null;
-      if (view.view !== page.view || view.commit !== page.commit) setPage({ view: view.view, commit: view.commit });
+      if (view.view !== page.view) setPage({ view: view.view });
       return;
     }
-    if (page.view === 'open') return;
-    const patch: { view?: 'changes' | 'commits'; commit?: string | null } = {};
-    if (view.view !== page.view) patch.view = page.view;
-    if (view.commit !== page.commit) patch.commit = page.commit;
-    if (Object.keys(patch).length === 0) return;
+    if (page.view === 'open' || view.view === page.view) return;
     const target = page.repo;
+    const patch = { view: page.view };
     const timer = setTimeout(() => void api.call('setView', { repo: target, patch }), saveDelayMs);
     return () => clearTimeout(timer);
-  }, [page.repo, page.view, page.commit, view]);
+  }, [page.repo, page.view, view]);
 
   useEffect(() => {
     if (repo?.bare === true && page.view === 'changes') setPage({ view: 'commits' });
@@ -388,6 +386,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
               tabIndex={active ? 0 : -1}
               onMouseDown={(event) => {
                 if (event.button === 0) show(tab);
+                if (event.button === 1) event.preventDefault();
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') show(tab);
