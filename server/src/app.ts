@@ -13,7 +13,10 @@ import { accessOf, allows, routeAccess, type Access } from '@harness/protocol/re
 import { outgoing, refusal, tabNamed, type RemoteSocket } from './devices/gate.ts';
 import { createPathRule, filesText, pathsOf, pathsOfUrl } from './devices/paths.ts';
 import { refuseUpgrade } from './devices/listener.ts';
+import { createPacked, remoteDeflate, type Packed } from './devices/packed.ts';
 import type { Devices } from './devices/devices.ts';
+import type { PhoneFiles } from './devices/files/files.ts';
+import { isPhoneFilesMessage } from '@harness/protocol/phone-files';
 import type { SettingsCopy } from './settings-copy.ts';
 import type { BuildRequest, BuildsList, BuildsView } from '@harness/protocol/builds';
 import { draftAtEnd, draftOwner, draftText, emptyDraft, joinDrafts, type Draft, type DraftPart } from '@harness/protocol/draft';
@@ -101,6 +104,7 @@ export type EngineServer = { port: number; continueCuts(attached: ReadonlySet<st
 
 export type EngineServerOptions = {
   devices?: Devices;
+  phoneFiles?: Pick<PhoneFiles, 'handle' | 'attach'>;
   settingsCopy?: SettingsCopy;
   port: number;
   token: string;
@@ -912,7 +916,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     else res.writeHead(200, { ...headers(), 'Content-Type': part.mime }).end(req.method === 'HEAD' ? undefined : part.body);
   }
 
-  function serveFile(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string> = headers()): void {
+  function serveFile(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string> = headers(), packed?: Packed): void {
     let pathname: string;
     try {
       pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
@@ -931,8 +935,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         status(res, 404);
         return;
       }
-      res.writeHead(200, { ...fileHeaders, 'Content-Type': contentTypes[path.extname(file)] ?? 'application/octet-stream' });
-      res.end(req.method === 'HEAD' ? undefined : body);
+      const type = contentTypes[path.extname(file)] ?? 'application/octet-stream';
+      if (packed === undefined || !pathname.startsWith('/assets/')) {
+        res.writeHead(200, { ...fileHeaders, 'Content-Type': type });
+        res.end(req.method === 'HEAD' ? undefined : body);
+        return;
+      }
+      const kept = { ...fileHeaders, 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000, immutable', Vary: 'Accept-Encoding' };
+      void packed(file, body, req.headers['accept-encoding']).then((found) => {
+        res.writeHead(200, { ...kept, ...(found.encoding === null ? {} : { 'Content-Encoding': found.encoding }) });
+        res.end(req.method === 'HEAD' ? undefined : found.body);
+      });
     });
   }
 
@@ -1058,6 +1071,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       void deviceMessages.refresh().catch(() => {});
     }
     const unsubscribers = [
+      remote === undefined ? (options.phoneFiles?.attach(send) ?? (() => {})) : () => {},
       deviceMessages?.subscribe(() => send({ type: 'devices', ...deviceMessages.view() })) ?? (() => {}),
       options.cuts.subscribe((cuts) => send({ type: 'cuts', cuts })),
       ...(options.commands === undefined ? [] : [options.commands.subscribe((commands, folder) => send({ type: 'commands', commands, folder }))]),
@@ -1091,7 +1105,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         notices.add(send);
         return () => notices.delete(send);
       })(),
-      onOpenAt(send),
+      remote === undefined ? onOpenAt(send) : () => {},
       onAsk(send),
       elsewhere.subscribe((sessionId, info) => send({ type: 'elsewhere', sessionId, info: engines.get(sessionId) === undefined ? info : null })),
       onDraft(send),
@@ -1240,7 +1254,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const tab = message.sessionId.startsWith('tab:') ? tabs.state().tabs.find((item) => `tab:${item.id}` === message.sessionId) : undefined;
         const folder = tab === undefined ? undefined : newSessions.launchOf(tab.page?.id === 'new-session' ? tab.page.state : undefined).cwd;
         options.terminals?.start(message.sessionId, message.shell ?? settings.current().defaultShell, message, folder);
-        options.terminals?.setOpen(message.sessionId, true);
+        if (remote === undefined) options.terminals?.setOpen(message.sessionId, true);
       } else if (message.type === 'pane') {
         const before = options.panes?.all()[message.sessionId];
         options.panes?.change(message.sessionId, {
@@ -1281,7 +1295,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           (error: unknown) => send({ type: 'account', account: notKnown(error instanceof Error ? error.message : String(error)) }),
         );
       } else if (message.type === 'dialog-run') {
-        options.dialogs?.run(message.kind, { sessionId: message.sessionId, ...(message.server === undefined ? {} : { server: message.server }) });
+        options.dialogs?.run(message.kind, { sessionId: message.sessionId, ...(message.server === undefined ? {} : { server: message.server }), ...(remote === undefined ? {} : { panel: false }) });
       } else if (message.type === 'terminal-wake') {
         options.terminals?.wake(message.id, message);
       } else if (message.type === 'terminal-input') {
@@ -1545,7 +1559,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         tabs.openSession(message.sessionId, { newTab: message.newTab });
         if (message.front === true && remote === undefined) front(store.windowOf(store.all().find((tab) => tab.sessionId === message.sessionId)?.id ?? '') ?? win);
         const at = message.at;
-        if (at !== undefined) callEach(openAt, [{ type: 'open-at', sessionId: message.sessionId, at }]);
+        if (at !== undefined) callEach(remote === undefined ? openAt : [send], [{ type: 'open-at', sessionId: message.sessionId, at }]);
       } else if (message.type === 'window-shown') {
         if (message.shown) shownSockets.add(ws);
         else shownSockets.delete(ws);
@@ -1660,13 +1674,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         watches.set(message.watch, stop);
       } else if (message.type === 'chat-open') {
         chatViews.get(message.chat)?.close();
-        chatViews.set(message.chat, chats.open(message.sessionId, (update) => sendLate({ type: 'chat', chat: message.chat, ...update })));
+        chatViews.set(message.chat, chats.open(message.sessionId, (update) => sendLate({ type: 'chat', chat: message.chat, ...update }), message.own === true ? { view: message.view } : undefined));
       } else if (message.type === 'chat-load') {
         chatViews.get(message.chat)?.load(message.part);
       } else if (message.type === 'chat-jump') {
         chatViews.get(message.chat)?.jump(message.target);
       } else if (message.type === 'chat-view') {
-        chats.view(message.sessionId, message.view);
+        if (message.own !== true) chats.view(message.sessionId, message.view);
+        else for (const chat of chatViews.values()) if (chat.sessionId === message.sessionId) chat.view(message.view);
       } else if (message.type === 'chat-scroll') {
         chats.scroll(message.sessionId, message.row === null ? null : { row: message.row, offset: message.offset });
       } else if (message.type === 'tool-output') {
@@ -1682,6 +1697,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (isSettingsCopyMessage(message)) {
         if (options.settingsCopy === undefined) send(message.type === 'device-settings-read' ? { type: 'device-settings', id: message.id, preview: null, undo: null, error: noSettingsCopy } : { type: 'device-settings-done', id: message.id, changed: 0, restart: false, undo: null, error: noSettingsCopy });
         else void options.settingsCopy.handle(message, send);
+      } else if (isPhoneFilesMessage(message)) {
+        if (remote === undefined) options.phoneFiles?.handle(message, send);
       } else if (isDeviceMessage(message)) {
         if (deviceMessages === undefined) noDevices(message, send);
         else void deviceMessages.handle(message, send, { remote, enginePort: port }).catch((error: unknown) => options.log?.('device-message-failed', { kind: message.type, error: String(error) }));
@@ -1716,16 +1733,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     else serveGet(req, res, headers());
   });
 
-  function serveGet(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string>): void {
+  function serveGet(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string>, packed?: Packed): void {
     if (req.url?.startsWith('/attachment?') === true) serveAttachment(req, res);
     else if (req.url?.startsWith('/tool-media?') === true || req.url?.startsWith('/tool-file?') === true || req.url?.startsWith('/prompt-media?') === true) guarded(serveToolPart, req, res);
     else if (req.url?.startsWith('/chat-file?') === true) guarded(serveChatFile, req, res);
     else if (req.url?.startsWith('/path-preview?') === true) guarded(servePathPreview, req, res);
     else if (req.url?.startsWith('/git-blob?') === true) guarded((request, response) => serveGitBlob(request, response, headers()), req, res);
-    else serveFile(req, res, fileHeaders);
+    else serveFile(req, res, fileHeaders, packed);
   }
 
-  const remoteWss = new WebSocketServer({ noServer: true, maxPayload: remotePayloadMax });
+  const remoteWss = new WebSocketServer({ noServer: true, maxPayload: remotePayloadMax, perMessageDeflate: remoteDeflate });
+  const packed = createPacked();
   const devices = options.devices;
   const deviceMessages = devices === undefined ? undefined : createDeviceMessages({ devices, settings });
   const knownFolders = (): Array<string | null | undefined> => [...sessions.list()].flatMap((session) => [session.project?.path, session.folder, session.worktree, ...(options.launches.get(session.sessionId)?.additionalDirectories ?? [])]);
@@ -1737,8 +1755,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (session === null) status(res, 401);
       else if (req.method !== 'GET' && req.method !== 'HEAD') status(res, 405);
       else if (!allows(routeAccess(new URL(req.url ?? '/', 'http://127.0.0.1').pathname), session.shares())) status(res, 403);
-      else if (paths.read.length + paths.repos.length + paths.inner.length === 0) serveGet(req, res, remoteHeaders(session.hostOrigin));
-      else void (remotePaths?.check(paths, false) ?? Promise.resolve(false)).catch(() => false).then((ok) => (ok ? serveGet(req, res, remoteHeaders(session.hostOrigin)) : status(res, 403)));
+      else if (paths.read.length + paths.repos.length + paths.inner.length === 0) serveGet(req, res, remoteHeaders(session.hostOrigin), packed);
+      else void (remotePaths?.check(paths, false) ?? Promise.resolve(false)).catch(() => false).then((ok) => (ok ? serveGet(req, res, remoteHeaders(session.hostOrigin), packed) : status(res, 403)));
       return true;
     },
     upgrade(req, socket, head) {

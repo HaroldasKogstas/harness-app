@@ -1,5 +1,36 @@
-import { expect, test } from 'vitest';
-import { foldList, isFolded, shownColumns, subjectParts } from './CommitList.tsx';
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { CommitList, foldList, isFolded, shownColumns, subjectParts } from './CommitList.tsx';
+import type { RegionProps } from './Page.tsx';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+test('a commit list with no connection asks for its rows again after a pause, and not without end in one task', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  let asked = 0;
+  const log = { snapshot: 's-1', count: 3, done: true, headRow: 0, more: false, error: null };
+  const api = {
+    useData: (name: string) => (name === 'log' ? log : undefined),
+    useSetting: () => undefined,
+    call: (action: string) => {
+      if (action === 'logRows') asked += 1;
+      return asked > 200 ? new Promise(() => {}) : Promise.reject(new Error('The engine server is not connected. Try again.'));
+    },
+    Wait: () => null,
+    BusyButton: () => null,
+    ResizeEdge: () => null,
+  } as unknown as RegionProps['api'];
+  const region: RegionProps = { api, page: { repo: 'repo', view: 'commits', commit: null, commits: [] } as unknown as RegionProps['page'], setPage: () => {} };
+  render(<CommitList {...region} />);
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(asked).toBeGreaterThan(1);
+  expect(asked).toBeLessThan(20);
+});
 
 test('the subject shows a muted prefix and a link for each issue ID of the tracker rules', () => {
   const trackers = [

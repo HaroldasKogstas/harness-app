@@ -207,8 +207,8 @@ export function apkDump(tools: Tools, apk: string, folder: string): { manifest: 
 export function testWire(tools: Tools, source: string, work: string): string {
   const classes = path.join(work, 'wire');
   fs.mkdirSync(classes, { recursive: true });
-  run(tools, tools.javac, ['-encoding', 'UTF-8', '-d', classes, path.join(source, 'src', 'app', 'harness', 'phone', 'Wire.java'), path.join(source, 'test', 'WireTest.java')]);
-  return run(tools, tools.java, ['-cp', classes, 'WireTest', path.join(source, 'test', 'vectors.json')]);
+  run(tools, tools.javac, ['-encoding', 'UTF-8', '-d', classes, ...['Wire', 'Paths'].map((name) => path.join(source, 'src', 'app', 'harness', 'phone', `${name}.java`)), ...['WireTest', 'PathsTest'].map((name) => path.join(source, 'test', `${name}.java`))]);
+  return run(tools, tools.java, ['-cp', classes, 'WireTest', path.join(source, 'test', 'vectors.json')]) + run(tools, tools.java, ['-Dfile.encoding=UTF-8', '-cp', classes, 'PathsTest']);
 }
 
 function ensureKeystore(tools: Tools, folder: string): { keystore: string; password: string; made: boolean } {

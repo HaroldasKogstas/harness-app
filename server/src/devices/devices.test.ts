@@ -305,6 +305,20 @@ describe('device listener', () => {
     expect(names).toEqual(['desk-pc-two']);
   });
 
+  test('a phone that asks for a remote window shows as online and seen on the Devices page', async () => {
+    const desk = await device('desk-pc');
+    const phone = cardOf('pocket-phone', 'phone');
+    desk.trust.pair(phone, 1);
+    const settings: DeviceSettings = { current: () => ({ ...defaultSettings, devices: { ...defaultSettings.devices, enabled: true } }), change: () => true };
+    const messages = createDeviceMessages({ devices: desk, settings });
+    const row = () => messages.view().devices.find((item) => item.deviceId === phone.deviceId);
+    expect([row()?.online, row()?.lastSeen]).toEqual([false, null]);
+    const signer = createSigner({ identity: loadIdentity(path.join(tmp, 'pocket-phone-key'), noProtect), trust: { trusted: () => null } });
+    const answer = await signer.signedFetch({ deviceId: desk.identity().deviceId, origin: desk.origin() }, 'POST', '/device/ticket', { window: 'main', hostOrigin: null });
+    expect(answer.status).toBe(200);
+    expect([row()?.online, typeof row()?.lastSeen]).toEqual([true, 'number']);
+  });
+
   test('a join to a PC with no open offer names the button that makes a code', async () => {
     const desk = await device('desk-pc');
     const laptop = await device('travel-laptop');

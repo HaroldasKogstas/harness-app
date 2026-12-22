@@ -4,7 +4,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
 import java.security.MessageDigest;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import java.util.Locale;
 import javax.crypto.Mac;
@@ -13,7 +16,12 @@ import javax.crypto.spec.SecretKeySpec;
 public final class Wire {
     public static final String PAIR_INFO = "harness-pair-v1";
     public static final String SIGN_PREFIX = "harness-device-v1";
+    public static final String ANSWER_PREFIX = "harness-answer-v1";
+    public static final String STREAM = "stream";
     public static final int VERSION = 1;
+    public static final int FILES_OFF = 0;
+    public static final int FILES_ON = 1;
+    public static final int FILES_NOT_ALLOWED = 2;
 
     private Wire() {
     }
@@ -134,7 +142,43 @@ public final class Wire {
     }
 
     public static String signedText(String method, String pathWithQuery, long time, String nonce, byte[] body, String receiver) throws GeneralSecurityException {
-        return SIGN_PREFIX + "\n" + method + "\n" + pathWithQuery + "\n" + time + "\n" + nonce + "\n" + sha256Hex(body) + "\n" + receiver;
+        return signedHash(method, pathWithQuery, time, nonce, sha256Hex(body), receiver);
+    }
+
+    public static String signedStream(String method, String pathWithQuery, long time, String nonce, String receiver) {
+        return signedHash(method, pathWithQuery, time, nonce, STREAM, receiver);
+    }
+
+    private static String signedHash(String method, String pathWithQuery, long time, String nonce, String hash, String receiver) {
+        return SIGN_PREFIX + "\n" + method + "\n" + pathWithQuery + "\n" + time + "\n" + nonce + "\n" + hash + "\n" + receiver;
+    }
+
+    public static String answerText(String receiver, String nonce, byte[] body) throws GeneralSecurityException {
+        return ANSWER_PREFIX + "\n" + receiver + "\n" + nonce + "\n" + sha256Hex(body);
+    }
+
+    public static boolean signedBy(String publicKey, String text, String signature) {
+        if (publicKey == null || signature == null) return false;
+        try {
+            Signature check = Signature.getInstance("SHA256withECDSA");
+            check.initVerify(KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(publicKey))));
+            check.update(text.getBytes(StandardCharsets.UTF_8));
+            return check.verify(Base64.getDecoder().decode(signature));
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    public static String pollPath(boolean alerts, long cursor, int files) {
+        return "/device/alerts?" + (alerts ? cursor < 0 ? "" : "cursor=" + cursor + "&" : "alerts=0&") + "files=" + files;
+    }
+
+    public static String tellPath(int files) {
+        return "/device/alerts?alerts=0&files=" + files + "&hold=0";
+    }
+
+    public static boolean pollNeeded(boolean alerts, int files) {
+        return alerts || files == FILES_ON;
     }
 
     public static String requestNonce(byte[] random) {
@@ -157,6 +201,31 @@ public final class Wire {
         if ((path != null && !path.isEmpty() && !path.equals("/")) || uri.getRawQuery() != null || uri.getRawFragment() != null) return null;
         int port = uri.getPort();
         return "https://" + host + (port == -1 || port == 443 ? "" : ":" + port);
+    }
+
+    public static String otherPc(String teller, String deviceId, String kind, String publicKey, String origin, boolean debug) {
+        if (deviceId == null || !deviceId.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) return null;
+        if (!"pc".equals(kind) || publicKey == null || publicKey.length() > 200 || !publicKey.matches("[A-Za-z0-9+/]+={0,2}")) return null;
+        String good = origin(origin, debug);
+        if (good == null || good.equals(teller)) return null;
+        return sameTailnet(teller, good) || (debug && debugOrigin(teller + "/") != null && debugOrigin(good + "/") != null) ? good : null;
+    }
+
+    public static boolean sameTailnet(String origin, String other) {
+        String tailnet = tailnet(origin);
+        return tailnet != null && tailnet.equals(tailnet(other));
+    }
+
+    private static String tailnet(String text) {
+        String origin = pcOrigin(text);
+        if (origin == null) return null;
+        String[] parts = URI.create(origin).getHost().split("\\.");
+        return parts.length == 4 ? parts[1] : null;
+    }
+
+    public static String origin(String text, boolean debug) {
+        String origin = pcOrigin(text);
+        return origin != null || !debug || text == null ? origin : debugOrigin(text.endsWith("/") ? text : text + "/");
     }
 
     public static String debugOrigin(String url) {

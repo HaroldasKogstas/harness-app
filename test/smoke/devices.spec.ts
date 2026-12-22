@@ -372,6 +372,58 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await shot(windowB, '6-git-page-of-a');
     });
 
+    await test.step('own view: a change of the panels in a remote Tab changes B and not A, and with the switch off it changes A', async () => {
+      const openA = async (): Promise<void> => {
+        await openDevices(pageB);
+        await pageB.getByTestId('device-card').filter({ hasText: 'desk-pc' }).getByRole('button', { name: 'Open', exact: true }).click();
+      };
+      const viewOfA = async (): Promise<string> => JSON.stringify([(await snapshotOf(a)).rail, fs.readFileSync(path.join(a.dataDir, 'settings.json'), 'utf8')]);
+      const railOf = async (instance: TestInstance) => (await snapshotOf(instance)).rail;
+      await openA();
+      const frame = frameIn(pageB);
+      const edge = frame.getByRole('separator', { name: 'Sidebar width' });
+      await frame.getByTestId('sidebar-list').locator(`[data-session="${buildA}"]`).click();
+      await expect(frame.getByRole('textbox', { name: 'Prompt' })).toBeVisible({ timeout: 20000 });
+      if ((await frame.getByTestId('rail').count()) === 0) await frame.getByRole('button', { name: 'Show the Session rail' }).first().click();
+      const fold = frame.getByTestId('rail').locator('[data-module="session-rail.context"] button.module-head');
+      await expect(fold).toHaveAttribute('aria-expanded', 'true', { timeout: 15000 });
+      const before = await viewOfA();
+      const railB = await railOf(b);
+      await edge.press('ArrowRight');
+      await edge.press('ArrowRight');
+      const wide = Number(await edge.getAttribute('aria-valuenow'));
+      await expect.poll(async () => (await railOf(b)).sidebarWidth, { timeout: 15000 }).toBe(wide);
+      await fold.click();
+      await expect(fold).toHaveAttribute('aria-expanded', 'false');
+      await expect.poll(async () => (await railOf(b)).collapsed, { timeout: 15000 }).toContain('session-rail.context');
+      await expect.poll(async () => Number(await pageB.getByRole('separator', { name: 'Sidebar width' }).getAttribute('aria-valuenow')), { timeout: 15000 }).toBe(wide);
+      expect(await viewOfA()).toBe(before);
+      await shot(windowB, '6-own-view-b');
+      await shot(windowA, '6-own-view-a');
+      const own = pageB.getByRole('switch', { name: 'Own Panels and status line' });
+      const openOwn = async (): Promise<void> => {
+        await openPageButton(pageB, 'Settings');
+        await pageB.getByTestId('page').getByRole('button', { name: 'Devices', exact: true }).click();
+      };
+      await openOwn();
+      await own.click();
+      await expect(own).not.toBeChecked();
+      await pageB.waitForTimeout(500);
+      await shot(windowB, '6-own-view-settings-b');
+      await openA();
+      await expect(fold).toHaveAttribute('aria-expanded', 'true', { timeout: 15000 });
+      await edge.press('ArrowRight');
+      await expect.poll(async () => (await railOf(a)).sidebarWidth, { timeout: 15000 }).toBeGreaterThan(0);
+      expect((await railOf(b)).sidebarWidth).toBe(wide);
+      await sendToServer(a, { type: 'rail', sidebarWidth: null });
+      await sendToServer(b, { type: 'rail', sidebarWidth: railB.sidebarWidth, collapsed: railB.collapsed });
+      await openOwn();
+      await own.click();
+      await expect(own).toBeChecked();
+      await sendToServer(b, { type: 'open-remote', device: idA, view: 'page', page: 'git' });
+      await expect(pageB.getByTestId('remote-page-device')).toContainText('of desk-pc', { timeout: 15000 });
+    });
+
     await test.step('git: the Git page of A in a remote Tab of B opens the Repo, shows a picture of a commit and a diff, stages, commits, and changes the branch', async () => {
       const frame = frameIn(pageB);
       const gitPage = frame.getByTestId('git-page');
@@ -390,7 +442,9 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       const changes = gitPage.getByTestId('local-changes');
       await changes.getByRole('button', { name: 'File list settings' }).click();
       await frame.getByRole('menuitemcheckbox', { name: 'View as list' }).click();
-      await expect.poll(async () => ((await snapshotOf(a)).settings.extensionSettings as Record<string, Record<string, unknown> | undefined>).git?.localChangesListMode, { timeout: 15000 }).toBe('list');
+      const listMode = async (instance: TestInstance): Promise<unknown> => ((await snapshotOf(instance)).settings.extensionSettings as Record<string, Record<string, unknown> | undefined>).git?.localChangesListMode;
+      await expect.poll(() => listMode(b), { timeout: 15000 }).toBe('list');
+      expect(await listMode(a)).toBeUndefined();
       const logsA = path.join(a.dataDir, 'logs');
       const refusals = fs.readdirSync(logsA).flatMap((file) => fs.readFileSync(path.join(logsA, file), 'utf8').split('\n')).filter((line) => line.includes('remote-refused') && line.includes('settings-change'));
       expect(refusals).toEqual([]);
@@ -406,6 +460,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await subject.fill('Add the notes');
       await subject.press('Control+Enter');
       await expect.poll(() => gitA('log', '-1', '--format=%s').trim(), { timeout: 15000 }).toBe('Add the notes');
+      await expect(gitPage.getByRole('region', { name: 'Git sidebar' }).getByRole('button', { name: 'Local Changes', exact: true })).toBeVisible({ timeout: 15000 });
       const refs = gitPage.getByRole('tree', { name: 'Refs' });
       await refs
         .getByRole('treeitem')
@@ -457,6 +512,8 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await expect(dialog.getByTestId('copy-settings-groups')).toBeVisible({ timeout: 20000 });
       await dialog.getByRole('button', { name: 'Show the changes of Chat view' }).click();
       await expect(dialog.getByRole('group', { name: 'Chat view' })).toContainText('Wrap text in a narrow chat');
+      await expect(dialog.getByRole('button', { name: 'Copy', exact: true })).toBeDisabled();
+      for (const group of ['Chat view', 'Zoom']) await dialog.getByRole('switch', { name: `Copy ${group}` }).click();
       await shot(windowA, 'copy-preview-a');
       await dialog.getByRole('button', { name: /^Copy \d/ }).click();
       await expect.poll(async () => (await snapshotOf(a)).settings.chatWrap, { timeout: 15000 }).toBe(false);

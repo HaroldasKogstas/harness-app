@@ -8,6 +8,7 @@ import { ShareSwitches } from './ShareSwitches.tsx';
 import { differing, globalShare, shareTexts } from './shares.ts';
 import { awayFrom, type DeviceRequest, type DeviceSend, type DevicesState } from './state.ts';
 import { shareClasses, type Shares } from '@harness/protocol/devices';
+import { ownGroups, ownGroupsOf, ownSwitches, ownTexts, type OwnGroup } from '@harness/protocol/own-view';
 
 function Row({ name, changed = false, children }: { name: string; changed?: boolean; children: ReactNode }) {
   return (
@@ -20,7 +21,28 @@ function Row({ name, changed = false, children }: { name: string; changed?: bool
   );
 }
 
-export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, alertsFromDevices, send, request, onPrompts, onAlerts, onOpenPage, copy }: { state: DevicesState; shares: Shares; ownColor: string | null; promptsFromDevices: boolean; alertsFromDevices: boolean; send: DeviceSend; request: DeviceRequest; onPrompts(on: boolean): void; onAlerts(on: boolean): void; onOpenPage(): void; copy?: SettingsCopy }) {
+function OwnViewSection({ ownView, phone, onOwnView }: { ownView: Readonly<Record<string, boolean>>; phone: boolean; onOwnView(ownView: Record<string, boolean>): void }) {
+  const groups = ownGroupsOf(ownView);
+  const change = (group: OwnGroup, on: boolean): void => onOwnView(ownSwitches(ownGroups.filter((item) => (item === group ? on : groups.includes(item)))));
+  return (
+    <div data-testid="own-view" className="flex flex-col gap-1">
+      <h3 className="pt-4 pb-1 pl-3 text-[12.5px] font-semibold">Own view of each Device</h3>
+      <p className="pb-1 pl-3 text-muted">{phone ? 'On this phone, these parts are its own. A switch that is off follows the PC.' : 'When this PC shows another Device, these parts follow this PC. A switch that is off follows the other Device.'}</p>
+      {ownGroups.map((group) => {
+        const on = groups.includes(group);
+        return (
+          <Row key={group} name={ownTexts[group].name} changed={!on}>
+            <Switch label={`Own ${ownTexts[group].name}`} checked={on} onChange={(next) => change(group, next)} />
+            <span className="text-muted">{ownTexts[group].line}</span>
+          </Row>
+        );
+      })}
+      <p className="pt-1 pl-3 text-muted">Always shared: Sessions, Projects, Drafts, Prompts, unread marks, defaults of new Sessions, Prompt templates, and helpers.</p>
+    </div>
+  );
+}
+
+export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, alertsFromDevices, send, request, onPrompts, onAlerts, onOpenPage, copy, ownView = {}, onOwnView }: { state: DevicesState; shares: Shares; ownColor: string | null; promptsFromDevices: boolean; alertsFromDevices: boolean; send: DeviceSend; request: DeviceRequest; onPrompts(on: boolean): void; onAlerts(on: boolean): void; onOpenPage(): void; copy?: SettingsCopy; ownView?: Readonly<Record<string, boolean>>; onOwnView?: ((ownView: Record<string, boolean>) => void) | undefined }) {
   const view = state.view;
   const [openDevice, setOpenDevice] = useState<string | null>(null);
   const update = (change: { name?: string; icon?: string; color?: string | null }): void => void request((id) => ({ type: 'device-update', id, deviceId: 'self', ...change })).catch(() => {});
@@ -71,6 +93,7 @@ export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, al
         <Switch label="Alerts from the other Devices" checked={alertsFromDevices} disabled={away !== null} onChange={onAlerts} />
         <span className="text-muted">When a Session on another PC needs you or finishes, this PC plays the sound and shows the Windows notification, when that PC shares its Sessions.</span>
       </Row>
+      {onOwnView !== undefined && <OwnViewSection ownView={ownView} phone={away !== null} onOwnView={onOwnView} />}
       <h3 className="pt-4 pb-1 pl-3 text-[12.5px] font-semibold">Shares for each paired Device</h3>
       {shareClasses.map((share) => {
         const on = globalShare(shares, share);

@@ -9,6 +9,7 @@ import { DeviceIcon } from '../devices/icons.tsx';
 import { isLive, StateDot } from '../StateDot.tsx';
 import type { TabLabel, TabMarks } from '../TabStrip.tsx';
 import { RemoteFrame, type FrameUrl } from './RemoteFrame.tsx';
+import type { HostView } from './useHostView.ts';
 
 type Peer = DeviceSummary & { online: boolean };
 
@@ -33,7 +34,7 @@ export type RemoteTabs = {
   key: string;
 };
 
-export function useRemoteTabs(post: (message: ClientMessage) => void, rows: readonly KeyRow[], pageTitle: (id: string) => string): RemoteTabs {
+export function useRemoteTabs(post: (message: ClientMessage) => void, rows: readonly KeyRow[], pageTitle: (id: string) => string, hostView: HostView): RemoteTabs {
   const [peers, setPeers] = useState<Record<string, Peer>>({});
   const [faces, setFaces] = useState<Record<string, FrameState | null>>({});
   const waits = useRef(new Map<number, (answer: FrameUrl) => void>());
@@ -91,6 +92,7 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
         device={nameOf(state.device)}
         active={active}
         keys={keys}
+        hostView={hostView}
         ask={() => ask(state)}
         onTitle={(title, face) => {
           setFaces((current) => (JSON.stringify(current[tab.id] ?? null) === JSON.stringify(face) ? current : { ...current, [tab.id]: face }));

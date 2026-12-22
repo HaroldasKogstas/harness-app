@@ -16,6 +16,16 @@ export const FrameState = z.object({
 
 export type FrameState = z.infer<typeof FrameState>;
 
+const viewLimit = 500_000;
+
+const ViewValues = z.record(z.string().max(200), z.unknown()).refine((values) => {
+  try {
+    return JSON.stringify(values).length <= viewLimit;
+  } catch {
+    return false;
+  }
+});
+
 export const FrameMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-remote-ready') }),
   z.object({ type: z.literal('harness-remote-ended') }),
@@ -23,6 +33,7 @@ export const FrameMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-remote-key'), code: KeyName, ctrlKey: z.boolean(), altKey: z.boolean(), shiftKey: z.boolean(), metaKey: z.boolean() }),
   z.object({ type: z.literal('harness-remote-open'), view: z.enum(['session', 'page']), session: PeerSessionId.optional(), page: RemotePage.optional() }),
   z.object({ type: z.literal('harness-remote-follow'), session: PeerSessionId }),
+  z.object({ type: z.literal('harness-remote-view'), values: ViewValues }),
 ]);
 
 export type FrameMessage = z.infer<typeof FrameMessage>;
@@ -30,6 +41,7 @@ export type FrameMessage = z.infer<typeof FrameMessage>;
 export const HostMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-host-keys'), combos: z.array(KeyName).max(200), inTerminal: z.array(KeyName).max(200) }),
   z.object({ type: z.literal('harness-remote-focus') }),
+  z.object({ type: z.literal('harness-host-view'), groups: z.array(z.string().max(40)).max(100), values: ViewValues }),
 ]);
 
 export type HostMessage = z.infer<typeof HostMessage>;

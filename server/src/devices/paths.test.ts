@@ -65,6 +65,7 @@ test('the home folder and a drive root never count as a Project folder', async (
 test('the path table names the path fields of the messages, the Extension actions, the watches, and the routes', () => {
   expect(pathsOf({ type: 'path-kind', id: 1, path: 'C:\\x' })).toEqual(paths({ read: ['C:\\x'] }));
   expect(pathsOf({ type: 'mentions', sessionId: 's1', folder: null })).toEqual(paths({}));
+  expect(pathsOf({ type: 'folder-facts', folder: 'C:\\work\\new' })).toEqual(paths({ place: ['C:\\work\\new'] }));
   expect(pathsOf({ type: 'ext-call', call: 1, extension: 'git', action: 'saveFile', input: { repo: 'c:\\work\\demo', rev: 'HEAD', path: 'a.txt', to: 'C:\\x' } })).toEqual(paths({ read: ['C:\\x'], repos: ['c:\\work\\demo'], inner: ['a.txt'] }));
   expect(pathsOf({ type: 'ext-call', call: 1, extension: 'git', action: 'workspaceSave', input: { name: 'w', repos: ['C:\\a', 'C:\\b'], was: null } }).repos).toEqual(['C:\\a', 'C:\\b']);
   expect(pathsOf({ type: 'ext-call', call: 1, extension: 'git', action: 'patchSave', input: { repo: 'c:\\work\\demo', to: 'C:\\x.patch' } })).toEqual(paths({ read: ['C:\\x.patch'], repos: ['c:\\work\\demo'] }));

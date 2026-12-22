@@ -23,6 +23,8 @@ public class WireTest {
         Map<String, Object> root = object(new Reader(text).value());
         for (Object item : list(root.get("pair"))) pair(object(item));
         for (Object item : list(root.get("requests"))) request(object(item));
+        for (Object item : list(root.get("streams"))) stream(object(item));
+        for (Object item : list(root.get("answers"))) answer(object(item));
         for (Object item : list(root.get("names"))) {
             Map<String, Object> v = object(item);
             same("device name of " + v.get("raw"), v.get("name"), Wire.deviceName((String) v.get("raw")));
@@ -59,6 +61,44 @@ public class WireTest {
             null,
         };
         for (String origin : refused) same("the release origin rule refuses " + origin, null, Wire.pcOrigin(origin));
+        same("the release origin rule", null, Wire.origin("http://127.0.0.1:47931", false));
+        same("the debug origin rule takes the loopback", "http://127.0.0.1:47931", Wire.origin("http://127.0.0.1:47931", true));
+        same("the debug origin rule refuses another host", null, Wire.origin("http://10.0.2.2:47931", true));
+        String desk = "https://desk-pc.demo-net.ts.net:47811";
+        same("another PC of the same tailnet", true, Wire.sameTailnet(desk, "https://travel-laptop.demo-net.ts.net:47811"));
+        same("the port can differ", true, Wire.sameTailnet(desk, "https://travel-laptop.demo-net.ts.net"));
+        String[] foreign = {
+            "https://travel-laptop.other-net.ts.net:47811",
+            "https://demo-net.ts.net:47811",
+            "https://travel-laptop.demo-net.ts.net.example.com:47811",
+            "https://travel-laptop.xdemo-net.ts.net:47811",
+            "https://a.travel-laptop.demo-net.ts.net:47811",
+            "https://evil.demo-net.ts.net@example.com:47811",
+            "http://travel-laptop.demo-net.ts.net:47811",
+            "http://127.0.0.1:47811",
+            "https://100.64.0.2:47811",
+            "https://travel-laptop.demo-net.ts.net:47811/x",
+            "",
+            null,
+        };
+        for (String origin : foreign) same("not in the same tailnet: " + origin, false, Wire.sameTailnet(desk, origin));
+        same("a PC with no tailnet name knows no other PC", false, Wire.sameTailnet("https://demo-net.ts.net:47811", "https://demo-net.ts.net:47811"));
+        String id = "0a1b2c3d-0000-4000-8000-00000000d35c";
+        String laptop = "https://travel-laptop.demo-net.ts.net:47811";
+        same("the card of another PC", laptop, Wire.otherPc(desk, id, "pc", "MFkwEw==", laptop, false));
+        same("a card of a phone", null, Wire.otherPc(desk, id, "phone", "MFkwEw==", laptop, false));
+        same("a card with no key", null, Wire.otherPc(desk, id, "pc", "", laptop, false));
+        same("a card with a bad key", null, Wire.otherPc(desk, id, "pc", "not a key", laptop, false));
+        same("a card with a bad Device ID", null, Wire.otherPc(desk, "../x", "pc", "MFkwEw==", laptop, false));
+        same("the card of the PC itself", null, Wire.otherPc(desk, id, "pc", "MFkwEw==", desk, false));
+        same("a card in another tailnet", null, Wire.otherPc(desk, id, "pc", "MFkwEw==", foreign[0], false));
+        same("a loopback card in the release app", null, Wire.otherPc(desk, id, "pc", "MFkwEw==", "http://127.0.0.1:47931", false));
+        same("a loopback card in the debug app", "http://127.0.0.1:47932", Wire.otherPc("http://127.0.0.1:47931", id, "pc", "MFkwEw==", "http://127.0.0.1:47932", true));
+        same("a poll for alerts and files", "/device/alerts?cursor=7&files=1", Wire.pollPath(true, 7, Wire.FILES_ON));
+        same("a first poll", "/device/alerts?files=0", Wire.pollPath(true, -1, Wire.FILES_OFF));
+        same("a poll for files only", "/device/alerts?alerts=0&files=1", Wire.pollPath(false, 7, Wire.FILES_ON));
+        same("no poll with all off", false, Wire.pollNeeded(false, Wire.FILES_OFF));
+        same("no poll for files that Android does not allow", false, Wire.pollNeeded(false, Wire.FILES_NOT_ALLOWED));
         same("a debug start url", "http://127.0.0.1:47931", Wire.debugOrigin("http://127.0.0.1:47931/measure?x=1"));
         String[] debugRefused = {"https://127.0.0.1:47931/", "http://localhost:47931/", "http://10.0.2.2:47931/", "http://127.0.0.1/", "http://a@127.0.0.1:47931/", "http://127.0.0.1:47931", "http://desk-pc.demo-net.ts.net:47931/", null};
         for (String url : debugRefused) same("the debug url rule refuses " + url, null, Wire.debugOrigin(url));
@@ -107,6 +147,31 @@ public class WireTest {
         check.initVerify(KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode((String) v.get("publicKey")))));
         check.update(text.getBytes(StandardCharsets.UTF_8));
         same("signature of node", true, check.verify(Base64.getDecoder().decode((String) v.get("signature"))));
+    }
+
+    private static void stream(Map<String, Object> v) {
+        String text = Wire.signedStream((String) v.get("method"), (String) v.get("path"), ((Number) v.get("time")).longValue(), (String) v.get("nonce"), (String) v.get("receiver"));
+        same("signed text of a stream", v.get("text"), text);
+        same("signature of a stream", true, Wire.signedBy((String) v.get("publicKey"), text, (String) v.get("signature")));
+    }
+
+    private static void answer(Map<String, Object> v) throws Exception {
+        byte[] body = ((String) v.get("body")).getBytes(StandardCharsets.UTF_8);
+        String receiver = (String) v.get("receiver");
+        String nonce = (String) v.get("nonce");
+        String key = (String) v.get("publicKey");
+        String signature = (String) v.get("signature");
+        same("text of a signed answer", v.get("text"), Wire.answerText(receiver, nonce, body));
+        same("the phone takes the answer of its PC", true, Wire.signedBy(key, Wire.answerText(receiver, nonce, body), signature));
+        same("the phone refuses a changed answer", false, Wire.signedBy(key, Wire.answerText(receiver, nonce, "{}".getBytes(StandardCharsets.UTF_8)), signature));
+        same("the phone refuses an old answer", false, Wire.signedBy(key, Wire.answerText(receiver, "AAAAAAAAAAAAAAAAAAAAAA", body), signature));
+        same("the phone refuses the answer for another phone", false, Wire.signedBy(key, Wire.answerText("0a1b2c3d-0000-4000-8000-00000000f0f2", nonce, body), signature));
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        String other = Base64.getEncoder().encodeToString(generator.generateKeyPair().getPublic().getEncoded());
+        same("the phone refuses the answer of another PC", false, Wire.signedBy(other, Wire.answerText(receiver, nonce, body), signature));
+        for (String bad : new String[] {null, "", "x", "AAAA", signature.substring(4)}) same("the phone refuses the signature " + bad, false, Wire.signedBy(key, Wire.answerText(receiver, nonce, body), bad));
+        for (String bad : new String[] {null, "", "x", "AAAA"}) same("the phone refuses the key " + bad, false, Wire.signedBy(bad, Wire.answerText(receiver, nonce, body), signature));
     }
 
     private static String canonical(Map<String, Object> d) {

@@ -7,7 +7,7 @@ The Android app shows the UI of a PC of the user on his phone. It is a thin shel
 - Java, one Activity, no Gradle, no AndroidX, no library. The source is in `android/`.
 - The application ID is `app.harness.phone`. It never changes, so each new build installs over the old app.
 - Min SDK 30 (Android 11), target SDK 34.
-- Permissions: `INTERNET`, `REQUEST_INSTALL_PACKAGES`, `USE_BIOMETRIC`, and for the Alerts `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`. No camera permission: a photo goes through the camera app.
+- Permissions: `INTERNET`, `REQUEST_INSTALL_PACKAGES`, `USE_BIOMETRIC`, and for the Alerts and the files `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, `ACCESS_NETWORK_STATE` (ask again as soon as the network is back), and `WAKE_LOCK` (only while a file job runs). `MANAGE_EXTERNAL_STORAGE` is for [Files for my PCs](#files-for-my-pcs): the user gives it on a page of Android, never at the install. No camera permission: a photo goes through the camera app.
 - No cleartext traffic, no backup, no cloud transfer of the app data, no screenshot in the recent apps list (Android 13 and later).
 
 ## Pairing
@@ -35,7 +35,7 @@ The Android app shows the UI of a PC of the user on his phone. It is a thin shel
 - The WebView: JavaScript and DOM storage on, wide viewport and overview mode off, zoom off, text zoom 100, a file chooser with the camera, downloads through the Download Manager.
 - The WebView loads pages only from a paired PC. A link to another site opens in the browser of the phone. A request to another origin gets 403.
 - The app keeps the last path of each PC and opens it again.
-- A thin tab at the right edge opens the menu: Reload, Switch to another PC, Add a PC, Forget this PC, Check for an update, Lock the app, Alerts on this phone, Diagnostics, Copy diagnostics, Open Tailscale. A long press on Back opens the menu too. The tab can be moved up and down.
+- A thin tab at the right edge opens the menu: Reload, Switch to another PC, Add a PC, Forget this PC, Check for an update, Lock the app, Alerts on this phone, Files for my PCs, Diagnostics, Copy diagnostics, Open Tailscale. A long press on Back opens the menu too. The tab can be moved up and down.
 - An error screen names the address that the app tried, the cause in plain words, and the checks: Tailscale on, the PC on, the device link on, no other VPN.
 
 ## Fold
@@ -55,7 +55,7 @@ A fold phone has a cover screen (about 360 dp wide) and an inner screen (about 7
 
 ## Update
 
-- The app reads `/phone/latest.json` of its PC at the start and from the menu.
+- The app reads `/phone/latest.json` of the PC that it shows at the start and from the menu. When that PC has no newer app for this phone, it reads the file of its other PCs. So the update also comes when the phone shows a PC that builds no phone app.
 - With a newer `versionCode` and the same signer, it asks. Later skips that version.
 - It downloads the APK with a progress bar, checks the size and the SHA-256, and starts the Android installer. Android asks one time to allow installs from the app.
 - So the phone needs only its first APK: after that, each good `npm run build` and each apply or update also makes the next release APK when `android\` changed. This happens only in a data folder with `android\harness.keystore` (a PC that ran `npm run android` once) and with a complete toolchain. With no key store, nothing happens. A missing toolchain or a failed app build prints one line and the Harness build still succeeds. The build never fetches tools and never makes the debug app.
@@ -69,6 +69,42 @@ A fold phone has a cover screen (about 360 dp wide) and an inner screen (about 7
 - A tap on the notification opens the app at that PC with `&session=<id>` added to the path of the remote window.
 - When a PC refuses (401 or 403), the app asks again after 5 minutes. After a network fault it waits 5 seconds, then twice as long each time, at most 5 minutes. The service notification names each problem.
 - After a restart of the phone, the alerts start again when you open the app.
+- When the network comes back, and when you open the app, the service asks each PC at once, with no wait.
+
+## Files for my PCs
+
+Each paired PC can open the shared storage of the phone, read and write, while its switch is on. The job protocol is in [Files of a phone](devices.md#files-of-a-phone).
+
+- **The question:** after the first page of a PC shows, the app asks one time: "Let your PCs open the files of this phone?" Allow turns on the switch of each paired PC and opens the page "All files access" of Android. Not now leaves the switches off. An app that updates to this version asks at its next start.
+- **The menu:** "Files for my PCs" has one switch for each paired PC. The menu line says on, off, or "not allowed by Android". When Android does not allow it yet, the list has the button "Open the Android setting". A new PC starts with its switch off, except a PC that you add from [Other PCs](#other-pcs). A PC that pairs again with another key starts with its switch off.
+- **The switch counts for each job.** The app reads it, and the permission of Android, before each job, not only when it asks for jobs.
+- **Service:** the foreground service of the Alerts also carries the files, with one long poll for both. When the Alerts are off and a switch is on, it runs for the files only. Its notification says which PCs can open the files.
+- **In the background:** the service works while the app is closed, while the screen is off, and in the sleep mode of Android. While a job runs, the app keeps the processor awake.
+- **The PC proves itself:** the app does a job only when the answer has a good signature of the key of that PC ([Signed answers](devices.md#signed-answers)).
+
+### Path rule of the phone
+
+The PC sends paths, but the phone decides. `Paths.java` has no `android.*` import, and `PathsTest.java` tests it on the JDK of the build tools. It refuses each path that breaks one of these rules:
+
+1. The path starts with `/` and has at most 4096 characters. It has no empty part, no `.`, no `..`, and no control character.
+2. It is a storage of the phone (`StorageManager`: the internal storage, an SD card, or a USB drive), or it is inside one.
+3. Its canonical path is inside the same storage. So a symbolic link never leaves the storage.
+4. It is not in the own folder of the app (`Android/<data, obb, or media>/app.harness.phone`), in any case and with any hidden character.
+
+- A rename and a delete also refuse a storage itself, the folder `Android`, and the folders directly in it.
+- A new name is 1 to 255 bytes, with no `/` and no control character. It is not `.` or `..`.
+- Android itself opens the data folders of other apps (`Android/data`, `Android/obb`) to no app. The page says so.
+- After each change, the app tells the media index of Android, so a photo shows in the gallery.
+
+## Other PCs
+
+Each time you open the app, it asks the PC that it shows for its other PCs one time ([Other PCs for a phone](devices.md#other-pcs-for-a-phone)).
+
+- For each PC that the app does not know, it asks: "desk-pc knows your other PC travel-laptop. Add it to this phone?" with Add and Not now. Not now asks again only when the card of that PC changes.
+- **Rules for a card:** the kind `pc`, a Device ID, a key, and an origin `https://<name>.<tailnet>.ts.net` in the same tailnet as the PC that told it. Another card is ignored.
+- **A known PC never changes** through this way: the app ignores another key or another origin for it, and it names it in the diagnostics.
+- **Add** checks the other PC first: its hello has the Device ID of the card, and it gives a ticket to the phone. Then the app stores it, and the menu has "Switch to travel-laptop". The new PC gets the files switch of the PC that told it, and the question says so.
+- When the other PC does not trust the phone yet, the app says: "Approve this phone on travel-laptop: Devices page, card of this phone, Approve." It asks again when you open the app the next time, also when Android kept the app in the background.
 
 ## The phone paths of the PC
 
@@ -91,12 +127,12 @@ A fold phone has a cover screen (about 360 dp wide) and an inner screen (about 7
 - Each build raises `versionCode` by one. `versionName` is the version of the root `package.json`. A build with no change in `android/` is skipped; `-- --force` builds again.
 - The first build makes the key store `android\harness.keystore` with a random password in `android\keystore.password`. Only the user can read the two files. Keep a copy of both: an app with another key cannot install over the old app.
 - The build writes `android\harness-<n>.apk` and `android\latest.json`, and keeps the APK before it.
-- The build runs the Java vector test first, and `apksigner verify` after it.
+- The build runs the Java tests of the wire code and of the path rule first, and `apksigner verify` after it.
 
 ## Debug variant
 
 `npm run android -- --debug` builds `app.harness.phone.debug` with its own key in `android\debug\`. It is for tests on a phone with adb only.
 
-- One build constant, `BuildFlags.DEBUG`, turns on each debug behavior: a start from adb with a `http://127.0.0.1:<port>` page and a cookie, the window above the lock screen, the screen kept on, no app lock by default, and the size lines in the log.
+- One build constant, `BuildFlags.DEBUG`, turns on each debug behavior: a start from adb with a `http://127.0.0.1:<port>` page and a cookie, a pairing with a `http://127.0.0.1:<port>` PC (for an emulator with `adb reverse`), the window above the lock screen, the screen kept on, no app lock by default, and the size lines in the log.
 - Only the debug manifest allows cleartext traffic, and it has no pairing link.
 - The release check: a release build fails and keeps no APK when the APK has an application ID that is not `app.harness.phone`, `debuggable`, `usesCleartextTraffic`, `networkSecurityConfig`, `showWhenLocked`, or `turnScreenOn` in its manifest, or `BuildFlags.DEBUG` that is not false in its code.

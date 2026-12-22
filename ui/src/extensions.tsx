@@ -40,6 +40,7 @@ import { DevicesGlyph } from './devices/icons.tsx';
 import { devicesPage } from './devices/state.ts';
 import { DeviceBadge, usePeerPcs } from './devices/DeviceMark.tsx';
 import { isRefusal, showsExtension, showsKind } from './remote/access.ts';
+import { ownView } from './remote/ownView.ts';
 import { appendLeaf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
 
 export type UiExtensionEntry = { name: string; server?: boolean; load(): Promise<unknown> };
@@ -314,6 +315,7 @@ export async function loadExtensions(
           };
           const half = definition.setup(api);
           if (definition.shared.settings !== undefined) schemas.set(entry.name, definition.shared.settings);
+          if (definition.shared.data !== undefined) ownView?.learn(entry.name, definition.shared.data);
           return {
             settings: half.settings === undefined ? [] : [{ ...half.settings, id: entry.name, extension: entry.name }],
             commands: (half.commands ?? []).map(({ run, ...command }) => ({ ...command, name: `${entry.name}.${command.name}`, extension: entry.name, run })),

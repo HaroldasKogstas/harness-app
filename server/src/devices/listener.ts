@@ -7,6 +7,8 @@ import type { Device } from './trust.ts';
 
 export const bodyLimit = 64 * 1024;
 
+export const requestMs = 30_000;
+
 const pairWindowMs = 60_000;
 
 const pairLimit = 30;
@@ -17,7 +19,8 @@ export type DeviceRoute = {
   path: string;
   prefix?: boolean;
   methods: readonly string[];
-  proof: 'none' | 'signed';
+  proof: 'none' | 'signed' | 'stream';
+  limit?(req: http.IncomingMessage): number;
   handle(req: http.IncomingMessage, res: http.ServerResponse, context: RouteContext): void | Promise<void>;
 };
 
@@ -81,6 +84,11 @@ export function sendJson(res: http.ServerResponse, status: number, body: unknown
   res.writeHead(status, { ...apiHeaders(), 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
 }
 
+export const closeAfter = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+  if (res.writableFinished) req.destroy();
+  else res.once('finish', () => req.destroy());
+};
+
 export const refuseUpgrade = (socket: Duplex, status: 400 | 401 | 403 | 404 | 429): void => {
   const text = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 429: 'Too Many Requests' }[status];
   socket.on('error', () => {});
@@ -126,7 +134,7 @@ const pathnameOf = (url: string | undefined): string | null => {
   }
 };
 
-export async function startDeviceListener(options: { port: number; routes: DeviceRoutes; signer: Signer; address: () => ListenerAddress; log?: Log; now?: () => number }): Promise<DeviceListener> {
+export async function startDeviceListener(options: { port: number; routes: DeviceRoutes; signer: Signer; address: () => ListenerAddress; log?: Log; now?: () => number; requestMs?: number }): Promise<DeviceListener> {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => {});
   const pairTimes: number[] = [];
@@ -157,7 +165,7 @@ export async function startDeviceListener(options: { port: number; routes: Devic
     sendJson(res, status, { error: reason });
   };
 
-  async function onRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  async function onRequest(req: http.IncomingMessage, res: http.ServerResponse, streams: () => void): Promise<void> {
     if (!hostOk(req)) return refuse(req, res, 403, 'The host is wrong.');
     if (!ownerOk(req)) return refuse(req, res, 403, 'The Tailscale user is not the owner of this PC.');
     const pathname = pathnameOf(req.url);
@@ -171,7 +179,16 @@ export async function startDeviceListener(options: { port: number; routes: Devic
     }
     if (!route.methods.includes(method)) return refuse(req, res, 405, 'The method is wrong.');
     if (pathname.startsWith('/device/pair/') && !pairAllowed()) return refuse(req, res, 429, 'Too many pairing requests. Wait a minute.');
-    const body = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await readBody(req, bodyLimit);
+    if (route.proof === 'stream') {
+      const verified = options.signer.verifyStream(req);
+      if (!verified.ok) {
+        refuse(req, res, verified.status, verified.reason);
+        return closeAfter(req, res);
+      }
+      streams();
+      return route.handle(req, res, { device: verified.device, body: Buffer.alloc(0) });
+    }
+    const body = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await readBody(req, route.limit?.(req) ?? bodyLimit);
     if (body === null) {
       refuse(req, res, 413, 'The request is too large.');
       req.destroy();
@@ -187,14 +204,19 @@ export async function startDeviceListener(options: { port: number; routes: Devic
   }
 
   const server = http.createServer((req, res) => {
-    onRequest(req, res).catch((error: unknown) => {
+    const late = setTimeout(() => {
+      if (!req.complete) req.destroy();
+    }, options.requestMs ?? requestMs);
+    const streams = (): void => clearTimeout(late);
+    req.once('close', streams);
+    onRequest(req, res, streams).catch((error: unknown) => {
       log('device-route-failed', { path: pathnameOf(req.url) ?? '?', error: String(error) });
       if (!res.headersSent) sendJson(res, 500, { error: 'The device listener failed.' });
       else res.destroy();
     });
   });
   server.headersTimeout = 10_000;
-  server.requestTimeout = 30_000;
+  server.requestTimeout = 0;
   server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     const pathname = pathnameOf(req.url);
     const wrong = !hostOk(req) ? 'The host is wrong.' : !originOk(req) ? 'The origin is wrong.' : !ownerOk(req) ? 'The Tailscale user is not the owner of this PC.' : null;

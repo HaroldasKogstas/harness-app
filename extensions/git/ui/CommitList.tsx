@@ -25,6 +25,7 @@ type ViewPatch = Partial<z.infer<typeof RepoView>>;
 type ColumnName = 'author' | 'sha' | 'date';
 
 const pageSize = 200;
+const askAgainMs = 500;
 const rowHeights = { 'top-bottom': 24, 'side-by-side': 44 } as const;
 const overscan = 30;
 const subjectLeast = 560;
@@ -245,9 +246,10 @@ export function CommitList(region: RegionProps) {
     if (target.loading.has(number)) return;
     target.loading.add(number);
     const asked = count;
-    const answer = await api.call('logRows', { repo, snapshot: target.snapshot, from: number * pageSize, count: pageSize }).catch(() => ({ stale: true as const }));
+    const answer = await api.call('logRows', { repo, snapshot: target.snapshot, from: number * pageSize, count: pageSize }).catch(() => null);
+    if (answer === null) await new Promise((resolve) => setTimeout(resolve, askAgainMs));
+    else if ('rows' in answer) target.pages.set(number, { rows: answer.rows, count: asked });
     target.loading.delete(number);
-    if ('rows' in answer) target.pages.set(number, { rows: answer.rows, count: asked });
     if (store.current === target) redraw();
   };
 

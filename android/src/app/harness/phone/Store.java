@@ -3,7 +3,9 @@ package app.harness.phone;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -70,8 +72,15 @@ public final class Store {
     }
 
     public void savePc(Pc pc) {
+        addPc(pc);
+        setActive(pc.deviceId);
+    }
+
+    public void addPc(Pc pc) {
         List<Pc> list = pcs();
         JSONArray out = new JSONArray();
+        Pc known = pc(pc.deviceId);
+        if (known != null && !known.publicKey.equals(pc.publicKey)) setFiles(pc.deviceId, false);
         try {
             for (Pc other : list) {
                 if (other.deviceId.equals(pc.deviceId) || other.origin.equals(pc.origin)) continue;
@@ -81,7 +90,7 @@ public final class Store {
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
-        prefs.edit().putString("pcs", out.toString()).putString("active", pc.deviceId).apply();
+        prefs.edit().putString("pcs", out.toString()).apply();
     }
 
     public void forget(String deviceId) {
@@ -91,7 +100,7 @@ public final class Store {
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
-        SharedPreferences.Editor edit = prefs.edit().putString("pcs", out.toString()).remove("path:" + deviceId).remove("alertCursor:" + deviceId);
+        SharedPreferences.Editor edit = prefs.edit().putString("pcs", out.toString()).remove("path:" + deviceId).remove("alertCursor:" + deviceId).remove("files:" + deviceId);
         if (deviceId.equals(prefs.getString("active", null))) edit.remove("active");
         edit.apply();
     }
@@ -154,6 +163,53 @@ public final class Store {
 
     public void setAlertCursor(String deviceId, long cursor) {
         prefs.edit().putLong("alertCursor:" + deviceId, cursor).apply();
+    }
+
+    public boolean files(String deviceId) {
+        return prefs.getBoolean("files:" + deviceId, false);
+    }
+
+    public void setFiles(String deviceId, boolean on) {
+        prefs.edit().putBoolean("files:" + deviceId, on).apply();
+    }
+
+    public List<Pc> filesPcs() {
+        List<Pc> out = new ArrayList<>();
+        for (Pc pc : pcs()) if (files(pc.deviceId)) out.add(pc);
+        return out;
+    }
+
+    public boolean filesAsked() {
+        return prefs.getBoolean("filesAsked", false);
+    }
+
+    public void setFilesAsked() {
+        prefs.edit().putBoolean("filesAsked", true).apply();
+    }
+
+    public String refusedCard(String deviceId) {
+        return prefs.getString("refusedCard:" + deviceId, null);
+    }
+
+    public void setRefusedCard(String deviceId, String card) {
+        prefs.edit().putString("refusedCard:" + deviceId, card).apply();
+    }
+
+    public Set<String> partFolders() {
+        return new HashSet<>(prefs.getStringSet("partFolders", new HashSet<>()));
+    }
+
+    public void addPartFolder(String folder) {
+        synchronized (Store.class) {
+            Set<String> folders = partFolders();
+            if (folders.add(folder)) prefs.edit().putStringSet("partFolders", folders).commit();
+        }
+    }
+
+    public void clearPartFolders() {
+        synchronized (Store.class) {
+            prefs.edit().remove("partFolders").apply();
+        }
     }
 
     public float tabPlace() {

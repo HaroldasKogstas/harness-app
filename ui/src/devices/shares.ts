@@ -1,3 +1,4 @@
+import { ownGroups, ownTexts } from '@harness/protocol/own-view';
 import { shareClasses, shareNames, sharesFor, type DeviceKind, type ShareClass, type Shares } from '@harness/protocol/devices';
 
 export const shareTexts: Record<ShareClass, { name: string; line: string }> = {
@@ -31,4 +32,4 @@ export const offShares = (global: Shares, own: Shares | null, kind: DeviceKind):
 
 export const differing = (own: Shares | null): ShareClass[] => shareClasses.filter((share) => own?.[share] !== undefined);
 
-export const deviceSettingNames = ['Devices', 'Device link', 'Device name', 'Device icon', 'Shares', 'Arrow Up shows the Prompts of my other Devices', 'Alerts from the other Devices', ...shareClasses.map((share) => shareTexts[share].name)];
+export const deviceSettingNames = ['Devices', 'Device link', 'Device name', 'Device icon', 'Shares', 'Arrow Up shows the Prompts of my other Devices', 'Alerts from the other Devices', 'Own view of each Device', ...ownGroups.map((group) => ownTexts[group].name), ...shareClasses.map((share) => shareTexts[share].name)];

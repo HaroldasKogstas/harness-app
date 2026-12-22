@@ -692,6 +692,10 @@ _Avoid_: mirror, remote view, viewer
 A Tab of a PC that shows a remote window of another PC.
 _Avoid_: remote pane, foreign Tab
 
+**Own view**:
+The view that belongs to one Device: the sizes and the contents of its panels, its look, its zoom, its sorts and filters, its chat view, and its Git page view. A remote window shows the own view of the Device that you sit at, not the view of the home Device.
+_Avoid_: synced layout, view profile
+
 **Remote Session**:
 A Session that another Device shows. It still runs on its home Device. A remote session in lower case is the login of a remote window, not a Session.
 _Avoid_: shared Session, cloud Session
@@ -703,3 +707,11 @@ _Avoid_: permission, scope, right
 **Phone app**:
 The Android app that shows remote windows of the PCs of the user on the full screen. It is a Device of the kind phone.
 _Avoid_: mobile client, companion app
+
+**File job**:
+One thing that a PC asks a phone to do with its files, such as list a folder or send a file. The phone fetches it from the PC, decides if the path is allowed, and answers one time.
+_Avoid_: command, task, remote file call
+
+**Transfer**:
+One copy of files and folders between a phone and a PC, in one direction. It is made of file jobs and has one row on the Files page of the phone.
+_Avoid_: download, upload, sync

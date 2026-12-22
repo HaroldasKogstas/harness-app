@@ -137,6 +137,7 @@ A phone gets the Alerts of this PC with a long poll on the device listener.
 - **Checks during the hold:** each second, the engine server checks the trust and the share again. When one of them is gone, the answer is 403.
 - **Held requests:** a Device can have at most 2 held requests. A third request ends the oldest with an empty answer.
 - **Source:** the events come from the Inbox table `ext_inbox_events`. When the table does not exist, there are no Alerts.
+- **Files:** the same long poll tells the phone that a file job waits, so the phone holds one request for both. A phone app that knows the files adds `files=<state>` to the query. Then the answer also has `files`: true when a job waits, and the answer comes at once. With `alerts=0`, the phone asks for the files only, and no share is needed. With the share `sessions` off and `files` in the query, the answer has `refused: true` in place of the 403. A request with no `files` gets the answers above, with no change ([Files of a phone](devices.md#files-of-a-phone)).
 
 ## Stores
 

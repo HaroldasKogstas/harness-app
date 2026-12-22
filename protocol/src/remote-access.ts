@@ -152,6 +152,8 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   'devices-shares': 'never',
   'device-ticket': 'window',
   'open-remote': 'window',
+  'phone-files': 'never',
+  'phone-transfer-end': 'never',
   'device-settings-read': 'never',
   'device-settings-apply': 'never',
   'device-settings-undo': 'never',
@@ -447,6 +449,8 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   'device-result': 'devices',
   'device-ticket-result': 'window',
   'remote-refused': 'window',
+  'phone-files': 'never',
+  'phone-transfers': 'never',
   'device-settings': 'never',
   'device-settings-done': 'never',
 };

@@ -8,8 +8,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ConnectException;
+import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.URLConnection;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -22,6 +24,7 @@ import java.security.spec.ECGenParameterSpec;
 import java.util.Base64;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLException;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -59,6 +62,26 @@ public final class Link {
         }
     }
 
+    public interface Source {
+        void write(OutputStream out, HttpURLConnection stream) throws IOException;
+    }
+
+    public interface Sink {
+        void take(InputStream in, HttpURLConnection stream) throws IOException;
+    }
+
+    private static final class Signed {
+        final String nonce;
+        final String[] headers;
+
+        Signed(String nonce, String[] headers) {
+            this.nonce = nonce;
+            this.headers = headers;
+        }
+    }
+
+    private static final int STREAM_READ = 90000;
+
     private final Store store;
     private final String deviceName;
 
@@ -68,7 +91,7 @@ public final class Link {
     }
 
     public static String checkOrigin(String text) {
-        return Wire.pcOrigin(text);
+        return Wire.origin(text, BuildFlags.DEBUG);
     }
 
     public boolean hasKey() throws GeneralSecurityException, IOException {
@@ -108,16 +131,9 @@ public final class Link {
 
     private static Reply call(String origin, String method, String path, String json, String[] headers, int readTimeout) throws Failure {
         String address = origin + path;
-        HttpsURLConnection c = null;
+        HttpURLConnection c = null;
         try {
-            c = (HttpsURLConnection) new URL(address).openConnection();
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(readTimeout);
-            c.setRequestMethod(method);
-            c.setRequestProperty("Accept", "application/json");
-            c.setUseCaches(false);
-            for (int i = 0; i + 1 < headers.length; i += 2) c.setRequestProperty(headers[i], headers[i + 1]);
+            c = open(address, method, headers, readTimeout);
             if (json != null) {
                 byte[] body = json.getBytes(StandardCharsets.UTF_8);
                 c.setDoOutput(true);
@@ -129,23 +145,37 @@ public final class Link {
             }
             int status = c.getResponseCode();
             InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
-            return new Reply(status, in == null ? "" : read(in));
-        } catch (UnknownHostException e) {
-            throw new Failure(address, 0, "The phone cannot find " + Uri.parse(origin).getHost() + ". The Tailscale app on this phone is off, or the PC is not in your tailnet.", e);
-        } catch (SocketTimeoutException e) {
-            throw new Failure(address, 0, "The PC did not answer in time. The PC is off or asleep, or a VPN program on the PC blocks Tailscale.", e);
-        } catch (ConnectException e) {
-            throw new Failure(address, 0, "The PC refused the connection. The device link on the PC is off, or the Harness does not run there.", e);
-        } catch (SSLException e) {
-            throw new Failure(address, 0, "The HTTPS certificate of the PC is not valid: " + e.getMessage(), e);
+            return new Reply(status, in == null ? "" : new String(read(in), StandardCharsets.UTF_8));
         } catch (IOException e) {
-            throw new Failure(address, 0, e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+            throw failure(origin, address, e);
         } finally {
             if (c != null) c.disconnect();
         }
     }
 
-    private static String read(InputStream in) throws IOException {
+    private static HttpURLConnection open(String address, String method, String[] headers, int readTimeout) throws IOException {
+        URLConnection made = new URL(address).openConnection();
+        if (!(made instanceof HttpsURLConnection) && !(BuildFlags.DEBUG && made instanceof HttpURLConnection)) throw new IOException("The app talks only over HTTPS.");
+        HttpURLConnection c = (HttpURLConnection) made;
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(readTimeout);
+        c.setRequestMethod(method);
+        c.setRequestProperty("Accept", "application/json");
+        c.setUseCaches(false);
+        for (int i = 0; i + 1 < headers.length; i += 2) c.setRequestProperty(headers[i], headers[i + 1]);
+        return c;
+    }
+
+    private static Failure failure(String origin, String address, IOException e) {
+        if (e instanceof UnknownHostException) return new Failure(address, 0, "The phone cannot find " + Uri.parse(origin).getHost() + ". The Tailscale app on this phone is off, or the PC is not in your tailnet.", e);
+        if (e instanceof SocketTimeoutException) return new Failure(address, 0, "The PC did not answer in time. The PC is off or asleep, or a VPN program on the PC blocks Tailscale.", e);
+        if (e instanceof ConnectException) return new Failure(address, 0, "The PC refused the connection. The device link on the PC is off, or the Harness does not run there.", e);
+        if (e instanceof SSLException) return new Failure(address, 0, "The HTTPS certificate of the PC is not valid: " + e.getMessage(), e);
+        return new Failure(address, 0, e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+    }
+
+    private static byte[] read(InputStream in) throws IOException {
         try (InputStream input = in) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
@@ -154,7 +184,7 @@ public final class Link {
                 out.write(buffer, 0, n);
                 if (out.size() > MAX_JSON) throw new IOException("The answer of the PC is larger than 1 MB.");
             }
-            return out.toString("UTF-8");
+            return out.toByteArray();
         }
     }
 
@@ -163,21 +193,91 @@ public final class Link {
     }
 
     public Reply signed(Store.Pc pc, String method, String path, String json, int readTimeout) throws Failure {
+        return call(pc.origin, method, path, json, sign(pc, method, path, json == null ? new byte[0] : json.getBytes(StandardCharsets.UTF_8)).headers, readTimeout);
+    }
+
+    private Signed sign(Store.Pc pc, String method, String path, byte[] body) throws Failure {
         try {
             byte[] random = new byte[16];
             RANDOM.nextBytes(random);
             String nonce = Wire.requestNonce(random);
             long time = System.currentTimeMillis();
-            byte[] body = json == null ? new byte[0] : json.getBytes(StandardCharsets.UTF_8);
-            String text = Wire.signedText(method, path, time, nonce, body, pc.deviceId);
-            return call(pc.origin, method, path, json, new String[] {
+            String text = body == null ? Wire.signedStream(method, path, time, nonce, pc.deviceId) : Wire.signedText(method, path, time, nonce, body, pc.deviceId);
+            return new Signed(nonce, new String[] {
                     "x-harness-device", store.deviceId(),
                     "x-harness-time", Long.toString(time),
                     "x-harness-nonce", nonce,
                     "x-harness-signature", sign(text),
-            }, readTimeout);
+            });
         } catch (GeneralSecurityException | IOException e) {
             throw new Failure(pc.origin + path, 0, "The phone cannot sign the request: " + e.getMessage(), e);
+        }
+    }
+
+    public JSONArray jobs(Store.Pc pc, String path, String json) throws Failure {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        return signedAnswer(pc, "POST", path, sign(pc, "POST", path, body), "application/json", body.length, (out, stream) -> out.write(body), "jobs");
+    }
+
+    public JSONArray upload(Store.Pc pc, String path, long size, Source source) throws Failure {
+        return signedAnswer(pc, "POST", path, sign(pc, "POST", path, null), "application/octet-stream", size, source, "jobs");
+    }
+
+    public JSONArray otherPcs(Store.Pc pc) throws Failure {
+        String path = "/device/pcs";
+        return signedAnswer(pc, "GET", path, sign(pc, "GET", path, new byte[0]), null, 0, null, "pcs");
+    }
+
+    private JSONArray signedAnswer(Store.Pc pc, String method, String path, Signed signed, String type, long size, Source source, String key) throws Failure {
+        String address = pc.origin + path;
+        HttpURLConnection c = null;
+        boolean done = false;
+        try {
+            c = open(address, method, signed.headers, STREAM_READ);
+            if (source != null) {
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", type);
+                c.setFixedLengthStreamingMode(size);
+                try (OutputStream out = c.getOutputStream()) {
+                    source.write(out, c);
+                }
+            }
+            int status = c.getResponseCode();
+            if (status != 200) throw new Failure(address, status, pc.name + " answered " + status + ".", null);
+            byte[] answer = read(c.getInputStream());
+            if (!Wire.signedBy(pc.publicKey, Wire.answerText(store.deviceId(), signed.nonce, answer), c.getHeaderField("x-harness-answer"))) {
+                throw new Failure(address, status, "The answer of " + pc.name + " has no valid signature of that PC, so the app did nothing.", null);
+            }
+            JSONArray list = new JSONObject(new String(answer, StandardCharsets.UTF_8)).getJSONArray(key);
+            done = true;
+            return list;
+        } catch (IOException e) {
+            throw failure(pc.origin, address, e);
+        } catch (GeneralSecurityException | JSONException e) {
+            throw new Failure(address, 0, "The app cannot read the answer of " + pc.name + ": " + e.getMessage(), e);
+        } finally {
+            if (c != null && !done) c.disconnect();
+        }
+    }
+
+    public void download(Store.Pc pc, String path, long size, Sink sink) throws Failure {
+        String address = pc.origin + path;
+        HttpURLConnection c = null;
+        boolean done = false;
+        try {
+            c = open(address, "GET", sign(pc, "GET", path, new byte[0]).headers, STREAM_READ);
+            c.setRequestProperty("Accept-Encoding", "identity");
+            int status = c.getResponseCode();
+            if (status != 200) throw new Failure(address, status, pc.name + " answered " + status + " to a file job.", null);
+            if (c.getContentLengthLong() != size) throw new Failure(address, status, pc.name + " gave a file with another size.", null);
+            try (InputStream in = c.getInputStream()) {
+                sink.take(in, c);
+            }
+            done = true;
+        } catch (IOException e) {
+            throw failure(pc.origin, address, e);
+        } finally {
+            if (c != null && !done) c.disconnect();
         }
     }
 

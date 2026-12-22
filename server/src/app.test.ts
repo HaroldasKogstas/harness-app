@@ -3066,7 +3066,7 @@ describe('attacks on the device door', () => {
     expect(fs.existsSync(path.join(tmp, 'escaped'))).toBe(false);
   });
 
-  test('a remote window that opens a Session of a local Tab gets its own Tab, and the local window keeps its Tabs and does not come to the front', async () => {
+  test('a remote window that opens a Session of a local Tab gets its own Tab, and the local window keeps its Tabs, does not jump, and does not come to the front', async () => {
     sessions = memoryList([{ sessionId: 's1', file: path.join(tmp, 'claude', 's1.jsonl'), name: 'Fix the build', project: { path: 'C:\\work\\demo', name: 'demo', folderGone: false }, folder: 'C:\\work\\demo', worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
     const remote = await remoteWindow();
     const local = openSocket(remote.engine.port, good(remote.engine.port));
@@ -3076,12 +3076,14 @@ describe('attacks on the device door', () => {
     local.socket.send(JSON.stringify({ type: 'open-session', sessionId: 's1' }));
     await vi.waitFor(() => expect(tabsOf(local)?.tabs.some((tab) => tab.sessionId === 's1')).toBe(true));
     const before = tabsOf(local);
-    remote.client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 's1', front: true }));
+    remote.client.socket.send(JSON.stringify({ type: 'open-session', sessionId: 's1', front: true, at: 'prompt-1' }));
     remote.client.socket.send(JSON.stringify({ type: 'history', to: 'session' }));
     await vi.waitFor(() => expect(tabsOf(remote.client)?.tabs.find((tab) => tab.id === tabsOf(remote.client)?.active)?.sessionId).toBe('s1'));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(tabsOf(local)).toEqual(before);
     expect(local.messages.filter((message) => message.type === 'window-front')).toEqual([]);
+    expect(remote.client.messages).toContainEqual({ type: 'open-at', sessionId: 's1', at: 'prompt-1' });
+    expect(local.messages.filter((message) => message.type === 'open-at')).toEqual([]);
   });
 
   test('a remote window cannot read the device key of the PC through an attachment', async () => {
@@ -3134,7 +3136,7 @@ describe('attacks on the device door', () => {
     expect.soft(await get(`/path-preview?path=${encodeURIComponent(`${path.join(work, '..', 'outside', 'secret.png')}`)}`), 'path-preview with parent folders').toBe(403);
   });
 
-  test('the path rule: a message with a path outside the known folders gets remote-refused, also with control', async () => {
+  test('the path rule: a message with a path outside the known folders gets remote-refused, also with control, but control opens the folder of a new Session', async () => {
     const { outside, sessionId } = pathFixture();
     const remote = await remoteWindow();
     const answerOf = async (message: Record<string, unknown>, answer: string): Promise<string> => {
@@ -3147,12 +3149,13 @@ describe('attacks on the device door', () => {
       [{ type: 'path-kind', id: 11, path: path.join(outside, 'secret.png') }, 'path-kind'],
       [{ type: 'mentions', sessionId: null, folder: outside }, 'mentions'],
       [{ type: 'command-definition', id: 12, name: 'review', sessionId: null, folder: outside }, 'command-definition'],
-      [{ type: 'folder-facts', folder: outside }, 'folder-facts'],
       [{ type: 'project-settings-load', project: outside }, 'project-settings'],
       [{ type: 'attach-mention', sessionId, path: path.join(outside, 'secret.png') }, 'draft'],
       [{ type: 'ext-call', call: 13, extension: 'git', action: 'openRepo', input: { path: outside, activate: true } }, 'ext-result'],
     ];
     for (const [message, answer] of cases) expect.soft(await answerOf(message, answer), String(message.type)).toBe('remote-refused');
+    expect(await answerOf({ type: 'folder-facts', folder: outside }, 'folder-facts')).toBe('folder-facts');
+    expect(await answerOf({ type: 'folder-facts', folder: path.join(outside, '.ssh') }, 'folder-facts')).toBe('remote-refused');
   });
 
   test('the path rule: a UNC path from a remote window reaches no file system call, so the PC opens no SMB connection and sends no NTLM hash', async () => {

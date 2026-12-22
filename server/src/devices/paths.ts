@@ -13,7 +13,6 @@ export const messagePathFields: Partial<Record<ClientMessage['type'], readonly s
   'path-kind': ['path'],
   mentions: ['folder'],
   'command-definition': ['folder'],
-  'folder-facts': ['folder'],
   'project-settings-load': ['project'],
   'attach-mention': ['path'],
   'send-prompt': ['draft.parts.path'],
@@ -25,6 +24,7 @@ export const messagePathFields: Partial<Record<ClientMessage['type'], readonly s
 
 export const placePathFields: Partial<Record<ClientMessage['type'], readonly string[]>> = {
   'tab-new-session': ['folder'],
+  'folder-facts': ['folder'],
   'tab-page': ['page.state.folder', 'page.state.worktreeFolder', 'page.state.extraFolders'],
   'tab-page-state': ['state.folder', 'state.worktreeFolder', 'state.extraFolders'],
   pane: ['state.value.folder', 'state.value.worktreeFolder', 'state.value.extraFolders'],

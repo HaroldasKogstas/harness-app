@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FrameMessage, hostKeyOf, type FrameState, type HostKeys, type HostMessage, type RemoteTarget } from '@harness/protocol/remote-frame';
 import { Wait } from '../Wait.tsx';
+import type { HostView } from './useHostView.ts';
 
 export type FrameUrl = { url: string } | { error: string };
 
@@ -29,6 +30,7 @@ export function RemoteFrame({
   device,
   active,
   keys,
+  hostView,
   ask,
   onTitle,
   onOpen,
@@ -38,6 +40,7 @@ export function RemoteFrame({
   device: string;
   active: boolean;
   keys: HostKeys;
+  hostView: HostView;
   ask(): Promise<FrameUrl>;
   onTitle(title: string, state: FrameState | null): void;
   onOpen(target: Exclude<RemoteTarget, { view: 'window' }>): void;
@@ -48,8 +51,8 @@ export function RemoteFrame({
   const [ready, setReady] = useState(false);
   const [slow, setSlow] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
-  const handlers = useRef({ ask, onTitle, onOpen, onFollow, keys, device });
-  handlers.current = { ask, onTitle, onOpen, onFollow, keys, device };
+  const handlers = useRef({ ask, onTitle, onOpen, onFollow, keys, hostView, device });
+  handlers.current = { ask, onTitle, onOpen, onFollow, keys, hostView, device };
   useEffect(() => {
     let live = true;
     setAnswer(null);
@@ -80,10 +83,12 @@ export function RemoteFrame({
       if (message.type === 'harness-remote-ready') {
         if (sessionStorage.getItem(reloadKey) === origin) sessionStorage.removeItem(reloadKey);
         own.postMessage({ type: 'harness-host-keys', ...handlers.current.keys } satisfies HostMessage, origin);
+        own.postMessage({ type: 'harness-host-view', ...handlers.current.hostView.view } satisfies HostMessage, origin);
         setReady(true);
         setSlow(false);
       } else if (message.type === 'harness-remote-ended') setAnswer({ error: `The remote window of ${handlers.current.device} ended. ${handlers.current.device} ends it when it removes this PC, when it stops to share its Sessions, or when its device link goes off.` });
       else if (message.type === 'harness-remote-title') handlers.current.onTitle(message.title, message.state);
+      else if (message.type === 'harness-remote-view') handlers.current.hostView.take(message.values);
       else if (message.type === 'harness-remote-follow') handlers.current.onFollow(message.session);
       else if (message.type === 'harness-remote-key') {
         if (hostKeyOf(handlers.current.keys, message, false) !== null) frame.current?.dispatchEvent(new KeyboardEvent('keydown', { code: message.code, ctrlKey: message.ctrlKey, altKey: message.altKey, shiftKey: message.shiftKey, metaKey: message.metaKey, bubbles: true, cancelable: true }));
@@ -98,6 +103,10 @@ export function RemoteFrame({
     frame.current?.focus();
     frame.current?.contentWindow?.postMessage({ type: 'harness-remote-focus' } satisfies HostMessage, origin);
   }, [active, ready, origin]);
+  const shownView = JSON.stringify(hostView.view);
+  useEffect(() => {
+    if (ready && origin !== null) frame.current?.contentWindow?.postMessage({ type: 'harness-host-view', ...handlers.current.hostView.view } satisfies HostMessage, origin);
+  }, [shownView, ready, origin]);
   const retry = (
     <button type="button" className="btn btn-secondary flex-none" onClick={() => setRound((count) => count + 1)}>
       Retry

@@ -22,6 +22,7 @@ import { DialogKind, type TerminalsState } from './terminals.ts';
 import { railColumnLimit, Shell } from './settings.ts';
 import { deviceClientMessages, type DeviceServerMessage, type RemoteWindowView } from './devices.ts';
 import { settingsCopyClientMessages, type SettingsCopyServerMessage } from './settings-copy.ts';
+import { phoneFilesClientMessages, type PhoneFilesServerMessage } from './phone-files.ts';
 
 export type RailState = { hidden: boolean; collapsed: string[]; width: number | null; sidebarWidth: number | null; sidebarHidden: boolean; statusHidden: boolean; pageHidden: boolean; parts: string[]; partsInLayout: boolean; columns: Array<number | null>; overlayWidth: number | null; heights: Record<string, number> };
 
@@ -183,6 +184,7 @@ export type ServerMessage =
   | SessionStateEvent
   | SessionListEvent
   | DeviceServerMessage
+  | PhoneFilesServerMessage
   | SettingsCopyServerMessage;
 
 export const ClientMessage = z.discriminatedUnion('type', [
@@ -303,12 +305,12 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('side-pick'), sessionId: z.string().min(1), model: z.string().trim().min(1).max(200).nullable(), effort: z.enum(effortLevels).nullable() }),
   z.object({ type: z.literal('keep-warm-list') }),
   z.object({ type: z.literal('set-mark'), target: z.union([z.object({ session: z.string().min(1) }), z.object({ project: z.string().min(1) })]), mark: z.enum(['pinned', 'unimportant', 'archived']), on: z.boolean() }),
-  z.object({ type: z.literal('chat-open'), chat: z.number().int(), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal('chat-open'), chat: z.number().int(), sessionId: z.string().min(1), own: z.literal(true).optional(), view: TranscriptView.optional() }),
   z.object({ type: z.literal('chat-close'), chat: z.number().int() }),
   z.object({ type: z.literal('chat-load'), chat: z.number().int(), part: z.number().int().min(0) }),
   z.object({ type: z.literal('chat-jump'), chat: z.number().int(), target: z.string().min(1) }),
   z.object({ type: z.literal('chat-scroll'), sessionId: z.string().min(1), row: z.string().min(1).nullable(), offset: z.number() }),
-  z.object({ type: z.literal('chat-view'), sessionId: z.string().min(1), view: TranscriptView }),
+  z.object({ type: z.literal('chat-view'), sessionId: z.string().min(1), view: TranscriptView, own: z.literal(true).optional() }),
   z.object({ type: z.literal('tool-output'), id: z.number().int(), sessionId: z.string().min(1), toolUseId: z.string().min(1) }),
   z.object({ type: z.literal('tool-detail'), id: z.number().int(), sessionId: z.string().min(1), toolUseId: z.string().min(1) }),
   z.object({ type: z.literal('terminal-new'), sessionId: z.string().min(1), shell: Shell.optional(), cols: z.number().int().positive(), rows: z.number().int().positive() }),
@@ -333,6 +335,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('recent-commands'), folder: z.string().min(1) }),
   z.object({ type: z.literal('recent-command-remove'), folder: z.string().min(1), command: z.string().min(1) }),
   ...deviceClientMessages,
+  ...phoneFilesClientMessages,
   ...settingsCopyClientMessages,
 ]);
 

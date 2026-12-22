@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
     private static final String WINDOW_NAME = "main";
     private static final int FILE_REQUEST = 1;
     private static final int NOTIFY_REQUEST = 2;
+    private static final int FILES_NOTIFY_REQUEST = 3;
     private static final String TAILSCALE = "com.tailscale.ipn";
     private static final String DEBUG_OPEN = "app.harness.phone.DEBUG_OPEN";
     private static final String DEBUG_PAIR = "app.harness.phone.DEBUG_PAIR";
@@ -124,6 +125,8 @@ public class MainActivity extends Activity {
     private boolean debugSkipConfirm;
     private boolean updateChecked;
     private boolean notifySettingsOpen;
+    private boolean filesSettingsOpen;
+    private boolean askingFiles;
     private long lastReenter;
     private long skippedVersion;
     private Store.Pc debugPc;
@@ -138,6 +141,9 @@ public class MainActivity extends Activity {
     private String pcVersion = "unknown";
     private String pageSizes = "not read yet";
     private final ArrayDeque<String> consoleErrors = new ArrayDeque<>();
+    private final Set<String> askedPcs = new HashSet<>();
+    private final ArrayDeque<Store.Pc[]> foundPcs = new ArrayDeque<>();
+    private boolean askingPc;
     private volatile Set<String> origins = Collections.emptySet();
 
     @Override
@@ -178,7 +184,6 @@ public class MainActivity extends Activity {
         refreshOrigins();
         log("create " + (saved == null ? "new" : "again from saved state") + " · " + configText(getResources().getConfiguration()));
         if (openDebug(getIntent()) || openDebugPair(getIntent())) return;
-        AlertService.sync(this);
         Uri data = getIntent().getData();
         if (saved == null && isPairLink(data)) pendingPair = data;
         if (saved == null) alertOpen = openAlert(getIntent());
@@ -231,6 +236,9 @@ public class MainActivity extends Activity {
         super.onStart();
         if (!locked && store.lock() && awayTooLong()) showLock();
         store.setStoppedAt(0);
+        if (debugPc == null) AlertService.sync(this);
+        askedPcs.clear();
+        if (webShown && !locked) findOtherPcs();
     }
 
     @Override
@@ -248,6 +256,11 @@ public class MainActivity extends Activity {
         if (notifySettingsOpen) {
             notifySettingsOpen = false;
             toast(alertsBlocked() ? BLOCKED : store.alerts() ? "Android shows the Alerts of your PCs now." : "Alerts are off on this phone.");
+        }
+        if (filesSettingsOpen) {
+            filesSettingsOpen = false;
+            toast(Environment.isExternalStorageManager() ? "Your PCs can open the files of this phone now." : "Android does not allow it yet, so your PCs cannot open the files. Menu > Files for my PCs opens the setting again.");
+            if (Environment.isExternalStorageManager() && !notifyPermission()) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, FILES_NOTIFY_REQUEST);
         }
         if (pendingInstall != null && getPackageManager().canRequestPackageInstalls()) {
             File apk = pendingInstall;
@@ -801,6 +814,9 @@ public class MainActivity extends Activity {
         web.requestFocus();
         webShown = true;
         readPage();
+        askFiles();
+        findOtherPcs();
+        askOtherPc();
     }
 
     private void showScreen(View content) {
@@ -1103,6 +1119,191 @@ public class MainActivity extends Activity {
         toast(alertsBlocked() ? BLOCKED + " The menu opens the notification settings." : "The app shows the Alerts of your PCs, also when it is closed.");
     }
 
+    private String filesPcNames() {
+        List<String> names = new ArrayList<>();
+        for (Store.Pc pc : store.pcs()) names.add(pc.name);
+        String last = names.remove(names.size() - 1);
+        return names.isEmpty() ? last : String.join(", ", names) + " and " + last;
+    }
+
+    private void askFiles() {
+        if (store.filesAsked() || askingFiles || locked || debugPc != null || store.pcs().isEmpty() || isDestroyed()) return;
+        askingFiles = true;
+        new AlertDialog.Builder(this)
+                .setTitle("Let your PCs open the files of this phone?")
+                .setMessage(filesPcNames() + " can then see, copy, change, and delete the files in the storage of this phone, also while this app is in the background. Only your paired PCs can do it.\n\nAfter Allow, Android opens its page \"All files access\": turn on the switch there, and come back.\n\nYou can turn it off for each PC at any time: menu > Files for my PCs.")
+                .setPositiveButton("Allow", (d, w) -> {
+                    store.setFilesAsked();
+                    for (Store.Pc pc : store.pcs()) store.setFiles(pc.deviceId, true);
+                    AlertService.sync(this);
+                    if (!Environment.isExternalStorageManager()) openFilesSettings();
+                })
+                .setNegativeButton("Not now", (d, w) -> {
+                    store.setFilesAsked();
+                    toast("Files stay off. Menu > Files for my PCs turns them on.");
+                })
+                .setOnDismissListener(d -> {
+                    askingFiles = false;
+                    askOtherPc();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void findOtherPcs() {
+        Store.Pc teller = active();
+        if (teller == null || teller == debugPc || !askedPcs.add(teller.deviceId)) return;
+        new Thread(() -> {
+            try {
+                JSONArray cards = link.otherPcs(teller);
+                List<Store.Pc> found = new ArrayList<>();
+                for (int i = 0; i < cards.length() && i < 50; i++) {
+                    JSONObject card = cards.getJSONObject(i);
+                    String id = card.optString("deviceId");
+                    String key = card.optString("publicKey");
+                    String origin = Wire.otherPc(teller.origin, id, card.optString("kind"), key, card.optString("origin"), debug());
+                    Store.Pc known = store.pc(id);
+                    if (known != null) {
+                        if (!known.publicKey.equals(key) || !known.origin.equals(origin)) noteCard(teller.name + " gave another card for " + known.name + ". The app keeps the card that it has.");
+                    } else if (origin == null || store.pcAt(origin) != null) {
+                        noteCard(teller.name + " gave the card of a PC that the app does not take: " + card.optString("origin"));
+                    } else {
+                        Store.Pc other = new Store.Pc(id, Wire.deviceName(card.optString("name")), origin, key);
+                        if (!cardText(other).equals(store.refusedCard(id))) found.add(other);
+                    }
+                }
+                runOnUiThread(() -> {
+                    if (askingPc) return;
+                    foundPcs.clear();
+                    for (Store.Pc other : found) foundPcs.add(new Store.Pc[] {teller, other});
+                    askOtherPc();
+                });
+            } catch (Link.Failure | JSONException e) {
+                boolean oldPc = e instanceof Link.Failure && (((Link.Failure) e).status == 401 || ((Link.Failure) e).status == 404);
+                if (!oldPc) noteCard("Other PCs: " + e.getMessage());
+            }
+        }, "other PCs of " + teller.name).start();
+    }
+
+    private void noteCard(String text) {
+        log(text);
+        runOnUiThread(() -> lastError = text);
+    }
+
+    private static String cardText(Store.Pc pc) {
+        return pc.name + "\n" + pc.origin + "\n" + pc.publicKey;
+    }
+
+    private void askOtherPc() {
+        if (askingPc || askingFiles || locked || isDestroyed() || foundPcs.isEmpty()) return;
+        Store.Pc[] found = foundPcs.poll();
+        Store.Pc teller = found[0];
+        Store.Pc other = found[1];
+        if (store.pc(other.deviceId) != null) {
+            askOtherPc();
+            return;
+        }
+        boolean shares = store.files(teller.deviceId);
+        askingPc = true;
+        new AlertDialog.Builder(this)
+                .setTitle(teller.name + " knows your other PC " + other.name + ". Add it to this phone?")
+                .setMessage("Then the menu can switch to " + other.name + (shares ? ", and " + other.name + " can open the files of this phone, as " + teller.name + " can" : "") + ".\n\n" + other.origin)
+                .setPositiveButton("Add", (d, w) -> addOtherPc(other, shares))
+                .setNegativeButton("Not now", (d, w) -> store.setRefusedCard(other.deviceId, cardText(other)))
+                .setOnDismissListener(d -> {
+                    askingPc = false;
+                    askOtherPc();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void addOtherPc(Store.Pc other, boolean shares) {
+        new Thread(() -> {
+            try {
+                JSONObject hello = Link.hello(other.origin);
+                if (!other.deviceId.equals(hello.optString("deviceId"))) {
+                    throw new Link.Failure(other.origin + "/device/hello", 200, "The Harness at the address of " + other.name + " has another Device ID, so the app did not add it.", null);
+                }
+                link.ticket(other, WINDOW_NAME);
+                runOnUiThread(() -> {
+                    if (store.pc(other.deviceId) != null || store.pcAt(other.origin) != null) return;
+                    store.addPc(other);
+                    store.setFiles(other.deviceId, shares);
+                    refreshOrigins();
+                    AlertService.sync(this);
+                    log("added " + other.name + " " + other.origin);
+                    toast(other.name + " is on this phone now. Menu > Switch to " + other.name + " opens it.");
+                });
+            } catch (Link.Failure failure) {
+                runOnUiThread(() -> {
+                    boolean refused = failure.status == 401 || failure.status == 403;
+                    lastError = "Add " + other.name + ": " + failure.getMessage();
+                    alert(other.name + " is not added yet", refused
+                            ? other.name + " does not trust this phone yet. Approve this phone on " + other.name + ": Devices page, card of this phone, Approve. Then open this app again."
+                            : failure.getMessage() + "\n\nThe app asks again when you open it the next time.");
+                });
+            }
+        }, "add " + other.name).start();
+    }
+
+    private String filesState() {
+        return store.filesPcs().isEmpty() ? "off" : Environment.isExternalStorageManager() ? "on" : "not allowed by Android";
+    }
+
+    private void showFiles() {
+        List<Store.Pc> pcs = store.pcs();
+        if (pcs.isEmpty()) {
+            toast("No PC is paired with this phone.");
+            return;
+        }
+        String[] names = new String[pcs.size()];
+        boolean[] on = new boolean[pcs.size()];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = pcs.get(i).name;
+            on[i] = store.files(pcs.get(i).deviceId);
+        }
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(24), dp(18), dp(24), dp(8));
+        head.addView(text("Files for my PCs", 18, TEXT, true));
+        head.addView(text("A PC with its switch on can see, copy, change, and delete the files in the storage of this phone.", 14, MUTED, false));
+        boolean blocked = !Environment.isExternalStorageManager();
+        if (blocked && !store.filesPcs().isEmpty()) head.addView(text("Android does not let this app open the files yet.", 14, RED, false));
+        AlertDialog.Builder menu = new AlertDialog.Builder(this)
+                .setCustomTitle(head)
+                .setMultiChoiceItems(names, on, (d, which, checked) -> {
+                    store.setFiles(pcs.get(which).deviceId, checked);
+                    store.setFilesAsked();
+                    AlertService.sync(this);
+                    if (!checked || Environment.isExternalStorageManager()) return;
+                    d.dismiss();
+                    openFilesSettings();
+                })
+                .setPositiveButton("Close", null);
+        if (blocked) menu.setNeutralButton("Open the Android setting", (d, w) -> openFilesSettings());
+        menu.show();
+    }
+
+    private void openFilesSettings() {
+        filesSettingsOpen = true;
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            log("no all files page for one app: " + e.getMessage());
+            openAllFilesSettings();
+        }
+    }
+
+    private void openAllFilesSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        } catch (ActivityNotFoundException e) {
+            filesSettingsOpen = false;
+            toast("This phone has no settings page for All files access.");
+        }
+    }
+
     private void showMenu() {
         Store.Pc active = active();
         List<String> labels = new ArrayList<>();
@@ -1131,6 +1332,10 @@ public class MainActivity extends Activity {
         actions.add(this::toggleLock);
         labels.add("Alerts on this phone: " + (store.alerts() ? "on" : "off"));
         actions.add(this::toggleAlerts);
+        if (!locked && !store.pcs().isEmpty()) {
+            labels.add("Files for my PCs: " + filesState());
+            actions.add(this::showFiles);
+        }
         labels.add("Diagnostics: " + (diagnostics.getVisibility() == View.VISIBLE ? "shown" : "hidden"));
         actions.add(() -> {
             diagnostics.setVisibility(diagnostics.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
@@ -1200,14 +1405,37 @@ public class MainActivity extends Activity {
     private void checkUpdate(boolean asked) {
         Store.Pc pc = active();
         if (pc == null || pc == debugPc) return;
+        List<Store.Pc> pcs = new ArrayList<>();
+        pcs.add(pc);
+        for (Store.Pc other : store.pcs()) if (!other.deviceId.equals(pc.deviceId)) pcs.add(other);
         new Thread(() -> {
             try {
-                Updater.Latest latest = Updater.latest(pc.origin);
                 long own = versionCode();
                 String signer = Updater.ownSigner(this);
-                runOnUiThread(() -> offerUpdate(pc, latest, own, signer, asked));
-            } catch (Link.Failure failure) {
+                Link.Failure failed = null;
+                Store.Pc from = null;
+                Updater.Latest found = null;
+                for (Store.Pc one : pcs) {
+                    try {
+                        Updater.Latest latest = Updater.latest(one.origin);
+                        boolean fits = latest.versionCode > own && (latest.signer == null || latest.signer.equalsIgnoreCase(signer));
+                        if (found == null || fits) {
+                            from = one;
+                            found = latest;
+                        }
+                        if (fits) break;
+                    } catch (Link.Failure failure) {
+                        if (failed == null) failed = failure;
+                    }
+                }
+                Store.Pc giver = from;
+                Updater.Latest latest = found;
+                Link.Failure failure = failed;
                 runOnUiThread(() -> {
+                    if (latest != null) {
+                        offerUpdate(giver, latest, own, signer, asked);
+                        return;
+                    }
                     lastError = "Update check: " + failure.getMessage();
                     if (asked) alert("The update check failed", failure.address + "\n\n" + failure.getMessage());
                     else if (failure.status != 404) toast("The update check failed: " + failure.getMessage());
@@ -1288,6 +1516,7 @@ public class MainActivity extends Activity {
     }
 
     private void alert(String title, String message) {
+        if (isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null).show();
     }
 

@@ -12,6 +12,8 @@ type Vectors = {
   pair: Array<{ code: string; plain: string; card: boolean; nonce: string; key: string; phone: Device; phoneCanonical: string; phoneProof: string; host: Device; hostCanonical: string; hostProof: string }>;
   names: Array<{ raw: string; name: string }>;
   requests: Request[];
+  streams: Array<Omit<Request, 'body' | 'bodyHash'>>;
+  answers: Array<{ receiver: string; nonce: string; body: string; bodyHash: string; text: string; publicKey: string; signature: string }>;
 };
 
 const vectors = JSON.parse(fs.readFileSync(path.join(appSource, 'test', 'vectors.json'), 'utf8')) as Vectors;
@@ -144,6 +146,18 @@ test.skipIf(pcSigned === undefined)('the vectors match the pairing and signed re
     expect(verifyOnPc(v, v.publicKey, v.signature).ok).toBe(true);
     expect(verifyOnPc({ ...v, body: `${v.body} ` }, v.publicKey, v.signature).ok).toBe(false);
   }
+  for (const v of vectors.streams) {
+    expect(pcSigned.signedText(v.method, v.path, String(v.time), v.nonce, pcSigned.streamHash, v.receiver)).toBe(v.text);
+    const signer = () => pcSigned.createSigner({ identity: { deviceId: v.receiver, publicKey: '', sign: () => '' }, trust: { trusted: (id: string) => (id === v.phone ? { deviceId: v.phone, publicKey: v.publicKey } : null) }, now: () => v.time });
+    const request = { method: v.method, url: v.path, headers: { 'x-harness-device': v.phone, 'x-harness-time': String(v.time), 'x-harness-nonce': v.nonce, 'x-harness-signature': v.signature } };
+    expect(signer().verifyStream(request).ok).toBe(true);
+    expect(signer().verifySigned(request, '').ok).toBe(false);
+  }
+  for (const v of vectors.answers) {
+    expect(pcSigned.bodyHash(v.body)).toBe(v.bodyHash);
+    expect(pcSigned.answerText(v.receiver, v.nonce, v.bodyHash)).toBe(v.text);
+    expect(crypto.verify('sha256', Buffer.from(v.text, 'utf8'), spki(v.publicKey), Buffer.from(v.signature, 'base64'))).toBe(true);
+  }
   const ticket = vectors.requests[0];
   expect(pcDevices.TicketRequest.safeParse(JSON.parse(ticket?.body ?? '')).success).toBe(true);
 });
@@ -151,12 +165,13 @@ test.skipIf(pcSigned === undefined)('the vectors match the pairing and signed re
 const toolsFolder = process.env.HARNESS_ANDROID_TOOLS;
 const found = toolsFolder === undefined ? null : findTools(toolsFolder);
 
-test.skipIf(found === null || 'missing' in found)('the Java wire code of the phone app passes the same vectors, and Node accepts its signature', () => {
+test.skipIf(found === null || 'missing' in found)('the Java wire code of the phone app passes the same vectors, its path rule passes its tests, and Node accepts its signature', () => {
   if (found === null || 'missing' in found) return;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-wire-'));
   try {
     const out = testWire(found.tools, appSource, work);
     expect(out).toMatch(/\d+ checks, 0 failures/);
+    expect(out).toMatch(/\d+ path checks, 0 failures/);
     const [, publicKey = '', signature = ''] = /JAVA-SIGNED (\S+) (\S+)/.exec(out) ?? [];
     const first = vectors.requests[0];
     if (first === undefined) throw new Error('The vectors have no request.');

@@ -251,7 +251,7 @@ function RemoveDialog({ device, onRemove, onClose }: { device: DeviceView; onRem
   );
 }
 
-function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, copy }: { device: DeviceView; shares: Shares; now: number; linkOn: boolean; away: string | null; opens: boolean; send: DeviceSend; request: DeviceRequest; copy?: SettingsCopy }) {
+function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, copy, onFiles }: { device: DeviceView; shares: Shares; now: number; linkOn: boolean; away: string | null; opens: boolean; send: DeviceSend; request: DeviceRequest; copy?: SettingsCopy; onFiles?(device: string): void }) {
   const [sharesOpen, setSharesOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const pending = device.state === 'pending';
@@ -272,7 +272,7 @@ function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, c
         </div>
       </div>
       {pending && device.addedBy !== null && away === null && <p className="text-[12px] text-muted">Your Device {device.addedBy} paired it. It has no access until you approve it here.</p>}
-      {!pending && !device.online && linkOn && <p className="text-[12px] text-faint">{!device.trustsThis ? distrustText(device.name) : device.kind === 'phone' ? 'It does not answer. The phone can be off, or the Tailscale app on it is not connected.' : 'It does not answer. It can be off. A VPN program on that PC can also block Tailscale.'}</p>}
+      {!pending && !device.online && linkOn && <p className="text-[12px] text-faint">{!device.trustsThis ? distrustText(device.name) : device.kind === 'phone' ? 'The Harness app on it is not connected now. The app can be closed, the phone can be off, or the Tailscale app on it is not connected.' : 'It does not answer. It can be off. A VPN program on that PC can also block Tailscale.'}</p>}
       {pending && away !== null && <LocalOnly device={away} />}
       <div className="flex flex-wrap items-center gap-1.5">
         {pending && away !== null ? null : pending ? (
@@ -287,6 +287,12 @@ function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, c
               Open
             </button>
           )
+        )}
+        {!pending && away === null && device.kind === 'phone' && onFiles !== undefined && (
+          <button type="button" title={`Open the storage of ${device.name}`} onClick={() => onFiles(device.deviceId)} className="btn btn-secondary h-[30px] gap-1.5 px-3">
+            <Icon name="folder" className="size-3.5" />
+            Files
+          </button>
         )}
         {!pending && away === null && (
           <button type="button" aria-expanded={sharesOpen} onClick={() => setSharesOpen((value) => !value)} className="btn btn-plain h-[30px] gap-1.5 border-line px-3">
@@ -428,7 +434,7 @@ function Tailnet({ view, away, request, now }: { view: DevicesView; away: string
   );
 }
 
-export function DevicesPage({ state, shares, ownColor, send, request, onSettings, copy }: { state: DevicesState; shares: Shares; ownColor: string | null; send: DeviceSend; request: DeviceRequest; onSettings(): void; copy?: SettingsCopy }) {
+export function DevicesPage({ state, shares, ownColor, send, request, onSettings, onFiles, copy }: { state: DevicesState; shares: Shares; ownColor: string | null; send: DeviceSend; request: DeviceRequest; onSettings(): void; onFiles?(device: string): void; copy?: SettingsCopy }) {
   const view = state.view;
   const now = useTicker(view?.offer != null, second);
   const slow = useTicker(view !== null, 30 * second);
@@ -470,7 +476,7 @@ export function DevicesPage({ state, shares, ownColor, send, request, onSettings
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(330px,1fr))] items-start gap-3">
               {shown.map((device) => (
-                <DeviceCard key={device.deviceId} device={device} shares={shares} now={slow} linkOn={linkOn} away={away} opens={state.remote === null || (state.remote.via === null && state.remote.viewer !== device.deviceId)} send={send} request={request} copy={copy} />
+                <DeviceCard key={device.deviceId} device={device} shares={shares} now={slow} linkOn={linkOn} away={away} opens={state.remote === null || (state.remote.via === null && state.remote.viewer !== device.deviceId)} send={send} request={request} copy={copy} onFiles={onFiles} />
               ))}
             </div>
           )}

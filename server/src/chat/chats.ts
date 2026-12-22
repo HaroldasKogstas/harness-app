@@ -47,10 +47,10 @@ export const chatRuns = (state: SessionState): boolean => state.state === 'runni
 
 export type LiveTurns = { get(sessionId: string): ChatLive | null; subscribe(listener: (sessionId: string) => void): () => void };
 
-export type ChatHandle = { close(): void; load(part: number): void; jump(target: string): void; find(query: string): Promise<FindHit[]> };
+export type ChatHandle = { sessionId: string; view(view: TranscriptView): void; close(): void; load(part: number): void; jump(target: string): void; find(query: string): Promise<FindHit[]> };
 
 export type Chats = {
-  open(sessionId: string, listener: (update: ChatUpdate) => void): ChatHandle;
+  open(sessionId: string, listener: (update: ChatUpdate) => void, own?: { view: TranscriptView | undefined }): ChatHandle;
   output(sessionId: string, toolUseId: string): Promise<string | null>;
   detail(sessionId: string, toolUseId: string): Promise<ToolDetail | null>;
   media(sessionId: string, toolUseId: string, index: number): Promise<{ mime: string; body: Buffer } | null>;
@@ -73,6 +73,7 @@ type Chat = {
   lastPart: number;
   focus: ChatFocus | null;
   restore: ChatScroll | null;
+  view: TranscriptView | null;
   pending: string | null;
   waiting: Array<() => void>;
   jumps: number;
@@ -284,6 +285,8 @@ export function openChats(options: ChatsOptions): Chats {
     return { lo, hi };
   }
 
+  const viewOf = (sessionId: string): TranscriptView => options.views.get(sessionId) ?? options.settings.current().defaultTranscriptView;
+
   function publish(chat: Chat): void {
     const full = chat.full;
     if (full === undefined) return;
@@ -300,7 +303,7 @@ export function openChats(options: ChatsOptions): Chats {
       ...(below.length === 0 ? [] : [{ kind: 'gap' as const, id: 'gap-below', part: window.hi + 1, text: gapText(below) }]),
     ];
     const settings = options.settings.current();
-    const view = options.views.get(chat.sessionId) ?? settings.defaultTranscriptView;
+    const view = chat.view ?? viewOf(chat.sessionId);
     const engine = options.states.background?.(chat.sessionId) ?? null;
     const background = engine === null ? transcriptTasks(full.rows) : engineTasks(engine, full.rows);
     const asked = openQuestionOf(full.rows);
@@ -424,7 +427,7 @@ export function openChats(options: ChatsOptions): Chats {
   ];
 
   return {
-    open(sessionId, listener) {
+    open(sessionId, listener, own) {
       const chat: Chat = {
         sessionId,
         listener,
@@ -433,6 +436,7 @@ export function openChats(options: ChatsOptions): Chats {
         lastPart: 0,
         focus: null,
         restore: options.scrolls.get(sessionId),
+        view: own === undefined ? null : (own.view ?? viewOf(sessionId)),
         pending: null,
         waiting: [],
         jumps: 0,
@@ -451,6 +455,11 @@ export function openChats(options: ChatsOptions): Chats {
       chats.add(chat);
       void refresh(chat);
       return {
+        sessionId,
+        view(view) {
+          chat.view = view;
+          publish(chat);
+        },
         close() {
           chats.delete(chat);
           clearTimeout(chat.timer);

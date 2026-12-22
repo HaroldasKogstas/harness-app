@@ -22,6 +22,8 @@ import { AskCard } from './AskCard.tsx';
 import { bridge, copyText, fronting, mainUi, phoneApp, remote, windowId } from './bridge.ts';
 import { checkEnds, remoteSocketClose, socketUrl } from '@harness/protocol/remote-frame';
 import { frameLink } from './remote/frameLink.ts';
+import { ownView } from './remote/ownView.ts';
+import { useHostView } from './remote/useHostView.ts';
 import { pickLocalFiles } from './remote/pick.ts';
 import { useFrameSide } from './remote/useFrameSide.ts';
 import { useRemoteTabs } from './remote/useRemoteTabs.tsx';
@@ -88,6 +90,9 @@ import { PeerSidebar } from './devices/PeerSidebar.tsx';
 import { peerPart } from './devices/sidebar.ts';
 import { devicesPage, useDevices } from './devices/state.ts';
 import { useSettingsCopy } from './devices/CopySettings.tsx';
+import { PhoneFilesPlace } from './devices/files/PhoneFilesPage.tsx';
+import { usePhoneFiles } from './devices/files/state.ts';
+import { phoneFilesPage, phonePageOf } from '@harness/protocol/phone-files';
 import { isLive, StateDot, TasksIcon } from './StateDot.tsx';
 import { KeepGoingButton, KeepGoingMark } from './KeepGoingMark.tsx';
 import { KeepWarmButton, KeepWarmMark, TabWarmToggle } from './KeepWarmMark.tsx';
@@ -448,6 +453,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const receiveDevices = devices.receive;
   const settingsCopy = useSettingsCopy(post);
   const receiveSettingsCopy = settingsCopy.receive;
+  const phoneFiles = usePhoneFiles(post);
+  const receivePhoneFiles = phoneFiles.receive;
   const [sessionsReady, setSessionsReady] = useState(false);
   const savedNames = useMemo(savedTabNames, []);
   useEffect(() => {
@@ -551,8 +558,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           else again();
         });
     };
-    ws.onmessage = (event) => {
-      const message = JSON.parse(String(event.data)) as ServerMessage;
+    const receive = (message: ServerMessage): void => {
       if (message.type === 'snapshot') {
         if (loaded.current) {
           setGeneration((count) => count + 1);
@@ -728,6 +734,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'settings-notice') setSettingsNotice(message.notice);
       if (message.type === 'snapshot') setStatusLayout(message.statusLine);
       if (message.type === 'snapshot' || message.type === 'settings') {
+        extensionValues.current = message.settings.extensionSettings;
         setSettings(message.settings);
         setSettingsPicked(message.settingsPicked);
       }
@@ -765,9 +772,15 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       receiveRemote(message, (text) => noticeOwner.current !== null && notice(noticeOwner.current, text));
       receiveDevices(message);
       receiveSettingsCopy(message);
+      receivePhoneFiles(message);
       link.receive(message);
       chatLink.receive(message);
       drafts.receive(message);
+    };
+    const stopOwnView = ownView?.listen(receive);
+    ws.onmessage = (event) => {
+      const message = JSON.parse(String(event.data)) as ServerMessage;
+      receive(ownView?.incoming(message) ?? message);
     };
     let windowShown: boolean | null = null;
     const shown = (): void => {
@@ -819,9 +832,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       for (const kind of inputKinds) window.removeEventListener(kind, onInput, { capture: true });
       stopAway?.();
       stopShown?.();
+      stopOwnView?.();
       ws.close();
     };
-  }, [entries, link, chatLink, drafts, receiveSessions, receiveDevices, receiveSettingsCopy, connection, terminalOutputs]);
+  }, [entries, link, chatLink, drafts, receiveSessions, receiveDevices, receiveSettingsCopy, receivePhoneFiles, connection, terminalOutputs]);
 
   useEffect(focusPrompt, [tabs?.active, sessionId, activeTab?.page?.id]);
 
@@ -895,6 +909,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   }
 
   function post(message: ClientMessage): void {
+    if (ownView === null) postToHost(message);
+    else ownView.intercept(message).forEach(postToHost);
+  }
+
+  function postToHost(message: ClientMessage): void {
     if (frameLink?.intercept(message) === true) return;
     if (leaves.has(message.type)) saveDrafts();
     if (opens(message) && (window.event?.type === 'keydown' || window.event?.type === 'input')) holdKeys();
@@ -1209,7 +1228,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   useImpulse(tabs === null ? undefined : (openButton ?? 'session'), () => "[data-testid='page-buttons'] > [aria-current='page']");
   const unreadCount = extensions.pages.find((item) => item.id === inboxPage)?.useCount;
   const pageTitle = (id: string): string => (id === settingsPage ? 'Settings' : id === devicesPage ? 'Devices' : id === 'new-session' ? 'New Session' : (extensions.pages.find((item) => item.id === id)?.title ?? id));
-  const remoteTabs = useRemoteTabs(post, keyRows, pageTitle);
+  const hostView = useHostView({ on: tabs?.tabs.some((tab) => remoteTabOf(tab.page) !== null) === true, settings, rail, terminals, issues: extensions.settingIssues, link, post });
+  const remoteTabs = useRemoteTabs(post, keyRows, pageTitle, hostView);
 
   const projects = useMemo(() => {
     const newest = new Map<string, ProjectChoice & { at: number }>();
@@ -1228,6 +1248,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     if (run !== null) return { project: projectLabel(run.project ?? run.folder), name: run.command === '' ? 'Terminal' : run.command };
     const remoteLabel = remoteTabs.label(tab);
     if (remoteLabel !== null) return remoteLabel;
+    const filesOf = phonePageOf(tab.page);
+    if (filesOf !== null) return { project: devices.state.view?.devices.find((item) => item.deviceId === filesOf.device)?.name ?? null, name: 'Files' };
     if (tab.page !== null && tabKind(tab) === 'page') {
       const detail = extensions.pages.find((item) => item.id === tab.page?.id)?.label?.(tab.page.state) ?? null;
       return detail === null ? { project: null, name: pageTitle(tab.page.id) } : { project: pageTitle(tab.page.id), name: detail };
@@ -2061,7 +2083,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           </Page>
         ) : page !== null && page.id === devicesPage ? withRail(
           <PagePart onBack={back}>
-            <DevicesPage state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} send={devices.send} request={devices.request} copy={settingsCopy} onSettings={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'devices' } } })} />
+            <DevicesPage state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} send={devices.send} request={devices.request} copy={settingsCopy} onSettings={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'devices' } } })} onFiles={(device) => post({ type: 'tab-page', page: { id: phoneFilesPage, state: { device, path: null } } })} />
+          </PagePart>
+        ) : phonePageOf(page) !== null && activeTab !== undefined ? withRail(
+          <PagePart onBack={back}>
+            <PhoneFilesPlace state={devices.state} page={phonePageOf(page)} files={phoneFiles} onOpen={(device, path) => post({ type: 'tab-page', page: { id: phoneFilesPage, state: { device, path } } })} onReplace={(device, path) => post({ type: 'tab-page-state', tab: activeTab.id, state: { device, path } })} />
           </PagePart>
         ) : page !== null && page.id === settingsPage ? withRail(
           <PagePart onBack={back}>
@@ -2081,7 +2107,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               builtIn={entries.map((entry) => ({ name: entry.name, server: entry.server === true }))}
               onRestart={(parts) => post({ type: 'restart', parts })}
               onRebuildIndex={() => post({ type: 'search-rebuild' })}
-              devices={<DeviceSettings state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} promptsFromDevices={settings.devices.promptsFromDevices} alertsFromDevices={settings.devices.alertsFromDevices} send={devices.send} request={devices.request} onPrompts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, promptsFromDevices: on } })} onAlerts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, alertsFromDevices: on } })} onOpenPage={() => openPage(devicesPage, false)} copy={settingsCopy} />}
+              devices={<DeviceSettings state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} promptsFromDevices={settings.devices.promptsFromDevices} alertsFromDevices={settings.devices.alertsFromDevices} send={devices.send} request={devices.request} onPrompts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, promptsFromDevices: on } })} onAlerts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, alertsFromDevices: on } })} onOpenPage={() => openPage(devicesPage, false)} copy={settingsCopy} ownView={settings.devices.ownView} onOwnView={frameLink === null ? (ownView) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, ownView } }) : undefined} />}
               windows={<WindowPresets presets={presets} labelOf={(tab) => tabLabel(tab).name} onOpen={(preset) => post({ type: 'window-preset', preset })} onShortcut={setShortcutFor} onRename={(preset, name) => post({ type: 'preset-rename', preset, name })} onIcon={(preset, icon) => post({ type: 'preset-icon', preset, icon })} onDelete={(preset) => post({ type: 'preset-delete', preset })} />}
               engine={engineFacts}
               account={account}

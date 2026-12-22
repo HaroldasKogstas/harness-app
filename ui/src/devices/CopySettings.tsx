@@ -51,6 +51,8 @@ export function useSettingsCopy(post: (message: SettingsCopyClientMessage) => vo
   );
 }
 
+const viewGroups: readonly SettingGroup[] = ['look', 'zoom', 'sidebar', 'chat', 'rail'];
+
 const settingsCount = (count: number): string => `${count} ${count === 1 ? 'setting' : 'settings'}`;
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -60,7 +62,7 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<number | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [off, setOff] = useState<ReadonlySet<SettingGroup>>(new Set());
+  const [off, setOff] = useState<ReadonlySet<SettingGroup>>(() => new Set(viewGroups));
   const [folds, setFolds] = useState<ReadonlySet<SettingGroup>>(new Set());
   const load = useCallback(() => {
     copy.read(device.deviceId).then(

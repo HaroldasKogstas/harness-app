@@ -1,5 +1,6 @@
 import type { ClientMessage } from '@harness/protocol';
 import { frameOpenOf, HostMessage, hostKeyOf, type FrameMessage, type FrameState, type HostKeys, type RemoteTarget } from '@harness/protocol/remote-frame';
+import type { OwnValues } from '@harness/protocol/own-view';
 import { remote } from '../bridge.ts';
 
 export type FrameLink = {
@@ -8,6 +9,8 @@ export type FrameLink = {
   follow(session: string): void;
   intercept(message: ClientMessage): boolean;
   onFocus(listener: () => void): () => void;
+  sendView(values: OwnValues): void;
+  onView(listener: (groups: readonly string[], values: unknown) => void): void;
 };
 
 function startFrameLink(target: RemoteTarget): FrameLink | null {
@@ -18,6 +21,7 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
   let titled: Extract<FrameMessage, { type: 'harness-remote-title' }> | null = null;
   let followed = false;
   const focusListeners = new Set<() => void>();
+  let viewListener: ((groups: readonly string[], values: unknown) => void) | null = null;
   const send = (message: FrameMessage): void => {
     if (origin !== null) window.parent.postMessage(message, origin);
   };
@@ -29,7 +33,8 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
     if (parsed.data.type === 'harness-host-keys') {
       keys = { combos: parsed.data.combos, inTerminal: parsed.data.inTerminal } as HostKeys;
       if (titled !== null) send(titled);
-    } else for (const listener of focusListeners) listener();
+    } else if (parsed.data.type === 'harness-host-view') viewListener?.(parsed.data.groups, parsed.data.values);
+    else for (const listener of focusListeners) listener();
   });
   window.addEventListener(
     'keydown',
@@ -68,6 +73,12 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
       return () => {
         focusListeners.delete(listener);
       };
+    },
+    sendView(values) {
+      send({ type: 'harness-remote-view', values });
+    },
+    onView(listener) {
+      viewListener = listener;
     },
   };
 }

@@ -26,8 +26,8 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them. |
 | **Git page** | A full Git client next to the Sessions. |
 | **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
-| **Devices** | Your PCs work as one: see and control the Sessions of another PC in a Tab, get its Alerts, and recall its Prompts with Arrow Up. A share switch for each kind of data. |
-| **Phone** | An Android app that shows the Harness of your PC, with a layout for a narrow screen and for the inner screen of a fold phone. |
+| **Devices** | Your PCs work as one: see and control the Sessions of another PC in a Tab, get its Alerts, and recall its Prompts with Arrow Up. Each Device keeps its own layout. A share switch for each kind of data. |
+| **Phone** | An Android app that shows the Harness of your PC, with a layout for a narrow screen and for the inner screen of a fold phone. Your PCs open the files of the phone: copy, send, rename, and delete. |
 | **Your look** | A custom color scheme, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
 
 ## A closer look
@@ -176,6 +176,7 @@ How access works:
 - Shares limit what another Device gets from this PC. You change the shares only on the PC itself, never from another Device.
 - The share Control gives full access to the PC: an agent that gets a Prompt can read each file and run each command. Give it only to your own Devices.
 - The phone app locks with your fingerprint or your screen lock.
+- The phone opens no port for its files. It asks its paired PCs for work, checks the signature of each answer, and allows only paths in its shared storage. You turn it on for each PC in the menu of the app.
 - To remove a Device, click Remove on its card on the Devices page. Its access ends at once. Turn off the Device link to close all access.
 
 ## Change it

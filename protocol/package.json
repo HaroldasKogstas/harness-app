@@ -38,6 +38,7 @@
     "./lines": "./src/lines.ts",
     "./list-sort": "./src/list-sort.ts",
     "./log": "./src/log.ts",
+    "./phone-files": "./src/phone-files.ts",
     "./pipe": "./src/pipe.ts",
     "./pipe-client": "./src/pipe-client.ts",
     "./search": "./src/search.ts",
@@ -57,7 +58,8 @@
     "./waits": "./src/waits.ts",
     "./devices": "./src/devices.ts",
     "./remote-access": "./src/remote-access.ts",
-    "./settings-copy": "./src/settings-copy.ts"
+    "./settings-copy": "./src/settings-copy.ts",
+    "./own-view": "./src/own-view.ts"
   },
   "dependencies": {
     "zod": "4.6.7"

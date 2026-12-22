@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { PhoneSharing } from './phone-files.ts';
 import type { SessionState } from './sessions.ts';
 
 export const deviceProtocol = 1;
@@ -176,6 +177,7 @@ export type DeviceView = DeviceSummary & {
   custom: Shares;
   sessions: number;
   trustsThis: boolean;
+  files?: PhoneSharing;
 };
 
 export const distrustText = (name: string): string => `${name} does not trust this PC now. Pair the two again.`;
@@ -232,6 +234,7 @@ export const DevicesSettings = z.object({
   shares: Shares.default({}),
   promptsFromDevices: z.boolean().default(true),
   alertsFromDevices: z.boolean().default(true),
+  ownView: z.record(z.string(), z.boolean()).default({}),
 });
 
 export type DevicesSettings = z.infer<typeof DevicesSettings>;

@@ -7,6 +7,7 @@ import { finalReplyTarget, type ChatLive, type ChatRow, type ChatUpdate } from '
 import type { RunningTask } from '@harness/extension-api';
 import type { ProseWidth, TranscriptView } from '@harness/protocol/settings';
 import { migrations } from '../migrations.ts';
+import { namingChats, type MadeNames } from '../sessions/made-names.ts';
 import { openSessionList, type CoreSessionList } from '../sessions/session-list.ts';
 import { openSideStore, type SideStore } from '../side-store.ts';
 import { createSessionCache, readSession } from '../transcript/reader.ts';
@@ -594,4 +595,20 @@ test('two chats and the tool detail and output of one Session read its transcrip
     opens.mockRestore();
     own.close();
   }
+});
+
+test('a chat with its own Transcript view keeps it when the Session gets another view, and its own change reaches no other chat', async () => {
+  fs.copyFileSync(fixture, transcript());
+  await start();
+  const named = namingChats(chats, { want: () => {} } as unknown as MadeNames);
+  const views: Record<string, ChatUpdate[]> = { shared: [], own: [], first: [] };
+  const last = (): unknown[] => Object.values(views).map((updates) => updates.at(-1)?.view);
+  named.open(sessionId, (update) => views.shared?.push(update));
+  const own = named.open(sessionId, (update) => views.own?.push(update), { view: 'verbose' });
+  named.open(sessionId, (update) => views.first?.push(update), { view: undefined });
+  await vi.waitFor(() => expect(last()).toEqual(['normal', 'verbose', 'normal']));
+  named.view(sessionId, 'thinking');
+  expect(last()).toEqual(['thinking', 'verbose', 'normal']);
+  own.view('normal');
+  expect(last()).toEqual(['thinking', 'normal', 'normal']);
 });

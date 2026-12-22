@@ -2,6 +2,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { ShareSet } from '@harness/protocol/devices';
 import { sendJson, type DeviceRoute } from '../listener.ts';
 import type { Device, TrustStore } from '../trust.ts';
+import type { PhoneWaits } from '../files/files.ts';
 
 export const alertsPath = '/device/alerts';
 
@@ -55,7 +56,7 @@ export function alertReader(db: DatabaseSync, nameOf: (sessionId: string) => str
   };
 }
 
-export function alertsRoute(options: { reader: AlertReader; trust: Pick<TrustStore, 'trusted'>; shares(device: Device): ShareSet; now?: () => number; holdMs?: number; tickMs?: number }): DeviceRoute & { endAll(): void } {
+export function alertsRoute(options: { reader: AlertReader; trust: Pick<TrustStore, 'trusted'>; shares(device: Device): ShareSet; files?: Pick<PhoneWaits, 'told' | 'waiting' | 'onWaiting'>; now?: () => number; holdMs?: number; tickMs?: number }): DeviceRoute & { endAll(): void } {
   const now = options.now ?? Date.now;
   const holdMs = options.holdMs ?? 50_000;
   const tickMs = options.tickMs ?? 1_000;
@@ -70,26 +71,41 @@ export function alertsRoute(options: { reader: AlertReader; trust: Pick<TrustSto
     },
     handle(req, res, context) {
       const device = context.device;
-      if (device === null || !options.shares(device).sessions) return sendJson(res, 403, refused);
-      const given = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('cursor');
-      if (given !== null && !/^\d{1,15}$/.test(given)) return sendJson(res, 400, { error: 'The cursor has a wrong form.' });
-      const newest = options.reader.newest();
-      if (given === null) return sendJson(res, 200, { cursor: newest, alerts: [] });
-      let cursor = Math.min(Number(given), newest);
-      const until = now() + holdMs;
+      if (device === null) return sendJson(res, 403, refused);
+      const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams;
+      const files = device.kind === 'phone' ? options.files : undefined;
+      const told = query.get('files');
       const ends = held.get(device.deviceId) ?? new Set<() => void>();
+      if (files?.told(device.deviceId, told) === true) for (const end of [...ends]) end();
+      const knows = files !== undefined && told !== null;
+      const wanted = !knows || query.get('alerts') !== '0';
+      const alertsOn = (from: Device): boolean => wanted && options.shares(from).sessions;
+      if (!knows && !alertsOn(device)) return sendJson(res, 403, refused);
+      const given = query.get('cursor');
+      if (given !== null && !/^\d{1,15}$/.test(given)) return sendJson(res, 400, { error: 'The cursor has a wrong form.' });
+      const newest = alertsOn(device) ? options.reader.newest() : Number(given ?? 0);
+      const filesWait = (): boolean => knows && told === '1' && files.waiting(device.deviceId);
+      const facts = (): Record<string, boolean> => (knows ? { files: filesWait(), ...(wanted && !alertsOn(device) ? { refused: true } : {}) } : {});
+      if (given === null && alertsOn(device)) return sendJson(res, 200, { cursor: newest, alerts: [], ...facts() });
+      if (knows && query.get('hold') === '0') return sendJson(res, 200, { cursor: newest, alerts: [], ...facts() });
+      let cursor = Math.min(Number(given ?? 0), newest);
+      const until = now() + holdMs;
       held.set(device.deviceId, ends);
       return new Promise<void>((resolve) => {
         let timer: NodeJS.Timeout | null = null;
+        const unwatch = files?.onWaiting((deviceId) => {
+          if (deviceId === device.deviceId && filesWait()) end();
+        });
         const finish = (status: number, body: unknown): void => {
           if (timer !== null) clearTimeout(timer);
           timer = null;
+          unwatch?.();
           ends.delete(end);
           res.off('close', gone);
           if (!res.destroyed && !res.writableEnded) sendJson(res, status, body);
           resolve();
         };
-        const end = (): void => finish(200, { cursor, alerts: [] });
+        const end = (): void => finish(200, { cursor, alerts: [], ...facts() });
         const gone = (): void => finish(200, null);
         for (const older of [...ends].slice(0, Math.max(0, ends.size - heldLimit + 1))) older();
         ends.add(end);
@@ -97,10 +113,10 @@ export function alertsRoute(options: { reader: AlertReader; trust: Pick<TrustSto
         const tick = (): void => {
           timer = null;
           const fresh = options.trust.trusted(device.deviceId);
-          if (fresh === null || !options.shares(fresh).sessions) return finish(403, refused);
-          const found = options.reader.since(cursor);
+          if (fresh === null || (!knows && !alertsOn(fresh))) return finish(403, refused);
+          const found = alertsOn(fresh) ? options.reader.since(cursor) : { cursor, alerts: [] };
           cursor = found.cursor;
-          if (found.alerts.length > 0 || now() >= until) return finish(200, { cursor, alerts: found.alerts });
+          if (found.alerts.length > 0 || filesWait() || now() >= until) return finish(200, { cursor, alerts: found.alerts, ...facts() });
           timer = setTimeout(tick, tickMs);
         };
         tick();

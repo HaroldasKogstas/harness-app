@@ -1,6 +1,6 @@
 # Devices
 
-The Devices let the user see and control the Sessions of his PCs from his other PCs and from his phone, through his private Tailscale network (item 16). This file gives the model, the identity of a Device, the network rules, pairing, signed requests, remote sessions, the shares and the access rules, the path rule, the limits, and the threats with what stops each one. The decision is in [ADR 0014](../../adr/0014-devices.md). The remote window and its frame rules are in [Remote window](remote-window.md), the link between two PCs is in [Device link](device-link.md), the UI on a PC is in [Devices UI](devices-ui.md), and the phone app is in [Android app](android-app.md).
+The Devices let the user see and control the Sessions of his PCs from his other PCs and from his phone, through his private Tailscale network (item 16). This file gives the model, the identity of a Device, the network rules, pairing, signed requests, remote sessions, the shares and the access rules, the path rule, the limits, and the threats with what stops each one. It also holds the file jobs of a phone. The decision is in [ADR 0014](../../adr/0014-devices.md). The remote window and its frame rules are in [Remote window](remote-window.md), the link between two PCs is in [Device link](device-link.md), the UI on a PC is in [Devices UI](devices-ui.md), and the phone app is in [Android app](android-app.md).
 
 - The code: `protocol/src/devices.ts` (the contract: the forms, the messages, and the settings), `protocol/src/remote-access.ts` (the access tables), and `server/src/devices/` (the identity, the trust store, pairing, signed requests, the device listener, remote sessions, the gate, the path rule, and the Tailscale calls).
 - All names, addresses, IDs, and keys in this file are made up.
@@ -65,10 +65,10 @@ The device listener checks each request in this order. A refusal answers `{error
 4. **Origin:** for each request that is not GET or HEAD, no `Origin`, the loopback origin `http://127.0.0.1:<port>`, or the own public origin.
 5. **Route and method.**
 6. **Rate:** the pairing paths allow 30 calls a minute for the whole listener (429).
-7. **Size:** a body of at most 64 KB (413).
-8. **Proof:** a signed request, or the cookie of a remote session.
+7. **Size:** a body of at most 64 KB (413). A route can allow more for one request that it knows ([Limits](#limits)).
+8. **Proof:** a signed request, or the cookie of a remote session. A [stream](#streams) proves itself before its body, so check 8 comes before check 7.
 
-An upgrade gets the Host, Origin, and Owner checks first, then its route and its proof. Node limits the headers to 16 KB, the time for the headers to 10 seconds, and the time for a request to 30 seconds. A client error destroys the socket.
+An upgrade gets the Host, Origin, and Owner checks first, then its route and its proof. Node limits the headers to 16 KB and the time for the headers to 10 seconds. The listener ends a request whose body is not complete after 30 seconds, except a stream with a good signature. A client error destroys the socket.
 
 ### Routes
 
@@ -81,7 +81,12 @@ An upgrade gets the Host, Origin, and Owner checks first, then its route and its
 | `GET /device/enter` | A ticket | [Enter](#enter) |
 | `GET /phone` and the paths under it | None | The phone page and the app, GET and HEAD only ([Android app](android-app.md)) |
 | `/device/link` (upgrade) | Signed | The link between two PCs ([Device link](device-link.md)) |
-| `GET /device/alerts` | Signed | The Alerts of a phone, as a long poll ([Alerts for a phone](device-link.md#alerts-for-a-phone)) |
+| `GET /device/alerts` | Signed | The Alerts of a phone, as a long poll ([Alerts for a phone](device-link.md#alerts-for-a-phone)). It also tells the phone that a [file job](#files-of-a-phone) waits. |
+| `GET /device/pcs` | Signed, a phone only | The other PCs of this PC ([Other PCs for a phone](#other-pcs-for-a-phone)) |
+| `POST /device/files/next` | Signed, a phone only | The file jobs that wait for this phone ([Files of a phone](#files-of-a-phone)) |
+| `POST /device/files/result/<job ID>` | Signed, a phone only | The answer to a file job |
+| `POST /device/files/upload/<job ID>` | A signed stream, a phone only | The content of a file of the phone |
+| `GET /device/files/download/<job ID>` | Signed, a phone only | The content of a file of this PC for the phone |
 | `POST /device/search` | Signed | A search in the Sessions of this PC ([Search across Devices](search-and-stats.md#search-across-devices)) |
 | `GET /device/settings` | Signed | The settings for a copy to another PC ([Copy settings from another PC](settings-and-keys.md#copy-settings-from-another-pc)) |
 | The UI, `/ws/<name>`, and the media routes | Remote session | [What a remote session gets](#what-a-remote-session-gets) |
@@ -135,9 +140,27 @@ Version 1. The device link between PCs, the ticket call, and the phone app use t
   6. the SHA-256 of the body bytes in lower case hex (of an empty body for GET and for an upgrade)
   7. the Device ID of the receiver
 - **Checks of the receiver, in this order:** the four headers (401); their forms (401); a `trusted` Device (403); a time within 120 seconds of its own clock (401); a signature that fits the stored key (403); a new nonce for this Device (403).
-- The receiver keeps each used nonce for 5 minutes, at most 20,000, and it refuses each request while the store is full (403). It stores a nonce only after the signature holds, so nobody fills the store with no key.
+- The receiver keeps each used nonce for 5 minutes, at most 100,000, and it refuses each request while the store is full (403). It stores a nonce only after the signature holds, so nobody fills the store with no key.
 - A WebSocket upgrade sends the same headers.
 - Each request of the engine server to another Device has `redirect: 'error'` and a time limit, and it reads the answer with a size limit ([Limits](#limits)).
+
+### Streams
+
+A file is too large to hash before its first byte. So the content of a file goes as a stream:
+
+- Line 6 of the signed text is the word `stream`, not a hash. TLS protects the body.
+- The receiver checks the signature before it reads the body. So a request with no key sends no byte into a file.
+- A route is a stream route or a normal route, never both. A stream signature never opens a normal route, because a hash is always 64 hex characters. A normal signature never opens a stream route.
+- The path holds the ID of the job, so the signature names the job.
+
+### Signed answers
+
+An answer that tells a phone to do something has a proof of the PC, because the name of the PC in the tailnet alone does not prove its key:
+
+- The header `x-harness-answer` is the signature of the device key of the PC over 4 lines: `harness-answer-v1`, the Device ID of the phone, the nonce of the request, and the SHA-256 of the answer in lower case hex.
+- The phone checks it with the public key that it stored at the pairing. With no good signature, it does nothing.
+- The nonce belongs to one request of the phone. So an old answer, or an answer for another phone, fails.
+- Now: the answers with file jobs and the answer of `/device/pcs`.
 
 ## Remote sessions
 
@@ -174,6 +197,72 @@ A remote session is the login of a remote window: a cookie that lets one Device 
 - A remote session ends when its Device is removed, when the share `sessions` goes off for it or for its `via` Device, when the device link goes off, and after 30 days with no use. Its sockets close with 4403 "The remote session ended." At a turn-off of the link, the text is "The device link is off."
 - Each socket keeps the shares of its connect. When the shares in effect change, the engine server closes the socket with 4409 "The shares changed.", and the UI connects again with the new shares.
 - A remote session stays over a restart of the engine server and during the warm-up.
+
+## Files of a phone
+
+Each paired PC can open the shared storage of a phone, read and write, while the phone allows it ([Files for my PCs](android-app.md#files-for-my-pcs)). The page is in [Files of a phone](devices-ui.md#files-of-a-phone). The code is in `server/src/devices/files/`, and the contract is `protocol/src/phone-files.ts`.
+
+- **The phone always dials.** It opens no port. The PC puts a file job into a queue, and the phone fetches it.
+- **Who can ask:** only a local window of this PC. The messages `phone-files` and `phone-transfer-end` are `never` for a remote window. The other PC talks to the phone itself.
+- **No share:** a share is what this PC gives to the phone. The files are what the phone gives to this PC, so only the switch on the phone counts. The phone must be `trusted`.
+
+### Jobs
+
+| Job | What the phone does | Its answer |
+|---|---|---|
+| `roots` | List its storages | The path, the name, the size, and the free space of each one |
+| `list` | List one folder, at most 20,000 entries | The name, the kind, the size, and the time of each entry. `more` says that the list is cut. |
+| `mkdir` | Make a folder. With `free`, it takes the next free name. | The name |
+| `rename` | Rename a file or a folder in its folder. It never replaces another one. | The name |
+| `delete` | Delete up to 200 paths, each with its contents. It follows no link. | The count, and the paths that stay with the reason |
+| `read` | Send the content of a file with `upload` | The upload is the answer. |
+| `write` | Fetch the content with `download`, write it to a part file, and rename the part file to a free name | The name |
+
+- **ID:** 128 random bits in hex. A job goes only to its phone, one time, and it takes one answer. Another Device gets 403, and the job stays open. A used, old, or unknown ID gets 404. A second content request for the same job gets 409.
+- **Order:** the PC adds a job, and it answers the held long poll of the phone at once with `files: true`. The phone calls `next`. The answer to a result or to an upload holds the next jobs, so a copy of many files needs one request for each file.
+- **At the same time:** at most 4 small jobs and 2 streams for each phone. So a folder opens while a large file runs.
+- **An answer is untrusted:** the PC checks it with a zod schema. A fault has a code (`off`, `permission`, `refused`, `missing`, `exists`, `space`, or `failed`) and a text.
+- **A phone that is removed** loses its jobs at once.
+
+### What the phone tells
+
+The long poll holds the state of the files in its query: `files=1` (on), `files=0` (off), or `files=2` (on, but Android does not allow it yet). `alerts=0` asks for the files only, and `hold=0` only tells the state. The PC keeps the last state in memory.
+
+| State | What the page says |
+|---|---|
+| The phone does not take a job in 25 seconds | The phone does not answer. Open the Harness app on the phone one time. |
+| `files=0` | The phone does not share its files with this PC. Turn on Files in the Harness app: menu > Files for my PCs. |
+| `files=2` | Android does not let the Harness app open the files yet. In the Harness app: menu > Files for my PCs > Open the Android setting. |
+| A long poll with no `files` (an app before this feature) | The Harness app on the phone is too old to share files. Open the app, then menu > Check for an update. |
+
+- A new state ends the held long polls of the phone, so a switch on the phone acts at once.
+
+### Transfers
+
+- A copy or a send is one transfer of one or more files and folders. The PC first counts the files. Then it makes a job for each file, 3 at a time.
+- **No half file:** the PC writes a file from the phone to `~harness-<transfer>-<random>.part` in the picked folder. When the size is right, it claims a free name and renames the part file. A stop, a fault, or a cut deletes the part file. The phone does the same with `.harness-<job ID>.part`.
+- **Free names:** a file or a folder with a name that exists gets `name (2).ext`. It never replaces another one.
+- **Retry:** a file that breaks in the middle, or whose job got lost on its way to the phone, starts again one time.
+- **A fault of one file** does not stop the others. The transfer names each file that was not copied. A full drive, a phone that does not answer, or a switch that goes off stops the transfer.
+- **Space:** the PC checks the free space of the drive or of the phone before the first file.
+- **A stop of the engine server** ends its transfers. The file `phone-transfers.json` of the data folder names the open transfers. The next start deletes their part files and shows each one as not complete.
+
+### File names from the phone
+
+A name from the phone is untrusted. `cleanName` in `server/src/devices/files/names.ts` makes a plain Windows name of it:
+
+- `<`, `>`, `:`, `"`, `/`, `\`, `|`, `?`, `*`, and control characters become `_`. Marks that hide or turn the text go away, such as U+202E, which can hide the ending of a program.
+- No space at the start, and no dot or space at the end. A device name, such as `NUL` or `con.txt`, gets `_` in front. An empty name becomes `_`.
+- At most 200 characters, and shorter in a long folder. The ending stays.
+- A name with a slash or a control character in a folder list is not copied, and the transfer names the folder. The PC joins each name to a folder that it made itself, and it checks that the result is still in that folder.
+
+## Other PCs for a phone
+
+A phone pairs with one PC. The other PCs of the user learn the phone from that PC, and the user approves it there. But the phone does not know them. So the phone app asks its PC:
+
+- `GET /device/pcs` gives `{pcs: [{deviceId, name, kind, publicKey, origin}]}`: each `trusted` PC with an origin. The answer is a [signed answer](#signed-answers).
+- Only a trusted phone gets it, and only while the share `sessions` is on for it. Else 403.
+- What the app does with it is in [Other PCs](android-app.md#other-pcs).
 
 ## Shares
 
@@ -248,7 +337,7 @@ A remote window can name a file or a folder in a client message, in an Extension
 | Table | Fields | Rule |
 |---|---|---|
 | Read | The files and folders that a handler reads, writes, lists, or probes: `/attachment`, `/chat-file`, `/path-preview`, the file parts of a Draft, the places of the Git page actions (such as save, clone, init, worktree, patch, and the commit template), and the sound folders of the Inbox | The full rule, also with `control` |
-| Place | The folder of a new Session, of launch options, of an added directory, of a move, of a Terminal, and of a Start command; the Project keys; and the three folder keys of a page state (`folder`, `worktreeFolder`, `extraFolders`) | With no `control`, the full rule. With `control`, the form, a real drive path, and no closed place. |
+| Place | The folder of a new Session, also when the form reads its facts (git or not, the worktrees, the defaults), of launch options, of an added directory, of a move, of a Terminal, and of a Start command; the Project keys; and the three folder keys of a page state (`folder`, `worktreeFolder`, `extraFolders`) | With no `control`, the full rule. With `control`, the form, a real drive path, and no closed place. |
 | Repos | The Repo of each Git page action and watch, and `folder` of `/git-blob` | The Repo rule |
 | Inner | A path inside the Repo | The inner form |
 | URLs | A remote URL of the Git page | The URL form |
@@ -275,12 +364,16 @@ A remote window can name a file or a folder in a client message, in an Extension
 
 | What | Limit |
 |---|---|
-| A request body of the device listener | 64 KB (413) |
-| The headers of a request | 16 KB, in 10 seconds; a request in 30 seconds |
+| A request body of the device listener | 64 KB (413). The answer of an open `list` job of this phone: 8 MB. The answer of an open `delete` job: 1 MB. A stream has no limit: its job names it. |
+| The headers of a request | 16 KB, in 10 seconds; a request in 30 seconds, except a signed stream |
+| Open file jobs of a phone | 100; at the same time 4 small jobs and 2 streams |
+| The time of a file job | 25 seconds until the phone takes it; then 45 seconds for a small job, 5 minutes for a delete, and 60 seconds with no byte for a stream |
+| A folder list of a phone | 20,000 entries |
+| A transfer | 50,000 files and folders, 100 folders deep |
 | Pairing calls | 30 a minute for the listener |
 | Open nonces of an offer | 20, each for 2 minutes |
 | Wrong proofs of an offer | 5 |
-| Used nonces of signed requests | 20,000, each kept for 5 minutes |
+| Used nonces of signed requests | 100,000, each kept for 5 minutes (a copy of many small files uses 1 or 2 for each file) |
 | Clock difference of a signed request | 120 seconds |
 | Open tickets | 200, each for 60 seconds |
 | A message on a remote socket | 32 MB |
@@ -299,7 +392,7 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
   - `devices`: `device_id`, `name`, `kind`, `icon`, `color`, `public_key`, `origin`, `address`, `state`, `added_at`, `added_by`, `last_seen`, `version`, and `shares`.
   - `remote_sessions`: `token_hash`, `device_id`, `via_device`, `host_origin`, `created_at`, and `used_at`.
   - Migration 81 adds the column `used_at` of `tab_windows` for the remote windows ([Remote window](remote-window.md#tabs-of-a-remote-window)). The device link adds migrations 82 and 83 ([Device link](device-link.md)).
-- **Settings:** the key `devices` with `enabled` (false), `name` (null: the host name), `icon` (`desktop`), `color` (null: a color from the Device ID), `shares` (`{}`), and `promptsFromDevices` (true). The hand-edit key `devicePort` (47810).
+- **Settings:** the key `devices` with `enabled` (false), `name` (null: the host name), `icon` (`desktop`), `color` (null: a color from the Device ID), `shares` (`{}`), `promptsFromDevices` (true), `alertsFromDevices` (true), and `ownView` (`{}`: the groups of the [own view](remote-window.md#own-view-of-each-device) that are off). The hand-edit key `devicePort` (47810).
 - **Files:** `device-key` of the data folder. No key, token, pairing code, cookie, or ticket goes into the repo or into a log. A remote window never gets the pairing code.
 
 ## Threats
@@ -322,6 +415,10 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
 | A paired Device spends the plan usage | Each Claude run needs `control`. |
 | A paired Device changes what the Harness later sends or runs by itself, or gives it a program or a folder | Such settings keys and Extension settings keys need `control`, or they are `never`. |
 | A bad peer sends a huge answer | Each answer is read with a size limit. |
+| A machine or a program takes the name or the port of a PC, and gives a file job to the phone | The phone checks the signature of each answer with jobs with the key from the pairing. |
+| A PC asks for a file outside the shared storage of the phone, or a switch is off | The phone decides: the path rule and the switch of the app ([Android app](android-app.md#files-for-my-pcs)). |
+| Another Device answers a file job, or sends a file into it | A job has a random ID, works one time, and belongs to one phone. |
+| A file name of the phone leaves the picked folder, or hides what it is | `cleanName`, and a check of the joined path. |
 | The key file leaks | The rights of the token file. The key never goes into the repo. |
 | A serve entry stays after a kill | The next start removes a stale entry that is ours. |
 | A stop removes the serve entry of another program | A stop removes only an entry that is ours. |
@@ -337,6 +434,7 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
 - **Remote session rows:** each enter with no valid cookie makes a row, with no cap. A row ends after 30 days with no use.
 - **First certificate:** a join to a PC whose link turned on less than a minute ago can time out.
 - **Network drives:** a Project on a network drive or a UNC path has a real path that is not a drive path, so a remote window cannot read its files.
+- **The phone trusts its PCs with its files.** With the switch on, each local program that runs as the user on that PC can use the token of the Harness, and so it can read, change, and delete the files of the phone.
 - **Login with non-ASCII characters:** Node gives the `Tailscale-User-Login` header as Latin-1, so the owner check refuses such a login. It fails closed.
 
 ## Later seams

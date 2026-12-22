@@ -6,7 +6,7 @@ import type { DialogChange } from './session.ts';
 import { signInLink } from './sign-in.ts';
 import type { Size, Terminals } from './terminals.ts';
 
-export type DialogPlace = { sessionId: string | null; server?: string };
+export type DialogPlace = { sessionId: string | null; server?: string; panel?: boolean };
 
 export type SignInEvent = { type: 'show'; id: string } | { type: 'end'; ok: boolean };
 
@@ -62,7 +62,7 @@ export function createDialogs(options: DialogOptions): Dialogs {
       const owner = place.sessionId ?? settingsOwner;
       if (kind === 'login' && signIn !== null) {
         options.terminals.move(signIn.id, owner);
-        options.terminals.setOpen(owner, true);
+        if (place.panel !== false) options.terminals.setOpen(owner, true);
         callEach(listeners, [{ type: 'show', id: signIn.id }]);
         return signIn.id;
       }
@@ -83,7 +83,7 @@ export function createDialogs(options: DialogOptions): Dialogs {
       const id = options.terminals.run(owner, { command: options.cli.command, args: [...options.cli.args, ...args], name, folder, env: { DISABLE_AUTOUPDATER: '1' } }, size);
       changes.set(id, { sessionId: place.sessionId, change });
       if (kind === 'login') signIn = { id, output: '', linked: false };
-      options.terminals.setOpen(owner, true);
+      if (place.panel !== false) options.terminals.setOpen(owner, true);
       return id;
     },
     subscribe(listener) {

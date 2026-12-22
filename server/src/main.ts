@@ -90,6 +90,7 @@ import { madeNameList, namingChats, openMadeNames } from './sessions/made-names.
 import { openSessionList } from './sessions/session-list.ts';
 import { watchSettings } from './settings.ts';
 import { openDevices } from './devices/devices.ts';
+import { openPhoneFiles } from './devices/files/files.ts';
 import { createSettingsCopy } from './settings-copy.ts';
 import { createTailscale, fakeTailscale } from './devices/tailscale.ts';
 import { openDeviceSearch } from './devices/search.ts';
@@ -455,7 +456,8 @@ const binHelper =
   process.env.HARNESS_RECYCLE_BIN_HELPER === undefined
     ? { command: recycleBinHelper(buildDir), args: [] }
     : { command: process.execPath, args: [process.env.HARNESS_RECYCLE_BIN_HELPER, path.join(config.dataDir, 'fake-recycle-bin')] };
-const peers = openPeerLink({ devices, db: sideStore.db, settings, sessions: sessionList, states: seen, marks, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
+const phoneFiles = openPhoneFiles({ devices, dataDir: config.dataDir, log });
+const peers = openPeerLink({ devices, files: phoneFiles.waits, db: sideStore.db, settings, sessions: sessionList, states: seen, marks, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
 const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
   away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused, lastInput: seen.lastInput },
   elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
@@ -809,6 +811,7 @@ const server = await startEngineServer({
   models: modelList,
   history,
   peers,
+  phoneFiles,
   stashes: createStashes(sideStore.db, history),
   onCutOff: (sessionId) => states.harness(sessionId).stopped('cut-off'),
   grants,

@@ -1,5 +1,6 @@
 import type { ServerMessage } from '@harness/protocol';
 import { deviceColor, DeviceHello, devicePublicPort, deviceProtocol, distrustText, sharesFor, showCode, TicketAnswer, type DeviceClientMessage, type DevicesView, type DeviceSummary, type DeviceView, type TailnetView } from '@harness/protocol/devices';
+import type { PhoneSharing } from '@harness/protocol/phone-files';
 import type { Settings } from '@harness/protocol/settings';
 import type { Devices } from './devices.ts';
 import type { RemoteSocket } from './gate.ts';
@@ -10,7 +11,7 @@ import type { Device } from './trust.ts';
 
 export type DeviceSettings = { current(): Settings; change(values: Partial<Settings>): boolean };
 
-export type PeerFacts = (deviceId: string) => { online?: boolean; sessions?: number; lastSeen?: number | null; trustsThis?: boolean };
+export type PeerFacts = (deviceId: string) => { online?: boolean; sessions?: number; lastSeen?: number | null; trustsThis?: boolean; files?: PhoneSharing };
 
 export type DeviceMessages = {
   view(): DevicesView;
@@ -73,7 +74,7 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
       color: device.color ?? deviceColor(device.deviceId),
       origin: device.origin,
       state: device.state,
-      online: facts.online ?? node?.online ?? false,
+      online: device.kind === 'phone' ? devices.online(device.deviceId) : (facts.online ?? node?.online ?? false),
       lastSeen: facts.lastSeen ?? device.lastSeen ?? node?.lastSeen ?? null,
       version: device.version,
       addedAt: device.addedAt,
@@ -82,6 +83,7 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
       custom: device.shares ?? {},
       sessions: facts.sessions ?? 0,
       trustsThis: facts.trustsThis ?? true,
+      ...(facts.files === undefined ? {} : { files: facts.files }),
     };
   }
 

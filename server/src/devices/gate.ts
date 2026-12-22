@@ -3,8 +3,9 @@ import { shareNames, type RemoteWindowView, type ShareSet } from '@harness/proto
 import { allows, sendsTo, type Access } from '@harness/protocol/remote-access';
 import { defaultSettings, pageSettings } from '@harness/protocol/settings';
 import { emptyTerminals } from '@harness/protocol/terminals';
+import type { PingSocket } from './presence.ts';
 
-export type RemoteSocket = { windowId: string; via: string | null; view(): RemoteWindowView; shares(): ShareSet; homeName(): string; track(socket: { close(code?: number, reason?: string): void }): () => void };
+export type RemoteSocket = { windowId: string; via: string | null; view(): RemoteWindowView; shares(): ShareSet; homeName(): string; track(socket: PingSocket & { close(code?: number, reason?: string): void }): () => void };
 
 const tabOwner = (owner: string): string | null => (owner.startsWith('tab:') ? owner.slice('tab:'.length) : null);
 

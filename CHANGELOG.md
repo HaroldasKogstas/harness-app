@@ -2,6 +2,26 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.7.0 - 2026-12-22
+
+### New
+
+- Own view of each Device: a remote Tab and the phone no longer change the view of another Device. The sizes and the contents of the left, right, and bottom panels, the status line, the look, the zoom, the sorts and filters of the lists, the chat view, and the view of the Git page now belong to the Device that you sit at. A remote Tab follows the PC that shows it. The phone starts with a copy of the view of its PC and keeps its own from then on. Six switches in Settings > Devices share a group again. Sessions, Projects, Drafts, Prompts, unread marks, and the defaults of new Sessions stay shared.
+- Files of your phone: the card of a phone on the Devices page has a Files button. It opens the storage of the phone: copy files and folders to this PC, send files (also with drag and drop), make a folder, rename, and delete. Each transfer shows its progress and has Cancel. The phone opens no port, and it decides which PC can do it: menu > Files for my PCs in the app.
+- Phone app: it asks one time if your PCs can open the files of the phone. It also offers to add the other PCs that your PC knows, so you need no second QR code. It looks for its update on each paired PC.
+
+### Changed
+
+- Remote Tabs and the phone load faster: the first load moves about a quarter of the data, and a later load almost none.
+- Copy settings from another PC: the groups of the view, such as Zoom and Sidebar and lists, start switched off, because each Device has its own view.
+
+### Fixed
+
+- Git page: a lost connection, for example at an update of the Harness, could freeze the window until it ran out of memory. The commit list now waits before it asks again.
+- A phone shows as online on the Devices page while its app talks to the PC. Before, it always showed Never seen.
+- New Session from another Device in a folder that is not a Project yet: the form no longer waits forever.
+- A click on a search result on one Device no longer moves the open chat of the same Session on another Device.
+
 ## 0.6.0 - 2026-12-21
 
 ### New

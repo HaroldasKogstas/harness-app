@@ -16,6 +16,7 @@ import { signedHeaders } from '../signed.ts';
 import type { Device } from '../trust.ts';
 import { chunked, floodGuard, linkPath, linkProofOk, linkProofText, linkVersion, messageLimit, newestFirst, peerSessionOf, promptChunk, readLink, sessionChunk, sessionLimit, streams, streamShares, type HelloDevice, type LinkMessage, type Stream } from './messages.ts';
 import { alertReader, alertsRoute } from './alerts.ts';
+import type { PhoneWaits } from '../files/files.ts';
 import { createPromptSource, type PromptChange } from './prompts.ts';
 import { openPeerStore, type PeerPrompt } from './store.ts';
 
@@ -26,6 +27,7 @@ export type PeerLinkOptions = {
   sessions: Pick<SessionList, 'list' | 'get' | 'subscribe'>;
   states: Pick<SessionStates, 'all' | 'state' | 'subscribe'>;
   marks: Pick<Marks, 'all'>;
+  files?: PhoneWaits;
   ready?: Promise<unknown>;
   version: string | null;
   build: number | null;
@@ -152,7 +154,11 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
   };
   const online = (deviceId: string): boolean => outbound.get(deviceId)?.verified === true || [...inbound].some((link) => link.deviceId === deviceId);
   const shownDevices = (): Device[] => trust.list().filter((device) => device.state === 'trusted' && device.kind === 'pc');
-  const factsOf = (deviceId: string) => (trust.get(deviceId)?.kind === 'pc' ? { online: online(deviceId), sessions: store.count(deviceId), ...(distrusts.has(deviceId) ? { trustsThis: false } : {}) } : {});
+  const sharingOf = (deviceId: string) => {
+    const files = options.files?.sharing(deviceId) ?? null;
+    return files === null ? {} : { files };
+  };
+  const factsOf = (deviceId: string) => (trust.get(deviceId)?.kind === 'pc' ? { online: online(deviceId), sessions: store.count(deviceId), ...(distrusts.has(deviceId) ? { trustsThis: false } : {}) } : sharingOf(deviceId));
 
   const allowedFor = (deviceId: string, viewer: string | null): boolean => viewer === null || (viewer !== deviceId && (viewers.get(deviceId)?.has(viewer) ?? false));
 
@@ -601,8 +607,11 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
 
   let wantedPrompts = promptsWanted();
   let wantedAlerts = alertsWanted();
-  const alerts = alertsRoute({ reader, trust, shares: sharesOf, now });
+  const alerts = alertsRoute({ reader, trust, shares: sharesOf, files: options.files, now });
   const unsubscribers = [
+    options.files?.subscribe(() => {
+      for (const listener of listeners) listener();
+    }) ?? (() => {}),
     options.devices.routes.addUpgrade({ path: linkPath, proof: 'signed', upgrade }),
     options.devices.routes.add(alerts),
     options.devices.subscribe(refresh),

@@ -7,8 +7,10 @@ import type { Settings } from '@harness/protocol/settings';
 import { loadIdentity, type Identity } from './identity.ts';
 import { createDeviceRoutes, sendJson, startDeviceListener, type DeviceListener, type DeviceRoutes, type ListenerAddress } from './listener.ts';
 import { createPairing, limitedText, type Pairing } from './pairing.ts';
+import { pcsRoute } from './pcs.ts';
 import { servePhone } from './phone.ts';
 import type { RemoteSocket } from './gate.ts';
+import { createPresence } from './presence.ts';
 import { openRemoteSessions, type RemoteSession, type RemoteSessions } from './remote.ts';
 import { createSigner, type Signer } from './signed.ts';
 import type { Tailscale, TailnetStatus } from './tailscale.ts';
@@ -40,6 +42,7 @@ export type Devices = {
   signer(): Signer;
   card(): DeviceCard;
   link(): LinkView;
+  online(deviceId: string): boolean;
   port(): number | null;
   origin(): string | null;
   tailnet(fresh?: boolean): Promise<TailnetStatus>;
@@ -84,7 +87,16 @@ export function openDevices(options: DevicesOptions): Devices {
     for (const listen of listeners) listen();
   };
   const ownIdentity = (): Identity => (identity ??= loadIdentity(options.dataDir, options.protect));
+  const presence = createPresence({ seen: (deviceId, at) => trust.seen(deviceId, at), now });
   const ownSigner = (): Signer => (signer ??= createSigner({ identity: ownIdentity(), trust, now }));
+  const watchedSigner = (): Signer => ({
+    ...ownSigner(),
+    verifySigned(request, body) {
+      const verified = ownSigner().verifySigned(request, body);
+      if (verified.ok) presence.used(verified.device.deviceId);
+      return verified;
+    },
+  });
   const settings = () => options.settings.current().devices;
   const card = (): DeviceCard => {
     const own = ownIdentity();
@@ -98,6 +110,7 @@ export function openDevices(options: DevicesOptions): Devices {
   };
   const remote = openRemoteSessions({ db: options.db, trust, settings, on: () => listener !== null, publicHost: () => (publicOrigin?.startsWith('https://') === true ? new URL(publicOrigin).host : null), now });
   pairing.subscribe(changed);
+  presence.subscribe(changed);
   trust.subscribe(() => {
     remote.check();
     changed();
@@ -135,6 +148,7 @@ export function openDevices(options: DevicesOptions): Devices {
       sendJson(res, answer.status, answer.body);
     },
   });
+  routes.add(pcsRoute({ trust, settings, identity: ownIdentity }));
   routes.add({ path: '/device/enter', methods: ['GET'], proof: 'none', handle: (req, res) => remote.enter(req, res) });
   routes.add({ path: '/phone', prefix: true, methods: ['GET', 'HEAD'], proof: 'none', handle: (req, res) => servePhone(req, res, options.dataDir) });
   routes.add({
@@ -171,7 +185,7 @@ export function openDevices(options: DevicesOptions): Devices {
       return;
     }
     try {
-      listener = await startDeviceListener({ port, routes, signer: ownSigner(), address, log: options.log, now });
+      listener = await startDeviceListener({ port, routes, signer: watchedSigner(), address, log: options.log, now });
       publicOrigin = options.tailscale.origin(found, listener.port);
     } catch (fault) {
       state = 'error';
@@ -273,7 +287,14 @@ export function openDevices(options: DevicesOptions): Devices {
       view: () => ({ device: summary(), viewer: session.deviceId, via: session.via, shares: session.shares() }),
       shares: session.shares,
       homeName: () => card().name,
-      track: (socket) => remote.track(session, socket),
+      track: (socket) => {
+        const untrack = remote.track(session, socket);
+        const leave = session.via === null ? presence.opened(session.deviceId, socket) : () => {};
+        return () => {
+          untrack();
+          leave();
+        };
+      },
     }),
     summary,
     places: () => ({ dataDir: options.dataDir, claudeFolder: options.claudeFolder ?? path.join(os.homedir(), '.claude'), home: options.home ?? os.homedir() }),
@@ -282,6 +303,7 @@ export function openDevices(options: DevicesOptions): Devices {
     signer: ownSigner,
     card,
     link: () => ({ enabled: settings().enabled, state, error, origin: state === 'on' ? publicOrigin : null, ...(note === null ? {} : { note }) }),
+    online: presence.online,
     port: () => listener?.port ?? null,
     origin: () => (state === 'on' ? publicOrigin : null),
     tailnet,
@@ -295,6 +317,7 @@ export function openDevices(options: DevicesOptions): Devices {
     },
     async close() {
       unsubscribe();
+      presence.close();
       await turn;
       const running = listener;
       generation++;

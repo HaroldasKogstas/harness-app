@@ -10,15 +10,31 @@ The Devices page is the control panel of the network of your Devices. It is a co
 - **Refresh:** the page asks for a fresh state when it opens (`devices-refresh`). The Refresh button in the header asks again. The Shares button opens the Devices section of the Settings page.
 - **This Device:** a card with the icon, the name, the kind, the start of the Device ID, and the Device link switch (`devices-enable`). The link is off by default. A click on the icon opens the icon picker. The name field saves on Enter or when it loses the focus, and Esc puts the old name back.
 - **Faults:** when Tailscale is not installed, does not run, is logged out, has no HTTPS, or gives an error, the page shows one line for each fault with the step that fixes it.
-- **Paired Devices:** one card for each Device, with its icon, its name, an online mark or the time it was last seen, its version, the count of its Sessions, and the date of the pairing.
+- **Paired Devices:** one card for each Device, with its icon, its name, an online mark or the time it was last seen, its version, the count of its Sessions, and the date of the pairing. A phone is online while its app talks to this PC: its Alert requests, or the ping of its open window each 30 seconds. It goes offline 75 seconds after its last answer.
   - A Device that waits for your yes shows Approve (`device-approve`). When another Device of yours paired it, the card names that Device.
   - An offline Device shows a hint. For a PC: the PC can be off, or a VPN program can block Tailscale. For a phone: the phone can be off, or its Tailscale app is not connected.
   - Open (PCs only, while online) opens the whole Harness of that PC (`open-remote` with the view `window`).
+  - Files (phones only) opens the storage of the phone ([Files of a phone](#files-of-a-phone)).
   - Shares opens the share switches of that Device ([Shares](#shares)).
   - Remove asks in a dialog first (`device-remove`).
 - **Pair:** "Code for a PC" and "Code for a phone" make a one-time code (`device-pair-offer`). The buttons are off while the Device link is off. The page shows the code, a countdown, and Cancel (`device-pair-cancel`). For a phone, it also shows the address for the phone as text and as a QR code.
 - **Tailnet:** a list of the other machines of the tailnet, with their system and an online mark. A machine with a Harness shows a code field and Join (`device-pair-join`). A paired machine shows "Paired". "Join by address" joins a Harness that the list does not show.
 - **Busy and errors:** a button that waits for an answer (`device-result`) shows a spinner. An error shows under the button. A request with no answer in 20 seconds fails.
+
+## Files of a phone
+
+The Files button on the card of a phone opens a page with the storage of the phone. The page is a core page in a Tab, with the name of the phone and "Files". The rules and the limits are in [Files of a phone](devices.md#files-of-a-phone).
+
+- **Path:** the phone, the storage, and each folder, as buttons. A phone with one storage opens it at once. A phone with more than one storage, such as an SD card, shows the list of its storages with the free space of each one. Back goes to the folder before.
+- **Table:** Name, Size, and Modified, each with a sort. The folders come first in each sort. A click on the name of a folder opens it. A click on a row picks it, Ctrl+click adds a row, and Shift+click picks a range. A box at the start of each row does the same with no key. A long folder draws more rows when you scroll.
+- **Copy to this PC…** asks for a folder with the folder picker of Windows. Then the engine server copies the picked files and folders into it.
+- **Send files…** asks for files with the file picker. You can also drop files and folders on the page. They go into the open folder.
+- **New folder** and **Rename** ask for a name in a dialog. A name that exists is refused there.
+- **Delete** asks in a dialog that names the count of files and folders. For a folder, it says that all its contents go. The phone has no Recycle Bin for this.
+- **Transfers:** a list at the bottom of the page, with one row for each transfer: what goes where, the files and the size that are done, the total, the speed, a bar, and Cancel. A row that ended shows its result and Clear. A row with a fault names each file that was not copied.
+- **Free names:** a copy never replaces a file: it gets `name (2).ext`.
+- **When it does not work,** the page says why and what to do on the phone, with Try again. It opens the folder by itself as soon as the phone answers or its switch changes.
+- **Only here:** a remote window has no Files button and no such page, because the engine server refuses its messages.
 
 ## Icons and colors
 
@@ -51,10 +67,17 @@ The Devices section of the Settings page holds:
 3. The icon and the color of this Device.
 4. "Arrow Up shows the Prompts of my other Devices" (`devices.promptsFromDevices`, on by default).
 5. "Alerts from the other Devices" (`devices.alertsFromDevices`, on by default).
-6. The default shares: one switch for each share class, for each new Device.
-7. Each paired Device, with the shares that differ from the defaults and a Change button that opens its share switches.
+6. [Own view of each Device](#own-view-of-each-device): one switch for each group.
+7. The default shares: one switch for each share class, for each new Device.
+8. Each paired Device, with the shares that differ from the defaults and a Change button that opens its share switches.
 
 "Open the Devices page" goes to the Devices page.
+
+### Own view of each Device
+
+When this PC shows another Device, the panels, the look, the zoom, the lists, the chat view, and the Git page view follow this PC ([Own view](remote-window.md#own-view-of-each-device)). Each group has a row in the style of the share rows, with a switch and one line. All switches are on by default. A switch that is off follows the other Device, and its row shows the changed mark. The key is `devices.ownView` (`{}`): it holds only the groups that are off. The last line names what is always shared.
+
+On the phone, the section works on the switches of the phone, and it follows the PC when a switch is off. A remote Tab on a PC does not show the section: the switches of the PC that shows it apply.
 
 ### Shares
 

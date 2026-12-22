@@ -8,9 +8,15 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.os.Environment;
 import android.os.IBinder;
+import android.os.SystemClock;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -24,6 +30,8 @@ public final class AlertService extends Service {
     private static final int ONGOING = 1;
     private static final int POLL_READ = 65000;
     private static final long WAIT_MAX = 5 * 60 * 1000;
+    private static final long WAIT_FIRST = 5000;
+    private static final long QUICK = 2000;
 
     private final Map<String, Thread> polls = new HashMap<>();
     private final Map<String, String> problems = new LinkedHashMap<>();
@@ -31,12 +39,28 @@ public final class AlertService extends Service {
     private volatile boolean stopped;
     private Store store;
     private Link link;
+    private FileJobs files;
+    private final ConnectivityManager.NetworkCallback network = new ConnectivityManager.NetworkCallback() {
+        @Override
+        public void onAvailable(Network now) {
+            askNow();
+        }
+    };
 
     public static void sync(Context context) {
         Store store = new Store(context, true);
         Intent intent = new Intent(context, AlertService.class);
-        if (store.alerts()) context.startForegroundService(intent);
-        else context.stopService(intent);
+        try {
+            if (needed(store)) context.startForegroundService(intent);
+            else context.stopService(intent);
+        } catch (IllegalStateException e) {
+            FileJobs.note("Android does not start the service now: " + e.getMessage());
+        }
+        FileJobs.tell(store);
+    }
+
+    private static boolean needed(Store store) {
+        return (store.alerts() && !store.pcs().isEmpty()) || (!store.filesPcs().isEmpty() && Environment.isExternalStorageManager());
     }
 
     @Override
@@ -44,24 +68,37 @@ public final class AlertService extends Service {
         super.onCreate();
         store = new Store(this, true);
         link = new Link(store, "");
+        files = new FileJobs(this, store, link);
+        files.clean();
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(ALERTS, "Alerts of your PCs", NotificationManager.IMPORTANCE_HIGH));
-        NotificationChannel running = new NotificationChannel(RUNNING, "Alerts are on", NotificationManager.IMPORTANCE_MIN);
+        NotificationChannel running = new NotificationChannel(RUNNING, "Alerts and files are on", NotificationManager.IMPORTANCE_MIN);
         running.setShowBadge(false);
         manager.createNotificationChannel(running);
-        startForeground(ONGOING, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
+    }
+
+    private boolean inFront() {
+        try {
+            startForeground(ONGOING, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            return true;
+        } catch (IllegalStateException e) {
+            FileJobs.note("Android does not let the service run in the background now: " + e.getMessage());
+            return false;
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!store.alerts() || store.pcs().isEmpty()) {
+        if (!inFront() || !needed(store)) {
             stopSelf();
             return START_NOT_STICKY;
         }
+        askNow();
         synchronized (polls) {
             for (Store.Pc pc : store.pcs()) {
                 Thread running = polls.get(pc.deviceId);
-                if (running != null && running.isAlive()) continue;
+                if ((running != null && running.isAlive()) || !Wire.pollNeeded(store.alerts(), FileJobs.state(store, pc.deviceId))) continue;
                 Thread poll = new Thread(() -> poll(pc.deviceId), "alerts of " + pc.name);
                 polls.put(pc.deviceId, poll);
                 poll.start();
@@ -73,10 +110,16 @@ public final class AlertService extends Service {
     @Override
     public void onDestroy() {
         stopped = true;
+        askNow();
+        getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
+        files.close();
+        super.onDestroy();
+    }
+
+    private void askNow() {
         synchronized (pause) {
             pause.notifyAll();
         }
-        super.onDestroy();
     }
 
     @Override
@@ -86,24 +129,39 @@ public final class AlertService extends Service {
 
     private void poll(String deviceId) {
         long wait = 0;
+        int quick = 0;
         while (!stopped) {
             Store.Pc pc = store.pc(deviceId);
-            if (pc == null || !store.alerts()) {
-                problem(deviceId, null);
-                return;
+            boolean alertsOn = store.alerts();
+            int filesState = FileJobs.state(store, deviceId);
+            synchronized (polls) {
+                if (pc == null || !Wire.pollNeeded(alertsOn, filesState)) {
+                    polls.remove(deviceId);
+                    break;
+                }
             }
-            long cursor = store.alertCursor(deviceId);
+            files.stopStalled();
+            long cursor = alertsOn ? store.alertCursor(deviceId) : 0;
+            long asked = SystemClock.elapsedRealtime();
             try {
-                Link.Reply reply = link.signed(pc, "GET", cursor < 0 ? "/device/alerts" : "/device/alerts?cursor=" + cursor, null, POLL_READ);
+                Link.Reply reply = link.signed(pc, "GET", Wire.pollPath(alertsOn, cursor, filesState), null, POLL_READ);
                 if (reply.status == 200) {
                     JSONObject answer = new JSONObject(reply.body);
                     JSONArray alerts = answer.optJSONArray("alerts");
-                    for (int i = 0; alerts != null && i < alerts.length() && !stopped; i++) show(pc, alerts.getJSONObject(i));
-                    store.setAlertCursor(deviceId, answer.getLong("cursor"));
-                    problem(deviceId, null);
-                    wait = 0;
+                    boolean refused = alertsOn && answer.optBoolean("refused");
+                    if (alertsOn && !refused) {
+                        for (int i = 0; alerts != null && i < alerts.length() && !stopped; i++) show(pc, alerts.getJSONObject(i));
+                        store.setAlertCursor(deviceId, answer.getLong("cursor"));
+                    }
+                    boolean job = filesState == Wire.FILES_ON && answer.optBoolean("files");
+                    if (job) files.fetch(pc);
+                    boolean oldPc = filesState == Wire.FILES_ON && !answer.has("files");
+                    problem(deviceId, refused ? noAlerts(pc, 403) : oldPc ? pc.name + " has an older Harness, which cannot open the files of this phone." : null);
+                    boolean nothing = !job && cursor >= 0 && (alerts == null || alerts.length() == 0) && SystemClock.elapsedRealtime() - asked < QUICK;
+                    quick = nothing ? quick + 1 : 0;
+                    wait = (oldPc && !alertsOn) || (refused && filesState != Wire.FILES_ON) ? WAIT_MAX : quick > 3 ? WAIT_FIRST : 0;
                 } else if (reply.status == 401 || reply.status == 403) {
-                    problem(deviceId, pc.name + " does not give alerts to this phone (" + reply.status + "). Check the phone on the Devices page of the PC.");
+                    problem(deviceId, alertsOn ? noAlerts(pc, reply.status) : pc.name + " does not accept this phone (" + reply.status + "). Check the phone on the Devices page of the PC.");
                     wait = WAIT_MAX;
                 } else {
                     problem(deviceId, pc.name + " answered " + reply.status + ".");
@@ -116,17 +174,22 @@ public final class AlertService extends Service {
             if (wait > 0) {
                 synchronized (pause) {
                     try {
-                        pause.wait(wait);
+                        if (!stopped) pause.wait(wait);
                     } catch (InterruptedException e) {
                         return;
                     }
                 }
             }
         }
+        problem(deviceId, null);
+    }
+
+    private static String noAlerts(Store.Pc pc, int status) {
+        return pc.name + " does not give alerts to this phone (" + status + "). Check the phone on the Devices page of the PC.";
     }
 
     private static long next(long wait) {
-        return wait == 0 ? 5000 : Math.min(wait * 2, WAIT_MAX);
+        return wait == 0 ? WAIT_FIRST : Math.min(wait * 2, WAIT_MAX);
     }
 
     private void problem(String deviceId, String text) {
@@ -140,13 +203,19 @@ public final class AlertService extends Service {
     }
 
     private Notification ongoing() {
-        String text;
+        List<String> lines = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (Store.Pc pc : store.filesPcs()) names.add(pc.name);
+        boolean shares = !names.isEmpty() && Environment.isExternalStorageManager();
+        if (shares) lines.add("These PCs may open the files of this phone: " + String.join(", ", names) + ".");
         synchronized (problems) {
-            text = problems.isEmpty() ? "The app asks your PCs for new Alerts." : String.join("\n", problems.values());
+            if (problems.isEmpty() && store.alerts()) lines.add("The app asks your PCs for new Alerts.");
+            lines.addAll(problems.values());
         }
+        String text = String.join("\n", lines);
         return new Notification.Builder(this, RUNNING)
                 .setSmallIcon(icon())
-                .setContentTitle("Harness alerts are on")
+                .setContentTitle(shares ? store.alerts() ? "Harness alerts are on, and your files are shared" : "Harness shares the files of this phone" : "Harness alerts are on")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open(null, null, ONGOING))

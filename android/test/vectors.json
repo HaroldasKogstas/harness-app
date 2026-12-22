@@ -179,5 +179,38 @@
       "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESFzdQsXIdvxWrnF/EokNIA8Ljmo+SCoFMo1GHyxFxrFEhoXUHRmUMLTViQl4EsjAIXP3moUYnIJQ4Uf6v3PkAA==",
       "signature": "MEUCICrFFXsotTr5sQ9bbxoVh3IUyIYIu4/4m11mPw6bloAWAiEA/6+qI28VZ/Fl5ld9I2pniwoOZ8a/2My+tS3fa80eAU4="
     }
+  ],
+  "streams": [
+    {
+      "method": "POST",
+      "path": "/device/files/upload/00112233445566778899aabbccddeeff",
+      "time": 1798000611110,
+      "nonce": "BUuQFNmTJ0thP72csO32sw",
+      "phone": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+      "receiver": "0a1b2c3d-0000-4000-8000-00000000d35c",
+      "text": "harness-device-v1\nPOST\n/device/files/upload/00112233445566778899aabbccddeeff\n1798000611110\nBUuQFNmTJ0thP72csO32sw\nstream\n0a1b2c3d-0000-4000-8000-00000000d35c",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgxlDYq+iByYsjjVV7JABZ4Q0mNWE4v0km5ACneuKDWXj6U6gS3Pag59AF9CdXCDE08erLbPcucQSsC66GpCdUQ==",
+      "signature": "MEUCID2pxF+PtvgEVUtJ180lUpyW23pRQ9+kJHGyMeiMxKgVAiEA62Ys4tkbEvraOZoawV8y8FEdVwoPqFrIsQnEjdk+ya0="
+    }
+  ],
+  "answers": [
+    {
+      "receiver": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+      "nonce": "LQtj1IT91zC6I_VacPeJSw",
+      "body": "{\"jobs\":[]}",
+      "bodyHash": "0a5796e93f9b57ddf7c45f860485cbb7353fc0eda3dca753a444d0fd2a1573fe",
+      "text": "harness-answer-v1\n0a1b2c3d-0000-4000-8000-00000000f0f1\nLQtj1IT91zC6I_VacPeJSw\n0a5796e93f9b57ddf7c45f860485cbb7353fc0eda3dca753a444d0fd2a1573fe",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdmiyorEW+78qFpAIjMymbjEZ6b1TUqRZVaZ2ba8vPmgogO1TRMTwpxkSraAdVNWYqj21ZeacV8C9sJfuhsYCig==",
+      "signature": "MEYCIQDZJfNMC5eO30pnNpCe7QkI4FortgYRC2ClDi/gwcw9BAIhANztajnZpFzAbWT2l2Jx8zFIKQBd7DwldZGbfGOy2eeK"
+    },
+    {
+      "receiver": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+      "nonce": "tEzc-mtg_tteC5i4MKhQSg",
+      "body": "{\"jobs\":[{\"op\":\"list\",\"path\":\"/storage/emulated/0/Fotos é 日本\",\"id\":\"00112233445566778899aabbccddeeff\"}]}",
+      "bodyHash": "05d7c518568d0a79f0cd8bf2979a9a2a43a5b7dc948ff13f53b8acf8c2f86ece",
+      "text": "harness-answer-v1\n0a1b2c3d-0000-4000-8000-00000000f0f1\ntEzc-mtg_tteC5i4MKhQSg\n05d7c518568d0a79f0cd8bf2979a9a2a43a5b7dc948ff13f53b8acf8c2f86ece",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdmiyorEW+78qFpAIjMymbjEZ6b1TUqRZVaZ2ba8vPmgogO1TRMTwpxkSraAdVNWYqj21ZeacV8C9sJfuhsYCig==",
+      "signature": "MEUCIGW0AeLba6pjXc4/s6WslYSqJejzR/NDVeFeg5yJLCYBAiEAyhs0o33/jWWhi5MPAUDjfMDMSlvJ+TGcEpav+7xZV4o="
+    }
   ]
 }
