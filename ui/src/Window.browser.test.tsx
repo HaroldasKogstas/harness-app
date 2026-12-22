@@ -51,6 +51,42 @@ test.each([
   expect(box('status-line')).toEqual(regions.statusLine);
 });
 
+test('the frame of a Session shows the status line, but not when it is as narrow as a phone', async () => {
+  await page.viewport(1280, 800);
+  render(
+    <Window bare>
+      <SessionLayout chat={null} />
+    </Window>,
+  );
+  expect(screen.queryByTestId('status-line')).not.toBeNull();
+  await page.viewport(412, 800);
+  await vi.waitFor(() => expect(screen.queryByTestId('status-line')).toBeNull());
+});
+
+test('on the phone, a new name typed in a Session row keeps the Session list, and a search opens the view', async () => {
+  await page.viewport(412, 800);
+  render(
+    <Window
+      phone={{ viewKey: null, title: 'Harness' }}
+      sidebar={
+        <>
+          <div role="option" aria-selected="false" data-session="s1">
+            <input aria-label="Name" />
+          </div>
+          <input aria-label="Search" data-opens-view />
+        </>
+      }
+    >
+      <SessionLayout chat={null} />
+    </Window>,
+  );
+  expect(screen.getByTestId('window').dataset['screen']).toBe('list');
+  fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'A' } });
+  expect(screen.getByTestId('window').dataset['screen']).toBe('list');
+  fireEvent.input(screen.getByLabelText('Search'), { target: { value: 'A' } });
+  expect(screen.getByTestId('window').dataset['screen']).toBe('view');
+});
+
 test('a panel zoom scales the text of its panel, and each panel keeps its place and width', async () => {
   await page.viewport(1280, 800);
   render(

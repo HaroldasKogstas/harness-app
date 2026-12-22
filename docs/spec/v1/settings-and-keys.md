@@ -94,7 +94,7 @@ Each section is in one group of the list. An Extension adds its section through 
 | Pages | Git | Extension `git` |
 | Pages | Stats | Extension `stats` |
 | This app | Audio | Extension `inbox` |
-| This app | Devices | System: the Device link, the name and the icon of this Device, Arrow Up from other Devices, the own view of each Device, the shares ([Devices UI](devices-ui.md#settings-devices)), and [Copy settings from another PC](#copy-settings-from-another-pc) |
+| This app | Devices | System: the Device link, the name and the icon of this Device, Arrow Up from other Devices, the [settings that are the same on all PCs](#same-on-all-pcs), the own view of each Device, the shares ([Devices UI](devices-ui.md#settings-devices)), and [Copy settings from another PC](#copy-settings-from-another-pc) |
 | This app | Windows | System: the window presets, each with Open, Create shortcut…, Rename, and Delete ([Window presets](window.md#window-presets)) |
 | This app | Keys | System: the key map, with its own filter for the key and the action |
 | This app | Extensions | System: a switch for each Extension, with the name that the app uses and one line that says what the switch takes away (`about` in the `shared.ts` of the Extension) |
@@ -106,7 +106,7 @@ Sources: [#32](https://github.com/HaroldasKogstas/Harness/issues/32) points 3 to
 
 ### Copy settings from another PC
 
-One PC can take the settings of a paired PC, so that the two PCs look and behave the same. It is a copy that you start, with a preview. It is not a live sync.
+One PC can take the settings of a paired PC, so that the two PCs look and behave the same. It is a copy that you start, with a preview. Use it for the view, and for the first time. After that, [the settings of the work follow by themselves](#same-on-all-pcs).
 
 - **Where:** "Copy settings from <Device>…" in Settings > Devices, one button for each paired PC, and on the card of each paired PC on the [Devices page](devices-ui.md). A remote window does not show it.
 - **Groups:** each key of the settings schema has one group or the class `never`, in one table (`protocol/src/settings-copy.ts`). A test fails when a key has no row. The groups: Look and animations, Zoom, Sidebar and lists, Chat view, Status line and rail, Prompt templates and Activity phrases, New Session defaults, Keep going, Keep warm, and helper models, Alerts and sounds, Stats, and Extension switches. The key map is fixed, so there is no group for keys.
@@ -116,6 +116,33 @@ One PC can take the settings of a paired PC, so that the two PCs look and behave
 - **The dialog:** a switch for each group (the groups of the view start off: Look and animations, Zoom, Sidebar and lists, Chat view, and Status line and rail, because each Device keeps its [own view](remote-window.md#own-view-of-each-device); the others start on), the count of the changes of each group, and the list of the changes under each group, with the value of this PC and the value of the other PC in a short form. A group with no change is dimmed. The Copy button shows the count of the settings that change.
 - **Copy:** a key that the other PC does not hold follows the default there, so the copy removes it here, as a Reset does. The copy goes through the normal settings change, so each value is checked again, saved to `settings.json`, and sent to each window. A change of the Extension switches applies after a restart.
 - **Undo:** before the first change of a copy, the engine server saves `settings.json` as `settings.before-copy.json` in the data folder. "Undo the last copy" in the dialog puts back the keys that a copy can change, through the same settings change, and deletes the file. A change of a `never` key after the copy stays.
+- **A copy does not travel:** a copy and its Undo change only this PC. They count as no change for [Same on all PCs](#same-on-all-pcs).
+
+### Same on all PCs
+
+A change of a setting that changes the work goes to each paired PC by itself. A change of the view stays on its Device ([Own view](remote-window.md#own-view-of-each-device)). The rules are in `protocol/src/settings-sync.ts`, the times and the changes in `server/src/settings-sync.ts`, and the stream in [Device link](device-link.md#settings-of-the-other-pcs).
+
+| Group | At the start | What travels |
+|---|---|---|
+| Prompt templates and Activity phrases | On | Each template and each phrase |
+| New Session defaults | On | `defaultModel`, `defaultEffort`, `autoCompactWindow`, `subagentLimit` |
+| Keep going, Keep warm, and helper models | On | `keepGoingMinutes`, `keepWarmHours`, `keepWarmMinutes`, `sessionNames`, `sessionNameModel`, `agentSearch` |
+| Stats | On | The monthly plan fee and the model colors |
+| Alerts and sounds | Off | The volume, and the sound, the built-in sound pick, and the notification of each Alert kind |
+| Extension switches | Off | Each switch. The other PC uses it after a restart. |
+| Each group of the view | Never | |
+
+- **Never:** the class `never` of the [copy table](#copy-settings-from-another-pc) never travels: a path, a program, the shell, a port, the permission mode, and the Keep going Prompt. The path of a sound file never travels, and a file pick of a PC stays there. A new settings key has a class, and a new group needs a decision in `syncDefaults`. Else the type check fails.
+- **The first time:** nothing changes on any PC. Only a change that you make after the update travels.
+- **Part by part:** a template travels by its name, a phrase by its text, and an Alert kind or an Extension by its name. So a new template of one PC comes next to the own templates of the other PC and replaces none of them. A new name for a template keeps its place. The order of the list does not travel.
+- **The later change wins:** the side store keeps the time and the Device of the last change of each item, with its value (`settings_sync`, migration 90). A PC that was off gets the changes at its next link. When two PCs changed the same item while they were apart, the later change wins. When the times are equal, the higher Device ID wins, so all PCs end with the same value.
+- **Clocks:** a change always gets a later time than the change before it that this PC knows. So a clock that is ahead does not block a change that you make after it. After two PCs were apart, the time of each clock counts.
+- **The receiver decides:** it takes an item only when it has the group on, when it gives the other PC the shares `sessions` and `settings`, and when it gives the share of the key: `control` for a Prompt template, `plugins` for an Extension switch. It checks each value with the schema of its own build. It drops a value that does not fit and gets it again at a later link. It drops a setting of an Extension that this build does not have.
+- **Default:** "Reset" travels as "back to the default". A default is never sent as a value.
+- **What counts as a change:** each change in the Harness and each edit of `settings.json` while the Harness runs. An edit while the Harness is off does not travel. A `settings.json` that is lost or cannot be read, and a value that this version refuses, are no change, so they take nothing from the other PCs.
+- **Typing:** a change goes out 1.5 seconds after the last key, so a half name does not travel.
+- **The switches:** Settings > Devices > "Same on all PCs", one for each group (`devices.sync`, `{}`: it holds only the groups that differ from the table). Each PC has its own switches, and both PCs must have the group on. When you turn a group on, the later changes of the two PCs win.
+- **The mark:** while a PC is paired, a setting that travels shows a small mark after its name, with the hover text "Same on all PCs". A setting that arrives shows at once in each window, with no notice.
 
 ## Settings
 

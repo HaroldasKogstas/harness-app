@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { colorsVersion, onColors, onFrame, type UiApi } from '@harness/extension-api';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { colorsVersion, drawSoon, okAnswers, onColors, onFrame, type UiApi } from '@harness/extension-api';
 import { angleOf, formatIdle, idleRadius } from './format.ts';
 import { reducedMotion, useInView } from './flow.tsx';
 import type { Blip, shared } from './shared.ts';
@@ -137,17 +137,30 @@ function draw(ctx: CanvasRenderingContext2D, c: Colors, w: number, h: number, bl
   return spots;
 }
 
+function PeerLook({ api, sessionId, device }: { api: Api; sessionId: string; device: string }) {
+  const peers = api.usePeerDevices();
+  const one = useMemo(() => peers.filter((peer) => peer.deviceId === device), [peers, device]);
+  return <LookText look={okAnswers(api.usePeerData('look', one, sessionId))[0]?.value} />;
+}
+
 function Look({ api, sessionId }: { api: Api; sessionId: string }) {
-  const look = api.useData('look', sessionId);
+  return <LookText look={api.useData('look', sessionId)} />;
+}
+
+function LookText({ look }: { look: { model: string | null; effort: string | null } | null | undefined }) {
   const text = [look?.model ?? null, look?.effort ?? null].filter((part) => part !== null).join(' · ');
   return text === '' ? null : <span className="font-mono text-[11px] text-faint">{text}</span>;
 }
 
-export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) {
+const noDevices: ReadonlyMap<string, string> = new Map();
+
+export function RadarView({ api, blips, devices = noDevices }: { api: Api; blips: readonly Blip[]; devices?: ReadonlyMap<string, string> }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const badges = useRef(new Map<string, HTMLSpanElement>());
   const spots = useRef<Spot[]>([]);
   const [hover, setHover] = useState<{ spot: Spot; x: number; y: number } | null>(null);
   const hoverId = hover?.spot.blip.sessionId ?? null;
+  const hoverDevice = hoverId === null ? null : (devices.get(hoverId) ?? null);
   const scheme = useSyncExternalStore(onColors, colorsVersion);
   const inView = useInView(canvas);
 
@@ -167,14 +180,17 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       spots.current = draw(ctx, colors, w, h, blips, t, reduced, hoverId);
+      for (const { blip, x, y } of spots.current) badges.current.get(blip.sessionId)?.style.setProperty('transform', `translate(${Math.round(x) - 6}px, ${Math.round(y) + 8}px)`);
     };
-    if (!reduced) {
-      paint(performance.now());
-      return onFrame(paint);
-    }
-    paint(0);
-    const timer = setInterval(() => paint(0), 5000);
-    return () => clearInterval(timer);
+    const still = (): void => paint(0);
+    let cancel = drawSoon(reduced ? still : paint);
+    const stop = reduced ? undefined : onFrame(paint);
+    const timer = reduced ? setInterval(() => (cancel = drawSoon(still)), 5000) : undefined;
+    return () => {
+      cancel();
+      stop?.();
+      clearInterval(timer);
+    };
   }, [blips, hoverId, scheme, inView]);
 
   const find = (clientX: number, clientY: number): { spot: Spot; x: number; y: number } | null => {
@@ -210,18 +226,29 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
         onPointerLeave={() => setHover(null)}
         onClick={(event) => {
           const found = find(event.clientX, event.clientY);
-          if (found !== null) api.openSession(found.spot.blip.sessionId, { newTab: event.ctrlKey || event.metaKey });
+          if (found !== null) api.openSession(found.spot.blip.sessionId, { newTab: event.ctrlKey || event.metaKey, device: devices.get(found.spot.blip.sessionId) ?? null });
         }}
         onMouseDown={(event) => event.button === 1 && event.preventDefault()}
         onAuxClick={(event) => {
           const found = find(event.clientX, event.clientY);
-          if (event.button === 1 && found !== null) api.openSession(found.spot.blip.sessionId, { newTab: true });
+          if (event.button === 1 && found !== null) api.openSession(found.spot.blip.sessionId, { newTab: true, device: devices.get(found.spot.blip.sessionId) ?? null });
         }}
       />
+      {blips.map(({ sessionId }) => {
+        const device = devices.get(sessionId);
+        return device === undefined ? null : (
+          <span key={sessionId} ref={(element) => void (element === null ? badges.current.delete(sessionId) : badges.current.set(sessionId, element))} className="pointer-events-none absolute top-0 left-0">
+            <api.DeviceIcon device={device} />
+          </span>
+        );
+      })}
       {hover !== null && (
         <div role="tooltip" style={{ left: hover.spot.x + 14, top: hover.spot.y + 10 }} className="pointer-events-none absolute z-10 flex max-w-[320px] flex-col rounded-[3px] [overflow-wrap:anywhere] border border-line2 bg-raised px-2.5 py-1.5 text-[12px] shadow-[var(--shadow-float)]">
-          <span className="text-text">{hover.spot.blip.name}</span>
-          <Look api={api} sessionId={hover.spot.blip.sessionId} />
+          <span className="flex items-center gap-1.5 text-text">
+            {hoverDevice !== null && <api.DeviceIcon device={hoverDevice} />}
+            {hover.spot.blip.name}
+          </span>
+          {hoverDevice === null ? <Look api={api} sessionId={hover.spot.blip.sessionId} /> : <PeerLook api={api} sessionId={hover.spot.blip.sessionId} device={hoverDevice} />}
           <span className="text-faint">
             {`${blipStates.find((item) => item.id === hover.spot.blip.state)?.title ?? ''}${hover.spot.blip.state === 'running' ? '' : ` · last work ${formatIdle(now - hover.spot.blip.since)} ago`}`}
           </span>

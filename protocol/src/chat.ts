@@ -50,7 +50,7 @@ export type ChatNotice = { kind: 'notice'; id: string; tone: 'info' | 'warn' | '
 
 export type ChatInterrupt = { kind: 'interrupt'; id: string; time: string | null };
 
-export type ChatMessage = { kind: 'message'; id: string; from: string; text: string };
+export type ChatMessage = { kind: 'message'; id: string; from: string; text: string; session?: string; device?: string };
 
 export type ChatReport = { kind: 'report'; id: string; title: string; text: string; time: string | null };
 

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { AppIcon } from './app-icons.ts';
 import { Shell } from './settings.ts';
 import { SplitNode } from './tab-groups.ts';
-import { DeviceId, isRemoteWindow, PeerSessionId, RemoteFolder, RemoteForm, RemotePage, RemoteView } from './devices.ts';
+import { DeviceId, isRemoteWindow, PeerSessionId, RemoteAt, RemoteFolder, RemoteForm, RemotePage, RemoteView } from './devices.ts';
 
 export const TabPage = z.object({ id: z.string().min(1), state: z.unknown().optional() });
 
@@ -59,12 +59,16 @@ export const RemoteTabState = z.object({
   device: DeviceId,
   view: RemoteView,
   sessionId: PeerSessionId.optional(),
+  at: RemoteAt.optional(),
   page: RemotePage.optional(),
   folder: RemoteFolder.optional(),
   place: RemoteFolder.optional(),
   fresh: z.boolean().optional(),
   form: RemoteForm.optional(),
+  terminal: RemoteForm.optional(),
+  round: z.number().int().optional(),
   title: z.string().max(300).optional(),
+  project: z.string().max(300).optional(),
 });
 
 export type RemoteTabState = z.infer<typeof RemoteTabState>;
@@ -75,7 +79,22 @@ export function remoteTabOf(page: TabPage | null | undefined): RemoteTabState | 
   return parsed.success ? parsed.data : null;
 }
 
-export const sameRemoteTab = (a: RemoteTabState, b: RemoteTabState): boolean => a.device === b.device && a.view === b.view && (a.sessionId ?? null) === (b.sessionId ?? null) && (a.page ?? null) === (b.page ?? null) && (a.form ?? null) === (b.form ?? null);
+export const sameRemoteTab = (a: RemoteTabState, b: RemoteTabState): boolean => a.device === b.device && a.view === b.view && (a.view === 'page' || (a.sessionId ?? null) === (b.sessionId ?? null)) && (a.page ?? null) === (b.page ?? null) && (a.form ?? null) === (b.form ?? null) && (a.terminal ?? null) === (b.terminal ?? null);
+
+const placedPage = (state: RemoteTabState): boolean => state.view === 'page' && state.page !== 'new-session';
+
+export function placedAgain(remote: RemoteTabState, state: RemoteTabState): RemoteTabState {
+  const round = { round: (remote.round ?? 0) + 1 };
+  if (state.view === 'session') return state.at === undefined ? remote : { ...remote, at: state.at, ...round };
+  if (placedPage(state)) return state.sessionId === undefined && state.folder === undefined ? remote : { ...state, ...round, ...(remote.title === undefined ? {} : { title: remote.title }) };
+  return state.folder === undefined || remote.folder === state.folder ? remote : { ...remote, folder: state.folder };
+}
+
+export function placeless(state: RemoteTabState): RemoteTabState {
+  if (state.view === 'session' ? state.at === undefined : !placedPage(state) || (state.sessionId === undefined && state.folder === undefined)) return state;
+  const { at: _at, folder: _folder, sessionId, ...rest } = state;
+  return state.view === 'session' && sessionId !== undefined ? { ...rest, sessionId } : rest;
+}
 
 const closedWindow = (tab: ClosedTab): string => tab.window ?? mainWindow;
 

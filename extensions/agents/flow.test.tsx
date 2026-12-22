@@ -7,7 +7,7 @@ import type { FlowSession, shared } from './shared.ts';
 
 afterEach(cleanup);
 
-const api = { StateDot: () => null, openSession: vi.fn() } as unknown as UiApi<typeof shared>;
+const api = { StateDot: () => null, usePeerDevices: () => [], usePeerData: () => [], openSession: vi.fn() } as unknown as UiApi<typeof shared>;
 
 const session: FlowSession = {
   sessionId: 's1',

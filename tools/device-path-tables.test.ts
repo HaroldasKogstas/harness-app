@@ -67,6 +67,7 @@ const exempt: Record<string, string> = {
   'client:open-remote:folder': 'a folder of the other PC that this PC only keeps in the state of the remote Tab; the other PC checks it when its remote window sends tab-new-session',
   'agents:watch:session:key': 'a Session ID',
   'agents:watch:look:key': 'a Session ID',
+  'inbox:watch:view:key': 'the filters, the size, and the sort of the Inbox list; its Project folders only filter the rows, and they open no file',
   'flame-chart:watch:turn:key': 'a Session and turn ID',
   'system-monitor:watch:state:key': 'the ID of a monitor Module',
   'diff-review:saveComment:comment.path': 'the name of the changed file that a comment is about; it opens no file',

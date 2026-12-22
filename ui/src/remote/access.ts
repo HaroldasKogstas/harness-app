@@ -1,6 +1,6 @@
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import type { RemoteWindowView } from '@harness/protocol/devices';
-import { allows, extensionAccess, remoteAccess } from '@harness/protocol/remote-access';
+import { accessOf, allows, extensionAccess, remoteAccess } from '@harness/protocol/remote-access';
 import { remote } from '../bridge.ts';
 import type { MenuItem } from '../sessionMenu.ts';
 
@@ -35,6 +35,12 @@ export function showsKind(type: ClientMessage['type']): boolean {
 export function showsExtension(name: string): boolean {
   if (remote === null || view === null) return true;
   return allows(Object.hasOwn(extensionAccess, name) ? (extensionAccess[name]?.watch ?? 'control') : 'control', view.shares);
+}
+
+export function showsAction(extension: string, action: string): boolean {
+  if (remote === null) return true;
+  const access = accessOf({ type: 'ext-call', call: 0, extension, action, input: null });
+  return view === null ? access !== 'never' : allows(access, view.shares);
 }
 
 const itemKinds: Readonly<Record<string, ClientMessage['type']>> = {

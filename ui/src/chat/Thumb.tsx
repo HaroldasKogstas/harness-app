@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
+import { colorsVersion, onColors } from '@harness/protocol/color-scheme';
 import { usePanelFactor } from '../zoom.tsx';
 import type { Size } from './pictureZoom.ts';
 import { boxFor } from './shrink.ts';
@@ -64,7 +65,8 @@ export function Thumb({
   onFail?(why: 'gone' | 'broken'): void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const drawn = useRef<{ thumb: Thumbnail; src: string } | null>(null);
+  const drawn = useRef<{ thumb: Thumbnail; src: string; colors: number } | null>(null);
+  const colors = useSyncExternalStore(onColors, colorsVersion);
   const ratio = usePixelRatio() * usePanelFactor();
   const natural = useSyncExternalStore(watchSizes, () => naturalSize(src));
   const measured = useDeviceSize(canvas, height !== undefined);
@@ -76,20 +78,20 @@ export function Thumb({
 
   const draw = (thumb: Thumbnail): void => {
     const element = canvas.current;
-    if (element === null || drawn.current?.thumb === thumb) return;
+    if (element === null || (drawn.current?.thumb === thumb && drawn.current.colors === colors)) return;
     element.width = thumb.bitmap.width;
     element.height = thumb.bitmap.height;
     element.getContext('2d')?.drawImage(thumb.bitmap, 0, 0);
     element.dataset.drawn = '';
     const first = drawn.current?.src !== src;
-    drawn.current = { thumb, src };
+    drawn.current = { thumb, src, colors };
     if (first) onShown?.();
   };
 
   useLayoutEffect(() => {
     const have = size === null || unknown ? undefined : keptThumb(src, size);
     if (have !== undefined) draw(have);
-  }, [src, size?.width, size?.height, unknown]);
+  }, [src, size?.width, size?.height, unknown, colors]);
 
   useEffect(() => {
     if (size === null || !near) return;

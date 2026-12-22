@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { sharesFor, shareClasses } from './devices.ts';
 import { ClientMessage } from './index.ts';
-import { accessOf, allows, remoteAccess, sendsTo } from './remote-access.ts';
+import { accessOf, allows, needsOf, remoteAccess, sendsTo } from './remote-access.ts';
 
 const all = sharesFor('pc', {}, null);
 
@@ -30,6 +30,8 @@ test('the access of a message reads its Extension action, its setting key, and i
   expect(access({ type: 'settings-change', key: 'fileLinkPrompt', value: false })).toBe('never');
   expect(access({ type: 'ext-watch', watch: 1, extension: 'status-line', data: 'git', sessionId: 's1' })).toBe('git');
   expect(access({ type: 'ext-watch', watch: 1, extension: 'status-line', data: 'memory' })).toBe('stats');
+  expect(access({ type: 'ext-watch', watch: 1, extension: 'inbox', data: 'unread' })).toBe('sessions');
+  for (const data of ['alerts', 'viewing']) expect(access({ type: 'ext-watch', watch: 1, extension: 'inbox', data }), data).toBe('never');
   expect(access({ type: 'ext-watch', watch: 1, extension: 'session-rail', data: 'mcp', sessionId: 's1' })).toBe('plugins');
   expect(access({ type: 'ext-call', call: 1, extension: 'git', action: 'setRepoSettings', input: { repo: 'c:\\work\\demo', userName: 'Demo' } })).toBe('git');
   expect(access({ type: 'ext-call', call: 1, extension: 'git', action: 'setRepoSettings', input: { repo: 'c:\\work\\demo', globalEmail: 'demo@example.com' } })).toBe('control');
@@ -75,10 +77,29 @@ test('a phone gets no devices share unless its own switch gives it', () => {
   expect(sharesFor('pc', { terminal: false }, { terminal: true }).terminal).toBe(true);
 });
 
+test('a phone with the default shares sees the other PCs and sends them commands, but it never approves, removes, or renames a Device, and no agent acts through it', () => {
+  const phone = sharesFor('phone', {}, null);
+  const may = (message: unknown): boolean => needsOf(ClientMessage.parse(message)).every((need) => allows(need, phone));
+  const device = '00000000-0000-4000-8000-000000000000';
+  expect([sendsTo({ type: 'devices' }, phone), sendsTo({ type: 'peer-sessions' }, phone), may({ type: 'peer-send', device, message: {} })]).toEqual([true, true, true]);
+  for (const message of [{ type: 'device-approve', id: 1, deviceId: device }, { type: 'device-remove', id: 1, deviceId: device }, { type: 'device-update', id: 1, deviceId: device, name: 'desk-pc' }, { type: 'devices-refresh' }]) expect(may(message), message.type).toBe(false);
+  const call = (tool: string) => ({ type: 'agent-call', id: 1, tool, input: {}, caller: { sessionId: 's1', name: null, device: 'desk-pc', mode: 'default', fromTool: false } });
+  expect(may(call('find_sessions'))).toBe(false);
+  expect(needsOf(ClientMessage.parse(call('send_prompt')))).toEqual(['agents', 'control']);
+  expect(needsOf(ClientMessage.parse(call('run_as_admin')))).toEqual(['agents', 'never']);
+  expect(needsOf(ClientMessage.parse(call('constructor')))).toEqual(['agents', 'never']);
+});
+
 test('server messages of a share that is off do not go to a remote window', () => {
   expect(sendsTo({ type: 'terminal-output' }, { ...all, terminal: false })).toBe(false);
   expect(sendsTo({ type: 'builds' }, all)).toBe(false);
   expect(sendsTo({ type: 'chat' }, all)).toBe(true);
   expect(sendsTo({ type: 'remote-control' }, { ...all, control: false })).toBe(false);
   expect(sendsTo({ type: 'no-such-kind' } as never, all)).toBe(false);
+});
+
+test('another Device reads the content of an export with the share Sessions, and it never writes or imports a file here', () => {
+  const call = (action: string) => access({ type: 'ext-call', call: 1, extension: 'export-import', action, input: {} });
+  expect(call('content')).toBe('sessions');
+  expect(['write', 'save', 'place', 'defaults', 'text', 'inspect', 'run'].map(call)).toEqual(Array(7).fill('never'));
 });

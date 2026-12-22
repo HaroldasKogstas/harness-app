@@ -77,7 +77,7 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   updateCheck: 'day',
   updateCheckAtStart: true,
   extensionSettings: {},
-  devices: { enabled: false, name: null, icon: 'desktop', color: null, shares: {}, promptsFromDevices: true, alertsFromDevices: true, ownView: {} },
+  devices: { enabled: false, name: null, icon: 'desktop', color: null, shares: {}, promptsFromDevices: true, alertsFromDevices: true, agentsReach: true, sync: {}, ownView: {} },
   devicePort: 47810,
 });
 

@@ -522,3 +522,30 @@ test('Undo brings back the value from before a Reset, and Esc in a text field le
   fireEvent.keyDown(screen.getByTestId('page'), { code: 'Escape', key: 'Escape' });
   expect(onBack).toHaveBeenCalledTimes(1);
 });
+
+test('a template or a phrase that arrives from another PC while a field has the focus is in the next change, and the own typing stays', () => {
+  const onChange = vi.fn();
+  const page = (section: string, settings: Partial<PageSettings>) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PagePart>
+        <SettingsPage settings={{ ...defaults, ...settings }} rows={keyMap} builds={noBuilds} extensionSections={[]} section={section} onSection={() => {}} onChange={onChange} onApply={() => {}} onRollBack={() => {}} pairedPc />
+      </PagePart>
+    </KeyMap>
+  );
+  const mine = { name: 'mine', text: 'Fix' };
+  const review = { name: 'review', text: 'Review it' };
+  const { rerender } = render(page('prompt-templates', { promptTemplates: [mine] }));
+  expect(screen.getByRole('img', { name: 'Same on all PCs' })).toBeTruthy();
+  const text = (): HTMLElement => screen.getAllByRole('textbox', { name: 'Template text' })[0] as HTMLElement;
+  act(() => text().focus());
+  fireEvent.change(text(), { target: { value: 'Fix the' } });
+  rerender(page('prompt-templates', { promptTemplates: [{ ...mine, text: 'Fix the' }] }));
+  rerender(page('prompt-templates', { promptTemplates: [{ ...mine, text: 'Fix the' }, review] }));
+  fireEvent.change(text(), { target: { value: 'Fix the build' } });
+  expect(onChange).toHaveBeenLastCalledWith('promptTemplates', [{ ...mine, text: 'Fix the build' }, review]);
+  rerender(page('chat', { activityPhrases: ['One'] }));
+  const phrases = screen.getByRole('textbox', { name: 'Activity phrases' });
+  act(() => phrases.focus());
+  rerender(page('chat', { activityPhrases: ['One', 'Two'] }));
+  expect((phrases as HTMLTextAreaElement).value).toBe('One\nTwo');
+});

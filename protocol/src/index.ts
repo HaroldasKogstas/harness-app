@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AppIcon } from './app-icons.ts';
 import type { BuildsView } from './builds.ts';
 import type { ChatUpdate, FindHit, ToolDetail } from './chat.ts';
-import { Draft, DraftPart, draftText, type FilePart } from './draft.ts';
+import { AddedParts, Draft, DraftPart, draftText, type FilePart } from './draft.ts';
 import type { DeletePlan, DeleteResult, Elsewhere, KeepGoingView, AdminView, ListedSession, MarksView, ProjectGroup, ProjectView, RewindTarget, RegistryProcess, SessionListEvent, SessionState, SessionStateEvent } from './sessions.ts';
 import { pageKeys, TranscriptView, ZoomStep, type PageSettings, type Zoom } from './settings.ts';
 import { effortLevels, ForkStart, LaunchChange, ProjectSettings, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type ModelList, type SessionFacts, type WorktreeRow } from './launch.ts';
@@ -15,6 +15,7 @@ import type { SideChatView } from './side-chat.ts';
 import type { HistoryEntry, SearchEntry } from './history.ts';
 import type { MentionItem } from './mentions.ts';
 import { WaitAnswer, type PendingWait } from './waits.ts';
+import type { SystemSample } from './system.ts';
 import type { TrayState } from './tray.ts';
 import type { ExplorerRequest } from './programs.ts';
 import type { WordCounts } from './usage.ts';
@@ -30,6 +31,8 @@ export type RailState = { hidden: boolean; collapsed: string[]; width: number | 
 export type PaneState = { pane: string | null; width: number | null; fill: boolean; states: Record<string, unknown> };
 
 export type FallbackState = { sessionId: string; status: RegistryProcess['status'] };
+
+export type WindowFacts = { shutdown: ShutdownState | null; system: SystemSample | null };
 
 export type ShutdownState = { kind: 'quit' | 'restart'; busy: Array<{ sessionId: string; hold: 'turn' | 'task' }>; commands?: Array<{ id: string; sessionId: string; name: string; kind?: 'git' }> };
 
@@ -133,6 +136,7 @@ export type ServerMessage =
   | { type: 'prompt-search'; sessionId: string | null; project: string | null; entries: SearchEntry[]; more?: true }
   | { type: 'stash'; owner: string; parts: DraftPart[] | null }
   | ({ type: 'session-facts'; sessionId: string } & SessionFacts)
+  | { type: 'session-launch'; sessionId: string; launch: SessionFacts['launch'] }
   | { type: 'engine'; sessionId: string; engine: EngineState | null }
   | { type: 'tabs'; tabs: TabsState }
   | { type: 'open-at'; sessionId: string; at: string }
@@ -153,6 +157,7 @@ export type ServerMessage =
   | { type: 'delete-plan'; id: number; plan: DeletePlan }
   | { type: 'delete-result'; id: number; result: DeleteResult }
   | { type: 'rewind-result'; sessionId: string; error: string | null; edit?: boolean }
+  | { type: 'fork-result'; id: number; sessionId: string | null; error: string | null; ask?: 'unity' }
   | { type: 'session-action-result'; id: number; error: string | null }
   | { type: 'explorer-show'; request: ExplorerRequest }
   | { type: 'path-kind'; id: number; folder: boolean }
@@ -178,7 +183,7 @@ export type ServerMessage =
   | { type: 'tab-activated' }
   | { type: 'spell-check'; on: boolean }
   | { type: 'hits'; id: number; hits: FindHit[] }
-  | { type: 'ext-data'; watch: number; value?: unknown; error?: string }
+  | { type: 'ext-data'; watch: number; value?: unknown; patch?: unknown; error?: string }
   | { type: 'ext-result'; call: number; output?: unknown; error?: string }
   | ({ type: 'chat'; chat: number } & ChatUpdate)
   | { type: 'tool-output'; id: number; text: string | null }
@@ -196,6 +201,7 @@ export type ServerMessage =
 export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('send-prompt'), tab: z.string().min(1), id: z.uuid().optional(), draft: Draft.refine((draft) => draftText(draft.parts).trim() !== '' || draft.parts.some((part) => part.kind === 'file')) }),
   z.object({ type: z.literal('save-draft'), owner: z.string().min(1), draft: Draft }),
+  z.object({ type: z.literal('draft-add'), id: z.number().int(), sessionId: z.string().min(1).max(100), parts: AddedParts }),
   z.object({ type: z.literal('draft-load'), owner: z.string().min(1) }),
   z.object({ type: z.literal('stop'), sessionId: z.string().min(1) }),
   z.object({ type: z.literal('shell-stop'), sessionId: z.string().min(1) }),
@@ -215,7 +221,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('answer'), sessionId: z.string().min(1), id: z.string().min(1), answer: WaitAnswer }),
   z.object({ type: z.literal('tab-new') }),
   z.object({ type: z.literal('engine-stop'), sessionId: z.string().min(1) }),
-  z.object({ type: z.literal('fork'), source: z.string().min(1), start: ForkStart, tab: z.enum(['here', 'new', 'none']), title: z.string().min(1).optional(), prompt: z.string().min(1).optional(), worktree: z.boolean().optional() }),
+  z.object({ type: z.literal('fork'), id: z.number().int().optional(), source: z.string().min(1), start: ForkStart, tab: z.enum(['here', 'new', 'none']), title: z.string().min(1).optional(), prompt: z.string().min(1).optional(), worktree: z.boolean().optional(), unity: z.boolean().optional() }),
   z.object({ type: z.literal('ask-answer'), tab: z.string().min(1), yes: z.boolean(), wait: z.boolean().optional() }),
   z.object({ type: z.literal('project-settings-load'), project: z.string().min(1) }),
   z.object({ type: z.literal('project-settings-save'), project: z.string().min(1), settings: ProjectSettings }),
@@ -287,7 +293,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('preset-delete'), preset: z.string().min(1) }),
   z.object({ type: z.literal('find-hits'), id: z.number().int(), chat: z.number().int(), query: z.string() }),
   z.object({ type: z.literal('ext-call'), call: z.number().int(), extension: z.string(), action: z.string(), input: z.unknown() }),
-  z.object({ type: z.literal('ext-watch'), watch: z.number().int(), extension: z.string(), data: z.string(), sessionId: z.string().optional() }),
+  z.object({ type: z.literal('ext-watch'), watch: z.number().int(), extension: z.string(), data: z.string(), sessionId: z.string().optional(), patches: z.boolean().optional() }),
   z.object({ type: z.literal('ext-unwatch'), watch: z.number().int() }),
   z.object({ type: z.literal('zoom'), step: ZoomStep }),
   z.object({ type: z.literal('build-apply'), build: z.number().int().positive() }),

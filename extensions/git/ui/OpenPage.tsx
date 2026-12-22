@@ -6,6 +6,7 @@ import type { GitUi, RegionProps } from './Page.tsx';
 import { isUnsafe, openClone, openInit, trustFolder } from './remote/actions.tsx';
 import { openRepoManager } from './manager/actions.tsx';
 import { useRowInView } from './row-in-view.ts';
+import { PeerRepos } from './PeerRepos.tsx';
 
 type Offer = { path: string; name: string; branch: string | null; source: 'project' | 'worktree' | 'fork-app'; parent: string | null };
 type View = PageState['view'];
@@ -360,6 +361,7 @@ export function OpenPage({ api, page, setPage }: RegionProps) {
             );
           })
         )}
+        {!looksLikeFolder(filter) && <PeerRepos api={api} words={words} />}
       </div>
     </div>
   );

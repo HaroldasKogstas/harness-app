@@ -55,7 +55,7 @@ const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?:
 const controls = { SettingRow: FakeRow, Select: FakeSelect, Radio: fakeCheck('radio'), DateField: FakeDateField };
 
 const hour = 3_600_000;
-const soon = Date.now() + hour;
+const soon = Date.now() + hour + 5 * 60_000;
 const asOf = Date.parse('2026-11-01T10:00:00Z');
 
 const fiveHour = { limit: 'five_hour', name: '5-hour limit', percent: 60, resetsAt: asOf + 2 * hour, asOf, source: 'usage-run' as const, forecast: { percentAtReset: 150, reachesAt: soon } };
@@ -177,7 +177,17 @@ const usage = () => within(screen.getByRole('region', { name: 'Usage and Cost' }
 const valueOf = (name: string): string => (usage().getByRole('combobox', { name }) as HTMLSelectElement).value;
 const checked = (name: string): boolean => (usage().getByRole('radio', { name }) as HTMLInputElement).checked;
 
+const noPeers: never[] = [];
+const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [] };
+
 const waitParts = {
+  usePeerDevices: () => noPeers,
+  useThisPc: () => 'this PC',
+  usePeerProjects: () => ownProjects,
+  usePeerData: () => noPeers,
+  usePeerCall: () => noPeers,
+  DeviceFilter: () => null,
+  DeviceLines: () => null,
   Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
   BusyButton: ({ busy, busyText, children, onClick }: BusyButtonProps) => (
     <button type="button" disabled={busy} onClick={(event) => void onClick?.(event)}>
@@ -383,7 +393,7 @@ test('the totals list each Project and each Session, a Session row opens its Ses
   expect(text(within(totals).getByText('Gone Session').closest('tr'))).toContain('deleted');
 
   fireEvent.click(within(totals).getByRole('button', { name: 'Kept Session' }));
-  expect(openSession).toHaveBeenCalledWith('kept', { newTab: false });
+  expect(openSession).toHaveBeenCalledWith('kept', { newTab: false, device: null });
 });
 
 test('while the first-start backfill runs, the page shows its progress', () => {

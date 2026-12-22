@@ -1,12 +1,40 @@
 import { expect, test } from 'vitest';
-import { sharesFor } from '@harness/protocol/devices';
-import { outgoing, refusal } from './gate.ts';
+import { sharesFor, type DevicesView, type DeviceView } from '@harness/protocol/devices';
+import { agentHitsFor, outgoing, refusal } from './gate.ts';
 
 test('Admin mode never reaches another Device, also with each share on', () => {
   const remote = { view: () => ({}) as never, shares: () => sharesFor('pc', {}, null) };
   const sessions = { s1: { state: 'on' as const, since: 1 } };
-  expect(outgoing({ type: 'admin-mode', sessions }, remote, () => true)).toBeNull();
-  expect(outgoing({ type: 'snapshot', asks: {}, adminMode: sessions } as never, remote, () => true)).toHaveProperty('adminMode', {});
+  expect(outgoing({ type: 'admin-mode', sessions }, remote, () => true, () => true)).toBeNull();
+  expect(outgoing({ type: 'snapshot', asks: {}, adminMode: sessions } as never, remote, () => true, () => true)).toHaveProperty('adminMode', {});
+});
+
+test('a remote window gets no result of Ask an agent on a PC that does not let the viewer see its Sessions', () => {
+  const hit = (sessionId: string, device?: string) => ({ sessionId, uuid: null, name: sessionId, project: null, time: null, role: null, quote: sessionId, reason: sessionId, confidence: 'high', ...(device === undefined ? {} : { device }) });
+  const run = { state: 'done', prompt: 'x', queries: [], results: [hit('here'), hit('shared', 'd1'), hit('secret', 'd2')], error: null, startedAt: 1 };
+  expect(agentHitsFor(run, (device) => device === 'd1')).toEqual({ ...run, results: [hit('here'), hit('shared', 'd1')] });
+  expect(agentHitsFor({ results: 'secret' }, () => true)).toMatchObject({ state: 'idle', results: [] });
+});
+
+test('a phone with the default shares gets a small view with only the PCs that let it see their Sessions, and nothing that helps to pair, to reach, or to change a Device', () => {
+  const pc = (deviceId: string, name: string, more: Partial<DeviceView> = {}): DeviceView => ({ deviceId, name, icon: 'laptop', color: '#5b8def', kind: 'pc', origin: 'https://secret.demo-net.ts.net:47811', state: 'trusted', online: true, lastSeen: 5, version: '0.8.0', addedAt: 7, addedBy: 'secret-by', shares: sharesFor('pc', {}, null), custom: { git: false }, sessions: 9, trustsThis: true, ...more });
+  const view: DevicesView = {
+    self: { deviceId: 'd0', name: 'desk-pc', icon: 'desktop', color: '#5b8def', kind: 'pc', origin: 'https://secret.demo-net.ts.net:47811' },
+    devices: [pc('d1', 'travel-laptop'), pc('d2', 'secret-pc'), pc('d3', 'secret-new', { state: 'pending' }), pc('d4', 'secret-phone', { kind: 'phone' })],
+    link: { enabled: true, state: 'on', error: null, origin: 'https://secret.demo-net.ts.net:47811', note: 'secret note' },
+    offer: { code: 'SECRET', kind: 'pc', expires: 1, phoneUrl: null },
+    tailnet: { installed: true, running: true, https: true, self: { name: 'secret', host: 'secret' }, peers: [], problem: null },
+  };
+  const phone = { view: () => ({}) as never, shares: () => sharesFor('phone', {}, null) };
+  const joins = [{ device: 'd1', project: 'C:\\work\\demo', joined: null }, { device: 'd2', project: 'C:\\work\\secret', joined: null }];
+  const sees = (device: string) => device !== 'd2';
+  const small = outgoing({ type: 'devices', ...view }, phone, () => true, sees);
+  expect(small).toMatchObject({ type: 'devices', small: true, offer: null, self: { name: 'desk-pc' }, devices: [{ deviceId: 'd1', name: 'travel-laptop', icon: 'laptop', color: '#5b8def', online: true }] });
+  expect(small).toHaveProperty('devices.length', 1);
+  expect(JSON.stringify([small, outgoing({ type: 'project-joins', joins }, phone, () => true, sees), outgoing({ type: 'snapshot', asks: {}, projectJoins: joins } as never, phone, () => true, sees)])).not.toMatch(/secret/i);
+  const manager = { view: () => ({}) as never, shares: () => sharesFor('phone', {}, { devices: true }) };
+  expect(outgoing({ type: 'devices', ...view }, manager, () => true, sees)).toMatchObject({ offer: null, devices: [{}, {}, {}, {}] });
+  expect(outgoing({ type: 'devices', ...view }, { ...phone, shares: () => sharesFor('phone', {}, { sessions: false }) }, () => true, sees)).toBeNull();
 });
 
 test('a refusal names the share with its label, and a thing that no share allows keeps its own text', () => {

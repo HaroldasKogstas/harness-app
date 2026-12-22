@@ -10,6 +10,7 @@ import { magnet } from './glyph-scenes/magnet.ts';
 import { storm } from './glyph-scenes/storm.ts';
 import { lava } from './glyph-scenes/lava.ts';
 import { onFrame } from './frames.ts';
+import { directGl, type GlSurface } from './gl-calls.ts';
 
 const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const CELL: readonly [number, number] = [8.5, 17];
@@ -205,10 +206,11 @@ export type WaterOptions = {
   small?: boolean;
   dim?: number;
   onShown?: ((listener: (shown: boolean) => void) => () => void) | undefined;
+  open?: (canvas: HTMLCanvasElement) => GlSurface | null;
 };
 
 type Pixels = { width: number; height: number; data: Uint8Array };
-type Atlas = { canvas: HTMLCanvasElement; ramp: number[] };
+type Atlas = { pixels: ImageData; ramp: number[] };
 
 const sheetPixels = new Map<string, Pixels>();
 const atlases = new Map<string, Atlas>();
@@ -228,19 +230,15 @@ function readSheet(image: HTMLImageElement): Pixels | null {
   return { width, height, data };
 }
 
-const fitCanvas = (canvas: HTMLCanvasElement, device: number): void => {
-  const width = Math.round(canvas.clientWidth * device);
-  const height = Math.round(canvas.clientHeight * device);
-  if (canvas.width !== width) canvas.width = width;
-  if (canvas.height !== height) canvas.height = height;
-};
+const pixelsOf = (canvas: HTMLCanvasElement, device: number): [number, number] => [Math.round(canvas.clientWidth * device), Math.round(canvas.clientHeight * device)];
 
-export function startWater(canvas: HTMLCanvasElement, { still = false, ring = false, look: asked = 'waves-2', video, fit = 'fill', small = false, dim = 1, onShown }: WaterOptions = {}): () => void {
+export function startWater(canvas: HTMLCanvasElement, { still = false, ring = false, look: asked = 'waves-2', video, fit = 'fill', small = false, dim = 1, onShown, open = directGl }: WaterOptions = {}): () => void {
   const host = canvas.parentElement;
-  if (typeof WebGLRenderingContext === 'undefined') return () => {};
-  if (canvas.clientWidth > 0 && canvas.clientHeight > 0) fitCanvas(canvas, (canvas.getBoundingClientRect().width / canvas.clientWidth) * (window.devicePixelRatio || 1));
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' });
-  if (gl === null || host === null) return () => {};
+  if (host === null || typeof WebGLRenderingContext === 'undefined') return () => {};
+  if (canvas.clientWidth > 0 && canvas.clientHeight > 0) [canvas.width, canvas.height] = pixelsOf(canvas, (canvas.getBoundingClientRect().width / canvas.clientWidth) * (window.devicePixelRatio || 1));
+  const surface = open(canvas);
+  if (surface === null) return () => {};
+  const { gl } = surface;
   const look: GlyphLook = asked === 'whiplash' && video === undefined ? 'waves-2' : asked;
   const waves = look === 'waves-1' || look === 'waves-2' || look === 'whiplash';
   const usesVideo = look === 'whiplash' || look === 'video';
@@ -263,6 +261,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   let frame: WebGLFramebuffer | null = null;
   let width = 0;
   let height = 0;
+  let full: [number, number] = [0, 0];
   let pixels = 0;
   let cols = 1;
   let rows = 1;
@@ -294,6 +293,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
       gl.attachShader(program, shader);
       gl.deleteShader(shader);
     }
+    gl.bindAttribLocation(program, 0, 'pos');
     gl.linkProgram(program);
     if (gl.getProgramParameter(program, gl.LINK_STATUS) !== true) throw new Error(gl.getProgramInfoLog(program) ?? 'Link error');
     return { program, uniforms: new Map() };
@@ -350,7 +350,8 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
       write(String.fromCharCode(code), RAMP_TILE + index);
       return RAMP_TILE + index + 1;
     });
-    return { canvas: atlas, ramp: levelTiles };
+    paint.setTransform(1, 0, 0, 1, 0, 0);
+    return { pixels: paint.getImageData(0, 0, atlas.width, atlas.height), ramp: levelTiles };
   };
   const buildAtlas = (ratio: number): void => {
     const key = `${ratio}|${k}|${font}|${document.fonts.status}`;
@@ -361,7 +362,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     for (const old of [...atlases.keys()].slice(0, -mostAtlases)) atlases.delete(old);
     ramp = atlas.ramp;
     gl.bindTexture(gl.TEXTURE_2D, atlasTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.pixels);
   };
   const uploadSheet = (): void => {
     if (!usesVideo || video === undefined) return;
@@ -402,7 +403,8 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     width = w;
     height = h;
     pixels = device;
-    fitCanvas(canvas, device);
+    full = pixelsOf(canvas, device);
+    surface.size(...full);
     cols = Math.ceil(w / cellSize[0]);
     rows = Math.ceil(h / cellSize[1]);
     gl.bindTexture(gl.TEXTURE_2D, fieldTexture);
@@ -420,9 +422,8 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   const bind = (target: Program): void => {
     gl.useProgram(target.program);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    const at = gl.getAttribLocation(target.program, 'pos');
-    gl.enableVertexAttribArray(at);
-    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   };
   const bindVideo = (target: Program, start: number): void => {
     if (video === undefined) return;
@@ -466,18 +467,18 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   };
   const render = (dt = 0): void => {
-    if (lost || draw === null || !resize()) return;
+    if (lost || draw === null || surface.behind(() => render()) || !resize()) return;
     renderField(dt);
     bind(draw);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.viewport(0, 0, ...full);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, fieldTexture);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, atlasTexture);
     gl.uniform1i(uniform(draw, 'field'), 0);
     gl.uniform1i(uniform(draw, 'atlas'), 1);
-    gl.uniform2f(uniform(draw, 'res'), canvas.width, canvas.height);
+    gl.uniform2f(uniform(draw, 'res'), ...full);
     gl.uniform2f(uniform(draw, 'size'), width, height);
     gl.uniform2f(uniform(draw, 'grid'), cols, rows);
     gl.uniform2f(uniform(draw, 'cell'), cellSize[0], cellSize[1]);
@@ -652,6 +653,6 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     canvas.removeEventListener('webglcontextlost', lose);
     canvas.removeEventListener('webglcontextrestored', restore);
     sheetImage?.removeEventListener('load', loaded);
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    surface.end();
   };
 }

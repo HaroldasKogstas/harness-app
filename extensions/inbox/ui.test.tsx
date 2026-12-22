@@ -7,7 +7,16 @@ import definition, { dayLabel, openAt } from './ui.tsx';
 
 afterEach(cleanup);
 
+const noPeers: never[] = [];
+const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [] };
+
 const parts = {
+  usePeerDevices: () => noPeers,
+  usePeerProjects: () => ownProjects,
+  usePeerData: () => noPeers,
+  usePeerCall: () => noPeers,
+  DeviceFilter: () => null,
+  DeviceLines: () => null,
   Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
   BusyButton: ({ busy, busyText, children, onClick, disabled, ...rest }: BusyButtonProps) => (
     <button type="button" {...rest} disabled={disabled === true || busy === true} onClick={(event) => void onClick?.(event)}>

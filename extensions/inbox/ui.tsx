@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { clock, defineUi, fullTime, sameDay, stamp, type OpenAt, type PageProps, type SelectOption } from '@harness/extension-api';
+import { clock, defineUi, fullTime, sameDay, stamp, type ListSort, type OpenAt, type PageProps, type PeerAnswer, type SelectOption } from '@harness/extension-api';
+import { mergeLists, type Merged, type PlacedRow } from './merge.ts';
 import { catchUpMs, createAlertQueue, notifies, soundDecision } from './alerts.ts';
-import { audioTypes, blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, PageState, shared, soundKinds, type Alert, type AlertResult, type BuiltInSound, type Kind, type List, type Marked, type Row, type SoundKind } from './shared.ts';
+import { audioTypes, blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, PageState, peerNotice, shared, soundKinds, waitKinds, type Alert, type AlertResult, type BuiltInSound, type Kind, type List, type Marked, type Row, type SoundKind } from './shared.ts';
 
 const kindViews: Record<Kind, { glyph: string; color: string }> = {
   permission: { glyph: '!', color: 'text-acc' },
@@ -63,6 +64,8 @@ function moveFocus(event: KeyboardEvent<HTMLElement>): void {
   rows[to]?.focus();
 }
 
+const rowKey = (row: PlacedRow): string => `${row.device ?? ''}:${row.id}`;
+
 const randomPick = ':random';
 
 const choosePick = ':choose';
@@ -83,21 +86,70 @@ export default defineUi(shared, (api) => {
     else api.openPath(place);
   }
 
-  function open(row: Row, newTab: boolean): void {
+  const markCopies = (row: PlacedRow, read: boolean): Promise<unknown> => Promise.all(row.copies.map(({ device, id }) => api.call('markEvent', { id, read }, { device })));
+
+  function open(row: PlacedRow, newTab: boolean): void {
     if (row.sessionId === null) {
       if (row.kind === 'harness') {
-        if (row.target !== null) openPlace(row.target);
+        if (row.target === null) return;
+        if (row.device === null || /^https?:\/\//.test(row.target)) openPlace(row.target);
+        else api.openRemote(row.device, null);
         return;
       }
-      void api.call('markEvent', { id: row.id, read: true });
+      void markCopies(row, true);
       void api.runCommand('stats.open');
       return;
     }
     const at = openAt(row);
-    api.openSession(row.sessionId, at === undefined ? { newTab } : { newTab, at });
+    api.openSession(row.sessionId, { newTab, ...(at === undefined ? {} : { at }), ...(row.device === null ? {} : { device: row.device }) });
   }
 
-  function EventRow({ row, inBlock, dated = false }: { row: Row; inBlock: boolean; dated?: boolean }) {
+  let peerLists = { key: '', lists: new Map<string, List>() };
+
+  const own = { home: (project: { path: string; name: string }) => project };
+
+  function useLists(filters: Filters, limit: number, sort: ListSort | null): { list: Merged | null; answered: { key: string; limit: number } | null; problem: string | null; answers: ReadonlyArray<PeerAnswer<unknown>> } {
+    const changes = api.useData('changes');
+    const [list, setList] = useState<List | null>(null);
+    const [answered, setAnswered] = useState<{ key: string; limit: number } | null>(null);
+    const [problem, setProblem] = useState<string | null>(null);
+    const key = JSON.stringify([filters, sort]);
+    useEffect(() => {
+      let current = true;
+      api.call('list', { filters, limit, sort }).then(
+        (next) => {
+          if (!current) return;
+          setProblem(null);
+          setList(next);
+          setAnswered({ key, limit });
+        },
+        (error: unknown) => {
+          if (!current) return;
+          setProblem(`The events could not be read: ${error instanceof Error ? error.message : String(error)}`);
+          setList((old) => old ?? { waiting: [], list: [], more: false, projects: [] });
+          setAnswered({ key, limit });
+        },
+      );
+      return () => {
+        current = false;
+      };
+    }, [key, limit, changes]);
+    const peers = api.usePeerDevices();
+    const projects = api.usePeerProjects();
+    const lists = api.usePeerData('view', peers, (device) => JSON.stringify({ filters: { ...filters, offProjects: projects.folders(device, filters.offProjects) }, limit, sort }));
+    const merged = useMemo(() => {
+      if (peerLists.key !== key) peerLists = { key, lists: new Map() };
+      const theirs = lists.flatMap((answer) => {
+        if (answer.state === 'ok') peerLists.lists.set(answer.device, answer.value);
+        const value = answer.state === 'missing' ? undefined : peerLists.lists.get(answer.device);
+        return value === undefined ? [] : [{ device: answer.device, list: value, home: (project: { path: string; name: string }) => projects.home(answer.device, project) }];
+      });
+      return list === null ? null : mergeLists([{ device: null, list, ...own }, ...theirs], limit, sort);
+    }, [list, lists, limit, key, projects]);
+    return { list: merged, answered, problem, answers: lists };
+  }
+
+  function EventRow({ row, inBlock, dated = false }: { row: PlacedRow; inBlock: boolean; dated?: boolean }) {
     const kind = kindViews[row.kind];
     const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
     api.usePopup(menu === null ? null : () => setMenu(null));
@@ -105,10 +157,11 @@ export default defineUi(shared, (api) => {
     const mark = (event: MouseEvent, action: 'read' | 'unread' | 'completed'): Promise<unknown> => {
       event.stopPropagation();
       setMenu(null);
-      if (sessionId === null) return api.call('markEvent', { id: row.id, read: action === 'read' });
-      return api.call('mark', { sessionId, action });
+      if (sessionId === null) return markCopies(row, action === 'read');
+      return api.call('mark', { sessionId, action }, { device: row.device });
     };
     const markable = sessionId !== null || row.kind === 'limit';
+    const hasPeers = api.usePeerDevices().length > 0;
     return (
       <li
         data-testid="inbox-row"
@@ -126,7 +179,7 @@ export default defineUi(shared, (api) => {
         }}
         onContextMenu={(event) => {
           event.preventDefault();
-          if (sessionId !== null) api.openSessionMenu(sessionId, { x: event.clientX, y: event.clientY });
+          if (sessionId !== null) api.openSessionMenu(sessionId, { x: event.clientX, y: event.clientY }, { device: row.device });
           else if (row.kind === 'limit') setMenu({ x: event.clientX, y: event.clientY });
         }}
         className={`group flex min-h-[42px] cursor-default items-center gap-3 rounded-md px-3 py-1.5 hover:bg-hover ${row.unread ? 'font-semibold' : ''}`}
@@ -135,6 +188,7 @@ export default defineUi(shared, (api) => {
         <span role="img" aria-label={kindNames[row.kind]} title={kindNames[row.kind]} className={`w-4 flex-none text-center font-mono ${kind.color}`}>
           {kind.glyph}
         </span>
+        {hasPeers && <span className="flex w-3 flex-none">{row.device !== null && <api.DeviceIcon device={row.device} />}</span>}
         <span title={fullTime(row.at)} className={`${dated ? 'w-24 whitespace-nowrap' : 'w-10'} flex-none font-mono text-[11.5px] text-faint`}>
           {dated ? stamp(row.at) : clock(row.at)}
         </span>
@@ -172,6 +226,7 @@ export default defineUi(shared, (api) => {
             className="flex-none text-acc2 hover:underline"
             onClick={(event) => {
               event.stopPropagation();
+              if (row.device !== null) return open(row, event.ctrlKey);
               api.openSession(sessionId, { newTab: event.ctrlKey });
               void api.runCommand('diff-review.open', { sessionId, args: row.target ?? '' });
             }}
@@ -192,7 +247,7 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function DayList({ rows, flat }: { rows: readonly Row[]; flat: boolean }) {
+  function DayList({ rows, flat }: { rows: readonly PlacedRow[]; flat: boolean }) {
     const [now, setNow] = useState(Date.now);
     useEffect(() => {
       const timer = setInterval(() => setNow((old) => (sameDay(old, Date.now()) ? old : Date.now())), minuteMs);
@@ -202,11 +257,11 @@ export default defineUi(shared, (api) => {
       return (
         <ul aria-label="Events" className="flex flex-col">
           {rows.map((row) => (
-            <EventRow key={row.id} row={row} inBlock={false} dated />
+            <EventRow key={rowKey(row)} row={row} inBlock={false} dated />
           ))}
         </ul>
       );
-    const days: Array<{ label: string; rows: Row[] }> = [];
+    const days: Array<{ label: string; rows: PlacedRow[] }> = [];
     for (const row of rows) {
       const label = dayLabel(row.at, now);
       if (days.at(-1)?.label === label) days.at(-1)?.rows.push(row);
@@ -221,7 +276,7 @@ export default defineUi(shared, (api) => {
             </h3>
             <ul className="flex flex-col">
               {day.rows.map((row) => (
-                <EventRow key={row.id} row={row} inBlock={false} />
+                <EventRow key={rowKey(row)} row={row} inBlock={false} />
               ))}
             </ul>
           </li>
@@ -231,21 +286,29 @@ export default defineUi(shared, (api) => {
   }
 
   function MarkAll({ size = '' }: { size?: string }) {
-    const [marked, setMarked] = useState<Marked | null>(null);
+    const [marked, setMarked] = useState<ReadonlyArray<Marked & { device: string | null }> | null>(null);
+    const peers = api.usePeerDevices();
+    const places = (): Array<string | null> => [null, ...peers.filter((peer) => peer.online).map((peer) => peer.deviceId)];
+    const markAll = async (): Promise<void> => {
+      const done = await Promise.allSettled(places().map(async (device) => ({ ...(await api.call('markAll', {}, { device })), device })));
+      setMarked(done.flatMap((item) => (item.status === 'fulfilled' ? [item.value] : [])));
+      const failed = done.find((item) => item.status === 'rejected');
+      if (failed !== undefined) throw failed.reason;
+    };
     useEffect(() => {
       if (marked === null) return;
       const timer = setTimeout(() => setMarked(null), undoMs);
       return () => clearTimeout(timer);
     }, [marked]);
-    const count = marked === null ? 0 : marked.sessions.length + marked.events.length;
+    const count = (marked ?? []).reduce((sum, item) => sum + item.sessions.length + item.events.length, 0);
     if (marked !== null && count > 0)
       return (
-        <api.BusyButton className={`btn btn-secondary ${size}`} title={`${count} marked as read. Click to make ${count === 1 ? 'it' : 'them'} unread again.`} onClick={() => api.call('undoMarkAll', marked).then(() => setMarked(null))}>
+        <api.BusyButton className={`btn btn-secondary ${size}`} title={`${count} marked as read. Click to make ${count === 1 ? 'it' : 'them'} unread again.`} onClick={() => Promise.all(marked.map(({ device, ...item }) => api.call('undoMarkAll', item, { device }))).then(() => setMarked(null))}>
           {`Undo: ${count} marked as read`}
         </api.BusyButton>
       );
     return (
-      <api.BusyButton busyText="Marking…" className={`btn btn-secondary ${size}`} onClick={() => api.call('markAll', {}).then(setMarked)}>
+      <api.BusyButton busyText="Marking…" className={`btn btn-secondary ${size}`} onClick={markAll}>
         Mark all as read
       </api.BusyButton>
     );
@@ -253,17 +316,14 @@ export default defineUi(shared, (api) => {
 
   function InboxPage({ state, setState }: PageProps) {
     const last = api.useData('last');
-    const changes = api.useData('changes');
     const filters = filtersOf(state) ?? last ?? defaultFilters;
     const place = PageState.safeParse(state).data ?? null;
     const [limit, setLimit] = useState(place?.limit ?? pageSize);
-    const [list, setList] = useState<List | null>(null);
-    const [answered, setAnswered] = useState<{ key: string; limit: number } | null>(null);
-    const [problem, setProblem] = useState<string | null>(null);
     const projectBox = useRef<HTMLSpanElement>(null);
     const searchBox = api.useSearchBox();
     const sort = api.useListSort('inbox.events');
     const key = JSON.stringify([filters, sort]);
+    const { list, answered, problem, answers } = useLists(filters, limit, sort);
     const scroller = useRef<HTMLDivElement>(null);
     const restored = useRef(false);
     const shownKey = useRef(key);
@@ -294,27 +354,6 @@ export default defineUi(shared, (api) => {
       searchBox({ focus: () => projectBox.current?.querySelector('button')?.focus() });
       return () => searchBox(null);
     }, []);
-
-    useEffect(() => {
-      let current = true;
-      api.call('list', { filters, limit, sort }).then(
-        (next) => {
-          if (!current) return;
-          setProblem(null);
-          setList(next);
-          setAnswered({ key, limit });
-        },
-        (error: unknown) => {
-          if (!current) return;
-          setProblem(`The events could not be read: ${error instanceof Error ? error.message : String(error)}`);
-          setList((old) => old ?? { waiting: [], list: [], more: false, projects: [] });
-          setAnswered({ key, limit });
-        },
-      );
-      return () => {
-        current = false;
-      };
-    }, [key, limit, changes]);
 
     const change = (next: Partial<Filters>): void => {
       const value = { ...filters, ...next };
@@ -367,20 +406,22 @@ export default defineUi(shared, (api) => {
             {problem}
           </p>
         )}
+        <api.DeviceLines answers={answers} missing="events" />
         {list === null && <api.Wait text="Reading the events…" />}
         {list !== null && list.waiting.length > 0 && (
-          <section aria-label="Waiting for you" className="pane flex flex-col gap-1 p-2">
+          <section aria-label="Waiting for you" className="pane flex flex-none flex-col gap-1 p-2">
             <h2 className="type-module-title px-3 py-1">Waiting for you</h2>
             <ul className="flex flex-col">
               {list.waiting.map((row) => (
-                <EventRow key={row.id} row={row} inBlock />
+                <EventRow key={rowKey(row)} row={row} inBlock />
               ))}
             </ul>
           </section>
         )}
         {list !== null && filters.chip !== 'needs-you' && <DayList rows={list.list} flat={sort !== null && sort.by !== 'time'} />}
         {list !== null && answered?.key === key && answered.limit !== limit ? <api.Wait text="Reading more events…" /> : null}
-        {list !== null && answered?.key === key && problem === null && list.waiting.length === 0 && list.list.length === 0 && (
+        {list !== null && answered?.key === key && list.waiting.length === 0 && list.list.length === 0 && answers.some((answer) => answer.state === 'asking') && <api.Wait text="Reading the events…" />}
+        {list !== null && answered?.key === key && problem === null && list.waiting.length === 0 && list.list.length === 0 && !answers.some((answer) => answer.state === 'asking') && (
           <p className="flex items-center gap-3 text-muted">
             {filters.chip === 'needs-you' ? 'Nothing waits for you.' : filters.unread ? 'Nothing unread.' : 'No events.'}
             {narrowed && (
@@ -396,10 +437,10 @@ export default defineUi(shared, (api) => {
 
   const unreadFilters: Filters = { ...defaultFilters, unread: true };
 
-  function PreviewRow({ row, onClose }: { row: Row; onClose(): void }) {
+  function PreviewRow({ row, onClose }: { row: PlacedRow; onClose(): void }) {
     const kind = kindViews[row.kind];
     const sessionId = row.sessionId;
-    const markRead = (): Promise<unknown> => (sessionId === null ? api.call('markEvent', { id: row.id, read: true }) : api.call('mark', { sessionId, action: 'read' }));
+    const markRead = (): Promise<unknown> => (sessionId === null ? markCopies(row, true) : api.call('mark', { sessionId, action: 'read' }, { device: row.device }));
     return (
       <li data-testid="inbox-preview-row" className="flex min-w-0 items-center gap-2 rounded-[3px] px-2 py-1.5 hover:bg-hover">
         <button
@@ -416,7 +457,10 @@ export default defineUi(shared, (api) => {
           </span>
           <span className="flex w-44 min-w-0 flex-none flex-col leading-tight">
             <span className="truncate text-[11px] text-faint">{row.project?.name ?? ''}</span>
-            <span className="truncate text-text">{row.name}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-text">
+              {row.device !== null && <api.DeviceIcon device={row.device} />}
+              <span className="min-w-0 truncate">{row.name}</span>
+            </span>
           </span>
           <span className="flex min-w-0 flex-1 flex-col leading-tight">
             <span className="font-mono text-[11px] text-faint" title={fullTime(row.at)}>
@@ -436,23 +480,7 @@ export default defineUi(shared, (api) => {
   }
 
   function Preview({ onClose }: { onClose(): void }) {
-    const changes = api.useData('changes');
-    const [list, setList] = useState<List | null>(null);
-    const [problem, setProblem] = useState<string | null>(null);
-    useEffect(() => {
-      let current = true;
-      api.call('list', { filters: unreadFilters, limit: pageSize }).then(
-        (next) => {
-          if (!current) return;
-          setProblem(null);
-          setList(next);
-        },
-        (error: unknown) => current && setProblem(`The events could not be read: ${error instanceof Error ? error.message : String(error)}`),
-      );
-      return () => {
-        current = false;
-      };
-    }, [changes]);
+    const { list, problem, answers } = useLists(unreadFilters, pageSize, null);
     const rows = list === null ? [] : [...list.waiting, ...list.list];
     return (
       <div className="flex w-[540px] max-w-[90vw] min-h-0 flex-col">
@@ -463,11 +491,12 @@ export default defineUi(shared, (api) => {
             {problem}
           </p>
         )}
-        {list !== null && rows.length === 0 && <p className="px-3 py-2 text-muted">Nothing new needs you.</p>}
+        <api.DeviceLines answers={answers} missing="events" className="px-3 pb-1" />
+        {list !== null && rows.length === 0 && problem === null && <p className="px-3 py-2 text-muted">Nothing new needs you.</p>}
         {rows.length > 0 && (
           <ul aria-label="Unread events" className="flex min-h-0 flex-col overflow-y-auto px-1">
             {rows.map((row) => (
-              <PreviewRow key={row.id} row={row} onClose={onClose} />
+              <PreviewRow key={rowKey(row)} row={row} onClose={onClose} />
             ))}
           </ul>
         )}
@@ -599,7 +628,7 @@ export default defineUi(shared, (api) => {
         const queued = result === 'queued' && queue.enqueue(alert.kind, (played) => report(alert, played.result, played.file));
         report(alert, result === 'queued' && !queued ? 'merged' : result);
         if (notifies(alert, (kind) => settings.current.notifications?.[kind] !== false)) {
-          const id = alert.device === undefined ? (alert.sessionId ?? 'limits') : `${alert.device}:${alert.sessionId ?? 'limits'}`;
+          const id = alert.device === undefined ? (alert.sessionId ?? 'limits') : peerNotice(alert.device, alert.sessionId);
           shown.current.set(id, alert);
           api.notify({ id, title: alert.project === null ? alert.name : `${alert.name} · ${alert.project}`, body: alert.text });
         }
@@ -685,7 +714,7 @@ export default defineUi(shared, (api) => {
             Browse…
           </button>
         </api.SettingRow>
-        <api.SettingRow name="Volume" changed={volume !== 100} onReset={() => api.setSetting('volume', undefined)}>
+        <api.SettingRow name="Volume" setting="volume" changed={volume !== 100} onReset={() => api.setSetting('volume', undefined)}>
           <api.Range slow label="Volume" min={0} max={100} value={volume} onChange={(next) => api.setSetting('volume', next)} />
           <span className="w-10 text-muted">{volume}%</span>
           <MuteButton />
@@ -714,6 +743,6 @@ export default defineUi(shared, (api) => {
     background: AlertPlayer,
     windowBackground: MuteLink,
     settings: { title: 'Audio', group: 'app', names: ['Audio', 'Sound folder', 'Volume', 'Sound', 'Built-in sound', 'Random', 'Choose a file', 'Windows notification', 'Play', 'Open folder', 'Mute sounds'], component: SoundSection },
-    pages: [{ id: 'main', title: 'Inbox', component: InboxPage, button: { count: 'unread', preview: Preview }, label: (state: unknown) => chipNames[(filtersOf(state) ?? defaultFilters).chip] }],
+    pages: [{ id: 'main', title: 'Inbox', component: InboxPage, button: { count: 'unread', peerCount: (state) => state.unread === true || (state.state === 'needs-you' && state.viewing !== true && state.waitRead !== true && waitKinds.some((kind) => kind === state.needs?.kind)), preview: Preview }, label: (state: unknown) => chipNames[(filtersOf(state) ?? defaultFilters).chip] }],
   };
 });

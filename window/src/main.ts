@@ -3,6 +3,7 @@ import type net from 'node:net';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, session, shell, systemPreferences, Tray } from 'electron';
 import { appendApply, buildFolder, explorerHelper, readCurrent, startCommand, writeCurrent } from '@harness/protocol/builds';
+import type { WindowFacts } from '@harness/protocol';
 import { parseJson } from '@harness/protocol/files';
 import { loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import { keyMap, keyOf } from '@harness/protocol/keys';
@@ -13,8 +14,9 @@ import { connectHost, readToken, serverReady } from '@harness/protocol/pipe-clie
 import { defaultSettings, defaultWindowZoom, settingsFrom, waterLooks, zoomFactor, type WaterLook } from '@harness/protocol/settings';
 import { emptyTray, taskbarBadge, trayDot, trayTooltip, type TaskbarBadge, type TrayState } from '@harness/protocol/tray';
 import { appUserModelId, startMenuShortcut, toastActivatorClsid } from './identity.ts';
-import { copyText, devArea, devClipboardFile, devExtra, devKeepInside, devNotifyFile, devPlace, devSoundFile, devToggleDevTools, devWindows } from './dev-windows.ts';
+import { copyText, devArea, devClipboardFile, devDialogFile, devExtra, devKeepInside, devNotifyFile, devPlace, devSoundFile, devToggleDevTools, devWindows } from './dev-windows.ts';
 import { activate, createNotifications } from './notifications.ts';
+import { createFaultReport, watchPage, type PageWatch } from './page-watch.ts';
 import { createSessionEnd, holdSessionEnd } from './session-end.ts';
 import { updateItems } from './update-item.ts';
 import { noUpdate, type UpdateState } from '@harness/protocol/update';
@@ -103,6 +105,8 @@ function writeHarnessShortcut(folder: string, dataDir: string, icon: string): { 
   }
 }
 
+const shutdownAskMs = 3000;
+const quitLimitMs = 3000;
 const uiShellMs = 20_000;
 const uiLoadMs = 30_000;
 const uiRetryMs = 1000;
@@ -177,6 +181,7 @@ async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
         log('quit-window');
         quitting = true;
         app.quit();
+        setTimeout(() => app.exit(0), quitLimitMs);
         return;
       }
       if (message.__host === 'restart-window' || message.__host === 'replace-window') {
@@ -273,22 +278,21 @@ function startTray(window: BrowserWindow, log: Log, askShutdown: (kind: 'quit' |
     taskbar.setOverlayIcon(badge === null ? null : badgeImage(badge), badge?.description ?? '');
     taskbarPulse = taskbar.show(state.running > 0, look);
     pulse(trayFrames !== null || taskbarPulse);
-    tray?.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: 'Open Harness', click: actions.showAll },
-        { label: 'New window', click: actions.newWindow },
-        ...(state.needing.length === 0 ? [] : [{ type: 'separator' as const }, ...state.needing.map((item) => ({ label: item.name, click: () => actions.openSession(item.sessionId) }))]),
-        { type: 'separator' },
-        { label: 'Mute sounds', type: 'checkbox', checked: state.muted === true, click: () => window.webContents.send('mute-toggle') },
-        { type: 'separator' },
-        { label: 'Restart', submenu: [{ label: 'Engine server', click: () => toHost({ __host: 'restart', part: 'server' }) }, { label: 'Window', click: () => toHost({ __host: 'restart', part: 'window' }) }] },
-        { label: 'Roll back', click: () => toHost({ __host: 'roll-back' }) },
-        ...updateItems(updateState, () => toHost({ __host: 'update' })),
-        { type: 'separator' },
-        { label: 'Full restart', click: () => askShutdown('restart') },
-        { label: 'Quit Harness', click: () => askShutdown('quit') },
-      ]),
-    );
+    const menu = Menu.buildFromTemplate([
+      { label: 'Open Harness', click: actions.showAll },
+      { label: 'New window', click: actions.newWindow },
+      ...(state.needing.length === 0 ? [] : [{ type: 'separator' as const }, ...state.needing.map((item) => ({ label: item.name, click: () => actions.openSession(item.sessionId) }))]),
+      { type: 'separator' },
+      { label: 'Mute sounds', type: 'checkbox', checked: state.muted === true, click: () => window.webContents.send('mute-toggle') },
+      { type: 'separator' },
+      { label: 'Restart', submenu: [{ label: 'Engine server', click: () => toHost({ __host: 'restart', part: 'server' }) }, { label: 'Window', click: () => toHost({ __host: 'restart', part: 'window' }) }] },
+      { label: 'Roll back', click: () => toHost({ __host: 'roll-back' }) },
+      ...updateItems(updateState, () => toHost({ __host: 'update' })),
+      { type: 'separator' },
+      { label: 'Full restart', click: () => askShutdown('restart') },
+      { label: 'Quit Harness', click: () => askShutdown('quit') },
+    ]);
+    tray?.setContextMenu(menu);
     const facts = JSON.stringify({ running: state.running, needs: state.needs, needing: state.needing.length, muted: state.muted === true, update: updateState.running ? 'running' : updateState.available, overlay: badge?.label ?? null, animation: look ?? 'still', icon: state.running > 0 ? 'running' : 'resting', pulse: trayFrames !== null || taskbarPulse });
     if (facts !== shown) log('tray', JSON.parse(facts) as Record<string, number | boolean | string>);
     shown = facts;
@@ -438,7 +442,7 @@ async function main(): Promise<void> {
     return picked;
   });
   const dialogStub = process.env.HARNESS_DATA_DIR === undefined ? null : path.join(config.dataDir, 'dialog-stub.json');
-  const stubbed = (kind: 'save' | 'open'): string | null | undefined => {
+  const stubbed = (kind: 'save' | 'open' | 'box'): string | null | undefined => {
     if (dialogStub === null || !fs.existsSync(dialogStub)) return undefined;
     const value = (JSON.parse(fs.readFileSync(dialogStub, 'utf8')) as Record<string, unknown>)[kind];
     return typeof value === 'string' ? value : null;
@@ -484,11 +488,54 @@ async function main(): Promise<void> {
   ipcMain.on('away', (event) => {
     event.returnValue = away.away();
   });
+  const askBox = async (win: BrowserWindow, box: { message: string; detail?: string; buttons: [string, string] }, signal: AbortSignal): Promise<boolean> => {
+    if (devDialogFile === null) return (await dialog.showMessageBox(win, { type: 'warning', noLink: true, defaultId: 0, cancelId: 1, signal, ...box })).response === 0;
+    const write = (line: Record<string, unknown>): void => fs.appendFileSync(devDialogFile ?? '', `${JSON.stringify(line)}\n`);
+    write({ action: 'show', ...box });
+    const answer = stubbed('box');
+    if (typeof answer === 'string') return answer === box.buttons[0];
+    if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    write({ action: 'close', message: box.message });
+    return false;
+  };
   const shownNow = (win: BrowserWindow): boolean => win.isVisible() && !win.isMinimized();
   ipcMain.on('shown', (event) => {
     event.returnValue = shownNow(ownerOf(event.sender));
   });
-  const prepare = (win: BrowserWindow): void => {
+  let callServer = (_method: 'GET' | 'POST', _route: string): Promise<Response | null> => Promise.resolve(null);
+  const windowFacts = async (): Promise<WindowFacts | null> => (await callServer('GET', '/window-facts'))?.json().catch(() => null) ?? null;
+  const watches = new Map<BrowserWindow, PageWatch>();
+  const reportFault = createFaultReport({ metrics: () => app.getAppMetrics(), kill: (pid) => process.kill(pid), facts: windowFacts, log });
+  ipcMain.on('page-answer', (event, value: unknown) => watches.get(ownerOf(event.sender))?.answer(value));
+  app.on('child-process-gone', (_event, details) => log('child-process-gone', { ...details }));
+  const watch = (win: BrowserWindow, name: string): void => {
+    const contents = win.webContents;
+    const watched = watchPage({
+      ask: () => {
+        if (!contents.isCrashed()) contents.send('page-ask');
+      },
+      skip: () => quitting || contents.isDevToolsOpened(),
+      inView: () => shownNow(win) && !away.away(),
+      shown: () => shownNow(win),
+      report: (fault, view) => void reportFault({ window: name, pid: contents.getOSProcessId(), stack: async () => contents.mainFrame.collectJavaScriptCallStack(), frozen: () => watched.frozen() }, fault, view),
+      offer: (signal) => askBox(win, { message: 'The Harness window does not respond. Your Sessions go on.', buttons: ['Reload the window', 'Wait'] }, signal),
+      reload() {
+        log('page-reload', { window: name });
+        contents.forcefullyCrashRenderer();
+      },
+      back: (seconds) => log('page-back', { window: name, seconds }),
+    });
+    watches.set(win, watched);
+    contents.on('render-process-gone', watched.leave);
+    win.on('unresponsive', () => log('unresponsive', { window: name }));
+    win.on('responsive', () => log('responsive', { window: name }));
+    win.on('closed', () => {
+      watched.stop();
+      watches.delete(win);
+    });
+  };
+  const prepare = (win: BrowserWindow, name: string): void => {
+    watch(win, name);
     win.webContents.on('console-message', rendererErrors(log));
     const sendShown = (): void => {
       if (!win.isDestroyed()) win.webContents.send('shown', shownNow(win));
@@ -518,7 +565,7 @@ async function main(): Promise<void> {
       if (items.length > 0) Menu.buildFromTemplate(items).popup({ window: win });
     });
   };
-  prepare(window);
+  prepare(window, mainWindow);
   const player = createSoundPlayer({
     devFile: devSoundFile,
     makeWindow: () => {
@@ -593,10 +640,36 @@ async function main(): Promise<void> {
   else if (devWindows) window.showInactive();
   else window.show();
   let pendingShutdown: 'quit' | 'restart' = 'quit';
+  let shutdownTimer: NodeJS.Timeout | undefined;
+  let shutdownBox: AbortController | null = null;
+  const shutdownShown = (): void => {
+    clearTimeout(shutdownTimer);
+    shutdownBox?.abort();
+    shutdownBox = null;
+  };
+  const askWithoutPage = async (kind: 'quit' | 'restart'): Promise<void> => {
+    const facts = await windowFacts();
+    const waits = facts?.shutdown;
+    if (facts !== null && waits == null) return;
+    const busy = waits?.busy.length ?? running;
+    if (busy + (waits?.commands?.length ?? 0) === 0) return;
+    log('shutdown-question', { kind, busy });
+    showWindow(window);
+    const verb = kind === 'quit' ? 'Quit' : 'Restart';
+    const box = (shutdownBox = new AbortController());
+    const work = busy === 0 ? 'A command still runs.' : `${busy === 1 ? '1 Session is' : `${busy} Sessions are`} at work.`;
+    const now = await askBox(window, { message: `${verb} now?`, detail: `The Harness window does not respond. ${work}`, buttons: [`${verb} now`, 'Cancel'] }, box.signal);
+    if (box.signal.aborted) return;
+    shutdownBox = null;
+    const told = await callServer('POST', now ? '/shutdown-now' : '/shutdown-cancel');
+    if (now && told === null) toHost({ __host: kind === 'quit' ? 'quit' : 'full-restart' });
+  };
   const askShutdown = (kind: 'quit' | 'restart'): void => {
     pendingShutdown = kind;
     log('shutdown-asked', { kind });
     toHost({ __host: 'shutdown-wait', kind, quiet: false });
+    shutdownShown();
+    shutdownTimer = setTimeout(() => void askWithoutPage(kind), shutdownAskMs);
   };
   let taskbarOverlay: [Electron.NativeImage | null, string] = [null, ''];
   const windowIcons = new WeakMap<BrowserWindow, AppIcon>();
@@ -630,7 +703,10 @@ async function main(): Promise<void> {
     running = state.running;
     updateTray({ state });
   });
-  ipcMain.on('show-window', (event) => showWindow(ownerOf(event.sender)));
+  ipcMain.on('show-window', (event) => {
+    if (event.sender === window.webContents) shutdownShown();
+    showWindow(ownerOf(event.sender));
+  });
   window.on('query-session-end', (event) => {
     sessionEnd.asked();
     log('query-session-end', { running });
@@ -770,6 +846,7 @@ async function main(): Promise<void> {
   const token = await readToken(config.tokenFile);
   await session.defaultSession.cookies.set({ url: origin, name: 'harness_token', value: token, httpOnly: true, sameSite: 'strict' });
   harnessOrigin = origin;
+  callServer = (method, route) => fetch(`${origin}${route}`, { method, headers: { 'x-harness-token': token }, signal: AbortSignal.timeout(1000) }).then((reply) => (reply.ok ? reply : null), () => null);
   const extraUrl = (id: string): string => `${origin}/?window=${encodeURIComponent(id)}`;
   const presetNames = new Map<string, string>();
   let firstList = true;
@@ -798,7 +875,7 @@ async function main(): Promise<void> {
     const area = devWindows ? devArea(displays, screen.getPrimaryDisplay().id, bounds) : undefined;
     if (area !== undefined) devKeepInside(win, area);
     if (info.preset !== null) presetDetails(win, info.preset);
-    prepare(win);
+    prepare(win, info.id);
     fitBounds(win, bounds);
     if (placed.maximized && !devWindows) maximizeAtShow.add(win);
     windowIcons.set(win, startIcon);
@@ -812,7 +889,9 @@ async function main(): Promise<void> {
       later.now();
       if (quitting || !extras.has(info.id)) return;
       event.preventDefault();
-      if (win.webContents.getURL().startsWith(origin)) win.webContents.send('close-window', null);
+      const frozen = watches.get(win)?.frozen() === true;
+      if (frozen) win.hide();
+      if (!frozen && win.webContents.getURL().startsWith(origin)) win.webContents.send('close-window', null);
       else toMainUi('close-window', info.id);
     });
     const load = (): void => {

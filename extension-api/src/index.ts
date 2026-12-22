@@ -38,7 +38,7 @@ import type { AgentSearch } from '@harness/protocol/agent-search';
 import type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet } from '@harness/protocol/search';
 export { sentFiles, toolSummary } from '@harness/protocol/tools';
 export { colorsVersion, onColors } from '@harness/protocol/color-scheme';
-export { onFrame } from '@harness/protocol/frames';
+export { drawSoon, onFrame } from '@harness/protocol/frames';
 export { AgentSearchHit as AgentSearchHitSchema, AgentSearchRun as AgentSearchRunSchema, idleAgentSearch, type AgentSearch, type AgentSearchHit, type AgentSearchRun } from '@harness/protocol/agent-search';
 export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, formSpans, keyTerms, markParts, rangeBounds, parseQuery, queryTerms, searchKinds, withoutTerms, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
 export type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet };
@@ -49,6 +49,7 @@ export { countsOf, linesOfHunks, parseGitDiff } from '@harness/protocol/diffs';
 export { limitName, modelLabel, resetTime, wholeMinute } from '@harness/protocol/usage';
 export { ago, clock, clockSeconds, day, dayWithYear, fullTime, sameDay, stamp, weekday } from '@harness/protocol/when';
 export { plainMarkdown } from '@harness/protocol/plain';
+export { alertText, noText } from '@harness/protocol/alert-text';
 export { elapsed, took } from '@harness/protocol/took';
 export { sortRows, ListSort, compareText, compareTextLoose, compareTextNatural, type SortValue } from '@harness/protocol/list-sort';
 export { showsInExplorer } from '@harness/protocol/executables';
@@ -131,6 +132,23 @@ export type DeviceSearchList = { results: SearchResult[]; total: number; weak: n
 export type DeviceSearch = { state: 'ok'; list: DeviceSearchList } | { state: 'refused' | 'silent' | 'off' };
 
 export type PeerDevice = { deviceId: string; name: string; online: boolean };
+
+export type OnDevice = { device?: string | null };
+
+export type PeerAnswer<T> = { device: string; name: string } & ({ state: 'asking' } | { state: 'ok'; value: T; late: boolean } | { state: 'missing'; off: boolean; text: string });
+
+export type PeerProjects = { home(device: string, project: { path: string; name: string }): { path: string; name: string; here: boolean }; folders(device: string, paths: readonly string[]): string[] };
+
+export type DeviceChoice = { value: string; here: boolean; peers: readonly PeerDevice[] };
+
+export function deviceChoice(peers: readonly PeerDevice[], value: string | undefined, own: 'all' | 'this'): DeviceChoice {
+  const one = peers.find((peer) => peer.deviceId === value);
+  if (one !== undefined) return { value: one.deviceId, here: false, peers: [one] };
+  const all = value === 'all' || (value !== 'this' && own === 'all');
+  return all ? { value: 'all', here: true, peers } : { value: 'this', here: true, peers: [] };
+}
+
+export const okAnswers = <T>(answers: readonly PeerAnswer<T>[]): Array<{ device: string; name: string; value: T; late: boolean }> => answers.flatMap((answer) => (answer.state === 'ok' ? [answer] : []));
 
 export type Search = {
   list(request: SearchListRequest): Promise<SearchList>;
@@ -343,8 +361,9 @@ export type SystemStats = {
 export type ClaudeAskRequest = { folder: string; prompt: string; input: string };
 export type ClaudeAsk = { ask(request: ClaudeAskRequest): { done: Promise<{ text: string } | { error: string }>; cancel(): void } };
 
-export type PeerAlert = { device: string; deviceName: string; id: number; sessionId: string | null; name: string; project: string | null; kind: 'permission' | 'question' | 'plan' | 'finished' | 'error' | 'limit'; at: number; seen: boolean };
-export type PeerAlerts = { subscribe(listener: (alert: PeerAlert) => void): () => void };
+export type PeerAlert = { device: string; deviceName: string; id: number; sessionId: string | null; name: string; project: string | null; kind: 'permission' | 'question' | 'plan' | 'finished' | 'error' | 'limit'; at: number; seen: boolean; text?: string | undefined };
+export type PeerAlertEnd = { device: string; sessionId: string };
+export type PeerAlerts = { subscribe(listener: (alert: PeerAlert) => void): () => void; subscribeEnds(listener: (end: PeerAlertEnd) => void): () => void };
 
 export type CoreServices = {
   transcripts: TranscriptReader;
@@ -417,13 +436,13 @@ export type ModulePlace = 'sidebar' | 'rail' | 'status-line' | 'new-session';
 export type ModuleSize = { width: 1 | 2; height: 1 | 2 };
 export type ModuleProps = { sessionId: string | null; options?: Readonly<Record<string, string>>; size?: ModuleSize; open?: boolean };
 export type ModuleOption = { id: string; title: string; values: ReadonlyArray<{ id: string; title: string }>; multi?: boolean; default?: string };
-export type ModuleSpec = { id: string; place: ModulePlace; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] };
+export type ModuleSpec = { id: string; place: ModulePlace; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; ofPc?: true; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] };
 export type RailPartHeight = { min: number; max: number; initial?: number };
 export type RailPartSpec = { id: string; title: string; component: ComponentType<ModuleProps>; height?: RailPartHeight };
 export type PageProps = { state: unknown; setState(state: unknown): void };
-export type PageSpec<S = Shared> = { id: string; title: string; component: ComponentType<PageProps>; label?(state: unknown): string | null; button?: { count?: CountData<S>; preview?: ComponentType<{ onClose(): void }> }; keyContext?: Exclude<KeyContext, 'Whole window'>; icon?: AppIcon };
+export type PageSpec<S = Shared> = { id: string; title: string; component: ComponentType<PageProps>; label?(state: unknown): string | null; button?: { count?: CountData<S>; peerCount?(state: SessionState): boolean; preview?: ComponentType<{ onClose(): void }> }; keyContext?: Exclude<KeyContext, 'Whole window'>; icon?: AppIcon };
 export type OpenPageOptions = { state?: unknown; newTab?: boolean };
-export type CommandInput = { sessionId?: string; args?: string };
+export type CommandInput = { sessionId?: string; device?: string; args?: string };
 export type CommandKeys =
   | { keys: readonly Key[]; context: 'Whole window'; terminal?: 'kept' | 'program' }
   | { keys: readonly Key[]; context: Exclude<KeyContext, 'Whole window'>; alone?: true };
@@ -441,7 +460,7 @@ export type NoticeAction = { label: string; run(): unknown };
 export type MenuEntry = { id: string; label: string; off?: string; checked?: boolean; hint?: string; items?: MenuEntry[]; groups?: MenuEntry[][]; heading?: boolean; icon?: ReactNode; icons?: MenuEntry[]; run?(): unknown };
 export type MenuSpec = { groups: MenuEntry[][]; at: { x: number; y: number }; label: string };
 export type PathMenuOptions = { line?: number; sessionId?: string | null; at?: { x: number; y: number }; extra?: MenuEntry[][] };
-export type OpenSessionOptions = { newTab?: boolean; at?: string | OpenAt };
+export type OpenSessionOptions = OnDevice & { newTab?: boolean; at?: string | OpenAt };
 export type ForkOptions = { start?: { kind: 'end' } | { kind: 'prompt' | 'turn' | 'message'; uuid: string }; tab?: 'here' | 'new' | 'none'; title?: string; prompt?: string };
 export type SettingsSectionSpec = { title: string; group?: 'panels' | 'pages' | 'app'; names: readonly string[]; component: ComponentType };
 export type ChatToolView = { id: string; name: string; label: string; argument: string; result: string | null; error: boolean; images: number; subagent: SubagentLane | null };
@@ -493,7 +512,7 @@ export type SelectValue = string | number | boolean | null;
 export type SelectOption<V extends SelectValue = string> = { value: V; label: string; detail?: string; off?: string | null; title?: string; line?: boolean; icon?: ReactNode; pickedIcon?: ReactNode; section?: { id: string; name: string; icon?: ReactNode; note?: ReactNode } };
 export type SelectProps<V extends SelectValue = string> = { label: string; value: V; options: ReadonlyArray<SelectOption<V>>; onChange(value: V): void; disabled?: boolean; title?: string; shown?: ReactNode; listLabel?: string; id?: string; className?: string };
 export type CheckProps = { checked: boolean; onChange(checked: boolean): void; label?: string; disabled?: boolean; name?: string; title?: string; className?: string; children?: ReactNode };
-export type SettingRowProps = { name: string; changed?: boolean; onReset?(): void; note?: ReactNode; children: ReactNode };
+export type SettingRowProps = { name: string; setting?: string; changed?: boolean; onReset?(): void; note?: ReactNode; children: ReactNode };
 export type ColorPickerProps = { title: string; value: string; fallback: string; onChange(value: string): void };
 export type RangeProps = { label: string; value: number; min: number; max: number; step?: number; onChange(value: number): void; slow?: boolean; disabled?: boolean; className?: string };
 export type DateFieldProps = { label: string; value: string; onChange(value: string): void; disabled?: boolean; className?: string };
@@ -522,14 +541,20 @@ export type DiffViewProps = {
   onLineMenu?(line: DiffLine, at: { x: number; y: number }): void;
 };
 
+export type DeviceFilterProps = { value: string; all?: boolean; onChange(value: string): void };
+
+export type DeviceLinesProps = { answers: readonly PeerAnswer<unknown>[]; missing: string; className?: string };
+
 export type ModelChipsProps = { setting: 'agentSearch' };
 
 export type AutoCompactProps = { sessionId: string; look: 'chip' | 'row' };
 
 export type UiApi<S = Shared> = {
   readonly name: string;
-  call<A extends ActionName<S>>(action: A, input: ActionInput<S, A>): Promise<ActionOutput<S, A>>;
+  call<A extends ActionName<S>>(action: A, input: ActionInput<S, A>, on?: OnDevice): Promise<ActionOutput<S, A>>;
   useData<D extends DataName<S>>(data: D, ...session: SessionArgs<S, D>): DataValue<S, D> | undefined;
+  usePeerData<D extends DataName<S>>(data: D, peers: readonly PeerDevice[], key?: string | ((device: string) => string)): ReadonlyArray<PeerAnswer<DataValue<S, D>>>;
+  usePeerCall<A extends ActionName<S>>(action: A, peers: readonly PeerDevice[], input: (device: string) => ActionInput<S, A> | null, round?: (device: string) => number | null): ReadonlyArray<PeerAnswer<ActionOutput<S, A>>>;
   runCommand(name: string, input?: CommandInput): Promise<boolean>;
   hasCommand(name: string): boolean;
   playSound(file: string, volume: number): Promise<boolean>;
@@ -542,11 +567,16 @@ export type UiApi<S = Shared> = {
   openTerminalTab(folder: string, options?: { newTab?: boolean }): void;
   openMenu(menu: MenuSpec): void;
   openSession(sessionId: string, options?: OpenSessionOptions): void;
-  openSessionMenu(sessionId: string, at: { x: number; y: number }): void;
+  openSessionMenu(sessionId: string, at: { x: number; y: number }, on?: OnDevice): void;
   openRemote(device: string, sessionId: string | null): void;
   openRemoteSession(device: string, sessionId: string): void;
+  openRemotePage(device: string, page: string, folder: string): void;
   usePeerDevices(): readonly PeerDevice[];
+  useThisPc(): string;
+  usePeerProjects(): PeerProjects;
   DeviceIcon: ComponentType<{ device: string; className?: string }>;
+  DeviceFilter: ComponentType<DeviceFilterProps>;
+  DeviceLines: ComponentType<DeviceLinesProps>;
   openNewSessionPage(options?: { folder?: string; text?: string; newTab?: boolean }): void;
   fork(sessionId: string, options?: ForkOptions): void;
   renameSession(sessionId: string, name: string): Promise<string | null>;
@@ -569,7 +599,7 @@ export type UiApi<S = Shared> = {
   FitText: ComponentType<FitTextProps>;
   BusyButton: ComponentType<BusyButtonProps>;
   GlyphWater: ComponentType<GlyphWaterProps>;
-  DeleteConfirm: ComponentType<{ plan: DeletePlan | null; onConfirm(): void; onClose(): void }>;
+  DeleteConfirm: ComponentType<{ plan: DeletePlan | null; device?: string | null; onConfirm(): void; onClose(): void }>;
   ProjectFilter: ComponentType<ProjectFilterProps>;
   DateFilter: ComponentType<{ value: DateRange; onChange(value: DateRange): void }>;
   Select<V extends SelectValue>(props: SelectProps<V>): ReactNode;
@@ -607,6 +637,7 @@ export type UiApi<S = Shared> = {
   openPath(path: string, options?: { editor?: boolean; line?: number }): void;
   showInExplorer(path: string): void;
   opensPaths(): boolean;
+  canCall(action: ActionName<S>): boolean;
 };
 
 export type UiDefinition<S extends Shared = Shared> = { shared: S; setup(api: UiApi<S>): UiHalf<S> };

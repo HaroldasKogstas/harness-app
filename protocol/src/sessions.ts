@@ -85,6 +85,8 @@ export type SessionState = {
   lastViewed?: number | null;
   seenAt?: number | null;
   viewing?: boolean;
+  waits?: boolean;
+  waitRead?: boolean;
 };
 
 export const showsRunning = (state: SessionState | undefined): boolean => state?.state === 'running' || (state?.state === 'idle' && state.busy);

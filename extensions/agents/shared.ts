@@ -78,9 +78,9 @@ export const PageState = z.object({ view: z.enum(['flow', 'radar']).default('flo
 export const shared = defineShared({
   about: { title: 'Agents', adds: 'The Agents page, and Flow and Radar in the rail.' },
   data: {
-    flow: { scope: 'all', schema: z.object({ sessions: z.array(FlowSession), at: z.number() }) },
+    flow: { scope: 'all', schema: z.object({ sessions: z.array(FlowSession) }) },
     session: { scope: 'key', schema: FlowSession.nullable() },
-    radar: { scope: 'all', schema: z.object({ blips: z.array(Blip), at: z.number() }) },
+    radar: { scope: 'all', schema: z.object({ blips: z.array(Blip) }) },
     look: { scope: 'key', schema: z.object({ model: z.string().nullable(), effort: z.string().nullable() }).nullable() },
   },
   settings: {

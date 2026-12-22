@@ -73,6 +73,9 @@ export const gitLayoutId = 'data.git.layout';
 const size = z.number().int().positive().nullable();
 
 const railFields = {
+  hidden: z.boolean(),
+  pageHidden: z.boolean(),
+  statusHidden: z.boolean(),
   collapsed: z.array(z.string()),
   width: size,
   sidebarWidth: size,

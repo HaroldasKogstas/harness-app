@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { keyMap } from './keys.ts';
-import { checkEnds, firstOpenOf, followOf, frameOpenOf, hostKeyOf, hostKeys, pageIdOf, pageNameOf, remoteParams, remotePath, remoteSocketClose, remoteWindowName, socketUrl } from './remote-frame.ts';
+import { checkEnds, firstOpenOf, followOf, frameOpenOf, hostKeyOf, hostKeys, pageCommandOf, pageIdOf, pageNameOf, remoteParams, remotePath, remoteSocketClose, remoteTabStateOf, remoteWindowName, socketUrl } from './remote-frame.ts';
 
 test('the remote parameters of a page give the view, and a bad view or ID falls back to the whole window', () => {
   expect(remoteParams('')).toBeNull();
@@ -53,6 +53,7 @@ test('the host takes the Tab, window, zoom, and panel keys of a frame, and in a 
   expect(hostKeyOf(keys, press('KeyF', { ctrlKey: true }), false)).toBeNull();
   expect(hostKeyOf(keys, press('Backquote', { ctrlKey: true }), false)).toBeNull();
   expect(hostKeyOf(keys, press('F2'), false)).toBeNull();
+  expect([hostKeyOf(hostKeys(keyMap, true), press('F2'), false), hostKeyOf(hostKeys(keyMap, true), press('F2'), true)]).toEqual(['F2', null]);
   expect(keys.combos.some((key) => key.includes('Wheel') || key.includes('Mouse'))).toBe(false);
 });
 
@@ -97,7 +98,7 @@ test('the New Session page of a remote window takes a folder of at most 1000 cha
   expect(remoteParams(remotePath('remote:laptop-id:p-new-session', target).slice(1))).toEqual(target);
   expect(remoteParams(`?remote=1&view=page&page=new-session&folder=${'a'.repeat(1001)}`)).toEqual({ view: 'page', page: 'new-session' });
   expect(remoteParams('?remote=1&view=page&page=new-session&folder=')).toEqual({ view: 'page', page: 'new-session' });
-  expect(remoteParams('?remote=1&view=page&page=git&folder=C%3A%5Cwork')).toEqual({ view: 'page', page: 'git' });
+  expect(remoteParams('?remote=1&view=page&page=stats&folder=C%3A%5Cwork')).toEqual({ view: 'page', page: 'stats' });
   const draft = (shown: string) => ({ sessionId: null, page: { id: 'new-session', state: { folder: shown } } });
   expect(firstOpenOf(target, draft(folder))).toBeNull();
   expect(firstOpenOf(target, draft('C:\\work\\other'))).toEqual({ type: 'tab-new-session', folder });
@@ -106,4 +107,12 @@ test('the New Session page of a remote window takes a folder of at most 1000 cha
   expect(followOf(target, draft(folder), false)).toEqual({ armed: true, session: null });
   expect(followOf(target, { sessionId: 's2', page: null }, true)).toEqual({ armed: false, session: 's2' });
   expect(followOf({ view: 'page', page: 'git' }, { sessionId: 's2', page: null }, true)).toEqual({ armed: true, session: null });
+});
+
+test('a click on the Git Module of a Session of another PC opens the Local Changes view there, and another place opens the commits', () => {
+  const target = { view: 'page', page: 'git', session: 's1', at: 'changes' } as const;
+  expect(remoteParams(remotePath('remote:laptop-id:p-git', target).slice(1))).toEqual(target);
+  expect(pageCommandOf(target)).toEqual({ name: 'git.local-changes', sessionId: 's1' });
+  expect(pageCommandOf(remoteParams('?remote=1&view=page&page=git&session=s1&at=other') ?? { view: 'window' })).toEqual({ name: 'git.open-session', sessionId: 's1' });
+  expect(remoteTabStateOf({ device: 'laptop-id', view: 'page', page: 'git', session: 's1', at: 'changes' })).toEqual({ device: 'laptop-id', view: 'page', page: 'git', sessionId: 's1', at: 'changes' });
 });

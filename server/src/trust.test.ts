@@ -42,18 +42,28 @@ test('a folder with project settings or project MCP servers asks, a folder with 
   }
 });
 
-test('the allow rules of a Project count as ignored while Claude Code does not trust the folder, also when the Harness trusts it', () => {
+test('the Harness gives the Engine the allow rules of a Project only when you trusted the Project in the Harness and Claude Code itself does not trust it', () => {
   const configFile = path.join(tmp, '.claude.json');
-  const folder = folderWith('rules', null);
+  const repo = folderWith('rules', null);
+  const worktree = path.join(tmp, 'one');
+  const link = path.join(repo, '.git', 'worktrees', 'one');
+  fs.mkdirSync(link, { recursive: true });
+  fs.writeFileSync(path.join(link, 'commondir'), '../..\n');
+  fs.mkdirSync(path.join(worktree, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${link}\n`);
   const trust = openFolderTrust({ db: store.db, configFile });
-  expect(trust.ignoredRules(folder, folder)).toBe(0);
-  fs.writeFileSync(path.join(folder, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(npm test:*)', 'WebSearch'] } }));
-  fs.writeFileSync(path.join(folder, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(git push:*)'] } }));
-  trust.trust(folder);
-  expect(trust.ignoredRules(folder, folder)).toBe(3);
+  for (const folder of [repo, worktree]) {
+    fs.writeFileSync(path.join(folder, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(git push:*)', 7], deny: ['Bash(rm:*)'] } }));
+    fs.writeFileSync(path.join(folder, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(npm test:*)', 'Bash(git push:*)'] } }));
+    expect(trust.allowRules(folder)).toEqual([]);
+  }
 
-  fs.writeFileSync(configFile, JSON.stringify({ projects: { [slash(folder)]: { hasTrustDialogAccepted: true } } }));
-  expect(trust.ignoredRules(folder, folder)).toBe(0);
+  trust.trust(repo);
+  for (const folder of [repo, worktree]) expect(trust.allowRules(folder)).toEqual(['Bash(git push:*)', 'Bash(npm test:*)']);
+  expect(trust.allowRules(folderWith('other', path.join('.claude', 'settings.json')))).toEqual([]);
+
+  fs.writeFileSync(configFile, JSON.stringify({ projects: { [slash(repo)]: { hasTrustDialogAccepted: true } } }));
+  for (const folder of [repo, worktree]) expect(trust.allowRules(folder)).toEqual([]);
 });
 
 test('no question when .claude.json trusts the folder or its main repo folder, or when the side store trusts the Project, also after a restart', () => {

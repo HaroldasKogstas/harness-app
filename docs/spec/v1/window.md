@@ -85,6 +85,11 @@ The Colors section of the Settings page lays a custom color scheme over the colo
 - Nothing moves all the time. Glows are static. The default spinner does not turn. One exception: the faint currents of the [Glyph water](#glyph-water).
 - An animation runs only when a state changes. It uses only `transform` and `opacity`. One exception: a clickable part (a button, a link, a Tab, a menu row, a list row, a field, a status line slot) also fades its color, fill, border, and glow.
 - **One clock for the live drawings:** the Timeline, the Pulse line, the Map, the Flow, the Radar, and the graphs of the system Modules draw together in the same frame, at most 30 times each second (`onFrame` of the Extension contract). Each frame that changes something makes the window sort all of its layers again. With one loop for each drawing, that ran 110 times each second on a 120 Hz screen, and five Subagents took two CPU cores. The background animation at rest draws in the same frames. When only slow drawings are left, a frame takes along each drawing that has waited for half of its time, so the graphs at rest share their frames.
+- **A canvas draws only in a frame:** a live drawing uses `onFrame`, and a drawing that changes one time uses `drawSoon`, which waits for the next frame of the page. Two draws on one canvas between two frames make the page wait for the graphics process, with no time limit. So one hang of the graphics card stopped the whole page. Now no frame comes during a hang, so nothing draws, and the page answers.
+- **A picture with WebGL draws in a worker:** its start waits for the graphics card also inside a frame. With a card that a game or an AI model uses, that took 1 to 3 s at each start of a Subagent and at each New Session form. The page only records the calls, and the worker runs them on its own canvas (`openGl`), so only the worker waits. The Starting page draws directly, because it has no other work.
+- **Terminal and the graphics card:** a Terminal uses the graphics card only when a short check in the same worker ends within 250 ms. Else this Terminal draws its text without the card.
+- **Late frames:** when the frames come more than 100 ms late for 3 seconds, the graphics card has no time for the window. Then the live drawings go down to 2 frames in a second. After 3 seconds with frames on time, they go back. Each drawing keeps its last picture between two frames, so nothing blinks.
+- **New graphics process:** when Chromium starts its graphics process again, each canvas is empty. The page then draws all of them again (`colorsVersion` of the Extension contract changes, as after a change of the color scheme).
 - **What moves draws on a canvas:** a change of one SVG part at each frame makes the window sort all of its layers, and a change of a canvas does not. So the moving parts of the Map and of the Flow draw on a canvas above and below their still parts. A new part that moves for a long time does the same, or it is a CSS animation of `transform` or `opacity`. An `opacity` animation that is out of view costs the same sort at each frame, so a part that can scroll out of view stops its animation there.
 - **A window that does not show draws nothing:** while the window is minimized or in the tray, the shared clock stops and all CSS animations pause. They go on when the window shows again.
 - **Hover response:** each clickable part responds to the pointer. It fades in at `--hover-in` (120 ms) and out at `--hover-out` (200 ms), and a press takes `--press-in` (60 ms). Three shared looks exist:
@@ -714,7 +719,7 @@ User feedback, 2026-12-22: the form starts a Session on each PC, its lists show 
 5. **A pick on another PC** turns this Tab into the New Session page of that PC ([Remote Tab](remote-window.md#remote-tab)), with the folder and the worktree set. A pick of a Project that this PC also has stays on this PC: the Worktree list is the way to the other PC.
 6. **Your text, your pictures, and your files go along,** and they stay on this PC until the Session starts there ([The Draft of a form](remote-window.md#the-draft-of-a-form)). Back (the Back key or mouse button 4), or "Back to this PC" above the page, shows the form of this PC again, with your changes.
 7. After you send, the Tab follows to the new Session.
-8. **Device icons:** after the New and Continue switch, one icon button for each PC that has Projects in the list: this PC first. User feedback, 2026-12-22: a filter by Device. All are on at first. A click turns one off or on. Ctrl+click shows only that PC. A click on the last one that is on turns all on. The Folder list holds only the Projects of the PCs that are on, and the Worktree list only their sections. With this PC off, a pick of a joined Project goes to its Main folder on the other PC. A Project that you picked before stays picked. An offline PC stays in the row, dim. The choice stays for the next Tab and after a restart (`newSessionDevicesOff`: the PCs that are off, so a new PC shows by itself).
+8. **Device icons:** after the New and Continue switch, one icon button for each PC that has Projects in the list: this PC first. User feedback, 2026-12-22: a filter by Device. All are on at first. A click turns one off or on. Ctrl+click shows only that PC. A click on the last one that is on turns all on. The Folder list holds only the Projects of the PCs that are on, and the Worktree list only their sections. With this PC off, a pick of a joined Project goes to its Main folder on the other PC. A Project that you picked before stays picked. An offline PC stays in the row, dim. The icon of a PC that is off is gray. The choice stays for the next Tab and after a restart (`newSessionDevicesOff`: the PCs that are off, so a new PC shows by itself).
 9. In a remote window and on the phone, there are no Device icons, and the lists hold only the Projects and the worktrees of that PC. In Terminal mode, they hold only this PC.
 
 ### Worktree
@@ -1381,7 +1386,7 @@ The Session rail is the stack of Modules on the right of the chat. It shows fact
 
 ### Environment
 
-1. This PC, with the computer name.
+1. The PC of the Session, with the computer name.
 2. The Project folder, with its path in faint text.
 3. The extra folders.
 4. The branch, with `main worktree` or the name of the worktree in faint text.
@@ -1474,6 +1479,8 @@ Sources: [#20](https://github.com/HaroldasKogstas/Harness/issues/20) (with the c
 ## Agents page
 
 The `agents` Extension gives the Agents page. It shows what all agents do now: the main agent of each live Session and its Subagents. It takes the function of [agent-flow](https://github.com/patoles/agent-flow) in the look of the Harness, with no code of it, and it adds no hook. The boxes and the connectors of the Flow view follow the flow graph of [zoetrope](https://github.com/furkankly/zoetrope).
+
+With another PC paired, the page also shows the live Sessions of the other PCs, each with the icon of its Device ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)).
 
 ### Live Sessions
 

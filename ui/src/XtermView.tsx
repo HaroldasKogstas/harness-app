@@ -10,6 +10,7 @@ import { onColors } from '@harness/protocol/color-scheme';
 import { keyOf } from '@harness/protocol/keys';
 import { terminalLines } from '@harness/protocol/terminal-output';
 import { copyText } from './bridge.ts';
+import { cardIsFast } from './glCanvas.ts';
 import { useKeyPart, type KeyHandlers } from './keys.tsx';
 import { SessionMenu } from './SessionMenu.tsx';
 import type { TerminalOutputs } from './terminalOutputs.ts';
@@ -119,11 +120,16 @@ export function XtermView({ id, outputs, shown, asleep, focus, handlers, onInput
     terminal.unicode.activeVersion = '11';
     terminal.loadAddon(new WebLinksAddon((_event, uri) => openLink(uri)));
     terminal.open(element);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      terminal.loadAddon(webgl);
-    } catch {}
+    let ended = false;
+    void cardIsFast().then((fast) => {
+      if (!fast || ended) return;
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => webgl.dispose());
+        terminal.loadAddon(webgl);
+        if (element.offsetParent !== null) fitting.fit();
+      } catch {}
+    });
     terminal.attachCustomKeyEventHandler((event) => {
       const key = keyOf(event);
       if (event.type !== 'keydown' || key === null) return true;
@@ -176,6 +182,7 @@ export function XtermView({ id, outputs, shown, asleep, focus, handlers, onInput
       input.dispose();
       title.dispose();
       resize.dispose();
+      ended = true;
       terminal.dispose();
       term.current = null;
       search.current = null;

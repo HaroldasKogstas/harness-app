@@ -164,6 +164,24 @@ export function LocalOnly({ device }: { device: string }) {
   return <p data-testid="local-only" className="text-[12px] text-faint">Do this on {device} itself.</p>;
 }
 
+function SmallDevices({ view }: { view: DevicesView }) {
+  return (
+    <div data-testid="devices-small" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
+      <h1 className="text-xl">Devices</h1>
+      <div className="pane flex flex-col gap-3 p-4">
+        {[{ ...view.self, online: true }, ...view.devices].map((device) => (
+          <div key={device.deviceId} className="flex min-w-0 items-center gap-3">
+            <DeviceIcon icon={device.icon} color={device.color} kind={device.kind} seed={device.deviceId} size={30} tile offline={!device.online} />
+            <span className="min-w-0 flex-1 truncate text-text">{device.name}</span>
+            <span className="text-muted">{device.online ? 'Online' : 'Offline'}</span>
+          </div>
+        ))}
+      </div>
+      <p className="max-w-[60ch] text-muted">This Device cannot approve, remove, or rename Devices. To change that, open the Devices page on {view.self.name} and turn on the share Devices for this Device.</p>
+    </div>
+  );
+}
+
 function ThisDevice({ view, ownColor, away, send, request }: { view: DevicesView; ownColor: string | null; away: string | null; send: DeviceSend; request: DeviceRequest }) {
   const self = view.self;
   const update = (change: { name?: string; icon?: string; color?: string | null }): void => void request((id) => ({ type: 'device-update', id, deviceId: 'self', ...change })).catch(() => {});
@@ -455,9 +473,10 @@ export function DevicesPage({ state, shares, ownColor, send, request, onSettings
   const view = state.view;
   const now = useTicker(view?.offer != null, second);
   const slow = useTicker(view !== null, 30 * second);
+  const small = view === null ? state.remote !== null : view.small === true;
   useEffect(() => {
-    send({ type: 'devices-refresh' });
-  }, [send]);
+    if (!small) send({ type: 'devices-refresh' });
+  }, [send, small]);
   if (view === null)
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
@@ -467,6 +486,7 @@ export function DevicesPage({ state, shares, ownColor, send, request, onSettings
         </p>
       </div>
     );
+  if (view.small === true) return <SmallDevices view={view} />;
   const shown = view.devices.filter((device) => device.state !== 'removed').sort((a, b) => Number(b.state === 'pending') - Number(a.state === 'pending') || Number(b.online) - Number(a.online) || compareTextLoose(a.name, b.name));
   const linkOn = view.link.state === 'on';
   const away = awayFrom(state);

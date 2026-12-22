@@ -31,6 +31,15 @@ export function releaseSoon(): void {
   if (current !== null) setTimeout(() => { if (hold === current) releaseKeys(); });
 }
 
+export function takeHeld(): string {
+  if (hold === null) return '';
+  const { keys, timer } = hold;
+  hold = null;
+  clearTimeout(timer);
+  window.removeEventListener('focusin', focused, true);
+  return keys.map((key) => key.key).join('');
+}
+
 export function releaseKeys(): void {
   if (hold === null) return;
   const { keys, timer } = hold;

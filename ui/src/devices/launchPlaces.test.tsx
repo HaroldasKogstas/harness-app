@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { emptyNewSession } from '@harness/protocol/launch';
 import { peerProjectKey, type ProjectHome } from '@harness/protocol/project-join';
 import { LaunchOptions } from '../LaunchOptions.tsx';
-import { launchLists, nextDevicesOff, type PlaceSection } from './launchPlaces.tsx';
+import { DeviceFilter, launchLists, nextDevicesOff, type PlaceSection } from './launchPlaces.tsx';
 import type { PeerPlace, RowDevice, SidebarDevices } from './sidebar.ts';
 
 afterEach(cleanup);
@@ -59,6 +59,16 @@ test('the Device icons filter the Folder list, say where a joined Project starts
   expect(nextDevicesOff(all, ['laptop', 'server'], desk, false)).toEqual([]);
   expect(nextDevicesOff(all, ['server'], laptop, true)).toEqual(['self', 'server']);
   expect(nextDevicesOff(all, ['gone', 'laptop'], server, false)).toEqual(['gone', 'laptop', 'server']);
+});
+
+test('the icon of a Device that is off is gray, never the color of another Device', () => {
+  const green = { ...laptop, color: '#4caf7d' };
+  render(<DeviceFilter lists={{ rows: [], devices: [desk, green], on: new Set([desk.id]) }} onToggle={() => {}} />);
+  const icon = (name: string): string => (screen.getByRole('button', { name }).firstElementChild as HTMLElement).style.color;
+  expect(icon('travel-laptop')).toBe('var(--faint)');
+  cleanup();
+  render(<DeviceFilter lists={{ rows: [], devices: [desk, green], on: new Set([desk.id, green.id]) }} onToggle={() => {}} />);
+  expect(icon('travel-laptop')).toBe('rgb(76, 175, 125)');
 });
 
 test('the Worktree list has a section for each PC, and a pick on another PC names its folder and its worktree', () => {

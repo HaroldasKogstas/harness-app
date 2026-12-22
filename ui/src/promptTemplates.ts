@@ -20,6 +20,15 @@ export function templateError(list: readonly PromptTemplate[], index: number, en
   return nameTaken(name, engine);
 }
 
+export function arrived(list: readonly PromptTemplate[], before: readonly PromptTemplate[], after: readonly PromptTemplate[]): PromptTemplate[] {
+  const kept = list.flatMap((item) => {
+    const old = before.find((other) => other.name === item.name);
+    if (old === undefined || old.text !== item.text) return [item];
+    return after.find((other) => other.name === item.name) ?? [];
+  });
+  return [...kept, ...after.filter((item) => !before.some((other) => other.name === item.name) && !kept.some((other) => other.name === item.name))];
+}
+
 export const templateRows = (list: readonly PromptTemplate[], engine: readonly SlashCommand[]): MenuCommand[] =>
   list
     .filter((item) => templateName.test(item.name) && nameTaken(item.name, engine) === null)

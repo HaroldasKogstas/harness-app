@@ -69,7 +69,7 @@ test('gives the default of each key that settings.json does not give', () => {
     updateCheck: 'day',
     updateCheckAtStart: true,
     extensionSettings: {},
-    devices: { enabled: false, name: null, icon: 'desktop', color: null, shares: {}, promptsFromDevices: true, alertsFromDevices: true, ownView: {} },
+    devices: { enabled: false, name: null, icon: 'desktop', color: null, shares: {}, promptsFromDevices: true, alertsFromDevices: true, agentsReach: true, sync: {}, ownView: {} },
     devicePort: 47810,
   });
 });

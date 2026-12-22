@@ -380,6 +380,11 @@ public class MainActivity extends Activity {
         public void reenter() {
             runOnUiThread(MainActivity.this::reenterFromPage);
         }
+
+        @JavascriptInterface
+        public boolean knows(String origin) {
+            return origin != null && origins.contains(origin);
+        }
     }
 
     private void reenterFromPage() {

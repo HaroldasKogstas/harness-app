@@ -21,3 +21,4 @@ The request of the user starts at the first word that sets none of these.
 2. Each Agent call names the model above and an effort that is not below the least effort above. Use a named agent type, such as `general-purpose` or `Explore`: a `fork` keeps your own model and effort.
 3. Use the count of subagents that the user wants. When the request needs fewer or more subagents, use the count that it needs, and tell the user why in one sentence. More work for a subagent goes to the same subagent with SendMessage: it keeps its context, and it counts once.
 4. Subagents that run at the same time change different files.
+5. When a part needs the files or the programs of another PC of the user, give it to a Session there with `mcp__harness__new_session` (`device`, `notify`), or with `send_prompt` to a Session that already knows the work. It counts as one subagent.

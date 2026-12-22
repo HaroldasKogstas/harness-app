@@ -12,6 +12,7 @@ export const AgentSearchHit = z.object({
   quote: z.string().nullable(),
   reason: z.string(),
   confidence: z.enum(confidences),
+  device: z.string().optional(),
 });
 
 export type AgentSearchHit = z.infer<typeof AgentSearchHit>;

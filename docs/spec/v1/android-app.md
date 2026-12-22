@@ -106,6 +106,8 @@ Each time you open the app, it asks the PC that it shows for its other PCs one t
 - **Add** checks the other PC first: its hello has the Device ID of the card, and it gives a ticket to the phone. Then the app stores it, and the menu has "Switch to travel-laptop". The new PC gets the files switch of the PC that told it, and the question says so.
 - When the other PC does not trust the phone yet, the app says: "Approve this phone on travel-laptop: Devices page, card of this phone, Approve." It asks again when you open the app the next time, also when Android kept the app in the background.
 
+- **The page asks the app:** `HarnessPhone.knows(origin)` tells the page if the app knows a PC. When it does not, a remote Tab of that PC says how to add it ([Devices](devices.md#what-a-device-with-no-devices-share-sees)).
+
 ## The phone paths of the PC
 
 `server/src/devices/phone.ts` serves these paths of the device listener with no proof. They give nothing but the app and its version.

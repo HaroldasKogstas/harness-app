@@ -152,6 +152,7 @@ export function pathsOf(message: ClientMessage): MessagePaths {
       inner: valuesOf(message.input, own(own(extensionInnerFields, message.extension) ?? {}, message.action) ?? []),
     };
   }
+  if (message.type === 'agent-call') return { read: [], place: valuesOf(message.input, ['folder', 'project', 'target']).filter((value) => /^[A-Za-z]:|[\\/]/.test(value.trim())), repos: [], urls: [], inner: [] };
   if (message.type === 'ext-watch') {
     const key = message.sessionId;
     const keyed = own(extensionRepoFields, message.extension)?.watchKey === true && key !== undefined && key !== '' && !idForm.test(key);

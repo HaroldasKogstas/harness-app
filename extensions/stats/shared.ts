@@ -28,6 +28,7 @@ export const Choices = z.object({
   stackBy: z.enum(stacks),
   measure: z.enum(['tokens', 'cost']),
   words: WordChoices.optional(),
+  device: z.string().max(100).optional(),
 });
 
 export type Choices = z.infer<typeof Choices>;
@@ -93,6 +94,7 @@ export const Stats = z.object({
     costliestSession: session.extend({ cost: z.number() }).nullable(),
   }),
   limitHistory: z.array(z.object({ limit: z.string(), name: z.string(), end: z.number(), percent: z.number() })),
+  weights: z.object({ context: z.number(), replies: z.number(), hours: z.array(z.number()).length(24) }).optional(),
 });
 
 export type Stats = z.infer<typeof Stats>;

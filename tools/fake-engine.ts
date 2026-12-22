@@ -131,6 +131,8 @@ function sideAnswer(line: Line): void {
 function answer(line: Line): void {
   if (line.type === 'control_request') {
     if (subtypeOf(line) === 'side_question') return sideAnswer(line);
+    const model = subtypeOf(line) === 'set_model' ? (line.request as Line).model : undefined;
+    if (model !== undefined && fs.existsSync(path.join(claudeDir as string, `fake-no-model-${String(model)}`))) return write({ type: 'control_response', response: { subtype: 'error', request_id: line.request_id, error: `Model '${String(model)}' not found` } });
     if (subtypeOf(line) === 'rewind_files') fs.appendFileSync(path.join(claudeDir as string, 'fake-rewinds.jsonl'), `${JSON.stringify(line.request)}\n`);
     const recorded = subtypeOf(line) === 'rewind_files' ? { canRewind: true, filesChanged: [] } : subtypeOf(line) === 'initialize' ? { ...(((initRecord?.line.response as Line | undefined)?.response as Line | undefined) ?? {}), models: engineModels } : subtypeOf(line) === 'get_context_usage' ? contextUsage() : subtypeOf(line) === 'mcp_status' ? mcpStatus() : subtypeOf(line) === 'get_task_output' ? taskOutput() : {};
     const redelivery = subtypeOf(line) === 'initialize' ? { pending_permission_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'can_use_tool'), pending_user_dialog_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'request_user_dialog'), pending_elicitation_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'elicitation') } : {};

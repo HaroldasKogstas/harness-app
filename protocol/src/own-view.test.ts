@@ -24,7 +24,7 @@ test('only the settings that the server or the work needs stay shared', () => {
   const ids = ownItems.map((item) => item.id);
   expect(ids).toContain('extensionSettings.pulse-line.lines');
   expect(ids).toContain('extensionSettings.git.diffLayout');
-  for (const id of ['extensionSettings.git.autoFetch', 'extensionSettings.git.commitOrder', 'extensionSettings.inbox.volume', 'extensionSettings.stats.monthlyPlanFee', 'rail.hidden', 'rail.sidebarHidden']) expect(ids).not.toContain(id);
+  for (const id of ['extensionSettings.git.autoFetch', 'extensionSettings.git.commitOrder', 'extensionSettings.inbox.volume', 'extensionSettings.stats.monthlyPlanFee', 'rail.sidebarHidden']) expect(ids).not.toContain(id);
 });
 
 test('a missing switch means own, and only the switches that are off are kept', () => {
@@ -34,19 +34,19 @@ test('a missing switch means own, and only the switches that are off are kept', 
 });
 
 test('the check drops each key that is no view key, that its group does not hold, or that does not parse', () => {
-  const raw = { zoom: 125, tabDesign: 'from-the-future', newKeyOfALaterVersion: 1, 'rail.width': 500, 'rail.hidden': true, 'rail.heights': { info: 'tall' }, railTree: null, defaultPermissionMode: 'bypassPermissions', riderPath: 'C:\\work\\demo\\tool.exe', devices: { enabled: true }, extensionSettings: {}, 'extensionSettings.git.autoFetch': true, 'extensionSettings.git.externalDiffTools': [], 'extensionSettings.git.layout': 'side-by-side', 'terminal.height': 'high' };
+  const raw = { zoom: 125, tabDesign: 'from-the-future', newKeyOfALaterVersion: 1, 'rail.width': 500, 'rail.sidebarHidden': true, 'rail.heights': { info: 'tall' }, railTree: null, defaultPermissionMode: 'bypassPermissions', riderPath: 'C:\\work\\demo\\tool.exe', devices: { enabled: true }, extensionSettings: {}, 'extensionSettings.git.autoFetch': true, 'extensionSettings.git.externalDiffTools': [], 'extensionSettings.git.layout': 'side-by-side', 'terminal.height': 'high' };
   expect(checkedOwn(raw, everything)).toEqual({ zoom: 125, 'rail.width': 500, railTree: null, 'extensionSettings.git.layout': 'side-by-side' });
   expect(checkedOwn(raw, ['git'])).toEqual({ 'extensionSettings.git.layout': 'side-by-side' });
   expect(checkedOwn('text', everything)).toEqual({});
 });
 
-test('the overlay puts the own view over the values of the host and keeps its behavior keys and its hidden flags', () => {
-  const viewer = ownValuesOf({ settings: settingsWith({ tabDesign: 'edge', statusLine: ['a'], extensionSettings: { git: { layout: 'side-by-side', autoFetch: false } } }), rail: { ...rail, width: 250, hidden: true }, terminals: { height: 180, fill: false }, layout }, everything);
+test('the overlay puts the own view over the values of the host and keeps its behavior keys and its Sidebar flag', () => {
+  const viewer = ownValuesOf({ settings: settingsWith({ tabDesign: 'edge', statusLine: ['a'], extensionSettings: { git: { layout: 'side-by-side', autoFetch: false } } }), rail: { ...rail, width: 250, hidden: true, statusHidden: true, sidebarHidden: true }, terminals: { height: 180, fill: false }, layout }, everything);
   const host = settingsWith({ tabDesign: 'classic', railTree: { kind: 'leaf', id: 'info' } as never, defaultModel: 'opus', extensionSettings: { git: { layout: 'top-bottom', diffFontSize: 20, autoFetch: true }, inbox: { volume: 30 } } });
   const shown = overlaySettings(host, viewer);
   expect([shown.tabDesign, shown.statusLine, shown.railTree, shown.defaultModel]).toEqual(['edge', ['a'], undefined, 'opus']);
   expect(shown.extensionSettings).toEqual({ git: { layout: 'side-by-side', autoFetch: true }, inbox: { volume: 30 } });
-  expect(overlayRail(rail, viewer)).toEqual({ ...rail, width: 250 });
+  expect(overlayRail(rail, viewer)).toEqual({ ...rail, width: 250, hidden: true, statusHidden: true });
   expect(overlayPicked(['tabDesign', 'defaultModel', 'railTree'], viewer).sort()).toEqual(['defaultModel', 'statusLine', 'tabDesign']);
   expect(overlaySettings(host, checkedOwn(viewer, ['look'])).railTree).toEqual({ kind: 'leaf', id: 'info' });
 });
@@ -63,10 +63,10 @@ test('a change of the extension settings splits: the own keys leave, and the hos
   expect(change({ ...shown.extensionSettings, inbox: { volume: 80 } }, inGroups('git'))?.rest).toEqual({ type: 'settings-change', key: 'extensionSettings', value: { git: { layout: 'top-bottom', autoFetch: true }, inbox: { volume: 80 } } });
 });
 
-test('a rail change keeps the hidden flags for the host, and other messages are no view change', () => {
+test('a rail change keeps the Sidebar flag for the host, and other messages are no view change', () => {
   const settings = settingsWith({});
-  expect(ownChange({ type: 'rail', hidden: false, collapsed: ['info'], width: null }, inGroups('panels'), settings, settings)).toEqual({ values: { 'rail.collapsed': ['info'], 'rail.width': null }, rest: { type: 'rail', hidden: false } });
-  expect(ownChange({ type: 'rail', hidden: true }, inGroups('panels'), settings, settings)).toBeNull();
+  expect(ownChange({ type: 'rail', hidden: true, sidebarHidden: false, collapsed: ['info'], width: null }, inGroups('panels'), settings, settings)).toEqual({ values: { 'rail.hidden': true, 'rail.collapsed': ['info'], 'rail.width': null }, rest: { type: 'rail', sidebarHidden: false } });
+  expect(ownChange({ type: 'rail', sidebarHidden: true }, inGroups('panels'), settings, settings)).toBeNull();
   expect(ownChange({ type: 'rail', width: 300 }, inGroups('look'), settings, settings)).toBeNull();
   expect(ownChange({ type: 'terminal-layout', height: 200 }, inGroups('panels'), settings, settings)).toEqual({ values: { 'terminal.height': 200 }, rest: null });
   expect(ownChange({ type: 'settings-change', key: 'railTree' }, inGroups('panels'), settings, settings)).toEqual({ values: { railTree: null }, rest: null });

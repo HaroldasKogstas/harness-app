@@ -108,6 +108,7 @@ export const sessionTables: SessionTable[] = [
   { table: 'compact_windows', column: 'session_id' },
   { table: 'budgets', column: 'session_id' },
   { table: 'admin_mode', column: 'session_id' },
+  { table: 'agent_waits', column: 'session_id' },
 ];
 
 export function addSessionTables(tables: readonly SessionTable[]): void {

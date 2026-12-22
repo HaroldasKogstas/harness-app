@@ -17,7 +17,9 @@ import { appDataFolder } from './app-data/place.ts';
 import { followAppRewinds } from './app-data/rewinds.ts';
 import { startEngineServer } from './app.ts';
 import { adminStarter, adminTickMs, openAdminMode } from './admin.ts';
-import { findSessions, harnessServer, openToolSessions, quietTools, type AgentToolDeps } from './agent-tools.ts';
+import { findSessions, harnessServer, openToolSessions, quietTools, sendPromptTool, type AgentToolDeps, type FindInput } from './agent-tools.ts';
+import { createAgentDesk } from './agent-desk.ts';
+import { createAgentCalls, createAgentReach, reachTickMs } from './agent-reach.ts';
 import { readBuilds, recordOlderUpdate, watchBuilds } from './builds.ts';
 import { chatRuns, openChats } from './chat/chats.ts';
 import { openContext } from './context.ts';
@@ -61,6 +63,7 @@ import { createCommandList } from './commands.ts';
 import { createCommandFiles } from './command-files.ts';
 import { askEngineCommands, createCommandAsk } from './command-ask.ts';
 import { createHistory } from './history/history.ts';
+import { openChannels } from './devices/channel.ts';
 import { openPeerLink, type PeerLink } from './devices/link/link.ts';
 import { createStashes } from './stashes.ts';
 import { createPromptRecords } from './prompts/prompt-records.ts';
@@ -73,7 +76,7 @@ import { createSessionActions } from './session-actions.ts';
 import { findRider } from './rider.ts';
 import { emptyDiffTemp, openRiderDiff } from './diffs/rider-diff.ts';
 import { createAttachments } from './attachments.ts';
-import { openLaunchStore, sessionLaunch, type LaunchStore } from './launch-store.ts';
+import { openLaunchStore, sessionLaunch } from './launch-store.ts';
 import { announceMs, announcedModels, newModelsMs, openModelList, saveNewest, servedModels } from './models.ts';
 import { createForks, forkLinkReader } from './fork.ts';
 import { createRenames } from './rename.ts';
@@ -85,7 +88,7 @@ import { createSentPrompts, reachedEngine } from './sent-prompts.ts';
 import { createCoreServices, recycleBinOf } from './services.ts';
 import { createPrograms } from './programs.ts';
 import { createClaudeAsk } from './claude-ask.ts';
-import { createAgentSearch } from './agent-search.ts';
+import { agentSearchCaller, createAgentSearch } from './agent-search.ts';
 import { createSession, hasTranscript, toolUseTime } from './session.ts';
 import { createOutput } from './output.ts';
 import { madeNameList, namingChats, openMadeNames } from './sessions/made-names.ts';
@@ -94,6 +97,7 @@ import { watchSettings } from './settings.ts';
 import { openDevices } from './devices/devices.ts';
 import { openPhoneFiles } from './devices/files/files.ts';
 import { createSettingsCopy } from './settings-copy.ts';
+import { openSettingsSync } from './settings-sync.ts';
 import { createTailscale, fakeTailscale } from './devices/tailscale.ts';
 import { openDeviceSearch } from './devices/search.ts';
 import { openDevicePlaces } from './devices/places.ts';
@@ -251,11 +255,11 @@ const output = createOutput();
 const pluginFolder = [harnessPlugin(buildDir), path.join(buildDir, '..', 'plugin')].find((folder) => fs.existsSync(folder));
 const commandFiles = createCommandFiles({ claudeFolder: config.claudeFolder, managedFolder: path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'ClaudeCode'), harnessPlugin: () => pluginFolder });
 const toolSessions = openToolSessions(sideStore.db);
-const agentToolDeps: AgentToolDeps = {
-  start: (input, caller) => server.startSession(input, caller),
-  transcriptOf: (folder, sessionId) => path.join(config.claudeFolder, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`),
-  find: (input) =>
-    findSessions(input, {
+const transcriptOf = (folder: string, sessionId: string): string => path.join(config.claudeFolder, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+const findHere = (input: FindInput, on?: string): Promise<string> =>
+  findSessions(
+    input,
+    {
       search: async (query) => bestFirst(await searchIndex.rank({ ...query, typos: false }), (sessionId) => sessionList.get(sessionId)?.lastActivity ?? null, Date.now()),
       sessions: sessionList,
       sentPrompts: (sessionId) => new Set(sentPrompts.of(sessionId)),
@@ -263,7 +267,10 @@ const agentToolDeps: AgentToolDeps = {
         const progress = searchIndex.progress();
         return progress.building ? `The search index still builds (${progress.done} of ${progress.total} Sessions), so some hits can be missing.` : null;
       },
-    }),
+    },
+    on,
+  );
+const agentToolDeps: Omit<AgentToolDeps, 'reach'> = {
   keepWarm: (input) => keepWarm.request(input),
   keepGoing: (input) => keepGoing.request({ ...input, pid: process.pid }),
   move: (sessionId, target) => {
@@ -320,10 +327,10 @@ const engines = createEngines(({ launch, attach, resume }) =>
     resume: resume?.sessionId,
     hasTranscript: (sessionId) => hasTranscript(config.claudeFolder, sessionId),
     resumeAt: resume === undefined ? undefined : rewindPoints.get(resume.sessionId),
-    allowedTools: resume?.allowedTools,
+    allowedTools: [...(resume?.allowedTools ?? []), ...(launch === undefined ? [] : folderTrust.allowRules(launch.cwd))],
     appendSystemPrompt: settings.current().fileLinkPrompt ? fileLinkPrompt : undefined,
     subagentLimit: settings.current().subagentLimit,
-    ...(settings.current().harnessCommands ? { plugin: pluginFolder, newestFile, tools: { server: (sessionId: string) => harnessServer(agentToolDeps, sessionId), quiet: quietTools } } : {}),
+    ...(settings.current().harnessCommands ? { plugin: pluginFolder, newestFile, tools: { server: (sessionId: string) => harnessServer({ ...agentToolDeps, reach: agentReach }, sessionId), quiet: quietTools } } : {}),
     cut: resume?.cut,
     records,
     onTurnEdge: (sessionId, edge) => {
@@ -342,6 +349,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
     onAccount: (account) => engineFacts.seen(account),
     onShell: (sessionId, command, cwd) => shells.start(sessionId, command, cwd),
     promptNote: (sessionId, text) => [budgets.prompt(sessionId, text), adminMode.note(sessionId, text)].filter((note) => note !== null).join('\n') || null,
+    toolTarget: (tool, input) => (tool === sendPromptTool && typeof input.sessionId === 'string' ? agentReach.nameOf(input.sessionId) : null),
     onContextUsage: (sessionId, usage) => context.record(sessionId, usage),
     compactWindow: (sessionId) => compactWindows.of(sessionId),
     onCut: (sessionId) => {
@@ -394,7 +402,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
     },
   }),
 );
-const queues = createQueues({ store: queueStore, sessions: engines, paused: (sessionId) => shutdown.holds() || states.state(sessionId).limitWait !== undefined });
+const queues = createQueues({ store: queueStore, sessions: engines, paused: (sessionId) => shutdown.holds() || states.state(sessionId).limitWait !== undefined, starts: (sessionId, message) => agentDesk.starts(sessionId, message) });
 let link: ControlLink | null = null;
 let fallbacks: Fallbacks | null = null;
 let uiBuild: number | null = null;
@@ -416,6 +424,7 @@ const shutdown = createShutdown({
   },
   commands: () => terminals.commands(),
   operations: gitOperations,
+  adminOn: () => Object.values(adminMode.views()).some((view) => view.state !== 'ended'),
   toHost: (message) => {
     log('shutdown-done', { message: message.__host });
     void Promise.race([devices.close().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 10_000))]).then(() => link?.send(message));
@@ -461,7 +470,7 @@ const devices = openDevices({ dataDir: config.dataDir, claudeFolder: config.clau
 const sideChat = openSideChat({ db: sideStore.db });
 const sideRun = createSideRun({ enginePath, claudeFolder: config.claudeFolder, spawn: hostSpawner(config.pipeName, token) });
 const claudeAsk = createClaudeAsk({ enginePath, folder: path.join(config.dataDir, 'tmp', 'claude-ask'), spawn: hostSpawner(config.pipeName, token) });
-const agentSearch = createAgentSearch({ enginePath, folder: path.join(config.dataDir, 'tmp', 'agent-search'), spawn: hostSpawner(config.pipeName, token), find: agentToolDeps.find, sessions: sessionList, sentPrompts: (sessionId) => new Set(sentPrompts.of(sessionId)), pick: () => settings.current().agentSearch });
+const agentSearch = createAgentSearch({ enginePath, folder: path.join(config.dataDir, 'tmp', 'agent-search'), spawn: hostSpawner(config.pipeName, token), find: (input) => agentReach.find(input, agentSearchCaller), sessions: sessionList, elsewhere: (sessionId, uuid) => agentReach.hit(sessionId, uuid), sentPrompts: (sessionId) => new Set(sentPrompts.of(sessionId)), pick: () => settings.current().agentSearch });
 const madeNames = openMadeNames({
   db: sideStore.db,
   sessions: sessionList,
@@ -509,7 +518,8 @@ const phoneFiles = openPhoneFiles({ devices, dataDir: config.dataDir, log });
 const projectJoins = openProjectJoins(sideStore.db);
 const projectHomes = createProjectHomes({ sessions: () => sessionList.list(), peers: () => peers.projects(), joins: projectJoins.all });
 devices.subscribe(() => projectJoins.forget((deviceId) => devices.trust.get(deviceId)?.state === 'removed'));
-const peers: PeerLink = openPeerLink({ onRepos: sessionList.onRepos, projectName: (deviceId, project) => projectHomes.of(deviceId, project)?.name ?? null, devices, files: phoneFiles.waits, db: sideStore.db, settings, sessions: sessionList, states: seen, marks, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
+const peers: PeerLink = openPeerLink({ onRepos: sessionList.onRepos, projectName: (deviceId, project) => projectHomes.of(deviceId, project)?.name ?? null, devices, files: phoneFiles.waits, db: sideStore.db, settings, sessions: sessionList, states: seen, lastInput: seen.lastInput, marks, waiting: { of: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0, subscribe: (listener) => engines.subscribe((sessionId) => listener(sessionId)) }, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
+const channels = openChannels({ devices, log });
 const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, reads: usageReads, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
   away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused, lastInput: seen.lastInput },
   elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
@@ -518,7 +528,7 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
   output: { subscribe: output.subscribe },
   liveEvents: { subscribe: seen.subscribeEvents, past: (since) => readPastEvents(path.join(config.claudeFolder, 'projects'), since, [...sentPrompts.all()]) },
   marks: { all: marks.all, guard: marks.guard, set: marks.set, seen: seen.mark, subscribe: marks.subscribe },
-  peerAlerts: { subscribe: peers.subscribeAlerts },
+  peerAlerts: { subscribe: peers.subscribeAlerts, subscribeEnds: peers.subscribeAlertEnds },
   rewindPoint: rewindPoints.get,
   worktrees: { folders: worktreeFolders, made: async () => worktreeRecord.list() },
   harnessData: { sizes: () => harnessDataSizes(config.dataDir) },
@@ -594,6 +604,59 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
   },
   prompts: promptRecords,
 });
+const agentCalls = createAgentCalls(channels);
+const agentDesk = createAgentDesk({
+  db: sideStore.db,
+  own: () => devices.summary(),
+  sessions: sessionList,
+  engine: (sessionId) => engines.get(sessionId),
+  state: (sessionId) => states.state(sessionId),
+  launch: (sessionId) => sessionLaunch(launches, newSessions, sessionId),
+  adminOn: (sessionId) => ['on', 'asking'].includes(adminMode.views()[sessionId]?.state ?? 'ended'),
+  deleted: (sessionId) => deletes.deleted(sessionId),
+  queue: (sessionId) => queueStore.list(sessionId),
+  read: (file) => core.transcripts.readSession(file),
+  find: findHere,
+  start: (input, caller) => server.startSession(input, caller),
+  transcriptOf,
+  prompt: (sessionId, text, id, refusal) => server.promptSession(sessionId, text, id, refusal),
+  ...agentToolDeps,
+});
+const agentReach = createAgentReach({
+  db: sideStore.db,
+  desk: agentDesk,
+  own: () => ({ ...devices.summary(), version: build.version ?? null }),
+  on: () => settings.current().devices.agentsReach,
+  peers: () =>
+    !settings.current().devices.enabled
+      ? []
+      : devices.trust.list().flatMap((device) => (device.state === 'trusted' && device.kind === 'pc' ? [{ deviceId: device.deviceId, name: device.name, version: device.version, agents: peers.agents(device.deviceId), ...peers.list(device.deviceId) }] : [])),
+  call: agentCalls.call,
+  sessions: sessionList.list,
+  states: states.all,
+  factsOf: (sessionId) => {
+    const listed = sessionList.get(sessionId);
+    return { name: listed?.name ?? null, mode: agentDesk.modeOf(sessionId), fromTool: toolSessions.fromTool(sessionId), parent: toolSessions.parent(sessionId), project: listed?.project ?? null };
+  },
+  start: (input, caller) => server.startSession(input, caller),
+  transcriptOf,
+  folderOf: (value) => {
+    const found = moveTargetOf(value, sessionList.list());
+    return 'error' in found || fs.existsSync(found.folder) ? found : { error: 'The folder does not exist on this PC.' };
+  },
+  openTab: (device, sessionId, near) => tabs.openBeside(sessionId, near, { device, view: 'session', sessionId }),
+  tell: (sessionId, text) => {
+    const engine = engines.get(sessionId);
+    const live = engine !== undefined && engine.view().state !== 'stopped';
+    if (deletes.deleted(sessionId) || (!live && !tabs.all().some((tab) => tab.sessionId === sessionId))) return 'drop';
+    const parts = [{ kind: 'text' as const, text }];
+    if (engine?.view().state === 'running') return engine.send(parts, 'steer') ? 'sent' : 'later';
+    if (queues.pending(sessionId) || blockedNow(sessionId) !== null) return 'later';
+    if (live) return engine.send(parts, 'steer') ? 'sent' : 'later';
+    server.resume(sessionId, text, 'harness');
+    return 'sent';
+  },
+});
 const devicePlaces = openDevicePlaces({
   routes: devices.routes,
   trust: devices.trust,
@@ -606,15 +669,8 @@ const devicePlaces = openDevicePlaces({
   log,
 });
 const deviceSearch = openDeviceSearch({ homes: projectHomes, routes: devices.routes, trust: devices.trust, signer: devices.signer, settings: () => settings.current().devices, on: () => devices.link().state === 'on', list: (request) => core.search.list(request), log });
-const launchStore = openLaunchStore(sideStore.db);
-const launches: LaunchStore = {
-  get: launchStore.get,
-  row: launchStore.row,
-  save(sessionId, options) {
-    launchStore.save(sessionId, options);
-    context.changed(sessionId);
-  },
-};
+const launches = openLaunchStore(sideStore.db);
+launches.subscribe((sessionId) => context.changed(sessionId));
 const history = createHistory({ db: sideStore.db, claudeFolder: config.claudeFolder, sessions: sessionList, devices: () => peers.prompts() });
 const newSessions = createNewSessions({ claudeFolder: config.claudeFolder, scratchFolder: config.scratchFolder, sessions: sessionList, models: modelList.get });
 const folderTrust = openFolderTrust({ db: sideStore.db, configFile: claudeConfig });
@@ -857,13 +913,21 @@ remoteControl.subscribe(() => {
 engines.subscribe((sessionId, engine) => {
   if (engine === null || engine.state === 'stopped') remoteControl.ended(sessionId);
 });
+engines.subscribe((sessionId) => queues.recheck(sessionId));
+adminMode.subscribe(() => {
+  for (const sessionId of Object.keys(queues.all())) queues.recheck(sessionId);
+});
 const riderFound = (): string | null => findRider({ programFiles: [process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'], localAppData: process.env.LOCALAPPDATA ?? '' });
 const projectViews = openProjectViews(sideStore.db);
 const extensionHost = startExtensions(extensionEntries, { isOn: (name) => !off.includes(name), core, settings, stores: openExtensionStores(sideStore.db, () => copySideStore(sideStore.db, path.join(config.dataDir, 'side-store-copies'), sideStore.version, log)), log });
 const settingsCopy = createSettingsCopy({ devices, settings, settingsFile: config.settingsFile, version: build.version ?? String(build.number), extensionSchema: (extension, name) => extensionHost.settingSchema?.(extension, name) });
+peers.follow({ keepGoing, keepWarm });
+const settingsSync = openSettingsSync({ db: sideStore.db, settings, self: () => devices.identity().deviceId, extensionSchema: (extension, name) => extensionHost.settingSchema?.(extension, name), log });
+void Promise.resolve(extensionHost.ready).then(() => peers.sync(settingsSync));
 const server = await startEngineServer({
   log,
   devices,
+  agentCall: (call) => agentDesk.serve({ ...call, caller: { ...call.caller, device: devices.trust.get(call.deviceId)?.name ?? call.caller.device } }),
   settingsCopy,
   toolSessions,
   riderFound,
@@ -875,6 +939,7 @@ const server = await startEngineServer({
   engineFacts,
   account: () => readAccount(claudeCli, childEnvironment(process.env, { claudeFolder: config.claudeFolder, defaultClaudeFolder: defaultClaudeFolder(), named: {} })),
   shutdown,
+  system: () => core.system.state().sample,
   shells,
   attachments,
   port: config.port,
@@ -900,6 +965,7 @@ const server = await startEngineServer({
   models: modelList,
   history,
   peers,
+  channels,
   phoneFiles,
   stashes: createStashes(sideStore.db, history),
   onCutOff: (sessionId) => states.harness(sessionId).stopped('cut-off'),
@@ -1059,6 +1125,7 @@ void sessionList.ready.then(() => tabs.dropGone());
 setInterval(() => keepGoing.tick(), tickMs).unref();
 setInterval(() => budgets.check(), budgetTickMs).unref();
 setInterval(() => adminMode.tick(), adminTickMs).unref();
+setInterval(() => void agentReach.tick(), reachTickMs).unref();
 setInterval(() => void keepWarm.tick(), tickMs).unref();
 await shells.reattach();
 setInterval(() => {

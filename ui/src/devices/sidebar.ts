@@ -1,10 +1,11 @@
-import { origins, type ListedSession, type Origin, type SessionState } from '@harness/protocol/sessions';
+import { origins, type KeepGoingView, type ListedSession, type MarksView, type Origin, type SessionLink, type SessionMarks, type SessionState } from '@harness/protocol/sessions';
+import type { KeepWarmView } from '@harness/protocol/keep-warm';
 import { compareTextLoose } from '@harness/protocol/list-sort';
 import { joinProjects, peerProjectKey, projectsOf, type OwnProject, type PeerProject, type ProjectHome, type ProjectJoin } from '@harness/protocol/project-join';
 import type { DevicesState } from './state.ts';
 import type { PeerSession } from '@harness/protocol/devices';
 
-export type RowDevice = { id: string; name: string; icon: string; color: string; kind: string; online: boolean; self: boolean; controls?: boolean };
+export type RowDevice = { id: string; name: string; icon: string; color: string; kind: string; online: boolean; self: boolean; controls?: boolean; terminals?: boolean; older?: boolean };
 
 export type PeerPlace = { device: RowDevice; path: string; name: string; newest: number; gone: boolean };
 
@@ -23,27 +24,42 @@ export function parsePeerKey(key: string): { device: string; sessionId: string }
   return at <= 0 ? null : { device: rest.slice(0, at), sessionId: rest.slice(at + 1) };
 }
 
+const linkOf = (device: string, link: SessionLink | undefined): SessionLink | null => (link === undefined ? null : link.kind === 'fork' ? { ...link, source: peerKey(device, link.source) } : { ...link, parent: peerKey(device, link.parent) });
+
 const originOf = (origin: string): Origin => ((origins as readonly string[]).includes(origin) ? (origin as Origin) : 'cli');
 
 export function peerListed(device: RowDevice, session: PeerSession, home: ProjectHome | null = null): ListedSession {
   const project = home ?? session.project;
   return {
     sessionId: peerKey(device.id, session.sessionId),
-    file: '',
+    file: session.file ?? '',
     name: session.name,
     project: project.path === '' ? null : { path: project.path, name: project.name, folderGone: false },
     folder: session.folder,
-    worktree: null,
+    worktree: session.worktree ?? null,
     origin: originOf(session.origin),
     device: device.name,
     created: session.created,
     lastActivity: session.lastActivity,
     length: session.length,
-    link: null,
+    link: linkOf(device.id, session.link),
   };
 }
 
-export type PeerPart = { sessions: ListedSession[]; states: Readonly<Record<string, SessionState>>; devices: SidebarDevices | undefined };
+export type PeerPart = {
+  sessions: ListedSession[];
+  states: Readonly<Record<string, SessionState>>;
+  marks: Readonly<Record<string, SessionMarks>>;
+  keepGoing: Readonly<Record<string, KeepGoingView>>;
+  keepWarm: Readonly<Record<string, KeepWarmView>>;
+  devices: SidebarDevices | undefined;
+};
+
+export function olderDevices(devices: DevicesState): ReadonlySet<string> {
+  return new Set(Object.values(devices.peers).flatMap((peer) => (peer.sessions.length > 0 && peer.sessions.every((session) => session.marks === undefined) ? [peer.device] : [])));
+}
+
+export const olderText = (name: string): string => `${name} runs an older Harness. Update it there.`;
 
 const noPlaces: readonly PeerPlace[] = [];
 
@@ -67,18 +83,21 @@ export function homesOf(peers: readonly PeerProject[], own: readonly OwnProject[
   return next.size === before.size && [...next].every(([key, home]) => JSON.stringify(before.get(key)) === JSON.stringify(home)) ? before : next;
 }
 
-export function peerPart(devices: DevicesState, scope: 'all' | 'this', homes: ProjectHomes = new Map()): PeerPart {
+export function peerPart(devices: DevicesState, scope: 'all' | 'this', homes: ProjectHomes = new Map(), older: ReadonlySet<string> = olderDevices(devices)): PeerPart {
   const view = devices.view;
-  if (view === null) return { sessions: [], states: {}, devices: undefined };
+  if (view === null) return { sessions: [], states: {}, marks: {}, keepGoing: {}, keepWarm: {}, devices: undefined };
   const self: RowDevice = { id: view.self.deviceId, name: view.self.name, icon: view.self.icon, color: view.self.color, kind: view.self.kind, online: true, self: true };
   const others = view.devices
     .filter((device) => device.state === 'trusted' && device.kind === 'pc')
-    .map((device): RowDevice => ({ id: device.deviceId, name: device.name, icon: device.icon, color: device.color, kind: device.kind, online: devices.peers[device.deviceId]?.online ?? device.online, self: false, ...(device.controls === false ? { controls: false } : {}) }))
+    .map((device): RowDevice => ({ id: device.deviceId, name: device.name, icon: device.icon, color: device.color, kind: device.kind, online: devices.peers[device.deviceId]?.online ?? device.online, self: false, ...(device.controls === false ? { controls: false } : {}), ...(device.terminals === false ? { terminals: false } : {}), ...(older.has(device.deviceId) ? { older: true } : {}) }))
     .sort((a, b) => compareTextLoose(a.name, b.name) || (a.id < b.id ? -1 : 1));
   const byKey = new Map<string, PeerPlace>();
   const places = new Map<string, Map<string, PeerPlace>>();
   const sessions: ListedSession[] = [];
   const states: Record<string, SessionState> = {};
+  const marks: Record<string, SessionMarks> = {};
+  const keepGoing: Record<string, KeepGoingView> = {};
+  const keepWarm: Record<string, KeepWarmView> = {};
   const shown = new Set(scope === 'all' ? shownPeers(devices) : []);
   if (shown.size > 0)
     for (const device of others) {
@@ -97,11 +116,32 @@ export function peerPart(devices: DevicesState, scope: 'all' | 'this', homes: Pr
         sessions.push(listed);
         const state = peer.states[session.sessionId];
         if (device.online && state !== undefined) states[listed.sessionId] = state;
+        const { pinned = false, unimportant = false, archived = false } = session.marks ?? {};
+        if (pinned || unimportant || archived) marks[listed.sessionId] = { pinned, unimportant, archived };
+        if (session.keepGoing !== undefined) keepGoing[listed.sessionId] = session.keepGoing;
+        if (session.keepWarm !== undefined) keepWarm[listed.sessionId] = session.keepWarm;
       }
     }
   const lists = new Map([...places].map(([project, found]): [string, PeerPlace[]] => [project, [...found.values()].sort((a, b) => others.indexOf(a.device) - others.indexOf(b.device) || compareTextLoose(a.path, b.path))]));
   const away = new Set([...homes.values()].flatMap((home) => (home.own ? [] : [home.path])));
-  return { sessions, states, devices: { self, others, of: (sessionId) => byKey.get(sessionId)?.device ?? null, placeOf: (sessionId) => byKey.get(sessionId) ?? null, places: (project) => lists.get(project) ?? noPlaces, away: (project) => away.has(project) } };
+  return { sessions, states, marks, keepGoing, keepWarm, devices: { self, others, of: (sessionId) => byKey.get(sessionId)?.device ?? null, placeOf: (sessionId) => byKey.get(sessionId) ?? null, places: (project) => lists.get(project) ?? noPlaces, away: (project) => away.has(project) } };
+}
+
+export type KnownSessions = { sessions: ReadonlyMap<string, ListedSession>; states: Readonly<Record<string, SessionState>>; marks: MarksView; keepGoing: Readonly<Record<string, KeepGoingView>>; keepWarm: Readonly<Record<string, KeepWarmView>> };
+
+export function withPeers(own: KnownSessions, peers: PeerPart): KnownSessions {
+  if (peers.sessions.length === 0) return own;
+  const placed = Object.entries(peers.marks).map(([id, mark]) => {
+    const position = own.marks.sessions[id]?.position;
+    return [id, position === undefined ? mark : { ...mark, position }] as const;
+  });
+  return {
+    sessions: new Map([...own.sessions, ...peers.sessions.map((session) => [session.sessionId, session] as const)]),
+    states: { ...own.states, ...peers.states },
+    marks: { ...own.marks, sessions: { ...own.marks.sessions, ...Object.fromEntries(placed) } },
+    keepGoing: { ...own.keepGoing, ...peers.keepGoing },
+    keepWarm: { ...own.keepWarm, ...peers.keepWarm },
+  };
 }
 
 export const deviceRank = (devices: SidebarDevices | undefined, sessionId: string): number => {

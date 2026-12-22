@@ -4,12 +4,21 @@ import { frameOpenOf, HostMessage, hostKeyOf, type FrameMessage, type FrameState
 import type { OwnValues } from '@harness/protocol/own-view';
 import { remote } from '../bridge.ts';
 
+type TypedMessage = Extract<HostMessage, { type: 'harness-host-typed' }>;
+
 export type FrameLink = {
   ended(): void;
-  title(title: string, state: FrameState | null): void;
+  closed(): void;
+  title(title: string, state: FrameState | null, project: string | null): void;
   follow(session: string): void;
   intercept(message: ClientMessage): boolean;
   onFocus(listener: () => void): () => void;
+  onRail(listener: () => void): void;
+  onRailPart(listener: (part: string) => void): void;
+  statusInHost(): boolean;
+  onStatus(listener: () => void): void;
+  box(): void;
+  onTyped(listener: (message: TypedMessage) => void): void;
   sendView(values: OwnValues): void;
   onView(listener: (groups: readonly string[], values: unknown) => void): void;
   sendForm(message: FormToHost): void;
@@ -18,12 +27,15 @@ export type FrameLink = {
 
 export type FormListener = { take(message: FormToFrame): void; flush(): Promise<void>; active(): boolean };
 
+let framed = false;
 let held = false;
+let asked = false;
 
-export const focusHeld = (): boolean => held;
+export const focusHeld = (): boolean => held || (framed && !asked && !document.hasFocus());
 
 function startFrameLink(target: RemoteTarget): FrameLink | null {
   if (window.parent === window) return null;
+  framed = true;
   held = target.view === 'page' && target.form !== undefined;
   const ancestor = window.location.ancestorOrigins?.[0];
   let origin: string | null = ancestor === undefined || ancestor === 'null' ? null : ancestor;
@@ -33,6 +45,12 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
   const focusListeners = new Set<() => void>();
   let form: FormListener | null = null;
   const early: FormToFrame[] = [];
+  let railListener: (() => void) | null = null;
+  let railPartListener: ((part: string) => void) | null = null;
+  let statusInHost = false;
+  let statusListener: (() => void) | null = null;
+  let typedListener: ((message: TypedMessage) => void) | null = null;
+  const typed: TypedMessage[] = [];
   let viewListener: ((groups: readonly string[], values: unknown) => void) | null = null;
   const send = (message: FrameMessage): void => {
     if (origin !== null) window.parent.postMessage(message, origin);
@@ -47,18 +65,35 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
       keys = { combos: parsed.data.combos, inTerminal: parsed.data.inTerminal } as HostKeys;
       if (titled !== null) send(titled);
     } else if (parsed.data.type === 'harness-host-view') viewListener?.(parsed.data.groups, parsed.data.values);
-    else if (parsed.data.type === 'harness-host-draft' || parsed.data.type === 'harness-host-file' || parsed.data.type === 'harness-host-kept' || parsed.data.type === 'harness-host-typed') {
+    else if (parsed.data.type === 'harness-host-rail') railListener?.();
+    else if (parsed.data.type === 'harness-host-rail-part') railPartListener?.(parsed.data.part);
+    else if (parsed.data.type === 'harness-host-status') {
+      statusInHost = true;
+      statusListener?.();
+    } else if (parsed.data.type === 'harness-host-typed' && target.view === 'session') {
+      if (typedListener === null) typed.push(parsed.data);
+      else typedListener(parsed.data);
+    } else if (parsed.data.type === 'harness-host-draft' || parsed.data.type === 'harness-host-file' || parsed.data.type === 'harness-host-kept' || parsed.data.type === 'harness-host-typed') {
       if (form === null) early.push(parsed.data);
       else form.take(parsed.data);
     } else if (parsed.data.type === 'harness-host-back') {
       if (form === null) send({ type: 'harness-remote-back' });
       else goBack();
-    }
-    else {
+    } else {
       held = false;
+      asked = true;
       for (const listener of focusListeners) listener();
+      asked = false;
     }
   });
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      held = false;
+      send({ type: 'harness-remote-pressed' });
+    },
+    true,
+  );
   window.addEventListener(
     'keydown',
     (event) => {
@@ -72,14 +107,17 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
     },
     true,
   );
-  window.parent.postMessage({ type: 'harness-remote-ready', draft: true } satisfies FrameMessage, origin ?? '*');
+  window.parent.postMessage({ type: 'harness-remote-ready', draft: true, rail: true, status: target.view === 'session', typed: target.view === 'session' } satisfies FrameMessage, origin ?? '*');
   return {
     ended() {
       window.parent.postMessage({ type: 'harness-remote-ended' } satisfies FrameMessage, origin ?? '*');
     },
-    title(title, state) {
-      if (followed || (titled !== null && JSON.stringify([titled.title, titled.state]) === JSON.stringify([title, state]))) return;
-      titled = { type: 'harness-remote-title', title, state };
+    closed() {
+      send({ type: 'harness-remote-closed' });
+    },
+    title(title, state, project) {
+      if (followed || (titled !== null && JSON.stringify([titled.title, titled.state, titled.project ?? null]) === JSON.stringify([title, state, project]))) return;
+      titled = { type: 'harness-remote-title', title, state, ...(project === null ? {} : { project: project.slice(0, 300) }) };
       send(titled);
     },
     follow(session) {
@@ -102,6 +140,23 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
       return () => {
         focusListeners.delete(listener);
       };
+    },
+    onRail(listener) {
+      railListener = listener;
+    },
+    onRailPart(listener) {
+      railPartListener = listener;
+    },
+    statusInHost: () => statusInHost,
+    onStatus(listener) {
+      statusListener = listener;
+    },
+    box() {
+      if (target.view === 'session') send({ type: 'harness-remote-box' });
+    },
+    onTyped(listener) {
+      typedListener = listener;
+      for (const message of typed.splice(0)) listener(message);
     },
     sendForm: send,
     onForm(listener) {

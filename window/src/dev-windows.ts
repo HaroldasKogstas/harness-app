@@ -10,6 +10,8 @@ export const devSoundFile = process.env.HARNESS_DEV_SOUND_FILE || null;
 
 export const devNotifyFile = process.env.HARNESS_DEV_NOTIFY_FILE || null;
 
+export const devDialogFile = process.env.HARNESS_DEV_DIALOG_FILE || null;
+
 export function copyText(text: string, board: { writeText(text: string): void }, file: string | null): void {
   if (file === null) board.writeText(text);
   else fs.writeFileSync(file, text);

@@ -18,6 +18,8 @@ function gonePlace(folder: string): Place {
   }
 }
 
+export const projectOf = (folder: string): string => (fs.existsSync(path.join(folder, '.git')) ? placeOf(folder) : gonePlace(folder)).project;
+
 export function placeOf(folder: string): Place {
   if (!fs.existsSync(folder)) return gonePlace(folder);
   const own: Place = { folder, project: folder, worktree: null };

@@ -14,8 +14,10 @@ export function bridge(): Bridge | undefined {
   return remote === null ? (window as Window & { harness?: Bridge }).harness : undefined;
 }
 
-export function phoneApp(): { reenter(): void } | undefined {
-  return remote === null ? undefined : (window as Window & { HarnessPhone?: { reenter(): void } }).HarnessPhone;
+export type PhoneApp = { reenter(): void; knows?(origin: string): boolean };
+
+export function phoneApp(): PhoneApp | undefined {
+  return remote === null ? undefined : (window as Window & { HarnessPhone?: PhoneApp }).HarnessPhone;
 }
 
 export const windowId = new URLSearchParams(window.location.search).get('window') ?? mainWindow;

@@ -22,6 +22,9 @@ const rows: Row[] = [
 
 const answer = (fields: Partial<ListAnswer> = {}): ListAnswer => ({ version: 1, total: rows.length, sent: 2, drafts: 1, from: 0, rows, groups: [], projects: [{ path: 'C:\\work\\demo', name: 'demo', sessions: 2 }], ...fields });
 
+const noPeers: never[] = [];
+const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [] };
+
 function setup({ list = (_request: ListRequest): ListAnswer => answer(), state = null as unknown } = {}) {
   const calls: ListRequest[] = [];
   const api = {
@@ -29,6 +32,10 @@ function setup({ list = (_request: ListRequest): ListAnswer => answer(), state =
     data: { changes: 0 } as Record<string, unknown>,
     sort: null as ListSort | null,
     useData: (name: string) => api.data[name],
+    usePeerDevices: () => noPeers,
+    usePeerProjects: () => ownProjects,
+    usePeerData: () => noPeers,
+    DeviceLines: () => null,
     call: async (action: string, input: ListRequest) => {
       calls.push(input);
       return list(input);
@@ -186,7 +193,7 @@ test('Copy copies the text, Use opens a new Tab with the text as its Draft in th
   fireEvent.click(gone.getByRole('button', { name: 'Use' }));
   expect(api.openNewSessionPage).toHaveBeenLastCalledWith({ text: rows[2]?.text, newTab: true });
   fireEvent.contextMenu(first.getByText('Fix the build', { selector: 'p' }), { clientX: 5, clientY: 6 });
-  expect(api.openSessionMenu).toHaveBeenCalledWith('s1', { x: 5, y: 6 });
+  expect(api.openSessionMenu).toHaveBeenCalledWith('s1', { x: 5, y: 6 }, { device: null });
 });
 
 test('a long text shows two lines with More, and More opens the whole text and keeps it open in the page state', async () => {

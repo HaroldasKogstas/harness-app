@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { ago, defineUi, formSpans, fullTime, markParts, parseQuery, type ListSort, type PageProps } from '@harness/extension-api';
+import { ago, defineUi, formSpans, fullTime, markParts, parseQuery, type ListSort, type PageProps, type PeerAnswer } from '@harness/extension-api';
+import { mergePrompts, ownRow, peerRow, type PlacedRow, type Source } from './merge.ts';
 import { defaultFilters, defaultSort, PageState, sessionLabel, shared, shows, type Filters, type Group, type ListAnswer, type Row } from './shared.ts';
 
 export const pageSize = 100;
@@ -104,16 +105,18 @@ function useThrottled<T>(value: T, ms: number): T {
 
 type Meta = Omit<ListAnswer, 'rows' | 'from'>;
 
+const longestPart = 500;
+
 export default defineUi(shared, (api) => {
   const openers = new Set<() => void>();
 
-  const openRow = (row: Row, newTab: boolean): void => {
-    if (row.sessionId !== null) api.openSession(row.sessionId, { newTab, ...(row.uuid === null ? {} : { at: { kind: 'prompt' as const, uuid: row.uuid } }) });
+  const openRow = (row: PlacedRow, newTab: boolean): void => {
+    if (row.sessionId !== null) api.openSession(row.sessionId, { newTab, ...(row.device === null ? {} : { device: row.device }), ...(row.uuid === null ? {} : { at: { kind: 'prompt' as const, uuid: row.uuid } }) });
   };
 
-  const useRow = (row: Row): void => api.openNewSessionPage({ ...(row.project === null ? {} : { folder: row.project.path }), text: row.text, newTab: true });
+  const useRow = (row: PlacedRow): void => api.openNewSessionPage({ ...(row.folder === null ? {} : { folder: row.folder }), text: row.text, newTab: true });
 
-  function Actions({ row }: { row: Row }) {
+  function Actions({ row }: { row: PlacedRow }) {
     const [copied, setCopied] = useState(false);
     useEffect(() => {
       if (!copied) return;
@@ -140,7 +143,7 @@ export default defineUi(shared, (api) => {
         </button>
         <button
           type="button"
-          title={row.project === null ? 'Open a new Tab with this text as its Draft' : `Open a new Tab with this text as its Draft, in ${row.project.path}`}
+          title={row.folder === null ? 'Open a new Tab with this text as its Draft' : `Open a new Tab with this text as its Draft, in ${row.folder}`}
           className="btn btn-plain h-6 px-1.5 text-[11.5px]"
           onClick={(event) => {
             event.stopPropagation();
@@ -172,7 +175,7 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function PromptRow({ row, index, total, top, group, open, active, terms, now, onPick, onToggle, onMeasure }: { row: Row; index: number; total: number; top: number; group: Group | undefined; open: boolean; active: boolean; terms: readonly string[]; now: number; onPick(): void; onToggle(): void; onMeasure(key: string, height: number | null): void }) {
+  function PromptRow({ row, index, total, top, group, open, active, terms, now, onPick, onToggle, onMeasure }: { row: PlacedRow; index: number; total: number; top: number; group: Group | undefined; open: boolean; active: boolean; terms: readonly string[]; now: number; onPick(): void; onToggle(): void; onMeasure(key: string, height: number | null): void }) {
     const sent = row.place === 'sent';
     const where = row.place === 'sent' ? null : whereNames[row.place];
     const measure = useCallback(
@@ -220,11 +223,12 @@ export default defineUi(shared, (api) => {
           onContextMenu={(event) => {
             if (row.sessionId === null || !row.listed) return;
             event.preventDefault();
-            api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY });
+            api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY }, { device: row.device });
           }}
           className={`flex cursor-default flex-col gap-1 border-b border-line px-2 py-2 ${active ? 'bg-hover shadow-[inset_2px_0_0_var(--acc)]' : 'hover:bg-hover'} ${open ? '' : 'overflow-hidden'}`}
         >
           <div className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px]">
+            {row.device !== null && <api.DeviceIcon device={row.device} />}
             <span className={`flair ${sent ? '' : 'flair-harness'}`}>{sent ? 'Sent' : 'Draft'}</span>
             {row.first && (
               <span className="flair" title="The first Prompt of its Session">
@@ -289,8 +293,17 @@ export default defineUi(shared, (api) => {
     const filterBox = useRef<HTMLInputElement | null>(null);
     const [now, setNow] = useState(Date.now);
     const [meta, setMeta] = useState<Meta | null>(null);
-    const pages = useRef(new Map<number, Row[]>());
+    const pages = useRef(new Map<number, PlacedRow[]>());
+    const sources = useRef(new Map<string, Source>());
+    const failed = useRef(new Map<string, string>());
+    const short = useRef<Array<string | null>>([]);
+    const reads = useRef(0);
+    const pcs = api.usePeerDevices();
+    const peers = pcs.filter((peer) => peer.online).map((peer) => peer.deviceId);
+    const joined = peers.length > 0;
+    const projects = api.usePeerProjects();
     const loading = useRef(new Set<number>());
+    const reading = useRef(new Set<string>());
     const [loaded, setLoaded] = useState(0);
     const [problem, setProblem] = useState<string | null>(null);
     const [stale, setStale] = useState(false);
@@ -304,6 +317,8 @@ export default defineUi(shared, (api) => {
     const open = useMemo(() => new Set(page.open ?? []), [page.open]);
     const filters: Filters = { show: page.show, first: page.first, commands: page.commands, offProjects: page.offProjects, noProjects: page.noProjects, text: page.text };
     const key = JSON.stringify([filters, sort]);
+    const online = JSON.stringify(peers);
+    const topsNow = useRef<Float64Array>(new Float64Array(1));
     const terms = parseQuery(page.text).include;
 
     const change = (next: Partial<PageState>): void => {
@@ -351,7 +366,7 @@ export default defineUi(shared, (api) => {
             setMeta(rest);
             setNow(Date.now());
           }
-          pages.current.set(index, rows);
+          pages.current.set(index, rows.map(ownRow));
           setLoaded((count) => count + 1);
         },
         (error: unknown) => {
@@ -362,19 +377,72 @@ export default defineUi(shared, (api) => {
       );
     };
 
+    const topRow = (): { key: string; at: number } | null => {
+      const element = scroller.current;
+      if (element === null || element.scrollTop < rowHeight) return null;
+      const index = rowAt(topsNow.current, element.scrollTop);
+      const row = pages.current.get(Math.floor(index / pageSize))?.[index % pageSize];
+      return row === undefined ? null : { key: row.key, at: element.scrollTop - (topsNow.current[index] ?? 0) };
+    };
+    const held = useRef<{ key: string; at: number } | null>(null);
+
+    const publish = (): void => {
+      const { rows, short: starved, ...rest } = mergePrompts([...sources.current.values()], sort);
+      held.current = topRow();
+      short.current = starved;
+      pages.current = new Map(Array.from({ length: Math.ceil(rows.length / pageSize) }, (_, index) => [index, rows.slice(index * pageSize, (index + 1) * pageSize)]));
+      setMeta({ ...rest, version: ++reads.current });
+      setLoaded((count) => count + 1);
+      setNow(Date.now());
+    };
+
+    const readPart = (device: string | null, from: number, count: number, mine: number): void => {
+      const place = device ?? '';
+      if (reading.current.has(place)) return;
+      reading.current.add(place);
+      const fresh = from === 0;
+      const off = filters.offProjects;
+      const asked = device === null ? filters : { ...filters, offProjects: [...projects.folders(device, off), ...(off.includes('') ? [''] : [])] };
+      const homeOf = (project: { path: string; name: string }) => (device === null ? { ...project, here: true } : projects.home(device, project));
+      void api.call('list', { filters: asked, sort, from, count, fresh }, { device }).then(
+        ({ rows, from: _from, ...rest }) => {
+          if (mine !== run.current) return;
+          reading.current.delete(place);
+          failed.current.delete(place);
+          const placed = rows.map((row) => (device === null ? ownRow(row) : peerRow(device, row, homeOf)));
+          const known = sources.current.get(place);
+          if (!fresh && known?.version !== rest.version) return setRefresh((times) => times + 1);
+          sources.current.set(place, { ...rest, device, total: rows.length === 0 ? (fresh ? 0 : (known?.rows.length ?? 0)) : rest.total, projects: rest.projects.map((project) => ({ ...project, ...(project.path === '' ? {} : { path: homeOf(project).path, name: homeOf(project).name }) })), rows: fresh ? placed : [...(known?.rows ?? []), ...placed] });
+          publish();
+        },
+        (error: unknown) => {
+          if (mine !== run.current) return;
+          reading.current.delete(place);
+          sources.current.delete(place);
+          const text = error instanceof Error ? error.message : String(error);
+          if (device === null) setProblem(`The Prompts could not be read: ${text}`);
+          else failed.current.set(place, text);
+          publish();
+        },
+      );
+    };
+
     const viewKey = useRef(key);
     useEffect(() => {
       const mine = ++run.current;
       loading.current = new Set();
+      reading.current = new Set();
       setProblem(null);
       setStale(false);
       if (viewKey.current !== key) {
         setActive(0);
         if (scroller.current !== null) scroller.current.scrollTop = 0;
       }
+      for (const place of sources.current.keys()) if (viewKey.current !== key || (place !== '' && !peers.includes(place))) sources.current.delete(place);
       viewKey.current = key;
-      fetchPage(0, mine, true);
-    }, [key, refresh]);
+      if (joined) for (const device of [null, ...peers]) readPart(device, 0, pageSize, mine);
+      else fetchPage(0, mine, true);
+    }, [key, online, refresh]);
 
     useEffect(() => {
       const timer = setInterval(() => setNow(Date.now()), minute);
@@ -392,6 +460,29 @@ export default defineUi(shared, (api) => {
       else setStale(true);
     }, [changes]);
 
+    const peerAnswers = api.usePeerData('changes', pcs);
+    const peerChanges = useThrottled(JSON.stringify(peerAnswers.map((answer) => [answer.device, answer.state === 'ok' ? answer.value : null])), throttleMs);
+    const seenPeers = useRef(new Map<string, number>());
+    useEffect(() => {
+      let moved = false;
+      for (const [device, value] of JSON.parse(peerChanges) as Array<[string, number | null]>) {
+        if (value === null) continue;
+        const before = seenPeers.current.get(device);
+        seenPeers.current.set(device, value);
+        if ((before !== undefined && before !== value) || failed.current.has(device)) moved = true;
+      }
+      if (!moved) return;
+      if ((scroller.current?.scrollTop ?? 0) < rowHeight) setRefresh((count) => count + 1);
+      else setStale(true);
+    }, [peerChanges]);
+    const answers = pcs.map((peer): PeerAnswer<unknown> => {
+      const place = { device: peer.deviceId, name: peer.name };
+      const text = failed.current.get(peer.deviceId);
+      if (!peer.online) return { ...place, state: 'missing', off: true, text: `${peer.name} is offline` };
+      if (text !== undefined) return { ...place, state: 'missing', off: false, text };
+      return sources.current.has(peer.deviceId) ? { ...place, state: 'ok', value: null, late: false } : { ...place, state: 'asking' };
+    });
+
     const groups = useMemo(() => new Map((meta?.groups ?? []).map((group) => [group.at, group])), [meta]);
     const total = meta?.total ?? 0;
     const extra = useMemo(() => {
@@ -405,12 +496,18 @@ export default defineUi(shared, (api) => {
       return found;
     }, [open, measured, loaded]);
     const tops = useMemo(() => layout(total, groups, extra), [total, groups, extra]);
+    topsNow.current = tops;
     const height = view.height > 0 ? view.height : fallbackHeight;
     const first = total === 0 ? 0 : Math.max(0, rowAt(tops, view.top) - overscan);
     const last = total === 0 ? -1 : Math.min(total - 1, rowAt(tops, view.top + height) + overscan);
 
     useEffect(() => {
       if (meta === null || last < first) return;
+      if (joined) {
+        const have = [...pages.current.values()].reduce((sum, rows) => sum + rows.length, 0);
+        if (have <= last) for (const device of short.current) readPart(device, sources.current.get(device ?? '')?.rows.length ?? 0, Math.min(longestPart, Math.max(pageSize, last + 1 - have)), run.current);
+        return;
+      }
       for (let index = Math.floor(first / pageSize); index <= Math.floor(last / pageSize); index++) fetchPage(index, run.current, false);
     }, [meta, first, last]);
 
@@ -424,6 +521,18 @@ export default defineUi(shared, (api) => {
       observer.observe(element);
       return () => observer.disconnect();
     }, [meta === null, total === 0]);
+
+    useLayoutEffect(() => {
+      const { current: place } = held;
+      held.current = null;
+      if (place === null || scroller.current === null) return;
+      for (const [number, rows] of pages.current) {
+        const at = rows.findIndex((row) => row.key === place.key);
+        if (at < 0) continue;
+        scroller.current.scrollTop = (tops[number * pageSize + at] ?? 0) + place.at;
+        return;
+      }
+    }, [meta]);
 
     useLayoutEffect(() => {
       if (meta === null || restored.current || scroller.current === null) return;
@@ -534,7 +643,8 @@ export default defineUi(shared, (api) => {
             {problem}
           </p>
         )}
-        {meta === null ? (
+        <api.DeviceLines answers={answers} missing="Prompts" />
+        {meta === null || (total === 0 && answers.some((answer) => answer.state === 'asking')) ? (
           problem === null && <api.Wait text="Reading the Prompts…" />
         ) : total === 0 ? (
           <div data-testid="no-prompts" className="relative grid min-h-40 flex-1 place-items-center overflow-hidden">

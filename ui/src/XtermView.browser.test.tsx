@@ -7,6 +7,8 @@ import { KeyMap } from './keys.tsx';
 import { createTerminalOutputs, type TerminalOutputs } from './terminalOutputs.ts';
 import { XtermView, type XtermProps } from './XtermView.tsx';
 
+vi.mock(import('./glCanvas.ts'), async (original) => ({ ...(await original()), cardIsFast: () => Promise.resolve(true) }));
+
 afterEach(cleanup);
 
 function renderView(outputs: TerminalOutputs) {

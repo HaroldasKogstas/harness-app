@@ -1,6 +1,6 @@
 # Device link
 
-The device link joins two paired PCs, so that they work as one. Each PC shows the Sessions of the other PC with their states. Arrow Up in the Prompt box also shows the Prompts and the Drafts that you wrote on the other PC. When a Session on the other PC needs you or finishes, the PC where you sit calls you with an Alert. A phone does not link. It gets the Alerts with a long poll ([Alerts for a phone](#alerts-for-a-phone)).
+The device link joins two paired PCs, so that they work as one. Each PC shows the Sessions of the other PC with their states. The link carries only lists and events. A command to the other PC goes over a [channel](devices.md#channel-between-two-pcs). Arrow Up in the Prompt box also shows the Prompts and the Drafts that you wrote on the other PC. When a Session on the other PC needs you or finishes, the PC where you sit calls you with an Alert. A phone does not link. It gets the Alerts with a long poll ([Alerts for a phone](#alerts-for-a-phone)).
 
 The pairing, the trust store, the shares, and the device listener are in the device contract (`protocol/src/devices.ts`) and in `server/src/devices/`. The UI is in [Devices UI](devices-ui.md). The code of the link is in `server/src/devices/link/`.
 
@@ -35,6 +35,7 @@ The dialer sends `subscribe` with the streams that it wants. The listener starts
 | `prompts` | `prompts` | The sent Prompts, the unsent Drafts, and the Drafts of the Prompt boxes. The dialer asks for it only while `devices.promptsFromDevices` is on. |
 | `devices` | `devices` | `device-added` and `device-removed`. A phone never has this share. |
 | `alerts` | `sessions` | Each new Alert event of the listener, as it happens ([Alerts from the other PCs](#alerts-from-the-other-pcs)). The dialer asks for it only while `devices.alertsFromDevices` is on. |
+| `settings` | `settings`, and `sessions` | The changed settings that are the same on all PCs ([Settings of the other PCs](#settings-of-the-other-pcs)). |
 
 - **Share off:** the listener stops the stream at once and sends `stop`. It also sends `stop` when the share is off at the subscribe. The dialer then deletes its copy of that kind for that PC.
 - **Trust ends:** when the listener removes the dialer, it sends `stop` for `sessions` and `prompts`, and it closes the link (4003). The next dial gets 403.
@@ -49,19 +50,20 @@ Each message is one JSON text frame with a `type`. The link ignores a binary fra
 |---|---|---|
 | `hello` | Both | `v` (1), `version` (the app version, or null), `build` (the build number, or null), `device` (`name`, `icon`, `color`, `kind`), and `proof` from the listener only. |
 | `subscribe` | Dialer | `what` (a list of stream names) and `prompts` (the Prompt cursor of the dialer, or null for a full list). |
-| `sessions` | Listener | `full`, `sessions` (a list of Sessions), `removed` (Session IDs), and `states` (Session ID to state). |
+| `sessions` | Listener | `full`, `sessions` (a list of Sessions), `removed` (Session IDs), `states` (Session ID to state), and the optional `projectMarks` (folder path to the marks of the Project). |
 | `viewers` | Listener | `devices`: the IDs of the Devices that the listener lets see its Sessions. |
-| `gives` | Listener | `control`: true when the listener lets the dialer control it. The listener sends it at the start and after each change of the shares. |
+| `gives` | Listener | `control`: true when the listener lets the dialer control it. `agents`: true when it lets the agents of the dialer in. A missing `agents` means an older Harness. `terminal`: true when it gives the dialer its Terminals. The listener sends it at the start and after each change of the shares. |
 | `prompts` | Listener | `full`, `entries`, `removed` (entry IDs), `cursor`, and `more`. |
 | `device-added` | Listener | `device`: the card of a trusted Device (`deviceId`, `name`, `kind`, `icon`, `publicKey`, `origin`). |
 | `device-removed` | Listener | `deviceId` and `at` (the time of the removal). |
 | `stop` | Listener | `what`: the stream that stopped. |
-| `alert` | Listener | `id` (the Inbox event), `sessionId`, `name`, `project`, `kind`, `at`, and `seen`. |
+| `settings` | Listener | `entries`: a list of `id`, `at`, `by`, and `value`. A `value` of null means the default. |
+| `alert` | Listener | `id` (the Inbox event), `sessionId`, `name`, `project`, `kind`, `at`, `seen`, and `text`. An older Harness sends no `text`. |
 
 - **Version:** `hello` has `v: 1`. A dialer closes a link with another `v` (4000).
 - **Two builds:** the link ignores a message of an unknown type and an unknown field. It drops an item of a list that fails its check, and it keeps the other items. A wrong message never ends the link.
-- **Session:** `sessionId`, `name`, `project` (`path`, `name`, and the optional `repo` and `gone`), `folder`, `created`, `lastActivity`, `origin`, and `length`. No transcript text crosses.
-- **State:** `state`, `needs`, `tasks`, `busy`, `turnEnd`, and the optional fields of the Session state. A field that fails its check gets its default.
+- **Session:** `sessionId`, `name`, `project` (`path`, `name`, and the optional `repo` and `gone`), `folder`, `created`, `lastActivity`, `origin`, and `length`. After version 0.8.1 also: `marks` (always, `{}` with no mark), `keepGoing` and `keepWarm` (the view of the switch, only while it is on), `worktree`, `file` (the path of the transcript on that PC), and `link` (the source of a Fork or the parent of a child Session). A Session with no `marks` comes from an older Harness. A bad new field is dropped, and the Session stays. No transcript text crosses.
+- **State:** `state`, `needs`, `tasks`, `busy`, `turnEnd`, and the optional fields of the Session state. `waits` is true while the Engine waits for an answer, so Stop has something to stop. A field that fails its check gets its default.
 - **Prompt entry:** `id`, `kind` (`sent` or `unsent`), `text`, `at`, `remoteSession`, and `project`.
 - **Hello:** a `hello` on a link with a proof of the key (the signed upgrade, or the `proof` of the listener) records the version, and the `name`, `icon`, and `color` of that Device in the forms of the pairing card. A bad field changes none of them, and a field that the Device did not change keeps the pick of this PC. A PC sends `hello` again on each open link when its own name, icon, or color changes.
 
@@ -69,11 +71,12 @@ Each message is one JSON text frame with a `type`. The link ignores a binary fra
 
 - **Full list:** at the start of the stream, the listener sends its Session list, newest first, with at most 5000 Sessions, in chunks. The first chunk has `full: true`, and the dialer replaces its copy.
 - **Changes:** after that, the listener collects the changed Sessions, the removed Sessions, and the changed states. It sends them at most one time in 500 ms.
+- **Marks and switches:** a change of a Mark, of Keep going, or of Keep warm sends the Session again. An archived Session travels with its mark, and the other PC hides it by its own rule. The first chunk after a change of a Project mark has the whole `projectMarks`.
 - **Copy:** the dialer keeps the list in `peer_sessions`, with at most 5000 Sessions for each Device. It deletes the oldest Sessions over the limit. It keeps the states in memory only.
-- **UI, full list:** the engine server sends `peer-sessions` (`device`, `online`, `sessions`, `states`) to each UI client. It sends one for each trusted PC when the client connects. It sends one 500 ms after a Session comes or goes, after a Session changes its name, its Project, or its folder, and after the PC goes online or offline. For a change of another field, such as the last activity or the length, it sends the full list at most one time in 10 seconds. An offline PC has no states.
+- **UI, full list:** the engine server sends `peer-sessions` (`device`, `online`, `sessions`, `states`, `projectMarks`) to each UI client. It sends one for each trusted PC when the client connects. It sends one 500 ms after a Session comes or goes, after a Session changes its name, its Project, its folder, a Mark, or a switch, and after the PC goes online or offline. For a change of another field, such as the last activity, the length, or the clock of a switch, it sends the full list at most one time in 10 seconds. An offline PC has no states.
 - **UI, states:** the engine server sends each state change in `peer-states` (`device`, `online`, `states`, `activity`), at most one in 500 ms for each Device. `states` holds only the Sessions with a new state. `activity` holds the new last activity of only the changed Sessions. So a state change of one Session of 3000 is a message of less than 2 KB. `peer-states` has the share `sessions` (`serverAccess`), and a remote window gets it only when it can see the Sessions of that Device.
 - **Facts:** the Devices page gets the online mark and the Session count of each PC (`setPeerFacts`). A PC that said `gives` with `control: false` has `controls: false` in its facts, and no entry of this PC starts a Session on it.
-- **Remote windows:** a window that Device V opened on this PC gets the Sessions of Device X only when X lets V see them: the `viewers` list of X holds V. Else the list is empty. A remote window of X never gets the Sessions of X back.
+- **Remote windows:** a window that Device V opened on this PC gets the Sessions of Device X only when X lets V see them: the `viewers` list of X holds V. Else the window gets no message about X, and one empty list when it had the Sessions of X before. A remote window of X never gets the Sessions of X back.
 
 ## Prompts across Devices
 
@@ -97,12 +100,23 @@ Each message is one JSON text frame with a `type`. The link ignores a binary fra
 ## Alerts from the other PCs
 
 - **Source:** the listener reads the same Alert events as for a phone, with the same skips ([Alerts for a phone](#alerts-for-a-phone)). The stream starts at the newest event, so a new link gives no old alerts. The listener reads the new events each 1.5 seconds.
-- **Seen:** `seen` is true when the Session shows in the active Tab of a focused window of the listener PC, and you are not away there (the `viewing` part of the seen rule of that PC). A remote Tab of that Session is a remote window on the listener PC, so it counts there.
+- **Seen:** `seen` is true when the Session shows in the active Tab of a focused window of the listener PC, you are not away there (the `viewing` part of the seen rule of that PC), and you gave an input in a Harness window of that PC in the last minute, as for a local Alert. So when you go from one PC to the other, a question sounds on the other PC at once. A remote Tab of that Session is a remote window on the listener PC, so it counts there.
 - **Alert:** the Inbox Extension of the dialer gets each alert through the core service `peerAlerts`, and it makes an Alert of it, as for an event of this PC. So the sound set of the kind, the switches of each kind, Mute, the burst rules, and the rule of the Windows notification hold. An alert with `seen` plays no sound and shows no Windows notification.
-- **Text:** the title of the Windows notification names the Device and the Session, such as "desk-pc: Fix the build · demo-game". The body is the name of the kind, such as "Finished".
+- **Text:** the title of the Windows notification names the Device and the Session, such as "desk-pc: Fix the build · demo-game". The body is the text of the event, as for a local Alert ([Windows notifications](inbox.md#windows-notifications)). The listener makes it: plain text on one line, with at most 300 characters. When an older Harness sends no text, the body is the name of the kind, such as "Finished".
+- **End:** the Windows notification leaves the Windows notification center when you look at the Session on its PC or in a remote Tab, as for a local Session. It also leaves when the wait of a Permission, Question, or Plan alert ends, because you answered it in another place. The dialer reads both from the states of the `sessions` stream (`viewing`, `seenAt`, and `needs`), so this also works with an older Harness on the other PC. When you looked at the Session between the event and the alert, the alert counts as `seen`. When the Session shows on its PC and nobody is there, that view does not count as a look: then only the answer or a new look ends the alert.
+- **Only this PC:** the text can hold a part of a chat. So a remote window cannot read the Alerts of its home PC (`extensionAccess` gives the named data `alerts` and `viewing` of the Inbox the access `never`).
 - **Click:** a click on the Windows notification opens a remote Tab of the Session (`open-remote` with the view `session`). For a Limit alert, it opens the remote window.
 - **Switch:** "Alerts from the other Devices" (`devices.alertsFromDevices`, on by default) in Settings > Devices. While it is off, the PC does not ask for the stream, and it drops each alert that still comes. A remote window cannot change it (`settingAccess` gives `devices` the access `never`).
 - **Not in v1:** the Inbox page does not list these alerts, the taskbar badge and the tray icon do not count them, and they have no reminder.
+
+## Settings of the other PCs
+
+The settings that are the same on all PCs ([Settings and keys](settings-and-keys.md#same-on-all-pcs)) travel in a stream of the link, not over the channel. The link is always open, it starts a new exchange after each connection, and an older Harness ignores a stream that it does not know.
+
+- **Start:** the listener sends each item that it knows a change of, with the time (`at`) and the Device (`by`) of the change. The two PCs have one link in each direction, so each side gets the changes of the other side. After that, the listener sends each new change.
+- **Take:** the dialer takes an item only when its change is later than the change that it knows. It checks the group, the shares that it gives the listener, and the value.
+- **No loop:** an item that came from a PC does not go back to that PC. It goes on to each other linked PC, and a PC that knows the change drops it.
+- **Ask:** the dialer asks for the stream only while a group is on and while it gives the listener the shares `sessions` and `settings`. When a group or a share changes, it subscribes again and gets all items again.
 
 ## Limits
 
@@ -110,6 +124,7 @@ Each message is one JSON text frame with a `type`. The link ignores a binary fra
 |---|---|
 | Size of a message to the dialer | 1 MB |
 | Size of a message to the listener | 64 KB |
+| Settings in one message, settings that one PC keeps, and the size of one value | 500, 5000, and 200,000 characters |
 | Size of a chunk | 768 KB of JSON, 1000 Sessions, or 200 Prompt entries |
 | Flood at the dialer | More than 600 messages or 40 MB in 10 seconds |
 | Flood at the listener | More than 100 messages or 512 KB in 10 seconds |
@@ -134,7 +149,7 @@ A phone gets the Alerts of this PC with a long poll on the device listener.
 - **Hold:** with a cursor, the engine server holds the request until new Alert events come, for up to 50 seconds. The answer is `{cursor, alerts: [{sessionId, name, kind, at}]}`, with at most 50 alerts. After 50 seconds with no event, the answer is `{cursor, alerts: []}`.
 - **Cursor:** the ID of the last Inbox event that the phone has. A cursor that is not 1 to 15 digits gets 400.
 - **Kinds:** `permission`, `question`, `plan`, `finished`, `error`, and `limit` ([Event kinds](inbox.md#event-kinds)). The answer skips the events that you read when they came, the late events, the quiet Finished events (a turn of a timer or of a Monitor), and the events of a Session or a Project with the Unimportant Mark.
-- **Name:** the name of the Session, else the start of its ID. A Limit event with no Session has the name "Limits".
+- **Name:** the name of the Session, else the start of its ID. A Limit event with no Session has the name "Limits". The text of the event does not go to a phone.
 - **Checks during the hold:** each second, the engine server checks the trust and the share again. When one of them is gone, the answer is 403.
 - **Held requests:** a Device can have at most 2 held requests. A third request ends the oldest with an empty answer.
 - **Source:** the events come from the Inbox table `ext_inbox_events`. When the table does not exist, there are no Alerts.

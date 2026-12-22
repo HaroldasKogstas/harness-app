@@ -33,11 +33,21 @@ const answer = ({ filters, from, count }: ListRequest, all: readonly Row[]): Lis
 
 const frame = (): Promise<number> => new Promise((done) => requestAnimationFrame(done));
 
-function mount({ all = rows, width = 1000 }: { all?: readonly Row[]; width?: number } = {}) {
+const noPeers: never[] = [];
+const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [] };
+
+const laptop = [{ deviceId: 'laptop', name: 'travel-laptop', online: true }];
+
+function mount({ all = rows, width = 1000, theirs = null }: { all?: readonly Row[]; width?: number; theirs?: readonly Row[] | null } = {}) {
   const api = {
     name: 'prompts',
     useData: () => 0,
-    call: async (_action: string, input: ListRequest) => answer(input, all),
+    usePeerDevices: () => (theirs === null ? noPeers : laptop),
+    DeviceIcon: () => <span data-testid="device-badge" />,
+    usePeerProjects: () => ownProjects,
+    usePeerData: () => noPeers,
+    DeviceLines: () => null,
+    call: async (_action: string, input: ListRequest, on?: { device?: string | null }) => answer(input, on?.device === 'laptop' ? (theirs ?? []) : all),
     useSearchBox: () => () => {},
     useListSort: () => null,
     ProjectFilter: () => null,
@@ -130,4 +140,20 @@ test('a one-line text that wraps past two lines in a narrow page has More, and M
   await row.getByRole('button', { name: 'More' }).click();
   await expect.poll(() => text.scrollHeight <= text.clientHeight).toBe(true);
   await expect.element(row.getByRole('button', { name: 'Less' })).toBeVisible();
+});
+
+test('the Prompts of two PCs load part by part in one order, also after a jump to the end', async () => {
+  await page.viewport(1200, 1000);
+  const mine = rows.slice(0, 1400);
+  const theirs = rows.slice(0, 900).map((row, index) => ({ ...row, key: `t${index}`, time: (row.time ?? 0) - 30_000 }));
+  const { getByTestId, getAllByTestId } = mount({ all: mine, theirs });
+  await expect.poll(() => getByTestId('count-line').textContent).toContain('2,300');
+  await expect.poll(() => getAllByTestId('prompt-row').slice(0, 3).map((row) => row.getAttribute('data-key'))).toEqual(['r0', 'laptop t0', 'r1']);
+  expect(getAllByTestId('prompt-row')[1]?.querySelector('[data-testid="device-badge"]')).not.toBeNull();
+  const list = getByTestId('prompt-list');
+  list.scrollTop = 600 * 76;
+  await expect.poll(() => getAllByTestId('prompt-row').map((row) => row.getAttribute('data-key'))).toEqual(expect.arrayContaining(['r300', 'laptop t300', 'r301']));
+  list.scrollTop = list.scrollHeight;
+  await expect.poll(() => getAllByTestId('prompt-row').at(-1)?.getAttribute('data-key'), { timeout: 5000 }).toBe('r1399');
+  expect(list.querySelectorAll('[data-testid="prompt-placeholder"]')).toHaveLength(0);
 });

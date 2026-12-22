@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { createTestInstance, repo } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
@@ -44,6 +44,11 @@ test('a permission prompt makes an open Permission row that Needs you shows alon
     await expect(block.getByTestId('inbox-row')).toContainText('Bash: git push');
     await expect(page.getByRole('list', { name: 'Events' }).getByTestId('inbox-row')).toContainText('Push the branch.');
     await expect(count).toHaveText('1');
+    const events = page.getByRole('list', { name: 'Events' });
+    await events.evaluate((list) => (list.style.minHeight = '5000px'));
+    const heightOf = async (part: Locator): Promise<number> => (await part.boundingBox())?.height ?? 0;
+    expect(await heightOf(block), 'a long list keeps the full height of the block').toBeGreaterThan(await heightOf(block.getByTestId('inbox-row')));
+    await events.evaluate((list) => (list.style.minHeight = ''));
 
     await page.getByRole('group', { name: 'Filters' }).getByRole('button', { name: 'Needs you' }).click();
     await expect(page.getByTestId('tab').first()).toContainText('Needs you');

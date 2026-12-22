@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
-import { clock, colorsVersion, elapsed, onColors, onFrame, took, type SessionState, type UiApi } from '@harness/extension-api';
+import { clock, colorsVersion, drawSoon, elapsed, onColors, onFrame, took, type SessionState, type UiApi } from '@harness/extension-api';
 import { formatTokens } from './format.ts';
 import { fitLayout, listLayout, listLeastWidth, type Edge, type Placed } from './layout.ts';
 import { drawEdges, drawTravel, readMotionColors, type MotionColors } from './motion.ts';
@@ -65,7 +65,7 @@ function useMotion(view: View, motion: Motion | null): { under: RefObject<HTMLCa
         else drawTravel(ctx, colors.current, motion.edges, motion.boxes, time / 1000);
       }
     };
-    paint.current(performance.now());
+    return drawSoon((time) => paint.current(time));
   }, [view, motion, scheme]);
   useLayoutEffect(() => {
     if (!on) return;
@@ -105,8 +105,8 @@ const stateWords: Record<AgentState, string> = { running: 'Working', 'needs-you'
 const callTone = (call: Call): string => (call.status === 'run' ? 'text-acc2' : call.status === 'err' ? 'text-red' : 'text-faint');
 const callMark = (call: Call): string => (call.status === 'run' ? '●' : call.status === 'err' ? '✕' : '✓');
 
-function openFrom(api: Api, sessionId: string, event: ReactMouseEvent): void {
-  api.openSession(sessionId, { newTab: event.ctrlKey || event.metaKey || event.button === 1 });
+function openFrom(api: Api, sessionId: string, event: ReactMouseEvent, device: string | null = null): void {
+  api.openSession(sessionId, { newTab: event.ctrlKey || event.metaKey || event.button === 1, device });
 }
 
 function Kind({ agent }: { agent: Agent }) {
@@ -130,7 +130,7 @@ function Glow({ still }: { still: boolean }) {
   return <span ref={element} aria-hidden className="pointer-events-none absolute inset-[-1px] rounded-[inherit] shadow-[var(--glow-row)]" style={still || !inView ? undefined : { animation: 'prompt-breathe 1.6s ease-in-out infinite alternate' }} />;
 }
 
-const Box = memo(function Box({ api, placed, now, still }: { api: Api; placed: Placed; now: number; still: boolean }) {
+const Box = memo(function Box({ api, placed, device, now, still }: { api: Api; placed: Placed; device: string | null; now: number; still: boolean }) {
   const { agent, sessionId } = placed;
   const working = agent.state === 'running';
   const dim = agent.state === 'done' || agent.state === 'error';
@@ -143,15 +143,16 @@ const Box = memo(function Box({ api, placed, now, still }: { api: Api; placed: P
       data-box={agent.id}
       data-state={agent.state}
       title={sub ? `${agent.name} · open its Session` : `Open ${agent.name}`}
-      onClick={(event) => openFrom(api, sessionId, event)}
+      onClick={(event) => openFrom(api, sessionId, event, device)}
       onMouseDown={(event) => event.button === 1 && event.preventDefault()}
-      onAuxClick={(event) => event.button === 1 && openFrom(api, sessionId, event)}
+      onAuxClick={(event) => event.button === 1 && openFrom(api, sessionId, event, device)}
       style={{ left: placed.x, top: placed.y, width: placed.width, height: placed.height }}
       className={`absolute flex flex-col overflow-visible rounded-[6px] border bg-glass px-3 pt-2.5 pb-2 text-left font-mono text-[11px] leading-[17px] hover:bg-hover ${working ? 'border-[var(--acc-line)]' : agent.state === 'needs-you' ? 'border-acc' : 'border-line2'} ${dim ? 'opacity-55' : ''}`}
     >
       {working && <Glow still={still} />}
       <span className="flex min-w-0 items-center">
         {agent.state === 'error' ? <span className="dot" style={{ background: 'var(--red)' }} /> : <api.StateDot state={dotState(agent.state)} />}
+        {device !== null && !sub && <api.DeviceIcon device={device} className="ml-2" />}
         <span className={`mx-2 max-w-fit min-w-0 flex-[1_1_18ch] truncate font-sans text-[13px] ${sub ? 'text-muted' : 'text-text'}`}>{agent.name}</span>
         <Kind agent={agent} />
       </span>
@@ -361,7 +362,7 @@ function Canvas({ width, height, list, motion, tools, onSize, children }: { widt
   );
 }
 
-function Timeline({ api, sessions, now }: { api: Api; sessions: readonly FlowSession[]; now: number }) {
+function Timeline({ api, sessions, devices, now }: { api: Api; sessions: readonly FlowSession[]; devices: ReadonlyMap<string, string>; now: number }) {
   const start = now - tickSpan;
   const x = (at: number): number => clamp(((at - start) / tickSpan) * 100, 0, 100);
   return (
@@ -376,8 +377,9 @@ function Timeline({ api, sessions, now }: { api: Api; sessions: readonly FlowSes
       </div>
       {sessions.map((session) => (
         <div key={session.sessionId} className="grid grid-cols-[clamp(160px,24%,420px)_minmax(0,1fr)] items-center gap-x-3">
-          <button type="button" className="truncate text-left text-muted hover:text-text" title={session.name} onClick={(event) => openFrom(api, session.sessionId, event)}>
-            {session.name}
+          <button type="button" className="flex min-w-0 items-center gap-1.5 text-left text-muted hover:text-text" title={session.name} onClick={(event) => openFrom(api, session.sessionId, event, devices.get(session.sessionId) ?? null)}>
+            {devices.has(session.sessionId) && <api.DeviceIcon device={devices.get(session.sessionId) ?? ''} />}
+            <span className="min-w-0 truncate">{session.name}</span>
           </button>
           <svg className="h-[14px] w-full" viewBox="0 0 100 14" preserveAspectRatio="none" aria-label={`${session.ticks.length} tool calls of ${session.name}`}>
             <line x1={0} y1={7} x2={100} y2={7} style={{ stroke: 'var(--line)' }} strokeWidth={1} vectorEffect="non-scaling-stroke" />
@@ -422,7 +424,9 @@ function Timeline({ api, sessions, now }: { api: Api; sessions: readonly FlowSes
   );
 }
 
-export function FlowView({ api, sessions, list = false, tools }: { api: Api; sessions: readonly FlowSession[]; list?: boolean; tools?: ReactNode }) {
+const noDevices: ReadonlyMap<string, string> = new Map();
+
+export function FlowView({ api, sessions, devices = noDevices, list = false, tools }: { api: Api; sessions: readonly FlowSession[]; devices?: ReadonlyMap<string, string>; list?: boolean; tools?: ReactNode }) {
   const now = useNow(1000);
   const frame = useRef<HTMLDivElement>(null);
   const still = reducedMotion() || !useInView(frame, sessions.length > 0);
@@ -456,10 +460,10 @@ export function FlowView({ api, sessions, list = false, tools }: { api: Api; ses
           </svg>
         )}
         {placed.boxes.map((box) => (
-          <Box key={box.agent.id} api={api} placed={box} now={box.agent.now === null && !box.agent.calls.some((call) => call.status === 'run') ? 0 : now} still={still} />
+          <Box key={box.agent.id} api={api} placed={box} device={devices.get(box.sessionId) ?? null} now={box.agent.now === null && !box.agent.calls.some((call) => call.status === 'run') ? 0 : now} still={still} />
         ))}
       </Canvas>
-      {!list && <Timeline api={api} sessions={sessions} now={now} />}
+      {!list && <Timeline api={api} sessions={sessions} devices={devices} now={now} />}
     </div>
   );
 }

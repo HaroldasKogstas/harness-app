@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { appIconNames, appIcons, gitLogoAt, type AppIcon } from '@harness/protocol/app-icons';
+import { colorsVersion, onColors } from '@harness/protocol/color-scheme';
 import { iconPixels } from '@harness/protocol/taskbar-icon';
 
 const gitLogoMask = (() => {
@@ -16,6 +17,7 @@ export function LogoMark({ icon }: { icon: AppIcon }) {
 
 export function AppIconImage({ icon, size = 20 }: { icon: AppIcon; size?: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const colors = useSyncExternalStore(onColors, colorsVersion);
   useEffect(() => {
     const element = canvas.current;
     const context = element?.getContext('2d');
@@ -32,7 +34,7 @@ export function AppIconImage({ icon, size = 20 }: { icon: AppIcon; size?: number
       rgba[at + 3] = bgra[at + 3]!;
     }
     context.putImageData(new ImageData(rgba, pixels, pixels), 0, 0);
-  }, [icon, size]);
+  }, [icon, size, colors]);
   return <canvas ref={canvas} data-testid="app-icon" data-icon={icon} aria-hidden="true" className="flex-none rounded-[2px]" style={{ width: size, height: size }} />;
 }
 

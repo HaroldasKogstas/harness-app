@@ -3,6 +3,7 @@ import { effortFor, modelName, noModels, type EngineDefaults, type ModelList, ty
 import { Select, Switch } from './controls.tsx';
 import { Wait } from './Wait.tsx';
 import { DeviceFilter, DeviceIcons, type LaunchLists, type PlaceSection, type RemotePick } from './devices/launchPlaces.tsx';
+import { peerOff } from './devices/peerMenu.ts';
 import type { RowDevice } from './devices/sidebar.ts';
 import { Spinner } from './Spinner.tsx';
 
@@ -177,7 +178,10 @@ export function LaunchOptions({
   const terminal = state.mode === 'terminal';
   const continuing = continuesSession(state) && continueList !== undefined;
   const choices = state.folder === null || projects.some((project) => project.path === state.folder) ? projects : [{ path: state.folder, name: state.folder }, ...projects];
-  const listed = terminal || lists === undefined ? null : lists.rows;
+  const listed = lists === undefined ? null : !terminal ? lists.rows : lists.rows.map((row) => {
+    const off = row.away === undefined ? null : peerOff(row.away.device, 'terminal');
+    return off === null ? row : { ...row, off };
+  });
   const kept = listed === null || state.folder === null || listed.some((choice) => choice.value === state.folder) ? undefined : (projects.find((project) => project.path === state.folder)?.name ?? state.folder);
   const columns = lists?.devices.filter((device) => listed?.some((choice) => choice.devices.includes(device))) ?? [];
   const folderOptions = [
@@ -190,7 +194,7 @@ export function LaunchOptions({
   ];
   const pickFolder = (value: string): void => {
     const place = listed?.find((choice) => choice.value === value)?.away;
-    if (place !== undefined) away?.onPick({ device: place.device.id, folder: place.path });
+    if (place !== undefined) away?.onPick({ device: place.device.id, folder: place.path, ...(terminal ? { terminal } : {}) });
     else onChange({ ...state, folder: value === '' ? null : value, worktreeFolder: null });
   };
   const addExtra = (folder: string): void => {
@@ -203,7 +207,7 @@ export function LaunchOptions({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Choices label="New Session kind" choices={modes} picked={state.mode} onPick={(mode) => onChange({ ...state, mode: mode === 'terminal' ? 'terminal' : 'claude' })} />
         {!terminal && continueList !== undefined && <Choices label="New or Continue" choices={starts} picked={continuing ? 'continue' : 'new'} onPick={(value) => onChange({ ...state, continue: value === 'continue' })} />}
-        {!terminal && lists !== undefined && onDevice !== undefined && <DeviceFilter lists={lists} onToggle={onDevice} />}
+        {lists !== undefined && onDevice !== undefined && <DeviceFilter lists={lists} onToggle={onDevice} />}
       </div>
       <div className="flex items-center gap-2">
         <label htmlFor="launch-folder" className="w-[96px] flex-none text-muted">

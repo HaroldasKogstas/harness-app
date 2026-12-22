@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { ClientMessage } from '@harness/protocol';
 import { isRemoteWindow } from '@harness/protocol/devices';
-import { gitPreset, lastClosed, closedOf, withClosed, historySteps, mainWindow, realmOf, remotePage, remoteTabOf, remoteWindowKeptMs, runOwnerPrefix, sameRealm, sameRemoteTab, showsSession, TabPage, terminalPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type RemoteTabState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
+import { gitPreset, lastClosed, closedOf, withClosed, historySteps, mainWindow, realmOf, remotePage, placedAgain, remoteTabOf, remoteWindowKeptMs, runOwnerPrefix, sameRealm, sameRemoteTab, showsSession, TabPage, terminalPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type RemoteTabState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
 import { groupOf, groupsOf, insert, normalize, place, removeTab, renamed, resize, SplitNode, tabOrder, type GroupTarget } from '@harness/protocol/tab-groups';
 import { phoneFilesPage } from '@harness/protocol/phone-files';
 import { callEach } from './listeners.ts';
@@ -24,14 +24,14 @@ export type Tabs = {
   reopenLast(): void;
   openSession(sessionId: string, options?: { newTab?: boolean }): void;
   openPage(page: TabPage, options?: { newTab?: boolean }): void;
-  openRemote(state: RemoteTabState, here?: string): string | null;
+  openRemote(state: RemoteTabState, here?: string, newTab?: boolean): string | null;
   runPage(tabId: string, page: TabPage): void;
   pages(): TabPage[];
   historyPages(tabId: string): TabPage[];
   lock(tabId: string, locked: boolean): void;
   setPageState(tabId: string, state: unknown): void;
   hold(tabId: string, sessionId: string): void;
-  openBeside(sessionId: string, near: string): void;
+  openBeside(sessionId: string, near: string, remote?: RemoteTabState): void;
   follow(tabId: string, sessionId: string): void;
   back(tabId?: string): void;
   forward(): void;
@@ -359,11 +359,11 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     hold(tabId: string, sessionId: string) {
       withTab(tabId, (part) => change(part, replaced(part, tabId, { sessionId, page: null }), part.active));
     },
-    openBeside(sessionId: string, near: string) {
-      if (holder(sessionId) !== undefined) return;
+    openBeside(sessionId: string, near: string, remote?: RemoteTabState) {
+      if (remote === undefined && holder(sessionId) !== undefined) return;
       const found = holder(near);
       const part = found?.part ?? mainPart();
-      const tab: Tab = { id: randomUUID(), sessionId, page: null, locked: false };
+      const tab: Tab = remote === undefined ? { id: randomUUID(), sessionId, page: null, locked: false } : { id: randomUUID(), sessionId: null, page: { id: remotePage, state: remote }, locked: false };
       const tabs = [...part.tabs, tab];
       const home = groupOf(part.layout, found?.tab.id ?? part.active)?.id;
       change(part, tabs, part.active, normalize(part.layout, tabs.map((item) => item.id), part.active, home, randomUUID));
@@ -471,7 +471,7 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
         if (page.state !== undefined) push(open, { sessionId: open.sessionId, page });
         showIn({ part: holderPart(open.id) ?? part, tab: open }, part);
       },
-      openRemote(state, here) {
+      openRemote(state, here, newTab) {
         const part = own();
         const page = { id: remotePage, state };
         const from = here === undefined ? undefined : part?.tabs.find((tab) => tab.id === here);
@@ -493,11 +493,14 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
           });
           if (tab === undefined) continue;
           const remote = remoteTabOf(tab.page);
-          const moved = state.folder === undefined || remote === null || remote.folder === state.folder ? holding : { ...holding, tabs: replaced(holding, tab.id, { page: { id: remotePage, state: { ...remote, folder: state.folder } } }) };
+          const next = remote === null ? null : placedAgain(remote, state);
+          const moved = next === remote ? holding : { ...holding, tabs: replaced(holding, tab.id, { page: { id: remotePage, state: next } }) };
           showIn({ part: moved, tab }, part);
           return null;
         }
-        append(part, { id: randomUUID(), sessionId: null, page, locked: false });
+        const active = activeOf(part);
+        if (newTab === false && inPlace(active, newTab)) push(active, { sessionId: null, page });
+        else append(part, { id: randomUUID(), sessionId: null, page, locked: false });
         return null;
       },
       back(tabId) {

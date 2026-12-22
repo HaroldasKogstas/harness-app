@@ -4,19 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
-import type { PeerAlert } from '@harness/extension-api';
+import type { PeerAlert, PeerAlertEnd } from '@harness/extension-api';
 import type { ServerMessage } from '@harness/protocol';
 import { sharesFor } from '@harness/protocol/devices';
 import { draftOf } from '@harness/protocol/draft';
-import type { ListedSession, SessionListEvent, SessionState, SessionStateEvent } from '@harness/protocol/sessions';
+import type { KeepWarmView } from '@harness/protocol/keep-warm';
+import type { KeepGoingView, ListedSession, MarksView, SessionListEvent, SessionState, SessionStateEvent } from '@harness/protocol/sessions';
 import { defaultSettings, type Settings } from '@harness/protocol/settings';
+import type { SyncEntry } from '@harness/protocol/settings-sync';
 import { createDrafts } from '../../drafts.ts';
 import { createHistory } from '../../history/history.ts';
 import { migrations } from '../../migrations.ts';
 import { createSentPrompts } from '../../sent-prompts.ts';
+import type { SettingsSync, SyncNews } from '../../settings-sync.ts';
 import { openSideStore, type SideStore } from '../../side-store.ts';
 import { openDevices, type Devices } from '../devices.ts';
 import type { PeerFacts } from '../messages.ts';
+import { loadIdentity } from '../identity.ts';
 import { joinOffer } from '../pairing.ts';
 import { fakeTailscale } from '../tailscale.ts';
 import type { Device } from '../trust.ts';
@@ -83,6 +87,23 @@ function settingsOf(name: string) {
   };
 }
 
+function views<T>(start: T) {
+  let value = start;
+  const listeners = new Set<(view: T) => void>();
+  return {
+    all: () => value,
+    views: () => value,
+    subscribe(listener: (view: T) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    set(next: T) {
+      value = next;
+      for (const listener of listeners) listener(next);
+    },
+  };
+}
+
 function stateSource() {
   const values = new Map<string, SessionState>();
   const listeners = new Set<(event: SessionStateEvent) => void>();
@@ -100,7 +121,7 @@ function stateSource() {
   };
 }
 
-type Node = { name: string; devices: Devices; side: SideStore; settings: ReturnType<typeof settingsOf>; sessions: ReturnType<typeof sessionList>; states: ReturnType<typeof stateSource>; peers: PeerLink; seen: ServerMessage[]; repos: { found(repos: Record<string, string | null>): void } };
+type Node = { name: string; person: { input: number }; devices: Devices; side: SideStore; settings: ReturnType<typeof settingsOf>; sessions: ReturnType<typeof sessionList>; states: ReturnType<typeof stateSource>; peers: PeerLink; marks: ReturnType<typeof views<MarksView>>; waiting: Set<string>; seen: ServerMessage[]; repos: { found(repos: Record<string, string | null>): void } };
 
 async function node(name: string, sessions: ListedSession[] = []): Promise<Node> {
   const side = store(name);
@@ -112,11 +133,14 @@ async function node(name: string, sessions: ListedSession[] = []): Promise<Node>
   const states = stateSource();
   const repoListeners = new Set<(repos: Record<string, string | null>) => void>();
   const repos = { found: (found: Record<string, string | null>) => repoListeners.forEach((listener) => listener(found)) };
-  const peers = openPeerLink({ onRepos: (listener) => (repoListeners.add(listener), () => repoListeners.delete(listener)), devices, db: side.db, settings, sessions: list, states, marks: { all: () => ({ sessions: {}, projects: {} }) }, version: '0.6.0', build: 1, log: () => {}, waits: { first: 30, max: 120 }, pollMs: 40, flushMs: 10 });
+  const marks = views<MarksView>({ sessions: {}, projects: {} });
+  const waiting = new Set<string>();
+  const person = { input: Date.now() };
+  const peers = openPeerLink({ lastInput: () => person.input, onRepos: (listener) => (repoListeners.add(listener), () => repoListeners.delete(listener)), devices, db: side.db, settings, sessions: list, states, marks, waiting: { of: (sessionId) => waiting.has(sessionId), subscribe: () => () => {} }, version: '0.6.0', build: 1, log: () => {}, waits: { first: 30, max: 120 }, pollMs: 40, flushMs: 10 });
   closers.push(() => peers.close());
   const seen: ServerMessage[] = [];
   peers.attach((message) => seen.push(message), 'main');
-  return { name, devices, side, settings, sessions: list, states, peers, seen, repos };
+  return { name, person, devices, side, settings, sessions: list, states, peers, marks, waiting, seen, repos };
 }
 
 async function waitFor(check: () => boolean, ms = 5_000): Promise<void> {
@@ -143,7 +167,7 @@ const deskSession = 'aaaaaaaa-0000-4000-8000-000000000001';
 
 const inboxTable = 'CREATE TABLE ext_inbox_events (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, session_id TEXT, at INTEGER NOT NULL, text TEXT NOT NULL, turn_start TEXT, late INTEGER NOT NULL DEFAULT 0, start_read INTEGER NOT NULL DEFAULT 0)';
 
-const inboxEvent = (side: SideStore, kind: string): void => void side.db.prepare('INSERT INTO ext_inbox_events (kind, session_id, at, text) VALUES (?, ?, ?, ?)').run(kind, deskSession, Date.now(), 'Fix the build');
+const inboxEvent = (side: SideStore, kind: string, text = 'Fix the build'): void => void side.db.prepare('INSERT INTO ext_inbox_events (kind, session_id, at, text) VALUES (?, ?, ?, ?)').run(kind, deskSession, Date.now(), text);
 
 describe('the device link', () => {
   test('B gets the Sessions and a Draft of A, and after A removes B, B gets nothing more', async () => {
@@ -231,6 +255,69 @@ describe('the device link', () => {
     await waitFor(() => facts.at(-1)?.controls === undefined);
   });
 
+  test('the marks, the switches, the worktree, the file, the Fork link, the wait with the look at it, and the share Agents of A reach B, also when they change', async () => {
+    const source = 'aaaaaaaa-0000-4000-8000-00000000000a';
+    const listed: ListedSession = { ...session(deskSession, 'Fix the build'), worktree: 'fix-build', link: { kind: 'fork', source, forkPoint: null } };
+    const desk = await node('desk-pc', [listed]);
+    const keepGoing = views<Record<string, KeepGoingView>>({});
+    const keepWarm = views<Record<string, KeepWarmView>>({});
+    desk.peers.follow({ keepGoing, keepWarm });
+    const laptop = await node('travel-laptop');
+    await pair(desk, laptop);
+    const deskId = desk.devices.identity().deviceId;
+    const last = () => laptop.seen.findLast((message) => message.type === 'peer-sessions' && message.device === deskId) as Extract<ServerMessage, { type: 'peer-sessions' }>;
+    await waitFor(() => last()?.sessions.length === 1);
+    expect(last().sessions[0]).toMatchObject({ marks: {}, worktree: 'fix-build', file: listed.file, link: { kind: 'fork', source, forkPoint: null } });
+    expect([last().sessions[0]?.keepGoing, last().sessions[0]?.keepWarm, last().projectMarks]).toEqual([undefined, undefined, {}]);
+    await waitFor(() => laptop.peers.agents(deskId) === true);
+    desk.marks.set({ sessions: { [deskSession]: { pinned: true, unimportant: false, archived: true } }, projects: { 'C:\\work\\demo': { pinned: false, unimportant: true } } });
+    keepGoing.set({ [deskSession]: { next: 5, limit: null, blocked: null } });
+    keepWarm.set({ [deskSession]: { until: 9, minutes: 50, next: null, cacheAt: null, blocked: 'the Session has no cache' } });
+    await waitFor(() => last().sessions[0]?.keepWarm !== undefined && last().projectMarks?.['C:\\work\\demo'] !== undefined, 2_000);
+    expect(last().sessions[0]).toMatchObject({ marks: { pinned: true, archived: true }, keepGoing: { next: 5, limit: null, blocked: null }, keepWarm: { until: 9, minutes: 50, next: null, cacheAt: null, blocked: 'the Session has no cache' } });
+    expect(last().projectMarks).toEqual({ 'C:\\work\\demo': { pinned: false, unimportant: true } });
+    keepGoing.set({});
+    desk.marks.set({ sessions: {}, projects: {} });
+    await waitFor(() => last().sessions[0]?.keepGoing === undefined && last().sessions[0]?.marks?.pinned === undefined && JSON.stringify(last().projectMarks) === '{}', 2_000);
+    desk.waiting.add(deskSession);
+    desk.states.set(deskSession, { ...idle, state: 'needs-you', needs: { kind: 'permission', detail: null } });
+    await waitFor(() => laptop.peers.list(deskId).states[deskSession]?.waits === true);
+    expect(laptop.peers.list(deskId).states[deskSession]?.waitRead).toBeUndefined();
+    desk.states.set(deskSession, { ...idle, state: 'needs-you', needs: { kind: 'permission', detail: null }, seenAt: Date.now() });
+    await waitFor(() => laptop.peers.list(deskId).states[deskSession]?.waitRead === true);
+    expect(laptop.peers.list(deskId)).toMatchObject({ online: true, sessions: [{ sessionId: deskSession }] });
+    desk.settings.set({ shares: { agents: false } });
+    await waitFor(() => laptop.peers.agents(deskId) === false);
+  });
+
+  test('a phone that looks at A gets the Sessions of B only while B trusts the phone and shares its Sessions with it', async () => {
+    const desk = await node('desk-pc');
+    const laptop = await node('travel-laptop', [session(deskSession, 'Fix the build')]);
+    await pair(desk, laptop);
+    const laptopId = laptop.devices.identity().deviceId;
+    const phone = 'cccccccc-0000-4000-8000-000000000003';
+    const key = loadIdentity(path.join(tmp, 'phone'), () => {}).publicKey;
+    const got: ServerMessage[] = [];
+    await waitFor(() => lastSessions(desk.seen, laptopId).includes('Fix the build'));
+    desk.peers.attach((message) => got.push(message), `remote:${phone}:window`);
+    await pause(100);
+    expect([got, desk.peers.sees(laptopId, phone), desk.peers.sees(laptopId, null)]).toEqual([[], false, true]);
+    laptop.devices.trust.pair({ deviceId: phone, name: 'pocket-phone', kind: 'phone', icon: 'phone', publicKey: key, origin: null }, Date.now());
+    await waitFor(() => lastSessions(got, laptopId).includes('Fix the build'));
+    expect(desk.peers.sees(laptopId, phone)).toBe(true);
+    laptop.devices.trust.update(phone, { shares: { sessions: false } });
+    await waitFor(() => lastSessions(got, laptopId).length === 0);
+    expect(desk.peers.sees(laptopId, phone)).toBe(false);
+  });
+
+  test('a message of an older Harness has no marks and no word about Agents, and a wrong new field does not drop the Session', () => {
+    const row = { sessionId: deskSession, name: 'Fix the build', project: { path: 'C:\\work\\demo', name: 'demo' }, folder: 'C:\\work\\demo', created: 1, lastActivity: 2, origin: 'harness', length: 3 };
+    const read = (sessions: unknown[]) => readLink(JSON.stringify({ type: 'sessions', full: true, sessions, removed: [], states: {} }));
+    expect(read([row])).toEqual({ type: 'sessions', full: true, sessions: [row], removed: [], states: {} });
+    expect(read([{ ...row, marks: 'pinned', keepWarm: { until: 'soon' }, link: { kind: 'fork' }, file: 7 }])).toMatchObject({ sessions: [{ sessionId: deskSession, name: 'Fix the build' }] });
+    expect(readLink('{"type":"gives","control":true}')).toEqual({ type: 'gives', control: true });
+  });
+
   test('an Alert event of A gives one alert on B, and none while the switch of B or the sessions share of A is off', async () => {
     const desk = await node('desk-pc', [session(deskSession, 'Fix the build')]);
     desk.side.db.exec(inboxTable);
@@ -255,6 +342,97 @@ describe('the device link', () => {
     inboxEvent(desk.side, 'permission');
     await pause(300);
     expect(got).toHaveLength(1);
+  });
+
+  test('an alert has the text of a local one on one line with at most 300 characters', async () => {
+    const desk = await node('desk-pc', [session(deskSession, 'Fix the build')]);
+    desk.side.db.exec(inboxTable);
+    const laptop = await node('travel-laptop');
+    const got: PeerAlert[] = [];
+    laptop.peers.subscribeAlerts((alert) => got.push(alert));
+    await pair(desk, laptop);
+    await waitFor(() => lastSessions(laptop.seen, desk.devices.identity().deviceId).includes('Fix the build'));
+    inboxEvent(desk.side, 'prompt', '**Fix** the build');
+    inboxEvent(desk.side, 'finished', 'Finished');
+    inboxEvent(desk.side, 'question', 'Which `build`\r\n\tdo **you** want?\u001b');
+    inboxEvent(desk.side, 'permission', 'x'.repeat(5000));
+    await waitFor(() => got.length === 3);
+    expect(got.map((alert) => alert.text)).toEqual(['Finished: Fix the build', 'Which build do you want?', `${'x'.repeat(299)}…`]);
+    const plain = { type: 'alert', id: 1, sessionId: deskSession, name: 'Fix the build', project: null, kind: 'question', at: 1, seen: false };
+    expect(readLink(JSON.stringify(plain))).toEqual(plain);
+    expect(readLink(JSON.stringify({ ...plain, text: 'x'.repeat(301) }))).toEqual(plain);
+  });
+
+  test('an alert ends with the answer or with a look at the Session on its PC, and a look before it came makes it seen', async () => {
+    const desk = await node('desk-pc', [session(deskSession, 'Fix the build')]);
+    desk.side.db.exec(inboxTable);
+    const laptop = await node('travel-laptop');
+    const got: PeerAlert[] = [];
+    const ends: PeerAlertEnd[] = [];
+    laptop.peers.subscribeAlerts((alert) => got.push(alert));
+    laptop.peers.subscribeAlertEnds((end) => ends.push(end));
+    await pair(desk, laptop);
+    const deskId = desk.devices.identity().deviceId;
+    const stateThere = () => laptop.peers.list(deskId).states[deskSession];
+    await waitFor(() => lastSessions(laptop.seen, deskId).includes('Fix the build'));
+    const asks: SessionState = { ...idle, state: 'needs-you', needs: { kind: 'question', detail: null }, viewing: false, seenAt: 1 };
+    inboxEvent(desk.side, 'question');
+    await waitFor(() => got.length === 1);
+    desk.states.set(deskSession, { ...asks, state: 'running', needs: null });
+    await waitFor(() => stateThere()?.state === 'running');
+    desk.states.set(deskSession, asks);
+    await waitFor(() => stateThere()?.needs?.kind === 'question');
+    expect(ends).toEqual([]);
+    desk.states.set(deskSession, { ...asks, state: 'running', needs: null });
+    await waitFor(() => ends.length === 1);
+    inboxEvent(desk.side, 'finished');
+    await waitFor(() => got.length === 2);
+    desk.states.set(deskSession, { ...idle, viewing: false, seenAt: 1 });
+    await waitFor(() => stateThere()?.state === 'idle');
+    expect(ends).toHaveLength(1);
+    const looked = { ...idle, viewing: false, seenAt: Date.now() + 60_000 };
+    desk.states.set(deskSession, looked);
+    await waitFor(() => ends.length === 2);
+    expect(ends).toEqual([{ device: deskId, sessionId: deskSession }, { device: deskId, sessionId: deskSession }]);
+    inboxEvent(desk.side, 'finished');
+    await waitFor(() => got.length === 3);
+    expect(got.map((alert) => alert.seen)).toEqual([false, false, true]);
+  });
+
+  test('an alert of a Session that shows on a PC with nobody at it counts as not seen, and only the answer or a new look ends it', async () => {
+    const desk = await node('desk-pc', [session(deskSession, 'Fix the build')]);
+    desk.side.db.exec(inboxTable);
+    const laptop = await node('travel-laptop');
+    const got: PeerAlert[] = [];
+    const ends: PeerAlertEnd[] = [];
+    laptop.peers.subscribeAlerts((alert) => got.push(alert));
+    laptop.peers.subscribeAlertEnds((end) => ends.push(end));
+    await pair(desk, laptop);
+    const deskId = desk.devices.identity().deviceId;
+    const there = async (state: SessionState): Promise<void> => {
+      desk.states.set(deskSession, state);
+      await waitFor(() => laptop.peers.list(deskId).states[deskSession]?.seenAt === state.seenAt && laptop.peers.list(deskId).states[deskSession]?.state === state.state);
+    };
+    await waitFor(() => lastSessions(laptop.seen, deskId).includes('Fix the build'));
+    const shown: SessionState = { ...idle, viewing: true, seenAt: Date.now() + 1000 };
+    await there(shown);
+    inboxEvent(desk.side, 'finished');
+    await waitFor(() => got.length === 1);
+    desk.person.input = Date.now() - 2 * 60_000;
+    inboxEvent(desk.side, 'finished');
+    await waitFor(() => got.length === 2);
+    expect(got.map((alert) => alert.seen)).toEqual([true, false]);
+    await there({ ...shown, seenAt: Date.now() + 2000 });
+    await there({ ...shown, viewing: false, seenAt: Date.now() + 3000 });
+    expect(ends).toEqual([]);
+    await there({ ...shown, seenAt: Date.now() + 4000 });
+    expect(ends).toEqual([{ device: deskId, sessionId: deskSession }]);
+    inboxEvent(desk.side, 'question');
+    await waitFor(() => got.length === 3);
+    await there({ ...shown, state: 'needs-you', needs: { kind: 'question', detail: null } });
+    expect(ends).toHaveLength(1);
+    await there({ ...shown, state: 'running' });
+    expect(ends).toHaveLength(2);
   });
 
   test('a PC that turns off Prompts from other devices stops the stream and deletes the copies', async () => {
@@ -392,6 +570,46 @@ describe('the device link', () => {
     const closedWith = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
     for (let index = 0; index < 150; index++) ws.send(JSON.stringify({ type: 'teleport', index }));
     expect(await closedWith).toBe(4008);
+  });
+
+  test('a changed setting of A reaches B with the time and the Device of the change, and a share or a switch that is off stops it', async () => {
+    const desk = await node('desk-pc');
+    const laptop = await node('travel-laptop');
+    const deskId = desk.devices.identity().deviceId;
+    const entry = (value: number): SyncEntry => ({ id: 'keepGoingMinutes', at: value, by: deskId, value });
+    const fake = () => {
+      const listeners = new Set<(news: SyncNews) => void>();
+      const made = { rows: [] as SyncEntry[], on: true, taken: [] as Array<{ from: string; entries: readonly SyncEntry[] }>, tell: (news: SyncNews) => listeners.forEach((listener) => listener(news)) };
+      const sync: SettingsSync = { entries: () => made.rows, take: (from, entries) => void made.taken.push({ from, entries }), wants: (shares) => (made.on && shares.settings ? 'helpers' : null), subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)), close: () => {} };
+      return { made, sync };
+    };
+    const [a, b] = [fake(), fake()];
+    a.made.rows = [entry(20)];
+    desk.peers.sync(a.sync);
+    laptop.peers.sync(b.sync);
+    await pair(desk, laptop);
+    await waitFor(() => b.made.taken.length > 0);
+    expect(b.made.taken).toEqual([{ from: deskId, entries: [entry(20)] }]);
+    a.made.rows = [entry(30)];
+    a.made.tell({ ids: new Set(['keepGoingMinutes']), from: laptop.devices.identity().deviceId });
+    await pause(100);
+    expect(b.made.taken.length).toBe(1);
+    a.made.tell({ ids: new Set(['keepGoingMinutes']), from: null });
+    await waitFor(() => b.made.taken.length === 2);
+    desk.settings.set({ shares: { settings: false } });
+    a.made.tell({ ids: null, from: null });
+    await pause(100);
+    expect(b.made.taken.length).toBe(2);
+    b.made.on = false;
+    laptop.settings.set({});
+    await pause(50);
+    desk.settings.set({ shares: {} });
+    a.made.tell({ ids: null, from: null });
+    await pause(100);
+    expect(b.made.taken.length).toBe(2);
+    b.made.on = true;
+    laptop.settings.set({});
+    await waitFor(() => b.made.taken.length > 2);
   });
 });
 

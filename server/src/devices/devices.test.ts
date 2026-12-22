@@ -577,6 +577,24 @@ describe('the serve entry of the device link', () => {
   });
 });
 
+test('the share Agents has its own column, so an older build still reads the other shares and never falls back to all of them', async () => {
+  const desk = await device('desk-pc');
+  const card = cardOf('travel-laptop');
+  desk.trust.pair(card, Date.now());
+  desk.trust.update(card.deviceId, { shares: { control: false, agents: false } });
+  expect(desk.trust.get(card.deviceId)?.shares).toEqual({ control: false, agents: false });
+  desk.trust.update(card.deviceId, { name: 'work-laptop' });
+  expect(desk.trust.get(card.deviceId)?.shares).toEqual({ control: false, agents: false });
+  const { DatabaseSync } = await import('node:sqlite');
+  const raw = new DatabaseSync(path.join(tmp, 'desk-pc', 'side-store.db'), { readOnly: true });
+  expect(raw.prepare('SELECT shares, share_agents FROM devices').get()).toEqual({ shares: '{"control":false}', share_agents: 0 });
+  raw.close();
+  desk.trust.update(card.deviceId, { shares: { agents: true } });
+  expect(desk.trust.get(card.deviceId)?.shares).toEqual({ agents: true });
+  desk.trust.update(card.deviceId, { shares: null });
+  expect(desk.trust.get(card.deviceId)?.shares).toBeNull();
+});
+
 test('the read of an answer of another device stops at its limit, so a large body costs no memory', async () => {
   let pulls = 0;
   const endless = new ReadableStream<Uint8Array>({

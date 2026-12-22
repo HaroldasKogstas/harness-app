@@ -1,10 +1,8 @@
-import { compareText, countsOf, day, defineServer, limitName, plainMarkdown, resetTime, sameDay, sortRows, type DiffCounts, type ListSort, type SortValue, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
+import { alertText, compareText, countsOf, day, defineServer, limitName, noText, resetTime, sortRows, type DiffCounts, type ListSort, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { alertKinds, audioTypes, blockKinds, muteForever, soundKinds, type Alert, type BuiltInSound, type SoundKind, chipKinds, Filters, kindNames, otherKinds, shared, waitKinds, type Kind, type List, type Row } from './shared.ts';
-
-const eventSorts: Record<string, (row: Row) => SortValue> = { time: (row) => row.at, session: (row) => row.name, project: (row) => row.project?.name ?? null, kind: (row) => kindNames[row.kind] };
+import { alertKinds, audioTypes, blockKinds, muteForever, soundKinds, type Alert, type BuiltInSound, type SoundKind, chipKinds, eventSorts, Filters, ListRequest, kindNames, otherKinds, peerNotice, shared, waitKinds, type Kind, type List, type Row } from './shared.ts';
 
 export const tables = [
   'CREATE TABLE ext_inbox_events (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, session_id TEXT, at INTEGER NOT NULL, text TEXT NOT NULL, open INTEGER NOT NULL DEFAULT 0, outcome TEXT)',
@@ -105,18 +103,6 @@ export function soundsFor(root: string, kind: SoundKind, pick: string | null, bu
 
 const windowOf = (resetsAt: number | null): string => (resetsAt === null ? 'none' : String(Math.round(resetsAt / minute) * minute));
 
-const plainKinds: readonly Kind[] = ['finished', 'prompt', 'question', 'plan'];
-
-const noText = /^Finished(?= · |$)/;
-
-export function rowText(kind: Kind, text: string, at: number, prompt: string | undefined, now: number): string {
-  if (kind === 'limit' || kind === 'forecast') return sameDay(at, now) ? text : text.replace(/\b(today|tomorrow) (?=\d\d:\d\d)/, (_whole, word: string) => (word === 'today' ? '' : `${day(at + 24 * 60 * minute, now)} `));
-  if (kind === 'error' && text.startsWith('[ede_diagnostic]')) return 'The Engine stopped the turn and gave no reason.';
-  if (!plainKinds.includes(kind)) return text;
-  const plain = plainMarkdown(text).trim() || (kind === 'finished' ? 'Finished' : text);
-  return kind === 'finished' && prompt !== undefined && prompt !== '' ? plain.replace(noText, () => `Finished: ${plainMarkdown(prompt)}`) : plain;
-}
-
 const taskText = (tasks: number): string => (tasks === 1 ? '1 task runs' : `${tasks} tasks run`);
 
 type Added = { open?: boolean; key?: string | undefined; start?: TurnStart; read?: boolean; target?: string | null | undefined; sessions?: readonly string[] };
@@ -139,6 +125,7 @@ export default defineServer(
       muteTimer.unref?.();
     };
     const alerts: Alert[] = [];
+    const ended = new Set<string>();
     const turnCounts = new Map<string, Promise<Map<string, DiffCounts> | null>>();
     const counted = new Set<number>();
     let counting = Promise.resolve();
@@ -155,6 +142,7 @@ export default defineServer(
       api.changed('changes');
       api.changed('viewing');
       api.changed('unread');
+      api.changed('view');
     }
 
     const failed = (error: unknown): void => console.error('The Inbox step failed:', error);
@@ -184,7 +172,7 @@ export default defineServer(
         sessionId,
         project: project?.name ?? null,
         name: listed?.name ?? (sessionId === null ? 'Limits' : sessionId.slice(0, 8)),
-        text: rowText(kind, text, at, prompt?.text, Date.now()),
+        text: alertText(kind, text, at, prompt?.text, Date.now()),
         at,
         seen: sessionId !== null && core.states.state(sessionId).viewing === true && Date.now() - (core.away.lastInput?.() ?? Date.now()) < lookMs,
         elsewhere: sessionId !== null && core.elsewhere.get(sessionId) !== null,
@@ -404,6 +392,7 @@ export default defineServer(
     for (const event of core.harnessEvents.list()) later(() => harness(event));
     core.harnessEvents.subscribe((event) => later(() => harness(event)));
     core.peerAlerts.subscribe((alert) => {
+      if (ended.delete(peerNotice(alert.device, alert.sessionId))) api.changed('viewing');
       alerts.push({
         run,
         seq: ++seq,
@@ -412,7 +401,7 @@ export default defineServer(
         sessionId: alert.sessionId,
         project: alert.project,
         name: `${alert.deviceName}: ${alert.name}`,
-        text: kindNames[alert.kind],
+        text: alert.text ?? kindNames[alert.kind],
         at: alert.at,
         seen: alert.seen,
         elsewhere: false,
@@ -430,6 +419,11 @@ export default defineServer(
       api.log?.('alert', { seq, id: alert.id, kind: alert.kind, session: alert.sessionId, device: alert.device });
       api.changed('alerts');
     });
+    core.peerAlerts.subscribeEnds(({ device, sessionId }) => {
+      ended.add(peerNotice(device, sessionId));
+      for (const oldest of ended) if (ended.size > alertsKept) ended.delete(oldest);
+      api.changed('viewing');
+    });
     setInterval(() => void alive(), minute).unref();
     setInterval(() => later(prune), 60 * minute).unref();
     void store
@@ -440,7 +434,7 @@ export default defineServer(
       .catch((error: unknown) => console.error('The Inbox could not read the Mute:', error));
 
     function rowOf(stored: Stored, prompts?: ReadonlyMap<string, string>): Row | null {
-      const text = rowText(stored.kind, stored.text, stored.at, stored.session_id === null ? undefined : prompts?.get(stored.session_id), Date.now());
+      const text = alertText(stored.kind, stored.text, stored.at, stored.session_id === null ? undefined : prompts?.get(stored.session_id), Date.now());
       if (stored.session_id === null) {
         const sessions = (JSON.parse(stored.sessions ?? '[]') as string[]).map((sessionId) => core.sessions.get(sessionId)?.name ?? sessionId.slice(0, 8));
         return {
@@ -588,9 +582,13 @@ export default defineServer(
           const [mark] = await store.all<{ value: number }>("SELECT value FROM ext_inbox_marks WHERE name = 'mute_until'");
           return mark !== undefined && Number(mark.value) > Date.now() ? Number(mark.value) : null;
         },
-        viewing: () => Object.entries(core.states.all()).flatMap(([sessionId, state]) => (state.viewing === true ? [sessionId] : [])),
+        viewing: () => [...Object.entries(core.states.all()).flatMap(([sessionId, state]) => (state.viewing === true ? [sessionId] : [])), ...ended],
         changes: () => changes,
         unread,
+        view: (request) => {
+          const { filters, limit, sort } = ListRequest.parse(JSON.parse(request));
+          return list(filters, limit, sort ?? null);
+        },
         last: async () => {
           const parsed = Filters.safeParse(await core.pageStates.get(page));
           return parsed.success ? parsed.data : null;

@@ -48,6 +48,25 @@ test('has the gradient as one named value', () => {
   expect(getComputedStyle(document.documentElement).getPropertyValue('--grad').trim()).toBe('linear-gradient(90deg, #e6544f, #f5733b)');
 });
 
+test('dark letters on the accent color stay sharp over a video, and a marked path looks the same in a sent Prompt, in the Prompt box, and as the current hit', () => {
+  render(
+    <div className="chat-video">
+      <p data-backed="true">
+        <span data-testid="path" className="path-hot" />
+        <span data-testid="button" className="btn btn-primary" />
+      </p>
+    </div>,
+  );
+  const path = screen.getByTestId('path');
+  const look = (part?: string): string[] => {
+    const { backgroundColor, color, textShadow } = getComputedStyle(path, part);
+    return [backgroundColor, color, textShadow];
+  };
+  expect(look().slice(1)).toEqual(['rgb(29, 19, 12)', 'rgb(29, 19, 12) 0px 0px 0px']);
+  expect([look('::highlight(prompt-path)'), look('::highlight(find-current)')]).toEqual([look(), look()]);
+  expect(getComputedStyle(screen.getByTestId('button')).textShadow).toBe('none');
+});
+
 test('has no colors other than the H12 colors', () => {
   expect(styleOf('bg-neutral-800 text-red-300').backgroundColor).toBe('rgba(0, 0, 0, 0)');
 });

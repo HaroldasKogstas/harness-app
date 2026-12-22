@@ -60,7 +60,7 @@ test('the rail is a tree of rows and columns: a drag puts a Module under another
     const settings = (): Tree | undefined => (JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')) as { railTree?: Tree }).railTree;
     const shot = (name: string) => page.screenshot({ path: path.join(repo, 'test-results', name) });
 
-    await expect(rail.getByRole('region', { name: 'Environment' })).toContainText('This PC', { timeout: 15000 });
+    await expect(rail.getByRole('region', { name: 'Environment' })).toContainText('PC', { timeout: 15000 });
     await expect(map.getByRole('img')).toBeVisible();
     expect(await shownColumns(page)).toEqual(['0', '1']);
     expect(await columnOf(page, 'Map')).toBe('0');

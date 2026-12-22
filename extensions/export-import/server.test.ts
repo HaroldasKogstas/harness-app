@@ -82,3 +82,15 @@ test('Export as bundle writes the zip at the chosen file and keeps its folder as
   expect(Object.keys(unzipSync(fs.readFileSync(target))).sort()).toEqual(['export.md', 'manifest.json', 'session/s-1/tool-results/old.txt', 'transcript/s-1.jsonl']);
   expect((await half.actions.defaults({ sessionId: 's-1', format: 'markdown' })).menu).toBe(path.join(dir, 'bundles', 'Louder motor.md'));
 });
+
+test('the content of an export comes as data with a file name and no path, and a save writes it to the picked file', async () => {
+  const { dir, core } = setup();
+  const half = await definition.setup({ name: 'export-import', core, store: noStore, settings: { get: () => undefined as never, subscribe: () => () => {} }, changed: () => {} });
+  const made = await half.actions.content({ sessionId: 's-1', format: 'markdown' });
+  expect(made.name).toBe('Louder motor');
+  const file = path.join(dir, 'saved', 'talk.md');
+  expect(await half.actions.save({ file, data: made.data })).toEqual({ path: file });
+  expect(fs.readFileSync(file, 'utf8')).toContain('Make it louder');
+  const { file: next } = await half.actions.place({ name: '..\\..\\talk', format: 'bundle' });
+  expect(path.dirname(next)).toBe(path.join(dir, 'saved'));
+});

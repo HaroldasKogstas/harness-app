@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { batchFrames, onFrame, runFrames } from './frames.ts';
+import { batchFrames, drawSoon, frameMs, framePace, onFrame, runFrames } from './frames.ts';
 
 const refresh = 1000 / 120;
 let asked = 0;
@@ -86,4 +86,87 @@ test('slow drawings that start at different times draw in the same frames, and n
   expect(Math.min(...counts.slice(0, 3))).toBeGreaterThanOrEqual(45);
   expect(counts[3]).toBeGreaterThanOrEqual(14);
   for (const stop of stops) stop();
+});
+
+test('a draw that data asks for waits for the next frame, and none runs while no frame comes', () => {
+  const drawn: string[] = [];
+  const first = (): void => void drawn.push('first');
+  drawSoon(first);
+  drawSoon(first);
+  const cancel = drawSoon(() => drawn.push('canceled'));
+  drawSoon(() => {
+    drawn.push('second');
+    cancel();
+  });
+  drawSoon(() => cancel());
+  cancel();
+  expect([drawn, asked]).toEqual([[], 1]);
+  vi.advanceTimersByTime(20);
+  expect([drawn, asked]).toEqual([['first', 'second'], 1]);
+
+  vi.stubGlobal('requestAnimationFrame', () => ++asked);
+  for (let sample = 0; sample < 50; sample++) {
+    drawSoon(first);
+    vi.advanceTimersByTime(1000);
+  }
+  expect([drawn, asked]).toEqual([['first', 'second'], 2]);
+  runFrames(false);
+  vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => setTimeout(() => run(performance.now()), refresh));
+  runFrames(true);
+  vi.advanceTimersByTime(20);
+  expect(drawn).toEqual(['first', 'second', 'first']);
+});
+
+test('a draw that a drawing asks for runs in the same frame, and a draw that asks for itself runs one time in a frame', () => {
+  const drawn: string[] = [];
+  const again = (): void => {
+    drawn.push('again');
+    drawSoon(again);
+  };
+  const stop = onFrame(() => {
+    drawn.push('drawing');
+    if (drawn.length === 1) drawSoon(() => drawn.push('its layer'));
+  });
+  vi.advanceTimersByTime(45);
+  expect(drawn.slice(0, 2)).toEqual(['drawing', 'its layer']);
+  stop();
+  drawn.length = 0;
+  asked = 0;
+  const cancel = drawSoon(again);
+  vi.advanceTimersByTime(100);
+  expect(drawn.length).toBeGreaterThan(5);
+  expect(drawn.length).toBe(asked - 1);
+  cancel();
+});
+
+test('the drawings step back when their frames come late for some seconds, and they come back when the frames are on time again', () => {
+  const pace = framePace();
+  const after = (wait: number, count: number): boolean[] => Array.from({ length: count }, () => pace(wait));
+  expect(after(8, 200).includes(true)).toBe(false);
+  expect(after(60_000, 1)).toEqual([false]);
+  expect(after(8, 60).includes(true)).toBe(false);
+  const late = after(300, 12);
+  expect([late.indexOf(true), late.at(-1)]).toEqual([9, true]);
+  expect(after(8, 5).at(-1)).toBe(true);
+  expect(after(300, 1)).toEqual([true]);
+  const back = after(8, 6);
+  expect([back.indexOf(false), back.at(-1)]).toEqual([5, false]);
+});
+
+test('with late frames the drawings draw 2 times in a second, and then about 30 times again', () => {
+  let wait = 250;
+  vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => setTimeout(() => run(performance.now()), wait));
+  let drawn = 0;
+  const stop = onFrame(() => drawn++);
+  vi.advanceTimersByTime(6000);
+  drawn = 0;
+  vi.advanceTimersByTime(6000);
+  expect(drawn).toBeGreaterThanOrEqual(7);
+  expect(drawn).toBeLessThanOrEqual(13);
+  wait = 8;
+  vi.advanceTimersByTime(5000);
+  drawn = 0;
+  vi.advanceTimersByTime(3000);
+  expect(drawn).toBeGreaterThan(3000 / frameMs - 12);
+  stop();
 });

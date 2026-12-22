@@ -5,7 +5,7 @@ import { Dialog } from './Dialog.tsx';
 import type { ProjectChoice } from './LaunchOptions.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 
-export function MoveDialog({ session, projects, target = null, check, onBrowse, onMove, onClose }: { session: ListedSession; projects: readonly ProjectChoice[]; target?: string | null; check(folder: string | null): Promise<string | null>; onBrowse?(start?: string | null): Promise<string | null>; onMove(folder: string): Promise<string | null>; onClose(): void }) {
+export function MoveDialog({ session, projects, device, target = null, check, onBrowse, onMove, onClose }: { session: ListedSession; projects: readonly ProjectChoice[]; device?: string; target?: string | null; check(folder: string | null): Promise<string | null>; onBrowse?(start?: string | null): Promise<string | null>; onMove(folder: string): Promise<string | null>; onClose(): void }) {
   const current = session.project?.path ?? null;
   const [folder, setFolder] = useState<string | null>(target);
   const [refused, setRefused] = useState<string | null | undefined>(undefined);
@@ -53,7 +53,7 @@ export function MoveDialog({ session, projects, target = null, check, onBrowse, 
       }
     >
       <p className="text-muted">
-        Moves <span className="text-text">{session.name ?? session.sessionId.slice(0, 8)}</span> from {session.project?.name ?? 'its folder'} to another Project. The Session keeps its ID, its history, its name, its Marks, and its usage. The next Prompt runs in the new folder. The old files go to the Recycle Bin.
+        Moves <span className="text-text">{session.name ?? session.sessionId.slice(0, 8)}</span> from {session.project?.name ?? 'its folder'} to another Project{device === undefined ? '' : ` of ${device}`}. The Session keeps its ID, its history, its name, its Marks, and its usage. The next Prompt runs in the new folder. The old files go to the Recycle Bin{device === undefined ? '' : ` of ${device}`}.
       </p>
       <div className="flex items-center gap-2">
         <label htmlFor="move-folder" className="w-[96px] flex-none text-muted">

@@ -27,7 +27,8 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them. |
 | **Git page** | A full Git client next to the Sessions. |
 | **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
-| **Devices** | Your PCs work as one: see and control the Sessions of another PC in a Tab, get its Alerts, and recall its Prompts with Arrow Up. A repo that is on more than one PC is one Project, and a new Session starts on the PC that you pick. Each Device keeps its own layout. A share switch for each kind of data. |
+| **Devices** | Your PCs work as one: the Sessions of all your PCs are in one Sidebar with the same menu, and the pages show them together. A repo that is on more than one PC is one Project, and a new Session starts on the PC that you pick. The settings of your work are the same on each PC, and each Device keeps its own layout. A share switch for each kind of data. |
+| **Agents on each PC** | Claude finds, reads, starts, and instructs your other Sessions, also on another PC, and the answer comes back by itself. |
 | **Phone** | An Android app that shows the Harness of your PC, with a layout for a narrow screen and for the inner screen of a fold phone. Your PCs open the files of the phone: copy, send, rename, and delete. |
 | **Your look** | A custom color scheme, a scroll bar choice for each section, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
 
@@ -112,6 +113,8 @@ The Harness gives Claude commands and tools that act on the Harness. They ship w
 
 Claude also has the tools `keep_warm`, `keep_going`, and `move_session`, which do the same as `/keep-warm`, `/keep-going`, and `/move` for the Session that calls them.
 
+With the tools `list_devices`, `find_sessions`, `read_session`, and `send_prompt`, Claude works with your other Sessions, on this PC and on your other PCs. Ask in plain words: "Tell the Session on the laptop that fixes the build to also run the tests, and tell me what it finds." The other chat shows the message as a message from this Session, and its last reply comes back when its Turn ends.
+
 Settings > Chat > "Harness commands for Claude" turns the commands and the tools of Claude off.
 
 The Slash menu shows the definition of each skill and command: use the button of its row, or a right-click.
@@ -176,6 +179,8 @@ How access works:
 - A one-time code pairs two Devices. It expires after 10 minutes, and 5 wrong tries end it.
 - Shares limit what another Device gets from this PC. You change the shares only on the PC itself, never from another Device.
 - The share Control gives full access to the PC: an agent that gets a Prompt can read each file and run each command. Give it only to your own Devices.
+- A command for a Session of another PC passes the same checks there as a remote Tab: the signature, the shares, and the paths.
+- The share Agents lets the agents of another PC reach the Sessions here. A message of an agent is never your approval, and an agent gets no wider rights through another Session: a Prompt to a Session with a wider permission mode or with Admin mode is refused.
 - The phone app locks with your fingerprint or your screen lock.
 - The phone opens no port for its files. It asks its paired PCs for work, checks the signature of each answer, and allows only paths in its shared storage. You turn it on for each PC in the menu of the app.
 - To remove a Device, click Remove on its card on the Devices page. Its access ends at once. Turn off the Device link to close all access.

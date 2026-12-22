@@ -18,6 +18,7 @@
   --arg: #a0a09b;
   --grad: linear-gradient(90deg, #e6544f, #f5733b);
   --on-grad: #1d130c;
+  --acc-mark: color-mix(in srgb, var(--acc) 88%, var(--on-grad));
   --tint: rgba(245, 115, 59, .12);
   --tint-soft: rgba(245, 115, 59, .06);
   --row-hover: rgba(255, 255, 255, .035);
@@ -1388,6 +1389,7 @@
   .btn-primary {
     background: var(--grad) border-box;
     color: var(--on-grad);
+    text-shadow: none;
     font-weight: 650;
     box-shadow: var(--glow-button);
   }
@@ -2757,9 +2759,11 @@
     color: var(--acc);
   }
 
+  .path-hot,
   ::highlight(prompt-path) {
-    background-color: var(--acc);
+    background-color: var(--acc-mark);
     color: var(--on-grad);
+    text-shadow: 0 0 0 var(--on-grad);
   }
 
   .mention-pill {
@@ -3190,6 +3194,23 @@
     user-select: none;
   }
 
+  .ask-mark {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: -1;
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .ask-mark > path {
+    fill: var(--tint-hover);
+    stroke: var(--acc-line);
+  }
+
   .chat-foot {
     padding-right: calc(24px + var(--chat-bar, 0px));
   }
@@ -3408,15 +3429,12 @@
   initial-value: 0deg;
 }
 
-::highlight(open-question) {
-  background-color: var(--selection);
-}
-
 ::highlight(find-hit) {
   background-color: var(--acc-line);
 }
 
 ::highlight(find-current) {
-  background-color: var(--acc);
+  background-color: var(--acc-mark);
   color: var(--on-grad);
+  text-shadow: 0 0 0 var(--on-grad);
 }

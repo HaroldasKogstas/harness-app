@@ -101,6 +101,29 @@ test('a Session that waits for a permission, a question, or a plan neither block
   expect(sent).toEqual([{ __host: 'full-restart', cut: ['asks', 'turn'] }]);
 });
 
+test('a quiet Full restart waits while a Session has Admin mode on and stops no Engine for it, and a Full restart that you ask for does not wait for it', () => {
+  vi.useFakeTimers();
+  try {
+    const engines = fakeEngines({ idle: null });
+    const sent: PipeMessage[] = [];
+    let admin = true;
+    const shutdown = createShutdown({ engines, toHost: (message) => sent.push(message), adminOn: () => admin });
+    shutdown.start('restart', true);
+    vi.advanceTimersByTime(3 * recheckMs);
+    expect([engines.stopped, sent]).toEqual([[], []]);
+
+    admin = false;
+    vi.advanceTimersByTime(recheckMs);
+    expect([engines.stopped, sent]).toEqual([['idle'], [{ __host: 'full-restart', cut: [] }]]);
+
+    admin = true;
+    shutdown.start('restart', false);
+    expect(sent).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('a wait checks the Engines again on a timer, so a hold that ends with no event of the Engine, such as the wait for a Turn after a background task ends, lets the restart go on', () => {
   vi.useFakeTimers();
   try {

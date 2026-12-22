@@ -33,7 +33,24 @@ export default defineUi(shared, (api) => {
     }
   };
 
-  const fromMenu = async (sessionId: string, format: Format): Promise<void> => {
+  const fromPeer = async (sessionId: string, format: Format, device: string): Promise<void> => {
+    const { title, extensions } = formats[format];
+    try {
+      const making = api.call('content', { sessionId, format }, { device });
+      api.notice(`Making the ${title} export on the other PC…`, undefined, making);
+      const made = await making;
+      const { file } = await api.call('place', { name: made.name, format });
+      const target = await api.saveDialog({ defaultPath: file, filters: [{ name: title, extensions: [...extensions] }] });
+      if (target === null) return;
+      const saved = await api.call('save', { file: target, data: made.data });
+      api.notice(`Saved the ${title} export to ${saved.path}`);
+    } catch (error) {
+      api.notice(`The export failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const fromMenu = async (sessionId: string, format: Format, device: string | undefined): Promise<void> => {
+    if (device !== undefined) return fromPeer(sessionId, format, device);
     const { menu } = await api.call('defaults', { sessionId, format });
     const file = await api.saveDialog({ defaultPath: menu, filters: [{ name: formats[format].title, extensions: [...formats[format].extensions] }] });
     if (file !== null) await write(sessionId, format, file, 'menu');
@@ -79,8 +96,8 @@ export default defineUi(shared, (api) => {
     ],
     commands: [
       { name: 'export', title: 'Write the Markdown export', run: ({ sessionId, args }) => (sessionId === undefined ? undefined : slash(sessionId, args ?? '')) },
-      { name: 'export-markdown', title: 'Export as Markdown', sessionMenu: true, submenu: 'Export', run: ({ sessionId }) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'markdown')) },
-      { name: 'export-bundle', title: 'Export as bundle', sessionMenu: true, submenu: 'Export', run: ({ sessionId }) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'bundle')) },
+      { name: 'export-markdown', title: 'Export as Markdown', sessionMenu: true, submenu: 'Export', run: ({ sessionId, device }) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'markdown', device)) },
+      { name: 'export-bundle', title: 'Export as bundle', sessionMenu: true, submenu: 'Export', run: ({ sessionId, device }) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'bundle', device)) },
     ],
   };
 });

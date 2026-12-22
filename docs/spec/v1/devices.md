@@ -280,12 +280,77 @@ A phone pairs with one PC. The other PCs of the user learn the phone from that P
 | `prompts` | The Drafts and the Prompt history, also for Arrow Up on other Devices. |
 | `plugins` | The plugins, skills, MCP servers, and commands. |
 | `devices` | Approve, remove, and rename Devices. |
+| `agents` | Agents on that Device find and read the Sessions here, send Prompts to them, and start Sessions ([Calls of agents](#calls-of-agents)). |
 
-- **Defaults:** each share is on, except `devices` for a phone.
-- **Store:** the settings key `devices.shares` holds the global switches: what this Device gives to each paired Device. The `shares` column of a Device holds only the switches that differ for it.
-- **In effect:** the switch of the Device, else the global switch, else on. A global `devices` switch never gives a phone `devices`: only the own switch of the phone can.
+- **Defaults:** each share is on, except `devices` and `agents` for a phone.
+- **Store:** the settings key `devices.shares` holds the global switches: what this Device gives to each paired Device. The `shares` column of a Device holds only the switches that differ for it. The switch `agents` has its own column `share_agents`: an older build refuses a `shares` value with a name that it does not know, and then it would give each share.
+- **In effect:** the switch of the Device, else the global switch, else on. A global switch never gives a phone `devices` or `agents`: only the own switch of the phone can.
 - **Only at the Device itself:** the share switches, the device link switch, and pairing change only on the Device that gives the shares, never from a remote window. So a paired Device cannot give itself more.
-- Approve from a remote window needs each share.
+- Approve from a remote window needs each share but `agents`.
+
+### What a Device with no `devices` share sees
+
+A phone has no `devices` share by default, but it shows the Sessions of all PCs that trust it. So a remote window with the share `sessions` gets these things:
+
+- **The other PCs:** the lists and the states of each PC that lets this Device see its Sessions ([Device link](device-link.md#sessions)). It gets nothing about another PC, also not that the PC exists.
+- **A small view of the Devices** (`small: true`): the name, the icon, the color, the kind, and the online state of this PC and of those PCs. It has no pairing offer, no tailnet list, no address, no key, no version, and no shares. The Devices page then shows only this list.
+- **The joined Projects** of only those PCs (`project-joins`).
+- **Commands** to those PCs ([Channel between two PCs](#channel-between-two-pcs)).
+
+The share `devices` is still needed to approve, to remove, and to rename a Device, and to see the full view.
+
+The Harness app on the phone loads only the PCs that it knows. When it does not know the PC of a remote Tab, the Tab says so, and it says how to add that PC. The UI asks the app with `HarnessPhone.knows(origin)`. An older app has no such call, so the Tab says it after 3 loads with no answer.
+
+## Channel between two PCs
+
+The [device link](device-link.md) brings the lists of the other PC to this PC. The channel carries commands to the other PC and brings the answers back: a rename, a delete, a pin, a Prompt, an action or a watch of an Extension, and a call of an agent.
+
+**A channel is a remote window with no picture.** This PC gets a ticket, enters, and opens the socket `/ws/channel-<name>`, as a remote window does. So the other PC checks each command with the same shares, the same access table, the same Tab rule, and the same path rule as for a remote window. There is no second way into a PC.
+
+- The code: `server/src/devices/channel.ts` (the engine server), `protocol/src/peer-channel.ts` (the tables), and `ui/src/devices/channel.ts` (the UI).
+- **One channel for each window and Device**, so the request IDs of a window stay unique. The calls of agents use the name `agents`.
+- **From the window:** `peer-send {device, message}`. The engine server of this PC checks the form of `message` with the schema of the client messages, and its kind with the table `travels`. Then the other PC checks everything again.
+- **To the window:** `peer-message {device, message}` for each answer, and `peer-channel {device, state, error}` when the channel opens (`on`) or ends (`failed`).
+- **A phone, or another PC, that looks at this PC** gets only what both PCs give it: this PC checks its shares here, and the ticket has `onBehalfOf`. A remote window with a `via` gets no channel (one hop).
+- **No sign of a person:** a channel makes no Tab, it does not count as a look at a Session, and it does not make a phone online.
+
+### What travels
+
+`travels` has a decision for each client message: `window` (a window can send it), `server` (only the engine server itself: `agent-call`), or `no`. `comes` has a decision for each server message: `answer`, `named` (only for a Session that a command of this channel named, such as a `notice`), or `no`. The compiler and a test demand a row for each new kind.
+
+- **Travel:** the commands of a Session, its queue, its Drafts, its Side chat, and its marks; the settings and the Start command of a Project; and `ext-call`, `ext-watch`, and `ext-unwatch`.
+- **Do not travel:** what belongs to a window (Tabs, windows, panels, presets), the streams of a chat and of a Terminal, the settings, the builds, the Devices, Admin mode, and what opens a program or a window on the PC.
+
+The home PC sends a channel no snapshot and no broadcast. It sends only the answers and the `named` kinds. So a channel to a PC with 1000 Sessions costs less than 1 KB to open. An older Harness (0.8.0) sends a full window, and this PC drops the rest.
+
+### Open and close
+
+- The channel opens at the first command. It stays open while a watch or a call of an agent is open. Else it closes 60 seconds after the last message, with no sign to the window.
+- The cookie of the channel stays in the memory of the engine server. The next channel to the same PC uses it again.
+- A failed channel tries again only at the next command.
+- **Each command ends:** the channel has 12 seconds to open. After each command, the other PC has 15 seconds to answer a ping. The UI ends a call after 30 seconds. When a channel fails, each open call ends with its text:
+
+| Cause | Text |
+|---|---|
+| The other PC is off or asleep, and the channel did not open | travel-laptop does not answer. It is off, asleep, or not connected. |
+| The command went out, and no ping came back | travel-laptop did not answer. The command can still run there when it answers again. |
+| The share `sessions` is off | travel-laptop does not share its Sessions with this Device. |
+| A share changed | travel-laptop changed what it shares. Try again. |
+| The other PC removed this PC | travel-laptop does not trust this PC now. Pair the two again. |
+| The other PC does not know the command | travel-laptop runs an older Harness. Update it there. |
+| The engine server of the other PC restarted | The connection to travel-laptop ended. Try again. |
+
+- **An older Harness** (0.8.0) does not answer `session-send`, `session-resend`, `move-check`, `move-run`, `fallback-move`, `fallback-back`, `draft-add`, and a `fork` with an `id`. So this PC does not send them there. It answers at once that the other PC runs an older Harness.
+- **A folder that is not trusted:** a command that must start an Engine there starts nothing. The answer says to open the Session on the home PC and to trust the folder there. No question opens on the home PC, and the trust never travels. The first Prompt of a Fork then waits in the Draft of the Fork.
+
+### Calls of agents
+
+An agent of this PC uses the Sessions of another PC with `agent-call {id, tool, input, caller}`, and it gets `agent-call-result {id, text, error}`. The tools and their rules are in [Agents on each PC](agents-on-devices.md).
+
+- **Only over a channel:** a remote window that sends `agent-call` is refused.
+- **Two shares:** the call needs `agents` and the share of its tool in `agentToolAccess`: `search` for `find_sessions`, `read_session`, and the internal `turn_state`, and `control` for a tool that changes something. The Admin tools are `never`. A tool with no row is refused.
+- **Who asks:** the home PC takes the Device from the remote session, never from the call. The name in `caller` is only a label.
+- **The switch on this PC:** "Agents on this PC can use my other PCs" (`devices.agentsReach`, on by default) in Settings > Devices.
 
 ## Access rules
 
@@ -392,8 +457,8 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
 - **Migration 80:**
   - `devices`: `device_id`, `name`, `kind`, `icon`, `color`, `public_key`, `origin`, `address`, `state`, `added_at`, `added_by`, `last_seen`, `version`, and `shares`.
   - `remote_sessions`: `token_hash`, `device_id`, `via_device`, `host_origin`, `created_at`, and `used_at`.
-  - Migration 81 adds the column `used_at` of `tab_windows` for the remote windows ([Remote window](remote-window.md#tabs-of-a-remote-window)). The device link adds migrations 82 and 83 ([Device link](device-link.md)).
-- **Settings:** the key `devices` with `enabled` (false), `name` (null: the host name), `icon` (`desktop`), `color` (null: a color from the Device ID), `shares` (`{}`), `promptsFromDevices` (true), `alertsFromDevices` (true), and `ownView` (`{}`: the groups of the [own view](remote-window.md#own-view-of-each-device) that are off). The hand-edit key `devicePort` (47810).
+  - Migration 81 adds the column `used_at` of `tab_windows` for the remote windows ([Remote window](remote-window.md#tabs-of-a-remote-window)). The device link adds migrations 82 and 83 ([Device link](device-link.md)). Migration 88 adds the column `share_agents` of `devices`.
+- **Settings:** the key `devices` with `enabled` (false), `name` (null: the host name), `icon` (`desktop`), `color` (null: a color from the Device ID), `shares` (`{}`), `promptsFromDevices` (true), `alertsFromDevices` (true), `agentsReach` (true), `sync` (`{}`: the groups that differ in [Same on all PCs](settings-and-keys.md#same-on-all-pcs)), and `ownView` (`{}`: the groups of the [own view](remote-window.md#own-view-of-each-device) that are off). The hand-edit key `devicePort` (47810).
 - **Files:** `device-key` of the data folder. No key, token, pairing code, cookie, or ticket goes into the repo or into a log. A remote window never gets the pairing code.
 
 ## Threats

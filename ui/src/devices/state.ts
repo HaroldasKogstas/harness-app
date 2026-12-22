@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import type { PeerDevice } from '@harness/extension-api';
 import type { ServerMessage } from '@harness/protocol';
 import type { SessionState } from '@harness/protocol/sessions';
 import type { DeviceClientMessage, DevicesView, DeviceServerMessage, RemoteWindowView } from '@harness/protocol/devices';
@@ -10,6 +11,11 @@ const answerMs = 20_000;
 export type PeerSessions = Extract<DeviceServerMessage, { type: 'peer-sessions' }>;
 
 export type DevicesState = { view: DevicesView | null; peers: Readonly<Record<string, PeerSessions>>; remote: RemoteWindowView | null };
+
+export function seenPcs({ view, peers, remote }: DevicesState): readonly PeerDevice[] {
+  if (view === null || view.link.state !== 'on' || (remote !== null && (remote.via !== null || remote.phone !== true))) return [];
+  return view.devices.flatMap(({ deviceId, name, online, state, kind }) => (state === 'trusted' && kind === 'pc' && (remote === null || peers[deviceId] !== undefined) ? [{ deviceId, name, online }] : []));
+}
 
 export const awayFrom = (state: DevicesState): string | null => state.remote?.device.name ?? null;
 

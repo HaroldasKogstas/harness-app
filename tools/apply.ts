@@ -19,7 +19,7 @@ export async function applyBuild(config: HarnessConfig, build: number): Promise<
 export function report(result: Applied): string {
   if (!result.ok) return [`Build ${result.build} failed: ${result.error ?? ''}`, result.log, `Build ${result.running} runs again.`].filter((line) => line !== '').join('\n');
   const parts = result.parts.length === 0 ? 'No part changed.' : `Changed: ${result.parts.join(', ')}.`;
-  const host = result.parts.includes('host') ? ' The Session host change runs as a Full restart when no Session is busy.' : '';
+  const host = result.parts.includes('host') ? ' The Session host change runs as a Full restart when no Session is busy and Admin mode is off.' : '';
   return `Build ${result.build} runs. ${parts}${host}`;
 }
 

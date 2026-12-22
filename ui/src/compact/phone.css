@@ -257,7 +257,7 @@ body {
     min-height: calc(36px * var(--unzoom, 1));
   }
 
-  [role='group'][aria-label='Search scope'] {
+  [data-testid='page'] [role='group']:has(> [aria-pressed]) {
     height: auto;
   }
 

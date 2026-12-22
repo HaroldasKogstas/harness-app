@@ -8,6 +8,7 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   'send-prompt': 'control',
   'save-draft': 'prompts',
   'draft-load': 'prompts',
+  'draft-add': 'prompts',
   stop: 'control',
   'shell-stop': 'control',
   continue: 'control',
@@ -143,6 +144,7 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   'terminal-tab': 'terminal',
   'terminal-open': 'terminal',
   'terminal-busy': 'terminal',
+  'terminal-end': 'terminal',
   'recent-commands': 'terminal',
   'recent-command-remove': 'terminal',
   'devices-enable': 'never',
@@ -156,12 +158,30 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   'devices-shares': 'never',
   'device-ticket': 'window',
   'device-places': 'never',
+  'peer-send': 'sessions',
+  'agent-call': 'agents',
   'open-remote': 'window',
   'phone-files': 'never',
   'phone-transfer-end': 'never',
   'device-settings-read': 'never',
   'device-settings-apply': 'never',
   'device-settings-undo': 'never',
+};
+
+export const agentToolAccess: Record<string, Access> = {
+  find_sessions: 'search',
+  read_session: 'search',
+  turn_state: 'search',
+  list_devices: 'never',
+  new_session: 'control',
+  send_prompt: 'control',
+  keep_warm: 'control',
+  keep_going: 'control',
+  move_session: 'control',
+  budget: 'control',
+  run_as_admin: 'never',
+  screen_prompts: 'never',
+  press_prompt: 'never',
 };
 
 export type ExtensionAccess = { watch: Access; call: Access; actions?: Record<string, Access>; data?: Record<string, Access> };
@@ -171,11 +191,11 @@ const unknownExtension: ExtensionAccess = { watch: 'control', call: 'control' };
 export const extensionAccess: Record<string, ExtensionAccess> = {
   agents: { watch: 'sessions', call: 'control' },
   'diff-review': { watch: 'sessions', call: 'control', data: { git: 'git' }, actions: { openInRider: 'never', rewindPreview: 'sessions' } },
-  'export-import': { watch: 'sessions', call: 'never' },
+  'export-import': { watch: 'sessions', call: 'never', actions: { content: 'sessions' } },
   'flame-chart': { watch: 'sessions', call: 'control' },
   'fork-tree': { watch: 'sessions', call: 'control', actions: { remember: 'window' } },
   git: { watch: 'git', call: 'git', actions: { mergeToolRun: 'never', toolRun: 'never', commandRun: 'terminal', commandSave: 'terminal', commandRemove: 'terminal', commandMove: 'terminal', commandAllow: 'terminal', messageFromClaude: 'control', explainWithClaude: 'control', reviewPrompt: 'control' } },
-  inbox: { watch: 'sessions', call: 'control', actions: { openFolder: 'never', list: 'sessions', soundFiles: 'settings', soundChoices: 'settings' } },
+  inbox: { watch: 'sessions', call: 'control', data: { alerts: 'never', viewing: 'never' }, actions: { openFolder: 'never', list: 'sessions', soundFiles: 'settings', soundChoices: 'settings' } },
   'lot-map': { watch: 'sessions', call: 'control' },
   prompts: { watch: 'prompts', call: 'prompts' },
   'pulse-line': { watch: 'stats', call: 'stats' },
@@ -339,6 +359,11 @@ export function accessOf(message: ClientMessage, extensionSettings?: unknown): A
   }
 }
 
+export function needsOf(message: ClientMessage, extensionSettings?: unknown): Access[] {
+  const access = accessOf(message, extensionSettings);
+  return message.type === 'agent-call' ? [access, Object.hasOwn(agentToolAccess, message.tool) ? (agentToolAccess[message.tool] ?? 'never') : 'never'] : [access];
+}
+
 export const remoteRoutes: Record<string, Access> = {
   '/': 'window',
   '/index.html': 'window',
@@ -352,6 +377,9 @@ export const remoteRoutes: Record<string, Access> = {
   '/git-blob': 'git',
   '/git-helper': 'never',
   '/keep-going': 'never',
+  '/window-facts': 'never',
+  '/shutdown-now': 'never',
+  '/shutdown-cancel': 'never',
 };
 
 export function routeAccess(pathname: string): Access {
@@ -391,6 +419,7 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   'prompt-search': 'prompts',
   stash: 'prompts',
   'session-facts': 'sessions',
+  'session-launch': 'sessions',
   engine: 'sessions',
   tabs: 'window',
   'open-at': 'window',
@@ -402,7 +431,7 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   'start-command-result': 'terminal',
   'project-views': 'sessions',
   'project-groups': 'sessions',
-  'project-joins': 'devices',
+  'project-joins': 'sessions',
   'project-repos': 'sessions',
   marks: 'sessions',
   'session-words': 'stats',
@@ -411,7 +440,8 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   'delete-plan': 'control',
   'delete-result': 'control',
   'rewind-result': 'control',
-  'session-action-result': 'never',
+  'fork-result': 'control',
+  'session-action-result': 'sessions',
   'explorer-show': 'never',
   'path-kind': 'files',
   attached: 'files',
@@ -451,9 +481,12 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   'session-added': 'sessions',
   'session-changed': 'sessions',
   'session-removed': 'sessions',
-  devices: 'devices',
-  'peer-sessions': 'devices',
-  'peer-states': 'devices',
+  devices: 'sessions',
+  'peer-sessions': 'sessions',
+  'peer-states': 'sessions',
+  'peer-message': 'sessions',
+  'peer-channel': 'sessions',
+  'agent-call-result': 'agents',
   'device-result': 'devices',
   'device-ticket-result': 'window',
   'device-places-result': 'never',

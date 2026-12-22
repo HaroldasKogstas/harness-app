@@ -1,12 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { clock, colorsVersion, compareText, day as dayText, dayWithYear, defineUi, fullTime, onColors, sortRows, stamp, type PageProps, type SortValue } from '@harness/extension-api';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { clock, colorsVersion, compareText, day as dayText, dayWithYear, defineUi, deviceChoice, fullTime, okAnswers, onColors, sortRows, stamp, type DeviceChoice, type PageProps, type SortValue } from '@harness/extension-api';
 import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
 import { amount, compact, cost, counted, duration, modelTitle, originName, percent, projectNames, stackTitles, whenText, whole } from './format.ts';
 import { Heatmap, tipShift } from './heatmap.tsx';
+import { partsOf, useFrozen, useJoined } from './joined.ts';
+import { mergeLimits, mergeRanks, mergeStats, mergeSummary, mergeSums, mergeWords, type HomeOf, type JoinedStats, type JoinedSums } from './merge.ts';
 import { waitingLook, useLast, useLoaded, useRead, type Held } from './reads.ts';
 import { WordsBlock } from './words.tsx';
 import { customOf, dateValue, perNames, rangeNames, rangeOf, timeOfDate } from './range.ts';
-import { Choices, defaultChoices, defaultWordChoices, modelColorCount, pers, ranges, shared, stacks, type Limit, type Stats, type Summary, type Sums } from './shared.ts';
+import { Choices, defaultChoices, defaultWordChoices, modelColorCount, pers, ranges, shared, stacks, type Limit, type Summary } from './shared.ts';
 
 const chartColorCount = 8;
 const tokenTypes = ['input', 'output', 'cache-reads', 'cache-writes', 'web-searches'];
@@ -136,7 +138,7 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function Graph({ known, choices, range, drawn, also, sums, ranks, loading, partialBefore, choose }: { known: boolean; choices: Choices; range: { from: number; to: number }; drawn: Drawn; also: number[]; sums: Sums | null; ranks: { models: string[]; projects: string[] } | undefined; loading: boolean; partialBefore: number | null; choose(change: Partial<Choices>): void }) {
+  function Graph({ known, choices, range, drawn, also, sums, ranks, loading, partialBefore, partialPeers, choose }: { known: boolean; choices: Choices; range: { from: number; to: number }; drawn: Drawn; also: number[]; sums: JoinedSums | null; ranks: { models: string[]; projects: string[] } | undefined; loading: boolean; partialBefore: number | null; partialPeers: ReadonlyArray<{ name: string; before: number }>; choose(change: Partial<Choices>): void }) {
     const custom = api.useSetting('modelColors') ?? [];
     useSyncExternalStore(onColors, colorsVersion);
     const buckets = sums?.buckets ?? [];
@@ -219,6 +221,13 @@ export default defineUi(shared, (api) => {
           </fieldset>
         </div>
         {partialBefore === null || !partial ? null : <p className="text-faint">CLI data before {dayText(partialBefore)} is partial: Claude Code deleted those transcripts.</p>}
+        {partialPeers
+          .filter(({ before }) => columns.some((column) => column.start < before))
+          .map(({ name, before }) => (
+            <p key={name} className="text-faint">
+              CLI data of {name} before {dayText(before)} is partial: Claude Code deleted those transcripts there.
+            </p>
+          ))}
         {sums !== null && sums.noPrice.length > 0 && choices.measure === 'cost' ? <p className="text-faint">No price: {sums.noPrice.map(modelTitle).join(', ')}</p> : null}
         <div className="relative flex flex-col gap-1" onMouseLeave={() => setHover(null)}>
           <div data-testid="chart" className={`grid h-48 items-end border-b border-line2 ${loading ? waitingLook : ''}`} style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))` }}>
@@ -359,23 +368,27 @@ export default defineUi(shared, (api) => {
 
   const mostTokens = <T extends { tokens: number }>(rows: readonly T[]): T[] => [...rows].sort((a, b) => b.tokens - a.tokens);
 
-  function Totals({ sums, loading }: { sums: Sums | null; loading: boolean }) {
-    type Project = Sums['projects'][number];
-    type Session = Sums['sessions'][number];
+  function Totals({ sums, loading }: { sums: JoinedSums | null; loading: boolean }) {
+    type Project = JoinedSums['projects'][number];
+    type Session = JoinedSums['sessions'][number];
     const projects = sums?.projects ?? [];
     const nameOf = projectNames(projects.flatMap((row) => (row.project === null ? [] : [row.project])));
     const projectOf = (project: string | null): string => (project === null ? 'No Project' : nameOf(project));
     const sessionTitle = (row: Session): string => row.name ?? row.sessionId.slice(0, 8);
-    const sessionName = (row: Session): ReactNode =>
-      row.deleted ? (
-        <>
-          <span>{sessionTitle(row)}</span> <span className="text-faint">deleted</span>
-        </>
-      ) : (
-        <button type="button" className="max-w-full truncate text-left align-bottom hover:text-acc" onClick={(event) => api.openSession(row.sessionId, { newTab: event.ctrlKey })}>
-          {sessionTitle(row)}
-        </button>
-      );
+    const sessionName = (row: Session): ReactNode => (
+      <>
+        {row.device !== null && <api.DeviceIcon device={row.device} className="mr-1.5 align-[-1px]" />}
+        {row.deleted ? (
+          <>
+            <span>{sessionTitle(row)}</span> <span className="text-faint">deleted</span>
+          </>
+        ) : (
+          <button type="button" className="max-w-full truncate text-left align-bottom hover:text-acc" onClick={(event) => api.openSession(row.sessionId, { newTab: event.ctrlKey, device: row.device })}>
+            {sessionTitle(row)}
+          </button>
+        )}
+      </>
+    );
     const totals = { tokens: compact.format(projects.reduce((sum, row) => sum + row.tokens, 0)), cost: cost(projects.reduce((sum, row) => sum + row.cost, 0)) };
     return (
       <section aria-label="Totals" className={`pane @container flex flex-col gap-3 p-4 ${sums === null && loading ? 'min-h-96' : ''}`}>
@@ -396,7 +409,7 @@ export default defineUi(shared, (api) => {
               list="stats.sessions"
               label="Sessions"
               rows={mostTokens(sums.sessions)}
-              keyOf={(row) => row.sessionId}
+              keyOf={(row) => `${row.device ?? ''} ${row.sessionId}`}
               most={11}
               columns={[
                 { id: 'name', name: 'Session', first: 'asc', wide: true, value: sessionTitle, cell: sessionName, hover: sessionTitle },
@@ -419,7 +432,7 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function Rows({ rows }: { rows: [string, string][] }) {
+  function Rows({ rows }: { rows: [string, ReactNode][] }) {
     return (
       <dl className="flex flex-col gap-1.5">
         {rows.map(([name, value]) => (
@@ -432,7 +445,8 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function OtherStats({ stats, loading, round }: { stats: Stats | null; loading: boolean; round: number }) {
+  function OtherStats({ stats, loading, round, choice }: { stats: JoinedStats | null; loading: boolean; round: number; choice: DeviceChoice }) {
+    const thisPc = api.useThisPc();
     if (stats === null)
       return (
         <section aria-label="Other stats" className="pane flex flex-col gap-3 p-4">
@@ -443,6 +457,13 @@ export default defineUi(shared, (api) => {
     const projectOf = projectNames(stats.linesByProject.flatMap((row) => (row.project === null ? [] : [row.project])));
     const origins = [...new Set([...Object.keys(stats.sessionsByOrigin), ...Object.keys(stats.promptsByOrigin)])];
     const { biggestDay, longestSession, costliestSession } = stats.records;
+    const ofDevice = (item: { device: string | null }, text: string): ReactNode => (
+      <>
+        {item.device !== null && <api.DeviceIcon device={item.device} className="mr-1.5 align-[-1px]" />}
+        {text}
+      </>
+    );
+    const onePc = stats.onePc ? <p className="text-faint">On {thisPc} only</p> : null;
     return (
       <section aria-label="Other stats" className="pane flex flex-col gap-3 p-4">
         <h2 className="type-module-title">Other stats</h2>
@@ -462,11 +483,12 @@ export default defineUi(shared, (api) => {
           </Group>
           <Group name="Hours Claude worked">
             <p className="text-2xl">{duration(stats.workMs)}</p>
-            {stats.peakHour === null ? null : <p className="text-muted">Peak hour {String(stats.peakHour).padStart(2, '0')}:00</p>}
+            {stats.peakHour === null ? null : <p className="text-muted">Peak hour {String(stats.peakHour).padStart(2, '0')}:00{stats.onePc ? `, on ${thisPc} only` : ''}</p>}
           </Group>
           <Group name="Cache and context">
             <p>{percent(stats.cacheShare)} of input tokens from the cache</p>
             <p>{compact.format(stats.averageContext)} average context</p>
+            {onePc}
           </Group>
           <Group name="Compactions">
             <p>
@@ -477,13 +499,13 @@ export default defineUi(shared, (api) => {
             <Rows
               rows={[
                 ['Biggest day', biggestDay === null ? 'No data' : `${dayWithYear(biggestDay.day)}, ${compact.format(biggestDay.tokens)} tokens`],
-                ['Longest Session', longestSession === null ? 'No data' : `${longestSession.name ?? longestSession.sessionId.slice(0, 8)}, ${duration(longestSession.workMs)}`],
-                ['Costliest Session', costliestSession === null ? 'No data' : `${costliestSession.name ?? costliestSession.sessionId.slice(0, 8)}, ${cost(costliestSession.cost)} at API prices`],
+                ['Longest Session', longestSession === null ? 'No data' : ofDevice(longestSession, `${longestSession.name ?? longestSession.sessionId.slice(0, 8)}, ${duration(longestSession.workMs)}`)],
+                ['Costliest Session', costliestSession === null ? 'No data' : ofDevice(costliestSession, `${costliestSession.name ?? costliestSession.sessionId.slice(0, 8)}, ${cost(costliestSession.cost)} at API prices`)],
               ]}
             />
           </Group>
           <Group name="Plan value">
-            <PlanValue round={round} />
+            <PlanValue round={round} choice={choice} />
           </Group>
         </div>
         <div className={`grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] items-start gap-3 ${loading ? waitingLook : ''}`}>
@@ -578,26 +600,53 @@ export default defineUi(shared, (api) => {
     const refresh = (): void => setRound((before) => before + 1);
     const fill = api.useData('fill');
     const loadedFill = useLoaded(held, 'fill', fill, round);
-    const limits = useLoaded(held, 'limits', api.useData('limits'), round);
-    const ranks = useLoaded(held, 'ranks', api.useData('ranks'), round);
-    const summary = useLoaded(held, 'summary', api.useData('summary'), round);
-    const filling = fill?.filling === true;
+    const last = useLast(held, 'choices', api.useData('lastChoices'));
+    const fromState = Choices.safeParse(state);
+    const known = fromState.success || last !== undefined;
+    const choices = fromState.success ? fromState.data : (last ?? defaultChoices);
+    const pcs = api.usePeerDevices();
+    const thisPc = api.useThisPc();
+    const choice = useMemo(() => deviceChoice(pcs, choices.device, 'all'), [pcs, choices.device]);
+    const { here, peers } = choice;
+    const projects = api.usePeerProjects();
+    const homeOf = useMemo<HomeOf>(() => (device, path) => (device === null ? path : projects.home(device, { path, name: '' }).path), [projects]);
+    const only = <T,>(own: T | undefined): T | undefined => (here ? own : undefined);
+    const ownLimits = useLoaded(held, 'limits', api.useData('limits'), round);
+    const peerLimits = useFrozen(held, 'limits', api.usePeerData('limits', peers), round);
+    const limits = ownLimits === undefined ? undefined : mergeLimits(partsOf(ownLimits, peerLimits));
+    const ownRanks = useLoaded(held, 'ranks', api.useData('ranks'), round);
+    const peerRanks = useFrozen(held, 'ranks', api.usePeerData('ranks', peers), round);
+    const ranks = ownRanks === undefined ? undefined : mergeRanks(partsOf(ownRanks, peerRanks), homeOf);
+    const summaries = api.usePeerData('summary', peers);
+    const summaryParts = partsOf(only(useLoaded(held, 'summary', api.useData('summary'), round)), useFrozen(held, 'summary', summaries, round));
+    const summary = summaryParts.length === 0 ? undefined : mergeSummary(summaryParts);
+    const fills = okAnswers(api.usePeerData('fill', peers));
+    const filling = (here && fill?.filling === true) || fills.some(({ value }) => value.filling);
+    const partialBefore = (here ? loadedFill?.partialBefore : fills[0]?.value.partialBefore) ?? null;
+    const partialPeers = here ? fills.flatMap(({ name, value }) => (value.partialBefore === null ? [] : [{ name, before: value.partialBefore }])) : [];
     const wasFilling = useRef(filling);
     useEffect(() => {
       if (wasFilling.current && !filling) refresh();
       wasFilling.current = filling;
     }, [filling]);
-    const last = useLast(held, 'choices', api.useData('lastChoices'));
-    const fromState = Choices.safeParse(state);
-    const known = fromState.success || last !== undefined;
-    const choices = fromState.success ? fromState.data : (last ?? defaultChoices);
     const { from, to } = rangeOf(choices, Date.now());
     const { per, stackBy } = choices;
     const wordChoices = choices.words ?? defaultWordChoices;
     const wordRange = rangeOf(wordChoices, Date.now());
-    const words = useRead(held, 'words', known ? JSON.stringify([wordRange.from, wordRange.to, wordChoices.per]) : null, round, () => api.call('wordSums', { ...wordRange, per: wordChoices.per }));
-    const sums = useRead(held, 'sums', known ? JSON.stringify([from, to, per, stackBy]) : null, round, () => api.call('sums', { from, to, per, stackBy }));
-    const stats = useRead(held, 'stats', known ? JSON.stringify([from, to]) : null, round, () => api.call('stats', { from, to }));
+    const wordsKey = known ? JSON.stringify([wordRange.from, wordRange.to, wordChoices.per]) : null;
+    const sumsKey = known ? JSON.stringify([from, to, per, stackBy]) : null;
+    const statsKey = known ? JSON.stringify([from, to]) : null;
+    const roundOf = (): number => round;
+    const place = `of ${choice.value}`;
+    const ownWords = useRead(held, 'words', here ? wordsKey : null, round, () => api.call('wordSums', { ...wordRange, per: wordChoices.per }));
+    const ownSums = useRead(held, 'sums', here ? sumsKey : null, round, () => api.call('sums', { from, to, per, stackBy }));
+    const ownStats = useRead(held, 'stats', here ? statsKey : null, round, () => api.call('stats', { from, to }));
+    const peerWords = api.usePeerCall('wordSums', peers, () => (known ? { ...wordRange, per: wordChoices.per } : null), roundOf);
+    const peerSums = api.usePeerCall('sums', peers, () => (known ? { from, to, per, stackBy } : null), roundOf);
+    const peerStats = api.usePeerCall('stats', peers, () => (known ? { from, to } : null), roundOf);
+    const words = useJoined(held, `joined words ${place}`, wordsKey, here ? ownWords : null, peerWords, mergeWords);
+    const sums = useJoined(held, `joined sums ${place}`, sumsKey, here ? ownSums : null, peerSums, (parts) => mergeSums(parts, stackBy === 'project', homeOf), [homeOf]);
+    const stats = useJoined(held, `joined stats ${place}`, statsKey, here ? ownStats : null, peerStats, (parts) => mergeStats(parts, homeOf, Date.now()), [homeOf]);
     const drawnOf = (key: string | null, now: Drawn): Drawn => {
       if (key === null) return now;
       const [start, end, slot, stack] = JSON.parse(key) as [number, number, Choices['per'], Choices['stackBy']?];
@@ -606,9 +655,9 @@ export default defineUi(shared, (api) => {
     const together = choices.range === 'all' && wordChoices.range === 'all' && per === wordChoices.per;
     const firsts = together ? [sums.value?.buckets[0]?.start, words.value?.buckets[0]?.start].filter((start) => start !== undefined) : [];
     const problems = [
-      ['The usage could not be read', sums.problem],
-      ['The stats could not be read', stats.problem],
-      ['The words could not be read', words.problem],
+      ['The usage could not be read', here ? ownSums.problem : null],
+      ['The stats could not be read', here ? ownStats.problem : null],
+      ['The words could not be read', here ? ownWords.problem : null],
     ].flatMap(([what, problem]) => (problem === null ? [] : [`${what}: ${problem}`]));
 
     function choose(change: Partial<Choices>): void {
@@ -622,20 +671,23 @@ export default defineUi(shared, (api) => {
       <div className="flex flex-col gap-4 overflow-y-auto p-6 *:shrink-0">
         <div className="flex items-center gap-3">
           <h1 className="text-xl">Stats</h1>
-          <span className="ml-auto text-faint" title={sums.at === null ? undefined : fullTime(sums.at)}>
-            {sums.at === null ? null : `Loaded ${clock(sums.at)}`}
+          <api.DeviceFilter all value={choice.value} onChange={(device) => choose({ device })} />
+          <span className="ml-auto text-faint" title={ownSums.at === null || !here ? undefined : fullTime(ownSums.at)}>
+            {ownSums.at === null || !here ? null : `Loaded ${clock(ownSums.at)}`}
           </span>
           <api.BusyButton busy={round > 0 && (sums.busy || stats.busy || words.busy)} busyText="Loading…" onClick={refresh} className="btn btn-secondary">
             Refresh
           </api.BusyButton>
         </div>
-        <p className="text-muted">Usage and Cost come from the transcripts on this PC. The Limits count all Claude use: claude.ai, the phone app, and other PCs.</p>
+        <p className="text-muted">{`Usage and Cost come from the transcripts on ${choice.value === 'all' && pcs.length > 0 ? 'all your PCs' : here ? thisPc : (peers[0]?.name ?? 'the other PC')}. The Limits count all Claude use: claude.ai, the phone app, and other PCs.`}</p>
+        <api.DeviceLines answers={[...peerSums, ...summaries]} missing="numbers" />
         {problems.map((problem) => (
           <p key={problem} role="alert" className="text-red">
             {problem}
           </p>
         ))}
-        {fill?.filling === true ? <api.Wait text={`The usage record fills: ${whole(fill.done)} of ${whole(fill.total)} Sessions`} delay={0} /> : null}
+        {here && fill?.filling === true ? <api.Wait text={`The usage record fills: ${whole(fill.done)} of ${whole(fill.total)} Sessions`} delay={0} /> : null}
+        {fills.map(({ device, name, value }) => (value.filling ? <api.Wait key={device} text={`The usage record of ${name} fills: ${whole(value.done)} of ${whole(value.total)} Sessions`} delay={0} /> : null))}
         <Limits read={limits} />
         <section aria-label="Activity" className="pane flex flex-col gap-3 p-4">
           <h2 className="type-module-title">Activity</h2>
@@ -646,10 +698,10 @@ export default defineUi(shared, (api) => {
               : `Current streak ${counted(stats.value.streaks.current, 'day', 'days')} · Longest streak ${counted(stats.value.streaks.longest, 'day', 'days')} · ${counted(stats.value.streaks.activeDays, 'active day', 'active days')}`}
           </p>
         </section>
-        <Graph known={known} choices={choices} range={{ from, to }} drawn={drawnOf(sums.valueKey, { from, to, per, stackBy })} also={firsts} sums={sums.value} ranks={ranks} loading={sums.loading || (together && words.loading)} partialBefore={loadedFill?.partialBefore ?? null} choose={choose} />
-        <WordsBlock known={known} api={api} choices={wordChoices} range={wordRange} drawn={drawnOf(words.valueKey, { ...wordRange, per: wordChoices.per, stackBy })} choose={(change) => choose({ words: { ...wordChoices, ...change } })} fill={fill} also={firsts} sums={words.value} loading={words.loading || (together && sums.loading)} />
+        <Graph known={known} choices={choices} range={{ from, to }} drawn={drawnOf(sums.valueKey, { from, to, per, stackBy })} also={firsts} sums={sums.value} ranks={ranks} loading={sums.loading || (together && words.loading)} partialBefore={partialBefore} partialPeers={partialPeers} choose={choose} />
+        <WordsBlock known={known} api={api} choices={wordChoices} range={wordRange} drawn={drawnOf(words.valueKey, { ...wordRange, per: wordChoices.per, stackBy })} choose={(change) => choose({ words: { ...wordChoices, ...change } })} fill={here ? fill : undefined} also={firsts} sums={words.value} loading={words.loading || (together && sums.loading)} />
         <Totals sums={sums.value} loading={sums.loading} />
-        <OtherStats stats={stats.value} loading={stats.loading} round={round} />
+        <OtherStats stats={stats.value} loading={stats.loading} round={round} choice={choice} />
         <button type="button" className="btn btn-secondary self-start" onClick={() => void api.runCommand('storage.page')}>
           Storage page
         </button>
@@ -657,13 +709,16 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function PlanValue({ round }: { round: number }) {
+  function PlanValue({ round, choice }: { round: number; choice: DeviceChoice }) {
     const fee = api.useSetting('monthlyPlanFee');
     const now = new Date();
     const from = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-    const month = useRead(held, 'month', fee === undefined ? null : JSON.stringify([from, to]), round, () => api.call('sums', { from, to, per: 'month', stackBy: 'model' }));
-    const monthCost = month.value === null ? null : month.value.buckets.reduce((sum, bucket) => sum + bucket.cost, 0);
+    const key = fee === undefined ? null : JSON.stringify([from, to]);
+    const own = useRead(held, 'month', choice.here ? key : null, round, () => api.call('sums', { from, to, per: 'month', stackBy: 'model' }));
+    const others = api.usePeerCall('sums', choice.peers, () => (fee === undefined ? null : { from, to, per: 'month', stackBy: 'model' }), () => round);
+    const month = useJoined(held, `joined month of ${choice.value}`, key, choice.here ? own : null, others, (parts) => parts.flatMap(({ value }) => value.buckets).reduce((sum, bucket) => sum + bucket.cost, 0));
+    const monthCost = month.value;
     if (fee === undefined) {
       return (
         <>
@@ -676,7 +731,7 @@ export default defineUi(shared, (api) => {
     }
     return (
       <>
-        {month.problem !== null && monthCost === null ? <p role="alert" className="text-red">The cost of this month could not be read.</p> : monthCost === null ? <api.Wait text="Reading the cost of this month…" /> : <p className="text-2xl">{cost(monthCost)} this month at API prices</p>}
+        {choice.here && own.problem !== null && monthCost === null ? <p role="alert" className="text-red">The cost of this month could not be read.</p> : monthCost === null ? <api.Wait text="Reading the cost of this month…" /> : <p className="text-2xl">{cost(monthCost)} this month at API prices</p>}
         <p className="text-muted">Plan fee {cost(fee)}</p>
       </>
     );
@@ -695,7 +750,7 @@ export default defineUi(shared, (api) => {
     }
     return (
       <>
-        <api.SettingRow name="Monthly plan fee" changed={fee !== undefined} onReset={() => api.setSetting('monthlyPlanFee', undefined)} note="The Stats page compares it with the cost at API prices.">
+        <api.SettingRow name="Monthly plan fee" setting="monthlyPlanFee" changed={fee !== undefined} onReset={() => api.setSetting('monthlyPlanFee', undefined)} note="The Stats page compares it with the cost at API prices.">
           <span className="text-muted">$</span>
           <input type="text" inputMode="decimal" aria-label="Monthly plan fee (USD)" aria-invalid={bad} placeholder="100" className="field h-7 w-32" value={text} onChange={(event) => change(event.target.value)} onBlur={() => setText(null)} />
           {bad && (
@@ -724,7 +779,7 @@ export default defineUi(shared, (api) => {
         {Array.from({ length: modelColorCount }, (_, rank) => {
           const name = colorName(rank);
           return (
-            <api.SettingRow key={rank} name={`Color of ${name}`} changed={colors[rank] != null} onReset={() => setColor(rank, null)}>
+            <api.SettingRow key={rank} name={`Color of ${name}`} setting="modelColors" changed={colors[rank] != null} onReset={() => setColor(rank, null)}>
               <input
                 type="color"
                 aria-label={`Color of ${name}`}
@@ -759,7 +814,14 @@ export default defineUi(shared, (api) => {
 
   function Summary() {
     const limits = useLast(held, 'limits', api.useData('limits'));
-    const summary = useLast(held, 'summary', api.useData('summary'));
+    const others = api.usePeerData('summary', api.usePeerDevices());
+    const parts = partsOf(useLast(held, 'summary', api.useData('summary')), others.flatMap((answer) => {
+      const place = `last summary ${answer.device}`;
+      if (answer.state === 'ok') held.set(place, { key: place, value: answer.value, at: Date.now() });
+      const value = answer.state === 'missing' ? undefined : (held.get(place)?.value as Summary | undefined);
+      return value === undefined ? [] : [{ device: answer.device, value }];
+    }));
+    const summary = parts[0]?.device === null ? mergeSummary(parts) : undefined;
     const open = (): void => api.openPage(`${api.name}.main`);
     return (
       <div className="flex cursor-pointer flex-col gap-3" onClick={open}>

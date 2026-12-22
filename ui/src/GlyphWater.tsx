@@ -4,6 +4,7 @@ import type { GlyphWaterProps } from '@harness/extension-api';
 import { defaultSettings, type VideoFit, type WaterLook } from '@harness/protocol/settings';
 import { agentsSheet, ringEvent, startWater, whiplashSheet, type GlyphLook, type VideoClip } from '@harness/protocol/glyph-water';
 import { bridge } from './bridge.ts';
+import { openGl } from './glCanvas.ts';
 import whiplash from './assets/whiplash.webp';
 import agents from './assets/agents.webp';
 
@@ -26,7 +27,7 @@ function Glyphs({ look, testId, still = false, ring = false, className = '', fit
   const colors = useSyncExternalStore(onColors, colorsVersion);
   useEffect(() => {
     const element = canvas.current;
-    return element === null ? undefined : startWater(element, { still, ring, look, video: clips[clip], fit, small, dim, onShown: bridge()?.onShown });
+    return element === null ? undefined : startWater(element, { still, ring, look, video: clips[clip], fit, small, dim, onShown: bridge()?.onShown, open: openGl });
   }, [look, still, ring, fit, small, dim, colors, clip]);
   return <canvas key={`${look}-${still}-${ring}-${fit}-${small}-${dim}-${colors}-${clip}`} ref={canvas} aria-hidden="true" data-testid={testId} data-look={look} className={`glyph-water ${className}`} />;
 }

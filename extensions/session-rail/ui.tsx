@@ -72,7 +72,7 @@ export default defineUi(shared, (api) => {
     return (
       <div className="flex flex-col gap-1.5 text-[12.5px]">
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="flex-none">This PC</span>
+          <span className="flex-none">PC</span>
           <span className="truncate text-faint">{facts.pc}</span>
         </span>
         {facts.project !== null && <PathButton path={facts.project.path} label={facts.project.name} faint={facts.project.path} sessionId={sessionId} />}

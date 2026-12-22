@@ -1,9 +1,10 @@
 import { createContext, memo, useCallback, useDeferredValue, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AutostartState, ClientMessage, EngineState, FallbackState, PaneState, ProjectGroupAction, RailState, QueueRow, ServerMessage, ShellRow, ShutdownState } from '@harness/protocol';
 import type { BuildsView } from '@harness/protocol/builds';
-import { draftOwner, draftText, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
+import { draftOwner, draftText, fileNames, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { keyMap } from '@harness/protocol/keys';
 import { effortFor, effortLevels, heldDefaults, newSessionStateOf, NewSessionState, noModels, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type LaunchChange, type ModelList, type ProjectSettings, type SessionFacts, type WorktreeRow } from '@harness/protocol/launch';
+import { canStillRun } from '@harness/protocol/peer-channel';
 import { adminText, findMoveTarget, keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type AdminView, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectGroup, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
 import { ElsewhereBanner, programName } from './ElsewhereBanner.tsx';
 import { guardOf, setGuardState } from './session-actions.ts';
@@ -22,6 +23,9 @@ import { AskCard } from './AskCard.tsx';
 import { bridge, copyText, fronting, mainUi, phoneApp, remote, windowId } from './bridge.ts';
 import { checkEnds, remoteSocketClose, socketUrl } from '@harness/protocol/remote-frame';
 import { focusHeld, frameLink } from './remote/frameLink.ts';
+import { typedTaker } from './remote/formDraft.ts';
+import { frameFocusEvent, frameRailEvent, frameRailPartEvent } from './remote/framePlace.tsx';
+import { useInSight } from './shown.tsx';
 import { ownView } from './remote/ownView.ts';
 import { useHostView } from './remote/useHostView.ts';
 import { pickLocalFiles } from './remote/pick.ts';
@@ -90,15 +94,25 @@ import { ProjectSettingsDialog } from './ProjectSettings.tsx';
 const rewindPreview = 'diff-review.rewind-preview';
 const turnDiff = 'diff-review.open';
 const gitOpenSession = 'git.open-session';
+const gitLocalChanges = 'git.local-changes';
 const gitOpenFolder = 'git.open-folder';
 import { PromptBox, saveDrafts, type PromptBoxProps } from './PromptBox.tsx';
 import { editable, holdKeys, releaseSoon, typing } from './typeAhead.ts';
 import { DevicesPage } from './devices/DevicesPage.tsx';
 import { DeviceSettings } from './devices/DeviceSettings.tsx';
 import { DevicesProvider } from './devices/DeviceMark.tsx';
-import { PeerSidebar } from './devices/PeerSidebar.tsx';
-import { homesOf, peerKey, peerPart, peerProjects, type PeerPart, type ProjectHomes } from './devices/sidebar.ts';
+import { homesOf, offOf as deviceOff, olderDevices, olderText, parsePeerKey, peerKey, peerPart, peerProjects, withPeers, type PeerPart, type ProjectHomes } from './devices/sidebar.ts';
 import { mergeBack, peerProjectItems } from './devices/projectMenu.ts';
+import { createPeerData } from './devices/peerData.ts';
+import { withPeerData } from './devices/peerLink.ts';
+import { createPeerCommands, rawId, withWishes, type Wish } from './devices/peerCommands.ts';
+import { itselfText, peerItems } from './devices/peerMenu.ts';
+import { usePeerChannel } from './devices/channel.ts';
+import { UnityForkDialog } from './devices/UnityForkDialog.tsx';
+import { usePeerNotices } from './devices/PeerNotices.tsx';
+import { Sidebar } from './Sidebar.tsx';
+import { pendingView } from './warmFace.ts';
+import { pageCommandOf } from '@harness/protocol/remote-frame';
 import { MergeDialog } from './devices/MergeDialog.tsx';
 import { projectsOf, type ProjectJoin } from '@harness/protocol/project-join';
 import { awayFrom, devicesPage, linkStateOf, useDevices } from './devices/state.ts';
@@ -154,7 +168,7 @@ const inputKinds = ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const;
 
 const dragOutWaitMs = 350;
 const leaves: ReadonlySet<ClientMessage['type']> = new Set(['tab-page', 'open-session', 'tab-new-session', 'history', 'tab-close', 'tab-close-others', 'window-close', 'fork', 'terminal-open', 'open-remote']);
-const opens = (message: ClientMessage): boolean => message.type === 'tab-new' || message.type === 'tab-page' || message.type === 'open-session' || (message.type === 'tab-new-session' && message.mode !== 'terminal');
+const opens = (message: ClientMessage): boolean => message.type === 'tab-new' || message.type === 'tab-page' || message.type === 'open-session' || message.type === 'open-remote' || (message.type === 'tab-new-session' && message.mode !== 'terminal');
 const idleSlots: { pasteSlot: { current: ((text: string) => void) | null }; cardHandlers: { current: CardHandlers | null }; replies: { current: string[] } } = { pasteSlot: { current: null }, cardHandlers: { current: null }, replies: { current: [] } };
 const StableTabStrip = memo(TabStrip);
 const StableStatusLine = memo(StatusLine);
@@ -173,6 +187,15 @@ function useHandlers<T extends Record<string, (...args: never[]) => unknown>>(ha
   latest.current = handlers;
   return useMemo(() => Object.fromEntries(Object.keys(latest.current).map((key) => [key, (...args: never[]) => latest.current[key]?.(...args)])) as T, []);
 }
+const sessionOfTab = (tab: Tab | undefined): string | null => {
+  const remoteState = tab === undefined ? null : remoteTabOf(tab.page);
+  if (remoteState === null) return tab?.sessionId ?? null;
+  return remoteState.view === 'session' && remoteState.sessionId !== undefined ? peerKey(remoteState.device, remoteState.sessionId) : null;
+};
+const heldTab = (tab: Tab): boolean => tab.page === null || remoteTabOf(tab.page) !== null;
+const placePages: ReadonlySet<string> = new Set(['git', 'fork-tree']);
+const lastPart = (folder: string): string => folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;
+const newLinkId = (): string => crypto.randomUUID().replaceAll('-', '');
 const offOf = (answer: GuardAnswer): { off?: string } => (answer.on ? {} : { off: answer.reason });
 
 type Attached = { part: FilePart | null; error: string | null };
@@ -180,7 +203,10 @@ type Attached = { part: FilePart | null; error: string | null };
 type Attacher = { files(owner: string, files: File[]): Promise<FilePart[]>; pick(owner: string): Promise<FilePart[]> };
 
 function OwnedPromptBox({ owner, drafts, onStashOf, attacher, ...box }: { owner: string; drafts: DraftLink; onStashOf(owner: string, parts: DraftPart[] | null): void; attacher: Attacher } & Omit<PromptBoxProps, 'draft'>) {
-  return <PromptBox key={owner} {...box} draft={useDraft(drafts, owner)} stash={useStash(drafts, owner)} onStash={(parts) => onStashOf(owner, parts)} onLateFiles={(files) => drafts.append(owner, files)} onAttach={(files) => attacher.files(owner, files)} {...(remote !== null ? { onPickFiles: () => pickLocalFiles().then((files) => attacher.files(owner, files)) } : bridge()?.pickFiles === undefined ? {} : { onPickFiles: () => attacher.pick(owner) })} />;
+  const draft = useDraft(drafts, owner);
+  const loaded = draft !== null;
+  useEffect(() => (loaded ? frameLink?.box() : undefined), [loaded]);
+  return <PromptBox key={owner} {...box} draft={draft} stash={useStash(drafts, owner)} onStash={(parts) => onStashOf(owner, parts)} onLateFiles={(files) => drafts.append(owner, files)} onAttach={(files) => attacher.files(owner, files)} {...(remote !== null ? { onPickFiles: () => pickLocalFiles().then((files) => attacher.files(owner, files)) } : bridge()?.pickFiles === undefined ? {} : { onPickFiles: () => attacher.pick(owner) })} />;
 }
 
 function base64Of(buffer: ArrayBuffer): string {
@@ -190,6 +216,12 @@ function base64Of(buffer: ArrayBuffer): string {
   return btoa(text);
 }
 
+const sessionLabel = (listed: ListedSession | undefined): TabLabel | null => {
+  if (listed === undefined) return null;
+  const worktree = listed.worktree?.split(/[/\\]/).filter(Boolean).at(-1);
+  return { project: listed.project?.name ?? null, name: listed.name ?? rawId(listed.sessionId).slice(0, 8), ...(listed.longName === undefined ? {} : { longName: listed.longName }), ...(worktree === undefined ? {} : { worktree }) };
+};
+
 const factsAheadMs = 150;
 const folderAheadMs = 600;
 
@@ -197,10 +229,16 @@ const focusPrompt = (): void => {
   if (!touchFirst() && !focusHeld()) document.querySelector<HTMLElement>('[data-group-focus="true"] [aria-label="Prompt"], [data-group-focus="true"] [aria-label="Command line"]')?.focus();
 };
 
+const focusFrame = (): void => {
+  if (document.activeElement === document.body) window.dispatchEvent(new Event(frameFocusEvent));
+};
+
 const flipMs = 1000;
 
 const focusPromptBack = (): void => {
-  if (!editable(document.activeElement)) focusPrompt();
+  if (editable(document.activeElement)) return;
+  focusPrompt();
+  focusFrame();
 };
 
 type FolderView = { worktrees: WorktreeRow[] | null; start: string | null; defaults: EngineDefaults };
@@ -390,6 +428,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   }, []);
   const railTreeNow = useRef<RailNode | null>(null);
   const showRail = useCallback((id: string): void => {
+    if (!window.dispatchEvent(new CustomEvent(frameRailPartEvent, { detail: id, cancelable: true }))) return;
     if (!railRoomNow.current) setRailOverlay(true);
     post({ type: 'rail', hidden: false, collapsed: railNow.current.collapsed.filter((item) => item !== id) });
     if (!leavesOf(railTreeNow.current).includes(id)) post({ type: 'settings-change', key: 'railTree', value: appendLeaf(railTreeNow.current, id) });
@@ -426,10 +465,6 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [elsewhere, setElsewhere] = useState<Record<string, Elsewhere>>({});
   const [renaming, setRenaming] = useState<{ sessionId: string; tabId: string | null; dialog?: true } | null>(null);
   const needsSince = useRef(new Map<string, number>());
-  for (const [id, state] of Object.entries(states)) {
-    if (state.state !== 'needs-you') needsSince.current.delete(id);
-    else if (!needsSince.current.has(id)) needsSince.current.set(id, Date.now());
-  }
   const [projectViews, setProjectViews] = useState<Record<string, ProjectView>>({});
   const [marks, setMarks] = useState<MarksView>({ sessions: {}, projects: {} });
   const [keepGoing, setKeepGoing] = useState<Record<string, KeepGoingView>>({});
@@ -477,7 +512,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [rewindTargets, setRewindTargets] = useState<{ sessionId: string; targets: RewindTarget[] } | null>(null);
   const [rewindError, setRewindError] = useState<string | null>(null);
   const [upToEdit, setUpToEdit] = useState<string | null>(null);
-  const [infoWords, setInfoWords] = useState<{ sessionId: string; words: WordCounts } | null>(null);
+  const [infoWords, setInfoWords] = useState<{ sessionId: string; words: WordCounts | string } | null>(null);
   const [deleting, setDeleting] = useState<{ id: number; sessionIds: string[]; plan: DeletePlan | null } | null>(null);
   const [moving, setMoving] = useState<{ sessionId: string; folder: string | null } | null>(null);
   const [stopAsk, setStopAsk] = useState<string | null>(null);
@@ -495,7 +530,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [shortcutFor, setShortcutFor] = useState<WindowPreset | null>(null);
   const closeWindowNow = useRef<() => void>(() => {});
   const presetWaits = useRef(new Map<number, (preset: { id: string; name: string } | null) => void>());
-  const [infoSize, setInfoSize] = useState<{ id: number; sessionId: string; size: number | null } | null>(null);
+  const [infoSize, setInfoSize] = useState<{ id: number; sessionId: string; size: number | 'unknown' | null } | null>(null);
   const deleteCalls = useRef(0);
   const actionResults = useRef(new Map<number, (error: string | null) => void>());
   const pathKinds = useRef(new Map<number, (folder: boolean) => void>());
@@ -513,13 +548,48 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const now = useNow();
   const [sessions, receiveSessions] = useListedSessions();
   const devices = useDevices(post);
+  const deviceName = useRef<(device: string) => string>(() => 'The other PC');
+  deviceName.current = (device) => devices.state.view?.devices.find((item) => item.deviceId === device)?.name ?? 'The other PC';
+  const deliverPeer = useRef<(message: ServerMessage) => void>(() => {});
+  const tellNow = useRef<(session: string | null, text: string) => void>(() => {});
+  const postNow = useRef(post);
+  postNow.current = post;
+  const warmNow = useRef<() => KeepWarmView>(() => pendingView(null, Date.now(), settings.keepWarmHours, settings.keepWarmMinutes));
+  warmNow.current = () => pendingView(Date.now(), Date.now(), settings.keepWarmHours, settings.keepWarmMinutes);
+  const [unityFork, setUnityFork] = useState<{ device: string; message: ClientMessage } | null>(null);
   const [projectJoins, setProjectJoins] = useState<ProjectJoin[]>([]);
   const ownProjects = useMemo(() => projectsOf(sessions.values()), [sessions]);
   const awayProjects = useMemo(() => peerProjects(devices.state), [devices.state]);
+  const [peerWishes, setPeerWishes] = useState<readonly Wish[]>([]);
+  const peerCommands = useMemo(
+    () =>
+      createPeerCommands({
+        post: (message) => postNow.current(message),
+        deliver: (message) => (message.type === 'notice' ? tellNow.current(message.sessionId, message.text) : deliverPeer.current(message)),
+        tell: (session, text) => tellNow.current(session, text),
+        forked: (device, session, newTab) => postNow.current({ type: 'open-remote', device, view: 'session', session, newTab }),
+        unity: (message, device) => setUnityFork({ device, message }),
+        nextId: () => ++calls.current,
+        nameOf: (device) => deviceName.current(device),
+        warm: () => warmNow.current(),
+        changed: setPeerWishes,
+      }),
+    [],
+  );
+  useEffect(() => () => peerCommands.close(), [peerCommands]);
+  useEffect(() => peerCommands.settle(devices.state), [peerCommands, devices.state]);
+  const peerState = useMemo(() => withWishes(devices.state, peerWishes), [devices.state, peerWishes]);
+  const olderPeers = useMemo(() => olderDevices(devices.state), [devices.state]);
   const homes = useRef<ProjectHomes>(new Map());
   homes.current = useMemo(() => homesOf(awayProjects, ownProjects, projectJoins, homes.current), [awayProjects, ownProjects, projectJoins]);
-  const peers: PeerPart = useMemo(() => peerPart(devices.state, 'all', homes.current), [devices.state, homes.current]);
-  const sidebarPeers: PeerPart = useMemo(() => (settings.sessionDevices === 'all' ? peers : { ...peerPart(devices.state, 'this') }), [peers, devices.state, settings.sessionDevices]);
+  const peers: PeerPart = useMemo(() => peerPart(peerState, 'all', homes.current, olderPeers), [peerState, homes.current, olderPeers]);
+  const sidebarPeers: PeerPart = useMemo(() => (settings.sessionDevices === 'all' ? peers : { ...peerPart(peerState, 'this') }), [peers, peerState, settings.sessionDevices]);
+  const known = useMemo(() => withPeers({ sessions, states, marks, keepGoing, keepWarm }, peers), [sessions, states, marks, keepGoing, keepWarm, peers]);
+  const listed = useMemo(() => (sidebarPeers === peers ? known : withPeers({ sessions, states, marks, keepGoing, keepWarm }, sidebarPeers)), [known, peers, sidebarPeers, sessions, states, marks, keepGoing, keepWarm]);
+  const knownNow = useRef(known);
+  knownNow.current = known;
+  for (const id of needsSince.current.keys()) if (listed.states[id]?.state !== 'needs-you') needsSince.current.delete(id);
+  for (const [id, state] of Object.entries(listed.states)) if (state.state === 'needs-you' && !needsSince.current.has(id)) needsSince.current.set(id, Date.now());
   const otherSessions = peers.sessions.length > 0;
   const receiveDevices = devices.receive;
   const devicePlaces = useDevicePlaces(post, peers.devices);
@@ -537,7 +607,20 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       return listed === undefined ? [] : [[listed.sessionId, { project: listed.project?.name ?? null, name: listed.name ?? listed.sessionId.slice(0, 8), ...(listed.longName === undefined ? {} : { longName: listed.longName }) }]];
     })));
   }, [sessionsReady, tabs, sessions]);
-  const menuProject = (projectMenu !== null && peers.devices?.away(projectMenu.project) === true ? null : projectMenu?.project) ?? (menu?.sessionId == null ? null : (sessions.get(menu.sessionId)?.project?.path ?? null));
+  const awayPlaceOf = (project: string) => (peers.devices?.away(project) !== true ? undefined : (peers.devices.places(project).find((place) => place.device.online) ?? peers.devices.places(project)[0]));
+  const placeKeyOf = (project: string): string => {
+    const place = awayPlaceOf(project);
+    return place === undefined ? project : peerKey(place.device.id, place.path);
+  };
+  const projectKeyOf = (id: string): string | null => {
+    const place = peers.devices?.placeOf(id) ?? null;
+    return place === null ? (known.sessions.get(id)?.project?.path ?? null) : peerKey(place.device.id, place.path);
+  };
+  const onlineKey = (key: string | null): string | null => {
+    const peer = key === null ? null : parsePeerKey(key);
+    return peer === null || peers.devices?.others.find((device) => device.id === peer.device)?.online === true ? key : null;
+  };
+  const menuProject = onlineKey(projectMenu !== null ? placeKeyOf(projectMenu.project) : menu?.sessionId == null ? null : projectKeyOf(menu.sessionId));
   useEffect(() => {
     if (menuProject !== null) post({ type: 'project-settings-load', project: menuProject });
   }, [menuProject]);
@@ -545,7 +628,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   useEffect(() => setGuardState(elsewhere, fallbacks, blocked), [elsewhere, fallbacks, blocked]);
   const [mutedUntil, setMuted] = useState<number | null | undefined>(undefined);
   const [unread, setUnread] = useState(0);
-  const trayNow = trayState([...sessions.values()], states, needsSince.current);
+  const trayNow = trayState([...listed.sessions.values()], listed.states, needsSince.current);
   const tray = JSON.stringify({ ...trayNow, muted: typeof mutedUntil === 'number', unread, animation: settings.taskbarAnimation });
   const logoDot = trayNow.running > 0 ? settings.taskbarAnimation : null;
   useEffect(() => (mainUi ? bridge()?.setTray?.(JSON.parse(tray) as TrayState) : undefined), [tray]);
@@ -562,7 +645,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [extensions, setExtensions] = useState(noExtensions);
   const [problems, setProblems] = useState<string[]>([]);
   const socket = useRef<WebSocket | null>(null);
-  const link = useMemo(() => createExtensionLink((message) => post(message)), []);
+  const peerData = useMemo(() => createPeerData((message) => post(message), (device) => deviceName.current(device)), []);
+  const link = useMemo(() => withPeerData(createExtensionLink((message) => post(message)), peerData), []);
+  const inSight = useInSight();
+  const reached = JSON.stringify(inSight ? (peers.devices?.others ?? []).flatMap((device) => (device.online ? [device.id] : [])) : []);
+  useEffect(() => link.reach(JSON.parse(reached) as string[]), [link, reached]);
   const chatLink = useMemo(() => createChatLink((message) => post(message)), []);
   const cardHandlers = useRef<CardHandlers | null>(null);
   const draftChanged = useRef<(owner: string) => void>(() => {});
@@ -599,6 +686,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [connection, setConnection] = useState(0);
   const [generation, setGeneration] = useState(0);
   const [reconnecting, setReconnecting] = useState(false);
+  const peerChannel = usePeerChannel(post, (device) => deviceName.current(device), !reconnecting);
   const [remoteEnded, setRemoteEnded] = useState(false);
   const [shutdown, setShutdown] = useState<ShutdownState | null>(null);
   const loaded = useRef(false);
@@ -637,6 +725,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         if (loaded.current) {
           setGeneration((count) => count + 1);
           link.resync();
+          peerData.resync();
           chatLink.resync();
           drafts.resync();
           if (remote !== null)
@@ -680,12 +769,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         if (!loaded.current) {
           loaded.current = true;
           const report = (problem: string): void => setProblems((current) => (current.includes(problem) ? current : [...current, problem]));
+          const onDevice = (id: string, { device }: { device?: string | null }): string => (device == null ? id : peerKey(device, id));
           const openSession: UiApi['openSession'] = (id, options = {}) => {
             const to = options.at === undefined ? undefined : jumpOf(options.at);
-            post({ type: 'open-session', sessionId: id, newTab: options.newTab, at: to !== undefined && 'target' in to ? to.target : undefined });
+            if (!openKnown(id, options.newTab, to !== undefined && 'target' in to ? to.target : undefined)) return;
             if (to !== undefined && 'find' in to) setFinding({ sessionId: id, query: to.find, id: Date.now() });
           };
-          void loadExtensions(entries, { off: message.extensionsOff, link, setMuted, openPage: (id, options = {}) => post({ type: 'tab-page', page: { id, ...(options.state === undefined ? {} : { state: options.state }) }, ...(options.newTab === undefined ? {} : { newTab: options.newTab }) }), openTerminalTab: (folder, options = {}) => post({ type: 'terminal-open', folder, ...(options.newTab === undefined ? {} : { newTab: options.newTab }) }), openSession, openSessionMenu: (id, at) => setMenu({ sessionId: id, tabId: null, at }), openRemote: (device, session) => post(session === null ? { type: 'open-remote', device, view: 'window' } : { type: 'open-remote', device, view: 'session', session }), openRemoteSession: (device, session) => post({ type: 'open-remote', device, view: 'session', session }), openNewSessionPage: (options = {}) => post({ type: 'tab-new-session', ...options }), notice: (text, actions, until) => noticeOwner.current !== null && notice(noticeOwner.current, text, actions, until), settings: settingsLink, openSettings: (section) => post({ type: 'tab-page', page: { id: settingsPage, state: { section } } }), showRail, send: (id, text) =>
+          void loadExtensions(entries, { off: message.extensionsOff, link, peerData, setMuted, openPage: (id, options = {}) => post({ type: 'tab-page', page: { id, ...(options.state === undefined ? {} : { state: options.state }) }, ...(options.newTab === undefined ? {} : { newTab: options.newTab }) }), openTerminalTab: (folder, options = {}) => post({ type: 'terminal-open', folder, ...(options.newTab === undefined ? {} : { newTab: options.newTab }) }), openSession: (id, options = {}) => openSession(onDevice(id, options), options), openSessionMenu: (id, at, on = {}) => setMenu({ sessionId: resolveSession(onDevice(id, on)), tabId: null, at }), openRemote: (device, session) => post(session === null ? { type: 'open-remote', device, view: 'window' } : { type: 'open-remote', device, view: 'session', session }), openRemoteSession: (device, session) => post({ type: 'open-remote', device, view: 'session', session }), openRemotePage: (device, page, folder) => post({ type: 'open-remote', device, view: 'page', page, folder }), openNewSessionPage: (options = {}) => post({ type: 'tab-new-session', ...options }), notice: (text, actions, until) => noticeOwner.current !== null && notice(noticeOwner.current, text, actions, until), settings: settingsLink, openSettings: (section) => post({ type: 'tab-page', page: { id: settingsPage, state: { section } } }), showRail, send: (id, text) =>
             new Promise((resolve) => {
               const call = ++calls.current;
               actionResults.current.set(call, resolve);
@@ -693,7 +783,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             }), openRewind: (id, prompt) => openRewind(id, prompt), openPane, closePane, paneOf, openPath: (file, options = {}) => runPath(options.editor === true ? 'open-in-editor' : 'open', file, options.line ?? null), showInExplorer: (file) => runPath('show-in-explorer', file, null), runDialog: (kind, options = {}) => post({ type: 'dialog-run', kind, sessionId: options.sessionId ?? null, ...(options.server === undefined ? {} : { server: options.server }) }), fork: (id, options = {}) => post({ type: 'fork', source: id, start: options.start ?? { kind: 'end' }, tab: options.tab ?? 'here', ...(options.title === undefined ? {} : { title: options.title }), ...(options.prompt === undefined ? {} : { prompt: options.prompt }) }), renameSession, attachMention: (id, file) => {
                 saveDrafts();
                 post({ type: 'attach-mention', sessionId: id, path: file });
-              }, openPathMenu: (file, options = {}) => openPathMenu(file, options), report }).then(setExtensions);
+              }, openPathMenu: (file, options = {}) => openPathMenu(file, options), runAway, report }).then(setExtensions);
         }
       }
       if (message.type === 'tabs') {
@@ -747,13 +837,15 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'notice') notice(message.sessionId, message.text);
       if (message.type === 'delete-plan') {
         setDeleting((current) => (current?.id === message.id ? { ...current, plan: message.plan } : current));
-        setInfoSize((current) => (current?.id === message.id ? { ...current, size: message.plan.size } : current));
+        setInfoSize((current) => (current?.id === message.id ? { ...current, size: parsePeerKey(current.sessionId) !== null && message.plan.sessions.every((item) => item.refused !== null && item.files.length === 0) ? 'unknown' : message.plan.size } : current));
       }
       if (message.type === 'delete-result') {
         setDeleting(null);
         const { moved, kept, size } = message.result;
-        const text = [moved.length === 0 ? '' : `Moved ${moved.length} ${moved.length === 1 ? 'Session' : 'Sessions'} (${formatSize(size)}) to the Recycle Bin.`, ...kept.map((item) => `Kept ${sessionsNow.current.get(item.sessionId)?.name ?? item.sessionId.slice(0, 8)}: ${item.reason}`)].filter(Boolean).join(' ');
-        if (noticeOwner.current !== null && text !== '') notice(noticeOwner.current, text);
+        const away = parsePeerKey(moved[0] ?? kept[0]?.sessionId ?? '')?.device;
+        const text = [moved.length === 0 ? '' : `Moved ${moved.length} ${moved.length === 1 ? 'Session' : 'Sessions'} (${formatSize(size)}) to the Recycle Bin${away === undefined ? '' : ` of ${deviceName.current(away)}`}.`, ...kept.map((item) => `${item.reason.endsWith(canStillRun) ? '' : 'Kept '}${knownNow.current.sessions.get(item.sessionId)?.name ?? rawId(item.sessionId).slice(0, 8)}: ${item.reason}`)].filter(Boolean).join(' ');
+        if (away !== undefined && text !== '') tellNow.current(null, text);
+        else if (noticeOwner.current !== null && text !== '') notice(noticeOwner.current, text);
       }
       if (message.type === 'rewind-targets') setRewindTargets({ sessionId: message.sessionId, targets: message.targets });
       if (message.type === 'rewind-result') {
@@ -772,7 +864,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         setProjectSettings((current) => ({ ...current, [message.project]: message.settings }));
         setSettingsRound((count) => count + 1);
       }
-      if (message.type === 'start-command-result' && noticeOwner.current !== null) notice(noticeOwner.current, message.text);
+      if (message.type === 'start-command-result') tellNow.current(null, message.text);
       if (message.type === 'recent-commands') setRecentCommands((current) => ({ ...current, [message.folder]: message.commands }));
       if (message.type === 'terminal-busy') {
         busyWaits.current.get(message.id)?.(message.busy);
@@ -811,6 +903,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'prompt-history') setPromptHistory({ key: `${message.sessionId ?? ''}|${message.project ?? ''}`, entries: message.entries });
       if (message.type === 'mentions') setMentionList({ key: `${message.sessionId ?? ''}|${message.folder ?? ''}`, items: message.items });
       if (message.type === 'session-facts') setFacts((current) => ({ ...current, [message.sessionId]: { launch: message.launch, context: message.context } }));
+      if (message.type === 'session-launch') {
+        setFacts((current) => {
+          const known = current[message.sessionId];
+          return known === undefined ? current : { ...current, [message.sessionId]: { ...known, launch: message.launch } };
+        });
+      }
       if (message.type === 'queue') setQueues((current) => ({ ...current, [message.sessionId]: message.rows }));
       if (message.type === 'queue') setSends((current) => (current.some((send) => message.rows.some((row) => row.uuid === send.row.id)) ? current.filter((send) => !message.rows.some((row) => row.uuid === send.row.id)) : current));
       if (message.type === 'draft' && message.load !== true && draftText(message.draft.parts).trim() !== '') setSends((current) => (current.some((send) => ownsSend(send, message.owner)) ? current.filter((send) => !ownsSend(send, message.owner)) : current));
@@ -863,13 +961,17 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       receivePlaces(message);
       receiveRemote(message, (text) => noticeOwner.current !== null && notice(noticeOwner.current, text));
       receiveDevices(message);
+      peerCommands.receive(message);
+      peerChannel.receive(message);
       receiveSettingsCopy(message);
       receivePhoneFiles(message);
       link.receive(message);
+      peerData.receive(message);
       chatLink.receive(message);
       drafts.receive(message);
     };
     const stopOwnView = ownView?.listen(receive);
+    deliverPeer.current = receive;
     ws.onmessage = (event) => {
       const message = JSON.parse(String(event.data)) as ServerMessage;
       receive(ownView?.incoming(message) ?? message);
@@ -961,6 +1063,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     if (newSessionTab || historyFor.sessionId !== null || historyFor.project !== null) post({ type: 'prompt-history', ...historyFor });
   }, [historyKey, newSessionTab, turnRuns, generation, queues[sessionId ?? '']?.length, settings.devices.promptsFromDevices]);
   usePrefetch(tabs?.tabs ?? [], (id) => {
+    if (parsePeerKey(id) !== null) return;
     chatLink.prefetch(id);
     if (facts[id] === undefined) post({ type: 'session-facts', sessionId: id });
   });
@@ -1030,6 +1133,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   function openPathMenu(file: string, options: PathMenuOptions): void {
     const call = ++calls.current;
     const at = options.at ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    if (options.sessionId != null && parsePeerKey(options.sessionId) !== null) return setPathMenu({ path: file, line: null, sessionId: options.sessionId, at, folder: true, extra: [] });
     pathKinds.current.set(call, (folder) => setPathMenu({ path: file, line: options.line ?? null, sessionId: options.sessionId ?? null, at, folder, extra: options.extra ?? [] }));
     post({ type: 'path-kind', id: call, path: file });
   }
@@ -1044,7 +1148,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     pathKinds.current.clear();
     busyWaits.current.clear();
     link.fail(error);
+    peerData.lost();
     remoteTabs.fail();
+    peerCommands.fail(error);
     setDeleting(null);
     setInfo(null);
     setProjectDialog(null);
@@ -1052,6 +1158,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   }
 
   function post(message: ClientMessage): void {
+    if (toPeer(message)) return;
     if (ownView === null) postToHost(message);
     else ownView.intercept(message).forEach(postToHost);
   }
@@ -1068,11 +1175,49 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     else queueMicrotask(failPending);
   }
 
+  function resolveSession(id: string): string {
+    const { sessions: all } = knownNow.current;
+    return all.has(id) ? id : ([...all.keys()].find((key) => parsePeerKey(key)?.sessionId === id) ?? id);
+  }
+
+  function openKnown(id: string, newTab: boolean | undefined, at: string | undefined): boolean {
+    const session = resolveSession(id);
+    if ((remote === null || remote.view === 'window') && !knownNow.current.sessions.has(session) && !mayBeNew.current(session)) {
+      tellNow.current(null, `No PC of yours has the Session ${rawId(session).slice(0, 8)} in its list.`);
+      return false;
+    }
+    postNow.current({ type: 'open-session', sessionId: session, newTab, at });
+    return parsePeerKey(session) === null;
+  }
+
+  function runAway(command: string, session: string): boolean {
+    const peer = parsePeerKey(session);
+    const page = command.split('.')[0] ?? '';
+    if (peer === null || !placePages.has(page)) return false;
+    postNow.current({ type: 'open-remote', device: peer.device, view: 'page', page, session: peer.sessionId, ...(command === gitLocalChanges ? { at: 'changes' } : {}) });
+    return true;
+  }
+
+  function toPeer(message: ClientMessage): boolean {
+    const peer = message.type === 'open-session' ? parsePeerKey(message.sessionId) : null;
+    if (message.type !== 'open-session') return message.type !== 'peer-send' && peerCommands.take(message);
+    if (peer === null) return false;
+    post({ type: 'open-remote', device: peer.device, view: 'session', session: peer.sessionId, ...(message.at === undefined ? {} : { at: message.at }), newTab: message.newTab === true });
+    return true;
+  }
+
   noticeOwner.current = activeTab === undefined ? null : draftOwner(activeTab);
   const notice = (owner: string, text: string, actions?: readonly NoticeAction[], until?: Promise<unknown>, warm?: true): void => {
     const id = Date.now() + Math.random();
     setNotices((current) => ({ ...current, [owner]: [...(current[owner] ?? []), { id, text, ...(actions === undefined ? {} : { actions }), ...(until === undefined ? {} : { busy: true }), ...(warm === undefined ? {} : { warm }) }].slice(-noticeCap) }));
     void until?.catch(() => {}).finally(() => setNotices((current) => ({ ...current, [owner]: (current[owner] ?? []).map((item) => (item.id === id ? { ...item, busy: false } : item)) })));
+  };
+  const peerNotices = usePeerNotices();
+  tellNow.current = (session, text) => {
+    const name = session === null || session === sessionOfTab(activeTab) ? null : (known.sessions.get(session)?.name ?? rawId(session).slice(0, 8));
+    const line = name === null ? text : `${name}: ${text}`;
+    if (activeTab === undefined || remoteTabOf(activeTab.page) !== null || terminalPageOf(activeTab.page) !== null || [settingsPage, devicesPage, phoneFilesPage].includes(activeTab.page?.id ?? '')) peerNotices.add(line);
+    else notice(draftOwner(activeTab), line);
   };
   const noticeDone = (owner: string, id: number): void => setNotices((current) => ({ ...current, [owner]: (current[owner] ?? []).map((item) => (item.id === id ? { id: item.id, text: item.text, ...(item.busy === undefined ? {} : { busy: item.busy }) } : item)) }));
   const noticeGone = (owner: string, id: number): void => setNotices((current) => ({ ...current, [owner]: (current[owner] ?? []).filter((item) => item.id !== id) }));
@@ -1082,6 +1227,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const previewHeight = settings.imagePreviewHeight;
   const sessionsNow = useRef(sessions);
   sessionsNow.current = sessions;
+  const mayBeNew = useRef<(id: string) => boolean>(() => true);
+  mayBeNew.current = (id) => !sessionsReady || engines[id] !== undefined || tabs?.tabs.some((tab) => tab.sessionId === id) === true;
   const snippets = useMemo<SnippetLook>(
     () => ({ wrap: settings.snippetWrap, numbers: settings.snippetLineNumbers, set: (key, on) => post({ type: 'settings-change', key, value: on }) }),
     [settings.snippetWrap, settings.snippetLineNumbers],
@@ -1156,7 +1303,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         return search.focus();
       }
       const wanted = arg.toLowerCase();
-      const found = [...sessions.values()].find((item) => item.sessionId.startsWith(arg) || item.name?.toLowerCase() === wanted);
+      const found = [...known.sessions.values()].find((item) => rawId(item.sessionId).startsWith(arg) || item.name?.toLowerCase() === wanted);
       if (found === undefined) notice(owner, `No Session has the ID or name ${arg}.`);
       else post({ type: 'open-session', sessionId: found.sessionId });
     },
@@ -1229,20 +1376,24 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   function startRename(id: string, tabId: string | null): void {
     if (!guardOf(id)('rename').on) return;
     const row = tabId === null && document.querySelector(`[data-testid="sidebar-list"] [data-session="${id}"]`) !== null;
-    const tab = tabId ?? (row ? null : activeTab?.sessionId === id ? activeTab.id : (held.get(id) ?? null));
-    setRenaming({ sessionId: id, tabId: tab, ...(tab === null && !row ? { dialog: true as const } : {}) });
+    const tab = tabId ?? (row ? null : sessionOfTab(activeTab) === id ? (activeTab?.id ?? null) : (held.get(id) ?? null));
+    setRenaming({ sessionId: id, tabId: tab, ...((tab === null && !row) || (remote !== null && remote.view !== 'window') ? { dialog: true as const } : {}) });
   }
   function finishRename(id: string, name: string | null): void {
+    setTimeout(focusFrame, 0);
     if (name === null) return setRenaming(null);
+    const away = parsePeerKey(id) !== null;
+    if (away) setRenaming(null);
     void renameSession(id, name).then((error) => {
-      setRenaming((current) => (current?.sessionId === id ? null : current));
-      if (error !== null && activeTab !== undefined) notice(draftOwner(activeTab), error);
+      if (!away) setRenaming((current) => (current?.sessionId === id ? null : current));
+      if (error !== null && away) tellNow.current(id, error);
+      else if (error !== null && activeTab !== undefined) notice(draftOwner(activeTab), error);
     });
   }
   function nextNeedsYou(): void {
     const next = [...needsSince.current].sort((a, b) => a[1] - b[1])[0]?.[0];
     if (next === undefined) return;
-    const holder = tabs?.tabs.find((tab) => tab.sessionId === next && tab.page === null);
+    const holder = tabs?.tabs.find((tab) => heldTab(tab) && sessionOfTab(tab) === next);
     if (holder !== undefined) post({ type: 'tab-activate', tab: holder.id });
     else post({ type: 'open-session', sessionId: next });
   }
@@ -1402,7 +1553,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const unreadCount = extensions.pages.find((item) => item.id === inboxPage)?.useCount;
   const pageTitle = (id: string): string => (id === settingsPage ? 'Settings' : id === devicesPage ? 'Devices' : id === 'new-session' ? 'New Session' : (extensions.pages.find((item) => item.id === id)?.title ?? id));
   const hostView = useHostView({ on: tabs?.tabs.some((tab) => remoteTabOf(tab.page) !== null) === true, settings, rail, terminals, issues: extensions.settingIssues, link, post });
-  const remoteTabs = useRemoteTabs(post, keyRows, pageTitle, hostView, (device, session) => devices.state.peers[device]?.sessions.find((item) => item.sessionId === session)?.name ?? null, { drafts, attach: attachFile, notice, options: (form) => formOptions.current.get(form) });
+  const remoteTabs = useRemoteTabs(post, keyRows, pageTitle, hostView, (device, session) => sessionLabel(known.sessions.get(peerKey(device, session))), (device, folder) => awayProjects.find((project) => project.device === device && project.path.toLowerCase() === folder.toLowerCase())?.name ?? lastPart(folder), { drafts, attach: attachFile, notice, options: (form) => formOptions.current.get(form) }, (id) => activate(id), (id) => sessionsNow.current.has(id));
 
   const projects = useMemo(() => {
     const newest = new Map<string, ProjectChoice & { at: number }>();
@@ -1422,6 +1573,18 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   };
   const launchDevices = remote === null ? peers.devices : undefined;
   const folderLists = useMemo(() => launchLists(projects, ownProjects, homes.current, launchDevices, settings.newSessionDevicesOff), [projects, ownProjects, homes.current, launchDevices, settings.newSessionDevicesOff]);
+  const continueChoices = useMemo(() => (launchDevices === undefined ? [...sessions.values()] : [...known.sessions.values()].filter((session) => folderLists === undefined || folderLists.on.has(launchDevices.of(session.sessionId)?.id ?? launchDevices.self.id))), [known.sessions, sessions, folderLists, launchDevices]);
+  const continueAway = async (id: string, owner: string): Promise<void> => {
+    saveDrafts();
+    const draft = await drafts.load(owner);
+    const parts = draft.parts.filter((part) => part.kind !== 'file');
+    const files = draft.parts.filter((part) => part.kind === 'file');
+    const error = draftText(parts).trim() === '' ? null : await peerCommands.run({ type: 'draft-add', id: ++calls.current, sessionId: id, parts });
+    if (error === null && parts.length > 0) drafts.put(owner, { parts: files, cursor: files.length });
+    postNow.current({ type: 'open-session', sessionId: id });
+    if (error !== null) tellNow.current(id, `Your text stays in the New Session form, and Back shows it: ${error}`);
+    else if (files.length > 0) tellNow.current(id, `${fileNames(files)} ${files.length === 1 ? 'stays' : 'stay'} in the New Session form, and Back shows it.`);
+  };
   const heldProject = sessionId === null ? null : sessions.get(sessionId)?.project;
   const nextFolder = heldProject?.folderGone === false ? heldProject.path : projects[0]?.path;
   const folderAhead = tabs === null || nextFolder === undefined || folderViews[nextFolder] !== undefined ? null : nextFolder;
@@ -1431,7 +1594,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     return () => clearTimeout(wait);
   }, [folderAhead, generation]);
 
-  const projectLabel = (folder: string): string => projects.find((project) => project.path === folder)?.name ?? folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;
+  const projectLabel = (folder: string): string => projects.find((project) => project.path === folder)?.name ?? lastPart(folder);
   const newLabels = useRef(new Map<string, TabLabel>());
   const labelOf = (tab: Tab): TabLabel => {
     const run = terminalPageOf(tab.page);
@@ -1453,12 +1616,34 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     const listed = sessions.get(tab.sessionId);
     if (listed === undefined && !sessionsReady) return savedNames[tab.sessionId] ?? { project: null, name: '…' };
     if (listed === undefined && newLabels.current.has(tab.id)) return newLabels.current.get(tab.id) as TabLabel;
-    const worktree = listed?.worktree == null ? undefined : listed.worktree.split(/[/\\]/).filter(Boolean).at(-1);
-    return { project: listed?.project?.name ?? null, name: listed?.name ?? tab.sessionId.slice(0, 8), ...(listed?.longName === undefined ? {} : { longName: listed.longName }), ...(worktree === undefined ? {} : { worktree }) };
+    return sessionLabel(listed) ?? { project: null, name: tab.sessionId.slice(0, 8) };
   };
 
   const closeAsking = (tabIds: readonly string[], close: () => void): void => {
-    const owners = (tabs?.tabs ?? []).filter((tab) => tabIds.includes(tab.id)).flatMap((tab) => terminalPageOf(tab.page)?.owner ?? []);
+    const closing = (tabs?.tabs ?? []).filter((tab) => tabIds.includes(tab.id));
+    const away = closing.flatMap((tab) => {
+      const state = remoteTabOf(tab.page);
+      return state?.terminal === undefined ? [] : [{ device: state.device, terminal: state.terminal }];
+    });
+    if (away.length > 0) return void endAway(away, false).then((busy) => (busy ? setCloseAsk({ close: () => void endAway(away, true).then(() => closeOwn(closing, close)) }) : closeOwn(closing, close)));
+    closeOwn(closing, close);
+  };
+  const endAway = async (terminals: ReadonlyArray<{ device: string; terminal: string }>, force: boolean): Promise<boolean> => {
+    const busy = await Promise.all(
+      terminals.map(async ({ device, terminal }) => {
+        try {
+          if (peers.devices?.others.find((item) => item.id === device)?.online === false) throw new Error('It is offline.');
+          return (await peerChannel.call(device, { type: 'terminal-end', id: ++calls.current, terminal, force }, 'terminal-busy')).busy;
+        } catch (error) {
+          tellNow.current(null, `The Terminal can still run on ${deviceName.current(device)}: ${error instanceof Error ? error.message : String(error)}`);
+          return false;
+        }
+      }),
+    );
+    return busy.includes(true);
+  };
+  const closeOwn = (closing: readonly Tab[], close: () => void): void => {
+    const owners = closing.flatMap((tab) => terminalPageOf(tab.page)?.owner ?? []);
     if (owners.length === 0) return close();
     const call = ++calls.current;
     busyWaits.current.set(call, (busy) => (busy ? setCloseAsk({ close }) : close()));
@@ -1495,6 +1680,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   };
   const activeProject = terminalPageOf(activeTab?.page)?.project ?? newSessionFolder ?? (sessionId === null ? null : (sessions.get(sessionId)?.project?.path ?? null));
   const newTerminalTab = (folder: string | null): void => post({ type: 'tab-new-session', newTab: true, mode: 'terminal', ...(folder === null ? {} : { folder }) });
+  const newTerminalOn = (device: string, folder: string, here?: string): void => post({ type: 'open-remote', device, view: 'page', page: 'new-session', folder, terminal: newLinkId(), ...(here === undefined ? {} : { here }) });
   const openPage = (id: string, newTab: boolean): void => post({ type: 'tab-page', page: { id }, newTab });
   const back = (): void => post({ type: 'history', to: 'back' });
   const searchCommand = extensions.commands.find((command) => command.name === 'search.open');
@@ -1537,7 +1723,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const cannotResume = sessionId === null ? null : (sessions.get(sessionId)?.imported?.resumeFailed ?? null);
   const openSession = (id: string, options: { newTab?: boolean; at?: OpenAt } = {}): void => {
     const to = options.at === undefined ? undefined : jumpOf(options.at);
-    post({ type: 'open-session', sessionId: id, newTab: options.newTab, at: to !== undefined && 'target' in to ? to.target : undefined });
+    openKnown(id, options.newTab, to !== undefined && 'target' in to ? to.target : undefined);
   };
 
   const moveRequest = (id: string, folder: string | null, run: boolean): Promise<string | null> =>
@@ -1590,11 +1776,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       post({ type: 'path-action', id: call, action, path: file, line });
     });
 
-  const pathItems = (target: NonNullable<typeof pathMenu>): MenuItem[][] => [
+  const pathItems = (target: NonNullable<typeof pathMenu>, away = target.sessionId === null ? null : (peers.devices?.of(target.sessionId) ?? null)): MenuItem[][] => [
     [
-      { id: 'path.attach', label: 'Attach as context', ...(target.sessionId === null ? { off: 'No Session to attach it to' } : {}), run: () => (target.sessionId !== null && post({ type: 'attach-mention', sessionId: target.sessionId, path: target.path }), null) },
+      { id: 'path.attach', label: 'Attach as context', ...(target.sessionId === null ? { off: 'No Session to attach it to' } : away === null ? {} : deviceOff(away)), run: () => (target.sessionId !== null && post({ type: 'attach-mention', sessionId: target.sessionId, path: target.path }), null) },
       ...(target.folder ? [] : [{ id: 'path.editor', label: 'Open in editor', run: () => pathAction('open-in-editor', target.path, target.line) }]),
-      { id: 'path.explorer', label: 'Show in Explorer', run: () => pathAction('show-in-explorer', target.path, null) },
+      { id: 'path.explorer', label: 'Show in Explorer', ...(away === null ? {} : { off: itselfText(away.name) }), run: () => pathAction('show-in-explorer', target.path, null) },
       { id: 'path.copy', label: 'Copy path', run: () => (copyText(target.path), null) },
     ],
     ...target.extra.map((group) => group.map(entryItem)),
@@ -1603,7 +1789,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const markLabels: Record<MarkName, [string, string]> = { pinned: ['pin', 'Pin'], unimportant: ['unimportant', 'Unimportant'], archived: ['archive', 'Archive'] };
   const markItems = (target: MarkTarget, names: MarkName[]): MenuItem[] =>
     names.map((mark) => {
-      const set = 'session' in target ? marks.sessions[target.session] : marks.projects[target.project];
+      const set = 'session' in target ? known.marks.sessions[target.session] : marks.projects[target.project];
       const on = (set as Record<string, unknown> | undefined)?.[mark] === true;
       const [id, label] = markLabels[mark];
       return { id, label, checked: on, run: () => (post({ type: 'set-mark', target, mark, on: !on }), null) };
@@ -1618,7 +1804,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       run: () => (post({ type: 'start-command-run', id: ++calls.current, ...run }), null),
     };
   };
-  const projectNameOf = (project: string): string => [...sessions.values()].find((listed) => listed.project?.path === project)?.project?.name ?? project.split(/[/\\]/).filter(Boolean).at(-1) ?? project;
+  const projectNameOf = (project: string): string => awayPlaceOf(project)?.name ?? [...sessions.values()].find((listed) => listed.project?.path === project)?.project?.name ?? project.split(/[/\\]/).filter(Boolean).at(-1) ?? project;
 
   const runGroup = (action: ProjectGroupAction): void => post({ type: 'project-group', action });
   const newGroup = (project?: string): void => {
@@ -1628,7 +1814,36 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   };
   const placeOfPeer = (device: string, path: string) => (peers.devices === undefined ? null : ([...new Set([...homes.current.values()].map((home) => home.path))].flatMap((home) => peers.devices?.places(home) ?? []).find((place) => place.device.id === device && place.path === path) ?? null));
   const peerItemsOf = (project: string) => peerProjectItems(project, peers.devices, (places) => mergeBack(places, ownProjects, awayProjects, projectJoins, placeOfPeer), post, setMerging);
-  const projectMenuGroups = (project: string): MenuItem[][] => (peers.devices?.away(project) === true ? Object.values(peerItemsOf(project)) : ownProjectMenu(project, peerItemsOf(project)));
+  const projectMenuGroups = (project: string): MenuItem[][] => (peers.devices?.away(project) === true ? awayProjectMenu(project, peerItemsOf(project)) : ownProjectMenu(project, peerItemsOf(project)));
+  const projectPaths = (): Set<string> => new Set([...known.sessions.values()].flatMap((listed) => (listed.project === null ? [] : [listed.project.path])));
+  const awayProjectMenu = (project: string, onPeers: ReturnType<typeof peerProjectItems>): MenuItem[][] => {
+    const place = awayPlaceOf(project);
+    if (place === undefined) return [];
+    const { device, path } = place;
+    const key = peerKey(device.id, path);
+    return [
+      [...onPeers.start, ...peerItems([{ id: 'new-terminal-tab', label: 'New Terminal Tab', run: () => (newTerminalOn(device.id, path), null) }, startItem(key, { project: key })], device)],
+      [...markItems({ project }, ['pinned', 'unimportant']), ...projectGroupItems(project, projectGroups, projectViews, projectPaths(), runGroup, newGroup), ...onPeers.join],
+      peerItems(
+        [
+          { id: 'open-in-git', label: 'Open in Git', run: () => (post({ type: 'open-remote', device: device.id, view: 'page', page: 'git', folder: path }), null) },
+          { id: 'show-project-in-explorer', label: 'Show in Explorer', run: () => null },
+          { id: 'copy-project-path', label: 'Copy path', run: () => (copyText(path), null) },
+        ],
+        device,
+      ),
+      peerItems([settingsItem(key, `${place.name} on ${device.name}`)], device),
+    ];
+  };
+  const settingsItem = (project: string, name: string): MenuItem => ({
+    id: 'project-settings',
+    label: 'Project settings...',
+    run: () => {
+      setProjectDialog({ project, name });
+      post({ type: 'project-settings-load', project });
+      return null;
+    },
+  });
   const ownProjectMenu = (project: string, onPeers: ReturnType<typeof peerProjectItems>): MenuItem[][] => [
     [
       { id: 'new-session-here', label: 'New Session here', run: () => (post({ type: 'tab-new-session', folder: project }), null) },
@@ -1638,7 +1853,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     ],
     [
       ...markItems({ project }, ['pinned', 'unimportant']),
-      ...projectGroupItems(project, projectGroups, projectViews, new Set([...sessions.values()].flatMap((listed) => (listed.project === null ? [] : [listed.project.path]))), runGroup, newGroup),
+      ...projectGroupItems(project, projectGroups, projectViews, projectPaths(), runGroup, newGroup),
       ...onPeers.join,
     ],
     [
@@ -1656,15 +1871,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       { id: 'copy-project-path', label: 'Copy path', run: () => (copyText(project), null) },
     ],
     [
-      {
-        id: 'project-settings',
-        label: 'Project settings...',
-        run: () => {
-          setProjectDialog({ project, name: projectNameOf(project) });
-          post({ type: 'project-settings-load', project });
-          return null;
-        },
-      },
+      settingsItem(project, projectNameOf(project)),
     ],
   ];
 
@@ -1680,7 +1887,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const deleteGuard = (id: string): GuardAnswer => {
     const guard = guardOf(id)('delete');
     if (!guard.on) return guard;
-    return states[id]?.busy === true || engines[id]?.state === 'running' ? { on: false, reason: 'The Session is busy' } : { on: true };
+    return known.states[id]?.busy === true || engines[id]?.state === 'running' ? { on: false, reason: 'The Session is busy' } : { on: true };
   };
 
   const rewindOff = (id: string): string | null => {
@@ -1691,17 +1898,28 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
 
   const seenItems = (id: string): MenuItem[] => {
     const seen = (action: SeenAction) => () => (post({ type: 'session-seen', sessionId: id, action }), null);
-    const state = states[id];
+    const state = known.states[id];
     const stopped = state?.needs?.kind === 'error' || state?.needs?.kind === 'cut-off';
     return [
       state?.unread === true || stopped ? { id: 'mark-read', label: 'Mark as read', run: seen('read') } : { id: 'mark-read', label: 'Mark as unread', run: seen('unread') },
       ...(state?.state === 'needs-you' && !stopped ? [{ id: 'mark-completed', label: 'Mark as completed', run: seen('completed') }] : []),
-      ...((engines[id]?.waits.length ?? 0) > 0 ? [{ id: 'stop-turn', label: 'Stop the turn', run: () => (post({ type: 'stop', sessionId: id }), null) }] : []),
+      ...((engines[id]?.waits.length ?? 0) > 0 || (parsePeerKey(id) !== null && state?.waits === true) ? [{ id: 'stop-turn', label: 'Stop the turn', run: () => (post({ type: 'stop', sessionId: id }), null) }] : []),
     ];
   };
 
+  const newSessionOn = (device: string, folder: string): void => post({ type: 'open-remote', device, view: 'page', page: 'new-session', ...(folder === '' ? {} : { folder }) });
+  const folderKeyOf = (id: string, folder: string): string => {
+    const peer = parsePeerKey(id);
+    return peer === null ? folder : peerKey(peer.device, folder);
+  };
   const menuOf = (target: NonNullable<typeof menu>): MenuItem[][] => {
-    const listed = target.sessionId === null ? undefined : sessions.get(target.sessionId);
+    const listed = target.sessionId === null ? undefined : known.sessions.get(target.sessionId);
+    const away = target.sessionId === null ? null : (peers.devices?.of(target.sessionId) ?? null);
+    const folderAt = listed?.folder == null ? null : folderKeyOf(listed.sessionId, listed.folder);
+    const fork = (source: string, event: { ctrlKey: boolean }, worktree: boolean): Promise<string | null> | null => {
+      const message: ClientMessage = { type: 'fork', source, start: { kind: 'end' }, tab: event.ctrlKey ? 'new' : 'here', ...(worktree ? { worktree } : {}) };
+      return away === null ? (post(message), null) : peerCommands.run(message);
+    };
     const copy = (text: string) => () => {
       copyText(text);
       return null;
@@ -1714,40 +1932,43 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             { id: 'rename', label: 'Rename', ...offOf(guardOf(target.sessionId)('rename')), run: () => (startRename(target.sessionId ?? '', target.tabId), null) },
             ...markItems({ session: target.sessionId }, ['pinned', 'unimportant', 'archived']),
             ...seenItems(target.sessionId),
-            { id: 'keep-going', label: 'Keep going', checked: keepGoing[target.sessionId] !== undefined, run: () => (post({ type: 'keep-going', sessionId: target.sessionId ?? '', on: keepGoing[target.sessionId ?? ''] === undefined }), null) },
+            { id: 'keep-going', label: 'Keep going', checked: known.keepGoing[target.sessionId] !== undefined, run: () => (post({ type: 'keep-going', sessionId: target.sessionId ?? '', on: known.keepGoing[target.sessionId ?? ''] === undefined }), null) },
             { id: 'admin-mode', label: 'Admin mode', checked: adminMode[target.sessionId]?.state === 'on', run: () => (post({ type: 'admin-mode', sessionId: target.sessionId ?? '', on: adminMode[target.sessionId ?? '']?.state !== 'on' }), null) },
-            { id: 'keep-warm', label: 'Keep warm', checked: keepWarm[target.sessionId] !== undefined, run: () => (post({ type: 'keep-warm', sessionId: target.sessionId ?? '', on: keepWarm[target.sessionId ?? ''] === undefined }), null) },
-            { id: 'fork', label: 'Fork', run: (event) => (post({ type: 'fork', source: target.sessionId ?? '', start: { kind: 'end' }, tab: event.ctrlKey ? 'new' : 'here' }), null) },
+            { id: 'keep-warm', label: 'Keep warm', checked: known.keepWarm[target.sessionId] !== undefined, run: () => (post({ type: 'keep-warm', sessionId: target.sessionId ?? '', on: known.keepWarm[target.sessionId ?? ''] === undefined }), null) },
+            { id: 'fork', label: 'Fork', run: (event) => fork(target.sessionId ?? '', event, false) },
             {
               id: 'fork-worktree',
               label: 'Fork into a new worktree',
-              ...(listed?.folder != null && gitFolders[listed.folder] === false ? { off: 'The Project is not a git repo' } : {}),
-              run: (event) => (post({ type: 'fork', source: target.sessionId ?? '', start: { kind: 'end' }, tab: event.ctrlKey ? 'new' : 'here', worktree: true }), null),
+              ...(folderAt !== null && gitFolders[folderAt] === false ? { off: 'The Project is not a git repo' } : {}),
+              run: (event) => fork(target.sessionId ?? '', event, true),
             },
             {
               id: 'move-to-terminal',
               label: 'Move to terminal',
               ...(() => {
                 const id = target.sessionId ?? '';
-                const off = fallbacks.includes(id) ? 'The Session already runs in the terminal pane' : elsewhere[id] !== undefined ? 'Another program has this Session open' : engines[id]?.state === 'running' ? 'A turn runs' : (engines[id]?.waits.length ?? 0) > 0 ? 'The Session waits for you' : null;
+                const off = fallbacks.includes(id) ? 'The Session already runs in the terminal pane' : elsewhere[id] !== undefined ? 'Another program has this Session open' : engines[id]?.state === 'running' || (away !== null && known.states[id]?.busy === true) ? 'A turn runs' : (engines[id]?.waits.length ?? 0) > 0 || (away !== null && known.states[id]?.waits === true) ? 'The Session waits for you' : null;
                 return off === null ? {} : { off };
               })(),
               run: () =>
                 new Promise<string | null>((resolve) => {
                   const call = ++calls.current;
-                  actionResults.current.set(call, resolve);
+                  actionResults.current.set(call, (error) => {
+                    if (error === null && away !== null) openSession(target.sessionId ?? '');
+                    resolve(error);
+                  });
                   post({ type: 'fallback-move', id: call, sessionId: target.sessionId ?? '' });
                 }),
             },
-            startItem(listed?.project?.path ?? null, { sessionId: target.sessionId }),
-            { id: 'copy-id', label: 'Copy ID', run: copy(target.sessionId) },
+            startItem(projectKeyOf(target.sessionId), { sessionId: target.sessionId }),
+            { id: 'copy-id', label: 'Copy ID', run: copy(rawId(target.sessionId)) },
             listed?.folder == null
               ? { id: 'copy-resume', label: 'Copy resume command', off: 'The folder of the Session is not known', run: () => null }
-              : { id: 'copy-resume', label: 'Copy resume command', run: copy(resumeCommand(listed.folder, target.sessionId)) },
+              : { id: 'copy-resume', label: 'Copy resume command', run: copy(resumeCommand(listed.folder, rawId(target.sessionId))) },
             ...(listed === undefined
               ? []
               : [
-                  { id: 'copy-path', label: 'Copy file path', run: copy(listed.file) },
+                  { id: 'copy-path', label: 'Copy file path', ...(listed.file === '' ? { off: away?.older === true ? olderText(away.name) : 'The file of the Session is not known' } : {}), run: copy(listed.file) },
                   { id: 'show-in-explorer', label: 'Show in Explorer', run: () => sessionAction('show-in-explorer', listed.sessionId) },
                   { id: 'open-in-app', label: 'Open in the Claude app', run: () => sessionAction('open-in-app', listed.sessionId) },
                   { id: 'move-to-project', label: 'Move to Project…', ...offOf(deleteGuard(listed.sessionId)), run: () => (setMoving({ sessionId: listed.sessionId, folder: null }), null) },
@@ -1758,7 +1979,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                       const id = ++deleteCalls.current;
                       setInfo(listed.sessionId);
                       setInfoSize({ id, sessionId: listed.sessionId, size: null });
-                      post({ type: 'session-words', sessionId: listed.sessionId });
+                      if (away === null) post({ type: 'session-words', sessionId: listed.sessionId });
+                      else void peerCommands.run({ type: 'session-words', sessionId: listed.sessionId }).then((error) => error !== null && setInfoWords({ sessionId: listed.sessionId, words: error }));
                       post({ type: 'delete-plan', id, sessionIds: [listed.sessionId] });
                       return null;
                     },
@@ -1782,14 +2004,24 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         : extensions.commands
             .filter((command) => command.sessionMenu === true)
             .reduce<MenuItem[]>((items, command) => {
-              const item: MenuItem = { id: command.name, label: command.title, run: () => (void extensions.runCommand(command.name, { sessionId: target.sessionId ?? undefined }), null) };
+              const item: MenuItem = { id: command.name, label: command.title, run: () => (away === null ? void extensions.runCommand(command.name, { sessionId: target.sessionId ?? undefined }) : !placePages.has(command.extension) ? void extensions.runCommand(command.name, { sessionId: rawId(target.sessionId ?? ''), device: away.id }) : post({ type: 'open-remote', device: away.id, view: 'page', page: command.extension, session: rawId(target.sessionId ?? '') }), null) };
               if (command.submenu === undefined) return [...items, item];
               const id = `${command.extension}.${command.submenu.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
               const parent = items.find((entry) => entry.id === id);
               if (parent !== undefined) return items.map((entry) => (entry === parent ? { ...entry, items: [...(entry.items ?? []), item] } : entry));
               return [...items, { id, label: command.submenu, items: [item], run: () => null }];
             }, []);
-    const groups = menuGroups(core, extension);
+    const own = menuGroups(core, extension);
+    const groups =
+      away === null
+        ? own
+        : [
+            ...own.map((group) => peerItems(group, away)),
+            [
+              { id: 'new-session-on', label: `New Session on ${away.name}`, ...deviceOff(away), run: () => (newSessionOn(away.id, peers.devices?.placeOf(target.sessionId ?? '')?.path ?? ''), null) },
+              { id: 'open-device', label: `Open the whole Harness of ${away.name}`, ...(away.online ? {} : { off: `${away.name} is offline` }), run: () => (post({ type: 'open-remote', device: away.id, view: 'window' }), null) },
+            ],
+          ];
     if (target.tabId === null) return groups;
     const tabId = target.tabId;
     const reopen = tabs?.closed[0];
@@ -1825,15 +2057,28 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     ];
   };
 
-  const menuFolder = menu?.sessionId == null ? null : (sessions.get(menu.sessionId)?.folder ?? null);
+  const menuPlace = menu?.sessionId == null ? null : (known.sessions.get(menu.sessionId)?.folder ?? null);
+  const menuFolder = menu?.sessionId == null || menuPlace === null ? null : onlineKey(folderKeyOf(menu.sessionId, menuPlace));
   useEffect(() => {
-    if (menuFolder !== null) askFolder(menuFolder);
+    if (menuFolder === null) return;
+    if (parsePeerKey(menuFolder) === null) askFolder(menuFolder);
+    else postNow.current({ type: 'folder-facts', folder: menuFolder, ahead: true });
   }, [menuFolder, askFolder]);
+
+  const movingPeer = moving === null ? null : parsePeerKey(moving.sessionId);
+  const movingListed = moving === null ? undefined : known.sessions.get(moving.sessionId);
+  const movingPlace = moving === null ? null : (peers.devices?.placeOf(moving.sessionId) ?? null);
+  const movingSession = movingListed === undefined || movingPlace === null ? movingListed : { ...movingListed, project: { path: movingPlace.path, name: movingPlace.name, folderGone: movingPlace.gone } };
+  const projectsOn = (device: string): ProjectChoice[] => projectsOf((peerState.peers[device]?.sessions ?? []).filter((session) => session.project.gone !== true)).sort((a, b) => b.newest - a.newest).map(({ path, name }) => ({ path, name }));
+  const deletingPeer = parsePeerKey(deleting?.sessionIds[0] ?? '')?.device;
+  const infoListed = info === null ? undefined : known.sessions.get(info);
+  const infoPlace = info === null ? null : (peers.devices?.placeOf(info) ?? null);
+  const infoSession = infoListed === undefined ? undefined : { ...infoListed, sessionId: rawId(infoListed.sessionId), ...(infoPlace === null ? {} : { project: { path: infoPlace.path, name: infoPlace.name, folderGone: infoPlace.gone } }) };
 
   const activeMenu = (): void => {
     if (activeTab === undefined) return;
     const rect = document.querySelector('[data-testid="main-area"]')?.getBoundingClientRect();
-    setMenu({ sessionId: activeTab.sessionId, tabId: null, at: { x: (rect?.left ?? 0) + 12, y: (rect?.top ?? 0) + 12 } });
+    setMenu({ sessionId: sessionOfTab(activeTab), tabId: null, at: { x: (rect?.left ?? 0) + 12, y: (rect?.top ?? 0) + 12 } });
   };
   const terminalTab = terminalPageOf(activeTab?.page);
   const draftTab = activeTab !== undefined && tabOwnsDraft(activeTab);
@@ -1953,22 +2198,50 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       ...idleSlots,
     };
   };
-  const held = new Map((tabs?.tabs ?? []).flatMap((tab) => (tab.sessionId === null ? [] : [[tab.sessionId, tab.id] as const])));
+  const held = new Map((tabs?.tabs ?? []).flatMap((tab) => {
+    const id = sessionOfTab(tab);
+    return id === null ? [] : [[id, tab.id] as const];
+  }));
   const tabFacts = JSON.stringify([...(tabs?.tabs ?? []), ...(tabs?.closed ?? [])].map((tab) => [labelOf(tab), tab.sessionId === null || tab.page !== null ? null : [states[tab.sessionId] ?? null, elsewhere[tab.sessionId] ?? null, fallbacks.includes(tab.sessionId), keepGoing[tab.sessionId] ?? null, keepWarm[tab.sessionId] ?? null]]));
   const tabLabel = useMemo(() => labelOf, [tabFacts]);
   const activeLabel = activeTab === undefined ? null : tabLabel(activeTab);
-  useFrameSide(tabs, activeLabel?.name ?? 'Harness', sessionId === null ? undefined : states[sessionId], post, focusPrompt);
+  useFrameSide(tabs, activeLabel?.name ?? 'Harness', activeLabel?.project ?? null, sessionId === null ? undefined : states[sessionId], post, focusPrompt);
   const activeIcon = windowIcon(activeTab?.page == null ? null : extensions.pages.find((item) => item.id === activeTab.page?.id)?.icon, presets.find((preset) => preset.id === ownPreset)?.icon);
   const iconKnown = tabs !== null && extensions !== noExtensions;
+  const placed = useRef(false);
+  useEffect(() => {
+    if (remote === null || !iconKnown || placed.current) return;
+    placed.current = true;
+    const command = pageCommandOf(remote);
+    if (command !== null) void extensions.runCommand(command.name, { ...(command.sessionId === undefined ? {} : { sessionId: command.sessionId }), ...(command.args === undefined ? {} : { args: command.args }) });
+  }, [iconKnown, extensions]);
   useEffect(() => (iconKnown ? bridge()?.setWindowIcon?.(activeIcon) : undefined), [iconKnown, activeIcon]);
   const windowTitle = activeTab === undefined || activeLabel === null ? 'Harness' : `${!showsSession(activeTab) && activeLabel.project !== null ? `${activeLabel.project}: ` : ''}${activeLabel.name} - Harness`;
   useEffect(() => {
     document.title = windowTitle;
   }, [windowTitle]);
+  const peerMarks = (tab: Tab, marks: TabMarks | null): TabMarks | null => {
+    const id = sessionOfTab(tab);
+    if (marks === null || id === null || known.sessions.get(id) === undefined || peers.devices?.of(id)?.online !== true) return marks;
+    const warm = known.keepWarm[id];
+    return {
+      ...marks,
+      warm: <TabWarmToggle view={warm} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={() => post({ type: 'keep-warm', sessionId: id, on: warm === undefined })} />,
+      lit: <KeepWarmMark view={warm} />,
+      icons: (
+        <>
+          {marks.icons}
+          {known.states[id]?.tasks === true && <TasksIcon />}
+          <KeepGoingMark view={known.keepGoing[id]} />
+          <KeepWarmMark view={warm} />
+        </>
+      ),
+    };
+  };
   const tabState = useMemo(
     () =>
       (tab: Tab): TabMarks =>
-        remoteTabs.marks(tab, (device, session) => linkStateOf(devices.state, device, session)) ??
+        peerMarks(tab, remoteTabs.marks(tab, (device, session) => linkStateOf(devices.state, device, session))) ??
         (terminalPageOf(tab.page) !== null
           ? {
               icons: (
@@ -1996,7 +2269,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   </>
                 ) : undefined,
               }),
-    [tabFacts, settings.keepWarmHours, settings.keepWarmMinutes, remoteTabs.key, devices.state],
+    [tabFacts, settings.keepWarmHours, settings.keepWarmMinutes, remoteTabs.key, devices.state, peers],
   );
   const tabHandlers = useHandlers({
     onActivate: activate,
@@ -2005,12 +2278,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     onDragOut: (tab: string) => dragOut(tab),
     ...(showsKind('preset-save') ? { onSaveWindow: () => setSavingWindow(true) } : {}),
     onReopen: (tab: string) => post({ type: 'tab-reopen', tab }),
-    onMenu: (tabId: string, at: { x: number; y: number }) => setMenu({ sessionId: tabs?.tabs.find((tab) => tab.id === tabId)?.sessionId ?? null, tabId, at }),
+    onMenu: (tabId: string, at: { x: number; y: number }) => setMenu({ sessionId: sessionOfTab(tabs?.tabs.find((tab) => tab.id === tabId)), tabId, at }),
     onEdit: (tabId: string) => {
       const held = tabs?.tabs.find((tab) => tab.id === tabId);
-      if (held?.sessionId != null && held.page === null) startRename(held.sessionId, tabId);
+      const id = sessionOfTab(held);
+      if (held !== undefined && id !== null && heldTab(held)) startRename(id, tabId);
     },
-    onRename: (tabId: string, name: string | null) => finishRename(tabs?.tabs.find((tab) => tab.id === tabId)?.sessionId ?? '', name),
+    onRename: (tabId: string, name: string | null) => finishRename(sessionOfTab(tabs?.tabs.find((tab) => tab.id === tabId)) ?? '', name),
     onLock: lockTab,
   });
   const flip = (part: 'hidden' | 'pageHidden' | 'sidebarHidden' | 'statusHidden'): void => {
@@ -2019,7 +2293,30 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     flips.current[part] = { value, at: performance.now() };
     post({ type: 'rail', [part]: value });
   };
-  const toggleRail = (): void => (railRoom ? flip(onPages ? 'pageHidden' : 'hidden') : setRailOverlay(!railOverlay));
+  const toggleRail = (): void => {
+    if (railRoom) flip(onPages && remoteState?.view !== 'session' ? 'pageHidden' : 'hidden');
+    else if (window.dispatchEvent(new Event(frameRailEvent, { cancelable: true }))) setRailOverlay(!railOverlay);
+  };
+  const railOfHost = useHandlers({ toggle: toggleRail });
+  useEffect(() => frameLink?.onRail(railOfHost.toggle), []);
+  useEffect(() => frameLink?.onRailPart(showRail), [showRail]);
+  const [statusInHost, setStatusInHost] = useState(() => frameLink?.statusInHost() === true);
+  useEffect(() => {
+    if (frameLink?.statusInHost() === true) setStatusInHost(true);
+    frameLink?.onStatus(() => setStatusInHost(true));
+  }, []);
+  useEffect(() => {
+    if (remote?.view !== 'session') return;
+    const owner = remote.session;
+    const typedOf = typedTaker();
+    frameLink?.onTyped((message) => {
+      void drafts.load(owner).then((draft) => {
+        saveDrafts();
+        const next = typedOf(drafts.known(owner) ?? draft, message);
+        if (message.text !== '') drafts.put(owner, next);
+      });
+    });
+  }, [drafts]);
   const toggleSidebar = (): void => (sidebarRoom ? flip('sidebarHidden') : setSidebarOverlay(!sidebarOverlay));
   const toggleStatus = (): void => flip('statusHidden');
   const onStatusLayout = useHandlers({ run: (next: string[]) => post({ type: 'settings-change', key: 'statusLine', value: next }) }).run;
@@ -2084,7 +2381,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         'settings.open': () => openPage(settingsPage, false),
         'devices.open': () => openPage(devicesPage, false),
         'session.menu': activeMenu,
-        'session.markRead': () => (activeTab?.sessionId == null || activeTab.page !== null ? false : markRead(activeTab.sessionId)),
+        'session.markRead': () => {
+          const id = sessionOfTab(activeTab);
+          return activeTab === undefined || id === null || !heldTab(activeTab) ? false : markRead(id);
+        },
         'session.sideChat': () => (activeTab?.sessionId == null || activeTab.page !== null ? false : showSideChat(activeTab.id)),
         menu: activeMenu,
         'history.forward': () => post({ type: 'history', to: 'forward' }),
@@ -2105,7 +2405,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         'tab.newTerminal': () => newTerminalTab(activeProject),
         'window.new': () => post({ type: 'window-new' }),
         'window.save': () => setSavingWindow(true),
-        'session.rename': () => (sessionId === null || activeTab?.page != null ? false : startRename(sessionId, activeTab?.id ?? null)),
+        'session.rename': () => {
+          const id = sessionOfTab(activeTab);
+          return activeTab === undefined || id === null || !heldTab(activeTab) ? false : startRename(id, activeTab.id);
+        },
         'session.nextNeedsYou': () => nextNeedsYou(),
         'terminal.toggle': openTerminals,
         'rail.toggle': toggleRail,
@@ -2114,7 +2417,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         'sounds.mute': () => requestMute('toggle'),
       }}
     >
-      <DevicesProvider view={devices.state.view} remote={devices.state.remote !== null}>
+      <DevicesProvider view={devices.state.view} remote={devices.state.remote} peers={devices.state.peers} homes={homes.current}>
       <LogoUpdateProvider view={builds} onUpdate={() => post({ type: 'build-update' })} onOpenUpdates={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'updates' } } })} onWhatsNewSeen={() => post({ type: 'whats-new-seen' })}>
       <Window
         logoDot={logoDot}
@@ -2128,9 +2431,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         bare={remote !== null && remote.view !== 'window'}
         onSidebarWidth={(width) => post({ type: 'rail', sidebarWidth: width })}
         onSidebarToggle={toggleSidebar}
-        railHidden={railRoom ? railHidden : !railOverlay}
+        railHidden={!railRoom ? !railOverlay : remoteState?.view === 'session' ? rail.hidden : railHidden}
         onRailToggle={toggleRail}
-        statusHidden={rail.statusHidden || remoteActive || remote?.view === 'page'}
+        statusHidden={rail.statusHidden || remoteState?.view === 'window' || remote?.view === 'page'}
+        statusElsewhere={statusInHost || (remoteState !== null && remoteTabs.statusInFrame(remoteState))}
         statusRows={settings.statusLineRows}
         onStatusToggle={toggleStatus}
         {...(mutedUntil !== undefined ? { mute: <MuteButton until={mutedUntil} /> } : extensions === noExtensions || extensions.pages.some((item) => item.id === inboxPage) ? { mute: <span aria-hidden="true" className="w-[34px] flex-none" /> } : {})}
@@ -2138,9 +2442,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         merged={merged}
         phone={{
           viewKey: activeTab === undefined ? null : `${activeTab.id}|${activeTab.sessionId ?? ''}|${activeTab.page?.id ?? ''}`,
-          title: activeLabel == null ? 'Harness' : activeTab !== undefined && tabKind(activeTab) === 'page' && activeLabel.project !== null ? `${activeLabel.project} · ${activeLabel.name}` : activeLabel.name,
+          title: activeLabel == null ? 'Harness' : activeTab !== undefined && tabKind(activeTab) === 'page' && remoteTabOf(activeTab.page)?.view !== 'session' && activeLabel.project !== null ? `${activeLabel.project} · ${activeLabel.name}` : activeLabel.name,
           dot: activeTab === undefined ? undefined : tabState(activeTab).dot,
-          onMenu: activeTab?.sessionId == null || activeTab.page !== null ? undefined : activeMenu,
+          device: activeTab === undefined || remoteTabOf(activeTab.page) === null ? undefined : tabState(activeTab).icons,
+          onMenu: activeTab === undefined || sessionOfTab(activeTab) === null || !heldTab(activeTab) ? undefined : activeMenu,
           tabs: tabs !== null && <PhoneTabs state={tabs} labelOf={tabLabel} stateOf={tabState} onActivate={activate} onClose={closeTab} onNew={() => post({ type: 'tab-new' })} />,
         }}
         tabStrip={
@@ -2162,6 +2467,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               </p>
             )}
             <UpdateFailedBar />
+            {peerNotices.bars}
             {problems.map((problem, index) => (
               <p key={index} role="alert" className="flex items-start gap-3 rounded-[3px] border border-red px-4 py-2 text-red">
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{problem}</span>
@@ -2193,13 +2499,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         }
         sidebar={
           <>
-            <PeerSidebar
-              devices={devices}
-              peers={sidebarPeers}
+            <Sidebar
+              {...(sidebarPeers.devices === undefined ? {} : { devices: sidebarPeers.devices })}
               loading={!sessionsReady}
               filter={listFilter}
-              sessions={[...sessions.values()]}
-              states={states}
+              sessions={[...listed.sessions.values()]}
+              states={listed.states}
               held={held}
               activeSessionId={sessionId ?? remoteSession}
               projectViews={projectViews}
@@ -2214,14 +2519,15 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               onRename={finishRename}
               inTerminal={new Set(fallbacks)}
               elsewhere={elsewhere}
-              keepGoing={keepGoing}
-              keepWarm={keepWarm}
+              keepGoing={listed.keepGoing}
+              keepWarm={listed.keepWarm}
               view={settings}
-              marks={marks}
+              marks={listed.marks}
               onPinOrder={(ids) => post({ type: 'pin-order', sessions: ids })}
               onMoveDrop={(id, folder) => setMoving({ sessionId: id, folder })}
               onProjectMenu={(project, at) => setProjectMenu({ project, at })}
               onNewSessionHere={(project) => post({ type: 'tab-new-session', folder: project })}
+              onNewSessionOn={newSessionOn}
               groups={projectGroups}
               onGroup={runGroup}
               onGroupMenu={(group, at) => setGroupMenu({ group, at })}
@@ -2239,7 +2545,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             {unreadCount !== undefined && <UnreadCount useCount={unreadCount} onCount={setUnread} />}
           </>
         }
-        statusLine={<StableStatusLine extensions={extensions} layout={statusLayout} sessionId={sessionId} onLayout={onStatusLayout} options={settings.moduleOptions} onOptions={onModuleOptions} sizes={settings.moduleSizes} onSizes={onModuleSizes} rows={settings.statusLineRows} onRows={onStatusRows} />}
+        statusLine={<StableStatusLine extensions={extensions} layout={statusLayout} sessionId={remoteActive ? remoteSession : sessionId} onLayout={onStatusLayout} options={settings.moduleOptions} onOptions={onModuleOptions} sizes={settings.moduleSizes} onSizes={onModuleSizes} rows={settings.statusLineRows} onRows={onStatusRows} />}
       >
         {tabs === null || layout === null || tabs.tabs.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -2326,6 +2632,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             <SettingsPage
               settings={settings}
               picked={settingsPicked}
+              pairedPc={devices.state.view?.devices.some((device) => device.kind === 'pc' && device.state === 'trusted') === true}
               rows={keyRows}
               builds={builds}
               extensionSections={extensions.settingsSections}
@@ -2339,7 +2646,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               builtIn={entries.map((entry) => ({ name: entry.name, server: entry.server === true, loaded: extensions.off?.includes(entry.name) !== true, ...(entry.about === undefined ? {} : { about: entry.about }) }))}
               onRestart={(parts) => post({ type: 'restart', parts })}
               onRebuildIndex={() => post({ type: 'search-rebuild' })}
-              devices={<DeviceSettings state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} promptsFromDevices={settings.devices.promptsFromDevices} alertsFromDevices={settings.devices.alertsFromDevices} send={devices.send} request={devices.request} onPrompts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, promptsFromDevices: on } })} onAlerts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, alertsFromDevices: on } })} onOpenPage={() => openPage(devicesPage, false)} copy={settingsCopy} ownView={settings.devices.ownView} onOwnView={frameLink === null ? (ownView) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, ownView } }) : undefined} />}
+              devices={<DeviceSettings state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} promptsFromDevices={settings.devices.promptsFromDevices} alertsFromDevices={settings.devices.alertsFromDevices} agentsReach={settings.devices.agentsReach} onAgentsReach={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, agentsReach: on } })} send={devices.send} request={devices.request} onPrompts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, promptsFromDevices: on } })} onAlerts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, alertsFromDevices: on } })} onOpenPage={() => openPage(devicesPage, false)} copy={settingsCopy} sync={settings.devices.sync} onSync={(sync) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, sync } })} ownView={settings.devices.ownView} onOwnView={frameLink === null ? (ownView) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, ownView } }) : undefined} />}
               windows={<WindowPresets presets={presets} labelOf={(tab) => tabLabel(tab).name} onOpen={(preset) => post({ type: 'window-preset', preset })} onShortcut={setShortcutFor} onRename={(preset, name) => post({ type: 'preset-rename', preset, name })} onIcon={(preset, icon) => post({ type: 'preset-icon', preset, icon })} onDelete={(preset) => post({ type: 'preset-delete', preset })} />}
               engine={engineFacts}
               account={account}
@@ -2423,7 +2730,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   onChange={(state) => post({ type: 'tab-page-state', tab: activeTab.id, page: 'new-session', state })}
                   options={(state, change) => (
                     <>
-                      <NewSessionOptions state={state} change={change} defaults={engineDefaults} models={models} projects={projects} git={(folder) => (folder === null ? null : (gitFolders[knownFolder(folder)] ?? null))} view={(folder) => (folder === null ? null : (folderViews[knownFolder(folder)] ?? null))} round={`${settingsRound} ${settings.defaultModel} ${settings.defaultEffort} ${settings.defaultPermissionMode}`} onFolder={askFolder} isFolder={isFolder} continueList={(folder) => <ContinueList key={folder} sessions={continueSessions(sessions.values(), folder, marks)} states={states} now={now} onOpen={(id) => post({ type: 'open-session', sessionId: id, draftFrom: draftOwner(activeTab) })} />} lists={folderLists} onDevice={(device, only) => folderLists !== undefined && post({ type: 'settings-change', key: 'newSessionDevicesOff', value: nextDevicesOff(folderLists.devices, settings.newSessionDevicesOff, device, only) })} places={devicePlaces} devices={launchDevices} onAway={(pick) => openAway({ type: 'open-remote', device: pick.device, view: 'page', page: 'new-session', folder: pick.folder, ...(pick.place === undefined ? {} : { place: pick.place }), ...(pick.fresh === true ? { fresh: true } : {}), form: crypto.randomUUID().replaceAll('-', ''), here: activeTab.id }, state)} />
+                      <NewSessionOptions state={state} change={change} defaults={engineDefaults} models={models} projects={projects} git={(folder) => (folder === null ? null : (gitFolders[knownFolder(folder)] ?? null))} view={(folder) => (folder === null ? null : (folderViews[knownFolder(folder)] ?? null))} round={`${settingsRound} ${settings.defaultModel} ${settings.defaultEffort} ${settings.defaultPermissionMode}`} onFolder={askFolder} isFolder={isFolder} continueList={(folder) => <ContinueList key={folder} sessions={continueSessions(continueChoices, folder, known.marks)} states={known.states} now={now} deviceOf={(id) => peers.devices?.of(id) ?? null} onOpen={(id) => (parsePeerKey(id) === null ? post({ type: 'open-session', sessionId: id, draftFrom: draftOwner(activeTab) }) : void continueAway(id, draftOwner(activeTab)))} />} lists={folderLists} onDevice={(device, only) => folderLists !== undefined && post({ type: 'settings-change', key: 'newSessionDevicesOff', value: nextDevicesOff(folderLists.devices, settings.newSessionDevicesOff, device, only) })} places={devicePlaces} devices={launchDevices} onAway={(pick) => pick.terminal === true ? newTerminalOn(pick.device, pick.folder, activeTab.id) : openAway({ type: 'open-remote', device: pick.device, view: 'page', page: 'new-session', folder: pick.folder, ...(pick.place === undefined ? {} : { place: pick.place }), ...(pick.fresh === true ? { fresh: true } : {}), form: newLinkId(), here: activeTab.id }, state)} />
                       {asks[activeTab.id] !== undefined && <AskCard ask={asks[activeTab.id] as Ask} onAnswer={(yes, wait) => post({ type: 'ask-answer', tab: activeTab.id, yes, ...(wait === true ? { wait } : {}) })} />}
                     </>
                   )}
@@ -2683,13 +2990,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       {renaming?.dialog === true && (
         <Dialog title="Rename Session" onClose={() => setRenaming(null)}>
           <div className="flex items-center gap-2">
-            <RenameField name={sessions.get(renaming.sessionId)?.name ?? renaming.sessionId.slice(0, 8)} onDone={(name) => finishRename(renaming.sessionId, name)} inDialog />
+            <RenameField name={known.sessions.get(renaming.sessionId)?.name ?? rawId(renaming.sessionId).slice(0, 8)} onDone={(name) => finishRename(renaming.sessionId, name)} inDialog />
           </div>
           <p className="text-[12px] text-faint">Enter saves the name. Esc keeps the old one.</p>
         </Dialog>
       )}
-      {moving !== null && sessions.get(moving.sessionId) !== undefined && (
-        <MoveDialog key={`${moving.sessionId}:${moving.folder ?? ''}`} session={sessions.get(moving.sessionId) as ListedSession} projects={projects} target={moving.folder} check={moveCheck} onMove={(folder) => moveCall(folder, true)} {...(bridge()?.pickFolder === undefined ? {} : { onBrowse: bridge()?.pickFolder })} onClose={() => setMoving(null)} />
+      {moving !== null && movingSession !== undefined && (
+        <MoveDialog key={`${moving.sessionId}:${moving.folder ?? ''}`} session={movingSession} projects={movingPeer === null ? projects : projectsOn(movingPeer.device)} {...(movingPeer === null ? {} : { device: deviceName.current(movingPeer.device) })} target={moving.folder} check={moveCheck} onMove={(folder) => moveCall(folder, true)} {...(movingPeer !== null || bridge()?.pickFolder === undefined ? {} : { onBrowse: bridge()?.pickFolder })} onClose={() => setMoving(null)} />
       )}
       {warmAsk?.kind === 'menu' && (
         <KeepWarmMenu
@@ -2703,7 +3010,17 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         />
       )}
       {warmAsk?.kind === 'dialog' && <KeepWarmDialog list={warmList} sessions={sessions} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onKeep={(ids) => ids.forEach((id) => post({ type: 'keep-warm', sessionId: id, on: true }))} onClose={() => setWarmAsk(null)} />}
-      {deleting !== null && <DeleteConfirm plan={deleting.plan} onConfirm={() => post({ type: 'delete-run', id: deleting.id, sessionIds: deleting.sessionIds })} onClose={() => setDeleting(null)} />}
+      {unityFork !== null && (
+        <UnityForkDialog
+          device={deviceName.current(unityFork.device)}
+          onYes={() => {
+            post(unityFork.message);
+            setUnityFork(null);
+          }}
+          onClose={() => setUnityFork(null)}
+        />
+      )}
+      {deleting !== null && <DeleteConfirm plan={deleting.plan} device={deletingPeer === undefined ? null : deviceName.current(deletingPeer)} onConfirm={() => post({ type: 'delete-run', id: deleting.id, sessionIds: deleting.sessionIds })} onClose={() => setDeleting(null)} />}
       {rewindMenu !== null && (
         <RewindMenu
           key={`${rewindMenu.sessionId}:${rewindMenu.at ?? ''}`}
@@ -2737,7 +3054,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         <ProjectSettingsDialog
           key={projectDialog.project}
           name={projectDialog.name}
-          path={projectDialog.project}
+          path={rawId(projectDialog.project)}
           settings={projectSettings[projectDialog.project] ?? null}
           models={models}
           onSave={(next) => {
@@ -2747,7 +3064,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           onClose={() => setProjectDialog(null)}
         />
       )}
-      {info !== null && sessions.get(info) !== undefined && <SessionInfo session={sessions.get(info) as ListedSession} now={now} words={infoWords?.sessionId === info ? infoWords.words : null} size={infoSize?.sessionId === info && infoSize.size !== null ? formatSize(infoSize.size) : null} marks={marks.sessions[info]} onClose={() => setInfo(null)} />}
+      {info !== null && infoSession !== undefined && <SessionInfo session={infoSession} now={now} words={infoWords?.sessionId === info ? infoWords.words : null} size={infoSize?.sessionId === info && infoSize.size !== null ? (infoSize.size === 'unknown' ? 'unknown' : formatSize(infoSize.size)) : null} marks={known.marks.sessions[info]} onClose={() => setInfo(null)} />}
     </KeyMap>
     </GlyphWaterLook>
     </SnippetContext>

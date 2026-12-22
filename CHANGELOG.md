@@ -2,6 +2,47 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.9.0 - 2026-12-22
+
+Your PCs work as one PC. Update each PC and the phone app to this version to get all of it. This release also has the fixes of 0.8.1.
+
+### New
+
+- A Session of another PC has the full menu of a local one: rename, pin, mark, archive, stop, Fork, move to a Project, Keep going, Keep warm, export, Copy ID, Info, and Delete. F2, drag, Ctrl+click, and the right-click on its Tab work too. The command runs on the PC that holds the Session, and you do not have to open it first. Only Show in Explorer, the Claude app, and Admin mode stay on that PC.
+- A Project of another PC has the menu of a local one: its settings, its Start command, its Git page, and a Terminal there.
+- Agents work across your PCs. Ask Claude to give a task to a Session on another PC, in plain words: "Tell the Session on the laptop that fixes the build to also run the tests." It finds the Session, reads it, and sends it a Prompt, or it starts a new Session there. The answer comes back by itself. It works the same for two Sessions on one PC.
+- The Inbox, Stats, Prompts, and Agents pages and the Continue list show all your PCs as one. Fork tree and Storage have a PC filter, and Git lists the Repos of your other PCs. Stats adds the tokens and the cost of all PCs.
+- Same on all PCs: a change of a Prompt template, an Activity phrase, the default model and effort, Keep going, Keep warm, or the model colors goes to your other PCs by itself. The look, the layout, and the permission mode stay with each Device. Settings > Devices has a switch for each group.
+- The phone shows the Sessions and the pages of each PC that shares with it, not only of the PC that it is connected to.
+- One status line for all Sessions: for a Session of another PC, it shows the context, the Git state, the cost, and the Pulse of that Session. The button for the rail works for it too.
+- The Windows notification of an Alert on another PC shows the text of the Alert, and it closes when you look at the Session or answer there.
+- A link to a Session opens it, on whichever of your PCs it is.
+
+### Changed
+
+- The line about an open question shows the question itself, in the look of the Prompt box. Show glides to the question, and its mark pulses two times and fades away. Before, the mark stayed.
+- The background animation and the videos start without a stop of the window, also while a game or an AI model uses the graphics card.
+
+### Fixed
+
+- The window could stand still for minutes when the graphics card stopped answering, for example while an AI model filled its memory. Now the window goes on. If a page still stops, the Harness offers a reload, and Quit in the tray works without the page.
+- The letters of a marked picture path in a sent Prompt were blurred.
+- Letters that you type while a Session of another PC opens go into its Prompt box.
+- A question on one PC could stay silent on the other PC for 5 minutes after you left the first one. Now it is 1 minute.
+- The number on the Inbox button also counts a question on another PC.
+- The block Waiting for you on the Inbox page was a thin strip when the list was long.
+- A jump to a tool call could stop at the top of its Turn while the PC was busy.
+
+## 0.8.1 - 2026-12-22
+
+### Fixed
+
+- A change of the model, the effort, or the permission mode shows at once in each window and on each Device that shows the Session. Before, another window showed the old model until the Turn ended.
+- A model name that Claude Code refuses, for example with a typing error, no longer stays in the Prompt row. The Session keeps its model, and a notice says why.
+- New Session: the icon of a Device that is off is gray. Before, it could have the color of another Device.
+- The restart that an update needs waits while Admin mode is on, so the agent keeps its administrator rights.
+- The allow rules in `.claude/settings.json` of a Project work when you trusted the Project in the Harness. The notice of 0.8.0 about "Always allow" is gone, because it was wrong in most Projects: those rules work in the next Session.
+
 ## 0.8.0 - 2026-12-22
 
 A long hunt for bugs and rough edges through the whole app, with some hundred fixes. This list names the ones that you notice.

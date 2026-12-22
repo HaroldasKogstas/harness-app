@@ -16,6 +16,7 @@ import { opensView, usePhoneNav } from './compact/nav.ts';
 import { PhoneBar, type PhoneParts } from './compact/PhoneBar.tsx';
 import { useLongPress } from './compact/press.ts';
 import { useScrollBar } from './scrollBars.tsx';
+import { Covered } from './shown.tsx';
 import { keepFocus } from './TabStrip.tsx';
 import type { ScrollSection } from '@harness/protocol/scroll-bars';
 
@@ -110,6 +111,7 @@ export function Window({
   railHidden = false,
   onRailToggle,
   statusHidden = false,
+  statusElsewhere = false,
   statusRows = 2,
   onStatusToggle,
   mute,
@@ -139,6 +141,7 @@ export function Window({
   railHidden?: boolean;
   onRailToggle?(): void;
   statusHidden?: boolean;
+  statusElsewhere?: boolean;
   statusRows?: number;
   onStatusToggle?(): void;
   mute?: ReactNode;
@@ -150,7 +153,8 @@ export function Window({
 }) {
   const [dragged, setDragged] = useState<number | null>(null);
   const windowWidth = useInnerWidth();
-  const one = useLayoutMode() === 'one' && phone !== undefined && !bare;
+  const small = useLayoutMode() === 'one';
+  const one = small && phone !== undefined && !bare;
   const [screen, setScreen] = usePhoneNav(one, phone?.viewKey ?? null, phone !== undefined && bridge() === undefined);
   useLongPress();
   const room = sidebarRoom(windowWidth, mainLeast);
@@ -244,7 +248,7 @@ export function Window({
                 if (one && !(event.target instanceof HTMLInputElement) && opensView(event.target)) setScreen('view');
               }}
               onInput={(event) => {
-                if (one && opensView(event.target)) setScreen('view');
+                if (one && event.target instanceof Element && event.target.closest('[data-opens-view]') !== null) setScreen('view');
               }}
               className={`panel-overlay dot-grid left-0 z-30 flex ${one ? 'right-0' : 'pr-2.5 shadow-[var(--shadow-float)]'}`}
             >
@@ -254,11 +258,13 @@ export function Window({
             </div>
           )}
           <div data-testid="main-area" onPointerDown={phone === undefined ? undefined : () => setScreen('view')} className="flex min-w-0 flex-1">
-            <Region name="main area">{children}</Region>
+            <Region name="main area">
+              <Covered covered={one && screen === 'list'}>{children}</Covered>
+            </Region>
           </div>
         </div>
         {merged && barRow}
-        {!statusHidden && !one && (
+        {!statusHidden && !statusElsewhere && !one && !(bare && small) && (
           <footer data-testid="status-line" className="max-h-[40vh] flex-none overflow-y-auto select-none" style={{ '--status-rows': statusRows } as CSSProperties}>
             <Zoomed panel="statusLine" className="grid auto-rows-[46px] grid-cols-8 grid-rows-[repeat(var(--status-rows),46px)] gap-1.5">
               <Region name="status line" className="col-span-8 row-span-2 items-center px-3">

@@ -37,7 +37,7 @@ export type Row = z.infer<typeof Row>;
 
 export const sessionLabel = (row: Pick<Row, 'sessionId' | 'session' | 'listed'>): string => (row.sessionId === null ? 'New Session' : row.listed ? (row.session ?? row.sessionId.slice(0, 8)) : `Session ${row.sessionId.slice(0, 8)}`);
 
-export const Group = z.object({ at: z.number().int(), label: z.string(), count: z.number().int() });
+export const Group = z.object({ at: z.number().int(), label: z.string(), count: z.number().int(), newest: z.number().optional() });
 
 export type Group = z.infer<typeof Group>;
 

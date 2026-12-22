@@ -125,7 +125,7 @@ export function createSettingsCopy(options: SettingsCopyOptions): SettingsCopy {
     const { change, count } = copyChange(options.settings.current(), checked.values, groups, checked.skip);
     if (count === 0) return { changed: 0, restart: false };
     const before = keepBackup ? saveBackup() : null;
-    if (!options.settings.change(change)) {
+    if (!options.settings.change(change, 'copy')) {
       if (keepBackup) putBack(before);
       throw new Error('settings.json cannot be changed now. Check that it is valid JSON.');
     }

@@ -337,7 +337,7 @@ export function wordsText(words: WordCounts): string {
   return [row('You', words.you), row('Claude', words.claude), row('Total', { words: words.you.words + words.claude.words, chars: words.you.chars + words.claude.chars })].join('\n');
 }
 
-export function SessionInfo({ session, now, words, size = null, marks, onClose }: { session: ListedSession; now: number; words: WordCounts | null; size?: string | null; marks?: SessionMarks | undefined; onClose(): void }) {
+export function SessionInfo({ session, now, words, size = null, marks, onClose }: { session: ListedSession; now: number; words: WordCounts | string | null; size?: string | null; marks?: SessionMarks | undefined; onClose(): void }) {
   const { ref } = useDismiss(onClose, { modal: true });
   const marked = [...(marks?.pinned === true ? ['Pinned'] : []), ...(marks?.unimportant === true ? ['Unimportant'] : []), ...(marks?.archived === true ? ['Archived'] : [])];
   const facts: Array<[string, ReactNode]> = [
@@ -346,13 +346,13 @@ export function SessionInfo({ session, now, words, size = null, marks, onClose }
     ['Device', session.device ?? 'This PC'],
     ['Project', session.project?.name ?? 'No Project'],
     ['Folder', session.folder ?? 'unknown'],
-    ['Transcript', session.file],
+    ['Transcript', session.file === '' ? 'unknown' : session.file],
     ['Created', timeOf(session.created)],
     ['Last activity', timeOf(session.lastActivity, now)],
     ...(session.imported == null ? [] : [['Imported', <Fragment key="imported">{timeOf(session.imported.at)} from {session.imported.file}</Fragment>] satisfies [string, ReactNode]]),
     ...(marked.length === 0 ? [] : [['Marks', marked.join(', ')] satisfies [string, ReactNode]]),
     ['Messages', whole(session.length)],
-    ['Words', words === null ? <Wait text="Counting the words…" className="font-sans" /> : wordsText(words)],
+    ['Words', words === null ? <Wait text="Counting the words…" className="font-sans" /> : typeof words === 'string' ? words : wordsText(words)],
     ['Size', size ?? <Wait text="Reading the size…" className="font-sans" />],
   ];
   return (

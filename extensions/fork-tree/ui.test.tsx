@@ -7,6 +7,10 @@ import definition, { defaultFilters } from './ui.tsx';
 
 afterEach(cleanup);
 
+const noPeers: never[] = [];
+
+const peerParts = { usePeerDevices: () => noPeers, usePeerData: () => noPeers, DeviceFilter: () => null, DeviceLines: () => null };
+
 const day = 24 * 60 * 60 * 1000;
 const now = Date.UTC(2026, 10, 8, 12);
 const motor = { path: 'P:/motor', name: 'motor' };
@@ -49,6 +53,7 @@ test('the family of a focused Session shows even when the filters hide it', () =
 function fakeApi(overrides: Partial<UiApi<typeof shared>> = {}): UiApi<typeof shared> {
   return {
     name: 'fork-tree',
+    ...peerParts,
     useData: ((name: string) => (name === 'rows' ? rows : null)) as UiApi<typeof shared>['useData'],
     call: vi.fn(async () => ({})) as unknown as UiApi<typeof shared>['call'],
     useSearchBox: () => () => {},
@@ -96,7 +101,7 @@ test('a click opens the Session, Ctrl+click opens a new Tab, a right-click opens
   fireEvent.contextMenu(fork, { clientX: 5, clientY: 6 });
   expect(api.openSession).toHaveBeenNthCalledWith(1, 'harness-fork', { newTab: false });
   expect(api.openSession).toHaveBeenNthCalledWith(2, 'harness-fork', { newTab: true });
-  expect(api.openSessionMenu).toHaveBeenCalledWith('harness-fork', { x: 5, y: 6 });
+  expect(api.openSessionMenu).toHaveBeenCalledWith('harness-fork', { x: 5, y: 6 }, { device: null });
   fireEvent.click(screen.getByRole('button', { name: 'All Sessions' }));
   expect(api.call).toHaveBeenCalledWith('remember', { ...defaultFilters, all: true });
   screen.getByText('alone name');

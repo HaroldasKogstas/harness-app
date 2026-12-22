@@ -263,6 +263,7 @@ export function createStats(db: DatabaseSync, heatmapOf: (now: number) => UsageS
         costliestSession: costliest === null ? null : { sessionId: costliest[0], name: nameOf(costliest[0]), cost: costliest[1] },
       },
       limitHistory: limitHistoryOf(readings.all(range.from, range.to)),
+      weights: { context, replies: replyCount, hours: perHour },
     };
   };
 }

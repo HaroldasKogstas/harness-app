@@ -3,7 +3,7 @@ import { Icon } from '../icons.tsx';
 import type { Screen } from './nav.ts';
 import './phone.css';
 
-export type PhoneParts = { viewKey: string | null; title: string; dot?: ReactNode; onMenu?: (() => void) | undefined; tabs?: ReactNode };
+export type PhoneParts = { viewKey: string | null; title: string; dot?: ReactNode; device?: ReactNode; onMenu?: (() => void) | undefined; tabs?: ReactNode };
 
 export function PhoneBar({ screen, parts, lead, end, onBack }: { screen: Screen; parts: PhoneParts; lead: ReactNode; end: ReactNode; onBack(): void }) {
   return (
@@ -17,6 +17,7 @@ export function PhoneBar({ screen, parts, lead, end, onBack }: { screen: Screen;
       )}
       <span className="flex min-w-0 flex-1 items-center gap-2 pl-1">
         {screen === 'view' && parts.dot}
+        {screen === 'view' && parts.device}
         <span data-testid="phone-title" className="min-w-0 truncate font-semibold">
           {screen === 'list' ? 'Sessions' : parts.title}
         </span>

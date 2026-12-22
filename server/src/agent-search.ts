@@ -6,11 +6,15 @@ import { confidences, type AgentSearch, type AgentSearchHit } from '@harness/pro
 import type { effortLevels } from '@harness/protocol/launch';
 import { usageRunPrefix } from '@harness/protocol/pipe';
 import type { ListedSession } from '@harness/protocol/sessions';
+import type { AgentAnswer } from './agent-desk.ts';
+import type { RemoteHit } from './agent-reach.ts';
 import { findTool, scan, type FindInput } from './agent-tools.ts';
 
 export const agentSearchServer = 'harness';
 
 export const agentSearchTools = ['find_sessions', 'report_results'].map((name) => `mcp__${agentSearchServer}__${name}`);
+
+export const agentSearchCaller = 'ask-an-agent';
 
 export const mostResults = 5;
 
@@ -60,17 +64,18 @@ export function queriesOf(message: unknown): string[] {
 
 const quoteWidth = 240;
 
-export async function hitsOf(results: readonly ReportResult[], deps: { sessions: { get(sessionId: string): ListedSession | undefined }; sentPrompts?(sessionId: string): ReadonlySet<string> }): Promise<AgentSearchHit[]> {
+export async function hitsOf(results: readonly ReportResult[], deps: { sessions: { get(sessionId: string): ListedSession | undefined }; sentPrompts?(sessionId: string): ReadonlySet<string>; elsewhere?(sessionId: string, uuid: string | undefined): RemoteHit | null }): Promise<AgentSearchHit[]> {
   const hits: AgentSearchHit[] = [];
   const seen = new Set<string>();
   for (const result of results) {
     const key = `${result.sessionId} ${result.uuid ?? ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const session = deps.sessions.get(result.sessionId);
+    const remote = deps.sessions.get(result.sessionId) === undefined ? (deps.elsewhere?.(result.sessionId, result.uuid) ?? null) : null;
+    const session = deps.sessions.get(result.sessionId) ?? remote?.session;
     if (session === undefined) continue;
-    let message: { role: 'user' | 'assistant'; time: string; text: string } | null = null;
-    if (result.uuid !== undefined && result.uuid !== '') {
+    let message: { role: 'user' | 'assistant'; time: string; text: string } | null = remote?.message ?? null;
+    if ('file' in session && remote === null && session.file !== undefined && result.uuid !== undefined && result.uuid !== '') {
       await scan(session.file, deps.sentPrompts?.(session.sessionId) ?? new Set(), (line) => {
         if (line.uuid === result.uuid) message = line;
       });
@@ -87,6 +92,7 @@ export async function hitsOf(results: readonly ReportResult[], deps: { sessions:
       quote: text === null ? null : text.length > quoteWidth ? `${text.slice(0, quoteWidth - 1)}…` : text,
       reason: result.reason.trim(),
       confidence: result.confidence,
+      ...(remote === null ? {} : { device: remote.device }),
     });
   }
   return hits;
@@ -98,7 +104,7 @@ export function agentSearchPrompt(today: Date): string {
   return [
     `You find a place in the past Sessions (conversations) of the user with Claude. The user describes a message: what was said, about when, and in which Project. Today is ${day(today)}.`,
     '',
-    'Your tools: find_sessions searches the search index of the Harness and only reads. report_results gives your answer.',
+    'Your tools: find_sessions searches the Sessions on each PC of the user through the search index of the Harness, and only reads. report_results gives your answer.',
     '',
     '1. Search with several queries: the words of the user, synonyms, words that the message likely holds, and short phrases. All words of a query must be in one message, so use few words in each query. Set role to user for the messages of the user only, or to assistant for the replies only. Set project when the user names a Project.',
     '2. Read around each good hit: call find_sessions with its sessionId (with a query, or with no query to read the Session in order) to make sure that it is the place.',
@@ -112,15 +118,16 @@ export type AgentSearchOptions = {
   enginePath: string;
   folder: string;
   spawn(options: SpawnOptions, runId: string): SpawnedProcess;
-  find(input: FindInput): Promise<string>;
+  find(input: FindInput & { device?: string }): Promise<string | AgentAnswer>;
   sessions: { get(sessionId: string): ListedSession | undefined };
+  elsewhere?(sessionId: string, uuid: string | undefined): RemoteHit | null;
   sentPrompts?(sessionId: string): ReadonlySet<string>;
   pick(): { model: string; effort: (typeof effortLevels)[number] };
   limitMs?: number;
   now?(): Date;
 };
 
-export function agentSearchToolsOf(find: (input: FindInput) => Promise<string>) {
+export function agentSearchToolsOf(find: AgentSearchOptions['find']) {
   return [findTool(find), tool('report_results', `Give the places that you found: 0 to ${mostResults} results, best first. Call it one time, at the end.`, Report.shape, async () => ({ content: [{ type: 'text' as const, text: 'Recorded. End your turn now.' }] }))];
 }
 

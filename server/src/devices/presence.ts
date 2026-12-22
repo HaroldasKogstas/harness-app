@@ -18,6 +18,19 @@ export type Presence = {
 
 type Trace = { used: number; written: number; online: boolean; timer: ReturnType<typeof setTimeout> | undefined };
 
+export function keptAlive(socket: PingSocket & { close(code?: number, reason?: string): void; terminate?(): void }): () => void {
+  let alive = true;
+  socket.on('pong', () => {
+    alive = true;
+  });
+  const timer = setInterval(() => {
+    if (!alive) return socket.terminate?.() ?? socket.close(1001, 'The other PC does not answer.');
+    alive = false;
+    socket.ping();
+  }, pingMs).unref();
+  return () => clearInterval(timer);
+}
+
 export function createPresence(options: { seen(deviceId: string, at: number): void; now?: () => number }): Presence {
   const now = options.now ?? Date.now;
   const traces = new Map<string, Trace>();

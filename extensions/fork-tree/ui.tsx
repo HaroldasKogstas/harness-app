@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { allTime, day, defineUi, fullTime, z, type PageProps } from '@harness/extension-api';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { allTime, day, defineUi, deviceChoice, fullTime, okAnswers, z, type PageProps } from '@harness/extension-api';
 import { shared, type Filters, type Row } from './shared.ts';
 import { forkTree, type Node } from './tree.ts';
 
@@ -13,7 +13,7 @@ export default defineUi(shared, (api) => {
   let pendingFocus: string | null = null;
   let lastRows: Row[] | undefined;
 
-  function TreeRow({ node, focus, kind }: { node: Node; focus: string | null; kind: 'fork' | 'child' | null }) {
+  function TreeRow({ node, focus, kind, device }: { node: Node; focus: string | null; kind: 'fork' | 'child' | null; device: string | null }) {
     const { row } = node;
     const ref = useRef<HTMLButtonElement>(null);
     useEffect(() => {
@@ -23,7 +23,7 @@ export default defineUi(shared, (api) => {
     const note = link === null ? null : link.missing !== null ? missingText[link.missing] : link.kind === 'fork' && link.point !== null ? `at “${link.point}”` : null;
     const open = (event: MouseEvent, newTab: boolean): void => {
       event.preventDefault();
-      api.openSession(row.sessionId, { newTab });
+      api.openSession(row.sessionId, { newTab, ...(device === null ? {} : { device }) });
     };
     return (
       <li className={kind === null ? '' : `ml-2 border-l pl-3 ${kind === 'child' ? 'border-dashed border-line2' : 'border-line2'}`}>
@@ -41,10 +41,11 @@ export default defineUi(shared, (api) => {
           }}
           onContextMenu={(event) => {
             event.preventDefault();
-            api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY });
+            api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY }, { device });
           }}
           className={`flex w-full min-w-0 items-baseline gap-2 rounded-[3px] px-2 py-1 text-left hover:bg-glass ${row.sessionId === focus ? 'edge' : ''}`}
         >
+          {device !== null && <api.DeviceIcon device={device} className="self-center" />}
           {link !== null && <span className="font-mono text-[11px] text-faint">{link.kind === 'fork' ? 'Fork' : 'Child'}</span>}
           <span className="max-w-[70%] flex-none truncate" title={row.name ?? undefined}>{row.name ?? row.sessionId.slice(0, 8)}</span>
           {note !== null && <span className="min-w-0 truncate text-[12px] text-muted" title={note}>{note}</span>}
@@ -55,7 +56,7 @@ export default defineUi(shared, (api) => {
         {node.children.length > 0 && (
           <ul>
             {node.children.map((child) => (
-              <TreeRow key={child.row.sessionId} node={child} focus={focus} kind={child.row.link?.kind ?? null} />
+              <TreeRow key={child.row.sessionId} node={child} focus={focus} kind={child.row.link?.kind ?? null} device={device} />
             ))}
           </ul>
         )}
@@ -65,13 +66,19 @@ export default defineUi(shared, (api) => {
 
   function ForkTreePage({ state, setState }: PageProps) {
     lastRows = api.useData('rows') ?? lastRows;
-    const rows = lastRows;
     const last = api.useData('last');
     const [filters, setFilters] = useState<Filters | null>(null);
     const [now] = useState(Date.now);
     const searchBox = api.useSearchBox();
-    const current = filters ?? last ?? defaultFilters;
     const focus = PageState.safeParse(state).data?.focus ?? null;
+    const saved = filters ?? last ?? defaultFilters;
+    const current = focus !== null && filters === null ? { ...saved, device: 'this' } : saved;
+    const pcs = api.usePeerDevices();
+    const choice = useMemo(() => deviceChoice(pcs, current.device, 'this'), [pcs, current.device]);
+    const answers = api.usePeerData('rows', choice.peers);
+    const device = choice.peers[0]?.deviceId ?? null;
+    const rows = device === null ? lastRows : okAnswers(answers)[0]?.value;
+    const missing = answers.some((answer) => answer.state === 'missing');
 
     useEffect(() => {
       if (pendingFocus === null) return;
@@ -90,7 +97,10 @@ export default defineUi(shared, (api) => {
 
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
-        <h1 className="text-xl">Fork tree</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-xl">Fork tree</h1>
+          <api.DeviceFilter value={choice.value} onChange={(next) => choose({ device: next })} />
+        </div>
         <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-1.5">
           <button type="button" aria-pressed={current.all} onClick={() => choose({ all: !current.all })} className={`chip ${current.all ? 'text-text' : 'text-faint'}`}>
             All Sessions
@@ -111,7 +121,8 @@ export default defineUi(shared, (api) => {
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {rows === undefined && <api.Wait text="Reading the Fork links…" />}
+          <api.DeviceLines answers={answers} missing="Sessions" />
+          {rows === undefined && !missing && <api.Wait text="Reading the Fork links…" />}
           {rows !== undefined && groups.length === 0 && <p className="text-faint">No Forks or child Sessions match the filters.</p>}
           {groups.map((group) => (
             <section key={group.project?.path ?? ''} aria-label={group.project?.name ?? 'No Project'} className="mb-4">
@@ -120,7 +131,7 @@ export default defineUi(shared, (api) => {
               </h2>
               {group.families.map((family) => (
                 <ul key={family.root.row.sessionId} data-testid="fork-tree-family" className="pane mb-2 p-1">
-                  <TreeRow node={family.root} focus={focus} kind={null} />
+                  <TreeRow node={family.root} focus={focus} kind={null} device={device} />
                 </ul>
               ))}
             </section>

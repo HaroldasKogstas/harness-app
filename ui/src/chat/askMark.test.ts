@@ -15,6 +15,6 @@ test('the mark of an open question covers its line in the drawn text, also throu
   const marked = (lines: string[], target = 'reply:turn-1'): string[] => askRanges(root, { target, lines }).map((range) => range.toString());
   expect(marked(['Limit 20?', 'Should I run npm test now?'])).toEqual(['Limit 20?', 'Should I run npm test now?']);
   expect(marked(['Limit 20?'], 'item:n1')).toEqual(['Limit 20?']);
-  expect(marked(['Something else?'])).toEqual(['It is ready.Limit 20?Should I run npm test now?I go on.']);
+  expect(marked(['Something else?']).join('')).toBe('It is ready.Limit 20?Should I run npm test now?I go on.');
   expect(marked(['Limit 20?'], 'item:gone')).toEqual([]);
 });

@@ -7,6 +7,16 @@ export const DraftPart = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('file'), text: z.literal(''), name: z.string(), path: z.string().min(1), size: z.number().int().min(0), mime: z.string() }),
 ]);
 
+const addedText = 2_000_000;
+
+export const AddedParts = z
+  .array(z.discriminatedUnion('kind', [z.object({ kind: z.literal('text'), text: z.string().max(addedText) }), z.object({ kind: z.literal('paste'), id: z.number().int().min(1), text: z.string().max(addedText) })]))
+  .min(1)
+  .max(200)
+  .refine((parts) => parts.reduce((sum, part) => sum + part.text.length, 0) <= addedText);
+
+export type AddedParts = z.infer<typeof AddedParts>;
+
 export type FilePart = Extract<DraftPart, { kind: 'file' }>;
 
 const sentImages: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);

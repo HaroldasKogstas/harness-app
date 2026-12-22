@@ -224,6 +224,41 @@ test('a steady stream of changes reads a watcher at most once in each pause of 0
   }
 });
 
+test('a watcher on another PC gets at most one value in each second, the newest one, while a local watcher gets each', async () => {
+  vi.useFakeTimers();
+  try {
+    let size = 0;
+    let change = (): void => {};
+    const busy: ServerExtensionEntry = {
+      name: 'busy',
+      load: async () => ({
+        default: defineServer(liarShared, (api) => {
+          change = () => {
+            size++;
+            api.changed('size');
+          };
+          return { data: { size: () => size }, actions: { name: () => 'busy' } };
+        }),
+      }),
+    };
+    const host = start({ extra: [busy] });
+    const near = watchAll(host, 'busy', 'size');
+    const far: ExtensionResult[] = [];
+    host.watch('busy', 'size', undefined, (result) => void far.push(result), 1000);
+    await vi.advanceTimersByTimeAsync(10);
+    for (let step = 0; step < 30; step++) {
+      change();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(near.length).toBeGreaterThan(10);
+    expect(far.length).toBeLessThanOrEqual(5);
+    expect(far.at(-1)).toEqual({ ok: true, value: 30 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('a change after a quiet time reads the watcher at once, with no wait', async () => {
   vi.useFakeTimers();
   try {

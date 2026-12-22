@@ -19,7 +19,7 @@ async function send(page: Page, text: string): Promise<void> {
   await page.getByRole('button', { name: 'Send' }).click();
 }
 
-test('with Worktree on, the first send starts the fake Engine in a new worktree of the fixture repo; in a folder with .mcp.json, Cancel keeps the Draft and Trust starts the Engine', async () => {
+test('with Worktree on, the first send starts the fake Engine in a new worktree of the fixture repo; in a folder with .mcp.json, Cancel keeps the Draft, and Trust starts the Engine with the allow rules of the Project', async () => {
   const instance = await createTestInstance();
   let harness: HarnessWindow | undefined;
   try {
@@ -37,6 +37,8 @@ test('with Worktree on, the first send starts the fake Engine in a new worktree 
     const mcpFolder = path.join(root, 'mcp-project');
     fs.mkdirSync(mcpFolder);
     fs.writeFileSync(path.join(mcpFolder, '.mcp.json'), '{}');
+    fs.mkdirSync(path.join(mcpFolder, '.claude'));
+    fs.writeFileSync(path.join(mcpFolder, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(npm run made-up)'] } }));
     seedProject(instance, '5e55a0f1-0000-4000-8000-0000000000a1', gitRepo);
     instance.build();
     harness = await launchWindow(instance, { HARNESS_ENGINE: path.join(repo, 'tools', 'fake-engine.ts') });
@@ -69,6 +71,8 @@ test('with Worktree on, the first send starts the fake Engine in a new worktree 
     await card.getByRole('button', { name: 'Trust' }).click();
     await expect(chat.getByTestId('reply')).toHaveText('mpor', { timeout: 15000 });
     expect(fs.readdirSync(path.join(instance.claudeDir, 'projects')).some((name) => name.endsWith('mcp-project'))).toBe(true);
+    const starts = fs.readFileSync(path.join(instance.claudeDir, 'fake-engine-starts.jsonl'), 'utf8').trim().split('\n');
+    expect(starts.filter((start) => start.includes('Bash(npm run made-up)'))).toEqual([starts.at(-1)]);
   } finally {
     await harness?.close();
     instance.dispose();

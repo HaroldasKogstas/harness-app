@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { DeviceCard, deviceColor, DeviceHello, DeviceName, devicePublicPort, remoteWindowId, type DeviceSummary, type LinkView } from '@harness/protocol/devices';
 import type { Log } from '@harness/protocol/log';
+import { channelPrefix } from '@harness/protocol/peer-channel';
 import type { Settings } from '@harness/protocol/settings';
 import { loadIdentity, type Identity } from './identity.ts';
 import { createDeviceRoutes, sendJson, startDeviceListener, type DeviceListener, type DeviceRoutes, type ListenerAddress } from './listener.ts';
@@ -10,7 +11,7 @@ import { createPairing, limitedText, type Pairing } from './pairing.ts';
 import { pcsRoute } from './pcs.ts';
 import { servePhone } from './phone.ts';
 import type { RemoteSocket } from './gate.ts';
-import { createPresence } from './presence.ts';
+import { createPresence, keptAlive } from './presence.ts';
 import { openRemoteSessions, type RemoteSession, type RemoteSessions } from './remote.ts';
 import { createSigner, type Signer } from './signed.ts';
 import type { Tailscale, TailnetStatus } from './tailscale.ts';
@@ -284,12 +285,12 @@ export function openDevices(options: DevicesOptions): Devices {
     remoteSocket: (session, name) => ({
       windowId: remoteWindowId(session.deviceId, name),
       via: session.via,
-      view: () => ({ device: summary(), viewer: session.deviceId, via: session.via, shares: session.shares() }),
+      view: () => ({ device: summary(), viewer: session.deviceId, via: session.via, ...(session.device.kind === 'phone' ? { phone: true as const } : {}), shares: session.shares() }),
       shares: session.shares,
       homeName: () => card().name,
       track: (socket) => {
         const untrack = remote.track(session, socket);
-        const leave = session.via === null ? presence.opened(session.deviceId, socket) : () => {};
+        const leave = name.startsWith(channelPrefix) ? keptAlive(socket) : session.via === null ? presence.opened(session.deviceId, socket) : () => {};
         return () => {
           untrack();
           leave();

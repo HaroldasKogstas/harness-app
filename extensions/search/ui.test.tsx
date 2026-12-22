@@ -60,6 +60,8 @@ function setup({ list = { results: [result('s1')], total: 1, resultProjects: 1, 
     GlyphWater: () => null,
     ModelChips: () => <span data-testid="model-chips" />,
     usePeerDevices: () => [],
+    useThisPc: () => 'this PC',
+    usePeerProjects: () => ({ home: (_device: string, project: object) => project, folders: () => [] }),
   } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
   const Page = half.pages?.[0]?.component as (props: PageProps) => React.JSX.Element;

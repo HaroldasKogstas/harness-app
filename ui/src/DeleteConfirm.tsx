@@ -10,9 +10,10 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function DeleteConfirm({ plan, onConfirm, onClose }: { plan: DeletePlan | null; onConfirm(): void; onClose(): void }) {
+export function DeleteConfirm({ plan, device = null, onConfirm, onClose }: { plan: DeletePlan | null; device?: string | null; onConfirm(): void; onClose(): void }) {
   const { ref } = useDismiss(onClose, { modal: true });
   const [sent, setSent] = useState(false);
+  const bin = device === null ? '' : ` of ${device}`;
   const counts = new Map<string, number>();
   for (const warning of plan?.sessions.flatMap((item) => item.warnings) ?? []) counts.set(warning, (counts.get(warning) ?? 0) + 1);
   const shared = [...counts].filter(([, count]) => count > 1);
@@ -24,7 +25,7 @@ export function DeleteConfirm({ plan, onConfirm, onClose }: { plan: DeletePlan |
         ) : (
           <>
             <h2 className="flex-none text-[14px] font-semibold">
-              {plan.count === 0 ? `${plan.sessions.length === 1 ? 'This Session' : 'These Sessions'} cannot go to the Recycle Bin now` : `Move ${plan.count} ${plan.count === 1 ? 'Session' : 'Sessions'} (${formatSize(plan.size)}) to the Recycle Bin?`}
+              {plan.count === 0 ? `${plan.sessions.length === 1 ? 'This Session' : 'These Sessions'} cannot go to the Recycle Bin${bin} now` : `Move ${plan.count} ${plan.count === 1 ? 'Session' : 'Sessions'} (${formatSize(plan.size)}) to the Recycle Bin${bin}?`}
             </h2>
             <ul className="flex min-h-0 flex-col gap-2 overflow-y-auto">
               {plan.sessions.map((item) => (
@@ -49,7 +50,7 @@ export function DeleteConfirm({ plan, onConfirm, onClose }: { plan: DeletePlan |
                 {count} Sessions: {warning}
               </p>
             ))}
-            {plan.count > 0 && <p className="flex-none text-muted">The files go to the Recycle Bin, so you can restore them. The space frees when the bin empties.</p>}
+            {plan.count > 0 && <p className="flex-none text-muted">The files go to the Recycle Bin{bin}, so you can restore them. The space frees when the bin empties.</p>}
           </>
         )}
         <div className="flex flex-none justify-end gap-2">

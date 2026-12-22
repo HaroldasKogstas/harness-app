@@ -1,5 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import { alertText, peerAlertText } from '@harness/protocol/alert-text';
 import type { ShareSet } from '@harness/protocol/devices';
+import type { SessionState } from '@harness/protocol/sessions';
 import { sendJson, type DeviceRoute } from '../listener.ts';
 import type { Device, TrustStore } from '../trust.ts';
 import type { PhoneWaits } from '../files/files.ts';
@@ -10,7 +12,23 @@ export const phoneAlertKinds = ['permission', 'question', 'plan', 'finished', 'e
 
 export type PhoneAlert = { id: number; sessionId: string | null; name: string; kind: (typeof phoneAlertKinds)[number]; at: number };
 
-export type AlertReader = { newest(): number; since(cursor: number): { cursor: number; alerts: PhoneAlert[] } };
+export type AlertReader = { newest(): number; since(cursor: number): { cursor: number; alerts: PhoneAlert[] }; text(id: number, now: number): string | undefined };
+
+export type OpenAlert = { at: number; wait: boolean; waited: boolean; shown: boolean };
+
+export const lookMs = 60_000;
+
+export const isWait = (kind: string | undefined): boolean => kind === 'permission' || kind === 'question' || kind === 'plan';
+
+export const seenSince = (state: SessionState | undefined, at: number): boolean => (state?.seenAt ?? 0) >= at;
+
+export function afterState(alert: OpenAlert, state: SessionState): OpenAlert | null {
+  const shown = alert.shown && state.viewing === true;
+  if (!alert.shown && (state.viewing === true || seenSince(state, alert.at))) return null;
+  const waits = isWait(state.needs?.kind);
+  if (alert.wait && alert.waited && !waits) return null;
+  return { ...alert, shown, waited: alert.waited || waits, at: alert.shown && !shown ? (state.seenAt ?? alert.at) + 1 : alert.at };
+}
 
 const most = 50;
 
@@ -34,6 +52,13 @@ export function alertReader(db: DatabaseSync, nameOf: (sessionId: string) => str
     }
   };
   return {
+    text(id, now) {
+      if (!ready()) return undefined;
+      const row = db
+        .prepare("SELECT kind, text, at, (SELECT prompts.text FROM ext_inbox_events AS prompts WHERE prompts.session_id = events.session_id AND prompts.kind = 'prompt' AND prompts.at <= events.at ORDER BY prompts.at DESC, prompts.id DESC LIMIT 1) AS prompt FROM ext_inbox_events AS events WHERE id = ?")
+        .get(id);
+      return row === undefined ? undefined : peerAlertText(alertText(String(row.kind), String(row.text), Number(row.at), row.prompt === null ? undefined : String(row.prompt), now)) || undefined;
+    },
     newest: () => (ready() ? Number(top?.get()?.id ?? 0) : 0),
     since(cursor) {
       const alerts: PhoneAlert[] = [];
@@ -56,7 +81,7 @@ export function alertReader(db: DatabaseSync, nameOf: (sessionId: string) => str
   };
 }
 
-export function alertsRoute(options: { reader: AlertReader; trust: Pick<TrustStore, 'trusted'>; shares(device: Device): ShareSet; files?: Pick<PhoneWaits, 'told' | 'waiting' | 'onWaiting'>; now?: () => number; holdMs?: number; tickMs?: number }): DeviceRoute & { endAll(): void } {
+export function alertsRoute(options: { reader: Pick<AlertReader, 'newest' | 'since'>; trust: Pick<TrustStore, 'trusted'>; shares(device: Device): ShareSet; files?: Pick<PhoneWaits, 'told' | 'waiting' | 'onWaiting'>; now?: () => number; holdMs?: number; tickMs?: number }): DeviceRoute & { endAll(): void } {
   const now = options.now ?? Date.now;
   const holdMs = options.holdMs ?? 50_000;
   const tickMs = options.tickMs ?? 1_000;

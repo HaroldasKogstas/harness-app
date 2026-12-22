@@ -5,14 +5,17 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { SessionList, SessionRegistry, SessionStates } from '@harness/extension-api';
-import { ClientMessage, type LimitHitEvent, type RailState, type ServerMessage } from '@harness/protocol';
-import { isDeviceMessage, RemoteWindowName } from '@harness/protocol/devices';
+import { ClientMessage, type LimitHitEvent, type RailState, type ServerMessage, type WindowFacts } from '@harness/protocol';
+import { askersTerminalWindow, isDeviceMessage, RemoteWindowName, type AgentCaller } from '@harness/protocol/devices';
 import { isSettingsCopyMessage } from '@harness/protocol/settings-copy';
 import { createDeviceMessages, noDevices } from './devices/messages.ts';
-import { accessOf, allows, routeAccess, type Access } from '@harness/protocol/remote-access';
-import { outgoing, refusal, tabNamed, type RemoteSocket } from './devices/gate.ts';
+import { patchOf } from '@harness/protocol/patch';
+import { channelFilter, isChannelWindow, travels } from '@harness/protocol/peer-channel';
+import { allows, needsOf, routeAccess, type Access } from '@harness/protocol/remote-access';
+import { agentHitsFor, outgoing, refusal, tabNamed, type RemoteSocket } from './devices/gate.ts';
 import { createPathRule, filesText, pathsOf, pathsOfUrl } from './devices/paths.ts';
 import { refuseUpgrade } from './devices/listener.ts';
+import { openChannels, openWindowPeers, type Channels } from './devices/channel.ts';
 import { createPacked, remoteDeflate, type Packed } from './devices/packed.ts';
 import type { Devices } from './devices/devices.ts';
 import type { PhoneFiles } from './devices/files/files.ts';
@@ -62,7 +65,7 @@ import type { ProjectGroups } from './project-groups.ts';
 import type { ProjectJoins } from './project-joins.ts';
 import type { DevicePlacesLink } from './devices/places.ts';
 import type { SessionActions } from './session-actions.ts';
-import { defaultKeys, effortLevels, heldDefaults, keptHeld, modelName, newSessionStateOf, noModels, noProjectSettings, type AccountStatus, type DefaultKey, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
+import { defaultKeys, effortLevels, heldDefaults, keptHeld, modelName, newSessionStateOf, noModels, noProjectSettings, type AccountStatus, type DefaultKey, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions, type SessionFacts } from '@harness/protocol/launch';
 import type { SettingsWatcher } from './settings.ts';
 import { foreignTab, type Tabs, type TabStore } from './tabs.ts';
 import type { WindowPresets } from './window-presets.ts';
@@ -79,7 +82,7 @@ import type { Deletes } from './deletes.ts';
 import { moveTargetOf, type Moves } from './moves.ts';
 import { noWords, type WordCounts } from '@harness/protocol/usage';
 import type { Seen } from './states/seen.ts';
-import { ignoredText, type FolderTrust } from './trust.ts';
+import type { FolderTrust } from './trust.ts';
 import type { Forks } from './fork.ts';
 import type { Renames } from './rename.ts';
 import { sessionGuard, type GuardAnswer, type GuardedAction, type ImportedRecord, type RewindRestore, type RewindTarget } from '@harness/protocol/sessions';
@@ -87,7 +90,7 @@ import type { OpenElsewhere } from './elsewhere.ts';
 import type { Shutdown } from './shutdown.ts';
 import { folderFacts, gitResult, makeWorktree, shortName, type WorktreeRecord } from './worktrees.ts';
 import { withoutCommand } from './sessions/facts.ts';
-import { cappedMode, startRefusal, trustRefusal, type NewSessionInput, type Started, type ToolSessions } from './agent-tools.ts';
+import { cappedMode, startRefusal, trustRefusal, type NewSessionInput, type StartCaller, type Started, type ToolSessions } from './agent-tools.ts';
 import { gitWorktrees } from './git/git-facts.ts';
 import type { ProjectSettingsStore } from './project-settings.ts';
 import type { LastUsedStore } from './last-used.ts';
@@ -105,7 +108,7 @@ import { emptyTerminals } from '@harness/protocol/terminals';
 import { serveGitBlob } from './git/blob.ts';
 import type { GitHelper } from './git/helper.ts';
 
-export type EngineServer = { port: number; continueCuts(attached: ReadonlySet<string>): void; resume(sessionId: string, text?: string, from?: 'harness'): void; notice(sessionId: string, text: string): void; startSession(input: NewSessionInput, caller: string): Promise<Started | { refused: string }>; close(): Promise<void> };
+export type EngineServer = { port: number; continueCuts(attached: ReadonlySet<string>): void; resume(sessionId: string, text?: string, from?: 'harness'): void; notice(sessionId: string, text: string): void; startSession(input: NewSessionInput, caller: StartCaller): Promise<Started | { refused: string }>; promptSession(sessionId: string, text: string, id: string, refusal: () => string | null): Promise<{ state: 'working' | 'queued' } | { refused: string }>; close(): Promise<void> };
 
 export type EngineServerOptions = {
   devices?: Devices;
@@ -134,7 +137,9 @@ export type EngineServerOptions = {
   wantCommands?: (folder: string) => void;
   models?: ModelLists;
   history?: History;
-  peers?: Pick<PeerLink, 'attach' | 'bind'>;
+  peers?: Pick<PeerLink, 'attach' | 'bind' | 'older' | 'sees'>;
+  channels?: Channels;
+  agentCall?: (call: { tool: string; input: unknown; caller: AgentCaller; deviceId: string }) => Promise<{ text: string; error: boolean }>;
   stashes?: Stashes;
   mentions?: Mentions;
   shells?: Shells;
@@ -148,6 +153,7 @@ export type EngineServerOptions = {
   sessionFolders: { record(sessionId: string, folder: string): void };
   elsewhere: OpenElsewhere;
   shutdown?: Shutdown;
+  system?: () => WindowFacts['system'];
   drafts: Drafts;
   settings: SettingsWatcher;
   extensions: ExtensionHost;
@@ -198,6 +204,8 @@ export type EngineServerOptions = {
   sessionsReady?: Promise<void>;
   toolSessions?: ToolSessions;
 };
+
+const channelGapMs = 1000;
 
 const chatFileMax = 50 * 1024 * 1024;
 
@@ -256,6 +264,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const wss = new WebSocketServer({ noServer: true });
   const openAt = new Set<(message: ServerMessage) => void>();
   const launchOf = (sessionId: string): LaunchOptions => sessionLaunch(launches, newSessions, sessionId);
+  const shownLaunch = (sessionId: string): SessionFacts['launch'] => {
+    const { model, effort, permissionMode, fastMode } = launchOf(sessionId);
+    return { model, effort, permissionMode, fastMode: fastMode === true };
+  };
   const resumed = (sessionId: string, cut?: number) => {
     const running = engines.get(sessionId);
     if (running !== undefined && running.view().state !== 'stopped' && cut === undefined && options.cuts.at(sessionId) == null) return running;
@@ -274,9 +286,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     watchFirstStart((listener) => session.subscribe(listener), record, imports.engineVersion, (reason) => imports.resumeFailed(sessionId, reason));
   };
   const changeLaunch = (sessionId: string, change: LaunchChange): void => {
-    launches.save(sessionId, { ...launchOf(sessionId), ...change });
-    engines.get(sessionId)?.change(change);
-    recordUsed(launchOf(sessionId), defaultKeys.filter((key) => change[key] !== undefined));
+    const before = launchOf(sessionId);
+    launches.save(sessionId, { ...before, ...change });
+    const used = defaultKeys.filter((key) => change[key] !== undefined);
+    void (engines.get(sessionId)?.change(change) ?? Promise.resolve(null)).then((refused) => {
+      if (refused !== null) {
+        const now = launchOf(sessionId);
+        if (now.model === change.model) launches.save(sessionId, { ...now, model: before.model });
+        notice(sessionId, `Claude Code did not take the model ${change.model}: ${refused.replace(/\.$/, '')}. The Session stays on ${before.model === null ? 'the model that it had' : modelName(before.model, options.models?.get() ?? noModels)}.`);
+      }
+      recordUsed(launchOf(sessionId), refused === null ? used : used.filter((key) => key !== 'model'));
+    });
   };
   const guard = (sessionId: string, action: GuardedAction): GuardAnswer => (action === 'engine' || action === 'rewind') && options.moves?.moving?.(sessionId) === true ? { on: false, reason: 'The Session moves to another Project now' } : sessionGuard(elsewhere.get(sessionId), options.fallbacks?.all().includes(sessionId) === true, options.imports?.record(sessionId)?.resumeFailed ?? null)(action);
   const notices = new Set<(message: ServerMessage) => void>();
@@ -359,11 +379,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   function carryDraft(from: string, to: string): void {
     const carried = drafts.load(from);
     if (carried.parts.length === 0) return;
-    const draft = joinDrafts(drafts.load(to), carried);
-    drafts.save(to, draft);
+    addToDraft(to, carried);
     drafts.save(from, emptyDraft);
-    callEach(draftListeners, [{ type: 'draft', owner: to, draft }]);
     callEach(draftListeners, [{ type: 'draft', owner: from, draft: emptyDraft }]);
+  }
+
+  function addToDraft(owner: string, added: Draft): void {
+    const draft = joinDrafts(drafts.load(owner), added);
+    drafts.save(owner, draft);
+    callEach(draftListeners, [{ type: 'draft', owner, draft }]);
   }
 
   async function upToEdit(sessionId: string): Promise<string | null> {
@@ -532,16 +556,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   }
 
-  const toldIgnored = new Set<string>();
-
-  function tellIgnored(sessionId: string, folder: string, project: string): void {
-    if (toldIgnored.has(project)) return;
-    const count = folderTrust.ignoredRules(folder, project);
-    if (count === 0) return;
-    toldIgnored.add(project);
-    notice(sessionId, ignoredText(count));
-  }
-
   const freshSends = new Map<string, { parts: string; done: Promise<void> }>();
 
   async function sendPrompt(tabId: string, draft: Draft, answered: Answered, reply: (message: ServerMessage) => void, now = false, id?: string): Promise<void> {
@@ -666,7 +680,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (stashed != null) drafts.save(session.id, draftAtEnd(options.attachments?.relocate(owner, session.id, stashed) ?? stashed));
       if (fresh) options.terminals?.adopt(`tab:${tab.id}`, session.id);
       if (fresh) tabs.hold(tab.id, session.id);
-      if (launch !== undefined && usedProject !== undefined) tellIgnored(session.id, launch.cwd, usedProject);
     } else {
       keep();
       if (session !== undefined && !fresh) notice(session.id, 'The Prompt was not sent, because the Engine did not take it. It is back in the Prompt box.');
@@ -676,10 +689,38 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   let toolStarts = 0;
 
-  async function startSession(input: NewSessionInput, caller: string): Promise<Started | { refused: string }> {
+  async function promptSession(sessionId: string, text: string, id: string, refusal: () => string | null): Promise<{ state: 'working' | 'queued' } | { refused: string }> {
+    const answer = guard(sessionId, 'engine');
+    if (!answer.on) return { refused: `${answer.reason}.` };
+    const { cwd } = launchOf(sessionId);
+    if (engines.get(sessionId) === undefined) {
+      if (!fs.existsSync(cwd)) return { refused: `the folder of the Session does not exist: ${cwd}.` };
+      const project = (await folderFacts(cwd)).repo ?? cwd;
+      if (folderTrust.needsAsk(cwd, project)) return { refused: `the folder ${project} is not trusted yet. The user opens the Session one time in the Harness and trusts the folder.` };
+      const again = guard(sessionId, 'engine');
+      if (!again.on) return { refused: `${again.reason}.` };
+    }
+    const refused = refusal();
+    if (refused !== null) return { refused };
+    const { queues } = options;
+    const parts = [{ kind: 'text' as const, text }];
+    if (options.shutdown?.holds() === true) {
+      queues.add(sessionId, parts, id);
+      return { state: 'queued' };
+    }
+    const session = resumed(sessionId);
+    if (states.state(sessionId).limitWait !== undefined || session.view().state === 'running' || (queues.all()[sessionId]?.length ?? 0) > 0) {
+      queues.add(sessionId, parts, id);
+      queues.flush(sessionId);
+      return { state: 'queued' };
+    }
+    return session.send(parts, undefined, id) ? { state: 'working' } : { refused: 'the Engine did not take it.' };
+  }
+
+  async function startSession(input: NewSessionInput, caller: StartCaller): Promise<Started | { refused: string }> {
     const toolSessions = options.toolSessions;
     if (toolSessions === undefined) return { refused: 'This engine server starts no Sessions for tools.' };
-    const refusal = startRefusal({ fromTool: toolSessions.fromTool(caller), working: toolStarts + toolSessions.all().filter((id) => engines.get(id)?.busy() === true).length });
+    const refusal = startRefusal({ fromTool: typeof caller === 'string' ? toolSessions.fromTool(caller) : caller.fromTool, working: toolStarts + toolSessions.all().filter((id) => engines.get(id)?.busy() === true).length });
     if (refusal !== null) return { refused: refusal };
     toolStarts += 1;
     try {
@@ -689,9 +730,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   }
 
-  async function startToolSession(toolSessions: ToolSessions, input: NewSessionInput, caller: string): Promise<Started | { refused: string }> {
-    const callerLaunch = launchOf(caller);
-    const target = input.folder === undefined || input.folder.trim() === '' ? { folder: callerLaunch.cwd, name: callerLaunch.cwd } : moveTargetOf(input.folder, sessions.list());
+  async function startToolSession(toolSessions: ToolSessions, input: NewSessionInput, caller: StartCaller): Promise<Started | { refused: string }> {
+    const callerId = typeof caller === 'string' ? caller : caller.sessionId;
+    const callerLaunch = typeof caller === 'string' ? launchOf(caller) : null;
+    const callerMode = typeof caller === 'string' ? (engines.get(caller)?.view().mode ?? callerLaunch?.permissionMode) : caller.mode;
+    const target = input.folder !== undefined && input.folder.trim() !== '' ? moveTargetOf(input.folder, sessions.list()) : callerLaunch === null ? { error: 'Give a folder, or the name of a Project of this PC.' } : { folder: callerLaunch.cwd, name: callerLaunch.cwd };
     if ('error' in target) return { refused: target.error };
     const folder = path.resolve(target.folder);
     if (!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return { refused: `The folder ${folder} does not exist. Give a folder that exists, or the name of a Project of the Sidebar.` };
@@ -701,7 +744,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (input.worktree === true && !facts.git) return { refused: `${folder} is not a git repo, so it cannot have a worktree. Call new_session without worktree.` };
     const state = { ...newSessionStateOf(undefined), folder, name: input.name ?? '', model: input.model === undefined ? null : (options.models?.newest(input.model) ?? input.model), effort: input.effort ?? null, permissionMode: input.permissionMode ?? null };
     const resolved = newSessions.launchOf(state, defaultsFor(project));
-    let launch: LaunchOptions = { ...resolved, permissionMode: cappedMode(engines.get(caller)?.view().mode ?? callerLaunch.permissionMode, resolved.permissionMode) };
+    let launch: LaunchOptions = { ...resolved, permissionMode: cappedMode(callerMode, resolved.permissionMode) };
     const notes: string[] = [];
     let place: { folder: string; branch: string } | null = null;
     if (input.worktree === true) {
@@ -714,7 +757,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (facts.unity) notes.push('This is a Unity Project: the new worktree makes Unity import the full Library again.');
     }
     const session = engines.start(launch);
-    toolSessions.mark(session.id, caller);
+    toolSessions.mark(session.id, callerId);
     if (!session.send([{ kind: 'text', text: input.prompt }])) return { refused: 'The Engine did not take the Prompt. Try again.' };
     launches.save(session.id, launch);
     if (launch.title == null) session.generateTitle(withoutCommand(input.prompt));
@@ -723,7 +766,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       notes.push('The Start command of the Project runs now.');
       void runStartIn(launch.cwd).then((done) => notice(session.id, done.text));
     }
-    if (input.openTab !== false) tabs.openBeside(session.id, caller);
+    if (input.openTab !== false && callerLaunch !== null) tabs.openBeside(session.id, callerId);
     return { sessionId: session.id, name: launch.title, folder: launch.cwd, worktree: place?.branch ?? null, notes };
   }
 
@@ -744,19 +787,57 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     try {
       setAsk(tabId, { ask: { kind: 'wait', text: 'Making the worktree for the Fork…' }, answered, run: () => {} });
-      const name = message.title ?? (listed?.name == null ? 'fork' : `${listed.name} (fork)`);
-      const place = await makeWorktree(folder, shortName(name, randomBytes(3).toString('hex')), { copyChanges: true });
-      const result = await forks.fork(message.source, { kind: 'end' }, message.title);
+      const made = await worktreeFork(message, folder);
       if (asks.get(tabId)?.ask.kind === 'wait') setAsk(tabId, null);
-      if (result.kind !== 'fork') return;
-      const launch = launchOf(result.sessionId);
-      launches.save(result.sessionId, { ...launch, cwd: place.folder });
-      worktrees.record(place.folder, place.branch, result.sessionId);
-      sessionFolders.record(result.sessionId, place.folder);
-      tabs.openSession(result.sessionId, { newTab: message.tab === 'new' });
-      if (settingsOf(facts.repo ?? folder).startCommand !== null) void runStartIn(place.folder).then((done) => notice(result.sessionId, done.text));
+      if (made === null) return;
+      tabs.openSession(made.sessionId, { newTab: message.tab === 'new' });
+      if (settingsOf(facts.repo ?? folder).startCommand !== null) void runStartIn(made.folder).then((done) => notice(made.sessionId, done.text));
     } catch (error) {
       failFork(tabs, error);
+    }
+  }
+
+  async function worktreeFork(message: Extract<ClientMessage, { type: 'fork' }>, folder: string): Promise<{ sessionId: string; folder: string } | null> {
+    const listed = sessions.get(message.source);
+    const name = message.title ?? (listed?.name == null ? 'fork' : `${listed.name} (fork)`);
+    const place = await makeWorktree(folder, shortName(name, randomBytes(3).toString('hex')), { copyChanges: true });
+    const result = await forks.fork(message.source, { kind: 'end' }, message.title);
+    if (result.kind !== 'fork') return null;
+    const launch = launchOf(result.sessionId);
+    launches.save(result.sessionId, { ...launch, cwd: place.folder });
+    worktrees.record(place.folder, place.branch, result.sessionId);
+    sessionFolders.record(result.sessionId, place.folder);
+    return { sessionId: result.sessionId, folder: place.folder };
+  }
+
+  async function answerFork(message: Extract<ClientMessage, { type: 'fork' }>, id: number, reply: (message: ServerMessage) => void, trusted: (sessionId: string, run: () => void, say: (text: string) => void) => void): Promise<void> {
+    const done = (sessionId: string | null, error: string | null, ask?: 'unity'): void => reply({ type: 'fork-result', id, sessionId, error, ...(ask === undefined ? {} : { ask }) });
+    try {
+      if (message.worktree !== true) {
+        const result = await forks.fork(message.source, message.start, message.title);
+        if (result.kind !== 'fork') return done(null, 'This Prompt is the first one, so a Fork from it is a new Session.');
+        if (message.start.kind === 'latest') moveDraft(message.source, result.sessionId);
+        if (result.draft !== null) promptIntoDraft(result.sessionId, result.draft, sessions.get(message.source)?.project?.path ?? null, result.sessionId);
+        const prompt = message.tab === 'none' ? message.prompt : undefined;
+        if (prompt !== undefined) {
+          trusted(result.sessionId, () => void resumed(result.sessionId).send([{ kind: 'text', text: prompt }]), (text) => {
+            addToDraft(result.sessionId, draftAtEnd([{ kind: 'text', text: prompt }]));
+            notice(message.source, `${text} The Prompt is in the Draft of the Fork.`);
+          });
+        }
+        return done(result.sessionId, null);
+      }
+      const listed = sessions.get(message.source);
+      const folder = listed?.folder ?? listed?.project?.path ?? null;
+      const facts = folder === null ? null : await folderFacts(folder);
+      if (folder === null || facts === null || !facts.git) return done(null, 'The Fork failed: The Project is not a git repo.');
+      if (facts.unity && message.unity !== true) return done(null, null, 'unity');
+      const made = await worktreeFork(message, folder);
+      if (made === null) return done(null, 'The Fork failed.');
+      done(made.sessionId, null);
+      if (settingsOf(facts.repo ?? folder).startCommand !== null) void runStartIn(made.folder).then((result) => notice(made.sessionId, result.text));
+    } catch (error) {
+      done(null, `The Fork failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -897,6 +978,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store',
+    'Document-Policy': 'include-js-call-stacks-in-crash-reports',
   });
 
   function trusted(req: http.IncomingMessage): boolean {
@@ -1047,6 +1129,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     endLoose();
   }
 
+  async function endRemoteTerminal(terminal: string, force: boolean, asker: string | undefined): Promise<boolean> {
+    const window = askersTerminalWindow(asker, terminal);
+    if (window === null) return false;
+    const owners = tabs.state(window).tabs.flatMap((tab) => terminalPageOf(tab.page)?.owner ?? []);
+    const busy = force || owners.length === 0 ? [] : await (options.terminals?.commands() ?? Promise.resolve([])).catch(() => []);
+    if (busy.some((item) => owners.includes(item.sessionId))) return true;
+    closeWindowOf(window);
+    return false;
+  }
+
   function openPreset(id: string): void {
     const preset = options.presets?.get(id);
     if (preset !== undefined) return front(tabs.openPreset(preset));
@@ -1057,17 +1149,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (active !== undefined) notice(draftOwner(active), 'The window preset of this shortcut is gone. Make a new one with "Save window as shortcut…".');
   }
 
+  const channelFeeds = (send: (message: ServerMessage) => void): Array<() => void> => {
+    notices.add(send);
+    return [
+      () => notices.delete(send),
+      onDraft(send),
+      options.queues.subscribe((sessionId, rows) => send({ type: 'queue', sessionId, rows })),
+      launches.subscribe((sessionId) => send({ type: 'session-launch', sessionId, launch: shownLaunch(sessionId) })),
+      options.compactWindows?.subscribe((sessionId, view) => send({ type: 'compact-window', sessionId, view })) ?? (() => {}),
+      options.sideChat?.subscribe((sessionId, chat) => send({ type: 'side-chat', sessionId, chat })) ?? (() => {}),
+    ];
+  };
+
   function onSocket(ws: WebSocket, req: http.IncomingMessage, remote?: RemoteSocket): void {
     const store = options.tabs;
     const win = remote?.windowId ?? new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('window') ?? mainWindow;
-    store.touch(win);
+    const filter = remote !== undefined && isChannelWindow(win) ? channelFilter() : null;
+    if (filter === null) store.touch(win);
     const tabs = store.window(win);
     const ownTab = (tabId: string): boolean => tabs.state().tabs.some((tab) => tab.id === tabId);
+    const sees = (device: string): boolean => options.peers?.sees(device, remote?.view().viewer ?? null) === true;
     const untrack = remote?.track(ws) ?? (() => {});
     const refusedKinds = new Set<string>();
     const railOf = (rail: RailState): RailState => (win === mainWindow ? rail : { ...rail, hidden: store.panels(win).railHidden, sidebarHidden: store.panels(win).sidebarHidden, statusHidden: store.panels(win).statusHidden, pageHidden: store.panels(win).pageRailHidden });
     const send = (message: ServerMessage): void => {
-      const out = remote === undefined ? message : outgoing(message, remote, ownTab);
+      if (filter?.passes(message) === false) return;
+      const out = remote === undefined ? message : outgoing(message, remote, ownTab, sees);
       if (out !== null) ws.send(JSON.stringify(out));
     };
     const showExplorer = (request: ExplorerRequest): Promise<string | null> => {
@@ -1088,7 +1195,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (pending > flowMarks.high) options.terminals?.flow(id, ws, true);
       else if (pending < flowMarks.low) options.terminals?.flow(id, ws, false);
     };
-    send({
+    if (filter === null) send({
       type: 'snapshot',
       engines: engines.states(),
       cuts: options.cuts.all(),
@@ -1132,12 +1239,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       keepWarm: options.keepWarm?.views() ?? {},
       remoteControl: options.remoteControl?.views() ?? {},
     });
-    for (const terminal of options.terminals?.state().terminals ?? []) send({ type: 'terminal-output', id: terminal.id, data: options.terminals?.output(terminal.id) ?? '', replay: true });
-    if (deviceMessages !== undefined) {
+    for (const terminal of (filter === null ? options.terminals?.state().terminals : undefined) ?? []) send({ type: 'terminal-output', id: terminal.id, data: options.terminals?.output(terminal.id) ?? '', replay: true });
+    if (deviceMessages !== undefined && filter === null) {
       send({ type: 'devices', ...deviceMessages.view() });
       void deviceMessages.refresh().catch(() => {});
     }
-    const unsubscribers = [
+    const unsubscribers = filter !== null ? channelFeeds(send) : [
       remote === undefined ? (options.phoneFiles?.attach(send) ?? (() => {})) : () => {},
       deviceMessages?.subscribe(() => send({ type: 'devices', ...deviceMessages.view() })) ?? (() => {}),
       options.cuts.subscribe((cuts) => send({ type: 'cuts', cuts })),
@@ -1176,6 +1283,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       onAsk(send),
       elsewhere.subscribe((sessionId, info) => send({ type: 'elsewhere', sessionId, info: engines.get(sessionId) === undefined ? info : null })),
       onDraft(send),
+      launches.subscribe((sessionId) => send({ type: 'session-launch', sessionId, launch: shownLaunch(sessionId) })),
       ...(options.shutdown === undefined ? [] : [options.shutdown.subscribe((state) => send({ type: 'shutdown', state }))]),
       projectViews.subscribe((views) => send({ type: 'project-views', views })),
       options.projectGroups?.subscribe((groups) => send({ type: 'project-groups', groups })) ?? (() => {}),
@@ -1233,6 +1341,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
       }) ?? (() => {}),
     ];
+    const windowPeers = options.channels === undefined || filter !== null ? null : openWindowPeers({ channels: options.channels, window: win, remote, nameOf: (device) => devices?.trust.get(device)?.name ?? 'the other PC', older: (device) => options.peers?.older(device) === true, sees, send });
     const watches = new Map<number, () => void>();
     const chatViews = new Map<number, ChatHandle>();
     ws.on('close', () => {
@@ -1242,6 +1351,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       for (const unsubscribe of [...unsubscribers, ...watches.values()]) unsubscribe();
       for (const id of unacked.keys()) options.terminals?.flow(id, ws, false);
       for (const chat of chatViews.values()) chat.close();
+      windowPeers?.close();
     });
     ws.on('message', (data) => {
       let parsed: ReturnType<typeof ClientMessage.safeParse> | undefined;
@@ -1257,6 +1367,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (!foreignTab(store, message, win)) handle(message);
       } else remoteTurn = remoteTurn.then(() => remoteStep(remote, message)).catch((error: unknown) => options.log?.('remote-message-failed', { kind: message.type, error: String(error) }));
     });
+    const trustedHere = (sessionId: string, run: () => void, say: (text: string) => void = (text) => notice(sessionId, text)): void => {
+      if (filter === null) return whenTrusted(sessionId, run);
+      const cwd = launchOf(sessionId).cwd;
+      void folderFacts(cwd).then((facts) => {
+        const project = facts.repo ?? cwd;
+        if (folderTrust.needsAsk(cwd, project)) say(`The folder ${project} is not trusted yet. Open this Session on ${remote?.homeName() ?? 'its PC'} and trust the folder there.`);
+        else run();
+      });
+    };
     let remoteTurn: Promise<void> = Promise.resolve();
     const refuse = (message: ClientMessage, access: Access, why: string, text?: string): void => {
       if (!refusedKinds.has(message.type)) options.log?.('remote-refused', { kind: message.type, access, why });
@@ -1264,20 +1383,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       for (const answer of refusal(message, access, remote?.homeName() ?? '', text)) send(answer);
     };
     const remoteStep = async (gated: RemoteSocket, message: ClientMessage): Promise<void> => {
-      const access = accessOf(message, settings.current().extensionSettings);
-      if (!allows(access, gated.shares())) return refuse(message, access, 'share');
+      if (filter === null ? message.type === 'agent-call' : travels[message.type] === 'no') return refuse(message, 'never', 'channel');
+      const missing = needsOf(message, settings.current().extensionSettings).find((access) => !allows(access, gated.shares()));
+      if (missing !== undefined) return refuse(message, missing, 'share');
       const named = tabNamed(message);
       if (named !== null && !ownTab(named)) return refuse(message, 'window', 'tab', `This Tab is not in this window of ${gated.homeName()}.`);
       if (message.type === 'tab-reopen' && !tabs.state().closed.some((tab) => tab.id === message.tab)) return refuse(message, 'window', 'tab', `This Tab is not in this window of ${gated.homeName()}.`);
       const paths = pathsOf(message);
       if (paths.read.length + paths.place.length + paths.repos.length + paths.urls.length + paths.inner.length > 0 && !(await (remotePaths?.check(paths, gated.shares().control) ?? Promise.resolve(false)).catch(() => false))) return refuse(message, 'files', 'path', filesText(gated.homeName()));
-      if (ws.readyState === ws.OPEN) handle(message);
+      if (ws.readyState !== ws.OPEN) return;
+      filter?.sent(message);
+      handle(message);
     };
     const handle = (message: ClientMessage): void => {
       if (message.type === 'save-draft') {
         drafts.save(message.owner, message.draft);
         if (message.owner.startsWith('tab:') && draftText(message.draft.parts).trim() === '') options.history?.release(message.owner);
         if (message.owner.startsWith('tab:') && message.draft.parts.length > 0) void holdNewSession(message.owner.slice('tab:'.length));
+      } else if (message.type === 'draft-add') {
+        const known = sessions.get(message.sessionId) !== undefined;
+        if (known) addToDraft(message.sessionId, draftAtEnd(message.parts));
+        send({ type: 'session-action-result', id: message.id, error: known ? null : 'The Session is not in the Session list.' });
       } else if (message.type === 'draft-load') {
         send({ type: 'draft', owner: message.owner, draft: drafts.load(message.owner), load: true });
       } else if (message.type === 'send-prompt') {
@@ -1309,7 +1435,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             send({ type: 'session-action-result', id, error: null });
           }
         } else if (engines.get(sessionId) !== undefined) sendIt();
-        else whenTrusted(sessionId, sendIt);
+        else trustedHere(sessionId, sendIt, (error) => send({ type: 'session-action-result', id, error }));
       } else if (message.type === 'ask-answer') {
         const asked = asks.get(message.tab);
         if (asked?.answer !== undefined) asked.answer(message.wait === true ? 'wait' : message.yes ? 'yes' : 'no');
@@ -1389,6 +1515,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         openTerminalTab(message.tab, message.run);
       } else if (message.type === 'terminal-open') {
         tabs.openPage({ id: terminalPage, state: { owner: `${runOwnerPrefix}${randomUUID()}`, folder: message.folder, project: message.folder, command: '', shell: settings.current().defaultShell } satisfies TerminalPageState }, { newTab: message.newTab });
+      } else if (message.type === 'terminal-end') {
+        void endRemoteTerminal(message.terminal, message.force, remote?.windowId).then((busy) => send({ type: 'terminal-busy', id: message.id, busy }));
       } else if (message.type === 'terminal-busy') {
         answer('terminal-busy', options.terminals?.commands() ?? Promise.resolve([]), (busy) => send({ type: 'terminal-busy', id: message.id, busy: busy.some((item) => message.owners.includes(item.sessionId)) }), () => []);
       } else if (message.type === 'recent-commands') {
@@ -1413,7 +1541,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const answer = guard(message.sessionId, 'engine');
         const cutAt = options.cuts.at(message.sessionId) ?? Date.now();
         if (!answer.on) notice(message.sessionId, `${answer.reason}.`);
-        else whenTrusted(message.sessionId, () => resumed(message.sessionId, Math.max(maxCutAgeMs, Date.now() - cutAt + 60_000)));
+        else trustedHere(message.sessionId, () => resumed(message.sessionId, Math.max(maxCutAgeMs, Date.now() - cutAt + 60_000)));
       } else if (message.type === 'folder-facts') {
         if (message.ahead !== true) wantCommandsIn(message.folder);
         answer('folder-facts', folderView(message.folder), (view) => send({ type: 'folder-facts', folder: message.folder, ...view }), () => ({ git: false, unity: false, worktrees: null, project: message.folder, start: noProjectSettings, defaults: newSessions.defaults() }));
@@ -1423,7 +1551,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'project-settings-save') {
         const { project, settings } = message;
         const saved = folderFacts(project).then((facts) => options.projectSettings?.set(facts.repo ?? project, settings) ?? noProjectSettings);
-        answer('project-settings-save', saved, (next) => send({ type: 'project-settings', project, settings: next }), () => noProjectSettings);
+        answer('project-settings-save', saved, (next) => callEach(notices, [{ type: 'project-settings', project, settings: next }]), () => noProjectSettings);
       } else if (message.type === 'start-command-run') {
         const folder = message.sessionId === undefined ? (message.project ?? null) : (sessions.get(message.sessionId)?.folder ?? launchOf(message.sessionId).cwd);
         if (folder !== null) answer('start-command-run', runStartIn(folder), (done) => send({ type: 'start-command-result', id: message.id, ...done }), (error) => ({ ok: false, text: error }));
@@ -1441,7 +1569,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'stop') {
         options.queues.stop(message.sessionId);
       } else if (message.type === 'fork') {
-        void forkFrom(tabs, message);
+        void (message.id === undefined ? forkFrom(tabs, message) : answerFork(message, message.id, send, trustedHere));
       } else if (message.type === 'engine-stop') {
         queueIntoDraft(message.sessionId);
         void engines.stop(message.sessionId);
@@ -1469,21 +1597,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (message.parts === null) options.stashes?.take(message.owner);
         else options.stashes?.put(message.owner, message.parts, project, message.sessionId);
         if (message.parts === null && message.owner.startsWith('tab:')) options.history?.release(`stash:${message.owner}`);
-        send({ type: 'stash', owner: message.owner, parts: message.parts });
+        callEach(draftListeners, [{ type: 'stash', owner: message.owner, parts: message.parts }]);
       } else if (message.type === 'unsent') {
         const project = projectFor(message.sessionId, message.project);
         if (project !== null) options.history?.unsent(project, message.sessionId, message.draft.parts);
       } else if (message.type === 'launch-change' || message.type === 'session-facts') {
         if (message.type === 'launch-change') changeLaunch(message.sessionId, message.change);
         if (options.compactWindows !== undefined) send({ type: 'compact-window', sessionId: message.sessionId, view: options.compactWindows.view(message.sessionId) });
-        const launch = launchOf(message.sessionId);
+        const launch = shownLaunch(message.sessionId);
         const file = sessions.get(message.sessionId)?.file;
         const folder = sessions.get(message.sessionId)?.folder;
         if (folder != null && !(message.type === 'session-facts' && message.ahead === true)) wantCommandsIn(folder);
         answer(
           'session-facts',
           file === undefined ? Promise.resolve(null) : contextMemo(file, () => contextOf(file)),
-          (context) => send({ type: 'session-facts', sessionId: message.sessionId, launch: { model: launch.model, effort: launch.effort, permissionMode: launch.permissionMode, fastMode: launch.fastMode === true }, context }),
+          (context) => send({ type: 'session-facts', sessionId: message.sessionId, launch, context }),
           () => null,
         );
       } else if (message.type === 'add-dir') {
@@ -1692,7 +1820,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         else if (!answer.on) notice(sessionId, `Remote Control stays off: ${answer.reason.charAt(0).toLowerCase()}${answer.reason.slice(1)}.`);
         else {
           const connect = (): void => options.remoteControl?.on(sessionId, resumed(sessionId), message.name ?? null);
-          if (engines.get(sessionId) === undefined) whenTrusted(sessionId, connect);
+          if (engines.get(sessionId) === undefined) trustedHere(sessionId, connect);
           else connect();
         }
       } else if (message.type === 'compact-window') {
@@ -1711,7 +1839,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const sideRun = followsSession(pick) ? undefined : options.sideRun;
         const run: SideRun = sideRun === undefined ? (history, signal) => resumed(sessionId).askSide(question, history, signal) : (history, signal) => sideRun({ sessionId, cwd: launch.cwd, model, effort, question, history, signal, ...(options.compactWindows === undefined ? {} : { compactWindow: options.compactWindows.of(sessionId) }) }).then((answer) => (answer?.model === undefined ? answer : { ...answer, model: modelName(answer.model, models) }));
         const ask = (): void => void options.sideChat?.ask(sessionId, question, refused === null ? run : () => Promise.reject(new SideRefused(refused)), label);
-        if (refused === null && engines.get(sessionId) === undefined) whenTrusted(sessionId, ask);
+        if (refused === null && engines.get(sessionId) === undefined) trustedHere(sessionId, ask);
         else ask();
       } else if (message.type === 'side-stop') {
         options.sideChat?.stop(message.sessionId);
@@ -1752,8 +1880,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         );
       } else if (message.type === 'ext-watch') {
         watches.get(message.watch)?.();
-        const stop = extensions.watch(message.extension, message.data, message.sessionId, (result) =>
-          sendLate(result.ok ? { type: 'ext-data', watch: message.watch, value: result.value } : { type: 'ext-data', watch: message.watch, error: result.error }),
+        let last: { value: unknown } | null = null;
+        const stop = extensions.watch(
+          message.extension,
+          message.data,
+          message.sessionId,
+          (result) => {
+            if (!result.ok) {
+              last = null;
+              return sendLate({ type: 'ext-data', watch: message.watch, error: result.error });
+            }
+            const value = remote !== undefined && message.extension === 'search' && message.data === 'agent' ? agentHitsFor(result.value, (device) => device === remote.view().viewer || sees(device)) : result.value;
+            const patch = message.patches === true && last !== null ? patchOf(last.value, value) : null;
+            last = { value };
+            sendLate(patch === null || patch[0] === 'set' ? { type: 'ext-data', watch: message.watch, value } : { type: 'ext-data', watch: message.watch, patch });
+          },
+          filter === null ? undefined : channelGapMs,
         );
         watches.set(message.watch, stop);
       } else if (message.type === 'chat-open') {
@@ -1779,13 +1921,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         chatViews.delete(message.chat);
       } else if (message.type === 'open-remote') {
         const state = remoteTabStateOf(message);
-        const moved = state === null ? null : tabs.openRemote(state, message.here);
+        const moved = state === null ? null : tabs.openRemote(state, message.here, message.newTab);
         if (moved !== null) moveDraft(`tab:${message.here}`, `tab:${moved}`);
       } else if (isSettingsCopyMessage(message)) {
         if (options.settingsCopy === undefined) send(message.type === 'device-settings-read' ? { type: 'device-settings', id: message.id, preview: null, undo: null, error: noSettingsCopy } : { type: 'device-settings-done', id: message.id, changed: 0, restart: false, undo: null, error: noSettingsCopy });
         else void options.settingsCopy.handle(message, send);
       } else if (isPhoneFilesMessage(message)) {
         if (remote === undefined) options.phoneFiles?.handle(message, send);
+      } else if (message.type === 'peer-send') {
+        windowPeers?.handle(message);
+      } else if (message.type === 'agent-call') {
+        const { id, tool, input, caller } = message;
+        const deviceId = remote?.view().viewer;
+        const run = deviceId === undefined ? undefined : options.agentCall?.({ tool, input, caller, deviceId });
+        answer('agent-call', run ?? Promise.resolve({ text: 'This PC takes no calls of agents.', error: true }), (result) => send({ type: 'agent-call-result', id, ...result }), (error) => ({ text: `The tool failed: ${error}`, error: true }));
       } else if (isDeviceMessage(message)) {
         if (deviceMessages === undefined) noDevices(message, send);
         else void deviceMessages.handle(message, send, { remote, enginePort: port }).catch((error: unknown) => options.log?.('device-message-failed', { kind: message.type, error: String(error) }));
@@ -1816,6 +1965,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (req.method === 'POST' && req.url === '/git-helper' && options.gitHelper !== undefined) options.gitHelper.serve(req, res, port);
     else if (!trusted(req)) status(res, 403);
     else if (req.method === 'POST' && req.url === '/keep-going') guarded(serveKeepGoing, req, res);
+    else if (req.method === 'GET' && req.url === '/window-facts') res.writeHead(200, { ...headers(), 'Content-Type': 'application/json' }).end(JSON.stringify({ shutdown: options.shutdown?.state() ?? null, system: options.system?.() ?? null } satisfies WindowFacts));
+    else if (req.method === 'POST' && (req.url === '/shutdown-now' || req.url === '/shutdown-cancel')) {
+      if (req.url === '/shutdown-now') options.shutdown?.now();
+      else options.shutdown?.cancel();
+      status(res, 204);
+    }
     else if (req.method !== 'GET' && req.method !== 'HEAD') status(res, 405);
     else serveGet(req, res, headers());
   });
@@ -1891,6 +2046,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     },
     resume: goOn,
     startSession,
+    promptSession,
     async close() {
       stopBuilds?.();
       stopForms();

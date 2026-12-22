@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseJson } from '@harness/protocol/files';
-import { effortFor, noModels, type EngineDefaults, type ModelList } from '@harness/protocol/launch';
+import { effortFor, noModels, permissionModes, type EngineDefaults, type ModelList } from '@harness/protocol/launch';
 
 export type EngineSettings = EngineDefaults & { defaultShell: string | null; respondToBashCommands: boolean | null; cleanupPeriodDays: number | null };
 
@@ -9,9 +9,9 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
-function readValues(claudeFolder: string): Record<string, unknown> {
+function readValues(claudeFolder: string, name = 'settings.json'): Record<string, unknown> {
   try {
-    return record(parseJson(fs.readFileSync(path.join(claudeFolder, 'settings.json'), 'utf8')));
+    return record(parseJson(fs.readFileSync(path.join(claudeFolder, name), 'utf8')));
   } catch {
     return {};
   }
@@ -27,6 +27,11 @@ export function readEngineSettings(claudeFolder: string): EngineSettings {
     respondToBashCommands: typeof values.respondToBashCommands === 'boolean' ? values.respondToBashCommands : null,
     cleanupPeriodDays: typeof values.cleanupPeriodDays === 'number' ? values.cleanupPeriodDays : null,
   };
+}
+
+export function readFolderMode(folder: string): string | null {
+  const [own, shared] = ['settings.local.json', 'settings.json'].map((name) => text(record(readValues(path.join(folder, '.claude'), name).permissions).defaultMode));
+  return permissionModes.find((mode) => mode === (own ?? shared)) ?? null;
 }
 
 export function readEngineDefaults(claudeFolder: string, models: ModelList = noModels): EngineDefaults {

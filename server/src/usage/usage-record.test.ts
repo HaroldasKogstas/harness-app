@@ -1038,6 +1038,7 @@ test('the stats give each rule of the other stats over the range, the heatmap an
         { limit: 'five_hour', name: '5-hour limit', end: resetTwo, percent: 5 },
         { limit: 'five_hour', name: '5-hour limit', end: resetOne, percent: 40 },
       ],
+      weights: { context: 4000, replies: 3, hours: expect.any(Array) },
     });
   });
 

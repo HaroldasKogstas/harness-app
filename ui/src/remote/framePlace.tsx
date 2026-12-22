@@ -7,6 +7,12 @@ const homes = new Map<string, HTMLDivElement>();
 
 let parking: HTMLDivElement | null = null;
 
+export const frameFocusEvent = 'harness-frame-focus';
+
+export const frameRailEvent = 'harness-frame-rail';
+
+export const frameRailPartEvent = 'harness-frame-rail-part';
+
 function parkingPlace(): HTMLDivElement {
   if (parking === null || !parking.isConnected) {
     parking = document.createElement('div');

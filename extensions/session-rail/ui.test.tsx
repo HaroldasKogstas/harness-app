@@ -58,7 +58,7 @@ test('the Extension gives the Context, Environment, and Outputs Modules of the r
   ]);
 });
 
-test('Environment shows This PC with its name, the Project folder, the extra folders, the branch with the worktree, and the Engine version; a path opens the Path menu', () => {
+test('Environment shows the PC with its name, the Project folder, the extra folders, the branch with the worktree, and the Engine version; a path opens the Path menu', () => {
   const { show, openPathMenu } = setup({ environment });
   show('environment');
 

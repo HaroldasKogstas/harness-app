@@ -424,8 +424,12 @@ _Avoid_: snippet, macro, custom command, shortcut
 A tool of the MCP server `harness` that the engine server gives to each of its Engines, such as `new_session` and `find_sessions`. A tool acts on the Harness for the Session that calls it.
 _Avoid_: agent API, Harness MCP
 
+**Agent message**:
+A message that the agent of one Session sends to another Session with the tool `send_prompt`, or the answer that comes back. The chat shows it as a message from that Session, never as a Prompt of the user.
+_Avoid_: agent Prompt, relay
+
 **Tool Session**:
-A Session that the tool `new_session` started. It cannot start a Session itself.
+A Session that the tool `new_session` started. It cannot start a Session itself, and it sends Prompts only to the Session that started it.
 _Avoid_: child Session, spawned Session
 
 **Keep warm**:
@@ -692,6 +696,10 @@ _Avoid_: remote server, API port
 The switch and the connection that let a PC take part in the Devices of the user. Between PCs it carries the Session lists, the Session states, the Prompts and Drafts, the Alerts, and the list of Devices.
 _Avoid_: sync, cloud, remote mode
 
+**Channel**:
+The connection that carries a command of one PC to another PC and brings the answer back. It is a remote window with no picture, so the shares of the other PC count for it.
+_Avoid_: tunnel, remote call, RPC
+
 **Remote window**:
 The UI of a home Device, loaded from that Device, that another Device shows: in a frame of a Tab on a PC, or on the full screen of the phone. A remote window and its engine server always come from the same build.
 _Avoid_: mirror, remote view, viewer
@@ -703,6 +711,10 @@ _Avoid_: remote pane, foreign Tab
 **Own view**:
 The view that belongs to one Device: the sizes and the contents of its panels, its look, its zoom, its sorts and filters, its chat view, and its Git page view. A remote window shows the own view of the Device that you sit at, not the view of the home Device.
 _Avoid_: synced layout, view profile
+
+**Same on all PCs**:
+The settings of the work that each paired PC gets by itself after a change: Prompt templates, defaults of new Sessions, and helpers. A setting of the view is never one of them.
+_Avoid_: settings sync, cloud settings
 
 **Remote Session**:
 A Session that another Device shows. It still runs on its home Device. A remote session in lower case is the login of a remote window, not a Session.

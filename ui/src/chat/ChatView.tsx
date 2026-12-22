@@ -4,7 +4,9 @@ import type { ForkStart } from '@harness/protocol/launch';
 import type { ChatRendererSpec, TurnEndItemSpec } from '@harness/extension-api';
 import { defaultActivityPhrases, TranscriptView as TranscriptViewSchema, type ThinkingVideo as VideoPlace, type TranscriptView, type VideoFit } from '@harness/protocol/settings';
 import { Icon } from '../icons.tsx';
-import { askMark, askRanges, useAskMark } from './askMark.ts';
+import { AskLine } from './AskLine.tsx';
+import { askMark, askPlace } from './askMark.ts';
+import { AskPulse } from './AskPulse.tsx';
 import { ChatContext, type FileActions, type SignInActions } from './context.ts';
 import { formatStart, originText } from './format.ts';
 import { useChat, type ChatLink } from './link.ts';
@@ -31,6 +33,7 @@ const latestAfter = 500;
 const scrollSaveMs = 400;
 const jumpMargin = 16;
 const pinMs = 2000;
+const glideMs = 450;
 const lineStep = 40;
 const upInputMs = 500;
 const upKeys = new Set(['PageUp', 'ArrowUp', 'Home']);
@@ -314,8 +317,9 @@ export function ChatView({
   const errorNotice = useMemo(() => (chat === undefined ? null : lastErrorNotice(chat.order.flatMap((id) => chat.rows.get(id) ?? []))), [chat]);
   const focus = chat?.focus ?? null;
   const asked = chat?.asked ?? null;
-  const [askShown, setAskShown] = useState<OpenQuestion | null>(null);
-  const markedAsk = askShown !== null && askShown.target === asked?.target ? askShown : null;
+  const askShown = useRef<OpenQuestion | null>(null);
+  const askFocused = focus !== null && askShown.current !== null && focus.mark === askMark(askShown.current) ? askShown.current : null;
+  const [marked, setMarked] = useState<{ ask: OpenQuestion; run: number } | null>(null);
   const [held, setHeld] = useState<Held | null>(null);
   const [waited, setWaited] = useState(false);
   const [whole, setWhole] = useState(false);
@@ -421,6 +425,7 @@ export function ChatView({
   const upInput = useRef(Number.NEGATIVE_INFINITY);
   const focused = useRef<number | null>(null);
   const unpin = useRef<() => void>(() => {});
+  const jumpTarget = useRef<(() => Pick<Element, 'getBoundingClientRect'> | null) | null>(null);
   const pinnedFocus = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [latest, setLatest] = useState(false);
@@ -506,20 +511,39 @@ export function ChatView({
     void Promise.race([Promise.allSettled(waits), new Promise((resolve) => setTimeout(resolve, warmMs))]).then(send);
   }
 
-  function pin(target: () => Pick<Element, 'getBoundingClientRect'> | null, gap: number): void {
+  function pin(target: () => Pick<Element, 'getBoundingClientRect'> | null, gap: number, { glide = false, jumps = false } = {}): void {
     const element = scroller.current;
     const box = content.current;
     unpin.current();
     if (element === null || box === null) return;
+    if (jumps) jumpTarget.current = target;
     let height = box.offsetHeight;
     let pinned = element.scrollTop;
-    const place = (): void => {
+    let rest = 0;
+    let frame = 0;
+    const distance = (): number | null => {
       const item = target();
-      if (item === null) return;
-      const delta = (item.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoomOf(element) + gap;
-      if (Math.abs(delta) >= 1) element.scrollTop += delta;
+      return item === null ? null : (item.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoomOf(element) + gap;
+    };
+    const place = (): void => {
+      const far = distance();
+      if (far === null) return;
+      if (Math.abs(far - rest) >= 1) element.scrollTop += far - rest;
       pinned = element.scrollTop;
     };
+    if (glide) {
+      const far = distance() ?? 0;
+      const start = Math.sign(far) * Math.min(Math.abs(far), element.clientHeight / 2);
+      const from = performance.now();
+      const step = (now: number): void => {
+        const part = Math.min(1, Math.max(0, now - from) / glideMs);
+        rest = start * (part < 0.5 ? 1 - 4 * part ** 3 : 4 * (1 - part) ** 3);
+        place();
+        if (part < 1) frame = requestAnimationFrame(step);
+      };
+      rest = start;
+      frame = requestAnimationFrame(step);
+    }
     place();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
@@ -533,7 +557,9 @@ export function ChatView({
       if (box.offsetHeight === height && Math.abs(element.scrollTop - pinned) > 1) release();
     };
     const release = (): void => {
+      jumpTarget.current = null;
       observer.disconnect();
+      cancelAnimationFrame(frame);
       clearTimeout(stop);
       for (const input of inputs) element.removeEventListener(input, release);
       element.removeEventListener('scroll', moved);
@@ -680,11 +706,11 @@ export function ChatView({
       if (row !== null) {
         focused.current = focus.id;
         atEnd.current = false;
-        element.scrollTop += (row.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoomOf(element) + (focus.offset ?? -jumpMargin);
+        if (askFocused === null) element.scrollTop += (row.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoomOf(element) + (focus.offset ?? -jumpMargin);
       }
     } else if (atEnd.current && !(element !== null && performance.now() - upInput.current < upInputMs && element.scrollTop < lastTop.current - 1 && element.scrollHeight - element.scrollTop - element.clientHeight >= 2)) {
       toEnd();
-    } else if (place !== null && !atEnd.current) {
+    } else if (place !== null && !atEnd.current && (jumpTarget.current?.() ?? null) === null) {
       const row = place.element.closest<HTMLElement>('[data-row]')?.dataset.row ?? '';
       pin(() => (place.element.isConnected ? place.element : (element?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"]`) ?? null)), -place.top);
     }
@@ -728,15 +754,16 @@ export function ChatView({
   useEffect(() => {
     if (focus === null || pinnedFocus.current === focus.id) return;
     pinnedFocus.current = focus.id;
+    if (askFocused !== null) {
+      setMarked({ ask: askFocused, run: focus.id });
+      pin(() => askPlace(scroller.current, askFocused, jumpMargin), 0, { glide: !matchMedia('(prefers-reduced-motion: reduce)').matches, jumps: true });
+      return () => unpin.current();
+    }
     if (finder.open) return;
     const selector = focus.mark === undefined ? `[data-row="${CSS.escape(focus.row)}"]` : `[data-find="${CSS.escape(focus.mark)}"]`;
-    const ask = markedAsk !== null && focus.mark === askMark(markedAsk) ? markedAsk : null;
-    const gap = ask === null ? jumpMargin : (scroller.current?.clientHeight ?? 0) / 3;
-    pin(() => (ask === null ? null : askRanges(scroller.current, ask).at(-1)) ?? scroller.current?.querySelector<HTMLElement>(selector) ?? null, focus.mark === undefined ? (focus.offset ?? -jumpMargin) : -gap);
+    pin(() => scroller.current?.querySelector<HTMLElement>(selector) ?? null, focus.mark === undefined ? (focus.offset ?? -jumpMargin) : -jumpMargin, { jumps: true });
     return () => unpin.current();
   }, [focus?.id, finder.open]);
-
-  useAskMark(scroller, markedAsk, chat);
 
   useFindMarks(scroller, finder, focus?.id ?? null, chat);
 
@@ -813,7 +840,7 @@ export function ChatView({
           className={`min-h-0 flex-1 overflow-y-auto px-6 pt-5 [scrollbar-gutter:stable] pb-4 outline-none ${compact ? 'hidden' : ''} ${chat === undefined ? 'relative' : ''}`}
         >
           {chat === undefined && listed.length === 0 && (held === null ? <GlyphWater className="glyph-water-late" /> : <HeldChat held={held} />)}
-          <div ref={content} data-backed={videoBehind || undefined} className={`@container mx-auto flex ${column} ${wrap ? '' : 'min-w-[800px]'} flex-col gap-4`}>
+          <div ref={content} data-backed={videoBehind || undefined} className={`@container relative mx-auto flex ${column} ${wrap ? '' : 'min-w-[800px]'} flex-col gap-4`}>
             {chat === undefined && held === null && listed.length === 0 && <Wait {...(waited ? { delay: 0 } : {})} text="Opening the Session…" className="water-veil relative self-center px-4 py-1" />}
             {chat?.header === null && (
               <p role="status" className="self-center font-mono text-[11.5px] text-faint">
@@ -834,6 +861,7 @@ export function ChatView({
               ),
             )}
             {tail}
+            {marked !== null && <AskPulse content={content} {...marked} onEnd={() => setMarked(null)} />}
           </div>
         </div>
       </div>
@@ -856,25 +884,14 @@ export function ChatView({
             {chat !== undefined && <TaskList sessionId={sessionId} tasks={chat.tasks} running={liveId !== null} docked={overlay?.waiting != null} />}
             {chat !== undefined && <ActivityLine state={activity} phrases={phrases} background={chat.background} actions={taskActions} video={video?.place === 'block' ? video.clip : null} />}
             {asked !== null && (
-              <p role="status" data-testid="open-question" className="mb-2 flex items-center gap-2 rounded-[3px] border border-line2 bg-tint py-1 pr-1 pl-3 text-[12.5px] text-acc2">
-                <Icon name="ask" className="size-3.5 flex-none" />
-                <span className="min-w-0 flex-1">Claude asked you a question in an earlier Turn.</span>
-                <button
-                  type="button"
-                  className="btn btn-secondary h-6"
-                  onClick={() => {
-                    setAskShown(asked);
-                    jump(asked.target);
-                  }}
-                >
-                  Show
-                </button>
-                {link.closeAsk !== undefined && (
-                  <button type="button" aria-label="Close" title="Close" onClick={() => link.closeAsk?.(sessionId, asked.target)} className="flex size-[26px] flex-none items-center justify-center rounded-[3px] text-muted hover:bg-hover hover:text-text">
-                    <Icon name="x" className="size-3.5" />
-                  </button>
-                )}
-              </p>
+              <AskLine
+                ask={asked}
+                onShow={() => {
+                  askShown.current = asked;
+                  jump(asked.target);
+                }}
+                {...(link.closeAsk === undefined ? {} : { onClose: () => link.closeAsk?.(sessionId, asked.target) })}
+              />
             )}
             {footer}
           </div>

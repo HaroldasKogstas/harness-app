@@ -10,8 +10,9 @@ export type ExtensionResult = { ok: true; value: unknown } | { ok: false; error:
 
 export type ExtensionHost = {
   call(extension: string, action: string, input: unknown): Promise<ExtensionResult>;
-  watch(extension: string, data: string, sessionId: string | undefined, listener: (result: ExtensionResult) => void): () => void;
+  watch(extension: string, data: string, sessionId: string | undefined, listener: (result: ExtensionResult) => void, gapMs?: number): () => void;
   settingSchema?(extension: string, name: string): z.ZodType | undefined;
+  ready?: Promise<unknown>;
 };
 
 export type ExtensionHostOptions = {
@@ -24,7 +25,7 @@ export type ExtensionHostOptions = {
 
 type Started = { shared: Shared; half: ServerHalf } | { error: string };
 
-type Watcher = { extension: string; data: string; sessionId: string | undefined; listener: (result: ExtensionResult) => void; reading: boolean; again: boolean; timer: NodeJS.Timeout | undefined; readAt: number; sent: string | undefined };
+type Watcher = { extension: string; data: string; sessionId: string | undefined; listener: (result: ExtensionResult) => void; reading: boolean; again: boolean; timer: NodeJS.Timeout | undefined; readAt: number; sent: string | undefined; gapMs: number };
 
 export const rereadMs = 200;
 
@@ -108,7 +109,7 @@ function guardedCore(core: CoreServices, onError: (error: unknown) => void): Cor
     claude: core.claude,
     agentSearch: core.agentSearch,
     system: { ...core.system, subscribe: wrap(core.system.subscribe) },
-    peerAlerts: { subscribe: wrap(core.peerAlerts.subscribe) },
+    peerAlerts: { subscribe: wrap(core.peerAlerts.subscribe), subscribeEnds: wrap(core.peerAlerts.subscribeEnds) },
   };
 }
 
@@ -231,7 +232,7 @@ export function startExtensions(entries: readonly ServerExtensionEntry[], option
       return;
     }
     if (watcher.timer !== undefined) return;
-    const wait = watcher.readAt + rereadMs - Date.now();
+    const wait = watcher.readAt + watcher.gapMs - Date.now();
     if (wait <= 0) {
       void read(watcher);
       return;
@@ -271,6 +272,7 @@ export function startExtensions(entries: readonly ServerExtensionEntry[], option
 
   return {
     settingSchema: (extension, name) => own(schemas.get(extension), name),
+    ready: Promise.allSettled(started.values()),
     call: (extension, action, input) =>
       guard(async () => {
         const { shared, half } = await startedOf(extension);
@@ -281,8 +283,8 @@ export function startExtensions(entries: readonly ServerExtensionEntry[], option
         const output = await run(() => handler(valid), `The action ${action}`);
         return checked(spec.output, output, `The output of ${action}`);
       }),
-    watch(extension, data, sessionId, listener) {
-      const watcher: Watcher = { extension, data, sessionId, listener, reading: false, again: false, timer: undefined, readAt: 0, sent: undefined };
+    watch(extension, data, sessionId, listener, gapMs = rereadMs) {
+      const watcher: Watcher = { extension, data, sessionId, listener, gapMs, reading: false, again: false, timer: undefined, readAt: 0, sent: undefined };
       watchers.add(watcher);
       void read(watcher);
       return () => {

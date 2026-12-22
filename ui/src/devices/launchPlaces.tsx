@@ -9,7 +9,7 @@ import { offWhy, type PeerPlace, type ProjectHomes, type RowDevice, type Sidebar
 
 export type FolderChoice = ProjectChoice & { value: string; devices: RowDevice[]; title: string; off?: string; away?: PeerPlace };
 
-export type RemotePick = { device: string; folder: string; place?: string; fresh?: boolean };
+export type RemotePick = { device: string; folder: string; place?: string; fresh?: boolean; terminal?: boolean };
 
 export type PlaceSection = { device: RowDevice; folder: string; name: string | null; off: string | null; reading: boolean; git: boolean; rows: WorktreeRow[] };
 
@@ -77,9 +77,9 @@ export function DeviceFilter({ lists, onToggle }: { lists: LaunchLists; onToggle
             aria-pressed={on}
             title={`${device.name}${device.online ? '' : ', offline'}: its Projects ${on ? 'show' : 'are hidden'}`}
             onClick={(event) => onToggle(device, event.ctrlKey)}
-            className={`grid w-10 place-items-center ${on ? 'bg-raised shadow-[inset_0_-2px_0_var(--acc)]' : 'opacity-40 hover:opacity-75'}`}
+            className={`grid w-10 place-items-center ${on ? 'bg-raised shadow-[inset_0_-2px_0_var(--acc)]' : 'opacity-65 hover:opacity-100'}`}
           >
-            <DeviceIcon icon={device.icon} color={on ? device.color : 'var(--faint)'} kind={device.kind} seed={device.id} size={15} offline={!device.online} />
+            <DeviceIcon icon={device.icon} color={device.color} kind={device.kind} seed={device.id} size={15} offline={!on || !device.online} />
           </button>
         );
       })}

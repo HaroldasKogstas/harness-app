@@ -112,6 +112,21 @@ const bridge: Bridge = {
 
 contextBridge.exposeInMainWorld('harness', bridge);
 
+const partsInView = (): string => {
+  const names = (selector: string): Array<string | undefined> => [...document.querySelectorAll<HTMLElement>(selector)].map((part) => part.dataset.module ?? part.dataset.railPart ?? part.dataset.testid);
+  return [...names('[data-testid="main-area"] [data-testid]').slice(0, 8), ...names('[data-module], [data-rail-part]')].join(' ');
+};
+let answers = 0;
+let waitsForFrame = false;
+const answerShell = (): void => {
+  ipcRenderer.send('page-answer', { frame: !waitsForFrame, ...(answers++ % 10 === 1 ? { view: partsInView() } : {}) });
+  if (waitsForFrame) return;
+  waitsForFrame = true;
+  requestAnimationFrame(() => (waitsForFrame = false));
+};
+ipcRenderer.on('page-ask', answerShell);
+answerShell();
+
 if (ipcRenderer.sendSync('dev-clipboard') === true) {
   for (const kind of ['copy', 'cut']) {
     window.addEventListener(

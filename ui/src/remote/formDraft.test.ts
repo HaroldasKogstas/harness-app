@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { draftText, type Draft, type FilePart } from '@harness/protocol/draft';
 import { FrameMessage, HostMessage } from '@harness/protocol/remote-frame';
-import { createFormFrame, createFormHost, typedInto, type FormFrame, type FormHost, type FormToFrame, type FormToHost } from './formDraft.ts';
+import { createFormFrame, createFormHost, typedInto, typedTaker, type FormFrame, type FormHost, type FormToFrame, type FormToHost } from './formDraft.ts';
 
 const text = (value: string, files: FilePart[] = []): Draft => ({ parts: [...(value === '' ? [] : [{ kind: 'text' as const, text: value }]), ...files], cursor: value.length });
 
@@ -63,6 +63,15 @@ test('text that was typed while the page loaded goes to the caret, also next to 
   expect(typedInto({ parts: [{ kind: 'text', text: 'Fix' }, paste, { kind: 'text', text: 'end' }], cursor: 4 }, ' ')).toEqual({ parts: [{ kind: 'text', text: 'Fix' }, paste, { kind: 'text', text: ' end' }], cursor: 5 });
   expect(typedInto({ parts: [paste, paste], cursor: 1 }, 'x')).toEqual({ parts: [paste, { kind: 'text', text: 'x' }, paste], cursor: 2 });
   expect(typedInto({ parts: [file], cursor: 9 }, 'x')).toEqual({ parts: [file, { kind: 'text', text: 'x' }], cursor: 2 });
+});
+
+test('the letters that come after the keyboard went to the Prompt box go before the letters that you already typed there', () => {
+  const text = (value: string, cursor = value.length): Draft => ({ parts: [{ kind: 'text', text: value }], cursor });
+  const take = typedTaker();
+  expect(take(text(''), { text: 'Fix the j', rest: false })).toEqual(text('Fix the j'));
+  expect(take(text('Fix the jmp'), { text: 'u', rest: true })).toEqual(text('Fix the jump'));
+  expect(take(text('Fix'), { text: 'x', rest: true })).toEqual(text('Fixx'));
+  expect(take(text('Fix map', 4), { text: 'the ', rest: false })).toEqual(text('Fix the map', 8));
 });
 
 const settle = (): Promise<void> => tick(40);

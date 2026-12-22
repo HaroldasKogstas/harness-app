@@ -127,7 +127,7 @@ export function createPairing(options: { self: () => DeviceCard; trust: Pick<Tru
   };
 }
 
-export const noAnswerText = 'The other PC does not answer. Check that it is on and awake, and that Tailscale runs on both PCs. A VPN program on either PC can block Tailscale: pause it, or allow Tailscale in it.';
+export const noAnswerText = (name = 'The other PC'): string => `${name} does not answer. Check that it is on and awake, and that Tailscale runs on both PCs. A VPN program on either PC can block Tailscale: pause it, or allow Tailscale in it.`;
 
 export const noAnswer = (error: unknown): boolean => error instanceof Error && (error.name === 'TimeoutError' || (error instanceof TypeError && error.message === 'fetch failed'));
 
@@ -197,6 +197,6 @@ export async function joinOffer(options: { origin: string; code: string; self: D
     const stored = options.trust.pair(device, (options.now ?? Date.now)());
     return stored === null ? { ok: false, error: knownIdText } : { ok: true, device: stored };
   } catch (error) {
-    return { ok: false, error: noAnswer(error) ? noAnswerText : `The pairing failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown fault'}` };
+    return { ok: false, error: noAnswer(error) ? noAnswerText() : `The pairing failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown fault'}` };
   }
 }

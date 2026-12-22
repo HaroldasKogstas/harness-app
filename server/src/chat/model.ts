@@ -3,6 +3,7 @@ import type {
   ChatChild,
   ChatChildSession,
   ChatKeepWarm,
+  ChatMessage,
   ChatModel,
   ChatPrompt,
   ChatRow,
@@ -15,6 +16,7 @@ import type {
   WorkCounts,
   WorkItem,
 } from '@harness/protocol/chat';
+import { readAgentMessage, type AgentMessage } from '@harness/protocol/agent-message';
 import type { DiffCounts } from '@harness/protocol/diffs';
 import { turnCounts } from '../diffs/changes.ts';
 import { diskFile } from '../diffs/disk.ts';
@@ -271,6 +273,8 @@ const senders: Readonly<Record<string, string>> = { 'claude-desktop': 'the Claud
 
 const senderOf = (line: TranscriptLine): string => senders[line.entrypoint ?? ''] ?? 'Claude Code';
 
+const messageOf = (id: string, agent: AgentMessage): ChatMessage => ({ kind: 'message', id, from: agent.from, text: agent.text, session: agent.sessionId, device: agent.device });
+
 function entryOf(context: Context, line: TranscriptLine): (WorkItem & ChatRow) | null {
   const text = textOf(line);
   switch (line.kind) {
@@ -280,6 +284,8 @@ function entryOf(context: Context, line: TranscriptLine): (WorkItem & ChatRow) |
     case 'interrupt':
       return { kind: 'interrupt', id: line.uuid, time: line.timestamp ?? null };
     case 'cross-session': {
+      const agent = readAgentMessage(text);
+      if (agent !== null) return messageOf(line.uuid, agent);
       const from = attributeOf(text, 'cross-session-message', 'from-name') ?? attributeOf(text, 'cross-session-message', 'from') ?? 'another Session';
       return { kind: 'message', id: line.uuid, from, text: (tagOf(text, 'cross-session-message') ?? withoutTags(text)).trim() };
     }
@@ -287,6 +293,8 @@ function entryOf(context: Context, line: TranscriptLine): (WorkItem & ChatRow) |
     case 'task-notification':
     case 'attachment': {
       const arrival = arrivalOf(line);
+      const agent = arrival === null ? null : readAgentMessage(arrival.text);
+      if (agent !== null) return messageOf(line.uuid, agent);
       return arrival === null || (line.kind === 'attachment' && !fromAgent(context, arrival)) ? null : reportOf(context.reports, arrival, line);
     }
     case 'user':
@@ -484,10 +492,12 @@ function turnRow(context: Context, turn: Turn, part: Part, last: boolean, whole:
   };
 }
 
+const splitsTurn = (line: TranscriptLine): boolean => line.kind === 'prompt' || line.kind === 'queued-prompt' || (line.arrival !== undefined && readAgentMessage(line.arrival.text) !== null);
+
 function partsOf(start: TranscriptLine, lines: readonly TranscriptLine[]): Part[] {
   const parts: Part[] = [{ start, lines: [] }];
   for (const line of lines) {
-    if (line.kind === 'prompt' || line.kind === 'queued-prompt') parts.push({ start: line, lines: [] });
+    if (splitsTurn(line)) parts.push({ start: line, lines: [] });
     else parts.at(-1)?.lines.push(line);
   }
   return parts;
@@ -496,7 +506,7 @@ function partsOf(start: TranscriptLine, lines: readonly TranscriptLine[]): Part[
 function turnRows(context: Context, turn: Turn, lines: readonly TranscriptLine[]): ChatRow[] {
   const [first, ...rest] = lines;
   if (first === undefined) return [];
-  if (isPingLine(first) && !rest.some((line) => line.kind === 'prompt' || line.kind === 'queued-prompt')) {
+  if (isPingLine(first) && !rest.some(splitsTurn)) {
     const usage = rest.findLast((line) => line.kind === 'reply' && line.usage !== undefined && line.model !== '<synthetic>')?.usage;
     const count = (value: unknown): number | null => (typeof value === 'number' ? value : null);
     const row: ChatKeepWarm = { kind: 'keep-warm', id: first.uuid, time: first.timestamp ?? null, cacheRead: count(usage?.cache_read_input_tokens), cacheWrite: count(usage?.cache_creation_input_tokens) };
@@ -510,7 +520,7 @@ function turnRows(context: Context, turn: Turn, lines: readonly TranscriptLine[]
   const parts = partsOf(first, opened ? rest : lines);
   parts.forEach((part, index) => {
     if (index > 0) {
-      rows.push(promptRow(part.start));
+      rows.push(rowOf(context, part.start) ?? promptRow(part.start));
       aim(context, part.start.uuid, { row: part.start.uuid, open: false });
     }
     const { replyLines, ...row } = turnRow(context, turn, part, index === parts.length - 1, parts.length === 1);

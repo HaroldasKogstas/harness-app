@@ -69,6 +69,7 @@ export type UsageStats = {
     costliestSession: { sessionId: string; name: string | null; cost: number } | null;
   };
   limitHistory: Array<{ limit: string; name: string; end: number; percent: number }>;
+  weights?: { context: number; replies: number; hours: number[] };
 };
 
 const limitNames: Record<string, string> = {

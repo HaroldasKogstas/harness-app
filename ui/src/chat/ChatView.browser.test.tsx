@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import type { ReactNode } from 'react';
 import { keyMap, type KeyRow } from '@harness/protocol/keys';
@@ -192,7 +192,30 @@ test('a placeholder row near the screen loads its part, a kept scroll position c
   await vi.waitFor(() => expect(saved.at(-1)?.[0]).toBe('gap-above'), { timeout: 3000 });
 });
 
-test('a jump to a tool call opens the Work of its Turn and shows that call at the top of the chat view, not the top of the Turn', async () => {
+const lateObserver = (ms: number) =>
+  class {
+    private live = true;
+    private readonly own: ResizeObserver;
+    constructor(run: ResizeObserverCallback) {
+      this.own = new Observer((entries) => void setTimeout(() => this.live && run(entries, this.own), ms));
+    }
+    observe(target: Element): void {
+      this.own.observe(target);
+    }
+    unobserve(target: Element): void {
+      this.own.unobserve(target);
+    }
+    disconnect(): void {
+      this.live = false;
+      this.own.disconnect();
+    }
+  };
+
+const Observer = ResizeObserver;
+
+test.each([0, 150])('a jump to a tool call opens the Work of its Turn and shows that call at the top of the chat view, not the top of the Turn, also when the first frame comes %i ms late', async (ms) => {
+  if (ms > 0) vi.stubGlobal('ResizeObserver', lateObserver(ms));
+  onTestFinished(() => void vi.unstubAllGlobals());
   await page.viewport(1280, 800);
   const rows = rowsOf(6);
   const tools = Array.from({ length: 60 }, (_, index) => ({ kind: 'tool' as const, id: `toolu_${index}`, name: 'Read', label: 'Read', argument: `made-up-${index}.ts`, result: null, error: false, errorText: null, quiet: false, subagent: null, details: null, time: null, outputFile: null, tail: null }));
@@ -216,8 +239,8 @@ test('a kept scroll position stays at its row while the row grows above the kept
   const output = document.createElement('div');
   output.style.height = '300px';
   act(() => row.prepend(output));
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(top()).toBe(-120);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await vi.waitFor(() => expect(top()).toBe(-120));
 });
 
 test('the typing keys of the chat view are a row of the key map: a key that the row does not hold stays in the chat view', async () => {
@@ -410,3 +433,28 @@ function renderChatWith(rows: ChatRow[]): { element: HTMLElement; send(rows: Cha
   send(rows);
   return { element: screen.getByTestId('chat-scroll'), send };
 }
+
+test('Show on the open question line marks the question for a moment and then the mark goes away, and a second Show marks it again', async () => {
+  await page.viewport(1280, 800);
+  const rows = rowsOf(12).map((row) => (row.kind === 'turn' && row.id === 'turn-p5' ? { ...row, reply: 'The loader is ready. Should I delete the old one?' } : row));
+  let listener: ((update: ChatUpdate) => void) | undefined;
+  const send = (focus: ChatUpdate['focus']): void => act(() => listener?.({ header, rows, order: rows.map((row) => row.id), live: null, focus, view: 'normal', width: 'text', asked: { target: 'reply:turn-p5', lines: ['The loader is ready. Should I delete the old one?'] } }));
+  const jump = (): void => send({ id: 0, row: 'turn-p5', offset: null, open: false, mark: 'reply-turn-p5' });
+  const link = { output: async () => null, view: () => {}, scroll: () => {}, watch: (_sessionId: string, next: (update: ChatUpdate) => void) => ((listener = next), { stop: () => {}, load: () => {}, find: async () => [], jump }) };
+  render(
+    <div style={{ display: 'flex', height: '600px', width: '900px' }}>
+      <ChatView link={link} sessionId="s1" footer={<div data-testid="prompt-box" style={{ height: '80px' }} />} />
+    </div>,
+  );
+  send(null);
+  const line = within(await vi.waitFor(() => screen.getByTestId('open-question')));
+  expect(line.getByText('Should I delete the old one?')).toBeTruthy();
+
+  for (const _ of [1, 2]) {
+    fireEvent.click(line.getByRole('button', { name: 'Show' }));
+    const mark = await vi.waitFor(() => screen.getByTestId('ask-mark'));
+    const text = screen.getByText('The loader is ready. Should I delete the old one?').getBoundingClientRect();
+    await vi.waitFor(() => expect(Math.abs((mark.querySelector('path')?.getBoundingClientRect().top ?? 0) - text.top)).toBeLessThan(8));
+    await vi.waitFor(() => expect(screen.queryByTestId('ask-mark')).toBeNull(), { timeout: 5000 });
+  }
+});

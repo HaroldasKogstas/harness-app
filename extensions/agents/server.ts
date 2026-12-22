@@ -170,7 +170,7 @@ export default defineServer(shared, (api) => {
         const sessions = await Promise.all(
           live.map(async (listed) => viewOf(await load(listed).ready, core.states.state(listed.sessionId), nameOf(listed), listed.project?.name ?? null, now, await lookOf(listed.sessionId))),
         );
-        return { sessions, at: now };
+        return { sessions };
       },
       async session(sessionId) {
         keys.set(sessionId, null);
@@ -191,9 +191,9 @@ export default defineServer(shared, (api) => {
           const recent = (listed.lastActivity ?? 0) > now - radarSpan;
           if (!recent && !isLive(state, running.has(listed.sessionId))) continue;
           const kind = blipState(state);
-          blips.push({ sessionId: listed.sessionId, name: nameOf(listed), state: kind, since: kind === 'running' ? now : (state.turnEnd ?? listed.lastActivity ?? now) });
+          blips.push({ sessionId: listed.sessionId, name: nameOf(listed), state: kind, since: kind === 'running' ? 0 : (state.turnEnd ?? listed.lastActivity ?? now) });
         }
-        return { blips, at: now };
+        return { blips };
       },
     },
     actions: {},

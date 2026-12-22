@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { agentPrompt } from '@harness/protocol/agent-message';
 import { emptyDraft, type Draft, type DraftPart } from '@harness/protocol/draft';
 import { migrations } from './migrations.ts';
 import { createQueueStore } from './queue.ts';
@@ -268,6 +269,37 @@ test('a queued Prompt stays in the Queue when the Session does not take it, at t
   expect(rows()).toEqual(['one', '/compact']);
   queues.sendNow('s1', undefined, text('draft'));
   expect(rows()).toEqual(['one', '/compact']);
+});
+
+test('the queue asks again before it hands over the Prompt of an agent: at the add, at the end of a Turn, at Send now, and when the rights of the Session change; a Prompt that may not start leaves the queue and the Engine', () => {
+  const fake = fakeSession();
+  let allowed = true;
+  const queues = createQueues({ store: createQueueStore(store.db), sessions: { get: () => fake.session }, starts: () => allowed });
+  const rows = () => queues.all().s1?.map((row) => row.text) ?? [];
+  const agent = text(agentPrompt({ sessionId: 'lead', name: 'Plan', device: '1', deviceName: 'desk-pc', mode: 'default' }, 'm1', 'Go on.', true));
+
+  queues.add('s1', agent, 'm1');
+  expect(rows()).toEqual(['Message from Plan: Go on.']);
+  queues.recheck('s1');
+  expect(rows()).toHaveLength(1);
+  allowed = false;
+  queues.recheck('s1');
+  expect(rows()).toEqual([]);
+  expect(fake.log.at(-1)).toBe('cancel m1');
+
+  queues.add('s1', agent, 'm2');
+  expect(rows()).toEqual([]);
+  fake.idle();
+  for (const [id, run] of [['m3', () => queues.edge('s1', 'end')], ['m4', () => queues.sendNow('s1', 'm4')]] as const) {
+    queues.add('s1', agent, id);
+    expect(rows()).toHaveLength(1);
+    run();
+    expect(rows()).toEqual([]);
+  }
+  expect(fake.log.filter((entry) => entry.startsWith('send'))).toEqual([]);
+  queues.add('s1', text('A Prompt of the user'), 'u1');
+  queues.edge('s1', 'end');
+  expect(fake.log.at(-1)).toBe('send A Prompt of the user');
 });
 
 test('a take back and a Queue Edit number the paste chips of each Prompt and of the Draft one after the other, so no two chips have the same number', () => {

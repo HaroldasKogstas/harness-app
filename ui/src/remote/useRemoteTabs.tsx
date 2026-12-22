@@ -3,7 +3,7 @@ import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import type { DeviceSummary } from '@harness/protocol/devices';
 import type { KeyRow } from '@harness/protocol/keys';
 import { hostKeys, pageIdOf, targetOf, type FrameState, type RemoteTarget } from '@harness/protocol/remote-frame';
-import { remotePage, remoteTabOf, type RemoteTabState, type Tab } from '@harness/protocol/tabs';
+import { placeless, remotePage, remoteTabOf, type RemoteTabState, type Tab } from '@harness/protocol/tabs';
 import { DeviceIcon } from '../devices/icons.tsx';
 import { isLive, StateDot } from '../StateDot.tsx';
 import type { TabLabel, TabMarks } from '../TabStrip.tsx';
@@ -12,6 +12,7 @@ import { Spinner } from '../Spinner.tsx';
 import { FramePlace, KeptFrame, keptFrames } from './framePlace.tsx';
 import { RemoteFrame, type FrameUrl } from './RemoteFrame.tsx';
 import { remoteTabState, type LinkState } from './tabFace.ts';
+import { touchFirst } from '../compact/mode.ts';
 import { useFormHosts, type FormSource } from './useFormHosts.ts';
 import type { HostView } from './useHostView.ts';
 
@@ -37,18 +38,21 @@ export type RemoteTabs = {
   view(tab: Tab): ReactNode;
   frames(tabs: readonly Tab[], shown: readonly string[], active: string | null): ReactNode;
   back(tab: Tab): boolean;
+  statusInFrame(state: RemoteTabState): boolean;
   key: string;
 };
 
-export function useRemoteTabs(post: (message: ClientMessage) => void, rows: readonly KeyRow[], pageTitle: (id: string) => string, hostView: HostView, sessionName: (device: string, session: string) => string | null, forms: Omit<FormSource, 'post' | 'nameOf'>): RemoteTabs {
+export function useRemoteTabs(post: (message: ClientMessage) => void, rows: readonly KeyRow[], pageTitle: (id: string) => string, hostView: HostView, sessionLabel: (device: string, session: string) => TabLabel | null, projectName: (device: string, folder: string) => string, forms: Omit<FormSource, 'post' | 'nameOf'>, activate: (tab: string) => void, isOwn: (session: string) => boolean = () => false): RemoteTabs {
   const [peers, setPeers] = useState<Record<string, Peer>>({});
   const [faces, setFaces] = useState<Record<string, FrameState | null>>({});
+  const [ownLines, setOwnLines] = useState<ReadonlySet<string>>(new Set());
   const waits = useRef(new Map<number, (answer: FrameUrl) => void>());
   const count = useRef(0);
   const kept = useRef<string[]>([]);
   const send = useRef(post);
   send.current = post;
   const keys = useMemo(() => hostKeys(rows), [rows]);
+  const sessionKeys = useMemo(() => hostKeys(rows, true), [rows]);
   const receive = useCallback((message: ServerMessage) => {
     if (message.type === 'devices') setPeers(Object.fromEntries(message.devices.map((peer) => [peer.deviceId, { deviceId: peer.deviceId, name: peer.name, icon: peer.icon, color: peer.color, kind: peer.kind, online: peer.online }])));
     if (message.type === 'device-ticket-result') {
@@ -72,7 +76,7 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
           clearTimeout(timer);
           resolve(answer);
         });
-        send.current({ type: 'device-ticket', id, device: state.device, view: state.view, ...(state.sessionId === undefined ? {} : { session: state.sessionId }), ...(state.page === undefined ? {} : { page: state.page }), ...(state.folder === undefined ? {} : { folder: state.folder }), ...(state.place === undefined ? {} : { place: state.place }), ...(state.fresh === undefined ? {} : { fresh: state.fresh }), ...(state.form === undefined ? {} : { form: state.form }) });
+        send.current({ type: 'device-ticket', id, device: state.device, view: state.view, ...(state.sessionId === undefined ? {} : { session: state.sessionId }), ...(state.at === undefined ? {} : { at: state.at }), ...(state.page === undefined ? {} : { page: state.page }), ...(state.folder === undefined ? {} : { folder: state.folder }), ...(state.place === undefined ? {} : { place: state.place }), ...(state.fresh === undefined ? {} : { fresh: state.fresh }), ...(state.form === undefined ? {} : { form: state.form }), ...(state.terminal === undefined ? {} : { terminal: state.terminal }) });
       }),
     [],
   );
@@ -80,7 +84,10 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
   const formHosts = useFormHosts({ ...forms, post, nameOf });
   const label = (tab: Tab): TabLabel | null => {
     const state = remoteTabOf(tab.page);
-    return state === null ? null : { project: nameOf(state.device), name: state.title ?? (state.view === 'page' && state.page !== undefined ? pageTitle(pageIdOf(state.page)) : state.view === 'session' ? ((state.sessionId === undefined ? null : sessionName(state.device, state.sessionId)) ?? 'Session') : nameOf(state.device)) };
+    const known = state?.view === 'session' && state.sessionId !== undefined ? sessionLabel(state.device, state.sessionId) : null;
+    if (state === null || known !== null) return known;
+    const project = state.page !== 'new-session' ? undefined : (state.project ?? (state.folder === undefined ? undefined : projectName(state.device, state.folder)));
+    return { project: project ?? nameOf(state.device), name: state.title ?? (state.view === 'page' && state.page !== undefined ? pageTitle(pageIdOf(state.page)) : state.view === 'session' ? 'Session' : nameOf(state.device)) };
   };
   const marks = (tab: Tab, linkState: (device: string, session: string | undefined) => LinkState): TabMarks | null => {
     const state = remoteTabOf(tab.page);
@@ -94,21 +101,27 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
     if (state === null || target === null) return <p className="m-auto text-muted">This remote Tab names no Session and no page.</p>;
     const peer = peers[state.device];
     const isForm = state.view === 'page' && state.form !== undefined;
+    const bare = placeless(state);
     const frame = (
       <RemoteFrame
         key={tab.id}
-        target={JSON.stringify([state.device, target])}
+        target={JSON.stringify([state.device, targetOf(bare.view, bare.sessionId, bare.page, bare), state.round ?? 0])}
         device={nameOf(state.device)}
         online={peer?.online === true}
         active={active}
-        keys={keys}
+        keys={state.view === 'session' ? sessionKeys : keys}
         hostView={hostView}
         ask={() => ask(state)}
-        onTitle={(title, face) => {
+        typesAhead={state.view === 'session' && !touchFirst()}
+        onStatus={(inHost) => state.view === 'session' && setOwnLines((current) => (current.has(state.device) === !inHost ? current : new Set(inHost ? [...current].filter((device) => device !== state.device) : [...current, state.device])))}
+        onTitle={(title, face, given) => {
+          const project = state.page === 'new-session' ? given : undefined;
           setFaces((current) => (JSON.stringify(current[tab.id] ?? null) === JSON.stringify(face) ? current : { ...current, [tab.id]: face }));
-          if (title !== '' && title !== state.title) send.current({ type: 'tab-page-state', tab: tab.id, page: remotePage, state: { ...state, title } });
+          if (bare !== state || (title !== '' && title !== state.title) || project !== state.project) send.current({ type: 'tab-page-state', tab: tab.id, page: remotePage, state: { ...bare, ...(title === '' ? {} : { title }), project } });
         }}
-        onOpen={(next: Exclude<RemoteTarget, { view: 'window' }>) => send.current({ type: 'open-remote', device: state.device, ...(next.view === 'session' ? { view: 'session', session: next.session } : { view: 'page', page: next.page }) })}
+        onOpen={(next: Exclude<RemoteTarget, { view: 'window' }>) => send.current(next.view === 'session' && isOwn(next.session) ? { type: 'open-session', sessionId: next.session, at: next.at } : { type: 'open-remote', device: state.device, ...(next.view === 'session' ? { view: 'session', session: next.session, ...(next.at === undefined ? {} : { at: next.at }) } : { view: 'page', page: next.page }) })}
+        onClosed={() => send.current({ type: 'tab-close', tab: tab.id })}
+        onPressed={() => active || activate(tab.id)}
         onBack={() => send.current({ type: 'history', to: 'back', tab: tab.id })}
         onFollow={(session) => {
           if (isForm) formHosts.followed(tab.id);
@@ -129,7 +142,7 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
           <p data-testid="remote-page-device" className="flex min-w-0 flex-1 items-center gap-2">
             <DeviceIcon icon={peer?.icon} color={peer?.color} kind={peer?.kind} seed={state.device} size={14} offline={peer?.online === false} />
             <span className="min-w-0 truncate">
-              {pageTitle(pageIdOf(state.page))} of <span className="text-text">{nameOf(state.device)}</span>
+              {state.terminal !== undefined ? 'Terminal' : pageTitle(pageIdOf(state.page))} of <span className="text-text">{nameOf(state.device)}</span>
             </span>
           </p>
           {isForm && (
@@ -165,5 +178,6 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
     if (isForm) formHosts.back(tab.id);
     return isForm;
   };
-  return { receive, fail, label, marks, view, frames, back, key: JSON.stringify([peers, faces]) };
+  const statusInFrame = (state: RemoteTabState): boolean => state.view === 'session' && ownLines.has(state.device);
+  return { receive, fail, label, marks, view, frames, back, statusInFrame, key: JSON.stringify([peers, faces]) };
 }

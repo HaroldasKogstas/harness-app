@@ -21,8 +21,8 @@ import { BusyButton, Wait } from './Wait.tsx';
 import { SortHeader, useListSort } from './sortable.tsx';
 import { Range, Select as Choice, Switch as Toggle } from './controls.tsx';
 import { colorRows } from './ColorScheme.tsx';
-import { matchesFilter, SettingRow, SettingsFilter } from './SettingRow.tsx';
-import { templateError } from './promptTemplates.ts';
+import { matchesFilter, SettingRow, SettingsFilter, SyncSwitches } from './SettingRow.tsx';
+import { arrived, templateError } from './promptTemplates.ts';
 import { useTaps } from './compact/ScreenFacts.tsx';
 import type { SlashCommand } from '@harness/protocol/slash';
 import { day, fullTime, stamp } from '@harness/protocol/when';
@@ -134,6 +134,13 @@ function useTypedText(stored: string, matches: (text: string) => boolean) {
 function PhraseList({ value, onChange }: { value: readonly string[]; onChange(value: string[]): void }) {
   const { setText, ...typed } = useTypedText(value.join('\n'), (text) => JSON.stringify(phrasesOf(text)) === JSON.stringify(value));
   const area = useRef<HTMLTextAreaElement>(null);
+  const sent = useRef(new Set<string>());
+  const stored = JSON.stringify(value);
+  useEffect(() => {
+    if (sent.current.has(stored)) return;
+    sent.current.clear();
+    setText(value.join('\n'));
+  }, [stored]);
   const [box, setBox] = useState({ top: 0, width: 0, height: 0 });
   const measure = (): void => {
     const element = area.current;
@@ -162,6 +169,7 @@ function PhraseList({ value, onChange }: { value: readonly string[]; onChange(va
           onScroll={measure}
           onChange={(event) => {
             setText(event.target.value);
+            sent.current.add(JSON.stringify(phrasesOf(event.target.value)));
             onChange(phrasesOf(event.target.value));
           }}
         />
@@ -206,14 +214,21 @@ function DeleteTemplate({ name, ask, onDelete }: { name: string; ask: boolean; o
 function PromptTemplates({ value, commands, onChange }: { value: readonly PromptTemplate[]; commands: readonly SlashCommand[]; onChange(value: PromptTemplate[]): void }) {
   const [list, setList] = useState<PromptTemplate[]>([...value]);
   const typing = useRef(false);
+  const saved = useRef({ list: value, sent: new Set<string>() });
   const added = useRef(false);
   const stored = JSON.stringify(value);
   useEffect(() => {
-    if (!typing.current) setList([...value]);
+    const { list: before, sent } = saved.current;
+    saved.current = { list: value, sent };
+    if (typing.current && sent.has(stored)) return;
+    sent.clear();
+    setList((current) => (typing.current ? arrived(current, before, value) : [...value]));
   }, [stored]);
   const update = (next: PromptTemplate[]): void => {
     setList(next);
-    if (next.every((_, index) => templateError(next, index, commands) === null)) onChange(next);
+    if (!next.every((_, index) => templateError(next, index, commands) === null)) return;
+    saved.current.sent.add(JSON.stringify(next));
+    onChange(next);
   };
   const edit = (index: number, change: Partial<PromptTemplate>): void => update(list.map((item, place) => (place === index ? { ...item, ...change } : item)));
   return (
@@ -825,7 +840,7 @@ const sections: Section[] = [
       adminRow(
         'What it does not do',
         <span className="text-muted">
-          It cannot answer the question of Windows itself, a password, a sign-in, or a payment. It does not change the settings of Windows. Another Device and the phone cannot turn it on, but a Prompt that they send to this Session can use it. A Fork or a new Session does not get it. The rights end when no Session has the mode on, when the Harness quits, and when the PC restarts. A program that a command left running keeps its rights until it ends. While the mode is on, treat the Session as an administrator: each program that runs as you can try to use the same way in.
+          It cannot answer the question of Windows itself, a password, a sign-in, or a payment. It does not change the settings of Windows. Another Device and the phone cannot turn it on, but a Prompt that they send to this Session can use it. A Fork or a new Session does not get it. The rights end when no Session has the mode on, when the Harness quits, and when the PC restarts. A restart that an update needs waits until the mode is off. A program that a command left running keeps its rights until it ends. While the mode is on, treat the Session as an administrator: each program that runs as you can try to use the same way in.
         </span>,
       ),
       adminRow('Sessions with Admin mode', general.adminSessions),
@@ -994,7 +1009,7 @@ function PageRow({ row }: { row: Row }) {
   }, [changed]);
   const reset = row.reset === undefined ? {} : { onReset: () => (setUndo(() => row.restore ?? null), row.reset?.()) };
   return (
-    <SettingRow name={row.name} changed={changed} note={row.note} {...reset} {...(undo === null || changed ? {} : { onUndo: () => (setUndo(null), undo()) })}>
+    <SettingRow name={row.name} {...(row.setting === undefined ? {} : { setting: row.setting })} changed={changed} note={row.note} {...reset} {...(undo === null || changed ? {} : { onUndo: () => (setUndo(null), undo()) })}>
       {row.control}
     </SettingRow>
   );
@@ -1108,7 +1123,7 @@ export const sourceText = (channel: UpdateChannel): string => `the ${channel.bra
 
 export const commitsText = (channel: UpdateChannel): string | null => (channel.branch === 'release' ? null : `This copy follows ${channel.branch}, not a release. The update brings the commits of ${channel.branch} that the version that runs does not have yet, for example commits that a Session pushed and did not apply.`);
 
-export const updateNowText = 'Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy.';
+export const updateNowText = 'Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy and Admin mode is off.';
 
 export function runningVersion({ builds, update }: BuildsView): string {
   const current = builds.find((build) => build.current);
@@ -1269,6 +1284,7 @@ type PageProps = {
   windows?: ReactNode;
   devices?: ReactNode;
   picked?: readonly string[];
+  pairedPc?: boolean;
 };
 
 function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { settings: PageSettings; builtIn: readonly BuiltIn[]; onChange: Change; onRestart(parts: Array<'window' | 'server'>): void }) {
@@ -1293,7 +1309,7 @@ function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { setting
         </div>
       )}
       {titled.map((extension) => (
-        <SettingRow key={extension.name} name={extension.title} changed={!isOn(extension.name)} onReset={() => set(extension.name, true)} note={extension.about?.adds}>
+        <SettingRow key={extension.name} name={extension.title} setting="extensions" changed={!isOn(extension.name)} onReset={() => set(extension.name, true)} note={extension.about?.adds}>
           <Switch name={extension.title} on={isOn(extension.name)} onChange={(on) => set(extension.name, on)} />
         </SettingRow>
       ))}
@@ -1303,7 +1319,7 @@ function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { setting
 
 const localSections: ReadonlySet<string> = new Set(['windows', 'updates', 'builds', 'admin-mode']);
 
-export function SettingsPage({ settings, rows: keyRows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null, devices = null, picked }: PageProps) {
+export function SettingsPage({ settings, rows: keyRows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null, devices = null, picked, pairedPc = false }: PageProps) {
   const general = { ...generalFacts, onRebuildIndex };
   const [filter, setFilter] = useState('');
   const searchBox = useSearchBox();
@@ -1350,6 +1366,7 @@ export function SettingsPage({ settings, rows: keyRows, builds, extensionSection
   };
   return (
     <PickedSettings value={picked ?? null}>
+    <SyncSwitches value={pairedPc ? settings.devices.sync : null}>
     <div className="@container/settings flex min-h-0 flex-1 flex-col">
       <h1 className="p-6 pb-3 text-[15px] font-semibold">Settings</h1>
       <div className="px-6 pb-3">
@@ -1417,6 +1434,7 @@ export function SettingsPage({ settings, rows: keyRows, builds, extensionSection
         </div>
       </div>
     </div>
+    </SyncSwitches>
     </PickedSettings>
   );
 }

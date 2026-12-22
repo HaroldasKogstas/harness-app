@@ -50,11 +50,17 @@ type Row = {
   last_seen: number | null;
   version: string | null;
   shares: string | null;
+  share_agents: number | null;
 };
 
-const columns = 'device_id, name, kind, icon, color, public_key, origin, address, state, added_at, added_by, last_seen, version, shares';
+const columns = 'device_id, name, kind, icon, color, public_key, origin, address, state, added_at, added_by, last_seen, version, shares, share_agents';
 
-function sharesOf(text: string | null): Shares | null {
+function sharesOf(text: string | null, agents: number | null): Shares | null {
+  const own = readShares(text);
+  return agents === null ? own : { ...own, agents: agents === 1 };
+}
+
+function readShares(text: string | null): Shares | null {
   if (text === null) return null;
   try {
     const parsed = Shares.safeParse(JSON.parse(text));
@@ -92,7 +98,7 @@ function deviceOf(row: Row): Device | null {
     addedBy: row.added_by,
     lastSeen: row.last_seen,
     version: row.version,
-    shares: sharesOf(row.shares),
+    shares: sharesOf(row.shares, row.share_agents),
   };
 }
 
@@ -122,7 +128,7 @@ export function openTrustStore(db: DatabaseSync): TrustStore {
       const known = get(card.deviceId);
       if (known !== null && known.state !== 'removed' && known.publicKey !== card.publicKey) return null;
       write(card, 'trusted', null, at);
-      if (known?.state === 'removed') db.prepare('UPDATE devices SET shares = NULL, address = NULL, version = NULL, last_seen = NULL, announced = NULL WHERE device_id = ?').run(card.deviceId);
+      if (known?.state === 'removed') db.prepare('UPDATE devices SET shares = NULL, share_agents = NULL, address = NULL, version = NULL, last_seen = NULL, announced = NULL WHERE device_id = ?').run(card.deviceId);
       changed();
       return get(card.deviceId) as Device;
     },
@@ -141,11 +147,13 @@ export function openTrustStore(db: DatabaseSync): TrustStore {
     update(deviceId, change) {
       const known = get(deviceId);
       if (known === null) return false;
-      db.prepare('UPDATE devices SET name = ?, icon = ?, color = ?, shares = ? WHERE device_id = ?').run(
+      const { agents, ...others } = (change.shares === undefined ? known.shares : change.shares) ?? {};
+      db.prepare('UPDATE devices SET name = ?, icon = ?, color = ?, shares = ?, share_agents = ? WHERE device_id = ?').run(
         change.name ?? known.name,
         change.icon ?? known.icon,
         change.color === undefined ? known.color : change.color,
-        change.shares === undefined ? (known.shares === null ? null : JSON.stringify(known.shares)) : change.shares === null || Object.keys(change.shares).length === 0 ? null : JSON.stringify(change.shares),
+        Object.keys(others).length === 0 ? null : JSON.stringify(others),
+        agents === undefined ? null : agents ? 1 : 0,
         deviceId,
       );
       changed();

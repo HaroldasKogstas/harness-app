@@ -329,7 +329,7 @@ const SessionRow = memo(function SessionRow({ session, state, view, now, active,
       aria-selected={selected}
       data-session={session.sessionId}
       data-remote={remote || undefined}
-      draggable={!editing && !remote}
+      draggable={!editing}
       onDragStart={(event) => {
         event.dataTransfer.setData('application/x-harness-session', session.sessionId);
         if (pin) actions.dragPin(session.sessionId);
@@ -562,7 +562,12 @@ export function Sidebar({
     setDraggedGroup(null);
     setDropOver(null);
   };
-  const moveTarget = (path: string | null): path is string => draggedSession !== null && onMoveDrop !== undefined && path !== null && path !== '' && path !== (draggedSession.project?.path ?? '');
+  const moveFolder = (path: string | null): string | null => {
+    if (draggedSession === null || onMoveDrop === undefined || path === null || path === '' || path === (draggedSession.project?.path ?? '')) return null;
+    const device = remoteOf(draggedSession);
+    if (device !== null) return device.online && device.older !== true ? (devices?.places(path).find((place) => place.device.id === device.id && !place.gone)?.path ?? null) : null;
+    return devices?.away(path) === true ? null : path;
+  };
   const dropPin = (target: string): void => {
     if (draggedPin === null || draggedPin === target) return;
     const order = pinned.map((session) => session.sessionId);
@@ -700,7 +705,9 @@ export function Sidebar({
     const path = module.path;
     const view = projectViews[path ?? noGroupingKey] ?? { collapsed: false, more: false };
     const remote = module.remote;
-    const local = module.device === undefined && remote === undefined;
+    const own = module.device === undefined;
+    const local = own && remote === undefined;
+    const target = own ? moveFolder(path) : null;
     const newOn = remote?.find((place) => offWhy(place.device) === undefined);
     return (
       <section
@@ -710,11 +717,11 @@ export function Sidebar({
         data-path={path ?? undefined}
         data-pinned-project={module.pinnedProject || undefined}
         onDragOver={(event) => {
-          if (dragged !== null && path !== null && path !== '' && local) {
+          if (dragged !== null && path !== null && path !== '' && own) {
             event.preventDefault();
             setDropOver(`project:${path}`);
           }
-          if (!local || !moveTarget(path)) return;
+          if (target === null) return;
           event.preventDefault();
           setMoveOver(path);
         }}
@@ -727,12 +734,12 @@ export function Sidebar({
           if (path === null) return;
           event.preventDefault();
           if (draggedSession !== null) {
-            if (local && moveTarget(path)) onMoveDrop?.(draggedSession.sessionId, path);
+            if (target !== null) onMoveDrop?.(draggedSession.sessionId, target);
             setDraggedSession(null);
             setMoveOver(null);
             return;
           }
-          if (local) dropProject(path);
+          if (own) dropProject(path);
           endDrag();
         }}
         className={`pane relative flex-none overflow-clip px-1.5 pb-1.5 ${module.flat && module.key === 'project:' ? 'pt-1.5' : 'pt-0.5'}`}
@@ -759,7 +766,7 @@ export function Sidebar({
               {...(onProjectMenu === undefined || path === '' || module.device !== undefined ? {} : { onContextMenu: (at: { x: number; y: number }) => onProjectMenu(path, at) })}
               {...(onNewSessionHere === undefined || path === '' || !local ? {} : { onNew: () => onNewSessionHere(path) })}
               {...(onNewSessionOn === undefined || path === '' || newOn === undefined ? {} : { onNew: () => onNewSessionOn(newOn.device.id, newOn.path), newLabel: `New Session on ${newOn.device.name}` })}
-              {...(filtering || !local ? {} : { drag: { start: () => setDragged(path), end: endDrag } })}
+              {...(filtering || !own ? {} : { drag: { start: () => setDragged(path), end: endDrag } })}
             />
           )
         )}

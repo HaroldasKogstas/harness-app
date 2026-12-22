@@ -5,13 +5,16 @@ import { Settings, settingsFrom, type RefusedSetting } from '@harness/protocol/s
 import { parseJson, replaceFile } from '@harness/protocol/files';
 import { callEach } from './listeners.ts';
 
+export type SettingsSource = 'here' | 'file' | 'copy' | 'sync';
+
 export type SettingsWatcher = {
   current(): Settings;
   notice(): string | null;
   noticeAt(): number | null;
   picked(): string[];
-  change(values: Partial<Settings>): boolean;
-  subscribe(listener: () => void): () => void;
+  refused(): string[];
+  change(values: Partial<Settings>, source?: SettingsSource): boolean;
+  subscribe(listener: (source: SettingsSource) => void): () => void;
   close(): void;
 };
 
@@ -64,11 +67,12 @@ function readObject(file: string): Record<string, unknown> | null {
 }
 
 export function watchSettings(file: string): SettingsWatcher {
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(source: SettingsSource) => void>();
   let current = inEffect(Settings.parse({}));
   let notice: string | null = null;
   let noticeAt: number | null = null;
   let refusedSeen: string | null = null;
+  let refusedKeys: string[] = [];
   let picked: string[] = [];
   let timer: NodeJS.Timeout | undefined;
 
@@ -81,6 +85,7 @@ export function watchSettings(file: string): SettingsWatcher {
   }
 
   function take(refused: RefusedSetting[]): void {
+    refusedKeys = refused.map((item) => item.key);
     const seen = JSON.stringify(refused);
     if (seen === refusedSeen) return;
     refusedSeen = seen;
@@ -108,7 +113,7 @@ export function watchSettings(file: string): SettingsWatcher {
     if (name !== null && name !== path.basename(file)) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (apply()) callEach(listeners, []);
+      if (apply()) callEach(listeners, ['file']);
     }, settleMs);
   });
 
@@ -117,7 +122,8 @@ export function watchSettings(file: string): SettingsWatcher {
     notice: () => notice,
     noticeAt: () => noticeAt,
     picked: () => picked,
-    change(values) {
+    refused: () => refusedKeys,
+    change(values, source = 'here') {
       const object = readObject(file);
       if (object === null) return false;
       for (const [key, value] of Object.entries(values)) {
@@ -135,13 +141,13 @@ export function watchSettings(file: string): SettingsWatcher {
         notice = `The Harness cannot write settings.json, so the change is lost: ${error instanceof Error ? error.message : String(error)}`;
         noticeAt = Date.now();
         refusedSeen = null;
-        callEach(listeners, []);
+        callEach(listeners, [source]);
         return false;
       }
       current = inEffect(reading.settings);
       picked = Object.keys(object);
       take(reading.refused);
-      callEach(listeners, []);
+      callEach(listeners, [source]);
       return true;
     },
     subscribe(listener) {

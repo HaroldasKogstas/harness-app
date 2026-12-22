@@ -1,7 +1,10 @@
 import { verify } from 'node:crypto';
 import { z } from 'zod';
-import { DeviceCard, DeviceColor, DeviceIcon, DeviceId, DeviceKind, DeviceName, PeerSession, PeerSessionId, type ShareClass } from '@harness/protocol/devices';
-import type { ListedSession, SessionState } from '@harness/protocol/sessions';
+import { peerTextLimit } from '@harness/protocol/alert-text';
+import { DeviceCard, DeviceColor, DeviceIcon, DeviceId, DeviceKind, DeviceName, PeerSession, PeerSessionId, type PeerProjectMarks, type ShareClass } from '@harness/protocol/devices';
+import type { KeepWarmView } from '@harness/protocol/keep-warm';
+import type { KeepGoingView, ListedSession, SessionMarks, SessionState } from '@harness/protocol/sessions';
+import { SyncEntry } from '@harness/protocol/settings-sync';
 import { publicKeyOf } from '../identity.ts';
 import { phoneAlertKinds, type PhoneAlert } from './alerts.ts';
 
@@ -19,11 +22,13 @@ export const promptChunk = 200;
 
 export const sessionChunk = 1_000;
 
-export const streams = ['sessions', 'prompts', 'devices', 'alerts'] as const;
+export const syncChunk = 500;
+
+export const streams = ['sessions', 'prompts', 'devices', 'alerts', 'settings'] as const;
 
 export type Stream = (typeof streams)[number];
 
-export const streamShares: Record<Stream, ShareClass> = { sessions: 'sessions', prompts: 'prompts', devices: 'devices', alerts: 'sessions' };
+export const streamShares: Record<Stream, ShareClass> = { sessions: 'sessions', prompts: 'prompts', devices: 'devices', alerts: 'sessions', settings: 'settings' };
 
 const isStream = (text: string): text is Stream => (streams as readonly string[]).includes(text);
 
@@ -47,7 +52,13 @@ export const PeerState = z.object({
   lastViewed: z.number().nullable().optional().catch(undefined),
   seenAt: z.number().nullable().optional().catch(undefined),
   viewing: z.boolean().optional().catch(undefined),
+  waits: z.boolean().optional().catch(undefined),
+  waitRead: z.boolean().optional().catch(undefined),
 });
+
+const ProjectMark = z.object({ pinned: z.boolean().catch(false), unimportant: z.boolean().catch(false) });
+
+const projectMarkLimit = 2_000;
 
 export const PromptEntry = z.object({
   id: z.string().min(1).max(300),
@@ -76,19 +87,21 @@ const Hello = z.object({
 
 const Subscribe = z.object({ what: z.array(z.string().max(40)).max(20), prompts: z.number().int().nullable().optional().catch(null) });
 
-const Sessions = z.object({ full: z.boolean(), sessions: z.array(z.unknown()).max(sessionChunk), removed: z.array(z.unknown()).max(sessionLimit).catch([]), states: z.record(z.string().max(100), z.unknown()).catch({}) });
+const Sessions = z.object({ full: z.boolean(), sessions: z.array(z.unknown()).max(sessionChunk), removed: z.array(z.unknown()).max(sessionLimit).catch([]), states: z.record(z.string().max(100), z.unknown()).catch({}), projectMarks: z.record(z.string().max(1000), z.unknown()).optional().catch(undefined) });
 
 const Prompts = z.object({ full: z.boolean(), entries: z.array(z.unknown()).max(promptChunk), removed: z.array(z.unknown()).max(promptLimit).catch([]), cursor: z.number().int(), more: z.boolean().catch(false) });
 
 const Viewers = z.object({ devices: z.array(DeviceId).max(100) });
 
-const Gives = z.object({ control: z.boolean() });
+const Gives = z.object({ control: z.boolean(), agents: z.boolean().optional().catch(undefined), terminal: z.boolean().optional().catch(undefined) });
 
 const Added = z.object({ device: DeviceCard });
 
 const Removed = z.object({ deviceId: DeviceId, at: z.number().int().nonnegative() });
 
 const Stop = z.object({ what: z.string().max(40) });
+
+const SettingsMessage = z.object({ entries: z.array(z.unknown()).max(syncChunk) });
 
 const AlertMessage = z.object({
   id: z.number().int().nonnegative(),
@@ -98,19 +111,21 @@ const AlertMessage = z.object({
   kind: z.enum(phoneAlertKinds),
   at: z.number().int().nonnegative(),
   seen: z.boolean().catch(false),
+  text: z.string().min(1).max(peerTextLimit).optional().catch(undefined),
 });
 
 export type LinkMessage =
   | { type: 'hello'; v: number; version: string | null; build: number | null; device: HelloDevice | null; proof?: string }
   | { type: 'subscribe'; what: Stream[]; prompts: number | null }
-  | { type: 'sessions'; full: boolean; sessions: PeerSession[]; removed: string[]; states: Record<string, SessionState> }
+  | { type: 'sessions'; full: boolean; sessions: PeerSession[]; removed: string[]; states: Record<string, SessionState>; projectMarks?: PeerProjectMarks }
   | { type: 'prompts'; full: boolean; entries: PromptEntry[]; removed: string[]; cursor: number; more: boolean }
   | { type: 'viewers'; devices: string[] }
-  | { type: 'gives'; control: boolean }
+  | { type: 'gives'; control: boolean; agents?: boolean; terminal?: boolean }
   | { type: 'device-added'; device: DeviceCard }
   | { type: 'device-removed'; deviceId: string; at: number }
   | { type: 'stop'; what: Stream }
-  | ({ type: 'alert'; project: string | null; seen: boolean } & PhoneAlert);
+  | { type: 'settings'; entries: SyncEntry[] }
+  | ({ type: 'alert'; project: string | null; seen: boolean; text?: string | undefined } & PhoneAlert);
 
 const each = <T>(items: readonly unknown[], schema: z.ZodType<T>): T[] =>
   items.flatMap((item) => {
@@ -123,6 +138,15 @@ const states = (given: Record<string, unknown>): Record<string, SessionState> =>
   for (const [sessionId, value] of Object.entries(given).slice(0, sessionLimit)) {
     const parsed = PeerState.safeParse(value);
     if (parsed.success && PeerSessionId.safeParse(sessionId).success) kept[sessionId] = parsed.data;
+  }
+  return kept;
+};
+
+const projectMarksOf = (given: Record<string, unknown>): PeerProjectMarks => {
+  const kept: PeerProjectMarks = {};
+  for (const [folder, value] of Object.entries(given).slice(0, projectMarkLimit)) {
+    const parsed = ProjectMark.safeParse(value);
+    if (parsed.success) kept[folder] = parsed.data;
   }
   return kept;
 };
@@ -147,7 +171,7 @@ export function readLink(text: string): LinkMessage | null {
   }
   if (type === 'sessions') {
     const parsed = Sessions.safeParse(data);
-    return parsed.success ? { type, full: parsed.data.full, sessions: each(parsed.data.sessions, PeerSession), removed: each(parsed.data.removed, PeerSessionId), states: states(parsed.data.states) } : null;
+    return parsed.success ? { type, full: parsed.data.full, sessions: each(parsed.data.sessions, PeerSession), removed: each(parsed.data.removed, PeerSessionId), states: states(parsed.data.states), ...(parsed.data.projectMarks === undefined ? {} : { projectMarks: projectMarksOf(parsed.data.projectMarks) }) } : null;
   }
   if (type === 'prompts') {
     const parsed = Prompts.safeParse(data);
@@ -159,7 +183,7 @@ export function readLink(text: string): LinkMessage | null {
   }
   if (type === 'gives') {
     const parsed = Gives.safeParse(data);
-    return parsed.success ? { type, control: parsed.data.control } : null;
+    return parsed.success ? { type, control: parsed.data.control, ...(parsed.data.agents === undefined ? {} : { agents: parsed.data.agents }), ...(parsed.data.terminal === undefined ? {} : { terminal: parsed.data.terminal }) } : null;
   }
   if (type === 'device-added') {
     const parsed = Added.safeParse(data);
@@ -172,6 +196,10 @@ export function readLink(text: string): LinkMessage | null {
   if (type === 'stop') {
     const parsed = Stop.safeParse(data);
     return parsed.success && isStream(parsed.data.what) ? { type, what: parsed.data.what } : null;
+  }
+  if (type === 'settings') {
+    const parsed = SettingsMessage.safeParse(data);
+    return parsed.success ? { type, entries: each(parsed.data.entries, SyncEntry) } : null;
   }
   if (type === 'alert') {
     const parsed = AlertMessage.safeParse(data);
@@ -191,7 +219,11 @@ export function linkProofOk(publicKey: string, text: string, proof: string): boo
   }
 }
 
-export function peerSessionOf(session: ListedSession): PeerSession | null {
+export type SessionExtras = { marks?: SessionMarks | undefined; keepGoing?: KeepGoingView | undefined; keepWarm?: KeepWarmView | undefined };
+
+const switchOf = <T extends { limit?: string | null; blocked: string | null }>(view: T): T => ({ ...view, ...(view.limit == null ? {} : { limit: view.limit.slice(0, 500) }), blocked: view.blocked?.slice(0, 500) ?? null });
+
+export function peerSessionOf(session: ListedSession, extras: SessionExtras = {}): PeerSession | null {
   const folder = session.folder ?? session.project?.path ?? '';
   const parsed = PeerSession.safeParse({
     sessionId: session.sessionId,
@@ -202,6 +234,12 @@ export function peerSessionOf(session: ListedSession): PeerSession | null {
     lastActivity: session.lastActivity,
     origin: session.origin,
     length: session.length,
+    marks: { ...(extras.marks?.pinned === true ? { pinned: true } : {}), ...(extras.marks?.unimportant === true ? { unimportant: true } : {}), ...(extras.marks?.archived === true ? { archived: true } : {}) },
+    ...(extras.keepGoing === undefined ? {} : { keepGoing: switchOf(extras.keepGoing) }),
+    ...(extras.keepWarm === undefined ? {} : { keepWarm: switchOf(extras.keepWarm) }),
+    ...(session.worktree === null ? {} : { worktree: session.worktree }),
+    file: session.file,
+    ...(session.link === null ? {} : { link: session.link }),
   });
   return parsed.success ? parsed.data : null;
 }

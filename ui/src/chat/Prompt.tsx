@@ -63,7 +63,7 @@ function PathText({ text, at, marks, paths, previews, pictures }: { text: string
         data-testid="picture-path"
         data-shown={shown || undefined}
         {...(shown ? { onMouseEnter: () => pictures.hover(item.text), onMouseLeave: () => pictures.hover(null) } : {})}
-        className={shown ? (pictures.hot === item.text ? 'rounded-[2px] bg-acc text-on-grad' : 'text-acc') : ''}
+        className={shown ? (pictures.hot === item.text ? 'path-hot' : 'text-acc') : ''}
       >
         <MarkedText text={item.text} marks={marks} at={at + item.index} />
       </span>,

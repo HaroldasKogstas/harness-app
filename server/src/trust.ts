@@ -2,14 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { parseJson } from '@harness/protocol/files';
+import { projectOf } from './sessions/places.ts';
 
 export type FolderTrust = {
   needsAsk(folder: string, project: string): boolean;
   trust(project: string): void;
-  ignoredRules(folder: string, project: string): number;
+  allowRules(folder: string): string[];
 };
 
-const settingsFiles = [path.join('.claude', 'settings.json'), path.join('.claude', 'settings.local.json'), '.mcp.json'];
+const ruleFiles = [path.join('.claude', 'settings.json'), path.join('.claude', 'settings.local.json')];
+const settingsFiles = [...ruleFiles, '.mcp.json'];
 
 export const keyOf = (folder: string): string => path.resolve(folder).split(path.sep).join('/').replace(/\/+$/, '').toLowerCase();
 
@@ -26,16 +28,14 @@ function trustedByClaude(configFile: string, last: Set<string>): Set<string> {
   }
 }
 
-function allowRulesOf(file: string): number {
+function allowRulesIn(file: string): string[] {
   try {
     const allow = (parseJson(fs.readFileSync(file, 'utf8')) as { permissions?: { allow?: unknown } }).permissions?.allow;
-    return Array.isArray(allow) ? allow.length : 0;
+    return Array.isArray(allow) ? allow.filter((rule) => typeof rule === 'string') : [];
   } catch {
-    return 0;
+    return [];
   }
 }
-
-export const ignoredText = (count: number): string => `Claude Code does not use ${count === 1 ? 'the allow rule' : `the ${count} allow rules`} of this Project ("Always allow"), because it does not trust the folder itself. To use them, open a Terminal here, run claude one time, and accept its trust question.`;
 
 export function openFolderTrust(options: { db: DatabaseSync; configFile: string; now?: () => number }): FolderTrust {
   const select = options.db.prepare('SELECT project FROM trusted_projects WHERE project = ?');
@@ -48,11 +48,12 @@ export function openFolderTrust(options: { db: DatabaseSync; configFile: string;
       if (claude.has(keyOf(folder)) || claude.has(keyOf(project))) return false;
       return select.get(keyOf(project)) === undefined;
     },
-    ignoredRules(folder, project) {
-      const count = [path.join('.claude', 'settings.json'), path.join('.claude', 'settings.local.json')].reduce((sum, file) => sum + allowRulesOf(path.join(folder, file)), 0);
-      if (count === 0) return 0;
+    allowRules(folder) {
+      const rules = ruleFiles.flatMap((file) => allowRulesIn(path.join(folder, file)));
+      const project = projectOf(folder);
+      if (rules.length === 0 || select.get(keyOf(project)) === undefined) return [];
       claude = trustedByClaude(options.configFile, claude);
-      return claude.has(keyOf(folder)) || claude.has(keyOf(project)) ? 0 : count;
+      return claude.has(keyOf(folder)) || claude.has(keyOf(project)) ? [] : [...new Set(rules)];
     },
     trust(project) {
       upsert.run(keyOf(project), (options.now ?? Date.now)());

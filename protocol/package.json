@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-message": "./src/agent-message.ts",
     "./app-icons": "./src/app-icons.ts",
     "./builds": "./src/builds.ts",
     "./changelog": "./src/changelog.ts",
@@ -26,6 +27,7 @@
     "./plain": "./src/plain.ts",
     "./took": "./src/took.ts",
     "./frames": "./src/frames.ts",
+    "./gl-calls": "./src/gl-calls.ts",
     "./environment": "./src/environment.ts",
     "./files": "./src/files.ts",
     "./glyph-water": "./src/glyph-water.ts",
@@ -47,6 +49,7 @@
     "./pipe-client": "./src/pipe-client.ts",
     "./search": "./src/search.ts",
     "./agent-search": "./src/agent-search.ts",
+    "./alert-text": "./src/alert-text.ts",
     "./slash": "./src/slash.ts",
     "./sessions": "./src/sessions.ts",
     "./system": "./src/system.ts",
@@ -64,8 +67,11 @@
     "./devices": "./src/devices.ts",
     "./remote-access": "./src/remote-access.ts",
     "./settings-copy": "./src/settings-copy.ts",
+    "./settings-sync": "./src/settings-sync.ts",
     "./own-view": "./src/own-view.ts",
-    "./project-join": "./src/project-join.ts"
+    "./project-join": "./src/project-join.ts",
+    "./patch": "./src/patch.ts",
+    "./peer-channel": "./src/peer-channel.ts"
   },
   "dependencies": {
     "zod": "4.6.7"

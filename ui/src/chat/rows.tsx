@@ -30,6 +30,7 @@ import { Markdown } from './Markdown.tsx';
 import { readParts, Snippet } from './Snippet.tsx';
 import { Stamp } from './Stamp.tsx';
 import { Wait } from '../Wait.tsx';
+import { OtherDevice } from '../devices/DeviceMark.tsx';
 import { commandMarks, MarkedText } from '../SlashMenu.tsx';
 
 const toolIcons: Record<string, IconName> = {
@@ -287,13 +288,16 @@ export function Interrupt({ item }: { item: ChatInterrupt }) {
 }
 
 export function Message({ item }: { item: ChatMessage }) {
+  const link = useSessionLink();
+  const name = <b className="font-semibold text-text">{oneLine(item.from)}</b>;
   return (
     <blockquote data-testid="message" data-find={item.id} className="ml-8 flex flex-col gap-1.5 border-l-2 border-acc bg-acc/5 px-3 py-2">
       <div className="flex items-center gap-2 text-[12.5px] text-muted">
         <Icon name="message" className="size-[13px] flex-none text-acc" />
         <span className="min-w-0 truncate">
-          Message from <b className="font-semibold text-text">{oneLine(item.from)}</b>
+          Message from {item.session === undefined ? name : <button type="button" data-testid="message-session" className="hover:underline" {...link(item.session)}>{name}</button>}
         </span>
+        {item.device !== undefined && <OtherDevice device={item.device} />}
       </div>
       <Markdown text={item.text} className="text-[13px]" />
     </blockquote>

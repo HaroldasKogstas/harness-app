@@ -132,7 +132,7 @@ Every Later item is built after v1 and before daily use. The next map charts the
 | A "This PC / All my PCs" switch for Usage and Cost: the Stats summed over the paired Devices. Not built in 0.6.0. | [#22](https://github.com/HaroldasKogstas/Harness/issues/22) point 13 | [search and stats](search-and-stats.md#later-seams) |
 | An import that adds the new Turns of a bundle to a Session that is already there, to move a Session between PCs and back | [#23](https://github.com/HaroldasKogstas/Harness/issues/23) | [sessions](sessions.md#later-seams) |
 | Move a Session to the Device where you sit. In 0.6.0, a Session runs on the Device that holds its Project files, and the other Devices control it in a remote Tab. | The user (2026-12-21) | [Devices](devices.md) |
-| A live sync of the settings between Devices. In 0.6.0, Copy settings copies the picked groups of another PC one time, with a preview and Undo. | The user (2026-12-21) | [Settings and keys](settings-and-keys.md) |
+| A live sync of the settings between Devices. Built after 0.8.1: a change of a setting of the work goes to each paired PC ([Same on all PCs](settings-and-keys.md#same-on-all-pcs)). | The user (2026-12-21) | [Settings and keys](settings-and-keys.md) |
 | A sync of the plugins between Devices | The user (2026-12-21) | [Devices](devices.md) |
 | Sessions that run on the phone itself, in a Project on the phone, that the PCs see | The user (2026-12-21) | [Android app](android-app.md) |
 | The Alerts of the other Devices in the list of the Inbox page. In 0.6.0, they play as Alerts and notifications only. | The user (2026-12-21) | [Device link](device-link.md#alerts-from-the-other-pcs) |

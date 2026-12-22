@@ -139,6 +139,7 @@ Sources: [#21](https://github.com/HaroldasKogstas/Harness/issues/21) points 3 to
   - The popup updates live. Esc and a click outside it close it.
   - The Inbox Extension gives the popup through the contract: a page button can have a preview ([Contract kinds](architecture.md#contract-kinds)).
 - No key opens the Inbox in v1 ([Key map](settings-and-keys.md#key-map)).
+- With another PC paired, the page, the preview, and the count hold the events of all PCs ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)).
 
 ### Header
 
@@ -190,7 +191,8 @@ A row click and a click on a Windows notification do the same thing.
 - "3 files +40 −2" opens that Turn diff in the Diff pane ([Diff pane](session-view.md#diff-pane)).
 - A right-click on a Session event opens the Session menu, plus "Mark as read" or "Mark as unread" ([Session menu](window.md#session-menu)). On a Limit row, the menu has only "Mark as read" or "Mark as unread".
 - A Limit event opens the Stats page ([Stats page](search-and-stats.md#stats-page)). While the Stats Extension is off, the click only marks it read.
-- A Harness event opens its place: the changelog of the new version, the Builds list, the Settings page, or the log.
+- A Harness event opens its place: the changelog of the new version, the Builds list, the Settings page, or the log. A Harness event of another PC opens the Harness of that PC, or the web page of the changelog.
+- An event of a Session of another PC opens the Session in a remote Tab. Its count of files is no link to the Diff pane: it opens the Session too.
 - **Keys:** Up and Down move in the rows, Home and End go to the first and the last row, Enter opens the row, and Ctrl+Enter opens it in a new Tab. Esc goes Back. The page has no text box, so Ctrl+F focuses the Project filter ([Key map](settings-and-keys.md#key-map)).
 
 ### Keep

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { colorEntry as paletteEntry, cssColor, defineUi, onFrame, type FitRowProps, type MenuEntry, type ModuleProps } from '@harness/extension-api';
+import { colorEntry as paletteEntry, cssColor, defineUi, drawSoon, onFrame, type FitRowProps, type MenuEntry, type ModuleProps } from '@harness/extension-api';
 import { drawChart, drawPulse, timeOf, valueAt, type PulseLine } from './draw.ts';
 import { drawGrid } from './grid.ts';
 import { shared, type Legend, type Overlap, type PulseView } from './shared.ts';
@@ -63,10 +63,11 @@ function useCanvas(lines: readonly PulseLine[], chart: boolean, overlap: Overlap
         stop = null;
       }
     };
-    draw();
+    const cancel = drawSoon(draw);
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => stop === null && draw()) : null;
     resize?.observe(element);
     return () => {
+      cancel();
       stop?.();
       resize?.disconnect();
     };
@@ -116,10 +117,13 @@ function GridCanvas() {
     const element = canvas.current;
     if (element === null) return;
     const draw = (): void => drawGrid(element);
-    draw();
+    const cancel = drawSoon(draw);
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(draw) : null;
     resize?.observe(element);
-    return () => resize?.disconnect();
+    return () => {
+      cancel();
+      resize?.disconnect();
+    };
   }, [scheme]);
   return <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 h-full w-full" />;
 }

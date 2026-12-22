@@ -3,10 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
-import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, PeerAlert, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
-import { resetTime } from '@harness/extension-api';
-import definition, { builtInSoundsIn, harnessRow, rowText, soundsFor, tables } from './server.ts';
-import { defaultFilters, muteForever, type Filters, type List } from './shared.ts';
+import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, PeerAlert, PeerAlertEnd, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
+import { alertText, resetTime } from '@harness/extension-api';
+import definition, { builtInSoundsIn, harnessRow, soundsFor, tables } from './server.ts';
+import { defaultFilters, muteForever, peerNotice, type Filters, type List } from './shared.ts';
 
 function memoryStore(): ExtensionStore {
   const db = new DatabaseSync(':memory:');
@@ -34,6 +34,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
   const marked: Array<[string, string]> = [];
   const sessionListeners = new Set<(event: SessionListEvent) => void>();
   const peerListeners = new Set<(alert: PeerAlert) => void>();
+  const endListeners = new Set<(end: PeerAlertEnd) => void>();
   const changesOf = vi.fn(async (sessionId: string) => (sessionId === 's1' ? { session: [], turns: [{ id: 'p1', index: 1, prompt: 'Go.', tools: [], files: [{ path: 'a.ts', hunks: [], added: 3, removed: 1, created: false, deleted: false, partial: false, subagent: false, binary: null }] }] } : null));
   let kept: unknown = null;
   const core = {
@@ -57,7 +58,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     away: { get: () => false, ...(options.lastInput === undefined ? {} : { lastInput: options.lastInput }) },
     changes: { of: changesOf },
     pageStates: { get: async () => kept, set: async (_page: string, value: unknown) => void (kept = value) },
-    peerAlerts: { subscribe: (listener: (alert: PeerAlert) => void) => (peerListeners.add(listener), () => peerListeners.delete(listener)) },
+    peerAlerts: { subscribe: (listener: (alert: PeerAlert) => void) => (peerListeners.add(listener), () => peerListeners.delete(listener)), subscribeEnds: (listener: (end: PeerAlertEnd) => void) => (endListeners.add(listener), () => endListeners.delete(listener)) },
   } as unknown as CoreServices;
   const half = await definition.setup({ name: 'inbox', core, store: options.store ?? memoryStore(), settings: { get: () => undefined as never, subscribe: () => () => {} }, changed });
   await vi.waitFor(() => expect(changed).toHaveBeenCalled());
@@ -71,6 +72,9 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     },
     peer(alert: PeerAlert) {
       for (const listener of peerListeners) listener(alert);
+    },
+    peerEnd(end: PeerAlertEnd) {
+      for (const listener of endListeners) listener(end);
     },
     async emit(...events: LiveEvent[]) {
       changed.mockClear();
@@ -673,6 +677,19 @@ test('an alert from another PC becomes one Alert that names the Device and the S
   expect(list).toEqual([expect.objectContaining({ kind: 'finished', sessionId: 'r1', project: 'demo', name: 'desk-pc: Fix the build', text: 'Finished', at, seen: false, unimportant: false, quiet: false, late: false, device: 'dddddddd-0000-4000-8000-000000000001' })]);
 });
 
+test('an alert from another PC shows its text, its end closes the notification as a look at the Session does, and the next alert opens a new one', async () => {
+  const inbox = await setup();
+  const device = 'dddddddd-0000-4000-8000-000000000001';
+  const alert: PeerAlert = { device, deviceName: 'desk-pc', id: 7, sessionId: 'r1', name: 'Fix the build', project: 'demo', kind: 'question', at: Date.now(), seen: false, text: 'Which build do you want?' };
+  inbox.peer(alert);
+  expect(await inbox.half.data.alerts()).toEqual([expect.objectContaining({ text: 'Which build do you want?' })]);
+  expect(await inbox.half.data.viewing()).toEqual([]);
+  inbox.peerEnd({ device, sessionId: 'r1' });
+  expect(await inbox.half.data.viewing()).toEqual([peerNotice(device, 'r1')]);
+  inbox.peer({ ...alert, id: 8 });
+  expect(await inbox.half.data.viewing()).toEqual([]);
+});
+
 test('each run of the Inbox gives its Alerts its own run mark, so the page knows the counts start again', async () => {
   const store = memoryStore();
   const first = await setup({ store });
@@ -821,12 +838,12 @@ test('a forecast makes one event for its Limit window also when the reset time m
 test('a row text has no Markdown marks, keeps a command as typed, shows the Prompt of a turn with no reply text, and names no old day as today', () => {
   const at = new Date(2026, 4, 11, 9).getTime();
   const later = new Date(2026, 4, 14, 9).getTime();
-  expect(rowText('finished', '**Done.** See `a.ts`. · 1 task runs', at, 'Go.', at)).toBe('Done. See a.ts. · 1 task runs');
-  expect(rowText('finished', 'Finished · 2 tasks run', at, '**Fix** the build', at)).toBe('Finished: Fix the build · 2 tasks run');
-  expect(rowText('finished', '```', at, undefined, at)).toBe('Finished');
-  expect(rowText('permission', 'Bash: rm **/a_b_c/*.log', at, undefined, at)).toBe('Bash: rm **/a_b_c/*.log');
-  expect(rowText('error', '[ede_diagnostic] result_type=user stop_reason=null', at, undefined, at)).toBe('The Engine stopped the turn and gave no reason.');
-  expect(rowText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, at)).toBe('Weekly limit reached · resets today 14:05');
-  expect(rowText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, later)).toBe('Weekly limit reached · resets 14:05');
-  expect(rowText('forecast', 'Weekly limit: at this pace you reach it tomorrow 02:20', at, undefined, later)).toBe('Weekly limit: at this pace you reach it 12 May 02:20');
+  expect(alertText('finished', '**Done.** See `a.ts`. · 1 task runs', at, 'Go.', at)).toBe('Done. See a.ts. · 1 task runs');
+  expect(alertText('finished', 'Finished · 2 tasks run', at, '**Fix** the build', at)).toBe('Finished: Fix the build · 2 tasks run');
+  expect(alertText('finished', '```', at, undefined, at)).toBe('Finished');
+  expect(alertText('permission', 'Bash: rm **/a_b_c/*.log', at, undefined, at)).toBe('Bash: rm **/a_b_c/*.log');
+  expect(alertText('error', '[ede_diagnostic] result_type=user stop_reason=null', at, undefined, at)).toBe('The Engine stopped the turn and gave no reason.');
+  expect(alertText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, at)).toBe('Weekly limit reached · resets today 14:05');
+  expect(alertText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, later)).toBe('Weekly limit reached · resets 14:05');
+  expect(alertText('forecast', 'Weekly limit: at this pace you reach it tomorrow 02:20', at, undefined, later)).toBe('Weekly limit: at this pace you reach it 12 May 02:20');
 });

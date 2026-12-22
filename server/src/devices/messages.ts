@@ -1,5 +1,5 @@
 import type { ServerMessage } from '@harness/protocol';
-import { deviceColor, DeviceHello, devicePublicPort, deviceProtocol, distrustText, sharesFor, showCode, TicketAnswer, type DeviceClientMessage, type DevicesView, type DeviceSummary, type DeviceView, type TailnetView } from '@harness/protocol/devices';
+import { deviceColor, DeviceHello, devicePublicPort, deviceProtocol, distrustText, shareClasses, sharesFor, showCode, terminalWindow, TicketAnswer, type DeviceClientMessage, type DevicesView, type DeviceSummary, type DeviceView, type TailnetView } from '@harness/protocol/devices';
 import type { PhoneSharing } from '@harness/protocol/phone-files';
 import type { Settings } from '@harness/protocol/settings';
 import type { Devices } from './devices.ts';
@@ -12,7 +12,7 @@ import type { Device } from './trust.ts';
 
 export type DeviceSettings = { current(): Settings; change(values: Partial<Settings>): boolean };
 
-export type PeerFacts = (deviceId: string) => { online?: boolean; sessions?: number; lastSeen?: number | null; trustsThis?: boolean; controls?: boolean; files?: PhoneSharing };
+export type PeerFacts = (deviceId: string) => { online?: boolean; sessions?: number; lastSeen?: number | null; trustsThis?: boolean; controls?: boolean; agents?: boolean; terminals?: boolean; files?: PhoneSharing };
 
 export type DeviceMessages = {
   view(): DevicesView;
@@ -85,6 +85,8 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
       sessions: facts.sessions ?? 0,
       trustsThis: facts.trustsThis ?? true,
       ...(facts.controls === undefined ? {} : { controls: facts.controls }),
+      ...(facts.terminals === undefined ? {} : { terminals: facts.terminals }),
+      ...(facts.agents === undefined ? {} : { agents: facts.agents }),
       ...(facts.files === undefined ? {} : { files: facts.files }),
     };
   }
@@ -146,12 +148,12 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
     const viewer = context.remote?.view().viewer;
     const hostOrigin = viewer === undefined ? `http://127.0.0.1:${context.enginePort}` : devices.origin();
     if (viewer !== undefined && viewer === target.deviceId) return { url: null, error: 'This is the PC of the window.' };
-    const name = message.view === 'session' && message.session !== undefined ? `s-${message.session}` : message.view === 'page' && message.page !== undefined ? `p-${message.page}${message.form === undefined ? '' : `-${message.form}`}` : 'window';
+    const name = message.view === 'session' && message.session !== undefined ? `s-${message.session}` : message.view === 'page' && message.terminal !== undefined ? terminalWindow(message.terminal) : message.view === 'page' && message.page !== undefined ? `p-${message.page}${message.form === undefined ? '' : `-${message.form}`}` : 'window';
     let answer: Response;
     try {
       answer = await devices.signer().signedFetch(target, 'POST', '/device/ticket', { window: name.slice(0, 80), hostOrigin, ...(viewer === undefined ? {} : { onBehalfOf: viewer }) });
     } catch (error) {
-      return { url: null, error: noAnswer(error) ? noAnswerText : `${target.name} did not answer: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown fault'}` };
+      return { url: null, error: noAnswer(error) ? noAnswerText(target.name) : `${target.name} did not answer: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown fault'}` };
     }
     const text = await limitedText(answer, 8192).catch(() => null);
     let body: unknown = null;
@@ -165,7 +167,7 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
       const error = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error.slice(0, 300) : `${target.name} refused the remote window.`;
       return { url: null, error: answer.status === 403 && error === notTrustedText ? distrustText(target.name) : error };
     }
-    const next = new URLSearchParams({ remote: '1', window: parsed.data.window, view: message.view, ...(message.session === undefined ? {} : { session: message.session }), ...(message.page === undefined ? {} : { page: message.page }), ...(message.folder === undefined ? {} : { folder: message.folder }), ...(message.place === undefined ? {} : { place: message.place }), ...(message.fresh === true ? { fresh: '1' } : {}), ...(message.form === undefined ? {} : { form: message.form }) });
+    const next = new URLSearchParams({ remote: '1', window: parsed.data.window, view: message.view, ...(message.session === undefined ? {} : { session: message.session }), ...(message.at === undefined ? {} : { at: message.at }), ...(message.page === undefined ? {} : { page: message.page }), ...(message.folder === undefined ? {} : { folder: message.folder }), ...(message.place === undefined ? {} : { place: message.place }), ...(message.fresh === true ? { fresh: '1' } : {}), ...(message.form === undefined ? {} : { form: message.form }), ...(message.terminal === undefined ? {} : { terminal: message.terminal }) });
     const enter = new URL('/device/enter', target.origin);
     enter.search = new URLSearchParams({ ticket: parsed.data.ticket, next: `/?${next.toString()}` }).toString();
     return { url: enter.toString(), error: null };
@@ -204,7 +206,7 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
           return result(message.id, joined.ok ? null : joined.error);
         }
         case 'device-approve': {
-          if (context.remote !== undefined && !Object.values(context.remote.shares()).every(Boolean)) return result(message.id, `Approve it on ${devices.card().name} itself.`);
+          if (context.remote !== undefined && !shareClasses.every((share) => share === 'agents' || context.remote?.shares()[share] === true)) return result(message.id, `Approve it on ${devices.card().name} itself.`);
           const device = devices.trust.get(message.deviceId);
           if (device?.state !== 'pending') return result(message.id, 'Only a Device that waits for approval can be approved.');
           devices.trust.setState(message.deviceId, 'trusted');
@@ -231,6 +233,9 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
         }
         case 'device-places':
           send({ type: 'device-places-result', id: message.id, ...(context.remote !== undefined || options.places === undefined ? { state: 'off', git: false, places: [] } : await options.places.ask(message.device, message.folder)) });
+          return;
+        case 'peer-send':
+        case 'agent-call':
           return;
         case 'open-remote':
           if (secondHop(context.remote)) send({ type: 'remote-refused', kind: message.type, share: 'never', text: oneHopText });

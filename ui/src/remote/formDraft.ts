@@ -28,6 +28,18 @@ export function typedInto(draft: Draft, typed: string): Draft {
   return { parts: [...draft.parts, text(typed)], cursor: at + typed.length };
 }
 
+type TypedText = Pick<DraftMessage<'harness-host-typed', HostMessage>, 'text' | 'rest'>;
+
+export function typedTaker(): (draft: Draft, message: TypedText) => Draft {
+  let end: number | null = null;
+  return (draft, { text, rest }) => {
+    const at = rest === true && end !== null ? Math.min(end, draft.cursor) : draft.cursor;
+    const put = typedInto({ ...draft, cursor: at }, text);
+    end = put.cursor;
+    return { ...put, cursor: put.cursor + draft.cursor - at };
+  };
+}
+
 const newKey = (): string => crypto.randomUUID().replaceAll('-', '');
 
 const signOf = (file: Pick<FilePart, 'name' | 'size'>): string => `${file.size}:${file.name}`;
@@ -186,6 +198,7 @@ export function createFormFrame(options: { current(): Draft | null; set(draft: D
   let failed: LeftFile[] = [];
   let host: FrameDraft | null = null;
   let active = false;
+  const typedOf = typedTaker();
   let sent = false;
   let count = 0;
   let base = readKept(options.store.get()).base;
@@ -300,7 +313,9 @@ export function createFormFrame(options: { current(): Draft | null; set(draft: D
         apply();
       } else if (message.type === 'harness-host-typed') {
         const own = options.current();
-        if (active && own !== null) options.set(typedInto(own, message.text));
+        if (!active || own === null) return;
+        const next = typedOf(own, message);
+        if (message.text !== '') options.set(next);
       } else if (message.type === 'harness-host-file') {
         if (host !== null) early.set(message.key, message.data);
         else arrived(message.key, message.data);

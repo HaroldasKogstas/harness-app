@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { colorEntry, cssColor, defineUi, onFrame, seriesOf, shownNetworks, type MenuEntry, type ModuleProps, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample } from '@harness/extension-api';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { colorEntry, colorsVersion, cssColor, defineUi, drawSoon, onColors, onFrame, seriesOf, shownNetworks, type MenuEntry, type ModuleProps, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample } from '@harness/extension-api';
 import { coreBar, coreCell, evenColumns, drawCores, drawGraph, drawGrid, drawScale, type Graph, type GraphLine, type Scale } from './draw.ts';
 import { formatBytes, formatCount, formatDuration, formatGiB, formatPercent, formatRate, formatRates, formatSpeed, niceTop, shortRate, shortRates } from './format.ts';
 import { appendSample, highest, lastOf } from './series.ts';
@@ -88,11 +88,12 @@ function useLoop(canvas: RefObject<HTMLCanvasElement | null>, draw: (element: HT
     const lag = series.step * 1.5;
     const still = Date.now() - lag;
     const paint = (): void => draw(element, reduced ? still : Date.now() - lag);
-    paint();
+    const cancel = drawSoon(paint);
     const stop = reduced ? undefined : onFrame(paint, range / Math.max(1, Math.min(steps, element.clientWidth)));
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(paint) : null;
     resize?.observe(element);
     return () => {
+      cancel();
       stop?.();
       resize?.disconnect();
     };
@@ -119,15 +120,19 @@ function GraphCanvas({ graph, className, label, steps }: { graph: Graph; classNa
 function StillCanvas({ scale, draw: paint, id }: { scale: Scale; draw(canvas: HTMLCanvasElement, scale: Scale): void; id: string }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const { top, short, bottom, span, font } = scale;
+  const scheme = useSyncExternalStore(onColors, colorsVersion);
   useEffect(() => {
     const element = canvas.current;
     if (element === null) return;
     const draw = (): void => paint(element, { top, short, bottom, span, font });
-    draw();
+    const cancel = drawSoon(draw);
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(draw) : null;
     resize?.observe(element);
-    return () => resize?.disconnect();
-  }, [top, short, bottom, span, font, paint]);
+    return () => {
+      cancel();
+      resize?.disconnect();
+    };
+  }, [top, short, bottom, span, font, paint, scheme]);
   return <canvas ref={canvas} aria-hidden="true" data-testid={id} className="absolute inset-0 h-full w-full" />;
 }
 
@@ -845,7 +850,7 @@ export default defineUi(shared, (api) => {
   return {
     modules: [
       ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: part, place: 'status-line' as const, title: titles[part], component: bottom(part), menu: () => viewEntries('bottom', part) })),
-      ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: `${part}-panel`, place: 'rail' as const, title: titles[part], component: panels[part], header: header(part) })),
+      ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: `${part}-panel`, place: 'rail' as const, title: titles[part], component: panels[part], header: header(part), ofPc: true as const })),
     ],
     settings: { title: 'System monitor', group: 'panels', names: parts.map(colorTitle), component: SystemSettings },
   };

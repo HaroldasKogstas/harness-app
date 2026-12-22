@@ -17,7 +17,7 @@ export const Row = z.object({
 
 export type Row = z.infer<typeof Row>;
 
-export const Filters = z.object({ all: z.boolean(), offProjects: z.array(z.string()), noProjects: z.boolean(), date: DateRangeSchema });
+export const Filters = z.object({ all: z.boolean(), offProjects: z.array(z.string()), noProjects: z.boolean(), date: DateRangeSchema, device: z.string().max(100).optional() });
 
 export type Filters = z.infer<typeof Filters>;
 

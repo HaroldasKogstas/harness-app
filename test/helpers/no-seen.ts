@@ -14,7 +14,7 @@ export const noSeen: { away: Away; marks: Marks; search: Search; prompts: CoreSe
   claude: { ask: () => ({ done: Promise.resolve({ error: 'No Claude in this test.' }), cancel: () => {} }) },
   agentSearch: { find: () => ({ done: Promise.resolve({ error: 'No Claude in this test.' }), cancel: () => {} }) },
   system: { state: () => ({ sample: null, error: 'No system sampler in this test.' }), history: async () => ({ start: 0, step: 1000, values: {}, counts: {} }), subscribe: () => () => {} },
-  peerAlerts: { subscribe: () => () => {} },
+  peerAlerts: { subscribe: () => () => {}, subscribeEnds: () => () => {} },
   worktrees: { folders: async () => [], made: async () => [] },
   harnessData: { sizes: async () => [] },
   folderSizes: { walk: async () => [] },

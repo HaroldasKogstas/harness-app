@@ -48,6 +48,7 @@ import { callEach } from './listeners.ts';
 import { targetOf, waitText } from './wait-text.ts';
 import { harnessServerName } from './agent-tools.ts';
 import { noSideQuestions } from '@harness/protocol/side-chat';
+import { agentOrigin, readAgentMessage } from '@harness/protocol/agent-message';
 import { withNote } from '@harness/protocol/directives';
 import { SideRefused, type SideAnswer, type SidePair } from './side-chat.ts';
 
@@ -123,11 +124,13 @@ export type SessionOptions = {
   states: (sessionId: string) => HarnessStateInput;
   onShell?: (sessionId: string, command: string, cwd: string) => void;
   promptNote?: (sessionId: string, text: string) => string | null;
+  toolTarget?: (tool: string, input: Record<string, unknown>) => string | null;
 };
 
 export type Session = {
   id: string;
   view(): SessionView;
+  nextMode(): string | undefined;
   send(parts: readonly DraftPart[], from?: 'harness' | 'steer', id?: string): boolean;
   sending(): SendingPrompt[];
   queue(uuid: string, parts: readonly DraftPart[], priority: 'next' | 'now'): boolean;
@@ -136,7 +139,7 @@ export type Session = {
   interrupt(): void;
   answer(id: string, answer: WaitAnswer): boolean;
   mode(mode: PermissionMode): void;
-  change(change: SessionLaunch): void;
+  change(change: SessionLaunch): Promise<string | null>;
   compactStart(): CompactWindow | null;
   usage(): Promise<ContextUsage | null>;
   busy(): boolean;
@@ -166,6 +169,12 @@ export const engineSources = (plugin: string | undefined): Pick<Options, 'plugin
   ...(plugin === undefined ? {} : { plugins: [{ type: 'local', path: plugin }], pluginDelivery: 'initialize' }),
   settingSources: ['user', 'project', 'local'],
 });
+
+export function untoldOf(message: unknown): string | null {
+  const { type, subtype, state, command_uuid: command, message_uuid: held } = message as Record<string, unknown>;
+  if (type === 'command_lifecycle' && state === 'refused') return typeof command === 'string' ? command : null;
+  return type === 'system' && subtype === 'peer_message_hold' && (state === 'held' || state === 'dropped') && typeof held === 'string' ? held : null;
+}
 
 export const stuckMs = 10_000;
 
@@ -303,6 +312,7 @@ export function createSession(options: SessionOptions): Session {
   let engineRunning = false;
   let wakeUntil = 0;
   let steeredUntil = 0;
+  let agentTurn: string | null = null;
   const taskFacts = new Map<string, { kind: TaskKind; name: string; lastTool: string | null; summary: string | null; toolUseId?: string }>();
   let runningTasks: string[] = [];
   let finishedTasks: FinishedTask[] = [];
@@ -485,6 +495,14 @@ export function createSession(options: SessionOptions): Session {
     options.onTurnEdge(sessionId, 'end');
   }
 
+  function turnedDown(uuid: string): void {
+    cancelAsync(uuid);
+    untaken.delete(uuid);
+    if (uuid === agentTurn && view.state === 'running') finish('stopped', '');
+  }
+
+  const cancelAsync = (uuid: string): void => void spawned?.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } })}\n`);
+
   function toolsEnded(): void {
     steeredUntil = 0;
     options.onTurnEdge(sessionId, 'tools');
@@ -502,6 +520,8 @@ export function createSession(options: SessionOptions): Session {
   function handle(message: SDKMessage): void {
     if (view.state === 'stopped') return;
     options.onMessage?.(sessionId, message);
+    const untold = untoldOf(message);
+    if (untold !== null) turnedDown(untold);
     if ((message.type === 'stream_event' || message.type === 'assistant') && message.parent_tool_use_id === null && view.state !== 'running') begin('');
     setLive(nextLive(live, message, options.cwd));
     if (message.type === 'assistant' || (message.type === 'stream_event' && message.event.type === 'message_start')) if (message.parent_tool_use_id === null) settle([...sending.values()].flatMap((prompt) => (prompt.steer === true ? [] : [prompt.id])));
@@ -628,7 +648,7 @@ export function createSession(options: SessionOptions): Session {
             return result;
           };
           options.records.tool(sessionId, toolUseID, 'waits');
-          if (toolWaitKind(tool) === null) return hold({ kind: 'permission', id: toolUseID, tool, target: targetOf(input), input, reason: reason ?? null }, card, signal, stopped, answer);
+          if (toolWaitKind(tool) === null) return hold({ kind: 'permission', id: toolUseID, tool, target: options.toolTarget?.(tool, input) ?? targetOf(input), input, reason: reason ?? null }, card, signal, stopped, answer);
           if (toolWaitKind(tool) === 'plan') return hold({ kind: 'plan', id: toolUseID, plan: planOf(input, view.turns.at(-1)?.reply ?? ''), file: text(input.planFilePath) || null }, card, signal, stopped, answer);
           if (toolWaitKind(tool) === 'question') return hold({ kind: 'question', id: toolUseID, questions: questionsOf(input), at: options.askedAt?.(sessionId, toolUseID) ?? new Date().toISOString() }, card, signal, stopped, answer);
           return new Promise((resolve) =>
@@ -704,7 +724,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   function sent(pushed: boolean, text: string, uuid: string): boolean {
-    if (pushed) state.sent(firstLine(text), uuid);
+    if (pushed && readAgentMessage(text) === null) state.sent(firstLine(text), uuid);
     return pushed;
   }
 
@@ -712,6 +732,8 @@ export function createSession(options: SessionOptions): Session {
     const text = draftText(parts);
     if (ended || view.state === 'stopped' || (view.state === 'running' && priority === null)) return false;
     const idle = view.state !== 'running';
+    const agent = readAgentMessage(text);
+    const unsigned = harness || agent !== null;
     if (!query) {
       prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: text }, shouldQuery: false } as SDKUserMessage);
       wake?.();
@@ -719,17 +741,18 @@ export function createSession(options: SessionOptions): Session {
       return true;
     }
     if (idle && startMode !== undefined && view.mode !== undefined && view.mode !== startMode && view.mode !== 'plan') quiet(engine?.setPermissionMode(startMode));
-    if (!harness) options.sentPrompts.record(sessionId, uuid, parts);
+    if (!unsigned) options.sentPrompts.record(sessionId, uuid, parts);
+    if (idle) agentTurn = agent === null ? null : uuid;
     if (idle) begin(text);
     else steeredUntil = Infinity;
     const typedModel = /^\/model\s+(\S+)$/.exec(text.trim())?.[1];
     if (typedModel !== undefined) options.onModel?.(sessionId, typedModel);
-    untaken.set(uuid, { parts, back });
-    if (!harness && !appended.has(uuid)) sending.set(uuid, { id: uuid, parts, at: Date.now(), ...(priority === null ? {} : { steer: true as const }) });
+    untaken.set(uuid, { parts, back: back && !unsigned });
+    if (!unsigned && !appended.has(uuid)) sending.set(uuid, { id: uuid, parts, at: Date.now(), ...(priority === null ? {} : { steer: true as const }) });
     const pastes = parts.flatMap((part) => (part.kind === 'paste' ? [part.text] : []));
-    const steer = priority === 'now' ? { priority, origin: { kind: 'human' } } : priority === 'next' ? { priority } : {};
-    const note = harness ? null : (options.promptNote?.(sessionId, text) ?? null);
-    prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: contentOf(note === null ? text : withNote(text, note), parts) }, inline_pastes: pastes, ...steer } as SDKUserMessage);
+    const steer = priority === 'now' ? { priority, ...(unsigned ? {} : { origin: { kind: 'human' } }) } : priority === 'next' ? { priority } : {};
+    const note = unsigned ? null : (options.promptNote?.(sessionId, text) ?? null);
+    prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: contentOf(note === null ? text : withNote(text, note), parts) }, inline_pastes: pastes, ...steer, ...(agent === null ? {} : { origin: agentOrigin(agent) }) } as SDKUserMessage);
     wake?.();
     callEach(liveListeners, []);
     if (running === undefined) {
@@ -753,6 +776,7 @@ export function createSession(options: SessionOptions): Session {
   return {
     id: sessionId,
     view: () => view,
+    nextMode: () => (view.state !== 'running' && startMode !== undefined && view.mode !== 'plan' ? startMode : view.mode),
     send(parts, from, id) {
       const text = draftText(parts);
       if (from === 'harness') return push(randomUUID(), parts, null, true, true);
@@ -780,7 +804,7 @@ export function createSession(options: SessionOptions): Session {
         settle([uuid], 0);
         return;
       }
-      spawned?.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } })}\n`);
+      cancelAsync(uuid);
     },
     answer(id, answer) {
       const item = pending.get(id);
@@ -797,17 +821,26 @@ export function createSession(options: SessionOptions): Session {
         asked(change.permissionMode);
         quiet(engine?.setPermissionMode(change.permissionMode));
       }
-      if (change.model != null) {
-        const set = engine?.setModel(change.model);
-        quiet(options.onContextUsage === undefined ? set : set?.then(readUsage));
-        options.onModel?.(sessionId, change.model);
-      }
+      const { model } = change;
+      const set = model == null ? undefined : engine?.setModel(model);
+      if (options.onContextUsage !== undefined) quiet(set?.then(readUsage));
+      const refused = Promise.resolve(set).then(
+        () => {
+          if (model != null) options.onModel?.(sessionId, model);
+          return null;
+        },
+        (error: unknown) => {
+          const text = error instanceof Error ? error.message : String(error);
+          return !ended && /\bmodel\b/i.test(text) ? text : null;
+        },
+      );
       if (change.effort != null) quiet(engine?.applyFlagSettings({ effortLevel: change.effort }));
       if (change.additionalDirectories !== undefined) {
         directories = change.additionalDirectories;
         quiet(engine?.applyFlagSettings({ permissions: { additionalDirectories: change.additionalDirectories } }));
       }
       if (change.fastMode !== undefined) quiet(engine?.applyFlagSettings({ fastMode: change.fastMode }));
+      return refused;
     },
     compactStart: () => (ended || engine === undefined ? null : started),
     async usage() {

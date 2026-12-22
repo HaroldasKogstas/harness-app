@@ -1,4 +1,4 @@
-import { createContext, use, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
+import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { z, type ExtensionAbout, type ChatHeaderItemSpec, type ChatStripItemSpec, type ChatTask, type PaneSpec, type TurnEndItemSpec, type NewSessionActionSpec, type ChatRendererSpec, type CommandInput, type CommandSpec, type MenuSpec, type MenuEntry, type ModuleOption, type MuteRequest, type ModulePlace as Place, type ModuleProps, type ModuleSize, type PageProps, type RailPartSpec, type SettingsSectionSpec, type UiApi, type UiDefinition } from '@harness/extension-api';
 import { AudioPlayer } from './chat/AudioPlayer.tsx';
 import { openImages } from './chat/previews.tsx';
@@ -25,8 +25,9 @@ import type { MenuItem as SessionMenuItem } from './sessionMenu.ts';
 import { DateFilter, ProjectFilter } from './filters.tsx';
 import { Checkbox, DateField, Radio, Range, Select, Switch } from './controls.tsx';
 import { ColorPicker } from './ColorPicker.tsx';
-import { SettingRow } from './SettingRow.tsx';
+import { SettingOwner, SettingRow } from './SettingRow.tsx';
 import { useLayoutMode } from './compact/mode.ts';
+import { SightOf } from './shown.tsx';
 import { SortHeader, SortMenu, useListSort } from './sortable.tsx';
 import { DeleteConfirm } from './DeleteConfirm.tsx';
 import { useSyncedState } from './synced.ts';
@@ -43,8 +44,11 @@ import { useDrag, useFlip } from './drag.ts';
 import { useInside, zoomOf } from './float.ts';
 import { DevicesGlyph } from './devices/icons.tsx';
 import { devicesPage } from './devices/state.ts';
-import { DeviceBadge, usePeerPcs } from './devices/DeviceMark.tsx';
-import { isRefusal, showsExtension, showsKind } from './remote/access.ts';
+import { DeviceBadge, HomeBadge, usePeerCount, usePeerPcs, usePeerProjects, useThisPc } from './devices/DeviceMark.tsx';
+import { checkedUpdate, DeviceFilter, DeviceLines, usePeerCall, usePeerData } from './devices/peerHooks.tsx';
+import type { PeerData } from './devices/peerData.ts';
+import { parsePeerKey } from './devices/sidebar.ts';
+import { isRefusal, showsAction, showsExtension, showsKind } from './remote/access.ts';
 import { ownView } from './remote/ownView.ts';
 import { appendLeaf, barAt, barColumns, columnOf as columnPathOf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setBar, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
 
@@ -73,7 +77,7 @@ export const SpellCheck = createContext(true);
 export const noSettings: SettingsLink = { get: () => ({}), subscribe: () => () => {}, set: () => {} };
 
 export type Extensions = {
-  modules: ReadonlyArray<{ id: string; extension: string; place: Place; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] }>;
+  modules: ReadonlyArray<{ id: string; extension: string; place: Place; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; ofPc?: true; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] }>;
   pages: ReadonlyArray<{ id: string; extension: string; title: string; component: ComponentType<PageProps>; label?(state: unknown): string | null; button: boolean; useCount?: () => unknown; preview?: ComponentType<{ onClose(): void }>; keyContext?: Exclude<KeyContext, 'Whole window'>; icon?: AppIcon }>;
   commands: ReadonlyArray<Omit<CommandSpec, 'run'> & { extension: string }>;
   runCommand(name: string, input?: CommandInput): Promise<boolean>;
@@ -205,6 +209,10 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
 
 export const DataUse = createContext<((extension: string, data: string, session: boolean) => void) | null>(null);
 
+const never = (): boolean => false;
+
+const anyValue = z.unknown();
+
 function plainFailure(error: unknown): never {
   throw new Error(messageOf(error).replace(/^The action \S+ failed: /, ''), { cause: error });
 }
@@ -222,13 +230,23 @@ function useExtensionData(link: ExtensionLink, extension: string, data: string, 
   return update?.value;
 }
 
+function fitting(schema: z.ZodType, value: unknown): unknown {
+  const parsed = schema.safeParse(value);
+  return parsed.success ? parsed.data : schema.safeParse(null).success ? null : undefined;
+}
+
+function usePeerChecked(schema: z.ZodType, sessionId: string | null | undefined, value: unknown): unknown {
+  const away = sessionId != null && parsePeerKey(sessionId) !== null;
+  return useMemo(() => (away && value !== undefined ? fitting(schema, value) : value), [away, schema, value]);
+}
+
 function isDefinition(value: unknown): value is UiDefinition {
   return typeof value === 'object' && value !== null && typeof (value as UiDefinition).setup === 'function';
 }
 
 export async function loadExtensions(
   entries: readonly UiExtensionEntry[],
-  options: { off: readonly string[]; link: ExtensionLink; openPage: UiApi['openPage']; openTerminalTab?: UiApi['openTerminalTab']; openSession: UiApi['openSession']; openSessionMenu: UiApi['openSessionMenu']; openRemoteSession?: UiApi['openRemoteSession']; openNewSessionPage: UiApi['openNewSessionPage']; fork: UiApi['fork']; notice: UiApi['notice']; settings: SettingsLink; openSettings(section: string): void; runDialog: UiApi['runDialog']; showRail: UiApi['showRail']; send?: UiApi['send']; openRemote?: UiApi['openRemote']; openRewind?: UiApi['openRewind']; openPane?: UiApi['openPane']; closePane?: UiApi['closePane']; paneOf?: UiApi['paneOf']; setMuted?(until: number | null): void; openPath: UiApi['openPath']; showInExplorer: UiApi['showInExplorer']; renameSession: UiApi['renameSession']; attachMention: UiApi['attachMention']; openPathMenu: UiApi['openPathMenu']; report(problem: string): void },
+  options: { off: readonly string[]; link: ExtensionLink; peerData?: PeerData; openPage: UiApi['openPage']; openTerminalTab?: UiApi['openTerminalTab']; openSession: UiApi['openSession']; openSessionMenu: UiApi['openSessionMenu']; openRemoteSession?: UiApi['openRemoteSession']; openRemotePage?: UiApi['openRemotePage']; openNewSessionPage: UiApi['openNewSessionPage']; fork: UiApi['fork']; notice: UiApi['notice']; settings: SettingsLink; openSettings(section: string): void; runDialog: UiApi['runDialog']; showRail: UiApi['showRail']; send?: UiApi['send']; openRemote?: UiApi['openRemote']; openRewind?: UiApi['openRewind']; openPane?: UiApi['openPane']; closePane?: UiApi['closePane']; paneOf?: UiApi['paneOf']; setMuted?(until: number | null): void; openPath: UiApi['openPath']; showInExplorer: UiApi['showInExplorer']; renameSession: UiApi['renameSession']; attachMention: UiApi['attachMention']; openPathMenu: UiApi['openPathMenu']; runAway?(command: string, session: string): boolean; report(problem: string): void },
 ): Promise<Extensions> {
   const modules: Extensions['modules'][number][] = [];
   const pages: Extensions['pages'][number][] = [];
@@ -240,6 +258,7 @@ export async function loadExtensions(
   async function runCommand(name: string, input: CommandInput = {}): Promise<boolean> {
     const run = runs.get(name);
     if (run === undefined) return false;
+    if (input.sessionId !== undefined && options.runAway?.(name, input.sessionId) === true) return true;
     try {
       await run(input);
     } catch (error) {
@@ -255,10 +274,21 @@ export async function loadExtensions(
         try {
           const definition = ((await entry.load()) as { default?: unknown }).default;
           if (!isDefinition(definition)) throw new Error('ui.tsx has no default export from defineUi.');
+          const schemaOf = (action: string): z.ZodType => definition.shared.actions?.[action]?.output ?? z.unknown();
           const api: UiApi = {
             name: entry.name,
-            call: (action, input) => options.link.call(entry.name, action, input).catch(plainFailure) as never,
-            useData: (data, ...session) => useExtensionData(options.link, entry.name, data, session[0], session.length > 0) as never,
+            call: (action, input, on = {}) => {
+              if (on.device == null) return options.link.call(entry.name, action, input).catch(plainFailure) as never;
+              const output = options.peerData?.call(on.device, entry.name, action, input) ?? Promise.reject(new Error('This window reaches no other PC.'));
+              return output.then((value) => {
+                const checked = checkedUpdate(schemaOf(action), { value }, 'The other PC');
+                if (checked.error !== undefined) throw new Error(checked.error);
+                return checked.value;
+              }).catch(plainFailure) as never;
+            },
+            usePeerData: (data, peers, key) => usePeerData(options.peerData, entry.name, data, definition.shared.data?.[data]?.schema ?? z.unknown(), peers, typeof key === 'function' ? key : () => key) as never,
+            usePeerCall: (action, peers, input, round = () => 0) => usePeerCall(options.peerData, entry.name, action, schemaOf(action), peers, input, round) as never,
+            useData: (data, ...session) => usePeerChecked(definition.shared.data?.[data]?.schema ?? anyValue, session[0], useExtensionData(options.link, entry.name, data, session[0], session.length > 0)) as never,
             runCommand,
             hasCommand: (name) => runs.has(name),
             playSound: (file, volume) => bridge()?.playSound?.(file, volume) ?? Promise.resolve(false),
@@ -285,8 +315,13 @@ export async function loadExtensions(
             openSessionMenu: options.openSessionMenu,
             openRemote: options.openRemote ?? (() => {}),
             openRemoteSession: options.openRemoteSession ?? (() => {}),
+            openRemotePage: options.openRemotePage ?? (() => {}),
             usePeerDevices: usePeerPcs,
+            useThisPc,
+            usePeerProjects,
             DeviceIcon: DeviceBadge,
+            DeviceFilter,
+            DeviceLines,
             openNewSessionPage: options.openNewSessionPage,
             fork: options.fork,
             renameSession: options.renameSession,
@@ -315,6 +350,7 @@ export async function loadExtensions(
             openPath: options.openPath,
             showInExplorer: options.showInExplorer,
             opensPaths: () => showsKind('path-action'),
+            canCall: (action) => showsAction(entry.name, action),
             useSearchBox,
             useSpellCheck: () => use(SpellCheck),
             usePopup,
@@ -367,13 +403,22 @@ export async function loadExtensions(
             pages: (half.pages ?? []).map(({ button, ...page }) => {
               const count = button?.count;
               const preview = button?.preview;
+              const peerCount = button?.peerCount;
               return {
                 ...page,
                 id: `${entry.name}.${page.id}`,
                 extension: entry.name,
                 button: button !== undefined,
                 ...(preview === undefined ? {} : { preview }),
-                ...(count === undefined ? {} : { useCount: () => useExtensionData(options.link, entry.name, count, undefined, false) }),
+                ...(count === undefined
+                  ? {}
+                  : {
+                      useCount: () => {
+                        const others = usePeerCount(peerCount ?? never);
+                        const own = useExtensionData(options.link, entry.name, count, undefined, false);
+                        return typeof own === 'number' ? own + others : own;
+                      },
+                    }),
               };
             }),
           };
@@ -746,7 +791,9 @@ export function TopSettingsButton({ open, onOpen }: { open: boolean; onOpen(id: 
 export function ExtensionSection({ section }: { section: Extensions['settingsSections'][number] }) {
   return (
     <Boundary fallback={(error) => <ExtensionError extension={section.extension} error={error} />}>
-      <section.component />
+      <SettingOwner value={section.extension}>
+        <section.component />
+      </SettingOwner>
     </Boundary>
   );
 }
@@ -1337,7 +1384,11 @@ export function RailPlace({
       const room = part.height;
       const fit = (height: number): number => (room === undefined ? height : Math.min(room.max, Math.max(room.min, height)));
       const chosen = dragHeight?.id === part.id ? dragHeight.height : (heights[part.id] ?? room?.initial);
-      const body = <part.component sessionId={railSession} />;
+      const body = (
+        <SightOf element={() => sections.current.get(part.id)}>
+          <part.component sessionId={railSession} />
+        </SightOf>
+      );
       return (
         <section
           key={part.id}
@@ -1403,6 +1454,7 @@ export function RailPlace({
             <button type="button" aria-expanded={open} onClick={(event) => toggle(module.id, event.altKey)} className="module-head flex w-full items-center gap-2 text-left select-none" {...(editable ? grip(module.id) : {})}>
               <h2 className="type-module-title flex min-w-0 flex-1 items-center gap-1.5 text-muted">
                 <span className="truncate">{module.title}</span>
+                {module.ofPc === true && <HomeBadge />}
                 <Icon name={open ? 'down' : 'right'} className={`size-3 flex-none ${open ? 'fold-hint' : ''}`} />
               </h2>
               {module.header !== undefined && (
@@ -1413,7 +1465,9 @@ export function RailPlace({
             </button>
             {open && (
               <Boundary key={keyOf(module.id)} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} onRetry={retry} />}>
-                <module.component sessionId={railSession} />
+                <SightOf element={() => sections.current.get(module.id)}>
+                  <module.component sessionId={railSession} />
+                </SightOf>
               </Boundary>
             )}
           </DataUse>

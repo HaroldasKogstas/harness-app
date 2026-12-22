@@ -1,5 +1,6 @@
 import { ownGroups, ownTexts } from '@harness/protocol/own-view';
-import { shareClasses, shareNames, sharesFor, type DeviceKind, type ShareClass, type Shares } from '@harness/protocol/devices';
+import { syncGroups, syncTexts } from '@harness/protocol/settings-sync';
+import { kindDefault, shareClasses, shareNames, sharesFor, type DeviceKind, type ShareClass, type Shares } from '@harness/protocol/devices';
 
 export const shareTexts: Record<ShareClass, { name: string; line: string }> = {
   sessions: { name: shareNames.sessions, line: 'See the Sessions, the Projects, and the chats. A remote window needs it.' },
@@ -13,9 +14,10 @@ export const shareTexts: Record<ShareClass, { name: string; line: string }> = {
   prompts: { name: shareNames.prompts, line: 'Get the Drafts and the Prompt history for Arrow Up.' },
   plugins: { name: shareNames.plugins, line: 'See and use the plugins, skills, MCP servers, and commands.' },
   devices: { name: shareNames.devices, line: 'Approve, remove, and rename Devices. Off for a phone until you turn it on.' },
+  agents: { name: shareNames.agents, line: 'Agents on that Device find and read the Sessions here, send Prompts to them, and start Sessions.' },
 };
 
-export const kindDefault = (share: ShareClass, kind: DeviceKind): boolean => !(share === 'devices' && kind === 'phone');
+export { kindDefault };
 
 export const globalShare = (shares: Shares, share: ShareClass): boolean => shares[share] ?? true;
 
@@ -32,4 +34,4 @@ export const offShares = (global: Shares, own: Shares | null, kind: DeviceKind):
 
 export const differing = (own: Shares | null): ShareClass[] => shareClasses.filter((share) => own?.[share] !== undefined);
 
-export const deviceSettingNames = ['Devices', 'Device link', 'Device name', 'Device icon', 'Shares', 'Arrow Up shows the Prompts of my other Devices', 'Alerts from the other Devices', 'Own view of each Device', ...ownGroups.map((group) => ownTexts[group].name), ...shareClasses.map((share) => shareTexts[share].name)];
+export const deviceSettingNames = ['Devices', 'Device link', 'Device name', 'Device icon', 'Shares', 'Arrow Up shows the Prompts of my other Devices', 'Alerts from the other Devices', 'Agents on this PC can use my other PCs', 'Same on all PCs', ...syncGroups.map((group) => syncTexts[group].name), 'Own view of each Device', ...ownGroups.map((group) => ownTexts[group].name), ...shareClasses.map((share) => shareTexts[share].name)];

@@ -89,6 +89,7 @@ async function loadImage(url: string, tga: boolean): Promise<Loaded> {
 function useImage(blob: Blob | null, path: string): { image: Loaded | null; error: string | null } {
   const [state, setState] = useState<{ url: string | null; image: Loaded | null; error: string | null }>({ url: null, image: null, error: null });
   const url = blob === null || (blob.lfs !== null && !blob.lfs.here) ? null : blob.url;
+  const colors = useSyncExternalStore(onColors, colorsVersion);
   useEffect(() => {
     if (url === null) return;
     let live = true;
@@ -99,7 +100,7 @@ function useImage(blob: Blob | null, path: string): { image: Loaded | null; erro
     return () => {
       live = false;
     };
-  }, [url, path]);
+  }, [url, path, colors]);
   return state.url === url ? state : { image: null, error: null };
 }
 

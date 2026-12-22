@@ -27,6 +27,10 @@ function FakeSelect<V extends SelectValue>({ label, value, options, onChange, di
   );
 }
 
+const noPeers: never[] = [];
+
+const peerParts = { usePeerDevices: () => noPeers, usePeerData: () => noPeers, DeviceFilter: () => null, DeviceLines: () => null };
+
 const fakeCheck = (type: 'checkbox' | 'radio') =>
   function FakeCheck({ checked, onChange, label, name, children }: CheckProps) {
     return (
@@ -98,6 +102,7 @@ test('Select all shown and Delete run the plan and the confirm, and the page tel
   const api = {
     ...parts,
     name: 'storage',
+    ...peerParts,
     useData: () => null,
     call: async (action: string, input: unknown) => {
       calls.push([action, input]);
@@ -163,6 +168,7 @@ test('the Disk use section shows the two sizes of each Project with totals and t
   const api = {
     ...parts,
     name: 'storage',
+    ...peerParts,
     useData: (name: string) => (name === 'disk' ? view : null),
     call: async (action: string) => {
       calls.push(action);
@@ -211,6 +217,7 @@ test('each section of the Storage page shows a wait while its data loads, the Se
     ...parts,
     ...controls,
     name: 'storage',
+    ...peerParts,
     useData: (name: string) => (name === 'disk' ? disk : null),
     call: (action: string) => {
       if (action === 'list') return new Promise((resolve) => (list = resolve));
@@ -264,6 +271,7 @@ test('a failed read of the Session list or of the Harness data shows its error i
     ...parts,
     ...controls,
     name: 'storage',
+    ...peerParts,
     useData: () => null,
     call: (action: string) => Promise.reject(new Error(`made-up ${action} error`)),
     openPage: vi.fn(),

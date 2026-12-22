@@ -1,4 +1,4 @@
-import { defineShared, ListSort, z } from '@harness/extension-api';
+import { defineShared, ListSort, z, type SortValue } from '@harness/extension-api';
 
 export const muteForever = 8_640_000_000_000_000;
 
@@ -67,6 +67,8 @@ export const Row = z.object({
 
 export type Row = z.infer<typeof Row>;
 
+export const eventSorts: Record<string, (row: Row) => SortValue> = { time: (row) => row.at, session: (row) => row.name, project: (row) => row.project?.name ?? null, kind: (row) => kindNames[row.kind] };
+
 export const List = z.object({
   waiting: z.array(Row),
   list: z.array(Row),
@@ -75,6 +77,8 @@ export const List = z.object({
 });
 
 export type List = z.infer<typeof List>;
+
+export const ListRequest = z.object({ filters: Filters, limit: z.number().int().min(1), sort: ListSort.nullable().optional() });
 
 export const Marked = z.object({ sessions: z.array(z.string()), events: z.array(z.number().int()) });
 
@@ -109,6 +113,8 @@ export const Alert = z.object({
 
 export type Alert = z.infer<typeof Alert>;
 
+export const peerNotice = (device: string, sessionId: string | null): string => `${device}:${sessionId ?? 'limits'}`;
+
 export const audioTypes = ['wav', 'mp3', 'ogg', 'flac', 'm4a'] as const;
 
 export const BuiltInSound = z.object({ id: z.string(), name: z.string(), file: z.string() });
@@ -135,10 +141,11 @@ export const shared = defineShared({
     viewing: { scope: 'all', schema: z.array(z.string()) },
     changes: { scope: 'all', schema: z.number().int() },
     unread: { scope: 'all', schema: z.number().int() },
+    view: { scope: 'key', schema: List },
     last: { scope: 'all', schema: Filters.nullable() },
   },
   actions: {
-    list: { input: z.object({ filters: Filters, limit: z.number().int().min(1), sort: ListSort.nullable().optional() }), output: List },
+    list: { input: ListRequest, output: List },
     remember: { input: Filters, output: z.object({}) },
     mark: { input: z.object({ sessionId: z.string(), action: z.enum(['read', 'unread', 'completed']) }), output: z.object({}) },
     markAll: { input: z.object({}), output: Marked },

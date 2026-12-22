@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
-import { colorsVersion, defineUi, elapsed, onColors, onFrame, took as tookText, type ModuleProps } from '@harness/extension-api';
+import { colorsVersion, defineUi, drawSoon, elapsed, onColors, onFrame, took as tookText, type ModuleProps } from '@harness/extension-api';
 import { c, drawOver, drawUnder, moving, stillKey, top, type Colors } from './draw.ts';
 import { describeNow, foldRows, MapGround, MapSigns, nameOf } from './map.tsx';
 import { shared, type Board, type Entry } from './shared.ts';
@@ -54,14 +54,17 @@ function useMap(board: Board, reduced: boolean): { box: RefObject<HTMLDivElement
       if (next !== shown) setNow(time);
       shown = next;
     };
-    draw(Date.now());
-    if (!moving(board, Date.now(), reduced)) return;
+    const cancel = drawSoon(() => draw(Date.now()));
+    if (!moving(board, Date.now(), reduced)) return cancel;
     const stop = onFrame(() => {
       const time = Date.now();
       draw(time);
       if (!moving(board, time, reduced)) stop();
     });
-    return stop;
+    return () => {
+      cancel();
+      stop();
+    };
   }, [board, reduced, inView, scheme]);
   useLayoutEffect(() => {
     const sheets = [under.current, over.current].filter((sheet) => sheet !== null);

@@ -33,7 +33,7 @@ export const recheckMs = 5_000;
 
 type ShutdownOperations = { operations(): readonly GitOperationView[]; subscribeOperations(listener: () => void): () => void };
 
-export function createShutdown(options: { engines: ShutdownEngines; toHost(message: PipeMessage): void; commands?: () => Promise<Commands>; operations?: ShutdownOperations }): Shutdown {
+export function createShutdown(options: { engines: ShutdownEngines; toHost(message: PipeMessage): void; commands?: () => Promise<Commands>; operations?: ShutdownOperations; adminOn?: () => boolean }): Shutdown {
   let wait: { kind: ShutdownKind; quiet: boolean; busy: ShutdownState['busy']; commands: Commands | null; done: boolean } | null = null;
   const listeners = new Set<(state: ShutdownState | null) => void>();
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -60,7 +60,7 @@ export function createShutdown(options: { engines: ShutdownEngines; toHost(messa
     options.toHost({ __host: wait.kind === 'quit' ? 'quit' : 'full-restart', cut });
   };
   const check = (): void => {
-    if (wait === null || wait.done) return;
+    if (wait === null || wait.done || (wait.quiet && options.adminOn?.() === true)) return;
     const busy: ShutdownState['busy'] = [];
     let queued = false;
     for (const sessionId of options.engines.ids()) {

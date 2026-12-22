@@ -109,10 +109,9 @@ test('find_sessions skips a Keep warm ping and its reply, and keeps the next Pro
 
 test('keep_warm, keep_going, and move_session act on the calling Session by default, and a refusal text is the answer', async () => {
   const calls: unknown[] = [];
+  const nothing = async () => ({ text: '', error: false });
   const deps: AgentToolDeps = {
-    start: async () => ({ refused: 'no' }),
-    transcriptOf: () => '',
-    find: async () => '',
+    reach: { devices: () => '', find: nothing, read: nothing, send: nothing, start: nothing, there: () => null, deviceOf: () => null },
     keepWarm: async (input) => (calls.push(input), { ok: true, text: 'warm' }),
     keepGoing: async (input) => (calls.push(input), { ok: false, text: 'No Session has the ID x.' }),
     admin: { run: async () => '', ask: async () => '', folderOf: () => 'C:\\work\\demo' },

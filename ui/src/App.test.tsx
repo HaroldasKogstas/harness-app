@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { defineUi, z, type UiApi } from '@harness/extension-api';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
+import { sharesFor, type PeerSession } from '@harness/protocol/devices';
 import { noProjectSettings, type ModelList } from '@harness/protocol/launch';
 import type { ListedSession } from '@harness/protocol/sessions';
 import { defaultSettings, pageSettings, type Zoom } from '@harness/protocol/settings';
@@ -1338,6 +1339,19 @@ test('the Prompt row shows the mode, model, and effort of the Session, its keys 
   expect(engine.sent).toContainEqual({ type: 'session-facts', sessionId: 'session-1' });
 });
 
+test('a model that another window picks shows in the Prompt row, and the context of the Session stays', async () => {
+  const engine = startApp([]);
+  engine.deliver({ type: 'session-facts', sessionId: 'session-1', launch: { model: 'claude-fable-5-2', effort: 'max', permissionMode: 'default', fastMode: false }, context: { size: 182_000, lastReplyAt: Date.now(), cacheAt: Date.now() } });
+  await boxOf();
+  expect(screen.getByRole('button', { name: /^Model:/ }).textContent).toBe('Fable 5.2');
+
+  engine.deliver({ type: 'session-launch', sessionId: 'session-1', launch: { model: 'claude-opus-5-5', effort: 'max', permissionMode: 'default', fastMode: false } });
+
+  expect(screen.getByRole('button', { name: /^Model:/ }).textContent).toBe('Opus 5.5');
+  fireEvent.click(screen.getByRole('button', { name: /^Model:/ }));
+  expect(screen.getByRole('listbox', { name: 'Models' }).parentElement?.textContent).toContain('182k tokens');
+});
+
 test('the model menu has the newest model of each family, More models opens the others in place, Other… takes any model ID, and the mark follows an alias and a [1m] value', async () => {
   const engine = startApp([]);
   engine.deliver({ type: 'session-facts', sessionId: 'session-1', launch: { model: 'claude-fable-5-1[1m]', effort: 'max', permissionMode: 'default', fastMode: false }, context: null });
@@ -1673,4 +1687,85 @@ test('Ctrl+` in the Session of one Tab group focuses its own terminal pane and d
 
   expect(focusOf('x1')).toBeDefined();
   expect(focusOf('x2')).toBe(before);
+});
+
+const laptop = '0b000000-0000-4000-8000-0000000000aa';
+
+const peerMotor: PeerSession = { sessionId: 'p2', name: 'Tune the motor', project: { path: 'D:\\code\\motor', name: 'far-motor' }, folder: 'D:\\code\\motor', created: 1, lastActivity: 5, origin: 'cli', length: 2, marks: {}, file: 'D:\\claude\\p2.jsonl' };
+
+function deliverLaptop(engine: FakeEngineServer, sessions: PeerSession[], online = true): void {
+  const summary = { deviceId: laptop, name: 'travel-laptop', icon: 'laptop', color: '#5b8def', kind: 'pc' as const };
+  const device = { ...summary, origin: 'http://127.0.0.1:1', state: 'trusted' as const, online, lastSeen: null, version: null, addedAt: 1, addedBy: null, shares: sharesFor('pc', {}, null), custom: {}, sessions: sessions.length, trustsThis: true };
+  engine.deliver({ type: 'devices', self: { deviceId: 'desk', name: 'desk-pc', icon: 'tower', color: '#5b8def', kind: 'pc', origin: null }, devices: [device], link: { enabled: true, state: 'on', error: null, origin: null }, offer: null, tailnet: { installed: true, running: true, https: true, self: null, peers: [], problem: null } });
+  engine.deliver({ type: 'peer-sessions', device: laptop, online, sessions, states: {} });
+}
+
+test('the menu of a Session of another PC has the entries of a local Session in the same order, sends its commands to that PC, and keeps only the Copy entries while the PC is off', async () => {
+  const command = (name: string, title: string, submenu?: string) => ({ name, title, sessionMenu: true, ...(submenu === undefined ? {} : { submenu }), run: () => {} });
+  const menus: UiExtensionEntry[] = [
+    { name: 'git', load: async () => ({ default: defineUi({}, () => ({ commands: [command('open-session', 'Open in Git')] })) }) },
+    { name: 'fork-tree', load: async () => ({ default: defineUi({}, () => ({ commands: [command('show-in-fork-tree', 'Show in Fork tree')] })) }) },
+    { name: 'export-import', load: async () => ({ default: defineUi({}, () => ({ commands: [command('export-markdown', 'Export as Markdown', 'Export')] })) }) },
+  ];
+  const engine = startApp(menus, [], threeTabs);
+  engine.deliver({ type: 'session-added', session: motor });
+  deliverLaptop(engine, [peerMotor]);
+  await vi.waitFor(() => expect(engine.sent.length).toBeGreaterThan(0));
+  await act(async () => {});
+  const openMenu = async (project: string): Promise<HTMLElement> => {
+    fireEvent.contextMenu(within(screen.getByRole('region', { name: project })).getByRole('option'), { clientX: 40, clientY: 50 });
+    return screen.findByRole('menu', { name: 'Session menu' });
+  };
+  const entries = (menu: HTMLElement): Array<{ id: string; off: string | null }> => {
+    const read = (list: Element): Array<{ id: string; off: string | null }> =>
+      [...list.querySelectorAll<HTMLElement>('[data-item]')].filter((item) => item.closest('[role="menu"]') === list).flatMap((item) => {
+        const own = { id: item.dataset['item'] ?? '', off: item.getAttribute('aria-disabled') === 'true' ? item.title : null };
+        if (item.getAttribute('aria-haspopup') !== 'menu' || own.off !== null) return [own];
+        fireEvent.click(item);
+        return [own, ...read(within(menu).getByRole('menu', { name: item.textContent?.replace('▸', '') ?? '' }))];
+      });
+    return read(menu);
+  };
+  const local = entries(await openMenu('the-motor')).map((item) => item.id);
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', code: 'Escape' });
+  fireEvent.mouseDown(document.body);
+  const far = entries(await openMenu('far-motor'));
+  expect(local).toContain('fork-tree.show-in-fork-tree');
+  expect(far.map((item) => item.id)).toEqual([...local, 'new-session-on', 'open-device']);
+  expect(far.filter((item) => item.off !== null)).toEqual(['admin-mode', 'show-in-explorer', 'open-in-app'].map((id) => ({ id, off: 'Only on travel-laptop itself' })));
+
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Session menu' })).getByRole('menuitemcheckbox', { name: 'Pin' }));
+  expect(engine.sent).toContainEqual({ type: 'peer-send', device: laptop, message: { type: 'set-mark', target: { session: 'p2' }, mark: 'pinned', on: true } });
+  expect(within(screen.getByRole('region', { name: 'Pinned' })).getByText('Tune the motor')).toBeTruthy();
+  engine.deliver({ type: 'settings', settings: { ...pageSettings(defaultSettings), showArchived: true } });
+  deliverLaptop(engine, [{ ...peerMotor, marks: { archived: true } }], false);
+  expect(within(screen.getByRole('region', { name: 'Archived' })).getByText('Tune the motor')).toBeTruthy();
+  const off = entries(await openMenu('Archived'));
+  expect(off.filter((item) => item.off === null).map((item) => item.id)).toEqual(['copy-menu', 'copy-id', 'copy-resume', 'copy-path']);
+  expect(off.find((item) => item.id === 'rename')?.off).toBe('travel-laptop is offline');
+});
+
+test('Delete of a Session of another PC shows the plan of that PC and names its Recycle Bin, and a link to it opens its remote Tab', async () => {
+  const engine = startApp([], [], threeTabs);
+  deliverLaptop(engine, [peerMotor]);
+  const row = within(screen.getByRole('region', { name: 'far-motor' })).getByRole('option');
+  fireEvent.click(row);
+  expect(engine.sent).toContainEqual({ type: 'open-remote', device: laptop, view: 'session', session: 'p2', newTab: false });
+  engine.sent.length = 0;
+  engine.deliver({ type: 'peer-states', device: laptop, online: true, states: { p2: { state: 'needs-you', needs: { kind: 'question', detail: null }, tasks: false, busy: true, turnEnd: null, waits: true } }, activity: {} });
+  fireEvent.keyDown(document.body, { key: 'F12', code: 'F12', ctrlKey: true, shiftKey: true });
+  expect(engine.sent).toContainEqual({ type: 'open-remote', device: laptop, view: 'session', session: 'p2', newTab: false });
+  engine.deliver({ type: 'peer-states', device: laptop, online: true, states: { p2: { state: 'idle', needs: null, tasks: false, busy: false, turnEnd: null } }, activity: {} });
+  fireEvent.contextMenu(row, { clientX: 40, clientY: 50 });
+  fireEvent.click(within(await screen.findByRole('menu', { name: 'Session menu' })).getByRole('menuitem', { name: 'Delete' }));
+  const asked = engine.sent.find((message) => message.type === 'peer-send' && (message.message as ClientMessage).type === 'delete-plan') as { message: { id: number } };
+  engine.deliver({ type: 'peer-message', device: laptop, message: { type: 'delete-plan', id: asked.message.id, plan: { sessions: [{ sessionId: 'p2', name: 'Tune the motor', refused: null, warnings: [], files: [{ path: 'D:\\claude\\p2.jsonl', size: 2048 }], size: 2048 }], count: 1, size: 2048 } } });
+  const dialog = await screen.findByRole('dialog', { name: 'Delete' });
+  expect(within(dialog).getByRole('heading').textContent).toBe('Move 1 Session (2.0 KB) to the Recycle Bin of travel-laptop?');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+  expect(engine.sent).toContainEqual({ type: 'peer-send', device: laptop, message: { type: 'delete-run', id: asked.message.id, sessionIds: ['p2'] } });
+  engine.deliver({ type: 'peer-message', device: laptop, message: { type: 'delete-result', id: asked.message.id, result: { moved: ['p2'], kept: [], size: 2048 } } });
+  expect(screen.queryByRole('dialog', { name: 'Delete' })).toBeNull();
+  expect(screen.queryByText('Tune the motor')).toBeNull();
+  expect(await screen.findByText('Moved 1 Session (2.0 KB) to the Recycle Bin of travel-laptop.')).toBeTruthy();
 });

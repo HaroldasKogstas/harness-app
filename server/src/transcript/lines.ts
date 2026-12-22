@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { ContentBlock, LineKind, QueueOperation, ReadOptions, TranscriptLine } from '@harness/extension-api';
 import { lostParent } from './rules.ts';
+import { readAgentMessage } from '@harness/protocol/agent-message';
 import { noteTag, withoutNote } from '@harness/protocol/directives';
 
 type Raw = Record<string, unknown>;
@@ -72,6 +73,7 @@ function userKind(raw: Raw, content: unknown, uuid: string, sentPrompts: Readonl
   if (commandOutputStart.test(text)) return 'command-output';
   const origin = str(obj(raw.origin)?.kind);
   if (origin === 'human' || sentPrompts?.has(uuid) === true) return raw.isMeta === true ? 'meta' : 'prompt';
+  if (origin === 'peer' && readAgentMessage(text) !== null) return 'cross-session';
   if (origin === 'task-notification' || origin === 'peer' || origin === 'auto-continuation' || origin === 'coordinator') return origin;
   if (text.includes('<cross-session-message')) return 'cross-session';
   if (raw.turnOrigin === 'scheduled') return 'scheduled';
@@ -89,6 +91,8 @@ export function queuedPrompt(raw: Raw, sentPrompts: ReadonlySet<string> | undefi
 function arrivalIn(raw: Raw): TranscriptLine['arrival'] {
   const attachment = obj(raw.attachment);
   if (attachment?.type !== 'queued_command') return undefined;
+  const text = textOf(attachment.prompt);
+  if (readAgentMessage(text) !== null) return { kind: 'peer', text };
   const kind = str(obj(attachment.origin)?.kind) ?? str(attachment.commandMode);
   return kind === 'peer' || kind === 'task-notification' ? { kind, text: textOf(attachment.prompt) } : undefined;
 }

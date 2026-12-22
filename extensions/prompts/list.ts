@@ -81,14 +81,17 @@ const byKey = (a: Entry, b: Entry): number => (a.key < b.key ? -1 : a.key > b.ke
 
 const newestFirst = byTime(true);
 
-function groupsOf(rows: readonly Entry[], keyOf: (entry: Entry) => string, labelOf: (entry: Entry) => string): Group[] {
+function groupsOf(rows: readonly Entry[], keyOf: (entry: Entry) => string, labelOf: (entry: Entry) => string, newestOf?: (entry: Entry) => number): Group[] {
   const groups: Group[] = [];
   let last: string | null = null;
   rows.forEach((row, at) => {
     const key = keyOf(row);
     const open = groups.at(-1);
     if (key === last && open !== undefined) open.count++;
-    else groups.push({ at, label: labelOf(row), count: 1 });
+    else {
+      const newest = newestOf?.(row) ?? -Infinity;
+      groups.push({ at, label: labelOf(row), count: 1, ...(Number.isFinite(newest) ? { newest } : {}) });
+    }
     last = key;
   });
   return groups;
@@ -117,7 +120,7 @@ export function sorted(entries: readonly Entry[], sort: ListSort): View {
     for (const entry of entries) if (entry.time !== null) newest.set(groupOf(entry), Math.max(newest.get(groupOf(entry)) ?? -Infinity, entry.time));
     const timeOf = (entry: Entry): number => newest.get(groupOf(entry)) ?? -Infinity;
     rows.sort((a, b) => sign * (timeOf(a) - timeOf(b) || (groupOf(a) < groupOf(b) ? -1 : groupOf(a) > groupOf(b) ? 1 : 0)) || byTime(false)(a, b) || byKey(a, b));
-    groups = groupsOf(rows, groupOf, sessionLabel);
+    groups = groupsOf(rows, groupOf, sessionLabel, timeOf);
   }
   const sent = rows.filter((row) => row.place === 'sent').length;
   return { rows, groups, sent, drafts: rows.length - sent };

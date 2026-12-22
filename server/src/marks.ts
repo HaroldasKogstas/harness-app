@@ -28,8 +28,8 @@ export function openMarks(options: { db: DatabaseSync; transcripts: { subscribe(
   const writeProject = db.prepare('INSERT INTO project_marks (project, pinned, unimportant) VALUES (?, ?, ?) ON CONFLICT (project) DO UPDATE SET pinned = excluded.pinned, unimportant = excluded.unimportant');
 
   function all(): MarksView {
-    const sessions = (db.prepare('SELECT session_id, pinned, unimportant, archived_at, position FROM session_marks WHERE pinned = 1 OR unimportant = 1 OR archived_at IS NOT NULL').all() as SessionRow[]).map(
-      (row) => [row.session_id, { pinned: row.pinned === 1, unimportant: row.unimportant === 1, archived: row.archived_at !== null, ...(row.pinned === 1 && row.position !== null ? { position: row.position } : {}) }] as const,
+    const sessions = (db.prepare('SELECT session_id, pinned, unimportant, archived_at, position FROM session_marks WHERE pinned = 1 OR unimportant = 1 OR archived_at IS NOT NULL OR (position IS NOT NULL AND session_id LIKE \'peer:%\')').all() as SessionRow[]).map(
+      (row) => [row.session_id, { pinned: row.pinned === 1, unimportant: row.unimportant === 1, archived: row.archived_at !== null, ...((row.pinned === 1 || row.session_id.startsWith('peer:')) && row.position !== null ? { position: row.position } : {}) }] as const,
     );
     const projects = (db.prepare('SELECT project, pinned, unimportant FROM project_marks WHERE pinned = 1 OR unimportant = 1').all() as ProjectRow[]).map(
       (row) => [row.project, { pinned: row.pinned === 1, unimportant: row.unimportant === 1 }] as const,

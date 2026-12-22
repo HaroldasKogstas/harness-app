@@ -22,7 +22,7 @@ The width of the window (`innerWidth`) sets the layout mode. The kind of device 
 The window shows one of two screens:
 
 - **The Session list:** the Sidebar on the full width, with the Tabs of the window as a list on top. The phone bar shows the logo, "Sessions", Mute, and Settings.
-- **The view:** the active Tab (a Session, the New Session page, or a page) on the full width. The phone bar shows Back, the state dot, the name of the Tab (a page with a filter shows both, such as "Inbox · All"), the rail button, and the Session menu. The rail shows its columns one under the other.
+- **The view:** the active Tab (a Session, the New Session page, or a page) on the full width. The phone bar shows Back, the state dot, the name of the Tab (a page with a filter shows both, such as "Inbox · All"), the rail button, and the Session menu. The rail shows its columns one under the other. A Session of another PC looks the same: the phone bar shows the icon of its Device before the name, and no status line shows.
 
 A tap on a Session row, a page button, New Session, or a Tab row shows the view. A search that you type in the Search box of the Session list shows the Search page. The Session list is an overlay on the view, so the view stays: its Draft, scroll place, and dialogs stay when you go to the list and back.
 
@@ -56,6 +56,8 @@ A size change keeps all state: the Draft, the scroll place of the chat, an open 
 - On a touch screen, a Tab change does not put the focus in the Prompt box, so the keyboard opens only when you tap the box.
 
 ## Pages
+
+The pages show the data of all PCs, as on a PC ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)).
 
 | Page | On the phone |
 |---|---|

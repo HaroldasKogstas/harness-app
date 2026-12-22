@@ -19,6 +19,7 @@ function fakeSession(id: string): FakeSession {
       asking = next;
     },
     view: () => emptySession,
+    nextMode: () => undefined,
     send: () => true,
     queue: () => true,
     append() {},
@@ -40,7 +41,7 @@ function fakeSession(id: string): FakeSession {
     },
     answer: () => false,
     mode() {},
-    change() {},
+    change: async () => null,
     compactStart: () => null,
     usage: async () => null,
     busy: () => busy,

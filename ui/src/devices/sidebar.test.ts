@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import type { DevicesView, DeviceView, PeerSession } from '@harness/protocol/devices';
+import { continueSessions } from '../ContinueList.tsx';
 import { homesOf, peerPart, peerProjects } from './sidebar.ts';
 import type { DevicesState } from './state.ts';
 import { mergeBack } from './projectMenu.ts';
@@ -35,4 +36,12 @@ test('a joined Session sits in the Project of this PC and keeps the folder of it
   expect(places.map((place) => place.path)).toEqual(['D:\\code\\game']);
   expect(mergeBack(places, own, peerProjects(devices), joins, () => null)).toEqual({ name: 'demo-game', back: places });
   expect(mergeBack(split.devices?.places('D:\\code\\notes') ?? [], own, peerProjects(devices), joins, () => null)).toBeNull();
+});
+
+test('the Continue list of a Project has the Sessions of its joined Project on another PC, and not those of a split Project with the same path', () => {
+  const devices = state([session('s1', 'D:\\code\\game', game), session('s2', 'C:\\work\\demo-game')]);
+  const own = [{ path: 'C:\\work\\demo-game', name: 'demo-game', repo: game, newest: 1 }];
+  const listed = (joins: Parameters<typeof homesOf>[2]): string[] => continueSessions(peerPart(devices, 'all', homesOf(peerProjects(devices), own, joins, new Map())).sessions, 'C:\\work\\demo-game', { sessions: {}, projects: {} }).map((item) => item.sessionId.slice(-2));
+  expect(listed([{ device: laptop, project: 'D:\\code\\game', joined: 'C:\\work\\demo-game' }]).sort()).toEqual(['s1', 's2']);
+  expect(listed([{ device: laptop, project: 'C:\\work\\demo-game', joined: null }, { device: laptop, project: 'D:\\code\\game', joined: 'C:\\work\\demo-game' }])).toEqual(['s1']);
 });

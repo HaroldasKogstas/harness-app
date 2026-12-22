@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ago, allSearchFilters, allTime, day, defineUi, formSpans, fullTime, idleAgentSearch, keyTerms, markParts, plainMarkdown, queryTerms, rangeBounds, searchPartSize, searchKinds, withoutTerms, type AgentSearchHit, type AgentSearchRun, type PageProps, type SearchFilters, type SearchKind, type SearchList, type SearchResult, type SearchSort, type Snippet } from '@harness/extension-api';
+import { ago, allSearchFilters, allTime, day, defineUi, formSpans, fullTime, idleAgentSearch, keyTerms, markParts, plainMarkdown, queryTerms, rangeBounds, searchPartSize, searchKinds, withoutTerms, type AgentSearchHit, type AgentSearchRun, type PageProps, type SearchFilters, type SearchKind, type SearchList, type SearchListRequest, type SearchResult, type SearchSort, type Snippet } from '@harness/extension-api';
 import { defaultChoices, PageState, shared, upgraded, type Choices, type DeviceAnswer } from './shared.ts';
 import { mergeSources, resultOrder, type Placed, type Source } from './merge.ts';
 
@@ -283,7 +283,8 @@ export default defineUi(shared, (api) => {
   }
 
   function AgentRow({ hit, now }: { hit: AgentSearchHit; now: number }) {
-    const open = (newTab: boolean): void => api.openSession(hit.sessionId, { newTab, ...(hit.uuid === null ? {} : { at: { kind: 'message' as const, uuid: hit.uuid } }) });
+    const { device } = hit;
+    const open = (newTab: boolean): void => api.openSession(hit.sessionId, { newTab, ...(device === undefined ? {} : { device }), ...(hit.uuid === null ? {} : { at: { kind: 'message' as const, uuid: hit.uuid } }) });
     return (
       <div
         role="listitem"
@@ -296,11 +297,12 @@ export default defineUi(shared, (api) => {
         }}
         onContextMenu={(event) => {
           event.preventDefault();
-          api.openSessionMenu(hit.sessionId, { x: event.clientX, y: event.clientY });
+          api.openSessionMenu(hit.sessionId, { x: event.clientX, y: event.clientY }, device === undefined ? {} : { device });
         }}
         className="cursor-default border-b border-line px-2 py-2 hover:bg-hover"
       >
         <div className="flex items-baseline gap-2">
+          {device !== undefined && <api.DeviceIcon device={device} />}
           <span className="min-w-0 truncate">{hit.name ?? hit.sessionId.slice(0, 8)}</span>
           <span className="flex-none text-[12px] text-muted">{hit.project?.name ?? 'No Project'}</span>
           {hit.time !== null && (
@@ -432,6 +434,16 @@ export default defineUi(shared, (api) => {
     const [opened, setOpened] = useState(0);
     const agentOn = page.agent === true;
     const peers = api.usePeerDevices();
+    const thisPc = api.useThisPc();
+    const peerProjects = api.usePeerProjects();
+    const askDevice = async (device: string, request: SearchListRequest): Promise<DeviceAnswer> => {
+      if (api.canCall('device')) return api.call('device', { device, request });
+      const there = { ...request, lane: lane.current, filters: { ...request.filters, offProjects: peerProjects.folders(device, request.filters.offProjects) } };
+      const list = await api.call('list', there, { device }).catch((error: unknown) => (error instanceof Error && error.message.includes('does not share') ? null : Promise.reject(error)));
+      if (list === null) return { state: 'refused' };
+      const results = list.results.map(({ forks: _forks, ...result }) => (result.project === null ? result : { ...result, project: { ...result.project, name: peerProjects.home(device, result.project).name } }));
+      return { state: 'ok', list: { results, total: list.total, weak: list.weak ?? 0, near: list.near ?? 0, top: list.top ?? null, resultProjects: list.resultProjects } };
+    };
     const deviceChoice = page.device === 'this' || peers.some((peer) => peer.deviceId === page.device) ? (page.device as string) : 'all';
     const localOn = deviceChoice === 'all' || deviceChoice === 'this';
     const askedPeers = peers.filter((peer) => deviceChoice === 'all' || deviceChoice === peer.deviceId);
@@ -495,7 +507,7 @@ export default defineUi(shared, (api) => {
         const put = (device: string, next: Remote): void => setRemote((current) => (current.run > run ? current : { run, devices: { ...(current.run === run ? current.devices : {}), [device]: next } }));
         for (const peer of askedPeers) {
           put(peer.deviceId, { state: 'asking' });
-          void api.call('device', { device: peer.deviceId, request: { query, filters, sort: page.sort, reversed: page.reversed, part: 0 } }).then(
+          void askDevice(peer.deviceId, { query, filters, sort: page.sort, reversed: page.reversed, part: 0 }).then(
             (answer) => put(peer.deviceId, answer.state === 'ok' ? { ...answer.list, state: 'ok', parts: 1 } : answer),
             () => put(peer.deviceId, { state: 'silent' }),
           );
@@ -581,8 +593,7 @@ export default defineUi(shared, (api) => {
       if (entry?.state !== 'ok' || remoteLoading.current.has(device)) return;
       remoteLoading.current.add(device);
       const run = shownRun;
-      void api
-        .call('device', { device, request: { query, filters, sort: page.sort, reversed: page.reversed, part: entry.parts } })
+      void askDevice(device, { query, filters, sort: page.sort, reversed: page.reversed, part: entry.parts })
         .then(
           (answer) => (answer.state === 'ok' ? answer.list.results : []),
           () => [],
@@ -780,7 +791,7 @@ export default defineUi(shared, (api) => {
         <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-1.5">
           <api.ProjectFilter projects={projectList} off={page.filters.offProjects} none={page.noProjects} onChange={(off, none) => remember({ filters: { ...page.filters, offProjects: off }, noProjects: none })} />
           <api.DateFilter value={page.date} onChange={(date) => remember({ date })} />
-          {peers.length > 0 && <api.Select label="Devices" value={deviceChoice} options={[{ value: 'all', label: 'All Devices' }, { value: 'this', label: 'This Device' }, ...peers.map((peer) => ({ value: peer.deviceId, label: peer.name }))]} onChange={(device) => remember({ device })} />}
+          {peers.length > 0 && <api.Select label="Devices" value={deviceChoice} options={[{ value: 'all', label: 'All Devices' }, { value: 'this', label: thisPc === 'this PC' ? 'This Device' : thisPc }, ...peers.map((peer) => ({ value: peer.deviceId, label: peer.name }))]} onChange={(device) => remember({ device })} />}
           {originKinds.map((origin) => filterChip(origin, originNames[origin], `Show the Sessions from ${originHints[origin]}`, page.filters.origins.includes(origin), (on) => remember({ filters: { ...page.filters, origins: on ? [...page.filters.origins, origin] : page.filters.origins.filter((item) => item !== origin) } })))}
           {filterChip('archived', 'Show Archived', 'Show or hide the Archived Sessions', page.filters.archived, (on) => remember({ filters: { ...page.filters, archived: on } }))}
           {filterChip('unimportant', 'Show Unimportant', 'Show or hide the Unimportant Sessions: the Session or its Project has the Mark', page.filters.unimportant, (on) => remember({ filters: { ...page.filters, unimportant: on } }))}

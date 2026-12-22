@@ -31,7 +31,7 @@ The parts use these links:
 |---|---|---|
 | UI | Engine server | HTTP and one WebSocket on `127.0.0.1:<port>`, with the token cookie |
 | Window shell, engine server, `npm run apply`, and `npm run restart` | Session host | The named pipe. The first message of each client holds the token. |
-| UI | Window shell | One preload bridge, which the preload script of the window shell gives the page. It carries the tray state, the Windows notifications, show and hide of the window, the native open and save dialogs, the path of a dropped file, Copy image and Save image, the Away state, the Autostart entry, a play call for the sound fallback of the Alerts, and the window buttons and the zoom, and whether the window shows (not hidden and not minimized). It carries nothing else. |
+| UI | Window shell | One preload bridge, which the preload script of the window shell gives the page. It carries the tray state, the Windows notifications, show and hide of the window, the native open and save dialogs, the path of a dropped file, Copy image and Save image, the Away state, the Autostart entry, a play call for the sound fallback of the Alerts, and the window buttons and the zoom, and whether the window shows (not hidden and not minimized). The preload script also gives the sign of life of the page ([Frozen page](#frozen-page)). It carries nothing else. |
 | Scripts | Engine server | HTTP, with the token in a header |
 
 - **Client only:** the window holds no Session, and closing it stops no Session ([Startup and tray](#startup-and-tray)). The UI keeps no state that must outlive a reload, because the engine server sends the full state each time that the UI connects.
@@ -67,7 +67,7 @@ The engine server runs each Harness Session through the TypeScript Agent SDK (`@
 - **When it does not ask:** Claude Code's own record in `~/.claude.json` already trusts the folder or its main repo folder, or the side store already trusts the Project. The Harness reads `~/.claude.json` and never writes it.
 - **Per Project:** the answer is for the Project, so all worktrees of one repo share it. The side store keeps it.
 - **Cancel:** no Engine starts, and the Prompt stays in the Draft.
-- **Allow rules:** Claude Code does not use the allow rules of the project settings ("Always allow") while its own record does not trust the folder. The Trust answer of the Harness does not change that record. So the first Engine start of such a Project after each start of the engine server shows a notice in the Session with the number of the rules and the way to trust the folder in Claude Code.
+- **Allow rules:** while its own record does not trust the folder, Claude Code drops the allow rules of `.claude/settings.json`, and also those of `.claude/settings.local.json` when git tracks that file. "Always allow" writes to `.claude/settings.local.json`, which git normally ignores, so its rules work in the next Session too. Your Trust answer covers the rules of both files, but it does not change the record of Claude Code. So at each Engine start in a Project that only the Harness trusts, the engine server gives the allow rules of both files to the Engine as `allowedTools`. A deny rule and an ask rule still win, and Claude Code still drops a very wide rule, such as `Bash(*)`, in auto mode. With no Trust answer, the Harness gives no rule.
 - **Place:** the question shows where the first Prompt goes out: on the New Session page, or at the Prompt box of a Session ([New Session page](window.md#new-session-page), [Prompt box](session-view.md#prompt-box)).
 
 ### Clean environment
@@ -120,7 +120,7 @@ The Harness gives each of its Engines commands and tools that act on the Harness
 | `harness:budget` | none | The rules of a usage budget: how to read it, how to pace the work, what to do when the usage runs too fast, and what to do near the cap. The engine server gives the same text with each budget ([Directive lines](#directive-lines)), and an agent loads the skill again after a compaction. |
 | `harness:crew` | `[subagent model] [minimum effort] [subagent count: 1\|2\|3\|4\|5\|6\|8\|10]` | The lead of a crew of subagents: it splits the request, gives the parts to subagents with the model and at least the effort, checks their results, and gives one answer. The count is what the user wants: the lead uses fewer or more when the request needs it, and says why. The defaults are `opus`, `high`, and a count that the lead chooses. Only the user starts it. |
 
-**The Harness tools.** The engine server gives each Engine its own in-process MCP server `harness` (`createSdkMcpServer` of the SDK). So a tool knows the Session that calls it. The tools live in one code module (`server/src/agent-tools.ts`). Each tool answers with short plain text, and a refusal says what to do.
+**The Harness tools.** The engine server gives each Engine its own in-process MCP server `harness` (`createSdkMcpServer` of the SDK). So a tool knows the Session that calls it. The tools live in one code module (`server/src/agent-tools.ts`). Each tool answers with short plain text, and a refusal says what to do. The tools `list_devices`, `read_session`, and `send_prompt`, and the reach of all tools over the PCs of the user, are in [Agents on each PC](agents-on-devices.md).
 
 | Tool | Input | What it does |
 |---|---|---|
@@ -141,7 +141,7 @@ The safety rules of `new_session`:
 - At most 10 Sessions that `new_session` started work at one time. One more gets a refusal that names the limit.
 - A folder that is not trusted gets a refusal: the user opens it one time himself ([Folder trust](#folder-trust)).
 
-`find_sessions`, `keep_warm`, `keep_going`, and `budget` never ask for permission. `run_as_admin`, `screen_prompts`, and `press_prompt` do not ask either: they work only while the user has Admin mode on for the Session. `new_session` and `move_session` go through the permission rules of the mode of the Session, as each tool. Its permission card shows the folder in its title and the Prompt in its input.
+`list_devices`, `find_sessions`, `read_session`, `keep_warm`, `keep_going`, and `budget` never ask for permission. `run_as_admin`, `screen_prompts`, and `press_prompt` do not ask either: they work only while the user has Admin mode on for the Session. `new_session`, `send_prompt`, and `move_session` go through the permission rules of the mode of the Session, as each tool. Its permission card shows the folder in its title and the Prompt in its input.
 
 After an engine server restart, the new engine server attaches to the running Engine with a new MCP server instance of the same name. The SDK initializes that instance on the attach, and the Engine lists the tools again.
 
@@ -471,7 +471,8 @@ The chat view shows tool output, web pages, and file content. A script that come
 - **Chat files:** `GET /chat-file?session=<id>&path=<path>&v=<file time>` sends a file of the disk only when a reply of that Session sent it, links it, or names it as a file reference ([Layout](session-view.md#layout)), compared by the full path, so a `..` path that the reply does not name gets 404. It sends no folder, no file over 50 MB (413), and no UNC or device path. `v` only makes a new URL when the file changes.
 - **Media parts:** `/attachment`, `/chat-file`, `/tool-media`, `/tool-file`, and `/prompt-media` send the length of the file and answer a `Range` header with `206`, so the audio player knows the length of a file and can seek.
 - **Path previews:** `GET /path-preview?path=<path as typed>` sends a picture file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `bmp`, `avif`) that a path in a Prompt names ([Attachments and previews](session-view.md#attachments-and-previews)). The engine server expands `%NAME%`, `$env:NAME`, `~`, and the Git Bash forms as for a file link. It refuses each path that is not on a drive letter, a UNC path, a device path, a value of a variable that is a UNC path, and a path with a `:` after the drive (an NTFS stream), before it reads the disk. It sends no folder, no other file type, and no file over 50 MB (413), with the token rule of the other routes. The answer names the full path in `X-Harness-Path`, for the file menu. The window asks again before it uses a kept copy (an ETag from the size and the time of the last change), so a file that changes gets its new preview.
-- **Keep going route:** `POST /keep-going` is the one route that is not a GET. It takes a JSON body of at most 4 KB with the action, the optional Session ID, the process ID of the tool, and the Engine process ID of its environment, and it has the same token and Host checks as each other route ([Keep going](session-view.md#keep-going)).
+- **Routes of the window shell:** `GET /window-facts` gives the wait of a Quit with the busy Sessions, and the last sample of the system sampler. `POST /shutdown-now` and `POST /shutdown-cancel` answer the question of the window shell when the page is frozen. They take no body.
+- **Keep going route:** `POST /keep-going` is the one route that takes a body. It takes a JSON body of at most 4 KB with the action, the optional Session ID, the process ID of the tool, and the Engine process ID of its environment, and it has the same token and Host checks as each other route ([Keep going](session-view.md#keep-going)).
 - **Route errors:** an HTTP route that fails answers 500 and writes to the server log. It never stops the engine server. A WebSocket request whose work fails writes to the server log too, and the UI still gets its answer: the error, or an empty result.
 
 Sources: [#14](https://github.com/HaroldasKogstas/Harness/issues/14) (points 7 and 8), [#6](https://github.com/HaroldasKogstas/Harness/issues/6), [ADR 0003](../../adr/0003-harness-stack.md) (Request security, Untrusted Session text), [stack-facts-web.md](https://github.com/HaroldasKogstas/Harness/blob/research/stack/docs/research/stack-facts-web.md) (Origin and Chrome Local Network Access).
@@ -669,7 +670,7 @@ The UI half of an Extension adds:
 | Kind | What it adds | v1 users |
 |---|---|---|
 | Module | A Module in one of 4 places: the Sidebar, the Session rail, the status line, or the summary area of the New Session page. The Stats summary is Modules in that summary area. There is no separate block kind. | `status-line`, `session-rail`, `stats` |
-| Page | A page that a Tab shows in place of its Session, with its button in the top Module of the Sidebar. The button can show a count, and it can have a preview: a popup that a right-click, Shift+F10, or the Menu key on the button opens. | `search`, `stats`, `storage`, `fork-tree`, `inbox` |
+| Page | A page that a Tab shows in place of its Session, with its button in the top Module of the Sidebar. The button can show a count, also with the Sessions of the other PCs whose state passes a test, and it can have a preview: a popup that a right-click, Shift+F10, or the Menu key on the button opens. | `search`, `stats`, `storage`, `fork-tree`, `inbox` |
 | Chat renderer | A rich view of one kind of message or tool call. If it fails or is off, the plain view of the core shows. | `tool-cards` |
 | Command | A slash name, a Session menu item, or keys: a row of the key map, with its context ([Key map](settings-and-keys.md#key-map)). The core and other Extensions run a command by its name. | Most Extensions |
 | New Session page action | An action on the New Session page | `export-import` (Import Session) |
@@ -690,6 +691,8 @@ The server half of an Extension adds:
 | Action | An action that its UI half calls | Most Extensions |
 | Side store table | Its own tables, by the rules of [Migrations](#migrations) | `inbox` (the Inbox events) |
 
+The UI half can also read the named data and call the actions of the same Extension on another PC, over the channel ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)). An answer has one of three states: `asking`, `ok` with the value, or `missing` with the reason. The core checks each value with the schema of this PC. So a new field in a schema is optional, and a value of an older version that does not fit gives "runs an older Harness". A watch on another PC asks for patches (`patches` in `ext-watch`): the first `ext-data` holds the whole value, and each later one holds only what changed (`protocol/src/patch.ts`). Named data must not hold the time of the read, because then each read gives another value.
+
 Through the same contract, the core gives each Extension:
 
 - the Session list, the Session states, and the live events of all Sessions, with the Turn ends;
@@ -707,7 +710,7 @@ Through the same contract, the core gives each Extension:
 - **The v1 list:** the tables above are the full v1 list of kinds, and ADR 0006 takes this list. After v1, a new kind joins the contract only when two Extensions need it.
 - **Server half:** it runs in the engine server, through an async API. So a Later move into a worker thread needs no change to the Extension. A server half whose setup does not end in 30 s fails to start, and its Modules show the error.
 - **Messages:** each Extension defines the schemas of its data and actions in its `shared.ts`. The engine server checks every message against its schema.
-- **Data reads:** a change of named data reads it again for each watcher. The read starts at once when the last read of that watcher started 0.2 s ago or more. Else it starts when those 0.2 s end, and the changes until then make one read. Only one read runs for a watcher at a time. A change during a read makes one more read after it, so the watcher gets the newest value. A read that gives the same value as the last one sends nothing.
+- **Data reads:** a change of named data reads it again for each watcher. The read starts at once when the last read of that watcher started 0.2 s ago or more. Else it starts when those 0.2 s end, and the changes until then make one read. Only one read runs for a watcher at a time. A change during a read makes one more read after it, so the watcher gets the newest value. A read that gives the same value as the last one sends nothing. A watcher on another PC has a gap of 1 s in place of 0.2 s.
 - **Import rules** (`npm run check` enforces them): an Extension imports only `extension-api` and its own files, never another Extension. The core never imports an Extension. UI code and server code never import each other. `host` imports only `protocol`.
 - **Error isolation:** each Module, page, and chat renderer renders in its own error boundary, and each server call of an Extension is guarded. A broken Extension shows an error in its own place, and the rest of the Harness keeps working.
 - **No fixed paths:** the Claude folder, the data folder, the port, and the pipe name come from one place. `HARNESS_DATA_DIR` moves the data folder, and the `settings.json` in that folder must give the port, the pipe name, and the Claude folder ([Tests](#tests), [Settings](settings-and-keys.md#settings)). So tests and a test instance never touch the real Sessions.
@@ -752,7 +755,7 @@ Sources: [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (points 1 t
 | UI | The window reloads. |
 | Engine server | The engine server restarts. The Engines keep running ([Restarts and reattach](#restarts-and-reattach)). |
 | Window shell | The window shell process stops, `window\` gets the new app (or the whole staged Electron copy), and the new window shell starts. A hidden window stays hidden. |
-| Session host | A Full restart, when no Session is busy. The command returns at once, so the turn that ran it can end. |
+| Session host | A Full restart, when no Session is busy and no Session has Admin mode on. The command returns at once, so the turn that ran it can end. |
 
 - **Tabs and Drafts** survive each step.
 - **UI:** the engine server shows the UI of its own build. A UI-only apply tells it the build of the new UI. So a build that `npm run build` makes current changes nothing in a Harness that runs.
@@ -760,7 +763,7 @@ Sources: [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (points 1 t
 - **What an apply compares:** the Session host compares the new build with the parts that run: the engine server with its build, the UI with the build that shows, and the window shell with the app in `window\`. It does not compare with `current.json`, because `npm run build` can make a build current that never ran. An apply of the build that runs keeps the last good build.
 - **Window that stays:** the Session host waits at most 30 s for the window shell to close. After that, the apply fails and rolls back, so a Quit never waits behind it. When that window closes later, the Session host starts the window shell again.
 - **While it waits:** `current.json` names the new build as the current build, and the build that ran before it as the last good build. So a crash of the Session host or a PC shutdown in the wait leaves a build to fall back to, if the Session host of the new build does not start after it. While Windows ends the session, the window shell does not fall back ([Windows sign-out, shutdown, and restart](#windows-sign-out-shutdown-and-restart)). `npm run apply` changes `current.json` itself only when no Session host runs.
-- **Session host change:** the switch waits. The Session host starts the Full restart by itself at the first moment when no Session is busy. If a Terminal runs a command then, the restart waits for your one confirm ([Quit and shutdown](#quit-and-shutdown)). The Session host compares its own code with the applied build, and it asks each new engine server for this wait again, so a restart of the engine server does not lose it.
+- **Session host change:** the switch waits. The Session host starts the Full restart by itself at the first moment when no Session is busy and no Session has [Admin mode](session-view.md#admin-mode) on. If a Terminal runs a command then, the restart waits for your one confirm ([Quit and shutdown](#quit-and-shutdown)). The Session host compares its own code with the applied build, and it asks each new engine server for this wait again, so a restart of the engine server does not lose it.
 - **New versions:** a new SDK (and so a new Engine), Electron, or Node version arrives as a normal build. A new Node version reaches the Session host at the next Full restart.
 - **Any branch** can apply.
 - **No file watcher and no hot reload.** Reasons: an agent edits many files in a row, so a watcher restarts on half-done code. And a window that runs from the source tree breaks with a bad edit, while it holds the Session that must fix it.
@@ -903,13 +906,14 @@ Sources: [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (points 1 t
 5. **Commands:** a Quit does not wait for a shell command in a Terminal, or for a `!` command. The bar lists the Terminals and the `!` commands that run a command, and you confirm one time ([Terminal pane](session-view.md#terminal-pane)).
 6. **Stop:** then the Session host stops the Engines, the Terminals, the `!` commands, and the engine server. The window shell stops last.
 7. **Next start:** the cut-off rule applies to the turns that "Quit now" cut, and to the turns that waited for you. The engine server applies it after the first read of the session registry, and it checks the open-elsewhere guard again just before it continues a turn. So a turn that you continued in a CLI while the Harness was down gets the Continue banner, not a second Engine. A Limit wait of a Harness Session comes back too, and the Session continues at the reset. Each Terminal comes back with its saved output and a new shell when its pane shows.
+8. **Frozen page:** when the window does not show the bar within 3 s, the window shell asks: "Quit now?", with the count of the Sessions at work, "Quit now", and "Cancel". This also applies to a Full restart from the tray. A frozen page cannot hold the end of the window shell: the window shell ends itself 3 s after the other parts stopped ([Frozen page](#frozen-page)).
 
 ### Full restart
 
 - A Full restart from the tray uses the same wait and the same bar, with "Restart now" and "Cancel". Then it starts every part again ([Restarts and reattach](#restarts-and-reattach)).
 - Before it starts, its notice lists the Terminals and the `!` commands that run a command, and you confirm one time.
 - A switch to a new Session host build follows [Builds and apply](#builds-and-apply).
-- **Quiet Full restart:** the Full restart that an apply starts by itself has no bar, and it can wait for hours for another busy Session. It does not pause a Queue: a new Prompt goes out as always, and the Queue of a Session goes out at the end of its Turn. A Session whose Queue holds a Prompt that goes out by itself (not one that waits for a Limit) counts as busy, so the wait neither stops its Engine nor ends while the Prompt goes out. A Quit and a Full restart with its bar keep the Queue rule of [Quit](#quit).
+- **Quiet Full restart:** the Full restart that an apply starts by itself has no bar, and it can wait for hours for another busy Session. It does not pause a Queue: a new Prompt goes out as always, and the Queue of a Session goes out at the end of its Turn. A Session whose Queue holds a Prompt that goes out by itself (not one that waits for a Limit) counts as busy, so the wait neither stops its Engine nor ends while the Prompt goes out. While a Session has [Admin mode](session-view.md#admin-mode) on, or Windows asks for it, the quiet wait stops no Engine and does not end: the restart would end the administrator rights, and only you can give them again. A Quit and a Full restart with its bar keep the Queue rule of [Quit](#quit).
 
 ### No engine server
 
@@ -938,11 +942,26 @@ Each part restarts its child.
 | Engine server | The Session host | It ends the processes that the engine server left in its Job, and it starts the engine server of the build in use again at once. The Engines keep running, and the new engine server reattaches. The roll back rules apply to a new build ([Builds and apply](#builds-and-apply)). |
 | Session host | The window shell, when the named pipe closes | It starts a new Session host after 0.5 s, so that it sees a Windows shutdown first. The new Session host first ends each process of the child list that still runs ([Session host](#session-host)). This is an unplanned Full restart: every Engine has stopped, and the cut-off rule applies. The engine server stops when it loses its Session host. |
 | UI page | The window shell | It reloads the page. After 3 crashes of an extra window in 5 minutes, it waits 30 s before each reload of that window. |
+| Graphics process of the window | The window shell | Chromium starts a new one at once, and the page draws all its canvases again. The window log gets a `child-process-gone` line with the kind, the reason, and the exit code. |
 | Window shell | Nothing | The Sessions keep running, but the tray and the Alerts stop until you start the Harness again. |
 | Engine | The engine server | The turn shows the Continue banner, and the Inbox gets an Error event ([Cut-off turns](#cut-off-turns)). |
 
 - **Crash loop:** after 3 crashes of one part in 5 minutes, the restarts of that part stop. The window shows its rescue page with the error, the log, Retry, and Roll back.
 - **Events:** each crash and restart of a part is a Harness event in the Inbox, and a click on it opens the log ([Inbox events](inbox.md#inbox-events)).
+
+### Frozen page
+
+A page can stop with no crash: a loop holds it, or it waits for the graphics process. The window shell asks each page for a sign of life one time each second. The preload script answers, and it says whether a frame came since the last answer. While DevTools is open, the window shell does not look.
+
+1. **Log:** after 5 s with no answer, the window log gets a `page-frozen` line, and one more each 30 s. It holds the cause, the JavaScript stack, each process of the app with its processor time and its memory, the load and the free memory of the PC and of the graphics card from the last sample, and the names of the parts in view. It holds no text of a chat. The causes are:
+   - `works`: the page uses more than 20 % of a processor core. The stack names the function.
+   - `waits`: the page uses less. It waits outside of JavaScript, so there is no stack.
+   - `no-frame`: the page answers, but it gets no frame for 5 s while its window shows and you are not Away. The picture of the window stands still. A window behind other windows, and a window in a move, in a size change, under an open menu, or under a file dialog, still gets all its frames. A minimized window gets 1 frame in a second, and the window shell does not look at the frames of a window that is hidden, minimized, or on a locked PC.
+2. **New graphics process:** for `waits` and `no-frame`, the window shell ends the graphics process of the app. Chromium starts a new one, and the window goes on about 7 s after the freeze began. It does this at most 2 times in 10 minutes, because after 3 ends in a short time Chromium draws without the graphics card until the next start of the window shell.
+3. **Offer:** after 8 s with no answer, a dialog of Windows opens on that window: "The Harness window does not respond. Your Sessions go on." Its buttons are "Reload the window" and "Wait". After "Wait", it asks again after 30 s. When the page answers again, the dialog closes, and the log gets `page-back` with the seconds. A window that is hidden reloads with no question.
+4. **Reload:** the window shell ends the page, and the rules of a UI page that crashes apply. The window comes back at the same Tab with the same Draft.
+5. **Close:** the × of an extra window with a frozen page hides it at once, and the main window closes it.
+6. **Quit:** a frozen page does not hold it ([Quit](#quit)).
 
 Sources: [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (point 10), [#21](https://github.com/HaroldasKogstas/Harness/issues/21) (points 6 and 9), [ADR 0008](../../adr/0008-tray-and-lifecycle.md) (Crashes), [ADR 0006](../../adr/0006-core-extensions-and-builds.md) (Rescue page).
 

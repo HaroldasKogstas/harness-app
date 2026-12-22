@@ -446,6 +446,7 @@ The Fork tree is a page that shows the Forks and the child Sessions of all Sessi
 - **Missing ends:** a Fork or a child Session whose source or parent was deleted shows "from a deleted Session". An imported link whose Session is not on this PC shows "from a Session that is not here".
 - **Link sources:** the side store (Harness Forks and imported links), the app records, and the copied lines of CLI copies ([Forks and rewinds](#forks-and-rewinds)).
 - **Not in the tree:** side paths and the older transcripts of app rewinds.
+- **Another PC:** with another PC paired, a filter next to the title picks This PC (the default) or one other PC ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)). "Show in Fork tree" always shows this PC.
 - **List sort:** a sort menu over the tree sorts the families by Last activity (the default: the newest family first), Name, or Sessions (the number of Sessions in the family). The Projects follow the order of their first family. The rows in a family keep their tree order ([Lists](window.md#lists)).
 
 Sources: [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#23](https://github.com/HaroldasKogstas/Harness/issues/23), [#30](https://github.com/HaroldasKogstas/Harness/issues/30), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [ADR 0004](../../adr/0004-forks-and-rewinds.md), [ADR 0006](../../adr/0006-core-extensions-and-builds.md).
@@ -574,6 +575,8 @@ Sources: user feedback, 2026-11-15.
 ### The Storage page
 
 The Storage page shows the disk use of each Project and of the Harness, and it deletes old Sessions by hand. It is a page in a Tab and an Extension, and its deletes go through the core Delete. `/storage` and the Storage button of the Sidebar open it. The Stats page links to it.
+
+With another PC paired, a filter next to the title picks This PC (the default) or one other PC, for all three sections ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)). A Delete there moves the files to the Recycle Bin of that PC, and the dialog and the result line name it.
 
 #### The Session list
 

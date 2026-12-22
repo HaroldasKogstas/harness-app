@@ -32,7 +32,7 @@ export function peerProjectItems(project: string, devices: SidebarDevices | unde
     start: places.map((place, index) => ({
       id: `new-session-on.${index}`,
       label: `New Session on ${place.device.name}${count(place.device.id) > 1 ? ` in ${place.name}` : ''}`,
-      ...(place.gone ? { off: `The folder is not on ${place.device.name}` } : offOf(place.device)),
+      ...(place.gone && place.device.online ? { off: `The folder is not on ${place.device.name}` } : offOf(place.device)),
       run: () => (post({ type: 'open-remote', device: place.device.id, view: 'page', page: 'new-session', folder: place.path }), null),
     })),
     join: [

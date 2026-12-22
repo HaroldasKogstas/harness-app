@@ -8,6 +8,7 @@ export const Filters = z.object({
   project: z.string().nullable(),
   folderGone: z.boolean(),
   origins: z.array(z.enum(origins)),
+  device: z.string().max(100).optional(),
 });
 
 export type Filters = z.infer<typeof Filters>;

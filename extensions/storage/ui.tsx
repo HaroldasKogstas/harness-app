@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { compareTextLoose, day, defineUi, fullTime, sortRows, z, type PageProps, type SortValue } from '@harness/extension-api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { compareTextLoose, day, defineUi, deviceChoice, fullTime, okAnswers, sortRows, z, type PageProps, type PeerDevice, type SortValue } from '@harness/extension-api';
 import { DiskUse, HarnessData, head } from './disk-ui.tsx';
 import { defaultFilters, origins, shared, type Filters, type HarnessSizes, type Row } from './shared.ts';
 import { size } from './size.ts';
@@ -70,13 +70,28 @@ export default defineUi(shared, (api) => {
     useEffect(() => {
       if (kept !== undefined) setSection(kept);
     }, [kept]);
+    const pcs = api.usePeerDevices();
+    const last = api.useData('last');
+    const [filters, setFilters] = useState<Filters | null>(null);
+    const current = filters ?? last ?? defaultFilters;
+    const choice = deviceChoice(pcs, current.device, 'this');
+    const peer = choice.peers[0] ?? null;
+    const device = peer?.deviceId ?? null;
+    const choose = (change: Partial<Filters>): void => {
+      const next = { ...current, ...change };
+      setFilters(next);
+      void api.call('remember', next);
+    };
     const show = (next: Section): void => {
       setSection(next);
       setState({ section: next });
     };
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
-        <h1 className="text-xl">Storage</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-xl">Storage</h1>
+          <api.DeviceFilter value={choice.value} onChange={(next) => choose({ device: next, project: null })} />
+        </div>
         <div role="group" aria-label="Sections" className="flex gap-1.5">
           {sections.map(([id, title]) => (
             <button key={id} type="button" aria-pressed={section === id} onClick={() => show(id)} className={`chip ${section === id ? 'text-text' : 'text-faint'}`}>
@@ -84,9 +99,15 @@ export default defineUi(shared, (api) => {
             </button>
           ))}
         </div>
-        {section === 'sessions' && <SessionList />}
-        {section === 'disk' && <DiskSection />}
-        {section === 'harness' && <HarnessSection />}
+        {peer !== null && !peer.online ? (
+          <p className="text-faint">{`${peer.name} is offline, so its files are missing.`}</p>
+        ) : (
+          <>
+            {section === 'sessions' && <SessionList key={device} peer={peer} current={current} choose={choose} />}
+            {section === 'disk' && (peer === null ? <DiskSection /> : <PeerDiskSection peer={peer} />)}
+            {section === 'harness' && <HarnessSection key={device} device={device} />}
+          </>
+        )}
       </div>
     );
   }
@@ -95,11 +116,20 @@ export default defineUi(shared, (api) => {
     return <DiskUse view={api.useData('disk')} onRefresh={() => api.call('refresh', {})} parts={api} />;
   }
 
-  function HarnessSection() {
+  function PeerDiskSection({ peer }: { peer: PeerDevice }) {
+    const answers = api.usePeerData(
+      'disk',
+      useMemo(() => [peer], [peer]),
+    );
+    if (answers.some((answer) => answer.state === 'missing')) return <api.DeviceLines answers={answers} missing="files" />;
+    return <DiskUse view={okAnswers(answers)[0]?.value} onRefresh={() => api.call('refresh', {}, { device: peer.deviceId })} parts={api} />;
+  }
+
+  function HarnessSection({ device }: { device: string | null }) {
     const [sizes, setSizes] = useState<HarnessSizes | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
     useEffect(() => {
-      api.call('harnessData', {}).then(setSizes, (error: unknown) => setProblem(`The sizes could not be read: ${messageOf(error)}`));
+      api.call('harnessData', {}, { device }).then(setSizes, (error: unknown) => setProblem(`The sizes could not be read: ${messageOf(error)}`));
     }, []);
     if (problem !== null)
       return (
@@ -110,9 +140,8 @@ export default defineUi(shared, (api) => {
     return <HarnessData sizes={sizes} parts={api} />;
   }
 
-  function SessionList() {
-    const last = api.useData('last');
-    const [filters, setFilters] = useState<Filters | null>(null);
+  function SessionList({ peer, current, choose: change }: { peer: PeerDevice | null; current: Filters; choose(change: Partial<Filters>): void }) {
+    const device = peer?.deviceId ?? null;
     const [rows, setRows] = useState<Row[] | null>(null);
     const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
     const [confirm, setConfirm] = useState<{ ids: string[]; plan: Awaited<ReturnType<typeof api.call<'plan'>>> | null } | null>(null);
@@ -121,11 +150,9 @@ export default defineUi(shared, (api) => {
     const [problem, setProblem] = useState<string | null>(null);
     const [now, setNow] = useState(Date.now);
     const range = useRef<{ from: string | null; shift: boolean }>({ from: null, shift: false });
-    const current = filters ?? last ?? defaultFilters;
-
     const load = (): void => {
       setNow(Date.now());
-      api.call('list', {}).then(
+      api.call('list', {}, { device }).then(
         (list) => {
           setRows(list);
           setProblem(null);
@@ -135,11 +162,9 @@ export default defineUi(shared, (api) => {
     };
     useEffect(load, []);
 
-    const choose = (change: Partial<Filters>): void => {
-      const next = { ...current, ...change };
-      setFilters(next);
+    const choose = (next: Partial<Filters>): void => {
       setSelected(new Set());
-      void api.call('remember', next);
+      change(next);
     };
     const shown = rows === null ? [] : shownRows(rows, current, now);
     const sorted = sortRows(shown, api.useListSort('storage.sessions'), sessionSorts);
@@ -169,7 +194,7 @@ export default defineUi(shared, (api) => {
     const startDelete = (): void => {
       const ids = picked.map((row) => row.sessionId);
       setConfirm({ ids, plan: null });
-      api.call('plan', { sessionIds: ids }).then(
+      api.call('plan', { sessionIds: ids }, { device }).then(
         (plan) => setConfirm((state) => (state?.ids === ids ? { ...state, plan } : state)),
         (error: unknown) => {
           setConfirm((state) => (state?.ids === ids ? null : state));
@@ -183,12 +208,12 @@ export default defineUi(shared, (api) => {
       setProblem(null);
       setMoving(true);
       api
-        .call('run', { sessionIds: ids })
+        .call('run', { sessionIds: ids }, { device })
         .finally(() => setMoving(false))
         .then(
           (result) => {
             const names = new Map((rows ?? []).map((row) => [row.sessionId, nameOf(row)]));
-            setDone([`Moved ${countOf(result.moved.length)} (${size(result.size)}) to the Recycle Bin.`, ...result.kept.map((item) => `Kept ${names.get(item.sessionId) ?? item.sessionId.slice(0, 8)}: ${item.reason}`)].join('\n'));
+            setDone([`Moved ${countOf(result.moved.length)} (${size(result.size)}) to the Recycle Bin${peer === null ? '' : ` of ${peer.name}`}.`, ...result.kept.map((item) => `Kept ${names.get(item.sessionId) ?? item.sessionId.slice(0, 8)}: ${item.reason}`)].join('\n'));
             setSelected(new Set());
             setRows((list) => (list === null ? null : list.filter((row) => !result.moved.includes(row.sessionId))));
           },
@@ -281,14 +306,15 @@ export default defineUi(shared, (api) => {
                   className={`border-b border-line ${selected.has(row.sessionId) ? 'bg-active' : 'hover:bg-hover'}`}
                   onContextMenu={(event) => {
                     event.preventDefault();
-                    api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY });
+                    api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY }, { device });
                   }}
                 >
                   <td className="px-2 leading-none" onClickCapture={(event) => (range.current.shift = event.shiftKey)}>
                     <api.Checkbox label={`Select ${nameOf(row)}`} checked={selected.has(row.sessionId)} onChange={() => toggle(row.sessionId)} />
                   </td>
                   <td className="truncate px-2 py-1.5" title={nameOf(row)}>
-                    <button type="button" className="max-w-full truncate align-bottom hover:text-acc" onClick={(event) => api.openSession(row.sessionId, { newTab: event.ctrlKey })}>
+                    {device !== null && <api.DeviceIcon device={device} className="mr-1.5 align-[-1px]" />}
+                    <button type="button" className="max-w-full truncate align-bottom hover:text-acc" onClick={(event) => api.openSession(row.sessionId, { newTab: event.ctrlKey, ...(device === null ? {} : { device }) })}>
                       {nameOf(row)}
                     </button>
                   </td>
@@ -315,7 +341,7 @@ export default defineUi(shared, (api) => {
           {rows === null && problem === null && <api.Wait text="Reading the Session files…" className="px-2 py-1.5" />}
           {rows !== null && shown.length === 0 && <p className="px-2 py-1.5 text-muted">No Session matches the filters.</p>}
         </div>
-        {confirm !== null && <api.DeleteConfirm plan={confirm.plan} onConfirm={() => runDelete(confirm.ids)} onClose={() => setConfirm(null)} />}
+        {confirm !== null && <api.DeleteConfirm plan={confirm.plan} device={peer?.name ?? null} onConfirm={() => runDelete(confirm.ids)} onClose={() => setConfirm(null)} />}
       </div>
     );
   }

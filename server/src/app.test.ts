@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import WebSocket from 'ws';
+import { openChannels } from './devices/channel.ts';
 import { openDevices, type Devices } from './devices/devices.ts';
 import type { FileChange } from '@harness/protocol/diffs';
 import { loadIdentity } from './devices/identity.ts';
@@ -16,7 +17,7 @@ import { createDeviceMessages } from './devices/messages.ts';
 import { createSigner } from './devices/signed.ts';
 import { fakeTailscale } from './devices/tailscale.ts';
 import type { ListedSession, RegistryProcess, SessionList, SessionListEvent, SessionRegistry, SessionState } from '@harness/extension-api';
-import type { LimitHitEvent, LimitView, ServerMessage } from '@harness/protocol';
+import type { ClientMessage, LimitHitEvent, LimitView, ServerMessage } from '@harness/protocol';
 import type { BuildsList } from '@harness/protocol/builds';
 import { defaultSettings, defaultStatusLine } from '@harness/protocol/settings';
 import { startEngineServer, type EngineServer, type EngineServerOptions } from './app.ts';
@@ -34,7 +35,9 @@ import { createShutdown, type Shutdown } from './shutdown.ts';
 import type { PipeMessage } from '@harness/protocol/pipe';
 import { createForks } from './fork.ts';
 import { openLaunchStore } from './launch-store.ts';
+import { agentPrompt } from '@harness/protocol/agent-message';
 import { openToolSessions } from './agent-tools.ts';
+import { createAgentCalls } from './agent-reach.ts';
 import { createQueueStore } from './queue.ts';
 import { createQueues, type Queues } from './queues.ts';
 import { openFolderTrust } from './trust.ts';
@@ -860,6 +863,45 @@ describe('engine server', () => {
     expect((await snapshotOf(port)).engines[id]).toBeUndefined();
   });
 
+  test('each window hears the launch options, the stash, and the Project settings that another window changes', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000ec';
+    const folder = path.join(tmp, 'project');
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: 'claude-fable-5-2', effort: 'max', permissionMode: 'plan', additionalDirectories: [], title: null });
+    const client = openSocket(port, good(port));
+    const other = openSocket(port, good(port));
+    await Promise.all([client.next('snapshot'), other.next('snapshot')]);
+
+    client.socket.send(JSON.stringify({ type: 'launch-change', sessionId: id, change: { model: 'claude-opus-5-6' } }));
+    expect(await other.next('session-launch')).toEqual({ type: 'session-launch', sessionId: id, launch: { model: 'claude-opus-5-6', effort: 'max', permissionMode: 'plan', fastMode: false } });
+
+    client.socket.send(JSON.stringify({ type: 'stash', owner: id, sessionId: id, project: folder, parts: [{ kind: 'text', text: 'Later' }] }));
+    expect(await other.next('stash')).toEqual({ type: 'stash', owner: id, parts: [{ kind: 'text', text: 'Later' }] });
+
+    client.socket.send(JSON.stringify({ type: 'project-settings-save', project: folder, settings: { startCommand: 'start-demo', startOnResume: false } }));
+    expect(await other.next('project-settings')).toMatchObject({ type: 'project-settings', project: folder });
+  });
+
+  test('a model that Claude Code refuses goes back to the model before it, with a notice', async () => {
+    const { port } = await start();
+    fs.writeFileSync(path.join(tmp, 'claude', 'fake-no-model-opuss'), '');
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? null).not.toBeNull();
+    const id = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    await engineState(client, id, 'idle');
+    const model = (): string | null | undefined => openLaunchStore(store?.db as never).get(id)?.model;
+    client.socket.send(JSON.stringify({ type: 'launch-change', sessionId: id, change: { model: 'sonnet' } }));
+    await expect.poll(model).toBe('sonnet');
+
+    client.socket.send(JSON.stringify({ type: 'launch-change', sessionId: id, change: { model: 'opuss' } }));
+
+    await expect.poll(() => client.messages.flatMap((message) => (message.type === 'notice' ? [message.text] : []))).toEqual(["Claude Code did not take the model opuss: Model 'opuss' not found. The Session stays on sonnet."]);
+    expect(model()).toBe('sonnet');
+    expect(client.messages.filter((message) => message.type === 'session-launch').at(-1)).toMatchObject({ launch: { model: 'sonnet' } });
+  });
+
   test('an Engine that ends by itself while its Session is idle goes as after an idle stop, and the next Prompt starts an Engine with resume', async () => {
     const { port } = await start();
     const client = openSocket(port, good(port));
@@ -1016,6 +1058,47 @@ describe('engine server', () => {
     const untrusted = await engine.startSession({ prompt: 'Fix the build', folder }, 'caller');
     expect('refused' in untrusted && untrusted.refused).toContain('is not trusted yet');
     expect(spawnedArgs.length).toBe(engines);
+  });
+
+  test('an agent on another PC starts a Session with a mode no wider than its own, in a folder that this PC trusts, and with no Tab; a Session that a tool started there starts none', async () => {
+    const engine = await start();
+    const launches = openLaunchStore(store?.db as NonNullable<typeof store>['db']);
+    const caller = { sessionId: 'far', mode: 'acceptEdits', fromTool: false };
+    const started = await engine.startSession({ prompt: 'Fix the build', folder: path.join(tmp, 'project'), permissionMode: 'bypassPermissions' }, caller);
+    if ('refused' in started) throw new Error(started.refused);
+    expect(launches.get(started.sessionId)?.permissionMode).toBe('acceptEdits');
+    expect((await snapshotOf(engine.port)).tabs.tabs.some((tab) => tab.sessionId === started.sessionId)).toBe(false);
+    const folder = path.join(tmp, 'mcp-project');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, '.mcp.json'), '{}');
+    expect(await engine.startSession({ prompt: 'Fix the build', folder }, caller)).toEqual({ refused: expect.stringContaining('is not trusted yet') });
+    expect(await engine.startSession({ prompt: 'Fix the build', folder: path.join(tmp, 'project') }, { ...caller, fromTool: true })).toEqual({ refused: expect.stringContaining('cannot start a Session') });
+  });
+
+  test('a Prompt of an agent starts a Turn of an idle Session, waits in the queue of a busy one, never counts as a Prompt of the user, and does not start a Session in a folder that is not trusted', async () => {
+    const engine = await start();
+    const client = openSocket(engine.port, good(engine.port));
+    await client.next('snapshot');
+    const db = store?.db as NonNullable<typeof store>['db'];
+    const launches = openLaunchStore(db);
+    const launch = { cwd: path.join(tmp, 'project'), model: null, effort: null, permissionMode: null, additionalDirectories: [], title: null };
+    const folder = path.join(tmp, 'mcp-project');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, '.mcp.json'), '{}');
+    launches.save('closed', { ...launch, cwd: folder });
+    const id = '33333333-3333-4333-8333-333333333333';
+    const text = agentPrompt({ sessionId: 'far', name: 'Plan the week', device: '11111111-1111-4111-8111-111111111111', deviceName: 'desk-pc', mode: 'default' }, id, 'Test the shader.', true);
+    expect(await engine.promptSession('closed', text, id, () => null)).toEqual({ refused: expect.stringContaining('is not trusted yet') });
+
+    const started = await engine.startSession({ prompt: 'Fix the build', folder: launch.cwd }, { sessionId: 'far', mode: 'default', fromTool: false });
+    if ('refused' in started) throw new Error(started.refused);
+    expect(await engine.promptSession(started.sessionId, text, id, () => null)).toEqual({ state: 'queued' });
+    expect((await snapshotOf(engine.port)).queues[started.sessionId]?.map((row) => row.text)).toEqual(['Message from Plan the week: Test the shader.']);
+    await engineState(client, started.sessionId, 'idle');
+    client.socket.send(JSON.stringify({ type: 'queue-remove', uuid: id }));
+    await expect.poll(async () => (await snapshotOf(engine.port)).queues[started.sessionId] ?? []).toEqual([]);
+    expect(await engine.promptSession(started.sessionId, text.replace(id, '44444444-4444-4444-8444-444444444444'), '44444444-4444-4444-8444-444444444444', () => null)).toEqual({ state: 'working' });
+    expect(JSON.stringify(db.prepare('SELECT data FROM sent_prompts').all())).not.toContain('Test the shader.');
   });
 
   test('two new_session calls at 9 working tool Sessions: one starts, the other gets the limit refusal', async () => {
@@ -3085,6 +3168,219 @@ describe('a remote window through the device listener', () => {
       await devices.close();
       deviceStore?.close();
     }
+  });
+});
+
+describe('a channel between two PCs', () => {
+  const phoneId = 'aaaaaaaa-0000-4000-8000-00000000000f';
+  const closers: Array<() => unknown> = [];
+
+  afterEach(async () => {
+    for (const close of closers.splice(0).reverse()) await close();
+  });
+
+  async function pc(name: string): Promise<Devices> {
+    const side = openSideStore(path.join(tmp, `${name}-store`), migrations);
+    const own = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name } };
+    const devices = openDevices({ dataDir: path.join(tmp, `${name}-data`), home: path.join(tmp, 'home'), db: side.db, settings: { current: () => own, subscribe: () => () => {} }, tailscale: fakeTailscale(), hostName: name, log: () => {}, protect: () => {} });
+    closers.push(() => side.close(), () => devices.close());
+    await vi.waitFor(() => expect(devices.link().state).toBe('on'));
+    return devices;
+  }
+
+  async function pair(count = 1) {
+    const home = await pc('desk-pc');
+    const viewer = await pc('travel-laptop');
+    home.trust.pair(viewer.card(), Date.now());
+    viewer.trust.pair(home.card(), Date.now());
+    const agentCalls: unknown[] = [];
+    extra = { devices: home, agentCall: async (call) => (agentCalls.push(call), call.tool === 'turn_state' ? new Promise(() => {}) : { text: 'made up', error: false }) };
+    sessions = memoryList(Array.from({ length: count }, (_item, index) => ({ sessionId: `s${index + 1}`, file: path.join(tmp, 'claude', `s${index + 1}.jsonl`), name: 'Fix the build', project: { path: 'C:\\work\\demo', name: 'demo', folderGone: false }, folder: 'C:\\work\\demo', worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null })));
+    const engine = await start();
+    const homeId = home.identity().deviceId;
+    const viewerId = viewer.identity().deviceId;
+    const openAt = (waits: NonNullable<Parameters<typeof openChannels>[0]['waits']> = {}, device: string | null = null) => {
+      const channels = openChannels({ devices: viewer, waits });
+      closers.push(channels.closeAll);
+      const channel = channels.open(homeId, 'main', device);
+      const messages: ServerMessage[] = [];
+      const states: Array<[string, string | null]> = [];
+      channel.subscribe((message) => messages.push(message));
+      channel.onState((state, error) => states.push([state, error]));
+      return { channel, messages, states };
+    };
+    return { home, viewer, homeId, viewerId, engine, agentCalls, openAt };
+  }
+
+  const rename: ClientMessage = { type: 'session-rename', sessionId: 'gone', name: 'New name' };
+
+  test('a channel carries a command and a watch and brings only the answers back, with no snapshot, no Tab, and no sign that somebody looks', async () => {
+    const { engine, openAt } = await pair(1000);
+    const before = seenCalls.length;
+    const { channel, messages, states } = openAt();
+    expect(channel.state()).toBe('closed');
+    channel.send({ type: 'ext-watch', watch: 1, extension: 'sample', data: 'count' });
+    channel.send({ type: 'ext-call', call: 2, extension: 'sample', action: 'bump', input: { by: 2 } });
+    channel.send(rename);
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'session-rename-result', sessionId: 'gone', error: expect.any(String) }));
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'ext-data', watch: 1, value: 2 }));
+    expect(messages).toContainEqual({ type: 'ext-result', call: 2, output: { count: 2 } });
+    expect(states).toEqual([['on', null]]);
+    engine.notice('gone', 'The model name is wrong.');
+    engine.notice('other', 'Not for this window.');
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'notice', sessionId: 'gone', text: 'The model name is wrong.' }));
+    expect([...new Set(messages.map((message) => message.type))].sort()).toEqual(['ext-data', 'ext-result', 'notice', 'session-rename-result']);
+    expect(messages.filter((message) => message.type === 'notice')).toHaveLength(1);
+    expect(seenCalls.slice(before)).toEqual([]);
+    expect(store?.db.prepare("SELECT COUNT(*) AS n FROM tab_windows WHERE id LIKE 'remote:%'").get()?.n).toBe(0);
+    expect(JSON.stringify(messages).length).toBeLessThan(2000);
+  });
+
+  test('the home PC checks each command of a channel again: its shares, the kinds that travel, and the tool of an agent', async () => {
+    const { home, viewerId, agentCalls, openAt } = await pair();
+    const { channel, messages } = openAt();
+    const caller = { sessionId: 's9', name: 'Fix the build', device: 'travel-laptop', mode: 'default', fromTool: false };
+    const agent = (id: number, tool: string): ClientMessage => ({ type: 'agent-call', id, tool, input: {}, caller });
+    const refused = () => messages.flatMap((message) => (message.type === 'remote-refused' ? [message] : []));
+    channel.send(agent(1, 'find_sessions'));
+    channel.send(agent(2, 'run_as_admin'));
+    channel.send(agent(3, 'made_up'));
+    channel.send({ type: 'open-session', sessionId: 's1' });
+    channel.send({ type: 'build-update' });
+    await vi.waitFor(() => expect(refused().map((message) => message.kind)).toEqual(['agent-call', 'agent-call', 'open-session', 'build-update']));
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'agent-call-result', id: 1, text: 'made up', error: false }));
+    expect(messages.filter((message) => message.type === 'agent-call-result' && message.error)).toHaveLength(2);
+    expect(agentCalls).toEqual([{ tool: 'find_sessions', input: {}, caller, deviceId: viewerId }]);
+    home.trust.update(viewerId, { shares: { control: false, agents: false } });
+    await vi.waitFor(() => expect(channel.state()).toBe('failed'));
+    expect(channel.error()).toBe('desk-pc changed what it shares. Try again.');
+    messages.length = 0;
+    channel.send(rename);
+    channel.send(agent(4, 'find_sessions'));
+    await vi.waitFor(() => expect(refused().map((message) => message.text)).toEqual(['desk-pc does not share Control with this Device.', 'desk-pc does not share Agents with this Device.']));
+    expect(agentCalls).toHaveLength(1);
+    home.trust.update(viewerId, { shares: { sessions: false } });
+    await vi.waitFor(() => expect(channel.state()).toBe('failed'));
+    channel.send(rename);
+    await vi.waitFor(() => expect(channel.error()).toBe('desk-pc does not share its Sessions with this Device.'));
+  });
+
+  test('the call of an agent brings its text back over the channel, and a share that is off or an input that is wrong ends it with the reason', async () => {
+    const { home, viewer, homeId, viewerId, agentCalls } = await pair();
+    const channels = openChannels({ devices: viewer });
+    closers.push(channels.closeAll);
+    const calls = createAgentCalls(channels);
+    const caller = { sessionId: 's9', name: 'Fix the build', device: viewerId, deviceName: 'travel-laptop', mode: 'default', fromTool: false };
+    expect(await calls.call(homeId, 'find_sessions', { query: 'build' }, caller)).toEqual({ text: 'made up', error: false });
+    expect((await calls.call(homeId, 'new_session', { prompt: 'x', folder: '\\\\server\\share' }, caller)).error).toBe(true);
+    home.trust.update(viewerId, { shares: { agents: false } });
+    expect(await calls.call(homeId, 'find_sessions', { query: 'build' }, caller)).toEqual({ text: expect.stringContaining('desk-pc'), error: true });
+    expect(agentCalls).toHaveLength(1);
+    calls.close();
+  });
+
+  test('a Prompt over a channel for a folder that is not trusted starts nothing and says so, and no question opens on the home PC', async () => {
+    const { openAt } = await pair();
+    const project = path.join(tmp, 'work', 'demo');
+    fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.claude', 'settings.json'), '{}');
+    const listed = sessions.get('s1');
+    if (listed !== undefined) Object.assign(listed, { folder: project, project: { path: project, name: 'demo', folderGone: false } });
+    const started = spawnedArgs.length;
+    const { channel, messages } = openAt();
+    channel.send({ type: 'session-send', id: 3, sessionId: 's1', text: 'Run the tests' });
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'session-action-result', id: 3, error: expect.stringMatching(/^The folder .*demo is not trusted yet\. Open this Session on desk-pc and trust the folder there\.$/) }));
+    expect(spawnedArgs).toHaveLength(started);
+  });
+
+  test('a Fork with a Prompt over a channel in a folder that is not trusted keeps the Prompt in the Draft of the Fork and says so, and no question opens on the home PC', async () => {
+    const { engine, openAt } = await pair();
+    const folder = path.join(tmp, 'work', 'demo');
+    fs.mkdirSync(path.join(folder, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(folder, '.claude', 'settings.json'), '{}');
+    const project = path.join(tmp, 'claude', 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(project, { recursive: true });
+    const id = '5e55a0f1-0000-4000-8000-0000000000d1';
+    const file = path.join(project, `${id}.jsonl`);
+    const base = { isSidechain: false, entrypoint: 'cli', cwd: folder, sessionId: id, timestamp: '2026-10-05T10:00:00.000Z' };
+    fs.writeFileSync(file, [
+      { ...base, type: 'user', uuid: 'f1', parentUuid: null, message: { role: 'user', content: 'The made-up start.' }, origin: { kind: 'human' } },
+      { ...base, type: 'assistant', uuid: 'f2', parentUuid: 'f1', message: { id: 'msg_f2', role: 'assistant', content: [{ type: 'text', text: 'Started.' }], stop_reason: 'end_turn' } },
+    ].map((item) => `${JSON.stringify(item)}\n`).join(''));
+    const listed = sessions.get('s1');
+    if (listed !== undefined) Object.assign(listed, { sessionId: id, file, folder, project: { path: folder, name: 'demo', folderGone: false } });
+    const started = spawnedArgs.length;
+    const { channel, messages } = openAt();
+    channel.send({ type: 'fork', id: 4, source: id, start: { kind: 'end' }, tab: 'none', prompt: 'Go on in the Fork.' });
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'fork-result', id: 4, sessionId: expect.any(String), error: null }), 10_000);
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'notice', sessionId: id, text: expect.stringMatching(/^The folder .*demo is not trusted yet\. Open this Session on desk-pc and trust the folder there\./) }));
+    expect((await snapshotOf(engine.port)).asks).toEqual({});
+    const fork = messages.find((message) => message.type === 'fork-result');
+    expect(await draftOf(engine.port, (fork?.type === 'fork-result' ? fork.sessionId : null) ?? '')).toMatchObject({ parts: [{ kind: 'text', text: 'Go on in the Fork.' }] });
+    expect(spawnedArgs).toHaveLength(started);
+  });
+
+  test('a command that a share lets through brings its answer back, also when the Device has no other share', async () => {
+    const { home, viewerId, openAt } = await pair();
+    home.trust.update(viewerId, { shares: { control: false } });
+    const { channel, messages } = openAt();
+    channel.send({ type: 'draft-add', id: 5, sessionId: 's1', parts: [{ kind: 'text', text: 'Fix the build' }] });
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'session-action-result', id: 5, error: null }));
+  });
+
+  test('a phone that looks at this PC gets over the channel only what both Devices may do', async () => {
+    const { home, viewerId, openAt } = await pair();
+    const { channel, messages } = openAt({}, phoneId);
+    channel.send(rename);
+    await vi.waitFor(() => expect(channel.error()).toBe('desk-pc refused the connection: The Device is not trusted here.'));
+    const phone = loadIdentity(path.join(tmp, 'phone'), () => {});
+    home.trust.pair({ deviceId: phoneId, name: 'pocket-phone', kind: 'phone', icon: 'phone', publicKey: phone.publicKey, origin: null }, Date.now());
+    home.trust.update(phoneId, { shares: { control: false } });
+    channel.send(rename);
+    await vi.waitFor(() => expect(messages).toContainEqual(expect.objectContaining({ type: 'remote-refused', kind: 'session-rename', share: 'control' })));
+    home.trust.update(phoneId, { shares: null });
+    await vi.waitFor(() => expect(channel.state()).toBe('failed'));
+    channel.send(rename);
+    await vi.waitFor(() => expect(messages).toContainEqual(expect.objectContaining({ type: 'session-rename-result' })));
+    expect(home.online(phoneId)).toBe(false);
+    home.trust.update(viewerId, { shares: { control: false } });
+    await vi.waitFor(() => expect(channel.state()).toBe('failed'));
+    messages.length = 0;
+    channel.send(rename);
+    await vi.waitFor(() => expect(messages).toContainEqual(expect.objectContaining({ type: 'remote-refused', kind: 'session-rename', share: 'control' })));
+  });
+
+  test('an agent call that gets no answer does not hold the connection for good', async () => {
+    const { openAt } = await pair();
+    const { channel } = openAt({ idle: 80 });
+    channel.send({ type: 'agent-call', id: 1, tool: 'turn_state', input: {}, caller: { sessionId: 's9', name: null, device: 'travel-laptop', mode: 'default', fromTool: false } });
+    await vi.waitFor(() => expect(channel.state()).toBe('on'));
+    await vi.waitFor(() => expect(channel.state()).toBe('closed'), 2_000);
+  });
+
+  test('each way to end gives a plain text and ends the open agent calls, and a channel with nothing open goes to sleep', async () => {
+    const { home, viewer, homeId, openAt } = await pair();
+    const slow = openAt();
+    slow.channel.send(rename);
+    await vi.waitFor(() => expect(slow.channel.state()).toBe('on'));
+    const sleepy = openAt({ idle: 80 });
+    sleepy.channel.send(rename);
+    await vi.waitFor(() => expect(sleepy.states).toEqual([['on', null]]));
+    await vi.waitFor(() => expect(sleepy.channel.state()).toBe('closed'));
+    expect(sleepy.states).toEqual([['on', null]]);
+    const watching = openAt({ idle: 80 });
+    watching.channel.send({ type: 'ext-watch', watch: 1, extension: 'sample', data: 'count' });
+    await vi.waitFor(() => expect(watching.channel.state()).toBe('on'));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(watching.channel.state()).toBe('on');
+    await home.close();
+    await vi.waitFor(() => expect(slow.channel.state()).toBe('failed'));
+    expect(slow.channel.error()).toBe('The connection to desk-pc ended. Try again.');
+    slow.channel.send({ type: 'agent-call', id: 7, tool: 'find_sessions', input: {}, caller: { sessionId: 's9', name: null, device: 'travel-laptop', mode: 'default', fromTool: false } });
+    await vi.waitFor(() => expect(slow.messages.at(-1)).toEqual({ type: 'agent-call-result', id: 7, text: 'desk-pc does not answer. It is off, asleep, or not connected.', error: true }));
+    viewer.trust.setState(homeId, 'removed');
+    slow.channel.send(rename);
+    await vi.waitFor(() => expect(slow.channel.error()).toBe('The other PC is not paired with this PC. Pair it again on the Devices page.'));
   });
 });
 

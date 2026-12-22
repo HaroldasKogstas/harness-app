@@ -277,6 +277,12 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       expect(spy.messages.filter((message) => message.type === 'window-front')).toEqual([]);
       await shot(windowB, '3-remote-session-b');
       await shot(windowA, '3-same-session-a');
+      const railShown = await frame.getByTestId('rail').count();
+      const railButton = pageB.getByRole('button', { name: /Session rail$/ }).first();
+      await railButton.click();
+      await expect(frame.getByTestId('rail'), 'the rail button of B works for the Session of A').toHaveCount(1 - railShown);
+      await railButton.click();
+      await expect(frame.getByTestId('rail')).toHaveCount(railShown);
       writeRun(a, helloRun());
     });
 
@@ -302,7 +308,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await expect(groupOf(pageA, 'demo-tools').locator('[data-session]')).toHaveCount(2, { timeout: 15000 });
       await shot(windowB, '4-followed-b');
       await peerRow(pageB, idA, menuA).click({ button: 'right' });
-      await pageB.getByRole('menu', { name: 'Remote Session menu' }).getByRole('menuitem', { name: 'New Session on desk-pc' }).click();
+      await pageB.getByRole('menu', { name: 'Session menu' }).getByRole('menuitem', { name: 'New Session on desk-pc' }).click();
       await expect(header).toContainText('New Session of desk-pc', { timeout: 15000 });
       await expect(folder).toHaveAttribute('data-value', game, { timeout: 20000 });
       await shareSwitch(pageA, 'Control');
@@ -559,7 +565,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
     });
 
     await test.step('10: after a restart of the engine server of A, two remote Tabs of A in one window of B show their own Sessions again', async () => {
-      await peerRow(pageB, idA, menuA).click();
+      await peerRow(pageB, idA, menuA).click({ modifiers: ['Control'] });
       const snapshot = await snapshotOf(b);
       await sendToServer(b, { type: 'tab-place', tab: snapshot.tabs.active, group: snapshot.tabs.layout?.id ?? '', side: 'right' });
       await peerRow(pageB, idA, buildA).click();
@@ -574,6 +580,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await expect(frameIn(pageB, 1).getByTestId('reconnecting')).toHaveCount(0, { timeout: 60000 });
       await expect(frameIn(pageB, 0).getByText('Fix the build').first()).toBeVisible({ timeout: 20000 });
       await expect(frameIn(pageB, 1).getByText('Add the save menu').first()).toBeVisible({ timeout: 20000 });
+      await expect(pageA.getByTestId('reconnecting')).toHaveCount(0, { timeout: 60000 });
       await expect(frameIn(pageB, 0).getByText('Add the save menu')).toHaveCount(0);
       await shot(windowB, '10-after-restart-b');
     });

@@ -178,4 +178,8 @@ export const migrations: Migration[] = [
   { number: 85, sql: 'CREATE TABLE admin_mode (session_id TEXT PRIMARY KEY, set_at INTEGER NOT NULL, run TEXT NOT NULL)' },
   { number: 86, sql: 'CREATE TABLE project_joins (device_id TEXT NOT NULL, project TEXT NOT NULL, joined TEXT, set_at INTEGER NOT NULL, PRIMARY KEY (device_id, project))' },
   { number: 87, sql: 'CREATE TABLE closed_questions (session_id TEXT PRIMARY KEY, target TEXT NOT NULL)' },
+  { number: 88, sql: 'ALTER TABLE devices ADD COLUMN share_agents INTEGER' },
+  { number: 89, sql: 'CREATE TABLE agent_waits (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, target TEXT NOT NULL, device_id TEXT, name TEXT, prompt_id TEXT NOT NULL, since INTEGER NOT NULL)' },
+  { number: 90, sql: 'CREATE TABLE settings_sync (item TEXT PRIMARY KEY, at INTEGER NOT NULL, device_id TEXT NOT NULL, value TEXT NOT NULL)' },
+  { number: 91, sql: 'CREATE TABLE agent_sends (sender TEXT NOT NULL, sent_at INTEGER NOT NULL)' },
 ];

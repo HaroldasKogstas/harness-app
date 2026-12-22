@@ -13,7 +13,8 @@ import { fullMargin, fullText, openKeepWarm, pingCheck } from './keep-warm.ts';
 import { migrations } from './migrations.ts';
 import { createSentPrompts, type SentPrompts } from './sent-prompts.ts';
 import { createCoreServices } from './services.ts';
-import { createSession, hasTranscript, resultText, toolUseTime, type Session, type SessionLaunch, type SessionOptions } from './session.ts';
+import { agentPrompt } from '@harness/protocol/agent-message';
+import { createSession, hasTranscript, resultText, toolUseTime, untoldOf, type Session, type SessionLaunch, type SessionOptions } from './session.ts';
 import type { CompactWindow } from '@harness/protocol/compact';
 import { startedCompact } from './compact-windows.ts';
 import type { CoreSessionList } from './sessions/session-list.ts';
@@ -123,6 +124,13 @@ function start(states?: CoreSessionStates, launch?: SessionLaunch, resume?: { se
   });
   return session;
 }
+
+test('a message of an agent that Claude Code holds or refuses is one that the Session did not read, and no other message is', () => {
+  expect(untoldOf({ type: 'command_lifecycle', state: 'refused', command_uuid: 'm1' })).toBe('m1');
+  expect(untoldOf({ type: 'system', subtype: 'peer_message_hold', state: 'held', message_uuid: 'm2' })).toBe('m2');
+  expect(untoldOf({ type: 'system', subtype: 'peer_message_hold', state: 'released', message_uuid: 'm2' })).toBeNull();
+  expect(untoldOf({ type: 'command_lifecycle', state: 'queued', command_uuid: 'm1' })).toBeNull();
+});
 
 function until(current: Session, state: string): Promise<void> {
   return new Promise((resolve) => {
@@ -1396,6 +1404,16 @@ describe('the Queue on its way to the Engine', () => {
     expect(input.find((line) => line.type === 'control_request' && (line.request as { subtype?: string }).subtype === 'cancel_async_message')).toEqual({ type: 'control_request', request_id: 'cancel-q-1', request: { subtype: 'cancel_async_message', message_uuid: 'q-1' } });
     expect(input.find((line) => line.uuid === 'q-2')).toMatchObject({ type: 'user', priority: 'now', origin: { kind: 'human' }, message: { content: 'two' } });
   });
+});
+
+test.each([['auto', 'prompting'], ['bypassPermissions', 'bypass'], [null, null]])('a message of an agent in the mode %s goes to Claude Code with the declared class %s, and a Prompt of the user has no origin', async (mode, declared) => {
+  writeRun();
+  const current = start();
+  const text = mode === null ? 'Go on.' : agentPrompt({ sessionId: 's9', name: 'Plan', device: '1', deviceName: 'desk-pc', mode }, 'm1', 'Go on.', true);
+  current.send([{ kind: 'text', text }]);
+  await until(current, 'idle');
+  const input = fs.readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+  expect(input.find((line) => line.type === 'user')?.origin).toEqual(mode === null ? undefined : { kind: 'peer', from: `harness:1:s9:m1:${mode}`, fromMode: declared, name: 'Plan', fromSession: 's9' });
 });
 
 describe('the command list of the Engine', () => {

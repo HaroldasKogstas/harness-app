@@ -51,7 +51,8 @@ Each build agent works in its own git worktree, on its own branch. It commits. I
 
 1. Start the agents in the background at the same time, one for each package.
 2. To correct or extend the work of an agent, send a follow-up message to the same agent: it keeps its context.
-3. Do not do the work of an agent a second time yourself. While the agents work, read their notes and prepare the merge.
+3. A package can go to a Session on another PC of the user when its files are only there, or when this PC is busy: `mcp__harness__list_devices` shows the PCs, `new_session` with `device` and `notify` starts the Session, and `send_prompt` corrects it. That Session works in its own clone of the repo, so it pushes its branch, and you fetch it.
+4. Do not do the work of an agent a second time yourself. While the agents work, read their notes and prepare the merge.
 
 ## 7. The merge
 

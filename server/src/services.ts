@@ -163,7 +163,7 @@ export function createCoreServices(
     claude: seen.claude ?? createClaudeAsk(),
     agentSearch: seen.agentSearch ?? createAgentSearch(),
     system: seen.system ?? noSystem,
-    peerAlerts: seen.peerAlerts ?? { subscribe: () => () => {} },
+    peerAlerts: seen.peerAlerts ?? { subscribe: () => () => {}, subscribeEnds: () => () => {} },
     context: { get: async (sessionId) => stats.context.get(sessionId), detail: async (sessionId) => (await seen.contextDetail?.(sessionId)) ?? null, subscribe: (listener) => stats.context.subscribe(listener) },
     mcp: seen.mcp ?? { status: async () => null, reconnect: async () => {}, toggle: async () => {}, subscribe: () => () => {} },
     tasks: seen.tasks ?? { list: async () => null, stop: async () => {}, output: async () => '', subscribe: () => () => {} },

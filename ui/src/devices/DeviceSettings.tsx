@@ -9,6 +9,7 @@ import { ShareSwitches } from './ShareSwitches.tsx';
 import { differing, globalShare, shareTexts } from './shares.ts';
 import { awayFrom, type DeviceRequest, type DeviceSend, type DevicesState } from './state.ts';
 import { shareClasses, type Shares } from '@harness/protocol/devices';
+import { syncGroups, syncOn, syncTexts, withSyncGroup } from '@harness/protocol/settings-sync';
 import { ownGroups, ownGroupsOf, ownSwitches, ownTexts, type OwnGroup } from '@harness/protocol/own-view';
 
 function OwnViewSection({ ownView, phone, onOwnView }: { ownView: Readonly<Record<string, boolean>>; phone: boolean; onOwnView(ownView: Record<string, boolean>): void }) {
@@ -31,7 +32,25 @@ function OwnViewSection({ ownView, phone, onOwnView }: { ownView: Readonly<Recor
   );
 }
 
-export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, alertsFromDevices, send, request, onPrompts, onAlerts, onOpenPage, copy, ownView = {}, onOwnView }: { state: DevicesState; shares: Shares; ownColor: string | null; promptsFromDevices: boolean; alertsFromDevices: boolean; send: DeviceSend; request: DeviceRequest; onPrompts(on: boolean): void; onAlerts(on: boolean): void; onOpenPage(): void; copy?: SettingsCopy; ownView?: Readonly<Record<string, boolean>>; onOwnView?: ((ownView: Record<string, boolean>) => void) | undefined }) {
+function SyncSection({ sync, off, onSync }: { sync: Readonly<Record<string, boolean>>; off: boolean; onSync(sync: Record<string, boolean>): void }) {
+  return (
+    <div data-testid="sync-settings" className="flex flex-col gap-1">
+      <h3 className="pt-4 pb-1 pl-3 text-[12.5px] font-semibold">Same on all PCs</h3>
+      <p className="pb-1 pl-3 text-muted">A change here also changes your other PCs. A PC that is off gets the change when it comes back.</p>
+      {syncGroups.map((group) => {
+        const on = syncOn(sync, group);
+        const normal = syncOn({}, group);
+        return (
+          <SettingRow key={group} name={syncTexts[group].name} changed={on !== normal} onReset={() => onSync(withSyncGroup(sync, group, normal))} note={syncTexts[group].line}>
+            <Switch label={`Same on all PCs: ${syncTexts[group].name}`} checked={on} disabled={off} onChange={(next) => onSync(withSyncGroup(sync, group, next))} />
+          </SettingRow>
+        );
+      })}
+    </div>
+  );
+}
+
+export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, alertsFromDevices, agentsReach = true, send, request, onPrompts, onAlerts, onAgentsReach, onOpenPage, copy, ownView = {}, onOwnView, sync = {}, onSync }: { state: DevicesState; shares: Shares; ownColor: string | null; promptsFromDevices: boolean; alertsFromDevices: boolean; agentsReach?: boolean; send: DeviceSend; request: DeviceRequest; onPrompts(on: boolean): void; onAlerts(on: boolean): void; onAgentsReach?(on: boolean): void; onOpenPage(): void; copy?: SettingsCopy; ownView?: Readonly<Record<string, boolean>>; onOwnView?: ((ownView: Record<string, boolean>) => void) | undefined; sync?: Readonly<Record<string, boolean>>; onSync?(sync: Record<string, boolean>): void }) {
   const view = state.view;
   const [openDevice, setOpenDevice] = useState<string | null>(null);
   const update = (change: { name?: string; icon?: string; color?: string | null }): void => void request((id) => ({ type: 'device-update', id, deviceId: 'self', ...change })).catch(() => {});
@@ -58,7 +77,7 @@ export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, al
       )}
       {view === null ? (
         <p className="pl-3 text-muted">Reading the Devices…</p>
-      ) : (
+      ) : view.small === true ? null : (
         <>
           <SettingRow name="Device link" changed={view.link.enabled}>
             <Switch label="Device link" checked={view.link.enabled} disabled={away !== null} onChange={(on) => send({ type: 'devices-enable', on })} />
@@ -80,6 +99,10 @@ export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, al
       <SettingRow name="Alerts from the other Devices" changed={!alertsFromDevices} onReset={() => onAlerts(true)} note="When a Session on another PC needs you or finishes, this PC plays the sound and shows the Windows notification, when that PC shares its Sessions.">
         <Switch label="Alerts from the other Devices" checked={alertsFromDevices} disabled={away !== null} onChange={onAlerts} />
       </SettingRow>
+      <SettingRow name="Agents on this PC can use my other PCs" changed={!agentsReach} onReset={() => onAgentsReach?.(true)} note="An agent on this PC can find and read the Sessions of your other PCs, send Prompts to them, and start Sessions there, when that PC shares Agents.">
+        <Switch label="Agents on this PC can use my other PCs" checked={agentsReach} disabled={away !== null} onChange={(on) => onAgentsReach?.(on)} />
+      </SettingRow>
+      {onSync !== undefined && <SyncSection sync={sync} off={away !== null} onSync={onSync} />}
       {onOwnView !== undefined && <OwnViewSection ownView={ownView} phone={away !== null} onOwnView={onOwnView} />}
       <h3 className="pt-4 pb-1 pl-3 text-[12.5px] font-semibold">Shares for each paired Device</h3>
       {shareClasses.map((share) => {

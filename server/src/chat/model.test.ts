@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { agentPrompt } from '@harness/protocol/agent-message';
 import type { ChatModel, WorkItem } from '@harness/protocol/chat';
 import { longTranscriptLines } from '../../../test/helpers/long-transcript.ts';
 import { createSessionCache, readSession } from '../transcript/reader.ts';
@@ -901,6 +902,20 @@ test('a Subagent report and a task notification are report rows, a message from 
     { kind: 'message', id: 'x1', from: 'Build manager', text: 'Made-up order.' },
     { kind: 'compaction', id: 'k1', preTokens: 349100, postTokens: 19300, ms: 121000, trigger: 'manual', summary: 'This session is being continued. Made-up summary.' },
   ]);
+});
+
+test('a message that an agent of another Session wrote names that Session and its Device, also when it came while a Turn ran, and it shows no line of the Harness', async () => {
+  const sender = { sessionId: 's-lead', name: 'Plan the week', device: '11111111-1111-4111-8111-111111111111', deviceName: 'desk-pc', mode: 'default' };
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Start.'),
+    message('q1', 'p1', 1, { type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: agentPrompt(sender, '', 'Test the shader too.', true), source_uuid: 'u9' } }),
+    reply('a1', 'q1', 2, 'msg_1', text('Both work.'), { stop: 'end_turn' }),
+    user('x1', 'a1', 3, agentPrompt(sender, '', 'And now?', false)),
+    reply('a2', 'x1', 4, 'msg_2', text('Done.'), { stop: 'end_turn' }),
+  ]);
+  const row = (id: string, said: string) => ({ kind: 'message', id, from: 'Plan the week', text: said, session: 's-lead', device: sender.device });
+  expect(chat.rows.filter((item) => item.kind === 'message')).toEqual([row('q1', 'Test the shader too.'), row('x1', 'And now?')]);
+  expect(JSON.stringify(chat.rows)).not.toContain('[Harness:');
 });
 
 test('each agent that ends has one report row with its name, also when the Engine sends its report and then a notice', async () => {

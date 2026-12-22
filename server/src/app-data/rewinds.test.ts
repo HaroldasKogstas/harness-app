@@ -91,6 +91,7 @@ function addRows(sessionId: string, origin: string): void {
   run("INSERT INTO remote_control (session_id, name, url, set_at) VALUES (?, 'Fix the build', 'https://claude.ai/code/session_demo', 1)", sessionId);
   run("INSERT INTO compact_windows (session_id, value) VALUES (?, '400000')", sessionId);
   run("INSERT INTO budgets (session_id, data, set_at) VALUES (?, '{}', 1)", sessionId);
+  run("INSERT INTO agent_waits (id, session_id, target, prompt_id, since) VALUES (?, ?, 'target', '', 1)", `w-${sessionId}`, sessionId);
   run("INSERT INTO admin_mode (session_id, set_at, run) VALUES (?, 1, 'demo-run')", sessionId);
 }
 
@@ -111,7 +112,7 @@ test('an app rewind moves every side store row of the older transcript IDs to th
   await follow();
 
   await vi.waitFor(() => expect(Object.values(rowsOf(id(1)))).toEqual(sessionTables.map(() => 0)));
-  expect(rowsOf(id(2))).toEqual({ ...Object.fromEntries(sessionTables.map(({ table }) => [table, 1])), sent_prompts: 2, usage_replies: 2, usage_reply_texts: 2, usage_prompts: 2, usage_turns: 2, usage_compactions: 2, usage_api_errors: 2, tabs: 2, worktrees: 2, queued_prompts: 2, unsent_drafts: 2, terminals: 2, side_chat: 2, keep_warm_events: 2 });
+  expect(rowsOf(id(2))).toEqual({ ...Object.fromEntries(sessionTables.map(({ table }) => [table, 1])), sent_prompts: 2, usage_replies: 2, usage_reply_texts: 2, usage_prompts: 2, usage_turns: 2, usage_compactions: 2, usage_api_errors: 2, tabs: 2, worktrees: 2, queued_prompts: 2, unsent_drafts: 2, terminals: 2, side_chat: 2, keep_warm_events: 2, agent_waits: 2 });
   expect(store.db.prepare('SELECT origin FROM session_origins WHERE session_id = ?').get(id(2))?.origin).toBe('cli');
 
   writeRecord({ cliSessionId: id(3), priorCliSessionIds: [id(1), id(2)] });
