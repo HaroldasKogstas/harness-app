@@ -34,7 +34,7 @@ beforeEach(() => {
 afterEach(async () => {
   await stop();
   store.close();
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  await fs.promises.rm(root, { recursive: true, force: true });
 });
 
 async function stop(): Promise<void> {

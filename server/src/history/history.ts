@@ -20,7 +20,7 @@ export type HistoryOptions = {
 
 export type History = {
   entries(sessionId: string | null, project: string | null): Promise<HistoryEntry[]>;
-  search(sessionId: string | null, project: string | null): Promise<SearchEntry[]>;
+  search(sessionId: string | null, project: string | null, early?: (entries: SearchEntry[]) => void): Promise<SearchEntry[]>;
   unsent(project: string, sessionId: string | null, parts: readonly DraftPart[], owner?: string): void;
   drop(owner: string): void;
   release(owner: string): void;
@@ -28,7 +28,13 @@ export type History = {
 
 const unsentKept = 500;
 
-const filesKept = 300;
+const filesKept = 10_000;
+
+const earlyMs = 150;
+
+const userMark = Buffer.from('"type":"user"');
+
+const toolMark = Buffer.from('"tool_result"');
 
 export const sameProject = (a: string | null | undefined, b: string | null | undefined): boolean => {
   const clean = (value: string): string => value.toLowerCase().replace(/\//g, '\\').replace(/\\+$/, '');
@@ -40,18 +46,21 @@ const partsOf = (data: unknown): DraftPart[] => z.array(DraftPart).catch([]).par
 const textOf = (parts: readonly DraftPart[]): string => draftText(parts).trim();
 
 async function appPrompts(file: string, sessionId: string): Promise<HistoryEntry[]> {
-  let body: string;
+  let body: Buffer;
   try {
-    body = await fsp.readFile(file, 'utf8');
+    body = await fsp.readFile(file);
   } catch {
     return [];
   }
   const entries: HistoryEntry[] = [];
-  for (const line of body.split('\n')) {
-    if (!line.includes('"user"')) continue;
+  for (let at = body.indexOf(userMark); at !== -1; ) {
+    const end = body.indexOf(10, at);
+    const line = body.subarray(body.lastIndexOf(10, at) + 1, end === -1 ? body.length : end);
+    at = end === -1 ? -1 : body.indexOf(userMark, end);
+    if (line.includes(toolMark)) continue;
     let raw: { type?: string; isMeta?: boolean; isSidechain?: boolean; timestamp?: string; message?: { content?: unknown } };
     try {
-      raw = JSON.parse(line) as typeof raw;
+      raw = JSON.parse(line.toString('utf8')) as typeof raw;
     } catch {
       continue;
     }
@@ -65,6 +74,8 @@ async function appPrompts(file: string, sessionId: string): Promise<HistoryEntry
   return entries;
 }
 
+const newestFirst = (a: SearchEntry, b: SearchEntry): number => b.time - a.time;
+
 export function createHistory(options: HistoryOptions): History {
   const now = options.now ?? Date.now;
   const sent = options.db.prepare('SELECT session_id, sent_at, data FROM sent_prompts WHERE data IS NOT NULL');
@@ -77,7 +88,9 @@ export function createHistory(options: HistoryOptions): History {
   const memo = fileMemo<HistoryEntry[]>(filesKept, []);
   const cliMemo = fileMemo<Awaited<ReturnType<typeof readCliHistory>>>(1, []);
 
-  async function gather(sessionId: string | null, project: string | null, everything: boolean): Promise<SearchEntry[]> {
+  async function gather(sessionId: string | null, project: string | null, everything: boolean, early?: (entries: SearchEntry[]) => void): Promise<SearchEntry[]> {
+    const started = performance.now();
+    let told = early === undefined;
     const listed = options.sessions.list();
     const projectPath = project ?? listed.find((item) => item.sessionId === sessionId)?.project?.path ?? null;
     const projectOf = new Map(listed.map((item) => [item.sessionId, item.project?.path ?? null]));
@@ -98,6 +111,9 @@ export function createHistory(options: HistoryOptions): History {
     for (const item of listed) {
       if (item.origin !== 'app' || (!everything && scopeOf(item.sessionId, item.project?.path) === 'all')) continue;
       for (const entry of await memo(item.file, () => appPrompts(item.file, item.sessionId))) add(entry, item.project?.path);
+      if (told || performance.now() - started < earlyMs) continue;
+      told = true;
+      early?.([...all].sort(newestFirst));
     }
     const remote = (options.devices?.() ?? []).map((entry) => ({ ...entry, key: entry.text.trim() })).sort((a, b) => b.at - a.at);
     for (const entry of remote) if (entry.kind === 'sent') sentAt.set(entry.key, Math.max(entry.at, sentAt.get(entry.key) ?? entry.at));
@@ -135,8 +151,7 @@ export function createHistory(options: HistoryOptions): History {
     },
     async entries(sessionId, project) {
       const all = await gather(sessionId, project, false);
-      const newest = (a: SearchEntry, b: SearchEntry): number => b.time - a.time;
-      const ordered = [...all.filter((entry) => entry.scope === 'session').sort(newest), ...all.filter((entry) => entry.scope !== 'session').sort(newest)];
+      const ordered = [...all.filter((entry) => entry.scope === 'session').sort(newestFirst), ...all.filter((entry) => entry.scope !== 'session').sort(newestFirst)];
       let lastSent: string | null = null;
       return ordered.flatMap(({ parts, sessionId: id, time, unsent, device }) => {
         const entry: HistoryEntry = { parts, sessionId: id, time, unsent, ...(device === undefined ? {} : { device }) };
@@ -147,8 +162,8 @@ export function createHistory(options: HistoryOptions): History {
         return keep ? [entry] : [];
       });
     },
-    async search(sessionId, project) {
-      return (await gather(sessionId, project, true)).sort((a, b) => b.time - a.time);
+    async search(sessionId, project, early) {
+      return (await gather(sessionId, project, true, early)).sort(newestFirst);
     },
   };
 }

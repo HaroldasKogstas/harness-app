@@ -68,7 +68,5 @@ test('the run of the agent has only the two read tools: no built-in tool, no set
   expect(agentSearchToolsOf(async () => '').map((tool) => tool.name)).toEqual(['find_sessions', 'report_results']);
   expect(run.model).toBe('sonnet');
   expect(run.effort).toBe('medium');
-  const ask = run.canUseTool;
-  for (const name of ['Bash', 'Write', 'Edit', 'Read', 'WebFetch', 'mcp__harness__new_session']) expect((await ask?.(name, {}, { signal: new AbortController().signal, toolUseID: 't' } as never))?.behavior).toBe('deny');
-  for (const name of agentSearchTools) expect((await ask?.(name, {}, { signal: new AbortController().signal, toolUseID: 't' } as never))?.behavior).toBe('allow');
+  expect(run.canUseTool).toBeUndefined();
 });

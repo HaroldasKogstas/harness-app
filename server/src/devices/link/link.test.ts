@@ -100,7 +100,7 @@ function stateSource() {
   };
 }
 
-type Node = { name: string; devices: Devices; side: SideStore; settings: ReturnType<typeof settingsOf>; sessions: ReturnType<typeof sessionList>; states: ReturnType<typeof stateSource>; peers: PeerLink; seen: ServerMessage[] };
+type Node = { name: string; devices: Devices; side: SideStore; settings: ReturnType<typeof settingsOf>; sessions: ReturnType<typeof sessionList>; states: ReturnType<typeof stateSource>; peers: PeerLink; seen: ServerMessage[]; repos: { found(repos: Record<string, string | null>): void } };
 
 async function node(name: string, sessions: ListedSession[] = []): Promise<Node> {
   const side = store(name);
@@ -110,11 +110,13 @@ async function node(name: string, sessions: ListedSession[] = []): Promise<Node>
   await waitFor(() => devices.link().state === 'on');
   const list = sessionList(sessions);
   const states = stateSource();
-  const peers = openPeerLink({ devices, db: side.db, settings, sessions: list, states, marks: { all: () => ({ sessions: {}, projects: {} }) }, version: '0.6.0', build: 1, log: () => {}, waits: { first: 30, max: 120 }, pollMs: 40, flushMs: 10 });
+  const repoListeners = new Set<(repos: Record<string, string | null>) => void>();
+  const repos = { found: (found: Record<string, string | null>) => repoListeners.forEach((listener) => listener(found)) };
+  const peers = openPeerLink({ onRepos: (listener) => (repoListeners.add(listener), () => repoListeners.delete(listener)), devices, db: side.db, settings, sessions: list, states, marks: { all: () => ({ sessions: {}, projects: {} }) }, version: '0.6.0', build: 1, log: () => {}, waits: { first: 30, max: 120 }, pollMs: 40, flushMs: 10 });
   closers.push(() => peers.close());
   const seen: ServerMessage[] = [];
   peers.attach((message) => seen.push(message), 'main');
-  return { name, devices, side, settings, sessions: list, states, peers, seen };
+  return { name, devices, side, settings, sessions: list, states, peers, seen, repos };
 }
 
 async function waitFor(check: () => boolean, ms = 5_000): Promise<void> {
@@ -205,6 +207,28 @@ describe('the device link', () => {
     expect(sent.map((message) => message.type)).toEqual(['peer-states']);
     expect(JSON.stringify(sent[0]).length).toBeLessThan(2048);
     expect(sent[0]).toMatchObject({ online: true, states: { [target]: { state: 'running' } }, activity: {} });
+  });
+
+  test('the repo of a Project and the share Control reach B, also when they change', async () => {
+    const a = await node('desk-pc', [session('11111111-0000-4000-8000-000000000001', 'Fix the build')]);
+    const b = await node('travel-laptop');
+    await pair(a, b);
+    const deskId = a.devices.identity().deviceId;
+    const facts: Array<{ controls?: boolean }> = [];
+    b.peers.bind({ setPeerFacts: (of) => void facts.push(of(deskId)) });
+    const repos = (): Array<string | undefined> => b.peers.projects().map((project) => project.repo);
+    await waitFor(() => repos().length === 1);
+    expect(repos()).toEqual([undefined]);
+    const listed = a.sessions.list()[0] as ListedSession;
+    listed.project = { path: 'C:\\work\\demo', name: 'demo', folderGone: false, repo: 'github.com/demo/game' };
+    a.repos.found({ 'C:\\work\\demo': 'github.com/demo/game' });
+    await waitFor(() => repos()[0] === 'github.com/demo/game');
+    await waitFor(() => b.seen.some((message) => message.type === 'peer-sessions' && message.sessions.some((item) => item.project.repo === 'github.com/demo/game')));
+    expect(facts.at(-1)?.controls).toBeUndefined();
+    a.settings.set({ shares: { control: false } });
+    await waitFor(() => facts.at(-1)?.controls === false);
+    a.settings.set({ shares: {} });
+    await waitFor(() => facts.at(-1)?.controls === undefined);
   });
 
   test('an Alert event of A gives one alert on B, and none while the switch of B or the sessions share of A is off', async () => {

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseJson } from '@harness/protocol/files';
 import { effortFor, noModels, type EngineDefaults, type ModelList } from '@harness/protocol/launch';
 
 export type EngineSettings = EngineDefaults & { defaultShell: string | null; respondToBashCommands: boolean | null; cleanupPeriodDays: number | null };
@@ -10,7 +11,7 @@ const record = (value: unknown): Record<string, unknown> => (typeof value === 'o
 
 function readValues(claudeFolder: string): Record<string, unknown> {
   try {
-    return record(JSON.parse(fs.readFileSync(path.join(claudeFolder, 'settings.json'), 'utf8')));
+    return record(parseJson(fs.readFileSync(path.join(claudeFolder, 'settings.json'), 'utf8')));
   } catch {
     return {};
   }

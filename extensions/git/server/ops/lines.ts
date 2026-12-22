@@ -92,7 +92,7 @@ export function findLines(file: RawFile, wanted: readonly Wanted[]): Set<RawLine
     const kind = want.old !== null && want.now === null ? '-' : want.old === null && want.now !== null ? '+' : null;
     if (kind === null) continue;
     const line = changes.get(`${kind}${kind === '-' ? want.old : want.now}`);
-    if (line === undefined || plain(line.text) !== want.text) return null;
+    if (line === undefined || plain(line.text) !== plain(want.text)) return null;
     found.add(line);
   }
   return found.size === 0 ? null : found;

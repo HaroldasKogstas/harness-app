@@ -137,6 +137,25 @@ test('a discard of staged files gives HEAD back, sends a new file to the Recycle
   expect(text('keep.txt')).toBe('keep staged\n');
 });
 
+test('Stage all leaves a conflict in conflict, and Unstage all keeps the merge', async () => {
+  const repo = fixture.path;
+  fixture.git('checkout', '-q', '-b', 'topic');
+  write('a.txt', 'topic\n');
+  write('keep.txt', 'topic\n');
+  fixture.git('commit', '-qam', 'Topic');
+  fixture.git('checkout', '-q', 'main');
+  write('a.txt', 'main\n');
+  fixture.git('commit', '-qam', 'Main');
+  expect(() => fixture.git('merge', '-q', 'topic')).toThrow();
+  write('new.txt', 'new\n');
+  const state = (): string[] => fixture.git('status', '--porcelain').split('\n').filter(Boolean).sort();
+  await changes.actions.stage({ repo, all: true });
+  expect(state()).toEqual(['A  new.txt', 'M  keep.txt', 'UU a.txt']);
+  await changes.actions.unstage({ repo, all: true });
+  expect(state()).toEqual([' M keep.txt', '?? new.txt', 'UU a.txt']);
+  expect(fs.existsSync(path.join(repo, '.git', 'MERGE_HEAD'))).toBe(true);
+});
+
 test('stage and unstage take paths with spaces and non-ASCII letters, and all files', async () => {
   write('a b ü.txt', 'new\n');
   write('a.txt', 'changed\n');

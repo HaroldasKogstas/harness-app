@@ -36,7 +36,7 @@ test('Esc stops a fake run, Up brings the Prompt back with the conversation rewo
     await box.press('Escape');
     await page.getByRole('dialog', { name: 'Stop Claude?' }).getByRole('button', { name: 'Stop' }).click();
     await expect(chat.getByRole('button', { name: /^Stopped by you/ })).toBeVisible();
-    await expect(page.getByTestId('up-hint')).toHaveText('Up to edit');
+    await expect(page.getByTestId('up-hint')).toHaveText('Press Up to edit your last Prompt');
     await box.press('ArrowUp');
     await expect(box).toHaveText('Build it.');
     await box.press('End');

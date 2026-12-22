@@ -59,6 +59,7 @@ export const ListAnswer = z.object({
 export type ListAnswer = z.infer<typeof ListAnswer>;
 
 export const shared = defineShared({
+  about: { title: 'Prompts', adds: 'The Prompts page.' },
   data: {
     changes: { scope: 'all', schema: z.number() },
   },

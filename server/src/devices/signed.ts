@@ -71,7 +71,7 @@ export function createSigner(options: { identity: Identity; trust: Pick<TrustSto
     const device = options.trust.trusted(deviceId);
     if (device === null) return { ok: false, status: 403, reason: notTrustedText };
     const at = now();
-    if (Math.abs(at - Number(time)) > maxSkewMs) return { ok: false, status: 401, reason: 'The request time is too far from the time of this device.' };
+    if (Math.abs(at - Number(time)) > maxSkewMs) return { ok: false, status: 401, reason: 'The request time is too far from the time of this Device.' };
     const key = publicKeyOf(device.publicKey);
     const text = signedText(request.method ?? 'GET', request.url ?? '/', time, nonce, hash, options.identity.deviceId);
     let good = false;
@@ -93,7 +93,7 @@ export function createSigner(options: { identity: Identity; trust: Pick<TrustSto
     verifySigned: (request, body = '') => verifyHash(request, bodyHash(body)),
     verifyStream: (request) => verifyHash(request, streamHash),
     async signedFetch(device, method, pathWithQuery, body, timeoutMs = 15_000) {
-      if (device.origin === null) throw new Error('The device has no address.');
+      if (device.origin === null) throw new Error('The Device has no address.');
       if (!pathWithQuery.startsWith('/') || pathWithQuery.startsWith('//')) throw new Error('The path must start with one slash.');
       const text = body === undefined ? '' : JSON.stringify(body);
       const headers: Record<string, string> = { ...headersFor(device.deviceId, method, pathWithQuery, text), ...(body === undefined ? {} : { 'content-type': 'application/json' }) };

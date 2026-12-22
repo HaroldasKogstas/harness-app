@@ -14,16 +14,32 @@ const record = (value: unknown): Record<string, unknown> => (value !== null && t
 
 const filesOf = (use: ContentBlock): string[] => (use.name === 'SendUserFile' ? sentFiles(record(use.input)) : []);
 
-function find(model: SessionModel, toolUseId: string): Found | null {
-  const lines = [...model.lines, ...model.subagents.flatMap((subagent) => subagent.lines)];
-  let use: ContentBlock | undefined;
-  let result: { block: ContentBlock; line: TranscriptLine } | undefined;
-  for (const line of lines) {
-    for (const block of blocksOf(line)) {
-      if (block.type === 'tool_use' && block.id === toolUseId) use = block;
-      if (block.type === 'tool_result' && block.tool_use_id === toolUseId) result = { block, line };
+type Calls = { uses: Map<string, ContentBlock>; results: Map<string, { block: ContentBlock; line: TranscriptLine }> };
+
+const callsOfModel = new WeakMap<SessionModel, Calls>();
+
+function callsOf(model: SessionModel): Calls {
+  const known = callsOfModel.get(model);
+  if (known !== undefined) return known;
+  const calls: Calls = { uses: new Map(), results: new Map() };
+  for (const lines of [model.lines, ...model.subagents.map((subagent) => subagent.lines)]) {
+    for (const line of lines) {
+      for (const block of blocksOf(line)) {
+        if (block.type === 'tool_use' && typeof block.id === 'string') calls.uses.set(block.id, block);
+        if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') calls.results.set(block.tool_use_id, { block, line });
+      }
     }
   }
+  callsOfModel.set(model, calls);
+  return calls;
+}
+
+export const toolResultOf = (model: SessionModel, toolUseId: string): ContentBlock | undefined => callsOf(model).results.get(toolUseId)?.block;
+
+function find(model: SessionModel, toolUseId: string): Found | null {
+  const { uses, results } = callsOf(model);
+  const use = uses.get(toolUseId);
+  const result = results.get(toolUseId);
   return use === undefined ? null : { use, result: result?.block ?? null, resultLine: result?.line ?? null };
 }
 

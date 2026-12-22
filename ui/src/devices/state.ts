@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ServerMessage } from '@harness/protocol';
+import type { SessionState } from '@harness/protocol/sessions';
 import type { DeviceClientMessage, DevicesView, DeviceServerMessage, RemoteWindowView } from '@harness/protocol/devices';
 
 export const devicesPage = 'devices';
@@ -11,6 +12,12 @@ export type PeerSessions = Extract<DeviceServerMessage, { type: 'peer-sessions' 
 export type DevicesState = { view: DevicesView | null; peers: Readonly<Record<string, PeerSessions>>; remote: RemoteWindowView | null };
 
 export const awayFrom = (state: DevicesState): string | null => state.remote?.device.name ?? null;
+
+export function linkStateOf(state: DevicesState, device: string, session: string | undefined): { online: boolean; state: SessionState | undefined } {
+  const peer = state.peers[device];
+  const online = peer?.online ?? state.view?.devices.find((item) => item.deviceId === device)?.online ?? false;
+  return { online, state: online && session !== undefined ? peer?.states[session] : undefined };
+}
 
 export type DeviceSend = (message: DeviceClientMessage) => void;
 

@@ -122,12 +122,12 @@ export function openRemoteSessions(options: {
       const parsed = TicketRequest.safeParse(input);
       if (!parsed.success) return { status: 400, body: { error: 'The request has a wrong form.' } };
       const { window, hostOrigin, onBehalfOf } = parsed.data;
-      if (onBehalfOf !== undefined && asker.kind !== 'pc') return { status: 403, body: { error: 'Only a PC can ask for another device.' } };
+      if (onBehalfOf !== undefined && asker.kind !== 'pc') return { status: 403, body: { error: 'Only a PC can ask for another Device.' } };
       const device = onBehalfOf === undefined ? asker : options.trust.trusted(onBehalfOf);
-      if (device === null) return { status: 403, body: { error: 'The device is not trusted here.' } };
+      if (device === null) return { status: 403, body: { error: 'The Device is not trusted here.' } };
       const via = onBehalfOf === undefined ? null : asker.deviceId;
-      if (via === device.deviceId) return { status: 400, body: { error: 'A device cannot ask for itself on behalf of itself.' } };
-      if (live(device.deviceId, via) === null) return { status: 403, body: { error: 'This PC does not share its Sessions with the device.' } };
+      if (via === device.deviceId) return { status: 400, body: { error: 'A Device cannot ask for itself on behalf of itself.' } };
+      if (live(device.deviceId, via) === null) return { status: 403, body: { error: 'This PC does not share its Sessions with the Device.' } };
       if (hostOrigin !== null && (deviceOrigin(hostOrigin) === null || !hostAllowed(hostOrigin))) return { status: 403, body: { error: 'The frame address is not allowed.' } };
       const at = now();
       for (const [ticket, held] of tickets) if (held.expires <= at) tickets.delete(ticket);
@@ -144,7 +144,7 @@ export function openRemoteSessions(options: {
       const next = safeNext(url.searchParams.get('next'));
       if (held === undefined || held.expires <= now()) return sendJson(res, 403, { error: 'The ticket is unknown, used, or too old.' });
       if (next === null) return sendJson(res, 400, { error: 'The next path is not allowed.' });
-      if (live(held.deviceId, held.via) === null) return sendJson(res, 403, { error: 'This PC does not share its Sessions with the device.' });
+      if (live(held.deviceId, held.via) === null) return sendJson(res, 403, { error: 'This PC does not share its Sessions with the Device.' });
       const current = cookieRow(req);
       if (current !== null && sessionOf(current) !== null && current.device_id === held.deviceId && current.via_device === held.via && current.host_origin === held.hostOrigin) {
         touch(current);

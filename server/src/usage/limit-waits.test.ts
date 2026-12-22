@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { openSessionStates } from '../states/session-states.ts';
-import { continueText, openLimitWaits } from './limit-waits.ts';
+import { againMs, continueText, openLimitWaits } from './limit-waits.ts';
 import type { LimitHit } from './usage-record.ts';
 
 const resetsAt = Date.parse('2026-11-01T15:00:00Z');
@@ -129,15 +129,18 @@ test('a recorded hit of a Session with an Engine and a reset in the future arms 
   expect(scheduled.filter((job) => !job.cancelled)).toHaveLength(1);
 });
 
-test('a second rejection with the same reset time arms a wait when none is armed, and keeps the wait that is armed', () => {
+test('a second rejection with the same reset time arms a wait when none is armed, and keeps the wait that is armed; a Session that hits the Limit again right after its reset waits one minute, so it never sends one continue Prompt after the other', () => {
   const { hit, fire, sent, scheduled } = setup();
   hit('harness-1');
   hit('harness-1');
   expect(scheduled.filter((job) => !job.cancelled)).toHaveLength(1);
   fire();
 
+  const before = Date.now();
   hit('harness-1');
-  expect(scheduled.filter((job) => !job.cancelled)).toHaveLength(1);
+  const again = scheduled.filter((job) => !job.cancelled);
+  expect(again).toHaveLength(1);
+  expect(again[0]?.at).toBeGreaterThanOrEqual(before + againMs);
   fire();
   expect(sent).toHaveLength(2);
 });

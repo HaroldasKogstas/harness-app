@@ -12,6 +12,7 @@ export type Moves = {
   check(sessionId: string, folder: string | null): string | null;
   run(sessionId: string, folder: string): Promise<MoveResult>;
   whenIdle(sessionId: string, folder: string): string | null;
+  moving(sessionId: string): boolean;
 };
 
 export function moveTargetOf(value: string, sessions: readonly ListedSession[]): MoveTarget {
@@ -86,7 +87,7 @@ export function createMoves(options: MovesOptions): Moves {
     const listed = options.sessions.get(sessionId);
     if (listed === undefined) return 'The Session is not in the Session list.';
     if (listed.origin === 'app') return 'The Claude app keeps its own record of the folder of this Session, and the Harness does not change that record.';
-    if (listed.worktree !== null) return 'The Session runs in a git worktree, and its work is on the branch of that worktree.';
+    if (listed.worktree !== null && (listed.folder === null || isFolder(listed.folder))) return 'The Session runs in a git worktree, and its work is on the branch of that worktree.';
     const refused = options.refusal(sessionId) ?? (!busyOk && options.busy(sessionId) ? 'The Session is busy' : null);
     if (refused !== null) return refused;
     if (folder === null) return null;
@@ -229,6 +230,7 @@ export function createMoves(options: MovesOptions): Moves {
   return {
     check: (sessionId, folder) => (running.has(sessionId) ? 'A move of this Session runs.' : check(sessionId, folder === null ? null : path.resolve(folder))),
     run,
+    moving: (sessionId) => running.has(sessionId),
     whenIdle(sessionId, folder) {
       const refused = running.has(sessionId) ? 'A move of this Session runs.' : check(sessionId, path.resolve(folder), true);
       if (refused !== null) return refused;

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { changedFiles, changedText, checkUpdate, git as gitOf } from '@harness/protocol/update';
+import { stalePackages } from './packages.ts';
 import { electronInstaller, runUpdate, type Run } from './update.ts';
 
 let tmp: string;
@@ -40,8 +41,8 @@ beforeEach(() => {
   checkout = clone('checkout');
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function fakeRun(): { run: Run; calls: string[] } {
@@ -128,6 +129,28 @@ test('an update after a failed npm install runs npm install again, because the r
   const { run, calls } = fakeRun();
   expect(await runUpdate(checkout, run, () => {}, built)).toEqual({ ok: true, text: 'Build 7 runs.' });
   expect(calls).toEqual(['npm install', 'npm run apply -- --no-check']);
+});
+
+test('an update installs the packages when node_modules is older than package-lock.json, also after a merge by hand', async () => {
+  const lock = { packages: { '': {}, 'node_modules/made-up': { version: '2.0.0' }, 'node_modules/other-system': { version: '1.0.0', optional: true, os: ['plan9'] }, 'node_modules/@harness/host': { link: true } } };
+  commit(other, 'package-lock.json', JSON.stringify(lock));
+  commit(other, '.gitignore', 'node_modules');
+  git(other, 'push', '-q', 'origin', 'master');
+  git(checkout, 'pull', '-q');
+  const install = (version: string): void => {
+    fs.mkdirSync(path.join(checkout, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(checkout, 'node_modules', '.package-lock.json'), JSON.stringify({ packages: { 'node_modules/made-up': { version } } }));
+  };
+  install('1.0.0');
+  expect(stalePackages(checkout)).toEqual(['made-up 2.0.0']);
+  const { run, calls } = fakeRun();
+  expect(await runUpdate(checkout, run)).toEqual({ ok: true, text: 'Build 7 runs.' });
+  expect(calls).toEqual(['npm install', 'npm run apply -- --no-check']);
+
+  install('2.0.0');
+  calls.length = 0;
+  await runUpdate(checkout, run);
+  expect(calls).toEqual(['npm run apply -- --no-check']);
 });
 
 test('git never asks for credentials, and a git that hangs ends with its process tree at the time limit', async () => {

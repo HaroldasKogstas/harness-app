@@ -1,5 +1,6 @@
+import fs from 'node:fs/promises';
 import { defineServer, type LinesEvent } from '@harness/extension-api';
-import { applyEvent, buildFlame, notePrompt, noteWork, turnCount, turnView, type FlameState } from './flame.ts';
+import { applyEvent, buildFlame, linkAgent, nextDoing, notePrompt, noteWork, turnCount, turnView, type Doing, type FlameState } from './flame.ts';
 import { parseKey, shared, turnKey } from './shared.ts';
 
 const keptSessions = 8;
@@ -9,8 +10,18 @@ export const tables = ['CREATE TABLE ext_flame_chart_first_tokens (session_id TE
 
 type Kept = { ready: Promise<FlameState>; state: FlameState | null; firsts: number[]; waiting: LinesEvent[]; touched: Set<number>; timer: ReturnType<typeof setTimeout> | null };
 
+async function spawnCallOf(file: string): Promise<string | null> {
+  try {
+    const meta = JSON.parse(await fs.readFile(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')) as { toolUseId?: unknown } | null;
+    return typeof meta?.toolUseId === 'string' ? meta.toolUseId : null;
+  } catch {
+    return null;
+  }
+}
+
 export default defineServer(shared, (api) => {
   const { core } = api;
+  const doing = new Map<string, Doing>();
   const kept = new Map<string, Kept>();
   const missing = new Set<string>();
   const streams = new Set<string>();
@@ -75,11 +86,27 @@ export default defineServer(shared, (api) => {
     const entry = kept.get(event.file.sessionId);
     if (entry === undefined) return;
     if (entry.state === null) entry.waiting.push(event);
-    else for (const index of applyEvent(entry.state, event)) entry.touched.add(index);
+    else {
+      const { state } = entry;
+      const agentId = event.file.kind === 'subagent' ? event.file.agentId : undefined;
+      for (const index of applyEvent(state, event)) entry.touched.add(index);
+      if (agentId !== undefined && !state.known.has(agentId)) {
+        void spawnCallOf(event.file.path).then((callId) => {
+          if (callId === null) return;
+          linkAgent(state, agentId, callId);
+          soon(event.file.sessionId);
+        });
+      }
+    }
     soon(event.file.sessionId);
   });
   core.output.subscribe((event) => {
     streams.add(event.sessionId);
+    const before = doing.get(event.sessionId) ?? { thinking: false, label: null };
+    const now = nextDoing(before, event);
+    if (event.kind === 'end') doing.delete(event.sessionId);
+    else doing.set(event.sessionId, now);
+    if (now.label !== before.label) soon(event.sessionId);
     const first = noteWork(asking, event);
     if (first === null) return;
     void api.store.run('INSERT INTO ext_flame_chart_first_tokens (session_id, at) VALUES (?, ?) ON CONFLICT (session_id, at) DO NOTHING', [event.sessionId, first]);
@@ -120,7 +147,7 @@ export default defineServer(shared, (api) => {
         const entry = load(sessionId, listed.file);
         const state = await entry.ready;
         const live = core.states.state(sessionId).state !== 'idle';
-        return { count: turnCount(state, live), turn: turnView(state, index, live, entry.firsts, streams.has(sessionId)) };
+        return { count: turnCount(state, live), turn: turnView(state, index, live, entry.firsts, streams.has(sessionId), doing.get(sessionId)?.label ?? null) };
       },
     },
     actions: {},

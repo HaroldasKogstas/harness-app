@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { GitOperationView } from '@harness/extension-api';
 import type { GitUi } from '../Page.tsx';
 import { CommandLine, OperationFailure, OperationProgress, RepoChangedNote, SessionNote } from './parts.tsx';
+import { useEnterConfirm } from './enter.ts';
 import { waitTexts } from './texts.ts';
 
 export type GitDialogProps = {
@@ -25,6 +26,8 @@ export function GitDialog({ api, repo, title, command, confirm, busyText, off = 
   const [since, setSince] = useState<number | null>(null);
   const [failed, setFailed] = useState<GitOperationView | null>(null);
   const [ran, setRan] = useState(false);
+  const marker = useRef<HTMLSpanElement>(null);
+  useEnterConfirm(marker, since === null);
   const run = async (): Promise<void> => {
     setFailed(null);
     setRan(true);
@@ -53,12 +56,13 @@ export function GitDialog({ api, repo, title, command, confirm, busyText, off = 
           <button type="button" onClick={onCancel} className="btn btn-secondary">
             {failed === null && since === null ? 'Cancel' : 'Close'}
           </button>
-          <api.BusyButton className="btn btn-primary" disabled={off !== null} title={off ?? confirm} busyText={busyText ?? waitTexts.running(confirm)} onClick={run}>
+          <api.BusyButton data-git-confirm="" className="btn btn-primary" disabled={off !== null} title={off ?? confirm} busyText={busyText ?? waitTexts.running(confirm)} onClick={run}>
             {confirm}
           </api.BusyButton>
         </>
       }
     >
+      <span ref={marker} hidden />
       {children}
       <CommandLine command={command} />
       {!ran && <RepoChangedNote api={api} repo={repo} />}

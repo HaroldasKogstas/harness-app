@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { cleanHidden, draftAtEnd, draftText, isLongPaste, isShell, lineFeeds, pasteLabel, withLineFeeds, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { FileStrip } from './chat/FileStrip.tsx';
 import { PathStrip } from './chat/PathPreview.tsx';
+import { PictureGroup } from './chat/PictureGroup.tsx';
 import { picturePathsOf } from '@harness/protocol/file-refs';
 import { Icon } from './icons.tsx';
 import { ChatContext } from './chat/context.ts';
@@ -9,15 +10,19 @@ import { useKeyPart } from './keys.tsx';
 import { usePopup } from './popups.ts';
 import type { HistoryEntry, HistoryScope, SearchEntry } from '@harness/protocol/history';
 import { found, HistorySearch, nextScope } from './HistorySearch.tsx';
-import { commandMarks, completed, menuQuery, menuRows, SlashMenu, templated, type MenuCommand, type MenuQuery } from './SlashMenu.tsx';
-import { argMarks, argQuery, argRows, argTaken, type ArgQuery } from './commandArgs.ts';
+import { commandMarks, completed, menuRows, SlashMenu, templated, type MenuCommand } from './SlashMenu.tsx';
+import { argMarks, argRows, argTaken } from './commandArgs.ts';
 import { ArgMenu } from './ArgMenu.tsx';
-import { mentioned, MentionMenu, mentionQuery, mentionRows, type MentionQuery } from './MentionMenu.tsx';
+import { mentioned, MentionMenu, mentionRows } from './MentionMenu.tsx';
+import { allCommands, menuAfter, menuHolds, takesEnter, type BoxMenu } from './boxMenu.ts';
 import { mentionPattern, type MentionItem } from '@harness/protocol/mentions';
 import { Wait } from './Wait.tsx';
 import { editorCap } from './promptHeight.ts';
 import { touchFirst } from './compact/mode.ts';
+import { focusHeld } from './remote/frameLink.ts';
+import { editable } from './typeAhead.ts';
 import { DeviceMark, entryDevice } from './devices/DeviceMark.tsx';
+import { useScrollBar } from './scrollBars.tsx';
 
 const draftSaveMs = 500;
 
@@ -178,6 +183,29 @@ function cursorOf(root: HTMLElement): number {
   return count(holder);
 }
 
+function unitBox(root: HTMLElement, at: number): DOMRect | null {
+  if (typeof Range.prototype.getClientRects !== 'function') return null;
+  let left = at;
+  let last: DOMRect | null = null;
+  for (const atom of atomsOf(root)) {
+    const text = atom.node.nodeType === Node.TEXT_NODE;
+    const range = document.createRange();
+    if (left < atom.units) {
+      const lineEnd = text && left > 0 && atom.node.textContent?.[left] === '\n';
+      if (text) range.setStart(atom.node, lineEnd ? left - 1 : left);
+      if (text) range.setEnd(atom.node, lineEnd ? left : left + 1);
+      else range.selectNode(atom.node);
+      const box = range.getClientRects()[0] ?? last;
+      return box !== null && lineEnd ? new DOMRect(box.right, box.top, 0, box.height) : box;
+    }
+    left -= atom.units;
+    range.selectNodeContents(atom.node);
+    const end = text ? [...range.getClientRects()].at(-1) : undefined;
+    if (end !== undefined) last = new DOMRect(end.right, end.top, 0, end.height);
+  }
+  return last;
+}
+
 function caretBox(root: HTMLElement): DOMRect | null {
   const selection = document.getSelection();
   const node = selection?.focusNode ?? null;
@@ -297,6 +325,7 @@ function textNodes(text: string, isMention: IsMention): Node[] {
     const pill = document.createElement('span');
     pill.dataset.mention = '';
     pill.className = 'mention-pill';
+    pill.spellcheck = false;
     pill.textContent = text.slice(start, end);
     nodes.push(pill);
     at = end;
@@ -331,7 +360,21 @@ export function renderDraft(root: HTMLElement, given: Draft, isMention: IsMentio
     end.dataset.end = '';
     root.append(end);
   }
+  leftAt.set(root, draft.cursor);
   placeCursor(root, draft.cursor);
+}
+
+const leftAt = new WeakMap<HTMLElement, number>();
+
+function keepCursor(root: HTMLElement): void {
+  if (root.contains(document.getSelection()?.focusNode ?? null)) leftAt.set(root, cursorOf(root));
+}
+
+function backToCursor(root: HTMLElement): void {
+  const selection = document.getSelection();
+  if (selection !== null && !selection.isCollapsed && root.contains(selection.focusNode)) return;
+  const cursor = leftAt.get(root);
+  if (cursor !== undefined) placeCursor(root, cursor);
 }
 
 function placeCursor(root: HTMLElement, cursor: number): void {
@@ -376,6 +419,8 @@ function lineBreakAt(parts: readonly DraftPart[], cursor: number): DraftPart[] |
   }
   return null;
 }
+
+const typesElsewhere = (root: HTMLElement): boolean => document.activeElement !== root && editable(document.activeElement);
 
 function editEnd(from: Draft, to: Draft): number {
   const units = (draft: Draft): string => draft.parts.map((part) => (part.kind === 'text' ? part.text : part.kind === 'paste' ? '\uFFFC' : '')).join('');
@@ -423,12 +468,14 @@ export type PromptBoxProps = {
   history?: readonly HistoryEntry[] | null;
   onUnsent?(draft: Draft): void;
   searchEntries?: readonly SearchEntry[] | null;
+  searchMore?: boolean;
   onSearch?(): void;
   stash?: readonly DraftPart[] | null;
   onStash?(parts: DraftPart[] | null): void;
   sendKeepsStash?: boolean;
   onRowKey?(key: 'nextMode' | 'mode' | 'model' | 'effort'): void;
   onAttach?(files: File[]): Promise<FilePart[]>;
+  onLateFiles?(files: readonly FilePart[]): void;
   onPickFiles?(): Promise<FilePart[]>;
   mentions?: readonly MentionItem[] | null;
   onMentions?(): void;
@@ -437,8 +484,9 @@ export type PromptBoxProps = {
   side?: ReactNode;
 };
 
-export function PromptBox({ draft, readOnly = null, running = false, spellCheck = true, pathPreviews = false, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, onDefinition, row, onRowKey, history: given = null, onUnsent: sendUnsent = () => {}, searchEntries = null, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, side, onAttach, onPickFiles }: PromptBoxProps) {
+export function PromptBox({ draft, readOnly = null, running = false, spellCheck = true, pathPreviews = false, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, onDefinition, row, onRowKey, history: given = null, onUnsent: sendUnsent = () => {}, searchEntries = null, searchMore = false, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, side, onAttach, onLateFiles, onPickFiles }: PromptBoxProps) {
   const editor = useRef<HTMLDivElement>(null);
+  const bar = useScrollBar('prompt');
   const popups = useRef<HTMLDivElement>(null);
   const shellOn = useRef(false);
   const filesRef = useRef<FilePart[]>([]);
@@ -528,6 +576,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     const root = editor.current;
     if (root === null) return;
     const raw = readDraft(root);
+    setNote(null);
     if ((!shellOn.current && isShell(raw.parts)) || draftText(raw.parts).includes('\r')) renderBox(root, readBox(root));
     changed(readBox(root), true);
   }
@@ -553,14 +602,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const history = useRef<{ drafts: Draft[]; browsed: Browsed[]; index: number; at: number }>({ drafts: [], browsed: [], index: -1, at: 0 });
   const cleaned = useRef(false);
   const loaded = useRef(false);
-  const [query, setQuery] = useState<MenuQuery | null>(null);
-  const [selected, setSelected] = useState(0);
-  const [dismissed, setDismissed] = useState(false);
-  const [mention, setMention] = useState<{ query: MentionQuery; selected: number; dismissed: boolean } | null>(null);
-  const [arg, setArg] = useState<{ query: ArgQuery; selected: number; dismissed: boolean } | null>(null);
+  const [menu, setMenuState] = useState<BoxMenu | null>(null);
+  const menuNow = useRef<BoxMenu | null>(null);
   const browse = useRef<Browse | null>(null);
   const edits = useRef(new Map<string, Draft>());
-  const [search, setSearch] = useState<{ query: string; scope: HistoryScope; selected: number; draft: string } | null>(null);
+  const [search, setSearch] = useState<{ query: string; scope: HistoryScope; selected: number; row?: string | undefined; draft: string } | null>(null);
   const [recalled, setRecalled] = useState<HistoryEntry | null>(null);
   const [kept, setKept] = useState<{ from: readonly HistoryEntry[] | null; entries: HistoryEntry[] }>({ from: null, entries: [] });
   const entries = given === null && kept.entries.length === 0 ? null : [...(kept.from === given ? kept.entries : []), ...(given ?? [])];
@@ -576,25 +622,27 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const { prompt, drop, page } = useContext(ChatContext);
   const canSend = readOnly === null && !empty && uploads === 0;
 
-  function changed(next: Draft, typing: boolean): void {
+  function setMenu(next: BoxMenu | null): void {
+    const old = menuNow.current;
+    menuNow.current = next;
+    setMenuState(next);
+    if (old?.all === true && next?.all !== true) onMenuClose();
+  }
+
+  function changed(next: Draft, typing: boolean, opens = typing): void {
     drawPills(next);
     addStep(next, typing);
     follow.current = true;
     setPathText(typedText(next));
     paint();
     setEmpty(blank(next));
-    const slash = menuQuery(next);
-    setQuery(slash);
-    setSelected(0);
-    setDismissed(false);
-    const asked = slash === null ? mentionQuery(next) : null;
-    if (asked !== null && asked.from !== mention?.query.from) {
+    const before = menuNow.current;
+    const asked = shellOn.current ? null : menuAfter(before, next, commands, opens);
+    if (asked?.kind === 'mention' && (before?.kind !== 'mention' || before.from !== asked.from)) {
       askedMentions.current = true;
       onMentions();
     }
-    setMention(asked === null ? null : { query: asked, selected: 0, dismissed: asked.from === mention?.query.from && mention.dismissed });
-    const argAsked = slash === null && !shellOn.current ? argQuery(next, commands) : null;
-    setArg(argAsked === null ? null : { query: argAsked, selected: 0, dismissed: argAsked.from === arg?.query.from && arg.dismissed });
+    setMenu(asked);
     shownText.current = draftText(next.parts);
     const browsing = browse.current;
     if (browsing !== null && browsing.index >= 0) {
@@ -630,9 +678,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     renderBox(root, next);
     addStep(next, false);
     setEmpty(blank(next));
-    setQuery(null);
-    setMention(null);
-    setArg(null);
+    setMenu(null);
   }
 
   const unitsOf = (draft: Draft): string => draft.parts.map((part) => (part.kind === 'text' ? part.text : ' ')).join('');
@@ -702,33 +748,53 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     return state.waiting;
   }
 
-  const rows = menuRows(commands, dismissed ? null : query, menuAll);
-  const menuOpen = rows.length > 0 && search === null;
-  const mentionShown = menuOpen || search !== null || mention === null || mention.dismissed ? [] : mentionRows(mentions ?? [], mention.query);
-  const mentionOpen = mentionShown.length > 0;
-  const mentionWaits = !menuOpen && search === null && mention !== null && !mention.dismissed && mentions === null;
-  const mentionSelected = Math.min(mention?.selected ?? 0, mentionShown.length - 1);
-  const moveMention = (by: number): void => setMention((old) => (old === null ? null : { ...old, selected: Math.max(0, Math.min(mentionShown.length - 1, mentionSelected + by)) }));
-  const argShown = menuOpen || mentionOpen || mentionWaits || search !== null || arg === null || arg.dismissed ? [] : argRows(arg.query);
-  const argOpen = argShown.length > 0;
-  const argSelected = Math.min(arg?.selected ?? 0, argShown.length - 1);
-  const moveArg = (by: number): void => setArg((old) => (old === null ? null : { ...old, selected: Math.max(0, Math.min(argShown.length - 1, argSelected + by)) }));
+  const menuOn = search !== null || menu === null || menu.closed ? null : menu;
+  const slashShown = menuOn?.kind === 'slash' ? menuRows(commands, menuOn.query, menuOn.all === true) : [];
+  const mentionShown = menuOn?.kind === 'mention' ? mentionRows(mentions ?? [], menuOn.query) : [];
+  const argShown = menuOn?.kind === 'arg' ? argRows(menuOn.query) : [];
+  const menuCount = slashShown.length + mentionShown.length + argShown.length;
+  const menuOpen = menuCount > 0;
+  const mentionWaits = menuOn?.kind === 'mention' && mentions === null;
+  const menuSelected = Math.min(menuOn?.selected ?? 0, menuCount - 1);
+  const menuSoft = menuOn !== null && !takesEnter(menuOn);
+  const selectRow = (index: number): void => {
+    const now = menuNow.current;
+    if (now !== null) setMenu({ ...now, selected: Math.max(0, Math.min(menuCount - 1, index)), touched: true });
+  };
 
-  function pickArg(index: number): void {
+  function pickRow(index: number, run: boolean): void {
     const root = editor.current;
-    const value = argShown[index];
-    if (root === null || value === undefined || arg === null) return;
-    show(argTaken(readBox(root), arg.query, value));
+    if (root === null || menuOn === null) return;
+    const draft = { ...readBox(root), cursor: menuOn.to };
+    if (menuOn.kind === 'arg') {
+      const value = argShown[index];
+      if (value !== undefined) show(argTaken(draft, menuOn.query, value), true);
+      return;
+    }
+    if (menuOn.kind === 'mention') {
+      const item = mentionShown[index];
+      if (item !== undefined) show(mentioned(draft, menuOn.query, item));
+      return;
+    }
+    const row = slashShown[index];
+    if (row === undefined) return;
+    show(row.template === undefined ? completed(draft, menuOn.query, row.name) : templated(draft, menuOn.query, row.template), row.template === undefined);
+    if (run && menuOn.query.mode === 'start' && row.directive !== true && row.template === undefined) send();
   }
 
-  function pickMention(index: number): void {
+  function wordBox(): DOMRect | null {
     const root = editor.current;
-    const item = mentionShown[index];
-    if (root === null || item === undefined || mention === null) return;
-    show(mentioned(readBox(root), mention.query, item));
+    return root === null || menuOn === null ? null : unitBox(root, menuOn.from);
   }
+
   const searchRows = search === null ? [] : found(searchEntries ?? [], search.scope, search.query);
-  const searchSelected = search === null ? -1 : Math.min(search.selected, searchRows.length - 1);
+  const ofSession = search !== null && (searchEntries ?? []).some((entry) => entry.scope === 'session');
+  const searchPlace = search?.row === undefined ? -1 : searchRows.findIndex((entry) => entryKey(entry) === search.row);
+  const searchSelected = search === null ? -1 : searchPlace >= 0 ? searchPlace : Math.min(search.selected, searchRows.length - 1);
+  const moveSearch = (to: number): void => {
+    const row = searchRows[to];
+    setSearch((old) => old && { ...old, selected: to, row: row === undefined ? undefined : entryKey(row) });
+  };
   const searchCursor = useRef(0);
   const dragged = useRef<Range | null>(null);
 
@@ -747,21 +813,30 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     placeCursor(root, searchCursor.current);
   }
 
-  usePopup(
-    search !== null
-      ? closeSearch
-      : menuOpen
-        ? () => {
-            setDismissed(true);
-            onMenuClose();
-          }
-        : mentionOpen
-          ? () => setMention((old) => old && { ...old, dismissed: true })
-          : argOpen
-            ? () => setArg((old) => old && { ...old, dismissed: true })
-            : null,
-    () => (search !== null ? [popups.current] : [popups.current, editor.current, document.querySelector('[role="menu"][aria-label="Command menu"]')]),
-  );
+  const besideMenu = (): Array<Element | null> => [popups.current, editor.current, document.querySelector('[role="menu"][aria-label="Command menu"]')];
+
+  const closeMenu = (): void => setMenu(null);
+  const escapeMenu = (): void => setMenu(menuNow.current === null || menuNow.current.all === true ? null : { ...menuNow.current, closed: true });
+
+  usePopup(search !== null ? closeSearch : menuOpen || mentionWaits ? closeMenu : null, () => (search !== null ? [popups.current] : besideMenu()), search !== null ? closeSearch : escapeMenu);
+
+  useLayoutEffect(() => {
+    if (menuAll) setMenu(allCommands);
+    else if (menuNow.current?.all === true) setMenu(null);
+  }, [menuAll]);
+
+  const menuWaits = menu !== null;
+  useEffect(() => {
+    if (!menuWaits) return;
+    const moved = (): void => {
+      const root = editor.current;
+      const selection = document.getSelection();
+      if (root === null || menuNow.current === null || selection === null || !root.contains(selection.focusNode)) return;
+      if (menuNow.current.all !== true && (!selection.isCollapsed || !menuHolds(menuNow.current, cursorOf(root)))) setMenu(null);
+    };
+    document.addEventListener('selectionchange', moved);
+    return () => document.removeEventListener('selectionchange', moved);
+  }, [menuWaits]);
 
   function pickSearch(index: number): void {
     const root = editor.current;
@@ -799,40 +874,31 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     onStash(null);
   }
 
-  function pick(index: number, run: boolean): void {
-    const root = editor.current;
-    const row = rows[index];
-    if (root === null || row === undefined) return;
-    const asked = query ?? { mode: 'start' as const, query: '', from: 0 };
-    show(row.template === undefined ? completed(readBox(root), asked, row.name) : templated(readBox(root), asked, row.template));
-    onMenuClose();
-    if (run && asked.mode === 'start' && row.directive !== true && row.template === undefined) send();
-  }
-
   function definition(index: number, at: { x: number; y: number } | null): void {
     const root = editor.current;
-    const row = rows[index];
+    const row = slashShown[index];
     if (root === null || row === undefined || onDefinition === undefined) return;
     const cursor = cursorOf(root);
+    const kept = menuNow.current;
     onDefinition(row, at, () => {
       if (!root.isConnected) return;
       root.focus();
       placeCursor(root, cursor);
-      setDismissed(false);
+      if (kept?.all !== true) setMenu(kept);
     });
   }
 
-  function show(next: Draft, typing = false): void {
+  function show(next: Draft, opens = false): void {
     const root = editor.current;
     if (root === null) return;
     renderBox(root, next);
-    changed(next, typing);
+    changed(next, false, opens);
   }
 
   useLayoutEffect(() => {
     const root = editor.current;
     if (root === null) return;
-    if (!touchFirst() && root.closest('[data-group-focus="false"]') === null) root.focus();
+    if (!touchFirst() && !focusHeld() && !typesElsewhere(root) && root.closest('[data-group-focus="false"]') === null) root.focus();
     if (draft === null) {
       saveNow();
       loaded.current = false;
@@ -844,6 +910,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     loaded.current = true;
     const shown = typed.length === 0 ? draft : withTyped(draft, typed);
     renderBox(root, shown);
+    setMenu(null);
     history.current = { drafts: [shown], browsed: [null], index: 0, at: 0 };
     setEmpty(blank(shown));
     if (shown !== draft) changed(shown, false);
@@ -964,6 +1031,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     }
     setRecalled(browsed?.state.list[browsed.index] ?? null);
     renderBox(editor.current, shown);
+    setMenu(null);
     setEmpty(blank(shown));
     if (browsed === null || browsed.state.adopted) saveLater(shown);
   }
@@ -997,9 +1065,15 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     keepCaret();
   }
 
-  function addFiles(added: readonly FilePart[]): void {
+  function addFiles(given: readonly FilePart[]): void {
     const root = editor.current;
-    if (root === null || added.length === 0) return;
+    const added = given.filter((file, index) => ![...filesRef.current, ...given.slice(0, index)].some((old) => old.path === file.path));
+    if (added.length === 0) return;
+    if (root === null) {
+      saveDrafts();
+      onLateFiles?.(added);
+      return;
+    }
     setFiles([...filesRef.current, ...added]);
     changed(readBox(root), false);
   }
@@ -1013,7 +1087,9 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
 
   function attaching(work: Promise<readonly FilePart[]>): void {
     setUploads((count) => count + 1);
-    void work.then(addFiles).finally(() => setUploads((count) => count - 1));
+    void work
+      .then(addFiles, () => setNote('Not attached: the files cannot be read.'))
+      .finally(() => setUploads((count) => count - 1));
   }
 
   function attach(files: File[]): void {
@@ -1127,13 +1203,15 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     } else show(waiting);
   }
 
+  const stashText = stash === null ? '' : draftText(stash).trim();
+
   const box = useKeyPart('Prompt box', {
-    'prompt.send': () => (search !== null ? pickSearch(searchSelected) : menuOpen ? pick(selected, true) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : touchFirst() ? false : send()),
+    'prompt.send': () => (search !== null ? pickSearch(searchSelected) : menuOpen && !menuSoft ? pickRow(menuSelected, true) : touchFirst() ? false : send()),
     'prompt.menuDown': () =>
-      search !== null ? setSearch({ ...search, selected: Math.max(-1, searchSelected - 1) }) : menuOpen ? setSelected((index) => Math.min(rows.length - 1, index + 1)) : mentionOpen ? moveMention(1) : argOpen ? moveArg(1) : recall(1),
+      search !== null ? moveSearch(Math.max(-1, searchSelected - 1)) : menuOpen ? selectRow(menuSelected + 1) : recall(1),
     'prompt.search': () => (search === null ? openSearch() : undefined),
     'prompt.stash': () => {
-      if (search !== null) return setSearch({ ...search, scope: nextScope(search.scope), selected: 0 });
+      if (search !== null) return setSearch({ ...search, scope: nextScope(search.scope, ofSession), selected: 0, row: undefined });
       const root = editor.current;
       if (root === null) return;
       const current = readBox(root);
@@ -1143,7 +1221,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       onStash(current.parts);
       show(waiting ?? { parts: [], cursor: 0 });
     },
-    'prompt.complete': (event) => (search === null && menuOpen ? pick(selected, false) : mentionOpen ? pickMention(mentionSelected) : argOpen ? pickArg(argSelected) : event.target === editor.current ? undefined : false),
+    'prompt.complete': (event) => (menuOpen ? pickRow(menuSelected, false) : event.target === editor.current ? undefined : false),
     'prompt.slash': () => false,
     'prompt.mention': () => false,
     'prompt.pasteFiles': () => {
@@ -1168,10 +1246,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     'prompt.effortMenu': () => (onRowKey === undefined ? false : onRowKey('effort')),
     'prompt.sendNow': () => (onSendNow === undefined ? false : send(true)),
     'prompt.takeBack': () => {
-      if (search !== null) return setSearch({ ...search, selected: Math.min(searchRows.length - 1, searchSelected + 1) });
-      if (menuOpen) return setSelected((index) => Math.max(0, index - 1));
-      if (mentionOpen) return moveMention(-1);
-      if (argOpen) return moveArg(-1);
+      if (search !== null) return moveSearch(Math.min(searchRows.length - 1, searchSelected + 1));
+      if (menuOpen) return selectRow(menuSelected - 1);
       const root = editor.current;
       if (upHint && empty && onUpToEdit !== undefined) return onUpToEdit();
       if (onTakeBack === undefined || root === null || browse.current !== null) return recall(-1);
@@ -1214,6 +1290,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   return (
     <div ref={box} data-testid="prompt-box" data-filled={empty ? undefined : ''} className={`relative flex flex-col gap-1.5 rounded-[3px] px-3 pt-2.5 pb-2 ${readOnly !== null ? 'border border-line2 bg-glass' : shell ? 'prompt-frame prompt-shell' : 'prompt-frame'}`}>
       <span aria-hidden="true" className="prompt-glow" />
+      <span aria-hidden="true" className="prompt-ring" />
       <div ref={popups} className="contents">
         {search !== null && (
           <HistorySearch
@@ -1222,10 +1299,12 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
             scope={search.scope}
             query={search.query}
             draft={search.draft}
-            onQuery={(value) => setSearch({ ...search, query: value, selected: 0 })}
-            onScope={(scope) => setSearch({ ...search, scope, selected: 0 })}
+            onQuery={(value) => setSearch({ ...search, query: value, selected: 0, row: undefined })}
+            onScope={(scope) => setSearch({ ...search, scope, selected: 0, row: undefined })}
             onPick={pickSearch}
-            loading={searchEntries === null}
+            onHover={moveSearch}
+            loading={searchEntries === null || searchMore}
+            ofSession={ofSession}
           />
         )}
         {mentionWaits && (
@@ -1233,23 +1312,26 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
             <Wait text="Reading the files and folders…" delay={0} />
           </div>
         )}
-        {mentionOpen && <MentionMenu rows={mentionShown} selected={mentionSelected} onPick={pickMention} />}
-        {argOpen && arg !== null && <ArgMenu name={arg.query.slot.name} rows={argShown} selected={argSelected} onPick={pickArg} onHover={(index) => setArg((old) => old && { ...old, selected: index })} />}
-        {menuOpen && <SlashMenu rows={rows} selected={selected} footer={menuAll ? menuFooter : undefined} onPick={(index) => pick(index, false)} {...(onDefinition === undefined ? {} : { onDefinition: definition })} />}
+        {menuOpen && menuOn?.kind === 'mention' && <MentionMenu rows={mentionShown} selected={menuSelected} soft={menuSoft} onPick={(index) => pickRow(index, false)} onHover={selectRow} />}
+        {menuOpen && menuOn?.kind === 'arg' && <ArgMenu name={menuOn.query.slot.name} rows={argShown} selected={menuSelected} soft={menuSoft} word={wordBox} onPick={(index) => pickRow(index, false)} onHover={selectRow} />}
+        {menuOpen && menuOn?.kind === 'slash' && <SlashMenu rows={slashShown} selected={menuSelected} soft={menuSoft} footer={menuOn.all === true ? menuFooter : undefined} onPick={(index) => pickRow(index, false)} onHover={selectRow} {...(onDefinition === undefined ? {} : { onDefinition: definition })} />}
       </div>
       {stash !== null && (
-        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={unstash} className="self-start rounded-[3px] border border-line2 px-1.5 py-0.5 font-mono text-[11px] text-acc2">
+        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={unstash} title={`Put this text back in the box\n\n${stashText.slice(0, 600)}`} className="flex max-w-full gap-1.5 self-start rounded-[3px] border border-line2 px-1.5 py-0.5 font-mono text-[11px] text-acc2 hover:bg-hover">
           Stashed
+          <span aria-hidden="true" className="min-w-0 truncate text-faint">{stashText.slice(0, 400).replace(/\s+/g, ' ')}</span>
         </button>
       )}
       {upHint && empty && (
         <p data-testid="up-hint" className="font-mono text-[11px] text-faint">
-          Up to edit
+          Press Up to edit your last Prompt
         </p>
       )}
       {uploads > 0 && <Wait text="Attaching the files…" className="font-mono text-[11.5px]" />}
+      <PictureGroup>
       <FileStrip files={fileList} onRemove={removeFile} row />
       {pathPreviews && <PathStrip text={pathText} hot={hotPath} onHover={(key) => markPath(editor.current, key)} onPictures={showPictures} />}
+      </PictureGroup>
       <div className="flex items-end gap-2">
         {shell && (
           <span data-testid="shell-label" className="self-start py-1.5 font-mono text-[14px] font-bold text-acc">
@@ -1265,11 +1347,14 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           spellCheck={spellCheck}
           suppressContentEditableWarning
           onInput={typed}
+          onFocus={(event) => backToCursor(event.currentTarget)}
+          onBlur={(event) => keepCursor(event.currentTarget)}
           onMouseMove={(event) => hoverText(event.clientX, event.clientY)}
           onMouseLeave={() => setHotPath(null)}
           onScroll={() => {
             const shown = editor.current === null ? null : caretShown(editor.current);
             if (shown !== null) follow.current = shown;
+            if (menuNow.current?.kind === 'arg') setMenu({ ...menuNow.current });
           }}
           onBeforeInput={(event) => {
             const type = (event.nativeEvent as InputEvent).inputType;
@@ -1307,18 +1392,20 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
             const chip = (event.target as HTMLElement).closest<HTMLElement>('[data-paste]');
             if (chip !== null) expand(chip);
           }}
+          data-bar={bar}
           style={cap === null ? undefined : { maxHeight: cap }}
           className="type-prose min-h-[44px] flex-1 overflow-y-auto px-0.5 py-1.5 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
         />
       </div>
-      <div className="@container/prompt flex items-center gap-2">
+      <div className="@container/prompt">
+      <div className="flex items-center gap-2 @max-[21rem]/prompt:flex-wrap @max-[21rem]/prompt:justify-end">
         {onPickFiles !== undefined && (
           <button type="button" aria-label="Attach files" title="Attach files" onMouseDown={(event) => event.preventDefault()} onClick={() => attaching(onPickFiles())} className="flex h-[22px] items-center rounded-[2px] px-[7px] text-muted hover:bg-hover hover:text-text">
             <Icon name="plus" className="size-3" />
           </button>
         )}
         {row}
-        <span className="flex-1" />
+        <span className="flex-1 @max-[21rem]/prompt:hidden" />
         {side}
         {instead !== undefined ? (
           <button type="button" disabled={instead.off !== null} title={instead.off ?? undefined} onClick={instead.run} className="btn btn-primary">
@@ -1339,7 +1426,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           </>
         )}
       </div>
-      {recalled?.unsent === true && <span data-testid="unsent-mark" className="font-mono text-[11px] text-acc2">unsent</span>}
+      </div>
+      {recalled?.unsent === true && shownText.current === draftText(recalled.parts) && <span data-testid="unsent-mark" title="You wrote this Prompt and did not send it. Down goes back to the text of the box." className="font-mono text-[11px] text-acc2">unsent</span>}
       {entryDevice(recalled) !== null && <DeviceMark device={entryDevice(recalled) as string} />}
       {(readOnly ?? note) !== null && <span className="font-mono text-[11.5px] text-faint">{readOnly ?? note}</span>}
     </div>

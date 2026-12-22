@@ -35,4 +35,5 @@ test('a clean name is the first line of the answer with no quotes, no label, and
   expect(cleanName('Title: **Fix the login check**')).toBe('Fix the login check');
   expect(cleanName('/prepare-for-merge')).toBeNull();
   expect(cleanName('  ')).toBeNull();
+  expect(cleanName('fix the login check')).toBe('Fix the login check');
 });

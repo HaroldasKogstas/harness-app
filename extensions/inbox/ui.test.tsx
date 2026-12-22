@@ -40,7 +40,18 @@ function FakeSelect({ label, value, options, onChange }: SelectProps) {
   );
 }
 
-const controls = { Checkbox: fakeCheck('checkbox'), Range: FakeRange, Select: FakeSelect, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
+const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?: boolean; onReset?(): void; children: ReactNode }) => (
+  <div role="group" aria-label={name}>
+    {children}
+    {changed && (
+      <button type="button" aria-label={`Reset ${name}`} onClick={onReset}>
+        Reset
+      </button>
+    )}
+  </div>
+);
+
+const controls = { SettingRow: FakeRow, Checkbox: fakeCheck('checkbox'), Range: FakeRange, Select: FakeSelect, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
 
 const now = Date.now();
 const day = 24 * 60 * 60 * 1000;

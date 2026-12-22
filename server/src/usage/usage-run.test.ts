@@ -18,8 +18,8 @@ beforeEach(() => {
   fs.mkdirSync(claudeDir, { recursive: true });
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function writeRun(edit: (line: Record<string, unknown>) => Record<string, unknown> = (line) => line): void {

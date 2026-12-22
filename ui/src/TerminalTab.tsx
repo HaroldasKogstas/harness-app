@@ -21,6 +21,7 @@ export function CommandBox({ command, shell, recent, onCommand, onRun: run, onRe
     <div className="flex flex-col gap-2">
       <div data-testid="command-box" data-filled={command.trim() === '' ? undefined : ''} className="prompt-frame relative flex items-center gap-2 rounded-[3px] py-2 pr-2 pl-3">
         <span aria-hidden="true" className="prompt-glow" />
+        <span aria-hidden="true" className="prompt-ring" />
         <span aria-hidden="true" className="font-mono text-[14px] font-bold text-acc">
           &gt;
         </span>

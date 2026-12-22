@@ -10,7 +10,7 @@ import { createSideRun } from './side-run.ts';
 const fakeEngine = path.join(import.meta.dirname, '..', '..', 'tools', 'fake-engine.ts');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-side-run-'));
 
-afterEach(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+afterEach(() => fs.promises.rm(tmp, { recursive: true, force: true }));
 
 test('a side run forks the Session with the Auto-compact window of the Session in its flag settings', async () => {
   const spawned: SpawnOptions[] = [];

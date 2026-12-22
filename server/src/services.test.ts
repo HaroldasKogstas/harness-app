@@ -100,6 +100,22 @@ test('the core services give Extensions the transcript reader', async () => {
   expect(model.mainLine).toEqual((await readSession(file)).mainLine);
 });
 
+test('a read of a transcript that is not there gives an empty Session, and a read of a transcript that moved to another project folder gives the moved one', async () => {
+  const lone = path.join(projectDir, '5e55a0f1-0000-4000-8000-0000000000aa.jsonl');
+  const old = path.join(projectDir, '5e55a0f1-0000-4000-8000-000000000001.jsonl');
+  const moved = path.join(tmp, 'claude', 'projects', 'C--work-other', path.basename(old));
+  fs.mkdirSync(path.dirname(moved));
+  fs.writeFileSync(moved, `${JSON.stringify({ type: 'user', uuid: 'p1', parentUuid: null, message: { role: 'user', content: 'Hello' }, origin: { kind: 'human' } })}\n`);
+  let place = old;
+  const list = { ...sessionList, get: (sessionId: string) => (sessionId === path.basename(old, '.jsonl') ? ({ sessionId, file: place } as ReturnType<CoreSessionList['get']>) : undefined) };
+  const reader = createCoreServices(watcher, list, createSentPrompts(store.db), harnessEvents, services.registry, services.states, stats, noSeen);
+
+  expect(await reader.transcripts.readSession(lone)).toMatchObject({ lines: [], turns: [], mainLine: [] });
+  const read = reader.transcripts.readSession(old);
+  setTimeout(() => (place = moved), 300);
+  expect((await read).mainLine).toEqual(['p1']);
+});
+
 test('the core services give Extensions the line events of the transcript watcher', async () => {
   const events: TranscriptEvent[] = [];
   const unsubscribe = services.transcripts.subscribe((event) => events.push(event));

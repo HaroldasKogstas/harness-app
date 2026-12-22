@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { SettingName, SettingValue } from '@harness/extension-api';
+import { z, type SettingName, type SettingValue } from '@harness/extension-api';
 import { s1Settings, s2Settings, s3Settings, s4Settings, type shared } from '../shared.ts';
 import type { GitUi } from './Page.tsx';
 
@@ -55,6 +55,10 @@ const numbers: Array<[Name, string]> = [
   ['repoScanDepth', 'Folder depth of the repository scan'],
 ];
 
+const switchLabels = new Map(switches);
+
+const numberLabels = new Map(numbers);
+
 const flowSwitches = [
   ['deleteBranch', 'Git flow: delete the branch after the finish'],
   ['rebaseFeature', 'Git flow: rebase a feature before the finish'],
@@ -106,6 +110,7 @@ export const settingNames = [
   'Commit order',
   'Commit list layout',
   'File list mode',
+  'File list mode of Local Changes',
   'Branch order',
   'Remote branch order',
   'Tag order',
@@ -115,35 +120,75 @@ export const settingNames = [
   ...numbers.map(([, label]) => label),
 ];
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+const defaultOf = <N extends Name>(name: N): Value<N> => schemas[name].parse(undefined) as Value<N>;
+
+const same = (one: unknown, two: unknown): boolean => JSON.stringify(one) === JSON.stringify(two);
+
+function Row({ api, name, label, note, children }: { api: GitUi; name: Name; label: string; note?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-3 py-1.5">
-      <span className="min-w-72">{label}</span>
+    <api.SettingRow name={label} changed={!same(api.useSetting(name), defaultOf(name))} onReset={() => api.setSetting(name, undefined)} note={note}>
       {children}
-    </div>
+    </api.SettingRow>
   );
 }
 
-function NumberRow({ api, name, label }: { api: GitUi; name: Name; label: string }) {
-  const value = api.useSetting(name);
-  const [text, setText] = useState(String(value));
-  const id = `git-setting-${name}`;
+function PickRow<N extends Name>({ api, name, label, options }: { api: GitUi; name: N; label: string; options: ReadonlyArray<{ value: Value<N> & (string | number); label: string }> }) {
   return (
-    <div className="flex items-center gap-3 py-1.5">
-      <label htmlFor={id} className="min-w-72">
-        {label}
-      </label>
+    <Row api={api} name={name} label={label}>
+      <api.Select label={label} value={api.useSetting(name) as Value<N> & (string | number)} options={options} onChange={(value) => change(api, name, value)} />
+    </Row>
+  );
+}
+
+function SwitchRow({ api, name }: { api: GitUi; name: Name }) {
+  const label = switchLabels.get(name) ?? name;
+  return (
+    <Row api={api} name={name} label={label}>
+      <api.Switch label={label} checked={api.useSetting(name) === true} onChange={(on) => change(api, name, on as Value<typeof name>)} />
+    </Row>
+  );
+}
+
+function NumberRow({ api, name }: { api: GitUi; name: Name }) {
+  const label = numberLabels.get(name) ?? name;
+  const value = String(api.useSetting(name));
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? value;
+  const parsed = schemas[name].safeParse(shown.trim() === '' ? undefined : Number(shown));
+  return (
+    <Row api={api} name={name} label={label}>
       <input
-        id={id}
         type="number"
+        aria-label={label}
+        aria-invalid={!parsed.success}
         className="field h-7 w-32"
-        value={text}
+        value={shown}
+        onBlur={() => setText(null)}
         onChange={(event) => {
           setText(event.target.value);
-          const parsed = schemas[name].safeParse(Number(event.target.value));
-          if (event.target.value !== '' && parsed.success) change(api, name, parsed.data as Value<typeof name>);
+          const next = schemas[name].safeParse(Number(event.target.value));
+          if (event.target.value.trim() !== '' && next.success) change(api, name, next.data as Value<typeof name>);
         }}
       />
+      {!parsed.success && (
+        <span role="alert" className="text-red">
+          {limitText(name)}
+        </span>
+      )}
+    </Row>
+  );
+}
+
+function limitText(name: Name): string {
+  const { minimum, maximum } = z.toJSONSchema(schemas[name], { io: 'input' });
+  return `A whole number from ${minimum} to ${maximum}`;
+}
+
+function Part({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={title} data-part="" className="flex flex-col gap-1 pb-3">
+      <h3 className="py-1 pl-3.5 text-muted">{title}</h3>
+      {children}
     </div>
   );
 }
@@ -176,8 +221,8 @@ function ToolsRow({ api, name, label }: { api: GitUi; name: 'externalDiffTools' 
   const ready = draft.name.trim() !== '' && draft.program.trim() !== '';
   const merge = name === 'externalMergeTools';
   return (
-    <div className="flex flex-col gap-1 py-1.5">
-      <span>{label}</span>
+    <Row api={api} name={name} label={label}>
+      <div className="flex w-[52rem] flex-col gap-1">
       {tools.map((tool, index) => (
         <div key={`${tool.name}-${index}`} className="flex items-center gap-2 font-mono text-[12px]">
           <span className="w-32 truncate">{tool.name}</span>
@@ -189,7 +234,7 @@ function ToolsRow({ api, name, label }: { api: GitUi; name: 'externalDiffTools' 
           </button>
         </div>
       ))}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <api.Select
           label={`${label}: preset`}
           value={preset}
@@ -202,8 +247,8 @@ function ToolsRow({ api, name, label }: { api: GitUi; name: 'externalDiffTools' 
           className="w-40 flex-none"
         />
         <input aria-label={`${label}: name`} placeholder="Name" className="field h-7 w-32" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-        <input aria-label={`${label}: program`} placeholder="Program, or rider" className="field h-7 flex-1" value={draft.program} onChange={(event) => setDraft({ ...draft, program: event.target.value })} />
-        <input aria-label={`${label}: arguments`} placeholder="${local} ${remote} ${base} ${merged}" className="field h-7 flex-1 font-mono" value={draft.args} onChange={(event) => setDraft({ ...draft, args: event.target.value })} />
+        <input aria-label={`${label}: program`} placeholder="Program, or rider" className="field h-7 min-w-40 flex-1" value={draft.program} onChange={(event) => setDraft({ ...draft, program: event.target.value })} />
+        <input aria-label={`${label}: arguments`} placeholder="${local} ${remote} ${base} ${merged}" className="field h-7 min-w-40 flex-1 font-mono" value={draft.args} onChange={(event) => setDraft({ ...draft, args: event.target.value })} />
         <button
           type="button"
           className="btn btn-secondary h-7"
@@ -217,7 +262,8 @@ function ToolsRow({ api, name, label }: { api: GitUi; name: 'externalDiffTools' 
           Add
         </button>
       </div>
-    </div>
+      </div>
+    </Row>
   );
 }
 
@@ -225,8 +271,8 @@ function FoldersRow({ api }: { api: GitUi }) {
   const folders = api.useSetting('repoSourceFolders');
   const label = 'Folders of the Repository manager';
   return (
-    <div className="flex flex-col gap-1 py-1.5">
-      <span>{label}</span>
+    <Row api={api} name="repoSourceFolders" label={label} note="The Repository manager looks for Repos in these folders.">
+      <div className="flex w-[40rem] flex-col gap-1">
       {folders === null && <span className="text-muted">Your home folder</span>}
       {(folders ?? []).map((folder) => (
         <div key={folder} className="flex items-center gap-2">
@@ -249,74 +295,78 @@ function FoldersRow({ api }: { api: GitUi }) {
           Add a folder…
         </button>
       </div>
-    </div>
+      </div>
+    </Row>
   );
 }
+
+const order = [
+  { value: 'name', label: 'By name' },
+  { value: 'date', label: 'By date' },
+] as const;
+
+const listModes = [
+  { value: 'list', label: 'List' },
+  { value: 'tree', label: 'Tree' },
+  { value: 'combined', label: 'Combined' },
+] as const;
 
 export function GitSettings({ api }: { api: GitUi }) {
   const diffLayout = api.useSetting('diffLayout');
   const gitFlow = api.useSetting('gitFlow');
+  const layoutDefault = defaultOf('diffLayout');
+  const flowDefault = defaultOf('gitFlow');
+  const putBack = <N extends 'diffLayout' | 'gitFlow'>(name: N, value: Value<N>): void => api.setSetting(name, same(value, defaultOf(name)) ? undefined : value);
+  const switchRows = (...names: Name[]): ReactNode => names.map((name) => <SwitchRow key={name} api={api} name={name} />);
+  const numberRows = (...names: Name[]): ReactNode => names.map((name) => <NumberRow key={name} api={api} name={name} />);
   return (
     <>
-      <Row label="Commit order">
-        <api.Select label="Commit order" value={api.useSetting('commitOrder')} options={[{ value: 'date', label: 'By date' }, { value: 'topo', label: 'By topology' }]} onChange={(value) => change(api, 'commitOrder', value)} />
-      </Row>
-      <Row label="Commit list layout">
-        <api.Select label="Commit list layout" value={api.useSetting('layout')} options={[{ value: 'top-bottom', label: 'Top and bottom' }, { value: 'side-by-side', label: 'Side by side' }]} onChange={(value) => change(api, 'layout', value)} />
-      </Row>
-      <Row label="File list mode">
-        <api.Select label="File list mode" value={api.useSetting('fileListMode')} options={[{ value: 'list', label: 'List' }, { value: 'tree', label: 'Tree' }, { value: 'combined', label: 'Combined' }]} onChange={(value) => change(api, 'fileListMode', value)} />
-      </Row>
-      <Row label="File list mode of Local Changes">
-        <api.Select label="File list mode of Local Changes" value={api.useSetting('localChangesListMode')} options={[{ value: 'list', label: 'List' }, { value: 'tree', label: 'Tree' }, { value: 'combined', label: 'Combined' }]} onChange={(value) => change(api, 'localChangesListMode', value)} />
-      </Row>
-      <Row label="Branch order">
-        <api.Select label="Branch order" value={api.useSetting('branchSort')} options={[{ value: 'name', label: 'By name' }, { value: 'date', label: 'By date' }]} onChange={(value) => change(api, 'branchSort', value)} />
-      </Row>
-      <Row label="Remote branch order">
-        <api.Select label="Remote branch order" value={api.useSetting('remoteBranchSort')} options={[{ value: 'name', label: 'By name' }, { value: 'date', label: 'By date' }]} onChange={(value) => change(api, 'remoteBranchSort', value)} />
-      </Row>
-      <Row label="Tag order">
-        <api.Select label="Tag order" value={api.useSetting('tagSort')} options={[{ value: 'newest', label: 'Newest first' }, { value: 'name', label: 'By name' }]} onChange={(value) => change(api, 'tagSort', value)} />
-      </Row>
-      <Row label="Context lines">
-        <api.Select label="Context lines" value={api.useSetting('diffContext')} options={([1, 3, 6, 12, 25] as const).map((value) => ({ value, label: String(value) }))} onChange={(value) => change(api, 'diffContext', value)} />
-      </Row>
-      {places.map(([place, label]) => (
-        <Row key={place} label={label}>
-          <api.Select label={label} value={diffLayout[place]} options={layouts} onChange={(value) => change(api, 'diffLayout', { ...diffLayout, [place]: value })} />
-        </Row>
-      ))}
-      <Row label="Merge kind">
-        <api.Select label="Merge kind" value={api.useSetting('mergeType')} options={mergeTypes} onChange={(value) => change(api, 'mergeType', value)} />
-      </Row>
-      <Row label="A space in a branch name becomes">
-        <api.Select label="A space in a branch name becomes" value={api.useSetting('branchSpaceCharacter')} options={spaceCharacters} onChange={(value) => change(api, 'branchSpaceCharacter', value)} />
-      </Row>
-      <Row label="Layout of the conflict resolver">
-        <api.Select label="Layout of the conflict resolver" value={api.useSetting('mergerLayout')} options={mergerLayouts} onChange={(value) => change(api, 'mergerLayout', value)} />
-      </Row>
-      {flowSwitches.map(([key, label]) => (
-        <div key={key} className="py-1.5">
-          <api.Switch checked={gitFlow[key]} onChange={(on) => change(api, 'gitFlow', { ...gitFlow, [key]: on })}>
-            {label}
-          </api.Switch>
-        </div>
-      ))}
-      {toolLists.map(([name, label]) => (
-        <ToolsRow key={name} api={api} name={name} label={label} />
-      ))}
-      <FoldersRow api={api} />
-      {switches.map(([name, label]) => (
-        <div key={name} className="py-1.5">
-          <api.Switch checked={api.useSetting(name) === true} onChange={(on) => change(api, name, on as Value<typeof name>)}>
-            {label}
-          </api.Switch>
-        </div>
-      ))}
-      {numbers.map(([name, label]) => (
-        <NumberRow key={name} api={api} name={name} label={label} />
-      ))}
+      <Part title="Lists">
+        <PickRow api={api} name="commitOrder" label="Commit order" options={[{ value: 'date', label: 'By date' }, { value: 'topo', label: 'By topology' }]} />
+        <PickRow api={api} name="layout" label="Commit list layout" options={[{ value: 'top-bottom', label: 'Top and bottom' }, { value: 'side-by-side', label: 'Side by side' }]} />
+        {numberRows('maxCommits')}
+        <PickRow api={api} name="fileListMode" label="File list mode" options={listModes} />
+        <PickRow api={api} name="localChangesListMode" label="File list mode of Local Changes" options={listModes} />
+        <PickRow api={api} name="branchSort" label="Branch order" options={order} />
+        <PickRow api={api} name="remoteBranchSort" label="Remote branch order" options={order} />
+        <PickRow api={api} name="tagSort" label="Tag order" options={[{ value: 'newest', label: 'Newest first' }, { value: 'name', label: 'By name' }]} />
+        {switchRows('compactBranchLabels', 'showWorktrees', 'avatarsFromWeb', 'activityDetail')}
+      </Part>
+      <Part title="Diffs">
+        <PickRow api={api} name="diffContext" label="Context lines" options={([1, 3, 6, 12, 25] as const).map((value) => ({ value, label: String(value) }))} />
+        {places.map(([place, label]) => (
+          <api.SettingRow key={place} name={label} changed={diffLayout[place] !== layoutDefault[place]} onReset={() => putBack('diffLayout', { ...diffLayout, [place]: layoutDefault[place] })}>
+            <api.Select label={label} value={diffLayout[place]} options={layouts} onChange={(value) => change(api, 'diffLayout', { ...diffLayout, [place]: value })} />
+          </api.SettingRow>
+        ))}
+        {switchRows('diffEntireFile', 'diffIgnoreWhitespace', 'diffShowWhitespace', 'diffWordWrap', 'diffChangeMarks', 'syntaxColors', 'imageDiffHighlightPixels')}
+        {numberRows('diffFontSize', 'diffTabWidth')}
+      </Part>
+      <Part title="Commits and stashes">
+        {switchRows('commitSpellCheck', 'pushOnCommit')}
+        {numberRows('commitSubjectSoft', 'commitSubjectHard', 'commitPageGuide')}
+        {switchRows('stashStageNewFiles', 'applyStashDelete')}
+      </Part>
+      <Part title="Fetch, pull, and push">{switchRows('autoFetch', 'fetchAllRemotes', 'fetchAllTags', 'pullRebase', 'pullStashAndReapply', 'pushAllTags', 'createTagPush', 'verboseGitOutput')}</Part>
+      <Part title="Branches, merge, and rebase">
+        <PickRow api={api} name="branchSpaceCharacter" label="A space in a branch name becomes" options={spaceCharacters} />
+        {switchRows('createBranchCheckout', 'checkoutStashAndReapply', 'checkoutAndSyncStashAndReapply', 'updateSubmodulesOnCheckout')}
+        <PickRow api={api} name="mergeType" label="Merge kind" options={mergeTypes} />
+        <PickRow api={api} name="mergerLayout" label="Layout of the conflict resolver" options={mergerLayouts} />
+        {switchRows('rebaseAutostash', 'rebaseUpdateRefs', 'rebaseBackup', 'interactiveRebaseUpdateRefs')}
+        {flowSwitches.map(([key, label]) => (
+          <api.SettingRow key={key} name={label} changed={gitFlow[key] !== flowDefault[key]} onReset={() => putBack('gitFlow', { ...gitFlow, [key]: flowDefault[key] })}>
+            <api.Switch label={label} checked={gitFlow[key]} onChange={(on) => change(api, 'gitFlow', { ...gitFlow, [key]: on })} />
+          </api.SettingRow>
+        ))}
+      </Part>
+      <Part title="Repos and external tools">
+        <FoldersRow api={api} />
+        {numberRows('repoScanDepth', 'statusRefreshSeconds')}
+        {toolLists.map(([name, label]) => (
+          <ToolsRow key={name} api={api} name={name} label={label} />
+        ))}
+      </Part>
     </>
   );
 }

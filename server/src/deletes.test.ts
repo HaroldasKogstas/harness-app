@@ -88,9 +88,9 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   store.close();
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const related = () => [

@@ -19,8 +19,7 @@ const bridge: Bridge = {
   saveFile: (options) => ipcRenderer.invoke('save-file', options) as Promise<string | null>,
   openFile: (options) => ipcRenderer.invoke('open-file', options) as Promise<string | null>,
   pathOf: (file) => webUtils.getPathForFile(file) || null,
-  thumbnail: (file, width) => ipcRenderer.invoke('thumbnail', file, width) as Promise<string | null>,
-  copyImage: (file) => ipcRenderer.invoke('copy-image', file) as Promise<boolean>,
+  copyImage: (file, png) => ipcRenderer.invoke('copy-image', file, png) as Promise<boolean>,
   copyFile: (file) => ipcRenderer.invoke('copy-file', file) as Promise<string | null>,
   saveImage: (file) => ipcRenderer.invoke('save-image', file) as Promise<string | null>,
   setTray(state) {

@@ -1,16 +1,16 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { draftText, type Draft } from '@harness/protocol/draft';
+import type { ReactNode } from 'react';
+import type { Draft } from '@harness/protocol/draft';
 import { matchRank, type SlashCommand } from '@harness/protocol/slash';
-import { useRoomAbove } from './float.ts';
 import { Icon } from './icons.tsx';
+import { PromptMenu } from './PromptMenu.tsx';
+import { filled, spliced, unitText } from './units.ts';
 
 export type MenuCommand = SlashCommand & { skill: boolean; directive?: boolean; template?: string };
 
 export type MenuQuery = { mode: 'start' | 'line' | 'word'; query: string; from: number };
 
 export function menuQuery(draft: Draft): MenuQuery | null {
-  if (draft.parts.some((part) => part.kind === 'paste')) return null;
-  const before = draftText(draft.parts).slice(0, draft.cursor);
+  const before = unitText(draft.parts).slice(0, draft.cursor);
   const start = /^\/(\S*)$/.exec(before);
   if (start !== null) return { mode: 'start', query: start[1] ?? '', from: 0 };
   const line = /(?:^|\n)[^\S\n]*\/(\S*)$/.exec(before);
@@ -21,19 +21,18 @@ export function menuQuery(draft: Draft): MenuQuery | null {
 }
 
 export function completed(draft: Draft, query: MenuQuery, name: string): Draft {
-  const text = draftText(draft.parts);
-  const next = `${text.slice(0, query.from)}/${name} ${text.slice(draft.cursor)}`;
-  return { parts: [{ kind: 'text', text: next }, ...draft.parts.filter((part) => part.kind === 'file')], cursor: query.from + name.length + 2 };
+  const rest = /^\S+/.exec(unitText(draft.parts).slice(draft.cursor))?.[0] ?? '';
+  return filled(draft.parts, query.from, draft.cursor + (matchRank(name, query.query + rest) === null ? 0 : rest.length), `/${name}`);
 }
 
 export function templated(draft: Draft, query: MenuQuery, template: string): Draft {
-  const text = draftText(draft.parts);
-  const next = `${text.slice(0, query.from)}${template}${text.slice(draft.cursor)}`;
-  return { parts: [{ kind: 'text', text: next }, ...draft.parts.filter((part) => part.kind === 'file')], cursor: query.from + template.length };
+  return { parts: spliced(draft.parts, query.from, draft.cursor, template), cursor: query.from + template.length };
 }
 
-export function menuRows(commands: readonly MenuCommand[], query: MenuQuery | null, all: boolean): MenuCommand[] {
-  if (all) return [...commands];
+export function menuRows(given: readonly MenuCommand[], query: MenuQuery | null, all: boolean): MenuCommand[] {
+  const names = new Set<string>();
+  const commands = given.filter((command) => !names.has(command.name) && names.add(command.name));
+  if (all) return commands;
   if (query === null) return [];
   const offered = (command: MenuCommand): boolean => query.mode === 'start' || command.skill || (query.mode === 'line' && (command.directive === true || command.template !== undefined));
   return commands
@@ -80,31 +79,21 @@ export function CommandText({ text, commands }: { text: string; commands: readon
   return <MarkedText text={text} marks={commandMarks(text, commands)} />;
 }
 
-export function SlashMenu({ rows, selected, footer, onPick, onDefinition }: { rows: readonly MenuCommand[]; selected: number; footer?: ReactNode; onPick(index: number): void; onDefinition?(index: number, at: { x: number; y: number } | null): void }) {
-  const list = useRef<HTMLDivElement>(null);
-  const frame = useRef<HTMLDivElement>(null);
-  useRoomAbove(frame);
-  useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [selected, rows]);
+export function SlashMenu({ rows, selected, soft, footer, onPick, onHover, onDefinition }: { rows: readonly MenuCommand[]; selected: number; soft: boolean; footer?: ReactNode; onPick(index: number): void; onHover(index: number): void; onDefinition?(index: number, at: { x: number; y: number } | null): void }) {
   return (
-    <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
-      <div ref={list} role="listbox" aria-label="Commands" className="min-h-0 overflow-x-hidden overflow-y-auto py-1">
-        {rows.map((row, index) => (
-          <div
-            key={row.name}
-            role="option"
-            aria-selected={index === selected}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              if (event.button === 0) onPick(index);
-            }}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              onDefinition?.(index, { x: event.clientX, y: event.clientY });
-            }}
-            className={`group flex items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
-          >
+    <PromptMenu
+      label="Commands"
+      footer={footer}
+      keys={rows.map((row) => row.name)}
+      selected={selected}
+      soft={soft}
+      onPick={onPick}
+      onHover={onHover}
+      onContext={(index, at) => onDefinition?.(index, at)}
+      row={(index) => {
+        const row = rows[index] as MenuCommand;
+        return (
+          <>
             <span className="max-w-[calc(100%-20px-1rem)] flex-none truncate font-mono text-[12.5px] text-acc2">/{row.name}</span>
             {row.argumentHint !== '' && <span className="max-w-1/2 font-mono text-[11.5px] break-words text-faint">{row.argumentHint}</span>}
             <span className="min-w-0 truncate">{row.description}</span>
@@ -127,10 +116,9 @@ export function SlashMenu({ rows, selected, footer, onPick, onDefinition }: { ro
                 <Icon name="file" className="size-3" />
               </button>
             )}
-          </div>
-        ))}
-      </div>
-      {footer !== undefined && <div className="border-t border-line px-3 py-1.5 text-[12px] text-faint">{footer}</div>}
-    </div>
+          </>
+        );
+      }}
+    />
   );
 }

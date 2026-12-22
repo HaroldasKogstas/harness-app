@@ -13,6 +13,7 @@ export * from './steps.ts';
 export * from './ref-names.ts';
 
 export const shared = defineShared({
+  about: { title: 'Git', adds: 'The Git page and its settings. Git in the status line stays.' },
   settings: { ...s1Settings, ...s2Settings, ...s3Settings, ...s4Settings },
   data: { ...s1.data, ...s2.data, ...s3.data, ...s4.data },
   actions: { ...s1.actions, ...s2.actions, ...s3.actions, ...s4.actions },

@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { commentsPrompt, type BusyButtonProps, type FileChange, type UiApi, type SelectProps, type SelectValue } from '@harness/extension-api';
+import { commentsPrompt, linesOfHunks, type BusyButtonProps, type FileChange, type UiApi, type SelectProps, type SelectValue } from '@harness/extension-api';
 import type { shared } from './shared.ts';
 import { DiffView } from '../../ui/src/diff/DiffView.tsx';
-import definition from './ui.tsx';
+import definition, { movedLine } from './ui.tsx';
 
 afterEach(cleanup);
 
@@ -410,4 +410,22 @@ test('a failed rewind preview ends its wait and tells why', async () => {
   showPane({ diff: 'rewind:p3' }, half);
   await waitFor(() => expect(api.notice).toHaveBeenCalledWith('The rewind preview could not be read: made-up preview error'));
   expect(screen.queryByRole('status')).toBeNull();
+});
+
+test('a comment that you type stays when the pane closes and shows again, and it stays at its line when lines come before it', () => {
+  showPane({ diff: 'p3' }, setup({ comments: [] }).half);
+  fireEvent.click(screen.getAllByLabelText(/^Comment on line/)[0] as HTMLElement);
+  fireEvent.change(screen.getByLabelText('Diff comment'), { target: { value: 'half a thought' } });
+  cleanup();
+  showPane({ diff: 'p3' }, setup({ comments: [] }).half);
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Diff comment').value).toBe('half a thought');
+  fireEvent.keyDown(screen.getByLabelText('Diff comment'), { key: 'Escape' });
+  cleanup();
+  showPane({ diff: 'p3' }, setup({ comments: [] }).half);
+  expect(screen.queryByLabelText('Diff comment')).toBeNull();
+
+  const lines = (...texts: string[]) => linesOfHunks([{ oldStart: 1, oldLines: 0, newStart: 1, newLines: texts.length, lines: texts.map((text) => `+${text}`) }]);
+  expect(movedLine(lines('a', 'b', 'c'), lines('new', 'a', 'b', 'c'), 1)).toBe(2);
+  expect(movedLine(lines('a', 'b', 'c'), lines('b', 'x', 'y', 'b'), 1)).toBe(0);
+  expect(movedLine(lines('a', 'b', 'c'), lines('a'), 2)).toBe(0);
 });

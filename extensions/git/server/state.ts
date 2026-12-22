@@ -9,6 +9,7 @@ export type State = GitPart<'repo' | 'status'> & {
   read(repo: string, change: RepoChange): Promise<boolean>;
   summary(repo: string): Summary | null;
   versions(repo: string): { status: number; refs: number };
+  setupMoved(repo: string): boolean;
   forget(repo: string): void;
 };
 
@@ -36,6 +37,7 @@ export type InProgress = { kind: Kind; step: number | null; total: number | null
 
 export const listLimit = 5000;
 const slowMs = 2000;
+const stampedFiles = 2000;
 const statusCut = 32 * 1024 * 1024;
 
 function fieldsOf(entry: string, count: number): { fields: string[]; rest: string } {
@@ -165,10 +167,21 @@ export function setupStamp(commonDir: string): string {
   return [stampOf(path.join(commonDir, 'config')), parts(commonDir), ...worktrees.map((name) => `${name}:${parts(path.join(commonDir, 'worktrees', name))}`)].join(' ');
 }
 
+export async function contentStamp(folder: string, files: ReadonlyArray<{ path: string }>): Promise<string> {
+  const stamps = await Promise.all(
+    files.slice(0, stampedFiles).map(async (file) => {
+      const stat = await fs.promises.lstat(path.join(folder, file.path)).catch(() => null);
+      return stat === null ? '-' : `${stat.mtimeMs}:${stat.size}`;
+    }),
+  );
+  return stamps.join(' ');
+}
+
 export function createState(git: GitServer): State {
   const entries = new Map<string, Entry>();
   const versions = new Map<string, { status: number; refs: number }>();
-  const versionOf = (repo: string) => versions.get(repo) ?? { status: 0, refs: 0 };
+  const firstVersion = Math.floor(Date.now() / 1000);
+  const versionOf = (repo: string) => versions.get(repo) ?? { status: firstVersion, refs: 0 };
   const repos = () => git.api.core.repos;
 
   async function meta(folder: string): Promise<Meta | { error: string }> {
@@ -237,7 +250,7 @@ export function createState(git: GitServer): State {
       const result = await repos().read({ folder, args: ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], kind: 'status', key: 'status', cutAt: statusCut, wait });
       if (!result.ok) return failed(repo, folder, errorText(result), old);
       parsed = parseStatus(result.stdout);
-      statusText = result.stdout;
+      statusText = `${result.stdout}\0${await contentStamp(folder, [...parsed.conflicted, ...parsed.unstaged])}`;
     }
     const inProgress = readInProgress(found.gitDir);
     statusText += `\0${JSON.stringify(inProgress)}`;
@@ -338,6 +351,10 @@ export function createState(git: GitServer): State {
       return entry === undefined ? null : summaryOf(entry);
     },
     versions: versionOf,
+    setupMoved: (repo) => {
+      const entry = entries.get(repo);
+      return entry?.refsText != null && entry.meta !== null && entry.refsText.split('\n')[2] !== setupStamp(entry.meta.commonDir);
+    },
     forget(repo) {
       entries.delete(repo);
     },

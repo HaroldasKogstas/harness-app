@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { CheckProps, PageProps, ResizeEdgeProps, SelectProps, SelectValue, UiApi } from '@harness/extension-api';
@@ -16,9 +16,9 @@ function FakeSelect<V extends SelectValue>({ label, value, options, onChange }: 
   );
 }
 
-function FakeSwitch({ checked, onChange, children }: CheckProps) {
+function FakeSwitch({ checked, onChange, label, children }: CheckProps) {
   return (
-    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}>
+    <button type="button" role="switch" aria-label={label} aria-checked={checked} onClick={() => onChange(!checked)}>
       {children}
     </button>
   );
@@ -27,6 +27,17 @@ function FakeSwitch({ checked, onChange, children }: CheckProps) {
 function FakeEdge({ label, size, onSize }: ResizeEdgeProps) {
   return <div role="separator" aria-label={label} aria-valuenow={size} tabIndex={0} onDoubleClick={() => onSize(null)} onClick={() => onSize(size + 40)} />;
 }
+
+const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?: boolean; onReset?(): void; children: ReactNode }) => (
+  <div role="group" aria-label={name}>
+    {children}
+    {changed && (
+      <button type="button" aria-label={`Reset ${name}`} onClick={onReset}>
+        Reset
+      </button>
+    )}
+  </div>
+);
 
 function fakeApi(settings: Record<string, unknown> = {}) {
   const call = vi.fn(async (_action: string, _input?: unknown): Promise<unknown> => null);
@@ -41,6 +52,7 @@ function fakeApi(settings: Record<string, unknown> = {}) {
     useSetting: (name: keyof typeof s1Settings | keyof typeof s2Settings | keyof typeof s3Settings | keyof typeof s4Settings) => settings[name] ?? { ...s1Settings, ...s2Settings, ...s3Settings, ...s4Settings }[name].parse(undefined),
     Select: FakeSelect,
     Switch: FakeSwitch,
+    SettingRow: FakeRow,
     Checkbox: FakeSwitch,
     useSpellCheck: () => true,
     ResizeEdge: FakeEdge,
@@ -170,8 +182,8 @@ test('the Git settings section writes each pick, also a pick that equals the def
   render(<Section />);
   fireEvent.click(screen.getByRole('button', { name: 'Commit order' }));
   fireEvent.click(screen.getByRole('switch', { name: 'Syntax colors' }));
-  fireEvent.change(screen.getByLabelText('Font size of code (px)'), { target: { value: '15' } });
-  fireEvent.change(screen.getByLabelText('Font size of code (px)'), { target: { value: '99' } });
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Font size of code (px)' }), { target: { value: '15' } });
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Font size of code (px)' }), { target: { value: '99' } });
   expect(setSetting.mock.calls).toEqual([
     ['commitOrder', 'date'],
     ['syntaxColors', false],

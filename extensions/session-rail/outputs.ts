@@ -33,7 +33,13 @@ const inside = (file: string, folder: string): boolean => {
   return relative !== '' && !relative.startsWith('..') && !path.win32.isAbsolute(relative);
 };
 
-export function outputsOf(lines: readonly TranscriptLine[], options: { gitRoot: string | null; exists(file: string): boolean }): Output[] {
+function folderOf(file: string, root: string | null): string {
+  const folder = path.win32.dirname(file);
+  if (root === null || !inside(file, root)) return folder;
+  return path.win32.relative(root, folder);
+}
+
+export function outputsOf(lines: readonly TranscriptLine[], options: { gitRoot: string | null; root?: string | null; exists(file: string): boolean }): Output[] {
   const order: string[] = [];
   for (const line of lines) {
     for (const file of filesOf(line).map((item) => item.replaceAll('/', '\\'))) {
@@ -46,5 +52,5 @@ export function outputsOf(lines: readonly TranscriptLine[], options: { gitRoot: 
     .reverse()
     .filter((file) => options.gitRoot === null || !inside(file, options.gitRoot) || shownInRepo.has(path.win32.extname(file).slice(1).toLowerCase()))
     .slice(0, 50)
-    .map((file) => ({ path: file, name: path.win32.basename(file), folder: path.win32.dirname(file), exists: options.exists(file) }));
+    .map((file) => ({ path: file, name: path.win32.basename(file), folder: folderOf(file, options.root ?? null), exists: options.exists(file) }));
 }

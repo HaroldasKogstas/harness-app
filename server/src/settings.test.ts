@@ -30,10 +30,12 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   filterActive: false,
   filterUnread: false,
   sessionDevices: 'all',
+  newSessionDevicesOff: [],
   listSorts: {},
   defaultTranscriptView: 'normal',
   proseWidth: 'text',
   imagePreviewHeight: 400,
+  pictureZoomSpeed: 25,
   pathPreviews: true,
   chatWrap: true,
   fileLinkPrompt: true,
@@ -57,6 +59,7 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   moduleOptions: {},
   moduleSizes: {},
   railLayout: defaultRailLayout,
+  scrollBars: {},
   defaultModel: 'last-used',
   defaultEffort: 'last-used',
   defaultPermissionMode: 'last-used',
@@ -160,6 +163,16 @@ test('a bad edit gives the time of its edit, and a second bad edit with the same
   expect(settings.noticeAt()).toBeNull();
 });
 
+test('a file with a byte order mark, as Notepad and Windows PowerShell save it, keeps its values, and a change keeps the other keys', () => {
+  fs.writeFileSync(file(), '\uFEFF{ "zoom": 125, "spellCheck": false }');
+  watcher = watchSettings(file());
+
+  expect(watcher.notice()).toBeNull();
+  expect(watcher.current()).toMatchObject({ zoom: 125, spellCheck: false });
+  expect(watcher.change({ zoom: 150 })).toBe(true);
+  expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ zoom: 150, spellCheck: false });
+});
+
 test('ignores a key that it does not know', async () => {
   const settings = start();
 
@@ -200,6 +213,20 @@ test('a change is written again when Windows refuses the rename for a moment, as
     spy.mockRestore();
   }
   expect([refused, saved()]).toEqual([3, { port: 51234, zoom: 125 }]);
+});
+
+test('a change that Windows does not let the Harness write gives a notice and changes nothing, and the next good change clears the notice', () => {
+  watcher = watchSettings(file());
+  const write = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+    throw new Error('EPERM: made-up refusal');
+  });
+
+  expect(watcher.change({ zoom: 150 })).toBe(false);
+  expect(watcher.current().zoom).toBe(110);
+  expect(watcher.notice()).toBe('The Harness cannot write settings.json, so the change is lost: EPERM: made-up refusal');
+  write.mockRestore();
+  expect(watcher.change({ zoom: 150 })).toBe(true);
+  expect(watcher.notice()).toBeNull();
 });
 
 test('a reset removes the key, so settings.json holds only the values that you set', () => {

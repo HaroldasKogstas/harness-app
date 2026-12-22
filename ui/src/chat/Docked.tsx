@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react';
 import type { FormWait, GoalWait, PendingWait, PermissionWait, PlanWait, QuestionWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
 import { keyOf } from '@harness/protocol/keys';
 import { resetTime } from '@harness/protocol/usage';
+import { stamp } from '@harness/protocol/when';
 import { Icon } from '../icons.tsx';
 import { KeyHint, useKeyPart } from '../keys.tsx';
 import { InputRenderers } from './renderers.tsx';
@@ -29,13 +30,12 @@ const inField = (event: Event): boolean => event.target instanceof HTMLElement &
 
 function useCardHandlers(handlers: CardHandlers): void {
   const ref = useContext(CardContext);
-  ref.current = handlers;
-  useEffect(
-    () => () => {
-      ref.current = null;
-    },
-    [ref],
-  );
+  useLayoutEffect(() => {
+    ref.current = handlers;
+    return () => {
+      if (ref.current === handlers) ref.current = null;
+    };
+  });
 }
 
 function Frame({ label, title, aside, children }: { label: string; title: ReactNode; aside?: ReactNode; children: ReactNode }) {
@@ -125,6 +125,8 @@ function PermissionCard({ wait, project, onAnswer }: { wait: PermissionWait; pro
     { label: 'Deny', hint: 'card.no', pick: () => onAnswer('deny') },
   ];
   const [selected, setSelected, moves] = useSelection(rows.length, wait.id);
+  const command = typeof wait.input.command === 'string' ? wait.input.command : null;
+  const changes = wait.tool === 'Edit' || wait.tool === 'Write';
   useCardHandlers({
     ...moves,
     pick: () => rows[selected]?.pick(),
@@ -133,17 +135,19 @@ function PermissionCard({ wait, project, onAnswer }: { wait: PermissionWait; pro
     text: (text) => onAnswer({ text }),
   });
   return (
-    <Frame label="Permission prompt" title="Allow this command?">
+    <Frame label="Permission prompt" title={command !== null ? 'Allow this command?' : changes ? 'Allow this change?' : 'Allow this tool call?'}>
       <div className="flex flex-col gap-1.5">
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="font-mono text-[11.5px] text-acc2">{wait.tool}</span>
-          {wait.target !== null && <code className="min-w-0 truncate rounded-[2px] bg-well px-1.5 py-0.5 font-mono text-[12.5px] text-text">{wait.target}</code>}
+          {command !== null
+            ? typeof wait.input.description === 'string' && <span className="min-w-0 truncate text-[12.5px] text-muted">{wait.input.description}</span>
+            : wait.target !== null && <code className="min-w-0 truncate rounded-[2px] bg-well px-1.5 py-0.5 font-mono text-[12.5px] text-text">{wait.target}</code>}
         </div>
-        {typeof wait.input.command === 'string' ? (
+        {command !== null ? (
           <pre data-testid="permission-input" className={inputBox}>
-            {wait.input.command}
+            {command}
           </pre>
-        ) : wait.tool === 'Edit' || wait.tool === 'Write' ? (
+        ) : changes ? (
           <div data-testid="permission-input" className="max-h-60 overflow-y-auto rounded-[3px] border border-line2">
             <InputRenderers id={wait.id} name={wait.tool} input={wait.input} fallback={<InputFields input={wait.input} />} />
           </div>
@@ -455,7 +459,7 @@ function GoalCard({ wait, onAnswer }: { wait: GoalWait; onAnswer(answer: WaitAns
 export const continueLimitMs = 30_000;
 
 export function ContinueBanner({ cutAt, answer, onContinue }: { cutAt: number; answer?: unknown; onContinue(): void }) {
-  const time = new Date(cutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = stamp(cutAt);
   const wait = useAnswerWait(`${cutAt}|${String(answer)}`, continueLimitMs);
   return (
     <Frame label="Continue banner" title="The turn stopped before its end">
@@ -538,7 +542,7 @@ export function WaitCards({ waits, project, onAnswer }: { waits: readonly Pendin
           ‹
         </button>
         <span>
-          {index + 1} of {waits.length}
+          Card {index + 1} of {waits.length}
         </span>
         <button type="button" aria-label="Next card" onMouseDown={(event) => event.preventDefault()} onClick={() => go(1)} className={step}>
           ›

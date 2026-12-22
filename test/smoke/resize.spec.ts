@@ -14,7 +14,7 @@ test('a drag of the rail edge sets its width, Ctrl+Shift+[ and the Sidebar butto
     harness = await launchWindow(instance);
     const { app, page } = harness;
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 900));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1900, 900));
     await sendToServer(instance, { type: 'open-session', sessionId });
     const rail = page.getByTestId('rail');
     await expect(rail.getByRole('region', { name: 'Environment' })).toBeVisible({ timeout: 15000 });

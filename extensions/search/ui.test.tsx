@@ -75,8 +75,8 @@ const flush = () => act(async () => void (await new Promise((resolve) => setTime
 
 test('the boxes show their hints, and the scope row shows All and each kind, with All picked by default', async () => {
   setup();
-  expect(screen.getByRole('searchbox', { name: 'Main box' }).getAttribute('placeholder')).toBe('"exact phrase" -without');
-  expect(screen.getByRole('searchbox', { name: 'Name box' }).getAttribute('placeholder')).toBe('-without');
+  expect(screen.getByRole('searchbox', { name: 'Main box' }).getAttribute('placeholder')).toBe('Text: word "exact phrase" -without');
+  expect(screen.getByRole('searchbox', { name: 'Name box' }).getAttribute('placeholder')).toBe('Name: word -without');
   const scope = screen.getByRole('group', { name: 'Search scope' });
   expect(within(scope).getAllByRole('button').map((button) => [button.textContent, button.getAttribute('aria-pressed')])).toEqual([
     ['All', 'true'],
@@ -116,7 +116,7 @@ test('a row shows the Origin, the name with the Name box terms marked and the Ma
   setup({ state: { scope: ['name', 'reply'], sort: 'activity', reversed: false, filters: { projects: null, offProjects: [], from: null, to: null, origins: ['app', 'cli', 'rider', 'harness'], archived: true, unimportant: true }, noProjects: false, date: { range: 'all', from: null, to: null }, main: 'alpha', name: 'filter', scroll: 0, parts: 1 } });
   await flush();
   const row = await screen.findByTestId('search-result');
-  expect(within(row).getByTestId('result-name').innerHTML).toBe('Tune the alpha <mark class="bg-tint text-text">filter</mark>');
+  expect(within(row).getByTestId('result-name').innerHTML).toBe('Tune the <mark class="bg-tint text-text">alpha</mark> <mark class="bg-tint text-text">filter</mark>');
   expect(row.textContent).toContain('Archived');
   expect(row.textContent).toContain('Unimportant');
   const snippet = within(row).getByTestId('snippet');
@@ -164,7 +164,7 @@ function held() {
 
 const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
 
-test('while the answer for the first query, a new text, or a filter change is not there, the page shows Searching after a short wait and never "No matches" or the old rows', async () => {
+test('while the answer for the first query, a new text, or a filter change is not there, the page shows Searching after a short wait and never "No matches", and the old rows stay as busy rows', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const pending = held();
   setup({ list: pending.list });
@@ -187,9 +187,9 @@ test('while the answer for the first query, a new text, or a filter change is no
 
   fireEvent.click(screen.getByRole('button', { name: 'Rider' }));
   await wait(searchingAfterMs);
-  expect(screen.getByTestId('searching')).toBeTruthy();
-  expect(screen.queryAllByTestId('search-result')).toHaveLength(0);
-  expect(screen.getByTestId('count-line').textContent).toBe('');
+  expect(screen.getByTestId('count-line').textContent).toBe('Searching');
+  expect(screen.getAllByTestId('search-result')).toHaveLength(1);
+  expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('true');
   await pending.answer(empty);
   expect(screen.queryByTestId('searching')).toBeNull();
   expect(screen.getByText('No matches')).toBeTruthy();
@@ -402,8 +402,8 @@ test('a stored sort by date becomes Best match one time, also after the Match so
 test('the weak matches show under a row with their count, the typo words show in the count line, and Fix typos turns them off', async () => {
   const { calls } = setup({ list: { results: [result('s1'), result('s2', { weak: true }), result('s3', { weak: true })], total: 3, weak: 2, typos: [{ term: 'recieve', words: ['receive'] }], resultProjects: 1, part: 0, projects: [] } });
   await flush();
-  const rows = screen.getAllByRole('row').map((row) => row.dataset.session ?? row.dataset.testid);
-  expect(rows.slice(1)).toEqual(['s1', 'weak-row', 's2', 's3']);
+  const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="search-result"], [data-testid="weak-row"]')].map((row) => row.dataset.session ?? row.dataset.testid);
+  expect(rows).toEqual(['s1', 'weak-row', 's2', 's3']);
   expect(screen.getByTestId('weak-row').textContent).toBe('2 weak matches: the terms are far apart, only in tool calls or tool output, or only inside longer words');
   expect(screen.getByTestId('typo-line').textContent).toBe(' · "recieve" also finds "receive"');
   expect(screen.getByRole('button', { name: /^Best match/ })).toBeTruthy();
@@ -411,4 +411,15 @@ test('the weak matches show under a row with their count, the typo words show in
   await flush();
   expect(calls.filter(([action]) => action === 'list').at(-1)?.[1]).toMatchObject({ query: { typos: false } });
   expect(calls.filter(([action]) => action === 'remember').at(-1)?.[1]).toMatchObject({ typos: false, best: true });
+});
+
+test('a click on the text of a hit opens the Session at that message, and the rest of the row opens it at the first hit', async () => {
+  const { openSession } = setup({ state: { ...defaultChoices, main: 'alpha', name: '', scroll: 0, parts: 1 }, list: { results: [result('s1', { snippets: [{ kind: 'reply', text: 'the alpha filter', marks: [[4, 9]], sidePath: false, uuid: 'r1' }] })], total: 1, resultProjects: 1, part: 0, projects: [] } });
+  await flush();
+  fireEvent.click(screen.getByTestId('snippet'));
+  fireEvent.click(screen.getByTestId('result-name'));
+  expect(openSession.mock.calls).toEqual([
+    ['s1', { newTab: false, at: { kind: 'message', uuid: 'r1' } }],
+    ['s1', { newTab: false, at: { kind: 'hit', query: 'alpha' } }],
+  ]);
 });

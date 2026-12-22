@@ -79,6 +79,18 @@ test('a remote window opens its Session or page once when the active Tab does no
   expect(firstOpenOf({ view: 'window' }, undefined)).toBeNull();
 });
 
+test('a form of another PC has its own window, opens its worktree once, and keeps the folder that he picks in it later', () => {
+  const folder = 'D:\\code\\demo';
+  const target = { view: 'page', page: 'new-session', folder, place: 'D:\\code\\demo-menu', form: 'a1b2c3d4e5' } as const;
+  expect(remoteWindowName(target)).toBe('p-new-session-a1b2c3d4e5');
+  expect(remoteParams(remotePath('remote:laptop-id:p-new-session-a1b2c3d4e5', target).slice(1))).toEqual(target);
+  expect(remoteParams(remotePath('remote:laptop-id:p-new-session', { view: 'page', page: 'new-session', folder, fresh: true }).slice(1))).toEqual({ view: 'page', page: 'new-session', folder, fresh: true });
+  expect(remoteParams('?remote=1&view=page&page=new-session&folder=D%3A%5Cdemo&form=..%2Fx')).toEqual({ view: 'page', page: 'new-session', folder: 'D:\\demo' });
+  expect(firstOpenOf(target, { sessionId: null, page: null })).toEqual({ type: 'tab-new-session', folder, worktreeFolder: 'D:\\code\\demo-menu' });
+  expect(firstOpenOf({ ...target, fresh: true }, { sessionId: null, page: null })).toEqual({ type: 'tab-new-session', folder, worktree: true });
+  expect(firstOpenOf(target, { sessionId: null, page: { id: 'new-session', state: { folder: 'D:\\code\\other' } } })).toBeNull();
+});
+
 test('the New Session page of a remote window takes a folder of at most 1000 characters from its address, opens it once, and follows the Session that starts in it', () => {
   const folder = 'C:\\work\\demo';
   const target = { view: 'page', page: 'new-session', folder } as const;

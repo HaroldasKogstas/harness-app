@@ -65,8 +65,12 @@ test('Ctrl+wheel zooms only the panel under the pointer with a percent badge, th
     const menu = page.getByRole('menu', { name: 'Session menu' });
     const menuBox = await menu.boundingBox();
     const viewHeight = await page.evaluate(() => window.innerHeight);
-    expect([Math.round(menuBox?.x ?? 0), Math.round(menuBox?.y ?? 0)]).toEqual([Math.round(helloBox.x + helloBox.width / 2), Math.round(Math.min(helloBox.y + helloBox.height / 2, viewHeight - 4 - (menuBox?.height ?? 0)))]);
-    await menu.getByRole('menuitem', { name: 'Copy ID' }).click();
+    const pointerY = helloBox.y + helloBox.height / 2;
+    const menuHeight = menuBox?.height ?? 0;
+    const menuY = pointerY + menuHeight <= viewHeight - 4 ? pointerY : pointerY - menuHeight >= 4 ? pointerY - menuHeight : viewHeight - 4 - menuHeight;
+    expect([Math.round(menuBox?.x ?? 0), Math.round(menuBox?.y ?? 0)]).toEqual([Math.round(helloBox.x + helloBox.width / 2), Math.round(menuY)]);
+    await menu.getByRole('menuitem', { name: /^Copy/ }).click();
+    await page.getByRole('menuitem', { name: 'Session ID' }).click();
     await expect.poll(() => clipboardText(instance)).toBe(helloId);
     await page.mouse.click(helloBox.x + helloBox.width / 2, helloBox.y + helloBox.height / 2);
     await expect(rowOf(helloId)).toHaveClass(/edge/);

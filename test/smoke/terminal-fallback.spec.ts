@@ -21,7 +21,8 @@ test('Move to terminal runs claude --resume in the pane with a locked Tab and Mo
     await expect(page.getByTestId('chat-column').getByTestId('reply')).toHaveText('mpor', { timeout: 15000 });
 
     await page.getByRole('textbox', { name: 'Prompt' }).press('Alt+Enter');
-    await page.getByRole('menu', { name: 'Session menu' }).getByRole('menuitem', { name: 'Move to terminal' }).click();
+    await page.getByRole('menu', { name: 'Session menu' }).getByRole('menuitem', { name: 'Open in', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Terminal pane' }).click();
 
     await expect(page.getByTestId('fallback-banner')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('tab-lock')).toBeVisible();

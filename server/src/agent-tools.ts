@@ -8,6 +8,7 @@ import { isPingContent } from '@harness/protocol/keep-warm';
 import type { ListedSession } from '@harness/protocol/sessions';
 import { effortLevels, permissionModes } from '@harness/protocol/launch';
 import { formSpans, queryTerms, type QueryTerm, type SearchKind, type SearchQuery } from '@harness/protocol/search';
+import { adminToolNames, adminTools, type AdminToolDeps } from './admin-tools.ts';
 import { queuedPrompt } from './transcript/lines.ts';
 
 export const harnessServerName = 'harness';
@@ -34,6 +35,7 @@ export type AgentToolDeps = {
   keepGoing(input: { action: 'on' | 'off' | 'status'; session: string }): Promise<{ ok: boolean; text: string }>;
   move(sessionId: string, target: string): { folder: string; name: string } | { error: string };
   budget(input: { action: 'status' | 'done'; sessionId: string }): string;
+  admin: AdminToolDeps;
 };
 
 export function moveAnswer(found: { folder: string; name: string } | { error: string }, self: boolean): string {
@@ -226,7 +228,7 @@ async function answered(run: () => Promise<string>) {
   }
 }
 
-export const quietTools = ['find_sessions', 'keep_warm', 'keep_going', 'budget'].map((name) => `mcp__${harnessServerName}__${name}`);
+export const quietTools = ['find_sessions', 'keep_warm', 'keep_going', 'budget', ...adminToolNames].map((name) => `mcp__${harnessServerName}__${name}`);
 
 export function findTool(find: (input: FindInput) => Promise<string>) {
   return tool(
@@ -253,7 +255,7 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
         prompt: z.string().min(1).describe('The first Prompt. It stands alone: the goal, the context, the files, and what "done" is.'),
         folder: z.string().optional().describe('A folder path, or the name of a Project of the Sidebar. Default: the folder of this Session.'),
         name: z.string().optional().describe('The name of the Session. Default: the Engine names it from the Prompt.'),
-        model: z.string().optional().describe('A model, such as opus, sonnet, or haiku. Default: the default of the New Session form.'),
+        model: z.string().optional().describe('A model, such as opus, sonnet, or haiku: the newest model of that family. Or a full model ID. Default: the default of the New Session form.'),
         effort: z.enum(effortLevels).optional().describe('The effort. Default: the default of the New Session form.'),
         permissionMode: z.enum(permissionModes).optional().describe('The permission mode. Default: the default of the New Session form. A mode wider than the mode of this Session becomes the mode of this Session.'),
         worktree: z.boolean().optional().describe('true: start in a new git worktree of the folder, on a new branch.'),
@@ -305,6 +307,7 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
       },
       (input) => answered(async () => deps.budget({ action: input.action ?? 'status', sessionId: input.sessionId ?? caller })),
     ),
+    ...adminTools(deps.admin, caller),
   ];
 }
 

@@ -22,6 +22,7 @@ export const Filters = z.object({ all: z.boolean(), offProjects: z.array(z.strin
 export type Filters = z.infer<typeof Filters>;
 
 export const shared = defineShared({
+  about: { title: 'Fork tree', adds: 'The Fork tree page.' },
   data: { rows: { scope: 'all', schema: z.array(Row) }, last: { scope: 'all', schema: Filters.nullable() } },
   actions: { remember: { input: Filters, output: z.object({}) } },
 });

@@ -38,13 +38,18 @@ import type { AgentSearch } from '@harness/protocol/agent-search';
 import type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet } from '@harness/protocol/search';
 export { sentFiles, toolSummary } from '@harness/protocol/tools';
 export { colorsVersion, onColors } from '@harness/protocol/color-scheme';
+export { onFrame } from '@harness/protocol/frames';
 export { AgentSearchHit as AgentSearchHitSchema, AgentSearchRun as AgentSearchRunSchema, idleAgentSearch, type AgentSearch, type AgentSearchHit, type AgentSearchRun } from '@harness/protocol/agent-search';
-export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, formSpans, rangeBounds, parseQuery, queryTerms, searchKinds, withoutTerms, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
+export { allSearchFilters, allTime, dateRanges, DateRange as DateRangeSchema, formSpans, keyTerms, markParts, rangeBounds, parseQuery, queryTerms, searchKinds, withoutTerms, searchPartSize, searchSorts, SearchFilters as SearchFiltersSchema, SearchListRequest as SearchListRequestSchema, SearchQuery as SearchQuerySchema } from '@harness/protocol/search';
 export type { DateRange, SearchFilters, SearchKind, SearchList, SearchListRequest, SearchQuery, SearchResult, SearchSort, Snippet };
 import type { ChatTask, OpenAt, SubagentLane, ToolDetail, ToolFile, ToolResultPart } from '@harness/protocol/chat';
-import type { DiffCounts, DiffHunk, FileChange, SessionChanges, TurnChange } from '@harness/protocol/diffs';
-export { countsOf, parseGitDiff } from '@harness/protocol/diffs';
-export { limitName, resetTime } from '@harness/protocol/usage';
+import type { DiffCounts, DiffHunk, DiffLine, FileChange, SessionChanges, TurnChange } from '@harness/protocol/diffs';
+export type { DiffLine } from '@harness/protocol/diffs';
+export { countsOf, linesOfHunks, parseGitDiff } from '@harness/protocol/diffs';
+export { limitName, modelLabel, resetTime, wholeMinute } from '@harness/protocol/usage';
+export { ago, clock, clockSeconds, day, dayWithYear, fullTime, sameDay, stamp, weekday } from '@harness/protocol/when';
+export { plainMarkdown } from '@harness/protocol/plain';
+export { elapsed, took } from '@harness/protocol/took';
 export { sortRows, ListSort, compareText, compareTextLoose, compareTextNatural, type SortValue } from '@harness/protocol/list-sort';
 export { showsInExplorer } from '@harness/protocol/executables';
 export { skippedFileEvent, skippedFolders } from '@harness/protocol/file-events';
@@ -96,6 +101,7 @@ export type OutputEvent = { sessionId: string; at: number } & (
   | { kind: 'tokens'; tokens: number; thinking?: number }
   | { kind: 'tool'; name: string | null; id?: string }
   | { kind: 'thinking'; open: boolean }
+  | { kind: 'compacting'; open: boolean }
   | { kind: 'end' }
 );
 
@@ -280,7 +286,7 @@ export type GitOperationStart = {
   folder: string;
   kind: string;
   title: string;
-  steps: Array<{ args: string[]; input?: string; program?: string }>;
+  steps: Array<{ args: string[]; input?: string; program?: string; stash?: 'save' | 'restore' }>;
   network: boolean;
   automatic?: boolean;
   expect?: { head?: string | null; branch?: string | null };
@@ -309,6 +315,7 @@ export type GitPrompt = { id: string; operation: string; kind: 'askpass' | 'edit
 export type GitBlob = { folder: string; rev: string; path: string } | { folder: string; lfs: string } | { folder: string; file: string };
 export type Repos = {
   read(read: GitRead): Promise<GitReadResult>;
+  readBytes(read: GitRead): Promise<{ ok: true; bytes: Buffer } | Extract<GitReadResult, { ok: false }>>;
   stream(read: GitRead, onText: (text: string) => void): { done: Promise<GitReadResult>; cancel(): void };
   watch(folder: string, refresh: (change: RepoChange) => Promise<{ changed: boolean }>): RepoWatch;
   run(start: GitOperationStart): Promise<GitOperationView>;
@@ -381,7 +388,9 @@ export type CoreServices = {
 
 export type DataSpec = { scope: 'session' | 'key' | 'all'; schema: z.ZodType };
 export type ActionSpec = { input: z.ZodType; output: z.ZodType };
-export type Shared = { data?: Record<string, DataSpec>; actions?: Record<string, ActionSpec>; settings?: Record<string, z.ZodType> };
+export type ExtensionAbout = { title: string; adds: string };
+
+export type Shared = { about?: ExtensionAbout; data?: Record<string, DataSpec>; actions?: Record<string, ActionSpec>; settings?: Record<string, z.ZodType> };
 
 type Data<S> = S extends { data: infer D extends Record<string, DataSpec> } ? D : Record<never, DataSpec>;
 type Actions<S> = S extends { actions: infer A extends Record<string, ActionSpec> } ? A : Record<never, ActionSpec>;
@@ -406,7 +415,7 @@ export function defineShared<const S extends Shared>(shared: S): S {
 
 export type ModulePlace = 'sidebar' | 'rail' | 'status-line' | 'new-session';
 export type ModuleSize = { width: 1 | 2; height: 1 | 2 };
-export type ModuleProps = { sessionId: string | null; options?: Readonly<Record<string, string>>; size?: ModuleSize };
+export type ModuleProps = { sessionId: string | null; options?: Readonly<Record<string, string>>; size?: ModuleSize; open?: boolean };
 export type ModuleOption = { id: string; title: string; values: ReadonlyArray<{ id: string; title: string }>; multi?: boolean; default?: string };
 export type ModuleSpec = { id: string; place: ModulePlace; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] };
 export type RailPartHeight = { min: number; max: number; initial?: number };
@@ -434,7 +443,7 @@ export type MenuSpec = { groups: MenuEntry[][]; at: { x: number; y: number }; la
 export type PathMenuOptions = { line?: number; sessionId?: string | null; at?: { x: number; y: number }; extra?: MenuEntry[][] };
 export type OpenSessionOptions = { newTab?: boolean; at?: string | OpenAt };
 export type ForkOptions = { start?: { kind: 'end' } | { kind: 'prompt' | 'turn' | 'message'; uuid: string }; tab?: 'here' | 'new' | 'none'; title?: string; prompt?: string };
-export type SettingsSectionSpec = { title: string; names: readonly string[]; component: ComponentType };
+export type SettingsSectionSpec = { title: string; group?: 'panels' | 'pages' | 'app'; names: readonly string[]; component: ComponentType };
 export type ChatToolView = { id: string; name: string; label: string; argument: string; result: string | null; error: boolean; images: number; subagent: SubagentLane | null };
 export type ChatRendererProps = { sessionId: string; call: ChatToolView; detail: ToolDetail; open: boolean; onToggle(): void };
 export type ChatRendererSpec = { id: string; tools: readonly string[]; when?: (call: ChatToolView) => boolean; line?: boolean; detail?: false; component: ComponentType<ChatRendererProps> };
@@ -481,17 +490,17 @@ export type BusyButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onC
 export type ProjectFilterProps = { projects: ReadonlyArray<{ path: string; name: string; sessions: number }>; off: readonly string[]; none: boolean; onChange(off: string[], none: boolean): void };
 
 export type SelectValue = string | number | boolean | null;
-export type SelectOption<V extends SelectValue = string> = { value: V; label: string; detail?: string; off?: string | null; title?: string; line?: boolean };
+export type SelectOption<V extends SelectValue = string> = { value: V; label: string; detail?: string; off?: string | null; title?: string; line?: boolean; icon?: ReactNode; pickedIcon?: ReactNode; section?: { id: string; name: string; icon?: ReactNode; note?: ReactNode } };
 export type SelectProps<V extends SelectValue = string> = { label: string; value: V; options: ReadonlyArray<SelectOption<V>>; onChange(value: V): void; disabled?: boolean; title?: string; shown?: ReactNode; listLabel?: string; id?: string; className?: string };
 export type CheckProps = { checked: boolean; onChange(checked: boolean): void; label?: string; disabled?: boolean; name?: string; title?: string; className?: string; children?: ReactNode };
+export type SettingRowProps = { name: string; changed?: boolean; onReset?(): void; note?: ReactNode; children: ReactNode };
 export type ColorPickerProps = { title: string; value: string; fallback: string; onChange(value: string): void };
-export type RangeProps = { label: string; value: number; min: number; max: number; step?: number; onChange(value: number): void; disabled?: boolean; className?: string };
+export type RangeProps = { label: string; value: number; min: number; max: number; step?: number; onChange(value: number): void; slow?: boolean; disabled?: boolean; className?: string };
 export type DateFieldProps = { label: string; value: string; onChange(value: string): void; disabled?: boolean; className?: string };
 export type DialogProps = { title: string; onClose(): void; footer?: ReactNode; wide?: boolean; children: ReactNode };
 export type ResizeLimits = { min: number; max: number; initial: number };
 export type ResizeEdgeProps = { label: string; side: 'left' | 'right' | 'top' | 'bottom'; size: number; limits: ResizeLimits; room?(): number; onDrag(size: number | null): void; onSize(size: number | null): void; className?: string; testId?: string };
 export type DiffFile = { path: string; oldPath?: string; hunks: DiffHunk[]; binary: boolean; language?: string };
-export type DiffLine = { kind: ' ' | '+' | '-'; text: string; old: number | null; now: number | null; hunk: number };
 export type DiffHunkAction = { id: string; label(hasSelection: boolean): string; off?: string; run(hunk: number, lines: number[] | null): void };
 export type DiffControls = { step(by: 1 | -1): boolean; find(): void };
 export type DiffViewProps = {
@@ -544,6 +553,7 @@ export type UiApi<S = Shared> = {
   attachMention(sessionId: string, path: string): void;
   openPathMenu(path: string, options?: PathMenuOptions): void;
   openImages(images: ReadonlyArray<{ src: string; name: string }>, index: number): void;
+  Picture: ComponentType<{ src: string; name: string; height: number; path?: string }>;
   AudioPlayer: ComponentType<{ src: string; name: string }>;
   useGuard(sessionId: string | null): (action: GuardedAction) => GuardAnswer;
   useSearchBox(): (box: { focus(): void } | null) => void;
@@ -565,6 +575,7 @@ export type UiApi<S = Shared> = {
   Select<V extends SelectValue>(props: SelectProps<V>): ReactNode;
   Checkbox: ComponentType<CheckProps>;
   ColorPicker: ComponentType<ColorPickerProps>;
+  SettingRow: ComponentType<SettingRowProps>;
   Radio: ComponentType<CheckProps>;
   Switch: ComponentType<CheckProps>;
   Range: ComponentType<RangeProps>;
@@ -595,6 +606,7 @@ export type UiApi<S = Shared> = {
   paneOf(sessionId: string): string | null;
   openPath(path: string, options?: { editor?: boolean; line?: number }): void;
   showInExplorer(path: string): void;
+  opensPaths(): boolean;
 };
 
 export type UiDefinition<S extends Shared = Shared> = { shared: S; setup(api: UiApi<S>): UiHalf<S> };

@@ -22,6 +22,7 @@ const ImportPlan = z.object({
 });
 
 export const shared = defineShared({
+  about: { title: 'Export and import', adds: 'Export as Markdown, Export as bundle, and Import Session.' },
   actions: {
     defaults: { input: z.object({ sessionId: z.string(), format: Format }), output: z.object({ menu: z.string(), cli: z.string() }) },
     write: { input: z.object({ sessionId: z.string(), format: Format, file: z.string(), from: z.enum(['menu', 'slash', 'slash-dialog']) }), output: z.object({ path: z.string() }) },

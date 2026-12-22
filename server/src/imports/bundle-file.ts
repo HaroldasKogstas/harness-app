@@ -40,6 +40,7 @@ function linesOf(text: string): Line[] {
 
 function transcriptFacts(text: string, fallbackId: string): Omit<ImportFacts, 'kind' | 'device' | 'link' | 'size'> {
   const lines = linesOf(text);
+  if (!lines.some((line) => line.type === 'user' || line.type === 'assistant')) throw new Error('The file holds no Prompt and no reply, so it is not a transcript of Claude Code.');
   const str = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
   const last = <T>(pick: (line: Line) => T | null): T | null => {
     for (let index = lines.length - 1; index >= 0; index--) {
@@ -58,6 +59,14 @@ function transcriptFacts(text: string, fallbackId: string): Omit<ImportFacts, 'k
   };
 }
 
+function readable<T>(problem: string, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw new Error(`${problem} (${error instanceof Error ? error.message : String(error)})`);
+  }
+}
+
 export function readImport(file: string): { facts: ImportFacts; files: ImportFiles } {
   const data = fs.readFileSync(file);
   if (path.extname(file).toLowerCase() === '.jsonl') {
@@ -67,18 +76,21 @@ export function readImport(file: string): { facts: ImportFacts; files: ImportFil
   }
   if (path.extname(file).toLowerCase() !== '.zip') throw new Error('Import takes a Session bundle (.zip) or a transcript (.jsonl).');
   const names: string[] = [];
-  const entries = unzipSync(data, {
-    filter: (entry) => {
-      if (entry.name.endsWith('/')) return false;
-      names.push(entry.name);
-      return entry.name === 'manifest.json' || entry.name.startsWith('transcript/') || entry.name.startsWith('session/');
-    },
-  });
+  const entries = readable('The file is not a zip file, or a part of it is missing.', () =>
+    unzipSync(data, {
+      filter: (entry) => {
+        if (entry.name.endsWith('/')) return false;
+        names.push(entry.name);
+        return entry.name === 'manifest.json' || entry.name.startsWith('transcript/') || entry.name.startsWith('session/');
+      },
+    }),
+  );
   const bad = names.find(badPath);
   if (bad !== undefined) throw new Error(`The bundle holds a path that is not safe: ${bad}`);
   const manifestData = entries['manifest.json'];
   if (manifestData === undefined) throw new Error('The bundle has no manifest.json.');
-  const manifest = JSON.parse(strFromU8(manifestData)) as Record<string, unknown>;
+  const manifest = readable('The manifest.json of the bundle cannot be read.', () => JSON.parse(strFromU8(manifestData)) as Record<string, unknown> | null);
+  if (manifest === null || typeof manifest !== 'object') throw new Error('The manifest.json of the bundle cannot be read.');
   if (typeof manifest.format !== 'number' || manifest.format > bundleFormat) throw new Error(`A newer Harness made this bundle (format ${String(manifest.format)}). This Harness reads format ${bundleFormat}.`);
   const transcripts = Object.keys(entries).filter((name) => /^transcript\/[^/]+\.jsonl$/.test(name));
   const transcriptName = transcripts[0];

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { copyFile, defaultSize, explorerPlace, explorerTarget, type ExplorerDisplay } from './explorer.ts';
+import { copyFile, defaultSize, explorerPlace, explorerTarget, type ExplorerDisplay, showInExplorer } from './explorer.ts';
 
 const main: ExplorerDisplay = { workArea: { x: 0, y: 0, width: 2400, height: 1300 }, physical: { x: 0, y: 0, width: 2400, height: 1300 }, scaleFactor: 1 };
 const left: ExplorerDisplay = { workArea: { x: -2000, y: -200, width: 2000, height: 1200 }, physical: { x: -3000, y: -300, width: 3000, height: 1800 }, scaleFactor: 1.5 };
@@ -46,6 +46,23 @@ test('the window shell opens only an existing local path: a file to select, or a
     expect(explorerTarget({ mode: 'select', path: '\\\\server\\share\\a.txt' })).toMatch(/full local path/);
     expect(explorerTarget({ mode: 'select', path: 'C:\\a"b.txt' })).toMatch(/full local path/);
     expect(explorerTarget({ mode: 'run', path: file })).toBe('The request is not valid.');
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('a second click on Show in Explorer while the window opens starts no second helper, which would move the same window', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-explorer-'));
+  const events: string[] = [];
+  const show = (): void => showInExplorer({ request: { mode: 'folder', path: folder }, helper: process.execPath, explorer: 'none', front: false, place: () => null, log: (event) => void events.push(event) });
+  try {
+    show();
+    show();
+    expect(events).toEqual(['explorer-repeated']);
+    await expect.poll(() => events).toContain('explorer-helper-ended');
+    show();
+    expect(events.filter((event) => event === 'explorer-repeated')).toHaveLength(1);
+    await expect.poll(() => events.filter((event) => event === 'explorer-helper-ended')).toHaveLength(2);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }

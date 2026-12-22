@@ -44,3 +44,17 @@ test('Up and Down still move the selection after a click on Show more', async ()
   await userEvent.keyboard('{ArrowDown}');
   expect(selected()).toBe(start - 1);
 });
+
+test('the search field finds a Session that the list does not show yet, and Enter opens it', async () => {
+  const opened: string[] = [];
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <ContinueList sessions={Array.from({ length: 40 }, (_, row) => session(row))} states={{}} now={now} onOpen={(id) => opened.push(id)} />
+    </KeyMap>,
+  );
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Find a Session' }));
+  await userEvent.keyboard('build 3');
+  expect(screen.getAllByRole('option').map((option) => option.dataset.session)).toEqual(['s3', 's30', 's31', 's32', 's33', 's34', 's35', 's36', 's37', 's38', 's39', 's13', 's23']);
+  await userEvent.keyboard('{ArrowDown}{Enter}');
+  expect(opened).toEqual(['s30']);
+});

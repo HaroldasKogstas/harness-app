@@ -35,6 +35,10 @@ function themeOf(element: HTMLElement) {
   return { background: color('--well'), foreground: color('--text'), cursor: color('--acc'), selectionBackground: color('--acc-line') };
 }
 
+const windowsBuild = 22631;
+
+const openLink = (uri: string): void => void window.open(uri, '_blank');
+
 const nativeKeys = new Set(['Ctrl+V', 'Ctrl+Shift+V']);
 
 const programKeys: Partial<Record<string, string>> = { 'Shift+Enter': '\x1b\r', 'Ctrl+Enter': '\x1b[13;5u' };
@@ -106,14 +110,14 @@ export function XtermView({ id, outputs, shown, asleep, focus, handlers, onInput
   useEffect(() => {
     const element = place.current;
     if (element === null) return;
-    const terminal = new Terminal({ scrollback: terminalLines, fontFamily: 'Cascadia Mono, Consolas, monospace', fontSize: size.current, allowProposedApi: true, theme: themeOf(element) });
+    const terminal = new Terminal({ scrollback: terminalLines, fontFamily: 'Cascadia Mono, Consolas, monospace', fontSize: size.current, allowProposedApi: true, theme: themeOf(element), windowsPty: { backend: 'conpty', buildNumber: windowsBuild }, linkHandler: { activate: (_event, uri) => openLink(uri) } });
     const fitting = new FitAddon();
     const searching = new SearchAddon();
     terminal.loadAddon(fitting);
     terminal.loadAddon(searching);
     terminal.loadAddon(new Unicode11Addon());
     terminal.unicode.activeVersion = '11';
-    terminal.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, '_blank')));
+    terminal.loadAddon(new WebLinksAddon((_event, uri) => openLink(uri)));
     terminal.open(element);
     try {
       const webgl = new WebglAddon();
@@ -202,6 +206,10 @@ export function XtermView({ id, outputs, shown, asleep, focus, handlers, onInput
     if (!shown) return;
     fit.current?.fit();
     term.current?.focus();
+    const later = setTimeout(() => {
+      if (document.activeElement === document.body || document.activeElement?.closest('[role="tab"]') != null) term.current?.focus();
+    }, 0);
+    return () => clearTimeout(later);
   }, [shown, focus]);
 
   const ref = useCallback(
@@ -232,7 +240,7 @@ export function XtermView({ id, outputs, shown, asleep, focus, handlers, onInput
           event.preventDefault();
           openMenu(event.clientX, event.clientY);
         }}
-        className="unzoom min-h-0 flex-1 px-2 py-1"
+        className="unzoom box-content min-h-0 flex-1 px-2 py-1"
       />
       {menu !== null && (
         <SessionMenu

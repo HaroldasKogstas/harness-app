@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ClientMessage } from './index.ts';
 import { keyOf, type Key, type KeyRow } from './keys.ts';
-import { isRemoteWindow, PeerSessionId, RemoteFolder, RemotePage, type RemoteView } from './devices.ts';
+import { isRemoteWindow, PeerSessionId, RemoteFolder, RemoteForm, RemotePage, type RemoteView } from './devices.ts';
 import { newSessionStateOf } from './launch.ts';
 import { mainWindow, tabKind, type RemoteTabState, type Tab } from './tabs.ts';
 
@@ -26,8 +26,40 @@ const ViewValues = z.record(z.string().max(200), z.unknown()).refine((values) =>
   }
 });
 
+export const frameFileLimit = 20 * 1024 * 1024;
+
+export const frameFilesLimit = 100 * 1024 * 1024;
+
+const FileKey = z.string().regex(/^[A-Za-z0-9]{8,40}$/);
+
+const FileData = z.custom<ArrayBuffer>((data) => Object.prototype.toString.call(data) === '[object ArrayBuffer]' && (data as ArrayBuffer).byteLength <= frameFileLimit);
+
+const FrameFile = z.object({ kind: z.literal('file'), key: FileKey, name: z.string().min(1).max(300), mime: z.string().max(200), size: z.number().int().min(0) });
+
+export type FrameFile = z.infer<typeof FrameFile>;
+
+export const FrameDraft = z.object({
+  parts: z
+    .array(z.discriminatedUnion('kind', [z.object({ kind: z.literal('text'), text: z.string().max(5_000_000) }), z.object({ kind: z.literal('paste'), id: z.number().int().min(1), text: z.string().max(5_000_000) }), FrameFile]))
+    .max(1000),
+  cursor: z.number().int().min(0),
+});
+
+export type FrameDraft = z.infer<typeof FrameDraft>;
+
+const FormOptions = z.object({ name: z.string().max(500), model: z.string().max(200).nullable(), effort: z.string().max(40).nullable(), permissionMode: z.string().max(40).nullable() });
+
+export type FormOptions = z.infer<typeof FormOptions>;
+
+const LeftFile = z.object({ key: FileKey, name: z.string().max(300), why: z.string().max(300) });
+
+export type LeftFile = z.infer<typeof LeftFile>;
+
 export const FrameMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('harness-remote-ready') }),
+  z.object({ type: z.literal('harness-remote-ready'), draft: z.boolean().optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-remote-draft'), at: z.number().int(), draft: FrameDraft, left: z.array(LeftFile).max(1000) }),
+  z.object({ type: z.literal('harness-remote-file'), key: FileKey, name: z.string().min(1).max(300), mime: z.string().max(200), data: FileData }),
+  z.object({ type: z.literal('harness-remote-back') }),
   z.object({ type: z.literal('harness-remote-ended') }),
   z.object({ type: z.literal('harness-remote-title'), title: z.string().max(300), state: FrameState.nullable() }),
   z.object({ type: z.literal('harness-remote-key'), code: KeyName, ctrlKey: z.boolean(), altKey: z.boolean(), shiftKey: z.boolean(), metaKey: z.boolean() }),
@@ -41,6 +73,11 @@ export type FrameMessage = z.infer<typeof FrameMessage>;
 export const HostMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-host-keys'), combos: z.array(KeyName).max(200), inTerminal: z.array(KeyName).max(200) }),
   z.object({ type: z.literal('harness-remote-focus') }),
+  z.object({ type: z.literal('harness-host-draft'), draft: FrameDraft, options: FormOptions.optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-host-file'), key: FileKey, data: FileData.nullable() }),
+  z.object({ type: z.literal('harness-host-kept'), at: z.number().int() }),
+  z.object({ type: z.literal('harness-host-typed'), text: z.string().max(5_000_000) }),
+  z.object({ type: z.literal('harness-host-back') }),
   z.object({ type: z.literal('harness-host-view'), groups: z.array(z.string().max(40)).max(100), values: ViewValues }),
 ]);
 
@@ -92,7 +129,9 @@ export function hostKeyOf(keys: HostKeys, press: KeyPress, inTerminal: boolean):
   return key !== null && (inTerminal ? keys.inTerminal : keys.combos).includes(key) ? key : null;
 }
 
-export type RemoteTarget = { view: 'window' } | { view: 'session'; session: string } | { view: 'page'; page: string; folder?: string };
+type FormPlace = { folder?: string; place?: string; fresh?: boolean; form?: string };
+
+export type RemoteTarget = { view: 'window' } | { view: 'session'; session: string } | ({ view: 'page'; page: string } & FormPlace);
 
 const ownPages: ReadonlySet<string> = new Set(['settings', 'new-session']);
 
@@ -103,7 +142,16 @@ export function pageNameOf(id: string): string | null {
   return name !== null && RemotePage.safeParse(name).success ? name : null;
 }
 
-const folderOf = (page: string, folder: string | null | undefined): { folder?: string } => (page === 'new-session' && folder != null && RemoteFolder.safeParse(folder).success ? { folder } : {});
+type GivenPlace = { [K in keyof FormPlace]?: FormPlace[K] | null | undefined };
+
+function placeOf(page: string, given: GivenPlace): FormPlace {
+  if (page !== 'new-session' || !RemoteFolder.safeParse(given.folder).success) return {};
+  return {
+    folder: given.folder as string,
+    ...(given.fresh === true ? { fresh: true } : RemoteFolder.safeParse(given.place).success ? { place: given.place as string } : {}),
+    ...(RemoteForm.safeParse(given.form).success ? { form: given.form as string } : {}),
+  };
+}
 
 export function remoteParams(search: string): RemoteTarget | null {
   const params = new URLSearchParams(search);
@@ -111,26 +159,26 @@ export function remoteParams(search: string): RemoteTarget | null {
   const session = params.get('session') ?? '';
   const page = params.get('page') ?? '';
   if (params.get('view') === 'session' && PeerSessionId.safeParse(session).success) return { view: 'session', session };
-  if (params.get('view') === 'page' && RemotePage.safeParse(page).success) return { view: 'page', page, ...folderOf(page, params.get('folder')) };
+  if (params.get('view') === 'page' && RemotePage.safeParse(page).success) return { view: 'page', page, ...placeOf(page, { folder: params.get('folder'), place: params.get('place'), fresh: params.get('fresh') === '1', form: params.get('form') }) };
   return { view: 'window' };
 }
 
 export function remoteWindowName(target: RemoteTarget): string {
-  return target.view === 'session' ? `s-${target.session}` : target.view === 'page' ? `p-${target.page}` : 'main';
+  return target.view === 'session' ? `s-${target.session}` : target.view === 'page' ? `p-${target.page}${target.form === undefined ? '' : `-${target.form}`}` : 'main';
 }
 
 export function remotePath(window: string, target: RemoteTarget): string {
-  const params = new URLSearchParams({ remote: '1', window, view: target.view, ...(target.view === 'session' ? { session: target.session } : target.view === 'page' ? { page: target.page, ...folderOf(target.page, target.folder) } : {}) });
+  const params = new URLSearchParams({ remote: '1', window, view: target.view, ...(target.view === 'session' ? { session: target.session } : target.view === 'page' ? { page: target.page, ...(({ fresh, ...rest }) => ({ ...rest, ...(fresh === true ? { fresh: '1' } : {}) }))(placeOf(target.page, target)) } : {}) });
   return `/?${params.toString()}`;
 }
 
-export const targetOf = (view: RemoteView, session: string | undefined, page: string | undefined, folder?: string): RemoteTarget | null =>
-  view === 'window' ? { view } : view === 'session' ? (session === undefined ? null : { view, session }) : page === undefined ? null : { view, page, ...folderOf(page, folder) };
+export const targetOf = (view: RemoteView, session: string | undefined, page: string | undefined, place: GivenPlace = {}): RemoteTarget | null =>
+  view === 'window' ? { view } : view === 'session' ? (session === undefined ? null : { view, session }) : page === undefined ? null : { view, page, ...placeOf(page, place) };
 
-export function remoteTabStateOf(open: { device: string; view: RemoteView; session?: string | undefined; page?: string | undefined; folder?: string | undefined }): RemoteTabState | null {
-  const target = targetOf(open.view, open.session, open.page, open.folder);
+export function remoteTabStateOf(open: { device: string; view: RemoteView; session?: string | undefined; page?: string | undefined } & GivenPlace): RemoteTabState | null {
+  const target = targetOf(open.view, open.session, open.page, open);
   if (target === null) return null;
-  return target.view === 'session' ? { device: open.device, view: 'session', sessionId: target.session } : target.view === 'page' ? { device: open.device, view: 'page', page: target.page, ...folderOf(target.page, target.folder) } : { device: open.device, view: 'window' };
+  return target.view === 'session' ? { device: open.device, view: 'session', sessionId: target.session } : target.view === 'page' ? { device: open.device, view: 'page', page: target.page, ...placeOf(target.page, target) } : { device: open.device, view: 'window' };
 }
 
 export type FrameOpen = Extract<FrameMessage, { type: 'harness-remote-open' }>;
@@ -148,10 +196,15 @@ export function frameOpenOf(target: RemoteTarget, message: ClientMessage): Frame
   return null;
 }
 
+function heldFolder(active: Pick<Tab, 'page'>, target: FormPlace): string | null {
+  const { folder } = newSessionStateOf(active.page?.state);
+  return target.form !== undefined || folder === target.folder ? folder : null;
+}
+
 export function firstOpenOf(target: RemoteTarget, active: Pick<Tab, 'sessionId' | 'page'> | undefined): ClientMessage | null {
   if (target.view === 'session') return active?.sessionId === target.session && active.page === null ? null : { type: 'open-session', sessionId: target.session };
   if (target.view === 'page' && target.page === 'new-session')
-    return active !== undefined && tabKind(active) === 'new-session' && (target.folder === undefined || newSessionStateOf(active.page?.state).folder === target.folder) ? null : { type: 'tab-new-session', ...folderOf(target.page, target.folder) };
+    return active !== undefined && tabKind(active) === 'new-session' && (target.folder === undefined || heldFolder(active, target) !== null) ? null : { type: 'tab-new-session', ...(target.folder === undefined ? {} : { folder: target.folder }), ...(target.fresh === true ? { worktree: true } : target.place === undefined ? {} : { worktreeFolder: target.place }) };
   if (target.view === 'page') return active?.page?.id === pageIdOf(target.page) ? null : { type: 'tab-page', page: { id: pageIdOf(target.page) } };
   return null;
 }

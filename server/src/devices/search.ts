@@ -4,6 +4,7 @@ import { PeerSessionId, sharesFor } from '@harness/protocol/devices';
 import { searchKinds, searchPartSize, searchSorts, type SearchList, type SearchListRequest, type SearchResult } from '@harness/protocol/search';
 import type { Log } from '@harness/protocol/log';
 import type { Settings } from '@harness/protocol/settings';
+import type { ProjectHomes } from '../project-joins.ts';
 import { sendJson, type DeviceRoutes } from './listener.ts';
 import type { Signer } from './signed.ts';
 import type { TrustStore } from './trust.ts';
@@ -213,6 +214,7 @@ export type DeviceSearchOptions = {
   settings: () => Settings['devices'];
   on: () => boolean;
   list: (request: SearchListRequest) => Promise<SearchList>;
+  homes?: ProjectHomes;
   log?: Log;
 };
 
@@ -226,7 +228,7 @@ export function openDeviceSearch(options: DeviceSearchOptions): DeviceSearchLink
     handle: async (_req, res, context) => {
       if (context.device === null) return sendJson(res, 401, { error: 'The request has no signature.' });
       const shares = sharesFor(context.device.kind, options.settings().shares, context.device.shares);
-      if (!shares.sessions || !shares.search) return sendJson(res, 403, { error: 'This PC does not share Search with the device.' });
+      if (!shares.sessions || !shares.search) return sendJson(res, 403, { error: 'This PC does not share Search with the Device.' });
       const parsed = DeviceSearchRequest.safeParse(jsonOf(context.body));
       if (!parsed.success) return sendJson(res, 400, { error: 'The request has a wrong form.' });
       sendJson(res, 200, answerOf(await options.list(listRequest(parsed.data))));
@@ -237,7 +239,9 @@ export function openDeviceSearch(options: DeviceSearchOptions): DeviceSearchLink
       const device = options.trust.trusted(deviceId);
       if (!options.on() || device === null || device.kind !== 'pc' || device.origin === null) return { state: 'off' };
       try {
-        const answer = await options.signer().signedFetch(device, 'POST', deviceSearchPath, wireRequest(request), deviceSearchMs);
+        const { filters } = request;
+        const there = options.homes === undefined ? request : { ...request, filters: { ...filters, projects: filters.projects === null ? null : options.homes.on(deviceId, filters.projects), offProjects: options.homes.on(deviceId, filters.offProjects) } };
+        const answer = await options.signer().signedFetch(device, 'POST', deviceSearchPath, wireRequest(there), deviceSearchMs);
         if (answer.status === 403) {
           await answer.body?.cancel();
           return { state: 'refused' };
@@ -246,7 +250,8 @@ export function openDeviceSearch(options: DeviceSearchOptions): DeviceSearchLink
         if (answer.status !== 200) await answer.body?.cancel();
         const list = text === null ? null : readAnswer(JSON.parse(text));
         if (list === null) options.log?.('device-search-dropped', { device: deviceId, status: answer.status });
-        return list === null ? { state: 'silent' } : { state: 'ok', list };
+        if (list === null) return { state: 'silent' };
+        return { state: 'ok', list: { ...list, results: list.results.map((result) => (result.project === null ? result : { ...result, project: { ...result.project, name: options.homes?.of(deviceId, result.project.path)?.name ?? result.project.name } })) } };
       } catch (error) {
         options.log?.('device-search-failed', { device: deviceId, error: error instanceof Error ? error.name : 'error' });
         return { state: 'silent' };

@@ -152,6 +152,6 @@ export function claudeBranchEntries(region: RegionProps, branch: string): MenuEn
   return [{ id: 'claude-review', label: 'Code Review with Claude…', run: () => reviewWithClaude(region, { branch }) }];
 }
 
-export function claudeFileEntries(region: RegionProps, spec: Spec, path: string): MenuEntry[] {
-  return [{ id: 'claude-explain', label: 'Explain this diff with Claude…', run: () => explainWithClaude(region, { spec, path, title: path.split('/').at(-1) ?? path }) }];
+export function claudeFileEntries(region: RegionProps, spec: Spec, path: string, off?: string): MenuEntry[] {
+  return [{ id: 'claude-explain', label: 'Explain this diff with Claude…', ...(off === undefined ? {} : { off }), run: () => explainWithClaude(region, { spec, path, title: path.split('/').at(-1) ?? path }) }];
 }

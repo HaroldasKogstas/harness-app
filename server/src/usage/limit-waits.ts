@@ -7,12 +7,15 @@ import { limitName } from './limits.ts';
 
 export const continueText = 'Continue from where you left off.';
 
+export const againMs = 60_000;
+
 export type LimitWaitsOptions = {
   hits: Pick<UsageRecord, 'onRejected' | 'limitHits' | 'repliedAfter' | 'modelBefore'>;
   readings: { latest(): ReadonlyArray<{ limit: string; resetsAt: number | null }> };
   sessions: { get(sessionId: string): { send(parts: readonly DraftPart[]): boolean } | undefined; hold(sessionId: string, held: boolean): void };
   states: { harness(sessionId: string): Pick<HarnessStateInput, 'limitWait' | 'detach'>; state(sessionId: string): { limitWait?: number } };
   schedule?: (run: () => void, at: number) => () => void;
+  now?: () => number;
   onReset?: (sessionId: string) => void;
   flush?: (sessionId: string) => boolean;
   ours?: (sessionId: string) => boolean;
@@ -32,8 +35,9 @@ export const goesOn =(message: SDKMessage): boolean =>
   (message.type === 'result' && message.subtype === 'success' && !message.is_error);
 
 export function openLimitWaits(options: LimitWaitsOptions): { resume(): void; message(sessionId: string, message: SDKMessage): void; model(sessionId: string, model: string): void; close(): void } {
-  const waits = new Map<string, { cancel(): void; resetsAt: number; model: string | null; shared: boolean }>();
+  const waits = new Map<string, { cancel(): void; resetsAt: number; at: number; model: string | null; shared: boolean }>();
   const ended = new Map<string, number>();
+  const continued = new Map<string, number>();
   const models = new Map<string, string>();
   const same = (a: string, b: string): boolean => plainModel(a, options.resolve?.()) === plainModel(b, options.resolve?.());
   const schedule = options.schedule ?? atTime;
@@ -45,25 +49,29 @@ export function openLimitWaits(options: LimitWaitsOptions): { resume(): void; me
     const reading = options.readings.latest().find((item) => item.limit === hit.limit)?.resetsAt ?? null;
     const resetsAt = reading === null ? hit.resetsAt : Math.max(reading, hit.resetsAt ?? 0);
     if ((!engine && options.ours?.(hit.sessionId) !== true) || resetsAt === null || wentOn(hit)) return;
-    if (waits.get(hit.sessionId)?.resetsAt === resetsAt && options.states.state(hit.sessionId).limitWait === resetsAt) return;
-    waits.get(hit.sessionId)?.cancel();
-    options.states.harness(hit.sessionId).limitWait(resetsAt, limitName(hit.limit));
+    const known = waits.get(hit.sessionId);
+    if (known?.resetsAt === resetsAt && options.states.state(hit.sessionId).limitWait === known.at) return;
+    known?.cancel();
+    const at = resetsAt <= (continued.get(hit.sessionId) ?? -Infinity) ? Math.max(resetsAt, (options.now ?? Date.now)() + againMs) : resetsAt;
+    options.states.harness(hit.sessionId).limitWait(at, limitName(hit.limit));
     options.sessions.hold(hit.sessionId, true);
     waits.set(hit.sessionId, {
       resetsAt,
+      at,
       shared: sharedLimits.has(hit.limit),
       model:models.get(hit.sessionId) ?? options.hits.modelBefore(hit.sessionId, hit.time ?? Date.now()),
       cancel: schedule(() => {
         waits.delete(hit.sessionId);
+        continued.set(hit.sessionId, resetsAt);
         options.sessions.hold(hit.sessionId, false);
-        if (options.states.state(hit.sessionId).limitWait !== resetsAt) return;
+        if (options.states.state(hit.sessionId).limitWait !== at) return;
         const session = options.sessions.get(hit.sessionId);
         if (session === undefined) options.states.harness(hit.sessionId).detach();
         else options.states.harness(hit.sessionId).limitWait(null);
         if (session !== undefined && options.flush?.(hit.sessionId) !== true) session.send([{ kind: 'text', text: continueText }]);
         if (session === undefined && !engine) options.resume?.(hit.sessionId);
         options.onReset?.(hit.sessionId);
-      }, resetsAt),
+      }, at),
     });
   }
 

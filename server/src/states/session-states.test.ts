@@ -21,6 +21,7 @@ let registryListeners: Set<(processes: readonly RegistryProcess[]) => void>;
 let appFacts: Map<string, AppFacts>;
 let appListeners: Set<(sessionIds: ReadonlySet<string>) => void>;
 let events: SessionStateEvent[];
+let endedTurns: Map<string, number>;
 
 beforeEach(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-states-'));
@@ -32,6 +33,7 @@ beforeEach(async () => {
   appFacts = new Map();
   appListeners = new Set();
   events = [];
+  endedTurns = new Map();
   await watcher.ready;
   await openStates([]);
 });
@@ -40,6 +42,7 @@ async function openStates(listed: ReadonlyArray<{ sessionId: string; file: strin
   states?.close();
   states = openSessionStates({
     now: now ?? (() => Date.parse(at(60))),
+    endedAt: (sessionId) => endedTurns.get(sessionId) ?? null,
     transcripts: watcher,
     sessions: { ready: Promise.resolve(), list: () => listed },
     registry: {
@@ -387,6 +390,29 @@ test('the state takes every process of the Session: an idle app process and a bu
   await vi.waitFor(() => expect(states.state(id(1))).toMatchObject({ state: 'needs-you', needs: { kind: 'cut-off', detail: null }, busy: false }));
 });
 
+test('the turns that end while the process goes idle and then exits give one turn end each, also when both reads of the transcript overlap', async () => {
+  setProcesses([{ sessionId: id(1), status: 'busy' }]);
+  await write(id(1), [prompt('p1', null, 1)]);
+  events.length = 0;
+
+  writeNow(id(1), [reply('r1', 'p1', 4, 'end_turn'), prompt('p2', 'r1', 5), reply('r2', 'p2', 5, 'end_turn')]);
+  setProcesses([{ sessionId: id(1), status: 'idle' }]);
+  setProcesses([{ sessionId: id(1), status: 'busy' }]);
+  setProcesses([]);
+
+  await vi.waitFor(() => expect(states.state(id(1))).toEqual({ ...idle, turnEnd: Date.parse(at(5)) }));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(events.filter((event) => event.type === 'turn-finished')).toHaveLength(2);
+});
+
+test('at start, a turn whose last reply is more than 256 KB before the end of its transcript still runs', async () => {
+  const noise = (n: number): Line => ({ ...base(`n${n}`, 'c1', 3), type: 'attachment', attachment: { type: 'hook_success', content: 'x'.repeat(100_000) } });
+  writeNow(id(4), [prompt('p1', null, 1), call('c1', 'p1', 2, 'Bash'), noise(1), noise(2), noise(3), noise(4)]);
+  processes = [{ pid: 20000, procStart: '1', sessionId: id(4), kind: 'interactive', entrypoint: 'cli', status: 'busy', waitingFor: null, statusUpdatedAt: null }];
+  await openStates([{ sessionId: id(4), file: fileOf(id(4)) }]);
+  expect(states.state(id(4))).toMatchObject({ state: 'running', tasks: false, busy: true });
+});
+
 test('a process that writes its end_turn reply and exits at once is not a cut-off', async () => {
   setProcesses([{ sessionId: id(1), status: 'busy' }]);
   await write(id(1), [prompt('p1', null, 1)]);
@@ -484,6 +510,31 @@ test('a registry wait gives a wait event with the question of the open AskUserQu
     { type: 'wait-end', sessionId: id(2), outcome: null },
     { type: 'error', sessionId: id(2), text: 'The process ended during the turn.' },
   ]));
+});
+
+test('a turn that you ended with a stop of its Engine is no cut-off: its Session is idle with no Error, also after a restart, and a later turn of a CLI that ends early is a cut-off', async () => {
+  const live: Array<{ type: string }> = [];
+  states.subscribeEvents((event) => live.push(event));
+  setProcesses([{ sessionId: id(1), status: 'busy' }]);
+  states.harness(id(1)).prompt();
+  await write(id(1), [prompt('p1', null, 1), call('c1', 'p1', 2, 'Bash')]);
+  states.harness(id(1)).result('stopped', Date.parse(at(3)));
+  endedTurns.set(id(1), Date.parse(at(3)));
+  live.length = 0;
+
+  states.harness(id(1)).detach();
+  setProcesses([]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  expect(states.state(id(1))).toMatchObject({ state: 'idle', needs: null });
+  expect(live).toEqual([]);
+  await openStates([{ sessionId: id(1), file: path.join(tmp, 'claude', 'projects', 'C--work-demo', `${id(1)}.jsonl`) }]);
+  expect(states.state(id(1))).toMatchObject({ state: 'idle', needs: null });
+
+  setProcesses([{ sessionId: id(1), status: 'busy' }]);
+  await write(id(1), [prompt('p2', 'c1', 20)]);
+  setProcesses([]);
+  await vi.waitFor(() => expect(states.state(id(1))).toMatchObject({ state: 'needs-you', needs: { kind: 'cut-off' } }));
 });
 
 test('the lines of a Harness Session give no live event from the transcript, because the Engine gives them', async () => {

@@ -6,6 +6,7 @@ import type { ChatRow, ChatToolCall, ChatUpdate } from '@harness/protocol/chat';
 import '../index.css';
 import { KeyMap } from '../keys.tsx';
 import { ChatView } from './ChatView.tsx';
+import { Prompt } from './Prompt.tsx';
 import { ActivityLine } from './Activity.tsx';
 import { TaskList } from './TaskList.tsx';
 import { QueueRows } from './QueueRows.tsx';
@@ -129,4 +130,24 @@ test('a text with 30 lines, with tabs, or with 5000 characters and no space neve
   expect(spills(frame)).toEqual([]);
   const scroll = screen.getByTestId('chat-scroll');
   expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth + 1);
+});
+
+test('a Prompt settles at each narrow width: the link that shows the full Prompt makes its bubble wider, so the fold must not go on and off', async () => {
+  const frame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  for (const text of ['Make two upper case.', 'Fix the build of the demo and run each test again, please.']) {
+    for (let width = 24; width <= 420; width += 6) {
+      render(
+        <div className="flex flex-col" style={{ width }}>
+          <Prompt prompt={{ kind: 'prompt', id: `p-${text.length}-${width}`, text, time: null, pastes: [] }} />
+        </div>,
+      );
+      const seen: boolean[] = [];
+      for (let count = 0; count < 4; count++) {
+        await frame();
+        seen.push(screen.queryByRole('button', { name: 'Show the full Prompt' }) !== null);
+      }
+      expect(new Set(seen.slice(1)).size, `${width} px: ${seen.join(' ')}`).toBe(1);
+      cleanup();
+    }
+  }
 });

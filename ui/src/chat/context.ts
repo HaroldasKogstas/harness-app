@@ -22,6 +22,7 @@ export type SignInActions = { state(noticeId: string): SignInState; start(notice
 
 export type ChatActions = {
   output(toolUseId: string): Promise<string | null>;
+  known?: { output(toolUseId: string): string | undefined; detail(toolUseId: string): ToolDetail | undefined };
   openSession(sessionId: string, options?: { newTab?: boolean; at?: OpenAt }): void;
   sessionMenu?: (sessionId: string, at: { x: number; y: number }) => void;
   fork?: (start: ForkStart, newTab: boolean) => void;
@@ -44,7 +45,9 @@ export type ChatActions = {
   commands?: readonly MenuCommand[];
 };
 
-export const ChatContext = createContext<ChatActions>({ output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal', page: () => {} });
+export const noChat: ChatActions = { output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal', page: () => {} };
+
+export const ChatContext = createContext<ChatActions>(noChat);
 
 export function useSessionLink(): (sessionId: string, at?: OpenAt) => { onClick(event: MouseEvent): void; onMouseDown(event: MouseEvent): void; onAuxClick(event: MouseEvent): void; onContextMenu(event: MouseEvent): void } {
   const { openSession, sessionMenu } = useContext(ChatContext);

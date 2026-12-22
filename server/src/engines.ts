@@ -1,4 +1,5 @@
 import type { EngineState } from '@harness/protocol';
+import type { DraftPart } from '@harness/protocol/draft';
 import type { LaunchOptions } from '@harness/protocol/launch';
 import type { CompactWindow } from '@harness/protocol/compact';
 import type { LiveTurns } from './chat/chats.ts';
@@ -22,6 +23,7 @@ export type Engines = {
   states(): Record<string, EngineState>;
   planOf(sessionId: string): string | null;
   subscribe(listener: (sessionId: string, engine: EngineState | null) => void): () => void;
+  onUntaken(listener: (sessionId: string, parts: DraftPart[]) => void): () => void;
   live: LiveTurns;
   close(): Promise<void>;
 };
@@ -36,10 +38,17 @@ export function createEngines(make: (options: MakeOptions) => Session): Engines 
   const listeners = new Set<(sessionId: string, engine: EngineState | null) => void>();
   const liveListeners = new Set<(sessionId: string) => void>();
   const heldAgain = new Set<string>();
+  const untakenListeners = new Set<(sessionId: string, parts: DraftPart[]) => void>();
+
+  function giveBack(session: Session): void {
+    const parts = session.takeUntaken();
+    if (parts.length > 0) callEach(untakenListeners, [session.id, parts]);
+  }
 
   function track(session: Session): Session {
     let last = JSON.stringify(stateOf(session));
     const offState = session.subscribe(() => {
+      if (session.view().state !== 'running') giveBack(session);
       const engine = stateOf(session);
       if (JSON.stringify(engine) === last) return;
       last = JSON.stringify(engine);
@@ -66,6 +75,7 @@ export function createEngines(make: (options: MakeOptions) => Session): Engines 
     if (entry === undefined) return;
     sessions.delete(sessionId);
     entry.unsubscribe();
+    giveBack(entry.session);
     callEach(listeners, [sessionId, null]);
     await entry.session.close(requested);
   }
@@ -116,6 +126,10 @@ export function createEngines(make: (options: MakeOptions) => Session): Engines 
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    onUntaken(listener) {
+      untakenListeners.add(listener);
+      return () => untakenListeners.delete(listener);
     },
     live: {
       get: (sessionId) => sessions.get(sessionId)?.session.live() ?? null,

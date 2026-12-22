@@ -1,14 +1,15 @@
-import { useState } from 'react';
 import type { ChatSideQuestion } from '@harness/protocol/chat';
 import { Icon } from '../icons.tsx';
 import { Spinner } from '../Spinner.tsx';
-import { formatFullStamp, formatStamp } from './format.ts';
+import { fullTime, stamp } from '@harness/protocol/when';
+import { useFold } from './folds.ts';
+import { modelName } from './format.ts';
 import { Markdown } from './Markdown.tsx';
 
-export const sideLabel = (model: string | null, effort: string | null): string => [model, effort].filter((part) => part !== null).join(' · ');
+export const sideLabel = (model: string | null, effort: string | null): string => [model === null ? null : modelName(model), effort].filter((part) => part !== null).join(' · ');
 
 export function SideQuestion({ row }: { row: ChatSideQuestion }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useFold('side-question', row.id);
   const iso = new Date(row.at).toISOString();
   const label = sideLabel(row.model, row.effort);
   return (
@@ -19,8 +20,8 @@ export function SideQuestion({ row }: { row: ChatSideQuestion }) {
         <span className="min-w-0 flex-1 truncate">{row.question}</span>
         {row.running && <Spinner />}
         {row.error !== null && <span className="flex-none text-[11.5px] text-red">No answer</span>}
-        <span title={formatFullStamp(iso)} className="flex-none font-mono text-[11px] text-faint">
-          {formatStamp(iso)}
+        <span title={fullTime(iso)} className="flex-none font-mono text-[11px] text-faint">
+          {stamp(iso)}
         </span>
         <Icon name="down" className={`size-3 flex-none text-faint transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>

@@ -30,6 +30,10 @@ export const Filters = z.object({ chip: z.enum(chips), unread: z.boolean(), offP
 
 export type Filters = z.infer<typeof Filters>;
 
+export const PageState = Filters.extend({ scroll: z.number().optional(), limit: z.number().int().min(1).optional() });
+
+export type PageState = z.infer<typeof PageState>;
+
 export const defaultFilters: Filters = { chip: 'all', unread: false, offProjects: [], noProjects: false };
 
 const State = z.object({
@@ -72,6 +76,10 @@ export const List = z.object({
 
 export type List = z.infer<typeof List>;
 
+export const Marked = z.object({ sessions: z.array(z.string()), events: z.array(z.number().int()) });
+
+export type Marked = z.infer<typeof Marked>;
+
 export const soundKinds = ['permission', 'question', 'plan', 'finished', 'error', 'limit'] as const;
 
 export type SoundKind = (typeof soundKinds)[number];
@@ -112,6 +120,7 @@ export const alertResults = ['queued', 'merged', 'muted', 'off', 'seen', 'late',
 export type AlertResult = (typeof alertResults)[number];
 
 export const shared = defineShared({
+  about: { title: 'Inbox and Alerts', adds: 'The Inbox page, the Alert sounds, the Windows notifications, and the Audio settings.' },
   settings: {
     soundFolder: z.string().min(1).optional(),
     volume: z.number().int().min(0).max(100).optional(),
@@ -132,7 +141,8 @@ export const shared = defineShared({
     list: { input: z.object({ filters: Filters, limit: z.number().int().min(1), sort: ListSort.nullable().optional() }), output: List },
     remember: { input: Filters, output: z.object({}) },
     mark: { input: z.object({ sessionId: z.string(), action: z.enum(['read', 'unread', 'completed']) }), output: z.object({}) },
-    markAll: { input: z.object({}), output: z.object({}) },
+    markAll: { input: z.object({}), output: Marked },
+    undoMarkAll: { input: Marked, output: z.object({}) },
     markEvent: { input: z.object({ id: z.number().int(), read: z.boolean() }), output: z.object({}) },
     readNewestLimit: { input: z.object({}), output: z.object({}) },
     soundFiles: { input: z.object({ folder: z.string().nullable(), kind: z.enum(soundKinds), pick: z.string().nullable().optional() }), output: z.object({ files: z.array(z.string()), missing: z.boolean() }) },

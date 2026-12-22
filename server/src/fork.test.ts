@@ -162,6 +162,23 @@ test('Fork from here on a Prompt gives the Prompt with its files when the Harnes
   expect(fromPrompt.kind === 'fork' && fromPrompt.draft).toEqual(parts);
 });
 
+test('a Fork of a Session whose folder is gone, as after a deleted worktree, runs in the folder of its Project', async () => {
+  const file = writeSource(history());
+  const home = path.join(tmp, 'home');
+  fs.mkdirSync(home);
+  fs.rmSync(workFolder, { recursive: true, force: true });
+  const gone = { ...listed(file), project: { path: home, name: 'home', folderGone: false } };
+  const sessions = { list: () => [gone], get: (sessionId: string) => (sessionId === source ? gone : undefined) };
+  const launches = openLaunchStore(store.db);
+  const folders: string[] = [];
+  forks = createForks({ claudeFolder, db: store.db, sessions, readSession: (transcript) => readSession(transcript), launches, grants: createGrants(store.db), newSessions: createNewSessions({ claudeFolder, scratchFolder: tmp, sessions }), sessionFolders: { record: (_sessionId, folder) => void folders.push(folder) } });
+
+  const result = await forks.fork(source, { kind: 'end' });
+
+  expect(result.kind === 'fork' && launches.get(result.sessionId)?.cwd).toBe(home);
+  expect(folders).toEqual([home]);
+});
+
 test('two overlapping calls with the Claude folder run one at a time, and CLAUDE_CONFIG_DIR is as it was after both', async () => {
   const before = process.env.CLAUDE_CONFIG_DIR;
   const seen: Array<string | undefined> = [];

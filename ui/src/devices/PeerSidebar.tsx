@@ -1,13 +1,13 @@
 import { useMemo, useState, type ComponentProps } from 'react';
+import type { PeerPart } from './sidebar.ts';
 import { Sidebar } from '../Sidebar.tsx';
 import { SessionMenu } from '../SessionMenu.tsx';
-import { parsePeerKey, peerKey, peerPart } from './sidebar.ts';
+import { offOf, parsePeerKey, peerKey } from './sidebar.ts';
 import type { Devices } from './state.ts';
 
 type SidebarProps = Omit<ComponentProps<typeof Sidebar>, 'devices'>;
 
-export function PeerSidebar({ devices, scope, ...props }: SidebarProps & { devices: Devices; scope: 'all' | 'this' }) {
-  const peers = useMemo(() => peerPart(devices.state, scope), [devices.state, scope]);
+export function PeerSidebar({ devices, peers, ...props }: SidebarProps & { devices: Devices; peers: PeerPart }) {
   const states = useMemo(() => (peers.sessions.length === 0 ? props.states : { ...props.states, ...peers.states }), [props.states, peers]);
   const merged = { sessions: peers.sessions.length === 0 ? props.sessions : [...props.sessions, ...peers.sessions], states, devices: peers.devices };
   const [menu, setMenu] = useState<{ device: string; sessionId: string; at: { x: number; y: number } } | null>(null);
@@ -61,9 +61,9 @@ export function PeerSidebar({ devices, scope, ...props }: SidebarProps & { devic
               {
                 id: 'new-session',
                 label: `New Session on ${shown.name}`,
-                ...(shown.online ? {} : { off: `${shown.name} is offline` }),
+                ...offOf(shown),
                 run: () => {
-                  newSession(menu.device, merged.sessions.find((session) => session.sessionId === peerKey(menu.device, menu.sessionId))?.project?.path);
+                  newSession(menu.device, merged.devices?.placeOf(peerKey(menu.device, menu.sessionId))?.path);
                   return null;
                 },
               },

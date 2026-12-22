@@ -10,6 +10,7 @@ const longestStepMs = 1500;
 export const waitingLabel = 'waiting';
 export const thinkingLabel = 'thinking';
 export const busyLabel = 'busy';
+export const compactingLabel = 'compacting';
 
 export type PulseEvent = { at: number } & (
   | { kind: 'running' }
@@ -20,6 +21,7 @@ export type PulseEvent = { at: number } & (
   | { kind: 'tokens'; tokens: number; thinking?: number }
   | { kind: 'tool'; name: string | null; id?: string }
   | { kind: 'thinking'; open: boolean }
+  | { kind: 'compacting'; open: boolean }
   | { kind: 'reply'; tokens: number; from: number; to: number }
   | { kind: 'end' }
 );
@@ -153,6 +155,9 @@ function next(state: PulseState, event: PulseEvent): PulseState {
       const tools = event.id === undefined ? [] : state.tools.filter((tool) => tool.id !== event.id);
       return withLabel({ ...state, tools, work: tools.length > 0 && state.work }, at, tools.at(-1)?.name ?? (state.turn ? waitingLabel : null));
     }
+    case 'compacting':
+      if (event.open) return withLabel({ ...state, turn: true }, at, compactingLabel);
+      return labelOf(state) === compactingLabel ? withLabel(state, at, waitingLabel) : state;
     case 'reply':
       return spike(state, at, event.tokens, event.to - event.from);
     case 'end':

@@ -23,16 +23,19 @@ async function commitInfo(region: RegionProps, repo: string, sha: string): Promi
 
 const refOf = (label: LogRow['refs'][number]): string | null => (label.kind === 'branch' ? `refs/heads/${label.name}` : label.kind === 'remote' ? `refs/remotes/${label.name}` : label.kind === 'tag' ? `refs/tags/${label.name}` : null);
 
+const refsInMenu = 5;
+
 export function refRows(region: RegionProps, row: LogRow | undefined): MenuEntry[] {
   const repo = region.page.repo;
   if (repo === null || row === undefined) return [];
   const { view, refs } = knownOf(repo);
   const patchView = (patch: Partial<View>): void => void region.api.call('setView', { repo, patch });
   const tracked = new Set(row.refs.flatMap((label) => (label.kind === 'branch' ? [refs?.branches.find((branch) => branch.name === label.name)?.upstream ?? null] : [])));
-  return row.refs.flatMap((label) => {
+  const rows = row.refs.flatMap((label): MenuEntry[] => {
     const ref = refOf(label);
     return ref === null || (label.kind === 'remote' && tracked.has(label.name)) ? [] : [{ id: `ref:${ref}`, label: label.name, groups: refMenu({ region, view: view ?? defaultView, patchView, picked: [], place: 'commit' }, ref) }];
   });
+  return rows.length > refsInMenu ? [{ id: 'refs', label: `${rows.length} Branches and Tags`, items: rows }] : rows;
 }
 
 export function commitMenu(region: RegionProps, shas: readonly string[], row?: LogRow): MenuEntry[][] {

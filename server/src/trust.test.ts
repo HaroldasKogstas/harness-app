@@ -42,6 +42,20 @@ test('a folder with project settings or project MCP servers asks, a folder with 
   }
 });
 
+test('the allow rules of a Project count as ignored while Claude Code does not trust the folder, also when the Harness trusts it', () => {
+  const configFile = path.join(tmp, '.claude.json');
+  const folder = folderWith('rules', null);
+  const trust = openFolderTrust({ db: store.db, configFile });
+  expect(trust.ignoredRules(folder, folder)).toBe(0);
+  fs.writeFileSync(path.join(folder, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(npm test:*)', 'WebSearch'] } }));
+  fs.writeFileSync(path.join(folder, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(git push:*)'] } }));
+  trust.trust(folder);
+  expect(trust.ignoredRules(folder, folder)).toBe(3);
+
+  fs.writeFileSync(configFile, JSON.stringify({ projects: { [slash(folder)]: { hasTrustDialogAccepted: true } } }));
+  expect(trust.ignoredRules(folder, folder)).toBe(0);
+});
+
 test('no question when .claude.json trusts the folder or its main repo folder, or when the side store trusts the Project, also after a restart', () => {
   const configFile = path.join(tmp, '.claude.json');
   const repo = folderWith('repo', '.mcp.json');

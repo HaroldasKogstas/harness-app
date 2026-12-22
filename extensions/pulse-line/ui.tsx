@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { colorEntry as paletteEntry, cssColor, defineUi, type FitRowProps, type MenuEntry, type ModuleProps } from '@harness/extension-api';
+import { colorEntry as paletteEntry, cssColor, defineUi, onFrame, type FitRowProps, type MenuEntry, type ModuleProps } from '@harness/extension-api';
 import { drawChart, drawPulse, timeOf, valueAt, type PulseLine } from './draw.ts';
 import { drawGrid } from './grid.ts';
 import { shared, type Legend, type Overlap, type PulseView } from './shared.ts';
@@ -53,17 +53,21 @@ function useCanvas(lines: readonly PulseLine[], chart: boolean, overlap: Overlap
     if (element === null || !shown) return;
     const series = lines.map((line) => line.series);
     const end = Math.max(-Infinity, ...series.map((item) => item?.end ?? -Infinity));
-    let frame = 0;
+    let stop: (() => void) | null = null;
     const draw = (): void => {
       const time = timeOf(series, Date.now(), reduced);
       const moving = chart ? drawChart(element, lines, overlap, time) : drawPulse(element, lines[0]?.series ?? null, lines[0]?.color ?? sessionDefault, time, scale);
-      frame = moving && !reduced && time < end ? requestAnimationFrame(draw) : 0;
+      if (moving && !reduced && time < end) stop ??= onFrame(draw);
+      else {
+        stop?.();
+        stop = null;
+      }
     };
     draw();
-    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => frame === 0 && draw()) : null;
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => stop === null && draw()) : null;
     resize?.observe(element);
     return () => {
-      cancelAnimationFrame(frame);
+      stop?.();
       resize?.disconnect();
     };
   }, [lines, chart, overlap, scale, shown, reduced, scheme]);
@@ -77,15 +81,19 @@ function useNow(...series: Array<PulseView | null>): Now[] {
   const [values, setValues] = useState<Now[]>(() => series.map(() => ({ rate: 0, state: null })));
   useEffect(() => {
     const end = Math.max(-Infinity, ...series.map((item) => item?.end ?? -Infinity));
-    let frame = 0;
+    let stop: (() => void) | null = null;
     const tick = (): void => {
       const time = timeOf(series, Date.now(), reduced);
       const next = series.map((item) => valueAt(item, time));
       setValues((current) => (next.every((value, index) => value.rate === current[index]?.rate && value.state === current[index]?.state) ? current : next));
-      frame = !reduced && time < end ? requestAnimationFrame(tick) : 0;
+      if (!reduced && time < end) stop ??= onFrame(tick);
+      else {
+        stop?.();
+        stop = null;
+      }
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => stop?.();
   }, [reduced, ...series]);
   return values;
 }
@@ -136,7 +144,7 @@ function Cell({ label, value, forms, title, series, color, scale, FitRow }: { la
             <span className={valueLine}>{value}</span>
           </span>
         ) : (
-          <FitRow label={label} forms={forms} valueClassName={valueFont} />
+          <FitRow label={label} forms={forms} valueClassName={valueFont} labelLeast={34} />
         )}
         <span className="relative mt-[3px] min-h-0 flex-1">
           <GridCanvas />
@@ -147,8 +155,10 @@ function Cell({ label, value, forms, title, series, color, scale, FitRow }: { la
   );
 }
 
-const sessionHint = 'Pulse\nOutput tokens per second of this Session and its subagents: the text, the shown thinking, and the tool input as they stream, and the live estimate of hidden thinking. Output that the Harness learns only later, such as a reply of a subagent, shows when it comes: a short spike at its mean rate, and a mark at the top with its token count. A value never changes after it shows. The label says what the Session does: waiting until the model shows work, thinking, or the tool that runs.';
-const allHint = 'Pulse · all\nOutput tokens per second of all Sessions together, with the same rules as the Pulse line of a Session. The label gives the number of busy Sessions.';
+const markHint = 'A mark such as +2.3k is output that came late, for example the reply of a subagent.';
+const sessionHint = `Pulse: the output tokens per second of this Session and its subagents.\n${markHint}\nThe word says what the Session does: waiting, thinking, compacting, or the tool that runs.`;
+const allHint = `Pulse · all: the output tokens per second of all Sessions together.\n${markHint}`;
+const bothHint = `${sessionHint}\nThe second line is all Sessions together.`;
 const busyText = (count: number): string => `${count} busy`;
 
 const overlapChoices: ReadonlyArray<{ value: Overlap; label: string }> = [
@@ -200,15 +210,21 @@ export default defineUi(shared, (api) => {
     return <Cell label={label} value={value} forms={value === null ? rateForms(now?.rate ?? 0) : null} title={allHint} series={all ?? null} color={color} scale={scale} FitRow={api.FitRow} />;
   }
 
-  function Rate({ color, name, tool, rate }: { color: string; name: string; tool?: string | null; rate: string }) {
+  function Rate({ color, name, tool, rate, own }: { color: string; name: string; tool?: string | null; rate: string; own: boolean }) {
     return (
       <span className="flex min-w-[calc(10ch+1.5rem)] items-center gap-1.5">
         <span aria-hidden="true" className="h-0.5 w-3 flex-none rounded-full" style={{ background: cssColor(color) }} />
-        <span className="flex min-w-0 text-muted">
-          <span className="truncate">{name}</span>
-          {tool != null && <span className="min-w-0 shrink-[100] truncate">{` · ${tool}`}</span>}
-        </span>
-        <span className={`flex-none font-semibold text-text ${valueWidth}`}>{rate}</span>
+        {own ? (
+          <span className="min-w-0 flex-1 text-muted">
+            <api.FitText forms={[...(tool == null ? [] : [`${name} · ${tool}`]), name, name.split(' ')[0] ?? name]} />
+          </span>
+        ) : (
+          <span className="flex min-w-0 text-muted">
+            <span className="truncate">{name}</span>
+            {tool != null && <span className="min-w-0 shrink-[100] truncate">{` · ${tool}`}</span>}
+          </span>
+        )}
+        <span className={`flex-none font-semibold text-text ${own ? 'text-right tabular-nums' : valueWidth}`}>{rate}</span>
       </span>
     );
   }
@@ -260,10 +276,10 @@ export default defineUi(shared, (api) => {
       });
     };
     return (
-      <div className="flex min-h-[70px] flex-1 flex-col gap-2 font-mono text-[11px] leading-[16px]" data-hover={[...(showSession ? [sessionHint] : []), ...(showAll ? [allHint] : [])].join('\n\n')} onContextMenu={menu}>
+      <div className="flex min-h-[70px] flex-1 flex-col gap-2 font-mono text-[11px] leading-[16px]" data-hover={shown === 'both' ? bothHint : showSession ? sessionHint : allHint} onContextMenu={menu}>
         <div className={`flex gap-x-4 gap-y-1 ${legendLayouts[legend]}`}>
-          {showSession && <Rate color={sessionColor} name="This Session" tool={tool} rate={session} />}
-          {showAll && <Rate color={allColor} name="All Sessions" tool={all === undefined || all.busy === 0 ? null : busyText(all.busy)} rate={all === undefined ? '…' : `${allNow?.rate ?? 0} tok/s`} />}
+          {showSession && <Rate color={sessionColor} name="This Session" tool={tool} rate={session} own={legend === 'lines'} />}
+          {showAll && <Rate color={allColor} name="All Sessions" tool={all === undefined || all.busy === 0 ? null : busyText(all.busy)} rate={all === undefined ? '…' : `${allNow?.rate ?? 0} tok/s`} own={legend === 'lines'} />}
         </div>
         <div className="relative min-h-0 flex-1">
           <canvas ref={canvas} aria-hidden="true" data-testid="pulse-chart" className="absolute inset-0 h-full w-full" />
@@ -283,23 +299,20 @@ export default defineUi(shared, (api) => {
     const turn = (line: 'session' | 'all', on: boolean): void => api.setSetting('lines', on ? 'both' : line === 'session' ? 'all' : 'session');
     return (
       <>
-        <div className="flex flex-wrap items-center gap-3 py-1.5">
-          <span className="min-w-48">Pulse lines</span>
+        <api.SettingRow name="Pulse lines" changed={shown !== 'both'} onReset={() => api.setSetting('lines', undefined)}>
           <api.Checkbox checked={shown !== 'all'} disabled={shown === 'session'} title={shown === 'session' ? 'At least one line stays on' : undefined} onChange={(on) => turn('session', on)}>
             This Session
           </api.Checkbox>
           <api.Checkbox checked={shown !== 'session'} disabled={shown === 'all'} title={shown === 'all' ? 'At least one line stays on' : undefined} onChange={(on) => turn('all', on)}>
             All Sessions
           </api.Checkbox>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 py-1.5">
-          <span className="min-w-48">Where the Pulse lines overlap</span>
+        </api.SettingRow>
+        <api.SettingRow name="Where the Pulse lines overlap" changed={overlap !== 'session'} onReset={() => api.setSetting('overlap', undefined)} {...(shown === 'both' ? {} : { note: 'Has no effect while only one line shows.' })}>
           <api.Select label="Where the Pulse lines overlap" value={overlap} options={overlapChoices.map((choice) => ({ value: choice.value, label: choice.value === 'session' ? `${choice.label} (default)` : choice.label }))} onChange={(value) => api.setSetting('overlap', value)} />
-        </div>
-        <div className="flex flex-wrap items-center gap-3 py-1.5">
-          <span className="min-w-48">Pulse legend</span>
+        </api.SettingRow>
+        <api.SettingRow name="Pulse legend" changed={legend !== legendDefault} onReset={() => setLegend(legendDefault)}>
           <api.Select label="Pulse legend" value={legend} options={legendChoices.map((choice) => ({ value: choice.value, label: choiceLabel(choice) }))} onChange={setLegend} />
-        </div>
+        </api.SettingRow>
         <ColorRow setting="sessionColor" title="Pulse color of This Session" />
         <ColorRow setting="allColor" title="Pulse color of All Sessions" />
       </>
@@ -312,6 +325,6 @@ export default defineUi(shared, (api) => {
       { id: 'pulse-all', place: 'status-line', title: 'Pulse line · all', component: PulseAllModule, menu: () => [colorEntry('allColor', 'Color', api.getSetting('allColor') ?? allDefault), scaleEntry('allScale')] },
     ],
     railParts: [{ id: 'chart', title: 'Pulse', component: PulsePart, height: { min: 180, max: 1200, initial: 260 } }],
-    settings: { title: 'Pulse', names: ['Pulse lines', 'Where the Pulse lines overlap', 'Pulse legend','Pulse color of This Session', 'Pulse color of All Sessions'], component: PulseSettings },
+    settings: { title: 'Pulse', group: 'panels', names: ['Pulse lines', 'Where the Pulse lines overlap', 'Pulse legend', 'Pulse color of This Session', 'Pulse color of All Sessions'], component: PulseSettings },
   };
 });

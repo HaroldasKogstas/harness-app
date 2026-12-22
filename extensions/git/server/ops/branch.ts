@@ -6,7 +6,7 @@ import { submoduleUpdateArgs } from './submodule.ts';
 
 export type BranchPart = GitPart<never, 'checkout' | 'branchCreate' | 'branchFromStash' | 'refNameCheck' | 'branchRename' | 'branchDelete' | 'branchDeletePlan' | 'branchTrack' | 'fastForward' | 'staleBranches'>;
 
-type Step = { args: string[]; input?: string };
+type Step = { args: string[]; input?: string; stash?: 'save' | 'restore' };
 
 export type RefEntry = { ref: string; upstream: string; upstreamShort: string; remote: string; remoteRef: string; gone: boolean; head: boolean; worktree: string };
 
@@ -53,7 +53,7 @@ export function createBranch(git: GitServer): BranchPart {
   const verbose = (): string[] => (git.api.settings.get('verboseGitOutput') === true ? ['--verbose'] : []);
   const run = (repo: string, kind: keyof typeof s3Titles, steps: Step[], network = false, expect?: { head?: string | null; branch?: string | null }) =>
     git.queue.runOperation(repo, { kind, title: s3Titles[kind], steps, network, ...(expect === undefined ? {} : { expect }) });
-  const withStash = (steps: Step[], label: string): Step[] => [{ args: ['stash', 'push', '-m', `Harness: ${label}`] }, ...steps, { args: ['stash', 'pop'] }];
+  const withStash = (steps: Step[], label: string): Step[] => [{ args: ['stash', 'push', '-m', `Harness: ${label}`], stash: 'save' }, ...steps, { args: ['stash', 'pop'], stash: 'restore' }];
   const mergedRefs = async (repo: string): Promise<Set<string>> => new Set((await read(repo, ['for-each-ref', '--merged', 'HEAD', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).split('\n').filter((line) => line !== ''));
 
   return {

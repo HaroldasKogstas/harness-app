@@ -23,6 +23,7 @@ export type FlameState = {
 };
 
 const turnStarts = new Set<LineKind>(['prompt', 'peer', 'cross-session', 'scheduled', 'auto-continuation', 'coordinator', 'user']);
+const shortestStepMs = 100;
 const spawnTools = new Set(['Agent', 'Task']);
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -111,6 +112,13 @@ function closeModel(state: FlameState, time: number, status: Bar['status'] = 'ok
   state.model.bar = null;
 }
 
+function dropShortModel(state: FlameState, turn: TurnState, time: number): void {
+  const { bar } = state.model;
+  if (bar === null || time - bar.startedAt >= shortestStepMs) return;
+  turn.bars = turn.bars.filter((each) => each !== bar);
+  state.model.bar = null;
+}
+
 function closeTurn(state: FlameState, time: number, status: Bar['status'] = 'ok'): void {
   const turn = state.turns.at(-1);
   state.open = false;
@@ -131,6 +139,7 @@ function addCalls(state: FlameState, line: Line, time: number, turn: number, age
     const owner = agent === null ? state.turns[turn - 1] : agent;
     owner?.bars.push(bar);
     state.calls.set(block.id, { bar, turn, agent: agent?.id ?? null, child: null, spawns: spawnTools.has(tool) });
+    for (const [id, callId] of state.known) if (callId === block.id) linkAgent(state, id, callId);
   }
 }
 
@@ -140,13 +149,19 @@ function attach(state: FlameState, agent: AgentState, callId: string): void {
   const before = agent.call === null ? undefined : state.calls.get(agent.call);
   if (before !== undefined && before.child === agent.id) before.child = null;
   const other = call.child === null ? undefined : state.agents.get(call.child);
-  if (other !== undefined && other !== agent) other.call = null;
+  if (other !== undefined && other !== agent) Object.assign(other, { call: null, title: 'subagent' });
   const from = state.turns[agent.turn - 1];
   if (from !== undefined && agent.turn !== call.turn) from.agents = from.agents.filter((id) => id !== agent.id);
   const to = state.turns[call.turn - 1];
   if (to !== undefined && !to.agents.includes(agent.id)) to.agents.push(agent.id);
   call.child = agent.id;
   Object.assign(agent, { call: callId, parent: call.agent, turn: call.turn, title: call.bar.label });
+}
+
+export function linkAgent(state: FlameState, agentId: string, callId: string): void {
+  state.known.set(agentId, callId);
+  const agent = state.agents.get(agentId);
+  if (agent !== undefined && agent.call !== callId) attach(state, agent, callId);
 }
 
 const tagOf = (text: string, tag: string): string | null => new RegExp(`<${tag}>([^<]*)</${tag}>`).exec(text)?.[1]?.trim() ?? null;
@@ -274,9 +289,21 @@ export function applyLine(state: FlameState, line: Line, agent?: string): number
   } else if (line.kind === 'tool-result') {
     finishCalls(state, line, time);
     if (!turn.bars.some((bar) => bar.status === 'run' && bar.row !== 'model')) openModel(state, turn, line.uuid, time);
+  } else if (line.kind === 'compaction') {
+    const took = line.compactMetadata?.durationMs;
+    const { bar } = state.model;
+    const from = Math.max(bar?.startedAt ?? turn.startedAt, time - (typeof took === 'number' ? took : 0));
+    dropShortModel(state, turn, from);
+    if (state.model.bar?.label === 'step') Object.assign(state.model.bar, { lane: 'wait', tool: 'Waiting', label: 'waiting' });
+    closeModel(state, from);
+    turn.bars.push({ lane: 'model', id: `${line.uuid}:compact`, row: 'model', tool: 'Model', label: compactingLabel, startedAt: from, endedAt: time, status: 'ok' });
+    openModel(state, turn, line.uuid, time);
   } else if (line.kind === 'api-error') {
+    if (state.model.bar?.label === 'step') state.model.bar.label = 'API error';
     closeTurn(state, time, 'err');
   } else if (line.kind === 'interrupt') {
+    dropShortModel(state, turn, time);
+    if (state.model.bar?.label === 'step') state.model.bar.label = 'interrupted';
     closeTurn(state, time, 'err');
   }
   return turn.index;
@@ -335,13 +362,27 @@ export function notePrompt(state: FlameState, time: number): boolean {
   return true;
 }
 
+const compactingLabel = 'compacting';
+
+export type Doing = { thinking: boolean; label: string | null };
+
+export function nextDoing(old: Doing, event: OutputEvent): Doing {
+  if (event.kind === 'message' || event.kind === 'running' || event.kind === 'end') return { thinking: false, label: null };
+  if (event.kind === 'thinking') return { ...old, thinking: event.open };
+  if (event.kind === 'compacting') return event.open ? { thinking: false, label: compactingLabel } : old.label === compactingLabel ? { ...old, label: null } : old;
+  if (event.kind === 'estimate') return { ...old, label: 'thinking' };
+  if (event.kind === 'chars') return { ...old, label: old.thinking ? 'thinking' : 'writing' };
+  return old;
+}
+
 export const turnCount = (state: FlameState, live: boolean): number => state.turns.length + (live && state.early !== null && !state.open ? 1 : 0);
 
-export function turnView(state: FlameState, index: number | null, live: boolean, firsts: readonly number[] = [], streams = false): Turn | null {
+export function turnView(state: FlameState, index: number | null, live: boolean, firsts: readonly number[] = [], streams = false, doing: string | null = null): Turn | null {
+  const split = (bar: Bar): Bar[] => bar.status === 'run' && doing === compactingLabel ? [{ ...bar, label: compactingLabel }] : splitWait(bar.status === 'run' ? { ...bar, label: doing ?? (bar.label === 'step' ? 'working' : bar.label) } : bar, firsts, streams);
   const count = turnCount(state, live);
   if (state.early !== null && count > state.turns.length && (index === null || index === count)) {
     const bar: Bar = { lane: 'model', id: 'prompt:model', row: 'model', tool: 'Model', label: 'step', startedAt: state.early, status: 'run' };
-    return { index: count, startedAt: state.early, lastAt: state.early, running: true, rows: [{ id: 'model', lane: 'model', title: laneTitles.model, depth: 0 }], bars: splitWait(bar, firsts, streams) };
+    return { index: count, startedAt: state.early, lastAt: state.early, running: true, rows: [{ id: 'model', lane: 'model', title: laneTitles.model, depth: 0 }], bars: split(bar) };
   }
   const turn = index === null ? state.turns.at(-1) : state.turns[index - 1];
   if (turn === undefined) return null;
@@ -351,7 +392,7 @@ export function turnView(state: FlameState, index: number | null, live: boolean,
   const settle = (bar: Bar, until: number, keep: boolean): Bar => (bar.status === 'run' && !keep ? { ...bar, status: 'ok', endedAt: Math.max(bar.startedAt, until) } : { ...bar });
   const bars: Bar[] = turn.bars.flatMap((bar) => {
     const settled = settle(bar, turn.endedAt ?? turn.lastAt, running);
-    return bar.row === 'model' ? splitWait(settled, firsts, streams) : [settled];
+    return bar.row === 'model' ? split(settled) : [settled];
   });
   const rows: Row[] = laneIds.filter((lane) => bars.some((bar) => bar.row === lane)).map((lane) => ({ id: lane, lane, title: laneTitles[lane], depth: 0 }));
   const mine = new Set(agents.map((agent) => agent.id));

@@ -27,8 +27,8 @@ beforeEach(() => {
   git(repo, 'commit', '--quiet', '-m', 'first');
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 test('the git facts of a folder give the branch, the main worktree, and the staged plus unstaged lines, with no untracked files', async () => {

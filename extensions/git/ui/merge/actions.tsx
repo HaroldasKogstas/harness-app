@@ -65,9 +65,9 @@ export async function stepState(region: RegionProps, step: 'continue' | 'skip' |
   if (repo === null) return;
   const kind = repoFacts(repo)?.state?.kind;
   try {
-    if (step === 'abort' && kind !== undefined && kind !== 'merge' && kind !== 'bisect') {
+    if (step !== 'continue' && kind !== undefined && kind !== 'bisect') {
       const names = await api.call('stateNames', { repo });
-      if (!(await confirm(plans3.abort(kind, names.done)))) return;
+      if (!(await confirm(step === 'abort' ? plans3.abort(kind, names.done) : plans3.skip(kind, names.commit)))) return;
     }
     await api.call('progress', { repo, step });
   } catch (error) {

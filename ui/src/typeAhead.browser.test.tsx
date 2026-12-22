@@ -22,3 +22,19 @@ test('a release that a Tab change queued before the hold leaves the held keys fo
   await tick();
   expect(box.value).toBe('demo');
 });
+
+test('the focus that goes back to the Prompt box of the old Session keeps the held keys for the box of the new one', async () => {
+  const [old, next] = [document.createElement('input'), document.createElement('input')];
+  old.setAttribute('aria-label', 'Prompt');
+  next.setAttribute('aria-label', 'Prompt');
+  document.body.append(old);
+  window.addEventListener('keydown', route, true);
+  holdKeys();
+  old.focus();
+  for (const key of 'demo') old.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  await tick();
+  old.replaceWith(next);
+  next.focus();
+  await tick();
+  expect([old.value, next.value]).toEqual(['', 'demo']);
+});

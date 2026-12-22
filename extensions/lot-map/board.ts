@@ -7,6 +7,7 @@ type Classified = { station: StationId; label: string };
 const keep = 80;
 const crew = 12;
 const lateMs = 1000;
+const shortestStepMs = 100;
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 const parts = (path: string): string[] => path.split(/[\\/]/).filter(Boolean);
@@ -101,7 +102,7 @@ export function classify(tool: string, input: Record<string, unknown>): Classifi
   return { station: 'web', label: `${server}: ${words(name)}` };
 }
 
-type Stream = { step: number; message: string | null; open: Entry | null; answered: string | null };
+type Stream = { step: number; model: string | null; message: string | null; open: Entry | null; answered: string | null };
 
 export type BoardState = { board: Board; calls: Map<string, { entry: Entry; tool: string }>; streams: Map<string, Stream>; stops: Map<string, number>; seen: Map<string, number>; time: number };
 
@@ -179,13 +180,15 @@ function applyQueue(state: BoardState, queue: readonly QueueOperation[] | undefi
   }
 }
 
+const stepLabel = (model: string | null, step: number, agent: string | undefined): string => [model === null ? null : shortModel(model), `step ${step}`, agent === undefined ? null : 'subagent'].filter((part) => part !== null).join(' · ');
+
 export function applyLine(state: BoardState, line: Line, agent?: string): void {
   const { board } = state;
   const parsed = line.timestamp === undefined ? Number.NaN : Date.parse(line.timestamp);
   const time = Number.isNaN(parsed) ? state.time : parsed;
   state.time = time;
   const key = agent ?? '';
-  const stream = state.streams.get(key) ?? { step: 0, message: null, open: null, answered: null };
+  const stream = state.streams.get(key) ?? { step: 0, model: null, message: null, open: null, answered: null };
   state.streams.set(key, stream);
   const from = agent === undefined ? 'core' : 'agents';
   const who = agent === undefined ? {} : { agentId: agent };
@@ -195,7 +198,7 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
   if (agent !== undefined && !board.agents.includes(agent)) board.agents = [...board.agents, agent].slice(-crew);
   const startModel = (): void => {
     if (stream.open !== null) return;
-    const label = `${shortModel(board.model ?? 'model')} · step ${stream.step + 1}${agent === undefined ? '' : ' · subagent'}`;
+    const label = stepLabel(agent === undefined ? null : stream.model, stream.step + 1, agent);
     stream.open = add(state, { id: `${line.uuid}:model`, station: 'model', label, from, startedAt: time, status: 'run', ...who }, false);
   };
 
@@ -207,9 +210,16 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
     startModel();
   } else if (line.kind === 'interrupt' && agent === undefined) {
     add(state, { id: `${line.uuid}:you`, station: 'you', label: 'turn interrupted', from: 'core', startedAt: time, endedAt: time, status: 'err' });
+    if (stream.open !== null) {
+      const { open } = stream;
+      if (time - open.startedAt < shortestStepMs) board.entries = board.entries.filter((entry) => entry !== open);
+      else open.label = `${open.label} · interrupted`;
+      stream.open = null;
+    }
     settle(state, time, mine);
   } else if (line.kind === 'reply') {
     const model = line.model !== undefined && line.model !== '<synthetic>' ? line.model : undefined;
+    if (model !== undefined) stream.model = model;
     if (agent === undefined && model !== undefined && model !== board.model) {
       if (board.model !== undefined) {
         add(state, { id: `${line.uuid}:switch`, station: 'model', label: `${shortModel(board.model)} → ${shortModel(model)}`, from: 'core', startedAt: time, endedAt: time, status: 'ok', mark: 'switch' }, false);
@@ -220,13 +230,15 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
     if (line.messageId !== undefined && line.messageId !== stream.message) {
       stream.message = line.messageId;
       stream.step++;
-      const label = `${shortModel(model ?? board.model ?? 'model')} · step ${stream.step}${agent === undefined ? '' : ' · subagent'}`;
-      if (stream.open === null) add(state, { id: `${line.uuid}:model`, station: 'model', label, from, startedAt: time, endedAt: time, status: 'ok', ...who });
+      const label = stepLabel(stream.model, stream.step, agent);
+      if (stream.open === null) stream.open = add(state, { id: `${line.uuid}:model`, station: 'model', label, from, startedAt: time, status: 'run', ...who });
       else {
         stream.open.label = label;
-        finish(state, stream.open, 'ok', time);
         board.counts.model = (board.counts.model ?? 0) + 1;
       }
+    }
+    if (stream.open !== null && (line.stopReason != null || blocks.some((block) => block.type === 'tool_use'))) {
+      finish(state, stream.open, 'ok', time);
       stream.open = null;
     }
     for (const block of blocks) {
@@ -244,7 +256,10 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
       settle(state, time, mine);
     }
   } else if (line.kind === 'api-error') {
-    if (stream.open !== null) finish(state, stream.open, 'err', time);
+    if (stream.open !== null) {
+      stream.open.label = `${stream.open.label} · API error`;
+      finish(state, stream.open, 'err', time);
+    }
     stream.open = null;
   } else if (line.kind === 'tool-result') {
     for (const block of blocks) {
@@ -296,11 +311,11 @@ export function buildBoard(model: Pick<SessionModel, 'lines' | 'subagents'> & { 
   return state;
 }
 
-export function boardOf(state: BoardState, context: number | null): Board {
+export function boardOf(state: BoardState, context: number | null, model: string | null = null): Board {
   const { board } = state;
   return {
     ...board,
-    entries: board.entries.map((entry) => ({ ...entry })),
+    entries: board.entries.map((entry) => (model !== null && entry.station === 'model' && entry.status === 'run' && entry.agentId === undefined && entry.label.startsWith('step ') ? { ...entry, label: `${shortModel(model)} · ${entry.label}` } : { ...entry })),
     counts: { ...board.counts },
     faults: { ...board.faults },
     agents: [...board.agents],

@@ -3,6 +3,8 @@ import { commandApplies, registerCommand, runRegistered, s3Commands, s4Commands 
 import { showCommit } from './CommitList.tsx';
 import { folderName, messageOf, openRepoAt } from './OpenPage.tsx';
 import type { RegionProps } from './Page.tsx';
+import { showRepoTab } from './RepoTabs.tsx';
+import { useRowInView } from './row-in-view.ts';
 import { checkoutRef } from './branch/actions.tsx';
 import { useFileHistoryItems } from './history/actions.tsx';
 import { quickLaunchCommands } from './commands/actions.tsx';
@@ -22,6 +24,17 @@ export function setQuickLaunch(next: boolean, mode: QuickLaunchMode = 'all'): vo
   for (const listener of listeners) listener();
 }
 
+
+const ofEachKind = 8;
+
+function firstOfEachKind(items: readonly Item[]): Item[] {
+  const counts = new Map<string, number>();
+  return items.filter((item) => {
+    const count = (counts.get(item.kind) ?? 0) + 1;
+    counts.set(item.kind, count);
+    return count <= ofEachKind;
+  });
+}
 
 export function fuzzyScore(query: string, text: string): number | null {
   const needle = query.toLowerCase().replace(/\s+/g, '');
@@ -75,10 +88,19 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
   const historyItems = useFileHistoryItems(region, query);
   const keysOf = api.useKeys();
   const [selected, setSelected] = useState(0);
+  const [byKey, setByKey] = useState(false);
+  const list = useRowInView(byKey ? selected : -1);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   api.usePopup(onClose, () => [box.current]);
+  const [before] = useState(() => document.activeElement);
+  useEffect(
+    () => () => {
+      if ((document.activeElement === null || document.activeElement === document.body) && before instanceof HTMLElement) before.focus({ preventScroll: true });
+    },
+    [before],
+  );
   const view = page.view === 'open' ? 'commits' : page.view;
   const short = (sha: string): string => sha.slice(0, 8);
   const show = (sha: string) => () => {
@@ -122,9 +144,8 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
         kind: 'Repo',
         label: tab.name,
         detail: `${tab.path}${tab.branch === null ? '' : ` · ${tab.branch}`}`,
-        run: async () => {
-          await api.call('activateRepo', { repo: tab.id });
-          setPage({ repo: tab.id, name: tab.name, view, commit: null });
+        run: () => {
+          showRepoTab(region, tab);
           return null;
         },
       }),
@@ -164,7 +185,7 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
   ];
   const ranked =
     query.trim() === ''
-      ? items.slice(0, shownMost)
+      ? (mode === 'branches' ? items : firstOfEachKind(items)).slice(0, shownMost)
       : items
           .map((item) => ({ item, score: itemScore(query, item) }))
           .filter((entry): entry is { item: Item; score: number } => entry.score !== null)
@@ -191,6 +212,7 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
   function onKey(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
+      setByKey(true);
       setSelected(Math.max(0, Math.min(ranked.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1))));
     } else if (event.key === 'Enter') {
       event.preventDefault();
@@ -214,7 +236,7 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
         className="field m-2 h-8 flex-none px-2 text-[13px]"
       />
       {error !== null && <p className="px-3 pb-2 text-[12px] text-red">{error}</p>}
-      <div role="listbox" aria-label="Quick Launch items" onMouseDown={(event) => event.preventDefault()} className="min-h-0 flex-1 overflow-y-auto pb-1">
+      <div ref={list} role="listbox" aria-label="Quick Launch items" onMouseDown={(event) => event.preventDefault()} className="min-h-0 flex-1 overflow-y-auto pb-1">
         {ranked.length === 0 ? (
           <p className="px-3 py-2 text-faint">{tabs === undefined || offers === undefined ? 'Looking for repositories…' : 'Nothing matches.'}</p>
         ) : (
@@ -223,12 +245,16 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
               key={item.id}
               role="option"
               aria-selected={index === current}
-              onPointerMove={() => index !== current && setSelected(index)}
+              onPointerMove={() => {
+                if (index === current) return;
+                setByKey(false);
+                setSelected(index);
+              }}
               onClick={() => void run(item)}
               className={`flex h-8 cursor-pointer items-center gap-3 px-3 ${index === current ? 'bg-tint text-text' : 'text-muted'}`}
             >
               <span className="w-14 flex-none text-[11px] text-faint">{item.kind}</span>
-              <span className="min-w-0 flex-none truncate font-mono text-[12.5px] text-text">{item.label}</span>
+              <span title={item.label} className="max-w-[70%] min-w-0 flex-none truncate font-mono text-[12.5px] text-text">{item.label}</span>
               <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint">{item.detail}</span>
               {busy === item.id && <api.Wait text={item.kind === 'Open' ? `Opening ${item.label}...` : 'Opening…'} className="flex-none text-[11.5px]" />}
             </div>

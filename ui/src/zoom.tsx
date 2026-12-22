@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { ScrollBar } from '@harness/protocol/scroll-bars';
 import { defaultZoom, zoomFactor, type PanelName, type PanelZooms } from '@harness/protocol/settings';
 
 const writeMs = 400;
@@ -11,10 +12,10 @@ const Factor = createContext(1);
 
 export const usePanelFactor = (): number => useContext(Factor);
 
-export function Zoomed({ panel, className, children }: { panel: PanelName; className: string; children: ReactNode }) {
+export function Zoomed({ panel, bar, className, children }: { panel: PanelName; bar?: ScrollBar; className: string; children: ReactNode }) {
   const factor = zoomFactor(useContext(PanelZoomsContext)[panel] ?? defaultZoom);
   return (
-    <div data-panel={panel} className={className} style={{ zoom: factor, '--unzoom': 1 / factor } as CSSProperties}>
+    <div data-panel={panel} data-bar={bar} className={className} style={{ zoom: factor, '--unzoom': 1 / factor } as CSSProperties}>
       <Factor value={factor}>{children}</Factor>
     </div>
   );

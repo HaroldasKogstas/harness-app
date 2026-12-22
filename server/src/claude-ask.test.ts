@@ -20,8 +20,8 @@ beforeEach(() => {
   children = [];
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function writeRun(answer: string, hold: boolean): void {

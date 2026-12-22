@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ServerMessage } from '@harness/protocol';
 import type { SettingGroup, SettingsCopyClientMessage, SettingsCopyServerMessage } from '@harness/protocol/settings-copy';
+import { stamp } from '@harness/protocol/when';
 import { Dialog } from '../Dialog.tsx';
 import { Switch } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
@@ -111,7 +112,7 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
       footer={
         <>
           {undo !== null && (
-            <BusyButton className="btn btn-plain border-line px-3" busyText="Undoing…" title={`Put back the settings of this PC from ${new Date(undo).toLocaleString()}`} onClick={undoLast}>
+            <BusyButton className="btn btn-plain border-line px-3" busyText="Undoing…" title={`Put back the settings of this PC from ${stamp(undo)}`} onClick={undoLast}>
               Undo the last copy
             </BusyButton>
           )}
@@ -186,12 +187,12 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
   );
 }
 
-export function CopySettingsButton({ device, copy, className = 'btn btn-plain h-[30px] border-line px-3' }: { device: { deviceId: string; name: string }; copy: SettingsCopy; className?: string }) {
+export function CopySettingsButton({ device, copy, short = false, className = 'btn btn-plain h-[30px] min-w-0 border-line px-3' }: { device: { deviceId: string; name: string; online: boolean }; copy: SettingsCopy; short?: boolean; className?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" title={`Copy the settings of ${device.name} to this PC, with a preview and an undo`} className={className} onClick={() => setOpen(true)}>
-        Copy settings from {device.name}…
+      <button type="button" aria-label={`Copy settings from ${device.name}…`} disabled={!device.online} title={device.online ? `Copy the settings of ${device.name} to this PC, with a preview and an undo` : `${device.name} is offline`} className={className} onClick={() => setOpen(true)}>
+        <span className="min-w-0 truncate">{short ? 'Copy settings…' : `Copy settings from ${device.name}…`}</span>
       </button>
       {open && <CopySettingsDialog device={device} copy={copy} onClose={() => setOpen(false)} />}
     </>

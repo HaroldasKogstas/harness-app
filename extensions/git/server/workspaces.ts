@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { GitServer } from '../server.ts';
@@ -122,7 +123,7 @@ export function createWorkspaces(git: GitServer): WorkspacesPart {
     let first: string | null = null;
     let active: string | null = null;
     for (const folder of target.repos) {
-      const opened = await git.repos.open({ path: folder, activate: false });
+      const opened = existsSync(folder) ? await git.repos.open({ path: folder, activate: false }) : { repo: await git.repos.openMissing(folder) };
       if ('error' in opened) continue;
       first ??= opened.repo;
       if (target.active !== null && repoIdOf(target.active) === opened.repo) active = opened.repo;

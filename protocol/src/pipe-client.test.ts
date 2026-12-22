@@ -23,7 +23,7 @@ beforeEach(() => {
 afterEach(async () => {
   await new Promise((resolve) => (host === null ? resolve(null) : host.close(resolve)));
   host = null;
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function startHost(onMessage: (message: PipeMessage, socket: net.Socket) => void): Promise<PipeMessage[]> {

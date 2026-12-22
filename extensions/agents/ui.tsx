@@ -78,7 +78,7 @@ export default defineUi(shared, (api) => {
 
   function Scope({ all }: { all: boolean }) {
     return (
-      <div role="group" aria-label="Show" className="flex gap-1">
+      <div role="group" aria-label="Show" className="flex flex-wrap gap-1">
         {scopes.map((item) => {
           const on = (item.id === 'all') === all;
           return (
@@ -94,7 +94,7 @@ export default defineUi(shared, (api) => {
   function SessionFlow({ sessionId, tools }: { sessionId: string; tools: ReactNode }) {
     const session = api.useData('session', sessionId);
     if (session === undefined) return <Framed tools={tools}><api.Wait text="Reading the Session…" /></Framed>;
-    if (session === null) return <Framed tools={tools}><p className="text-[12.5px] text-faint">This Session has no transcript yet</p></Framed>;
+    if (session === null) return <Framed tools={tools}><p className="text-[12.5px] text-faint">Nothing yet</p></Framed>;
     return <FlowView api={api} sessions={[session]} list tools={tools} />;
   }
 
@@ -108,7 +108,7 @@ export default defineUi(shared, (api) => {
     const all = api.useSetting('flowPart') !== 'session';
     const tools = <Scope all={all} />;
     if (all) return <AllFlow tools={tools} />;
-    if (sessionId === null) return <Framed tools={tools}><p className="text-[12.5px] text-faint">Open a Session to see its agents</p></Framed>;
+    if (sessionId === null) return <Framed tools={tools}><p className="text-[12.5px] text-faint">No Session is open</p></Framed>;
     return <SessionFlow key={sessionId} sessionId={sessionId} tools={tools} />;
   }
 

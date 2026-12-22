@@ -19,10 +19,10 @@ import type { PhoneFiles } from './devices/files/files.ts';
 import { isPhoneFilesMessage } from '@harness/protocol/phone-files';
 import type { SettingsCopy } from './settings-copy.ts';
 import type { BuildRequest, BuildsList, BuildsView } from '@harness/protocol/builds';
-import { draftAtEnd, draftOwner, draftText, emptyDraft, joinDrafts, type Draft, type DraftPart } from '@harness/protocol/draft';
+import { draftAtEnd, draftOwner, draftText, emptyDraft, joinDrafts, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import type { Log } from '@harness/protocol/log';
 import type { ExplorerRequest } from '@harness/protocol/programs';
-import { remoteTabStateOf } from '@harness/protocol/remote-frame';
+import { frameFileLimit, remoteTabStateOf } from '@harness/protocol/remote-frame';
 import type { SentPrompts } from './sent-prompts.ts';
 import { sameToken } from '@harness/protocol/pipe-client';
 import { defaultRailLayout, offExtensions, pageSettings, Settings, stepZoom } from '@harness/protocol/settings';
@@ -51,18 +51,23 @@ import { backIntoDraft, type Queues } from './queues.ts';
 import { cutOffRule, maxCutAgeMs, type TurnRecords } from './turn-records.ts';
 import { sessionLaunch, type LaunchStore } from './launch-store.ts';
 import type { Shells } from './shells.ts';
-import { mimeOf, type Attachments } from './attachments.ts';
+import type { SearchEntry } from '@harness/protocol/history';
+import { attachError, mimeOf, type Attachments } from './attachments.ts';
+import { sendBytes } from './byte-range.ts';
 import { attachMention, createMentions, mentionPath, type Mentions } from './mentions.ts';
 import { mentionText } from '@harness/protocol/mentions';
 import type { NewSessions } from './new-sessions.ts';
 import type { ProjectViews } from './project-views.ts';
 import type { ProjectGroups } from './project-groups.ts';
+import type { ProjectJoins } from './project-joins.ts';
+import type { DevicePlacesLink } from './devices/places.ts';
 import type { SessionActions } from './session-actions.ts';
 import { defaultKeys, effortLevels, heldDefaults, keptHeld, modelName, newSessionStateOf, noModels, noProjectSettings, type AccountStatus, type DefaultKey, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
 import type { SettingsWatcher } from './settings.ts';
 import { foreignTab, type Tabs, type TabStore } from './tabs.ts';
 import type { WindowPresets } from './window-presets.ts';
 import type { Marks } from './marks.ts';
+import type { AdminMode } from './admin.ts';
 import type { KeepGoing } from './keep-going.ts';
 import type { KeepWarm } from './keep-warm.ts';
 import type { RemoteControl } from './remote-control.ts';
@@ -74,7 +79,7 @@ import type { Deletes } from './deletes.ts';
 import { moveTargetOf, type Moves } from './moves.ts';
 import { noWords, type WordCounts } from '@harness/protocol/usage';
 import type { Seen } from './states/seen.ts';
-import type { FolderTrust } from './trust.ts';
+import { ignoredText, type FolderTrust } from './trust.ts';
 import type { Forks } from './fork.ts';
 import type { Renames } from './rename.ts';
 import { sessionGuard, type GuardAnswer, type GuardedAction, type ImportedRecord, type RewindRestore, type RewindTarget } from '@harness/protocol/sessions';
@@ -115,6 +120,9 @@ export type EngineServerOptions = {
   presets?: WindowPresets;
   projectViews: ProjectViews;
   projectGroups?: ProjectGroups;
+  projectJoins?: ProjectJoins;
+  onRepos?: (listener: (repos: Record<string, string | null>) => void) => () => void;
+  devicePlaces?: Pick<DevicePlacesLink, 'ask'>;
   sessionActions: SessionActions;
   newSessions: NewSessions;
   launches: LaunchStore;
@@ -151,12 +159,14 @@ export type EngineServerOptions = {
   words?: (sessionId: string) => WordCounts;
   rewinds?: { targets(sessionId: string): Promise<RewindTarget[]>; set(sessionId: string, point: string): void };
   sentPrompts?: Pick<SentPrompts, 'parts' | 'last'>;
+  deleted?(sessionId: string): boolean;
   deletes?: Pick<Deletes, 'plan' | 'run'>;
-  moves?: Pick<Moves, 'check' | 'run'>;
+  moves?: Pick<Moves, 'check' | 'run'> & Partial<Pick<Moves, 'moving'>>;
   chats: Chats;
   limits: Pick<LimitReadings, 'latest' | 'subscribe' | 'windowShown'>;
   limitHits: { subscribe(listener: (event: LimitHitEvent) => void): () => void };
   keepGoing?: Pick<KeepGoing, 'set' | 'views' | 'subscribe' | 'request'>;
+  adminMode?: Pick<AdminMode, 'set' | 'offAll' | 'views' | 'subscribe' | 'logFile'>;
   keepWarm?: Pick<KeepWarm, 'set' | 'views' | 'subscribe' | 'candidates'>;
   remoteControl?: Pick<RemoteControl, 'views' | 'subscribe' | 'on' | 'off'>;
   compactWindows?: Pick<CompactWindows, 'of' | 'view' | 'set' | 'subscribe'>;
@@ -251,7 +261,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (running !== undefined && running.view().state !== 'stopped' && cut === undefined && options.cuts.at(sessionId) == null) return running;
     options.cuts.clear(sessionId);
     const session = engines.resume(sessionId, launchOf(sessionId), allowedToolsOf(grants.of(sessionId)), cut);
-    if (running !== session) watchImported(sessionId, session);
+    if (running === session) return session;
+    watchImported(sessionId, session);
+    const kept = options.shells?.takeKept(sessionId) ?? [];
+    if (kept.length > 0) session.append(kept);
     return session;
   };
   const watchImported = (sessionId: string, session: Session): void => {
@@ -265,7 +278,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     engines.get(sessionId)?.change(change);
     recordUsed(launchOf(sessionId), defaultKeys.filter((key) => change[key] !== undefined));
   };
-  const guard = (sessionId: string, action: GuardedAction): GuardAnswer => sessionGuard(elsewhere.get(sessionId), options.fallbacks?.all().includes(sessionId) === true, options.imports?.record(sessionId)?.resumeFailed ?? null)(action);
+  const guard = (sessionId: string, action: GuardedAction): GuardAnswer => (action === 'engine' || action === 'rewind') && options.moves?.moving?.(sessionId) === true ? { on: false, reason: 'The Session moves to another Project now' } : sessionGuard(elsewhere.get(sessionId), options.fallbacks?.all().includes(sessionId) === true, options.imports?.record(sessionId)?.resumeFailed ?? null)(action);
   const notices = new Set<(message: ServerMessage) => void>();
   const notice = (sessionId: string, text: string): void => callEach(notices, [{ type: 'notice', sessionId, text }]);
   const engineModes = new Map<string, string>();
@@ -279,11 +292,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
   options.shells?.onDone((sessionId, messages) => {
     const answer = guard(sessionId, 'engine');
-    if (answer.on) resumed(sessionId).append(messages);
-    else notice(sessionId, `The output of the command stays out of the Session: ${answer.reason}.`);
+    if (!answer.on) return notice(sessionId, `The output of the command stays out of the Session: ${answer.reason}.`);
+    if (options.cuts.at(sessionId) === null) return resumed(sessionId).append(messages);
+    options.shells?.keep(sessionId, messages);
+    notice(sessionId, 'The command ended. Its output goes to Claude when the Session continues.');
   });
   const mentions = options.mentions ?? createMentions();
   const draftListeners = new Set<(message: ServerMessage) => void>();
+  engines.onUntaken((sessionId, parts) => {
+    const draft = backIntoDraft(drafts, sessionId, parts);
+    callEach(draftListeners, [{ type: 'draft', owner: sessionId, draft }]);
+  });
+  engines.subscribe((sessionId, engine) => {
+    if (engine === null || engine.state === 'stopped') options.queues.ended(sessionId);
+  });
   const onDraft = (listener: (message: ServerMessage) => void): (() => void) => {
     draftListeners.add(listener);
     return () => draftListeners.delete(listener);
@@ -371,14 +393,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return null;
   }
 
+  const queueIntoDraft = (sessionId: string): void => {
+    const parts = options.queues.takeBack(sessionId);
+    if (parts.length === 0) return;
+    const draft = backIntoDraft(drafts, sessionId, parts);
+    callEach(draftListeners, [{ type: 'draft', owner: sessionId, draft }]);
+  };
+
   const letGo = (sessionId: string): void => {
     const session = engines.get(sessionId);
     if (session === undefined) return;
-    const parts = options.queues.takeBack(sessionId);
-    if (parts.length > 0) {
-      const draft = backIntoDraft(drafts, sessionId, parts);
-      callEach(draftListeners, [{ type: 'draft', owner: sessionId, draft }]);
-    }
+    queueIntoDraft(sessionId);
     if (!session.busy()) {
       void engines.stop(sessionId);
       return;
@@ -493,7 +518,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   }
 
   function goOn(sessionId: string, text?: string, from?: 'harness'): void {
-    if (!guard(sessionId, 'engine').on) return;
+    if (options.deleted?.(sessionId) === true || !guard(sessionId, 'engine').on) return;
     whenTrusted(sessionId, () => {
       if (!guard(sessionId, 'engine').on) return;
       const session = resumed(sessionId);
@@ -507,8 +532,42 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   }
 
-  async function sendPrompt(tabId: string, draft: Draft, answered: Answered, reply: (message: ServerMessage) => void, now = false): Promise<void> {
-    const retry = (next: Answered): void => void sendPrompt(tabId, draft, next, reply, now);
+  const toldIgnored = new Set<string>();
+
+  function tellIgnored(sessionId: string, folder: string, project: string): void {
+    if (toldIgnored.has(project)) return;
+    const count = folderTrust.ignoredRules(folder, project);
+    if (count === 0) return;
+    toldIgnored.add(project);
+    notice(sessionId, ignoredText(count));
+  }
+
+  const freshSends = new Map<string, { parts: string; done: Promise<void> }>();
+
+  async function sendPrompt(tabId: string, draft: Draft, answered: Answered, reply: (message: ServerMessage) => void, now = false, id?: string): Promise<void> {
+    const parts = JSON.stringify(draft.parts);
+    const going = starting.has(tabId) ? undefined : freshSends.get(tabId);
+    if (going !== undefined) {
+      await going.done;
+      return going.parts === parts ? undefined : sendPrompt(tabId, draft, answered, reply, now, id);
+    }
+    const tab = tabs.all().find((item) => item.id === tabId);
+    if (tab === undefined) return;
+    const done = deliver(tabId, draft, answered, reply, now, id).catch((error: unknown) => {
+      options.log?.('send-failed', { tab: tabId, error: String(error) });
+      const owner = draftOwner(tab);
+      drafts.save(owner, draft);
+      reply({ type: 'draft', owner, draft });
+      notice(owner, `The Prompt did not go out: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    if (!tabOwnsDraft(tab) || starting.has(tabId)) return done;
+    freshSends.set(tabId, { parts, done });
+    await done;
+    freshSends.delete(tabId);
+  }
+
+  async function deliver(tabId: string, draft: Draft, answered: Answered, reply: (message: ServerMessage) => void, now: boolean, id?: string): Promise<void> {
+    const retry = (next: Answered): void => void sendPrompt(tabId, draft, next, reply, now, id);
     const tab = tabs.all().find((item) => item.id === tabId);
     if (tab === undefined) return;
     const owner = draftOwner(tab);
@@ -520,17 +579,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const state = newSessionStateOf(tab.page?.id === 'new-session' ? tab.page.state : undefined);
     let usedProject: string | undefined;
     let launch = fresh ? newSessions.launchOf(tab.page?.id === 'new-session' ? tab.page.state : undefined) : tab.sessionId === null ? undefined : engines.get(tab.sessionId) === undefined ? launchOf(tab.sessionId) : undefined;
-    if ((!fresh && tab.sessionId !== null && !guard(tab.sessionId, 'engine').on) || starting.has(tabId)) {
+    const allowed = fresh || tab.sessionId === null ? null : guard(tab.sessionId, 'engine');
+    if (allowed?.on === false || starting.has(tabId)) {
       keep();
+      if (allowed?.on === false && tab.sessionId !== null) notice(tab.sessionId, `The Prompt was not sent: ${allowed.reason}. It is back in the Prompt box.`);
       return;
     }
     if (options.shutdown?.holds() === true) {
       if (fresh || tab.sessionId === null) keep();
       else {
-        options.queues.add(tab.sessionId, draft.parts);
+        options.queues.add(tab.sessionId, draft.parts, id);
         drafts.save(owner, emptyDraft);
         reply({ type: 'draft', owner, draft: emptyDraft });
       }
+      return;
+    }
+    if (launch !== undefined && !fs.existsSync(launch.cwd) && (fresh ? state.folder !== null : tab.sessionId !== null && sessions.get(tab.sessionId)?.project?.folderGone === true)) {
+      keep();
+      notice(owner, fresh ? `Not sent: the folder ${launch.cwd} does not exist. Pick another Folder.` : `Not sent: the folder of this Session does not exist: ${launch.cwd}. Bring it back, or move the Session to another Project with /move.`);
       return;
     }
     if (launch !== undefined) {
@@ -545,6 +611,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return;
       }
       if (fresh && state.worktree) {
+        const slow = setTimeout(() => setAsk(tabId, { ask: { kind: 'wait', text: 'Making the worktree…' }, answered, run: () => {} }), forkWaitMs);
         try {
           const made = worktreeOf.get(tabId);
           const place = made !== undefined && made.from === launch.cwd && fs.existsSync(made.folder) ? made : { ...(await makeWorktree(launch.cwd, shortName(draftText(draft.parts), randomBytes(3).toString('hex')))), from: launch.cwd };
@@ -554,6 +621,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           keep();
           setAsk(tabId, { ask: { kind: 'error', text: error instanceof Error ? error.message : String(error) }, answered, run: retry });
           return;
+        } finally {
+          clearTimeout(slow);
+          if (asks.get(tabId)?.ask.kind === 'wait') setAsk(tabId, null);
         }
       }
       const start = settingsOf(project);
@@ -574,14 +644,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     const atLimit = !fresh && session !== undefined && states.state(session.id).limitWait !== undefined;
     if (!fresh && session !== undefined && queues !== undefined && (atLimit || session.view().state === 'running' || (queues.all()[session.id]?.length ?? 0) > 0)) {
-      if (atLimit || session.view().state === 'running') queues.add(session.id, draft.parts);
+      if (atLimit || session.view().state === 'running') queues.add(session.id, draft.parts, id);
       else queues.sendNow(session.id, undefined, draft.parts);
       drafts.save(owner, emptyDraft);
       return;
     }
     if (fresh && session !== undefined && options.attachments !== undefined) draft = { ...draft, parts: options.attachments.move(owner, session.id, draft.parts) };
-    if (session?.send(draft.parts) === true) {
-      returnUntaken(session, fresh ? session.id : owner, reply);
+    if (session?.send(draft.parts, undefined, id) === true) {
       if (fresh && launch !== undefined) {
         launches.save(session.id, launch);
         recordUsed(launch, defaultKeys, usedProject);
@@ -597,22 +666,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (stashed != null) drafts.save(session.id, draftAtEnd(options.attachments?.relocate(owner, session.id, stashed) ?? stashed));
       if (fresh) options.terminals?.adopt(`tab:${tab.id}`, session.id);
       if (fresh) tabs.hold(tab.id, session.id);
+      if (launch !== undefined && usedProject !== undefined) tellIgnored(session.id, launch.cwd, usedProject);
     } else {
       keep();
+      if (session !== undefined && !fresh) notice(session.id, 'The Prompt was not sent, because the Engine did not take it. It is back in the Prompt box.');
     }
   }
   const worktreeOf = new Map<string, { folder: string; branch: string; from: string }>();
-
-  function returnUntaken(session: NonNullable<ReturnType<Engines['get']>>, owner: string, reply: (message: ServerMessage) => void): void {
-    const off = session.subscribe(() => {
-      if (session.untaken().length === 0) {
-        off();
-      } else if (session.view().state === 'stopped' || session.view().state === 'idle') {
-        off();
-        reply({ type: 'draft', owner, draft: backIntoDraft(drafts, owner, session.untaken()) });
-      }
-    });
-  }
 
   let toolStarts = 0;
 
@@ -639,7 +699,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const project = facts.repo ?? folder;
     if (folderTrust.needsAsk(folder, project)) return { refused: trustRefusal(project) };
     if (input.worktree === true && !facts.git) return { refused: `${folder} is not a git repo, so it cannot have a worktree. Call new_session without worktree.` };
-    const state = { ...newSessionStateOf(undefined), folder, name: input.name ?? '', model: input.model ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null };
+    const state = { ...newSessionStateOf(undefined), folder, name: input.name ?? '', model: input.model === undefined ? null : (options.models?.newest(input.model) ?? input.model), effort: input.effort ?? null, permissionMode: input.permissionMode ?? null };
     const resolved = newSessions.launchOf(state, defaultsFor(project));
     let launch: LaunchOptions = { ...resolved, permissionMode: cappedMode(engines.get(caller)?.view().mode ?? callerLaunch.permissionMode, resolved.permissionMode) };
     const notes: string[] = [];
@@ -866,15 +926,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
   }
 
-  function serveAttachment(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const file = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('path');
-    if (file === null || options.attachments?.servable(file) !== true) {
+  async function serveAttachment(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams;
+    const file = query.get('path');
+    const owner = query.get('owner');
+    const own = file !== null && options.attachments?.servable(file) === true;
+    const named = !own && owner !== null && file !== null && !isRemotePath(file) && drafts.load(owner).parts.some((part) => part.kind === 'file' && part.path === file);
+    const stat = named ? await fs.promises.stat(file).catch(() => null) : null;
+    if (file === null || (!own && !(stat !== null && stat.isFile() && stat.size <= frameFileLimit))) {
       status(res, 404);
       return;
     }
     fs.readFile(file, (error, body) => {
       if (error !== null) status(res, 404);
-      else res.writeHead(200, { ...headers(), 'Content-Type': mimeOf(file) }).end(req.method === 'HEAD' ? undefined : body);
+      else sendBytes(req, res, { ...headers(), 'Content-Type': mimeOf(file) }, body);
     });
   }
 
@@ -886,7 +951,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (stat !== null && stat.isFile() && stat.size > chatFileMax) return status(res, 413);
     const body = file === null || stat === null || !stat.isFile() ? null : await fs.promises.readFile(file).catch(() => null);
     if (file === null || body === null) status(res, 404);
-    else res.writeHead(200, { ...headers(), 'Content-Type': mimeOf(file) }).end(req.method === 'HEAD' ? undefined : body);
+    else sendBytes(req, res, { ...headers(), 'Content-Type': mimeOf(file) }, body);
   }
 
   async function servePathPreview(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -913,7 +978,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ? await chats.media(sessionId, id, index)
         : await chats.file(sessionId, id, index).then((file) => (file === null ? null : fs.promises.readFile(file).then((body) => ({ mime: mimeOf(file), body }), () => null)));
     if (part === null) status(res, 404);
-    else res.writeHead(200, { ...headers(), 'Content-Type': part.mime }).end(req.method === 'HEAD' ? undefined : part.body);
+    else sendBytes(req, res, { ...headers(), 'Content-Type': part.mime }, part.body);
   }
 
   function serveFile(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string> = headers(), packed?: Packed): void {
@@ -1040,6 +1105,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       spellCheck: settings.current().spellCheck,
       projectViews: projectViews.all(),
       projectGroups: options.projectGroups?.all() ?? [],
+      projectJoins: options.projectJoins?.all() ?? [],
       marks: options.marks?.all() ?? { sessions: {}, projects: {} },
       settingsNotice: settings.notice(),
       extensionsOff: offExtensions(settings.current()),
@@ -1062,6 +1128,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       presets: options.presets?.list() ?? [],
       panes: options.panes?.all() ?? {},
       keepGoing: options.keepGoing?.views() ?? {},
+      adminMode: options.adminMode?.views() ?? {},
       keepWarm: options.keepWarm?.views() ?? {},
       remoteControl: options.remoteControl?.views() ?? {},
     });
@@ -1112,8 +1179,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(options.shutdown === undefined ? [] : [options.shutdown.subscribe((state) => send({ type: 'shutdown', state }))]),
       projectViews.subscribe((views) => send({ type: 'project-views', views })),
       options.projectGroups?.subscribe((groups) => send({ type: 'project-groups', groups })) ?? (() => {}),
+      options.projectJoins?.subscribe((joins) => send({ type: 'project-joins', joins })) ?? (() => {}),
+      options.onRepos?.((repos) => send({ type: 'project-repos', repos })) ?? (() => {}),
       options.marks?.subscribe((marks) => send({ type: 'marks', marks })) ?? (() => {}),
       options.keepGoing?.subscribe((views) => send({ type: 'keep-going', sessions: views })) ?? (() => {}),
+      options.adminMode?.subscribe((views) => send({ type: 'admin-mode', sessions: views })) ?? (() => {}),
       options.keepWarm?.subscribe((views) => send({ type: 'keep-warm', sessions: views })) ?? (() => {}),
       options.remoteControl?.subscribe((views) => send({ type: 'remote-control', sessions: views })) ?? (() => {}),
       options.compactWindows?.subscribe((sessionId, view) => send({ type: 'compact-window', sessionId, view })) ?? (() => {}),
@@ -1211,7 +1281,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'draft-load') {
         send({ type: 'draft', owner: message.owner, draft: drafts.load(message.owner), load: true });
       } else if (message.type === 'send-prompt') {
-        void sendPrompt(message.tab, message.draft, [], send);
+        void sendPrompt(message.tab, message.draft, [], send, false, message.id);
       } else if (message.type === 'session-send' || message.type === 'session-resend') {
         const { id, sessionId } = message;
         const answer = guard(sessionId, 'engine');
@@ -1345,7 +1415,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (!answer.on) notice(message.sessionId, `${answer.reason}.`);
         else whenTrusted(message.sessionId, () => resumed(message.sessionId, Math.max(maxCutAgeMs, Date.now() - cutAt + 60_000)));
       } else if (message.type === 'folder-facts') {
-        wantCommandsIn(message.folder);
+        if (message.ahead !== true) wantCommandsIn(message.folder);
         answer('folder-facts', folderView(message.folder), (view) => send({ type: 'folder-facts', folder: message.folder, ...view }), () => ({ git: false, unity: false, worktrees: null, project: message.folder, start: noProjectSettings, defaults: newSessions.defaults() }));
       } else if (message.type === 'project-settings-load') {
         const read = folderFacts(message.project).then((facts) => settingsOf(facts.repo ?? message.project));
@@ -1373,18 +1443,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'fork') {
         void forkFrom(tabs, message);
       } else if (message.type === 'engine-stop') {
+        queueIntoDraft(message.sessionId);
         void engines.stop(message.sessionId);
       } else if (message.type === 'prompt-history') {
         answer('prompt-history', options.history?.entries(message.sessionId, message.project), (entries) => send({ type: 'prompt-history', sessionId: message.sessionId, project: message.project, entries }), () => []);
       } else if (message.type === 'prompt-search') {
-        answer('prompt-search', options.history?.search(message.sessionId, message.project), (entries) => send({ type: 'prompt-search', sessionId: message.sessionId, project: message.project, entries }), () => []);
+        const { sessionId, project } = message;
+        const early = (entries: SearchEntry[]): void => send({ type: 'prompt-search', sessionId, project, entries, more: true });
+        answer('prompt-search', options.history?.search(sessionId, project, early), (entries) => send({ type: 'prompt-search', sessionId, project, entries }), () => []);
       } else if (message.type === 'shell-stop') {
         options.shells?.stop(message.sessionId);
       } else if (message.type === 'mentions') {
         const launch = message.sessionId === null ? null : launchOf(message.sessionId);
         const cwd = launch?.cwd ?? message.folder;
         if (cwd === null) send({ type: 'mentions', sessionId: message.sessionId, folder: message.folder, items: [] });
-        else answer('mentions', mentions.list({ cwd, folders: [cwd, ...(launch?.additionalDirectories ?? [])] }), (items) => send({ type: 'mentions', sessionId: message.sessionId, folder: message.folder, items }), () => []);
+        else void mentions.follow({ cwd, folders: [cwd, ...(launch?.additionalDirectories ?? [])] }, (items) => send({ type: 'mentions', sessionId: message.sessionId, folder: message.folder, items }));
       } else if (message.type === 'attach-mention') {
         const draft = attachMention(drafts.load(message.sessionId), mentionText(mentionPath(launchOf(message.sessionId).cwd, message.path)));
         drafts.save(message.sessionId, draft);
@@ -1406,7 +1479,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const launch = launchOf(message.sessionId);
         const file = sessions.get(message.sessionId)?.file;
         const folder = sessions.get(message.sessionId)?.folder;
-        if (folder != null) wantCommandsIn(folder);
+        if (folder != null && !(message.type === 'session-facts' && message.ahead === true)) wantCommandsIn(folder);
         answer(
           'session-facts',
           file === undefined ? Promise.resolve(null) : contextMemo(file, () => contextOf(file)),
@@ -1434,7 +1507,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           });
         }
       } else if (message.type === 'tab-new-session') {
-        const page = newSessionPage(tabs, message.folder, message.mode);
+        const made = newSessionPage(tabs, message.folder, message.mode);
+        const page = message.folder === undefined ? made : { ...made, state: { ...made.state, ...(message.worktree === true ? { worktree: true } : message.worktreeFolder === undefined ? {} : { worktreeFolder: message.worktreeFolder }) } };
         if (message.newTab === true) tabs.newTab(page);
         else tabs.openPage(page);
         if (message.text !== undefined) promptIntoDraft(`tab:${tabs.state().active}`, [{ kind: 'text', text: message.text }], page.state.folder, null);
@@ -1443,10 +1517,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (message.front === true && remote === undefined) front(win);
       } else if (message.type === 'tab-page-state') {
         const old = store.all().find((item) => item.id === message.tab)?.page;
+        if (message.page !== undefined && message.page !== (old?.id ?? 'new-session')) return;
         tabs.setPageState(message.tab, old?.id === 'new-session' ? { ...(message.state as object), ...keptHeld(newSessionStateOf(old.state), newSessionStateOf(message.state)) } : message.state);
         void holdNewSession(message.tab);
       } else if (message.type === 'history') {
-        if (message.to === 'back') tabs.back();
+        if (message.to === 'back') tabs.back(message.tab);
         else if (message.to === 'forward') tabs.forward();
         else tabs.toSession();
       } else if (message.type === 'project-view') {
@@ -1509,17 +1584,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'attach-data' || message.type === 'attach-path') {
         const tab = message.owner.startsWith('tab:') ? tabs.state().tabs.find((item) => `tab:${item.id}` === message.owner) : undefined;
         const launch = tab === undefined ? launchOf(message.owner) : newSessions.launchOf(tab.page?.state);
-        try {
-          const part =
-            options.attachments === undefined
-              ? null
-              : message.type === 'attach-data'
-                ? options.attachments.save(message.owner, message.name, message.mime, Buffer.from(message.data, 'base64'))
-                : options.attachments.fromPath(message.owner, message.path, [launch.cwd, ...launch.additionalDirectories]);
-          send({ type: 'attached', id: message.id, part, error: part === null ? 'This engine server keeps no attachments.' : null });
-        } catch (error) {
-          send({ type: 'attached', id: message.id, part: null, error: error instanceof Error ? error.message : String(error) });
-        }
+        const attach = async (): Promise<FilePart | null> => {
+          if (options.attachments === undefined) return null;
+          if (message.type === 'attach-data') return options.attachments.save(message.owner, message.name, message.mime, Buffer.from(message.data, 'base64'));
+          return options.attachments.fromPath(message.owner, message.path, [launch.cwd, ...launch.additionalDirectories]);
+        };
+        void attach().then(
+          (part) => send({ type: 'attached', id: message.id, part, error: part === null ? 'this engine server keeps no attachments' : null }),
+          (error: unknown) => send({ type: 'attached', id: message.id, part: null, error: attachError(error) }),
+        );
       } else if (message.type === 'path-kind' && isRemotePath(message.path)) {
         send({ type: 'path-kind', id: message.id, folder: false });
       } else if (message.type === 'path-kind') {
@@ -1568,6 +1641,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         projectViews.order(message.projects);
       } else if (message.type === 'project-group') {
         options.projectGroups?.run(message.action);
+      } else if (message.type === 'project-join') {
+        const { device, project, to, path: joined } = message;
+        if (to !== 'with') options.projectJoins?.set(device, project, to);
+        else if (joined !== undefined) options.projectJoins?.set(device, project, { path: joined });
       } else if (message.type === 'window-view') {
         options.seen?.view(ws, { focused: message.focused, away: message.away, window: win, ...(message.input === undefined ? {} : { input: message.input }) });
       } else if (message.type === 'tab-window') {
@@ -1599,6 +1676,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         options.marks?.set(message.target, message.mark, message.on);
       } else if (message.type === 'keep-going') {
         options.keepGoing?.set(message.sessionId, message.on);
+      } else if (message.type === 'admin-mode') {
+        if (message.sessionId !== null) options.adminMode?.set(message.sessionId, message.on);
+        else if (!message.on) options.adminMode?.offAll();
+      } else if (message.type === 'admin-log') {
+        const file = options.adminMode?.logFile() ?? null;
+        const run = file === null ? Promise.resolve('No log yet: no Session had Admin mode on in the last 14 days.') : sessionActions.openPath(file, showExplorer);
+        answer('admin-log', run, (error) => send({ type: 'session-action-result', id: message.id, error }), (error) => error);
       } else if (message.type === 'keep-warm') {
         options.keepWarm?.set(message.sessionId, message.on, message.hours, message.minutes, message.all === true ? 'all' : 'you');
       } else if (message.type === 'remote-control') {
@@ -1674,7 +1758,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         watches.set(message.watch, stop);
       } else if (message.type === 'chat-open') {
         chatViews.get(message.chat)?.close();
-        chatViews.set(message.chat, chats.open(message.sessionId, (update) => sendLate({ type: 'chat', chat: message.chat, ...update }), message.own === true ? { view: message.view } : undefined));
+        chatViews.set(message.chat, chats.open(message.sessionId, (update) => sendLate({ type: 'chat', chat: message.chat, ...update }), message.own === true ? { view: message.view } : undefined, message.ahead === true));
       } else if (message.type === 'chat-load') {
         chatViews.get(message.chat)?.load(message.part);
       } else if (message.type === 'chat-jump') {
@@ -1682,6 +1766,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'chat-view') {
         if (message.own !== true) chats.view(message.sessionId, message.view);
         else for (const chat of chatViews.values()) if (chat.sessionId === message.sessionId) chat.view(message.view);
+      } else if (message.type === 'chat-ask-close') {
+        chats.closeAsk(message.sessionId, message.target);
       } else if (message.type === 'chat-scroll') {
         chats.scroll(message.sessionId, message.row === null ? null : { row: message.row, offset: message.offset });
       } else if (message.type === 'tool-output') {
@@ -1693,7 +1779,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         chatViews.delete(message.chat);
       } else if (message.type === 'open-remote') {
         const state = remoteTabStateOf(message);
-        if (state !== null) tabs.openRemote(state);
+        const moved = state === null ? null : tabs.openRemote(state, message.here);
+        if (moved !== null) moveDraft(`tab:${message.here}`, `tab:${moved}`);
       } else if (isSettingsCopyMessage(message)) {
         if (options.settingsCopy === undefined) send(message.type === 'device-settings-read' ? { type: 'device-settings', id: message.id, preview: null, undo: null, error: noSettingsCopy } : { type: 'device-settings-done', id: message.id, changed: 0, restart: false, undo: null, error: noSettingsCopy });
         else void options.settingsCopy.handle(message, send);
@@ -1734,7 +1821,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
 
   function serveGet(req: http.IncomingMessage, res: http.ServerResponse, fileHeaders: Record<string, string>, packed?: Packed): void {
-    if (req.url?.startsWith('/attachment?') === true) serveAttachment(req, res);
+    if (req.url?.startsWith('/attachment?') === true) guarded(serveAttachment, req, res);
     else if (req.url?.startsWith('/tool-media?') === true || req.url?.startsWith('/tool-file?') === true || req.url?.startsWith('/prompt-media?') === true) guarded(serveToolPart, req, res);
     else if (req.url?.startsWith('/chat-file?') === true) guarded(serveChatFile, req, res);
     else if (req.url?.startsWith('/path-preview?') === true) guarded(servePathPreview, req, res);
@@ -1745,7 +1832,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const remoteWss = new WebSocketServer({ noServer: true, maxPayload: remotePayloadMax, perMessageDeflate: remoteDeflate });
   const packed = createPacked();
   const devices = options.devices;
-  const deviceMessages = devices === undefined ? undefined : createDeviceMessages({ devices, settings });
+  const deviceMessages = devices === undefined ? undefined : createDeviceMessages({ devices, settings, ...(options.devicePlaces === undefined ? {} : { places: options.devicePlaces }) });
   const knownFolders = (): Array<string | null | undefined> => [...sessions.list()].flatMap((session) => [session.project?.path, session.folder, session.worktree, ...(options.launches.get(session.sessionId)?.additionalDirectories ?? [])]);
   const remotePaths = devices === undefined ? undefined : createPathRule({ ...devices.places(), folders: knownFolders, repoTop: async (folder) => (await gitResult(folder, ['-c', 'core.fsmonitor=false', 'rev-parse', '--path-format=absolute', '--show-toplevel'], { limitMs: 10_000 })).stdout?.trim().split('\n')[0] || null });
   devices?.routes.setFallback({

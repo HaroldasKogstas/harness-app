@@ -1,46 +1,25 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { UiApi } from '@harness/extension-api';
-import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf, type ChartFirst } from './axis.ts';
+import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
+import { whole } from './format.ts';
 import { tipShift } from './heatmap.tsx';
-import { dateValue, perNames, rangeNames, rangeOf, timeOfDate } from './range.ts';
+import { waitingLook } from './reads.ts';
+import { customOf, dateValue, perNames, rangeNames, rangeOf, timeOfDate } from './range.ts';
 import { pers, ranges, wordCounts, wordSources, type shared, type WordChoices, type WordSums } from './shared.ts';
 
-const whole = (count: number): string => count.toLocaleString('en-US');
 const countNames: Record<WordChoices['count'], string> = { words: 'Words', chars: 'Characters', messages: 'Messages' };
 const sourceNames: Record<WordChoices['source'], string> = { you: 'You', claude: 'Claude', all: 'All' };
 const colors = { you: 'var(--chart-1)', claude: 'var(--chart-2)' } as const;
 
 type Fill = { filling: boolean; done: number; total: number } | undefined;
 
-export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }: { api: UiApi<typeof shared>; choices: WordChoices; choose(change: Partial<WordChoices>): void; fill: Fill; round: number; also: number[]; onFirst(first: ChartFirst): void }) {
-  const { from, to } = rangeOf(choices, Date.now());
-  const key = JSON.stringify([from, to, choices.per, round]);
-  const [sums, setSums] = useState<{ key: string; value: WordSums | null; problem: string | null } | null>(null);
-  useEffect(() => {
-    let current = true;
-    api.call('wordSums', { from, to, per: choices.per }).then(
-      (value) => {
-        if (current) setSums({ key, value, problem: null });
-      },
-      (error: unknown) => {
-        if (current) setSums({ key, value: null, problem: `The words could not be read: ${error instanceof Error ? error.message : String(error)}` });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [key]);
-  const loading = sums?.key !== key;
-  const buckets = sums?.value?.buckets ?? [];
-  const first = buckets[0]?.start ?? null;
-  useEffect(() => {
-    if (!loading) onFirst({ range: choices.range, per: choices.per, first });
-  }, [loading, choices.range, choices.per, first]);
+export function WordsBlock({ known, api, choices, range, drawn, choose, fill, also, sums, loading }: { known: boolean; api: UiApi<typeof shared>; choices: WordChoices; range: { from: number; to: number }; drawn: { from: number; to: number; per: WordChoices['per'] }; choose(change: Partial<WordChoices>): void; fill: Fill; also: number[]; sums: WordSums | null; loading: boolean }) {
+  const buckets = sums?.buckets ?? [];
   const shown = choices.source === 'all' ? (['you', 'claude'] as const) : ([choices.source] as const);
   const slots = slotsOf(
     [...buckets.map((bucket) => bucket.start), ...also],
-    { from, to },
-    choices.per,
+    drawn,
+    drawn.per,
   );
   const byStart = new Map(buckets.map((bucket) => [bucket.start, bucket]));
   const columns = slots.map((start) => {
@@ -51,7 +30,7 @@ export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }:
   const totals = { you: buckets.reduce((sum, bucket) => sum + bucket.you[choices.count], 0), claude: buckets.reduce((sum, bucket) => sum + bucket.claude[choices.count], 0) };
   const highest = Math.max(1e-9, ...columns.map((column) => column.total));
   const withYear = needsYear(slots, Date.now());
-  const labels = columns.map((column) => tickLabel(column.start, choices.per, withYear));
+  const labels = columns.map((column) => tickLabel(column.start, drawn.per, withYear));
   const longest = labels.reduce((best, label) => (label.length > best.length ? label : best), '');
   const [axis, setAxis] = useState<{ width: number; label: number }>({ width: 0, label: 0 });
   const axisRef = useRef<HTMLDivElement>(null);
@@ -66,17 +45,17 @@ export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }:
     observer.observe(element);
     return () => observer.disconnect();
   }, [longest]);
-  const ticks = ticksOf(columns.length, axis.width, axis.label, choices.per);
+  const ticks = ticksOf(columns.length, axis.width, axis.label, drawn.per);
   const [hover, setHover] = useState<number | null>(null);
   const hovered = hover === null ? undefined : columns[hover];
   const unit = countNames[choices.count].toLowerCase();
   return (
     <section aria-label="Words" className="pane flex flex-col gap-3 p-4">
       <h2 className="type-module-title">Words</h2>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className={`flex flex-wrap items-center gap-3 ${known ? '' : 'invisible'}`}>
         <label className="flex items-center gap-1">
           Range
-          <api.Select label="Range" value={choices.range} options={ranges.map((range) => ({ value: range, label: rangeNames[range] }))} onChange={(range) => choose({ range })} />
+          <api.Select label="Range" value={choices.range} options={ranges.map((name) => ({ value: name, label: rangeNames[name] }))} onChange={(next) => choose(next === 'custom' ? customOf(range, buckets[0]?.start ?? null) : { range: next })} />
         </label>
         {choices.range === 'custom' ? (
           <>
@@ -106,11 +85,6 @@ export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }:
         </fieldset>
       </div>
       {fill?.filling === true ? <api.Wait text={`Counting: ${whole(fill.done)} of ${whole(fill.total)} Sessions`} delay={0} /> : null}
-      {sums === null || sums.problem === null ? null : (
-        <p role="alert" className="text-red">
-          {sums.problem}
-        </p>
-      )}
       <dl aria-label={`${countNames[choices.count]} of the range`} className="flex flex-wrap gap-6">
         {(['you', 'claude', 'all'] as const).map((who) => (
           <div key={who} className="flex flex-col">
@@ -120,11 +94,11 @@ export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }:
         ))}
       </dl>
       <div className="relative flex flex-col gap-1" onMouseLeave={() => setHover(null)}>
-        <div data-testid="words-chart" className={`grid h-48 items-end border-b border-line2 ${loading ? 'opacity-40' : ''}`} style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))` }}>
+        <div data-testid="words-chart" className={`grid h-48 items-end border-b border-line2 ${loading ? waitingLook : ''}`} style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))` }}>
           {columns.map((column, index) => (
             <div key={column.start} className={`flex h-full items-end justify-center ${hover === index ? 'bg-hover' : ''}`} onMouseEnter={() => setHover(index)}>
               {column.total > 0 ? (
-                <div data-testid="words-bar" aria-label={`${fullLabel(column.start, choices.per)}: ${whole(column.total)} ${unit}`} className="flex w-4/5 max-w-16 flex-col-reverse gap-px" style={{ height: `${(column.total / highest) * 100}%` }}>
+                <div data-testid="words-bar" aria-label={`${fullLabel(column.start, drawn.per)}: ${whole(column.total)} ${unit}`} className="flex w-4/5 max-w-16 flex-col-reverse gap-px" style={{ height: `${(column.total / highest) * 100}%` }}>
                   {shown
                     .filter((who) => column.parts[who] > 0)
                     .map((who) => (
@@ -140,7 +114,7 @@ export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }:
             <api.Wait text="Counting the words…" />
           </div>
         ) : null}
-        <div ref={axisRef} className="relative h-4 text-xs text-faint" aria-hidden="true">
+        <div ref={axisRef} className={`relative h-4 text-xs text-faint ${known ? '' : 'invisible'}`} aria-hidden="true">
           <span ref={measureRef} className="invisible absolute whitespace-nowrap">
             {longest}
           </span>
@@ -156,7 +130,7 @@ export function WordsBlock({ api, choices, choose, fill, round, also, onFirst }:
             className="pointer-events-none absolute top-0 z-20 flex flex-col gap-0.5 rounded-[3px] border border-line2 bg-raised px-2 py-1 text-xs whitespace-nowrap shadow-(--shadow-float)"
             style={{ left: `${((hover + 0.5) / columns.length) * 100}%`, transform: `translateX(${tipShift((hover + 0.5) / columns.length)})` }}
           >
-            <span>{fullLabel(hovered.start, choices.per)}</span>
+            <span>{fullLabel(hovered.start, drawn.per)}</span>
             {shown.map((who) => (
               <span key={who} className="flex items-center gap-1 text-muted">
                 <span className="inline-block size-2 rounded-full" style={{ backgroundColor: colors[who] }} />

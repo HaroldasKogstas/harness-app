@@ -1,15 +1,26 @@
 import { fileKind, type FilePart } from '@harness/protocol/draft';
+import type { ReactNode } from 'react';
 import { Icon } from '../icons.tsx';
 import { AudioPlayer } from './AudioPlayer.tsx';
-import { LazyImage } from './LazyImage.tsx';
+import { PictureGroup } from './PictureGroup.tsx';
 import { PictureRow } from './PictureRow.tsx';
-import { openImages } from './previews.tsx';
+import { GroupedThumb } from './ThumbButton.tsx';
 
 export const attachmentUrl = (file: string): string => `/attachment?path=${encodeURIComponent(file)}`;
 
 export function sizeText(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function FileThumb({ file, place, remove }: { file: FilePart; place: number; remove: ReactNode }) {
+  return (
+    <span data-testid="file-thumb" title={file.name} className="relative flex">
+      <GroupedThumb src={attachmentUrl(file.path)} name={file.name} height={56} path={file.path} />
+      <span className="absolute top-0.5 left-0.5 rounded-[2px] bg-bubble px-1 font-mono text-[10px] text-muted">{place}</span>
+      {remove !== null && <span className="absolute top-0.5 right-0.5 rounded-[2px] bg-bubble">{remove}</span>}
+    </span>
+  );
 }
 
 export function FileStrip({ files, onRemove, row = false }: { files: readonly FilePart[]; onRemove?(index: number): void; row?: boolean }) {
@@ -23,31 +34,32 @@ export function FileStrip({ files, onRemove, row = false }: { files: readonly Fi
     );
   const chips = files.map((file, index) =>
         fileKind(file) === 'image' ? (
-          <span key={file.path} data-testid="file-thumb" title={file.name} className="relative flex">
-            <button type="button" aria-label={`Open ${file.name}`} onMouseDown={(event) => event.preventDefault()} onClick={() => openImages(images.map((item) => ({ src: attachmentUrl(item.path), name: item.name })), images.indexOf(file))} className="flex">
-              <LazyImage src={attachmentUrl(file.path)} alt={file.name} className="size-14 rounded-[3px] border border-line2 object-cover" />
-            </button>
-            <span className="absolute top-0.5 left-0.5 rounded-[2px] bg-bubble px-1 font-mono text-[10px] text-muted">{images.indexOf(file) + 1}</span>
-            <span className="absolute top-0.5 right-0.5 bg-bubble">{remove(index, file.name)}</span>
-          </span>
+          <FileThumb key={file.path} file={file} place={images.indexOf(file) + 1} remove={remove(index, file.name)} />
         ) : fileKind(file) === 'audio' ? (
           <span key={file.path} className="flex items-center gap-1">
-            <AudioPlayer src={attachmentUrl(file.path)} name={file.name} full={onRemove === undefined} />
+            <AudioPlayer src={attachmentUrl(file.path)} name={file.name} full={onRemove === undefined} named />
             {remove(index, file.name)}
           </span>
         ) : (
           <span key={file.path} data-testid="file-chip" title={file.path} className="flex items-center gap-1.5 rounded-[3px] border border-line2 bg-raised px-2 py-1 font-mono text-[11.5px] text-muted">
             <Icon name="file" className="size-3" />
             <span className="max-w-48 truncate text-text">{file.name}</span>
-            <span className="text-faint">{sizeText(file.size)}</span>
+            {file.size > 0 && <span className="text-faint">{sizeText(file.size)}</span>}
             {remove(index, file.name)}
           </span>
         ),
   );
-  if (row) return <PictureRow testId="file-strip" count={files.length} noun={images.length === files.length ? 'pictures' : 'files'}>{chips}</PictureRow>;
   return (
-    <div data-testid="file-strip" className="flex flex-wrap items-end gap-1.5">
-      {chips}
-    </div>
+    <PictureGroup>
+      {row ? (
+        <PictureRow testId="file-strip" count={files.length} noun={images.length === files.length ? 'pictures' : 'files'}>
+          {chips}
+        </PictureRow>
+      ) : (
+        <div data-testid="file-strip" className="flex flex-wrap items-end justify-end gap-1.5">
+          {chips}
+        </div>
+      )}
+    </PictureGroup>
   );
 }

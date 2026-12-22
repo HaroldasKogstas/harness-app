@@ -25,6 +25,9 @@ An Inbox event is one thing that happened in a Session or in the Harness. Each e
 
 - The Prompt events keep the "where I have written something" part of item 19.
 - The "3 files +40 −2" counts are the counts of the Turn diff ([Diff pane](session-view.md#diff-pane)). The Inbox keeps them with the Finished event when the turn ends. An older event that has no counts gets them in the background when its row first shows: the Inbox reads each Session one time in a run, one Session at a time.
+- **Row text:** the text of a Finished, Prompt, Question, or Plan event shows with no Markdown marks. This is so on the page, in the Inbox preview, and in the Windows notification. A command of a Permission event shows as typed. A diagnostic line of the Engine (`[ede_diagnostic] …`) shows as "The Engine stopped the turn and gave no reason." A Finished event of a turn with no reply text shows the Prompt of the turn: "Finished: Fix the build".
+- **Old Limit rows:** a Limit or forecast row of an earlier day does not say "today" or "tomorrow".
+- **One forecast:** the reset time that the Engine gives moves by some milliseconds between two readings. So the Inbox rounds it to the minute when it tells the Limit windows apart. At its start it removes the extra forecast events that an older build made.
 - A Limit row uses the name of the Limit that the Stats page uses ([Kinds](search-and-stats.md#kinds)).
 
 ### Not events
@@ -144,16 +147,16 @@ The header holds the filter chips, the Project filter, "Mark all as read", and "
 ### List
 
 - A top block, "Waiting for you", holds the open Permission, Question, Plan, and Error events, oldest first.
-- Below it come all other events, newest first, with day lines: Today, Yesterday, then dates.
-- The list loads more as you scroll.
+- Below it come all other events, newest first, with day lines: Today, Yesterday, then dates ("17 December", with the year when it is not this year).
+- The list loads more as you scroll. The Tab keeps the scroll position, so Back and a change of the Tab bring you to the same place.
 - **One row for each Session with "Unread only":** each Session shows one row, its most urgent unread event. The events of the "Waiting for you" block (Permission, Question, Plan, and Error) come first, then Finished, then the other kinds. Among events of the same rank, the newest wins. The row shows "+1", "+2", and so on when the Session has more unread events. A Limit row is not a Session row, so each unread Limit event keeps its row.
 - With "Unread only" off, the list is a full log: each event has its row.
 - **List sort:** a sort menu sorts the list by Time (the default: newest first), Session, Project, or Kind. The arrow next to it inverts the order. The engine server sorts all events before it sends the first part, so the order never covers only the loaded part. A sort by Time keeps the day lines. Another sort shows one list with no day lines, and each row shows its date with its time. The "Waiting for you" block keeps its order: it is a queue, oldest first ([Lists](window.md#lists)).
 
 ### Row
 
-- A row shows the kind icon in its color, the time, the Project label over the Session name (as in a Tab label), the row text, and the Session state dot as it is now.
-- Unread rows are bold, with a dot.
+- A row shows the kind icon in its color, the time, the Project label over the Session name (as in a Tab label), the row text, and the Session state dot as it is now. The name column takes up to a quarter of the width.
+- Unread rows are bold, with a dot at the left. The state dot at the right shows only that the Session runs or needs you.
 - Limit and Harness rows show "Limits" or "Harness" in place of a Session.
 
 ### Filters
@@ -167,7 +170,7 @@ The header holds the filter chips, the Project filter, "Mark all as read", and "
 ### Read state
 
 - An Alert event is unread until you see its Session after the event ([When an Alert plays](#when-an-alert-plays)). So the Inbox and the Sidebar's Unread state are one state ([Menu actions](sessions.md#menu-actions)).
-- "Mark as read" on a row marks its whole Session read, as the Session menu does. "Mark all as read" marks every Session read.
+- "Mark as read" on a row marks its whole Session read, as the Session menu does. "Mark all as read" marks every Session read. For 12 s, its button shows "Undo: 3 marked as read". A click makes these Sessions and Limit events unread again.
 - "Mark as unread" on a row marks its Session Unread, and the newest Alert event of that Session becomes unread.
 - "Mark as completed" marks the events of the Session read. An open wait stays open, because the Session still waits. An open Error event closes.
 - An Error event of a Session that you saw and left closes too, because the Session no longer needs you ([Menu actions](sessions.md#menu-actions)).
@@ -188,7 +191,7 @@ A row click and a click on a Windows notification do the same thing.
 - A right-click on a Session event opens the Session menu, plus "Mark as read" or "Mark as unread" ([Session menu](window.md#session-menu)). On a Limit row, the menu has only "Mark as read" or "Mark as unread".
 - A Limit event opens the Stats page ([Stats page](search-and-stats.md#stats-page)). While the Stats Extension is off, the click only marks it read.
 - A Harness event opens its place: the changelog of the new version, the Builds list, the Settings page, or the log.
-- **Keys:** Esc goes Back. The page has no text box, so Ctrl+F focuses the Project filter ([Key map](settings-and-keys.md#key-map)).
+- **Keys:** Up and Down move in the rows, Home and End go to the first and the last row, Enter opens the row, and Ctrl+Enter opens it in a new Tab. Esc goes Back. The page has no text box, so Ctrl+F focuses the Project filter ([Key map](settings-and-keys.md#key-map)).
 
 ### Keep
 

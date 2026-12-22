@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { z } from 'zod';
+import { replaceFile } from '@harness/protocol/files';
 
 const Rect = z.object({ x: z.number().int(), y: z.number().int(), width: z.number().int().positive(), height: z.number().int().positive() });
 
@@ -25,6 +26,32 @@ export function restoreWindow(areas: readonly Rect[], saved: WindowState | null)
   return { bounds: { x, y, width, height }, maximized: saved.maximized };
 }
 
+export function recenterWindow(area: Rect, saved: WindowState): WindowState {
+  const width = Math.min(saved.bounds.width, area.width);
+  const height = Math.min(saved.bounds.height, area.height);
+  return { bounds: { x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2), width, height }, maximized: saved.maximized };
+}
+
+const grip = { width: 80, height: 40 };
+
+export function canGrab(areas: readonly Rect[], bounds: Rect): boolean {
+  return areas.some((area) => {
+    const width = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
+    const height = Math.min(bounds.y + grip.height, area.y + area.height) - Math.max(bounds.y, area.y);
+    return width >= grip.width && height >= grip.height / 2;
+  });
+}
+
+export function writeJson(file: string, value: unknown): void {
+  const next = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(next, JSON.stringify(value));
+    replaceFile(next, file);
+  } catch {
+    fs.rmSync(next, { force: true });
+  }
+}
+
 const WindowFile = WindowState.partial().extend({ autostartSet: z.boolean().optional(), closeNoticeShown: z.boolean().optional(), restartHidden: z.boolean().optional() });
 
 export type WindowFile = z.infer<typeof WindowFile>;
@@ -43,7 +70,7 @@ export function readWindowState(file: string): WindowState | null {
 }
 
 export function updateWindowFile(file: string, change: WindowFile): void {
-  fs.writeFileSync(file, JSON.stringify({ ...readWindowFile(file), ...change }));
+  writeJson(file, { ...readWindowFile(file), ...change });
 }
 
 export const startsHidden = (argv: readonly string[], file: WindowFile): boolean => argv.includes('--hidden') || file.restartHidden === true;

@@ -81,8 +81,9 @@ export function firstChange(rows: readonly PlanRow[], initial: readonly { sha: s
   return index === -1 ? null : index;
 }
 
-export function changeOf(rows: readonly PlanRow[], initial: readonly { sha: string }[]) {
-  const from = firstChange(rows, initial);
+export function changeOf(rows: readonly PlanRow[], initial: readonly { sha: string }[], merges = 0) {
+  const first = firstChange(rows, initial);
+  const from = first !== null && merges > 0 ? 0 : first;
   const touched = from === null ? [] : rows.slice(from);
   return {
     from,

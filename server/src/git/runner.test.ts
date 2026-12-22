@@ -28,7 +28,7 @@ beforeAll(() => {
   );
 });
 
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+afterAll(() => fs.promises.rm(tmp, { recursive: true, force: true }));
 
 const slow = (log: string, id: string, ms: number, mark = ''): string[] => ['-c', `alias.slow=!'${slash(process.execPath)}' '${slash(script)}' '${slash(log)}' ${id} ${ms} ${mark}`, 'slow'];
 
@@ -74,7 +74,7 @@ test('100 reads at once run at most 6 git processes, and at most 3 in one folder
   expect(most.get('all')).toBeLessThanOrEqual(6);
   expect(most.get('all')).toBeGreaterThan(3);
   for (const folder of ['0', '1', '2', '3']) expect(most.get(folder)).toBeLessThanOrEqual(3);
-}, 120_000);
+});
 
 test('a read over its time limit stops with its child processes and says timeout', async () => {
   const lane = createLane();
@@ -85,7 +85,7 @@ test('a read over its time limit stops with its child processes and says timeout
   expect(await running.done).toMatchObject({ ok: false, reason: 'timeout' });
   expect(Date.now() - started).toBeLessThan(12_000);
   await vi.waitFor(() => expect(processesWith(mark)).toBe(0), { timeout: 8000, interval: 500 });
-}, 60_000);
+});
 
 test('when 64 reads wait for one folder, the oldest background read gives busy', async () => {
   const lane = createLane();
@@ -100,7 +100,7 @@ test('when 64 reads wait for one folder, the oldest background read gives busy',
   expect((await Promise.all(waits.slice(1).map((run) => run.done))).every((result) => !result.ok && result.reason === 'canceled')).toBe(true);
   await Promise.all(held.map((run) => run.done));
   expect(lane.counts()).toEqual({ running: 0, waiting: 0 });
-}, 60_000);
+});
 
 test('a read gives git no GIT_ variable of the caller, and no prompt, no optional lock, no sign-in window, and English text', async () => {
   const before = { GIT_DIR: process.env.GIT_DIR, GIT_HARNESS_LEAK: process.env.GIT_HARNESS_LEAK };

@@ -2,6 +2,7 @@ import { startsWord } from '@harness/protocol/search';
 
 const before = 110;
 const after = 190;
+const measured = 200;
 
 type Span = [number, number];
 
@@ -29,7 +30,14 @@ const lowSurrogate = (text: string, at: number): boolean => /[\uDC00-\uDFFF]/.te
 export function snippetOf(raw: string, terms: readonly string[], stems: readonly string[] = []): { text: string; marks: Span[] } {
   const text = raw.replace(/\s+/g, ' ').trim();
   const spans = spansOf(text, terms, stems);
-  const first = spans[0] ?? [0, 0];
+  const near = spans.slice(0, measured);
+  const first = near.reduce<{ span: Span; terms: number }>(
+    (best, span) => {
+      const terms = new Set(near.filter(([from, to]) => from >= span[0] && to <= span[1] + after).map(([from, to]) => text.slice(from, to).toLowerCase())).size;
+      return terms > best.terms ? { span, terms } : best;
+    },
+    { span: [0, 0], terms: 0 },
+  ).span;
   const cutStart = Math.max(0, first[0] - before);
   const cutEnd = Math.min(text.length, first[1] + after);
   const start = cutStart > 0 && lowSurrogate(text, cutStart) ? cutStart - 1 : cutStart;

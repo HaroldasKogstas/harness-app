@@ -2,6 +2,8 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent
 import { showCommit } from './CommitList.tsx';
 import { commandApplies, registerCommand, runRegistered } from './commands.ts';
 import type { RegionProps } from './Page.tsx';
+import { keepLast } from './kept.ts';
+import { filterMemory } from './sidebar/filter.ts';
 import { SidebarIcon, type HostMark, type SidebarIconName } from './sidebar/icons.tsx';
 import { hostOf } from './refLabels.tsx';
 import { applyStash, dropStashes, renameStash, stashMenu } from './stash/actions.tsx';
@@ -59,19 +61,25 @@ function pointOf(row: Row): { sha: string; time: number } | null {
 }
 
 export function GitSidebar(region: RegionProps) {
-  if (region.page.repo === null) return <p className="m-auto p-3 text-center text-faint">No Repo is open</p>;
+  const tabs = region.api.useData('tabs')?.tabs;
+  if (region.page.repo === null) return <p className="m-auto p-3 text-center text-faint">{tabs === undefined || (tabs.length > 0 && region.page.view !== 'open') ? '' : 'No Repo is open'}</p>;
   return <Sidebar key={region.page.repo} region={region} repo={region.page.repo} />;
 }
 
 function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
   const { api, page } = region;
-  const info = api.useData('repo', repo);
-  const refs = api.useData('refs', repo);
-  const stored = api.useData('view', repo);
+  const info = keepLast('repo', repo, api.useData('repo', repo));
+  const known = keepLast('refs', repo, api.useData('refs', repo));
+  const stored = keepLast('view', repo, api.useData('view', repo));
+  const refs = stored === undefined ? undefined : known;
   const settings: SidebarSettings = { branchSort: api.useSetting('branchSort'), remoteSort: api.useSetting('remoteBranchSort'), tagSort: api.useSetting('tagSort'), showWorktrees: api.useSetting('showWorktrees') };
   const [local, setLocal] = useState<Partial<View>>({});
   const view: View = { ...defaultView, ...(stored ?? {}), ...local };
-  const [filter, setFilter] = useState(view.sidebar.filter);
+  const [filter, setFilterText] = useState(filterMemory.get(repo) ?? '');
+  const setFilter = (text: string): void => {
+    filterMemory.set(repo, text);
+    setFilterText(text);
+  };
   const query = useDeferredValue(filter);
   const [showAll, setShowAll] = useState<ReadonlySet<'tags' | 'stashes'>>(new Set());
   const [selected, setSelected] = useState<string[]>([]);
@@ -90,10 +98,28 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
   const live = useRef({ view, rows, selected, refs });
   live.current = { view, rows, selected, refs };
 
+  const inFlight = useRef(new Map<string, number>());
+  const latestStored = useRef(stored);
+  latestStored.current = stored;
+  const dropLocal = (done: (key: keyof View, value: unknown) => boolean): void =>
+    setLocal((old) => {
+      const kept = Object.entries(old).filter(([key, value]) => (inFlight.current.get(key) ?? 0) > 0 || !done(key as keyof View, value));
+      return kept.length === Object.keys(old).length ? old : Object.fromEntries(kept);
+    });
+  useEffect(() => dropLocal(() => true), [stored]);
+
   const patchView = (patch: Partial<View>): void => {
     live.current.view = { ...live.current.view, ...patch };
     setLocal((old) => ({ ...old, ...patch }));
-    void api.call('setView', { repo, patch });
+    const count = (by: number): void => {
+      for (const key of Object.keys(patch)) inFlight.current.set(key, (inFlight.current.get(key) ?? 0) + by);
+    };
+    count(1);
+    const settle = (): void => {
+      count(-1);
+      dropLocal((key, value) => JSON.stringify(latestStored.current?.[key]) === JSON.stringify(value));
+    };
+    api.call('setView', { repo, patch }).then(settle, settle);
   };
   const patchSidebar = (part: Partial<View['sidebar']>): void => patchView({ sidebar: { ...live.current.view.sidebar, ...part } });
 
@@ -108,12 +134,6 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
   useEffect(() => {
     if (refs != null) latest.set(repo, refs);
   }, [repo, refs]);
-
-  useEffect(() => {
-    if (filter === live.current.view.sidebar.filter) return;
-    const timer = setTimeout(() => patchSidebar({ filter }), 400);
-    return () => clearTimeout(timer);
-  }, [filter]);
 
   useEffect(() => {
     const key = selected[selected.length - 1];
@@ -178,6 +198,15 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
     anchor.current = row.key;
     setSelected([row.key]);
     if (point !== null) show(point.sha);
+  };
+
+  const act = (row: Row): void => {
+    if (row.type === 'worktree') {
+      if (!row.here && !row.worktree.missing) void openWorktree(row.worktree.path);
+    } else if (row.type === 'stash') applyStash(region, row.stash.sha);
+    else if (row.type === 'branch') void checkoutRef(region, row.ref, row.ref.startsWith('refs/remotes/') ? 'remote' : 'local');
+    else if (row.type === 'tag') void checkoutRef(region, row.ref, 'tag');
+    else if (row.type === 'submodule') void openSubmodule(region, row.submodule.path);
   };
 
   const region$ = (): HTMLElement | null => root.current?.closest<HTMLElement>('[data-git-region]') ?? null;
@@ -255,18 +284,20 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
     const element = region$();
     const onKey = (event: KeyboardEvent): void => {
       if (event.target instanceof HTMLInputElement || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End' || event.key === 'PageDown' || event.key === 'PageUp') {
         event.preventDefault();
+        const visible = Math.max(1, Math.floor((root.current?.querySelector('[role="tree"]')?.clientHeight ?? 0) / 22) - 1);
         if (event.key === 'Home') step(-Infinity);
         else if (event.key === 'End') step(Infinity);
+        else if (event.key === 'PageDown') step(visible);
+        else if (event.key === 'PageUp') step(-visible);
         else step(event.key === 'ArrowDown' ? 1 : -1);
       } else if (event.key === 'Enter') {
         const row = current();
         if (row === undefined) return;
         event.preventDefault();
-        if (row.type === 'branch') void checkoutRef(region, row.ref, row.ref.startsWith('refs/remotes/') ? 'remote' : 'local');
-        else if (row.type === 'tag') void checkoutRef(region, row.ref, 'tag');
-        else activate(row);
+        if (row.type === 'section' || row.type === 'folder' || row.type === 'more') activate(row);
+        else act(row);
       }
     };
     element?.addEventListener('keydown', onKey);
@@ -356,6 +387,7 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
             const head = info?.head.sha ?? null;
             if (page.view === 'commits' && head !== null) show(head);
             else region.setPage({ view: 'commits' });
+            root.current?.closest('[data-testid="git-page"]')?.querySelector<HTMLElement>('[data-git-region="Main view"]')?.focus();
           }}
         />
       </div>
@@ -420,13 +452,7 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
               onFold={() => {
                 if (foldable(row)) toggle(row);
               }}
-              onDoubleClick={() => {
-                if (row.type === 'worktree' && !row.here && !row.worktree.missing) void openWorktree(row.worktree.path);
-                else if (row.type === 'stash') applyStash(region, row.stash.sha);
-                else if (row.type === 'branch') void checkoutRef(region, row.ref, row.branch === null ? 'remote' : 'local');
-                else if (row.type === 'tag') void checkoutRef(region, row.ref, 'tag');
-                else if (row.type === 'submodule') void openSubmodule(region, row.submodule.path);
-              }}
+              onDoubleClick={() => act(row)}
               onMenu={(event) => {
                 const main = refs?.worktrees.find((worktree) => worktree.main && !worktree.missing)?.path ?? null;
                 const stashes = row.type === 'stash' && selected.includes(row.key) ? rows.flatMap((item) => (item.type === 'stash' && selected.includes(item.key) ? [item.stash.sha] : [])) : [];
@@ -589,6 +615,8 @@ function RowView({ row, host, view, selected, onClick, onDoubleClick, onMenu, on
       label = row.name;
       pattern = row.pattern;
       dim = hiddenBy(row.pattern.slice(0, -1));
+      strong = !row.open && row.current;
+      title = row.current ? `${row.name}\nIt holds the current branch.` : undefined;
       break;
     case 'branch': {
       const branch = row.branch;
@@ -650,7 +678,7 @@ function RowView({ row, host, view, selected, onClick, onDoubleClick, onMenu, on
       tail = (
         <>
           {!row.worktree.missing && (
-            <span className="max-w-[55%] flex-none truncate text-[11.5px] text-faint">
+            <span className="min-w-0 shrink-[100000] truncate text-[11.5px] text-faint">
               {row.worktree.branch ?? 'detached'}
               {row.worktree.sha !== null && <span className="ml-1.5 font-mono">{row.worktree.sha.slice(0, 7)}</span>}
             </span>
@@ -697,7 +725,7 @@ function RowView({ row, host, view, selected, onClick, onDoubleClick, onMenu, on
       <span className={`flex-none ${iconClass || 'text-muted'}`}>
         <SidebarIcon name={icon} />
       </span>
-      <span className={`min-w-0 flex-1 truncate ${strong ? 'font-bold' : ''}`}>{label}</span>
+      <span className={`min-w-0 flex-1 basis-auto truncate ${strong ? 'font-bold' : ''}`}>{label}</span>
       {tail}
       {pattern !== null && <GraphMarks pattern={pattern} view={view} onHide={onHide} onSolo={onSolo} />}
     </div>

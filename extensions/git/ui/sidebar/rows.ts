@@ -12,7 +12,7 @@ export type SectionId = 'worktrees' | 'pinned' | 'branches' | 'remotes' | 'tags'
 
 export type Row =
   | { type: 'section'; key: string; id: SectionId; title: string; count: number; open: boolean }
-  | { type: 'folder'; key: string; depth: number; name: string; pattern: string; open: boolean; remote: boolean }
+  | { type: 'folder'; key: string; depth: number; name: string; pattern: string; open: boolean; remote: boolean; current: boolean }
   | { type: 'branch'; key: string; depth: number; name: string; label: string; ref: string; sha: string; time: number; branch: Branch | null }
   | { type: 'tag'; key: string; depth: number; tag: Tag; ref: string }
   | { type: 'stash'; key: string; depth: number; stash: Stash }
@@ -67,6 +67,8 @@ export function buildTree(leaves: readonly Leaf[], sort: 'name' | 'date'): Folde
   return root;
 }
 
+const holdsHead = (folder: Folder): boolean => folder.leaves.some((leaf) => leaf.branch?.head === true) || folder.folders.some(holdsHead);
+
 export const matches = (text: string, query: string): boolean => query === '' || text.toLowerCase().includes(query);
 
 export function covers(patterns: readonly string[], ref: string): boolean {
@@ -105,7 +107,7 @@ export function sidebarRows(refs: RefsData, options: RowOptions): Row[] {
         const key = folderKey(prefix, `${root.path === '' ? '' : `${root.path}/`}${child.path}`);
         const isOpen = filtering || open.has(key);
         const at = out.length;
-        out.push({ type: 'folder', key, depth: level, name: child.name, pattern: pattern(child.path), open: isOpen, remote: false });
+        out.push({ type: 'folder', key, depth: level, name: child.name, pattern: pattern(child.path), open: isOpen, remote: false, current: holdsHead(child) });
         if (!isOpen) continue;
         walk(child, level + 1);
         if (filtering && out.length === at + 1) out.length = at;
@@ -167,7 +169,7 @@ export function sidebarRows(refs: RefsData, options: RowOptions): Row[] {
       const isOpen = filtering || open.has(key);
       const inner = isOpen ? tree(root, 'r', (path) => `refs/remotes/${remote.name}/${path}/*`, (leaf) => leaf.ref, 1, (leaf) => `${remote.name}/${leaf.name}`) : [];
       if (filtering && inner.length === 0 && !matches(remote.name, query)) continue;
-      body.push({ type: 'folder', key, depth: 0, name: remote.name, pattern: `refs/remotes/${remote.name}/*`, open: isOpen, remote: true });
+      body.push({ type: 'folder', key, depth: 0, name: remote.name, pattern: `refs/remotes/${remote.name}/*`, open: isOpen, remote: true, current: false });
       if (isOpen) body.push(...inner);
     }
     section('remotes', 'Remotes', refs.remotes.length, body);

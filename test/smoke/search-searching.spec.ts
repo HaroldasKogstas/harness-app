@@ -8,7 +8,7 @@ const fixtureId = '5ea4c000-0000-4000-8000-0000000000b1';
 
 type Held = Window & { holdSearch?: boolean; releaseSearch?(): void; sawSearching?: boolean };
 
-test('the Search page shows Searching with the spinner while an answer is late, never "No matches" or the old rows before the answer, then the near match or "No matches", and a fast answer never shows it', async () => {
+test('the Search page shows Searching with the spinner while an answer is late, keeps the old rows dimmed and never shows "No matches" before the answer, then the near match or "No matches", and a fast answer never shows it', async () => {
   const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
@@ -64,7 +64,8 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     const searching = page.getByTestId('searching');
     await expect(searching).toBeVisible();
     await expect(searching).toHaveText('Searching');
-    await expect(rows).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    await expect(page.getByTestId('search-results').getByRole('table')).toHaveAttribute('aria-busy', 'true');
     await expect(page.getByText('No matches')).toHaveCount(0);
     const spinner = searching.getByTestId('spinner');
     expect(await spinner.evaluate((element) => [getComputedStyle(element, '::before').animationName, getComputedStyle(element, '::after').backgroundColor])).toEqual(['live-halo', 'rgb(255, 90, 54)']);
@@ -82,7 +83,6 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     });
     await main.fill('quagga');
     await expect(searching).toBeVisible();
-    await expect(rows).toHaveCount(0);
     await expect(page.getByText('No matches')).toHaveCount(0);
     await page.evaluate(() => (window as Held).releaseSearch?.());
     await expect(page.getByText('No matches')).toBeVisible();
@@ -104,7 +104,7 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     });
     await page.getByRole('group', { name: 'Filters' }).getByRole('checkbox', { name: 'CLI' }).click();
     await expect(searching).toBeVisible();
-    await expect(rows).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
     await page.evaluate(() => (window as Held).releaseSearch?.());
     await expect(page.getByText('No matches')).toBeVisible();
 

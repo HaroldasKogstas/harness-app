@@ -93,8 +93,10 @@ export function createImports(options: ImportsOptions): Imports {
       const { facts } = await runJob({ op: 'inspect', file });
       return { ...facts, file, folder: facts.cwd !== null && isDrivePath(facts.cwd) && fs.existsSync(facts.cwd) ? facts.cwd : null, taken: taken(facts.sessionId) };
     },
-    async write({ file, folder, copy }, progress) {
-      if (!fs.existsSync(folder)) throw new Error(`The target folder is not on this PC: ${folder}`);
+    async write({ file, folder: typed, copy }, progress) {
+      if (!isDrivePath(typed.trim())) throw new Error(`Give the full path of the target folder with its drive letter, not "${typed.trim()}".`);
+      const folder = path.resolve(typed.trim());
+      if (fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() !== true) throw new Error(`The target folder is not on this PC: ${folder}`);
       const name = projectFolderName(folder);
       if (name.length > longFolder) throw new Error('Claude Code gives a folder with a path of more than 200 characters a hashed project folder name. Pick a folder with a shorter path.');
       const { facts, side = [] } = await runJob({ op: 'inspect', file });

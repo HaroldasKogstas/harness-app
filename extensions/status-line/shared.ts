@@ -12,6 +12,7 @@ export const usageViews: ReadonlyArray<{ id: UsageView; limit: string; name: str
 ];
 
 export const shared = defineShared({
+  about: { title: 'Status line', adds: 'Session, Git, Cost, Weekly, Words, and the other Modules in the status line, and Usage in the rail.' },
   data: {
     session: { scope: 'session', schema: z.object({ name: z.string().nullable(), folder: z.string().nullable() }).nullable() },
     git: {

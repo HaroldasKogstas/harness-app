@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, PeerAlert, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
 import { resetTime } from '@harness/extension-api';
-import definition, { builtInSoundsIn, harnessRow, soundsFor, tables } from './server.ts';
+import definition, { builtInSoundsIn, harnessRow, rowText, soundsFor, tables } from './server.ts';
 import { defaultFilters, muteForever, type Filters, type List } from './shared.ts';
 
 function memoryStore(): ExtensionStore {
@@ -125,6 +125,17 @@ test('a Prompt, a Permission that you allow, and a turn end make three events, a
   });
   const [row] = (await inbox.events()).list;
   expect(row).toMatchObject({ sessionId: 's1', project: { name: 'motor', path: 'P:/motor' }, name: 'Fix the parser', state: { state: 'idle' } });
+});
+
+test('with two open Permissions of one Session, the answer closes the row of the one that you answered', async () => {
+  const inbox = await setup();
+  await inbox.emit(
+    { type: 'wait', sessionId: 's1', at: T + 1, kind: 'permission', text: 'Bash: git push', target: 'toolu_1' },
+    { type: 'wait', sessionId: 's1', at: T + 2, kind: 'permission', text: 'Bash: npm publish', target: 'toolu_2' },
+    { type: 'wait-end', sessionId: 's1', at: T + 3, outcome: 'Allowed', target: 'toolu_2' },
+  );
+
+  expect((await inbox.events()).waiting.map((row) => row.text)).toEqual(['Bash: git push']);
 });
 
 test('the Waiting for you block holds the open waits and errors oldest first, and the list below is newest first', async () => {
@@ -790,4 +801,32 @@ test('a Session in view counts as seen for an Alert only after an input in a Har
     ['Done.', false],
     ['Done again.', true],
   ]);
+});
+
+test('a forecast makes one event for its Limit window also when the reset time moves by some milliseconds, and a start removes the extra events of an older build', async () => {
+  const store = memoryStore();
+  const resets = Math.ceil((Date.now() + 60 * 60 * 1000) / 60_000) * 60_000;
+  const older = async (key: string): Promise<void> => store.run("INSERT INTO ext_inbox_events (kind, session_id, at, text, event_key) VALUES ('forecast', NULL, ?, 'Weekly limit', ?)", [Date.now() - 1000, key]);
+  await older(`forecast:seven_day:${resets + 25}`);
+  await older(`forecast:seven_day:${resets - 448}`);
+  await older(`forecast:five_hour:${resets + 25}`);
+  const inbox = await setup({ store });
+  const forecast = { percentAtReset: 130, reachesAt: resets - 30 * 60 * 1000 };
+  await inbox.reading({ limit: 'seven_day', name: 'Weekly limit', percent: 70, resetsAt: resets + 625, asOf: T, source: 'rate-limit-event', forecast });
+  await inbox.reading({ limit: 'seven_day', name: 'Weekly limit', percent: 71, resetsAt: resets - 312, asOf: T, source: 'rate-limit-event', forecast });
+  const rows = await store.all<{ event_key: string }>('SELECT event_key FROM ext_inbox_events ORDER BY id');
+  expect(rows.map((row) => row.event_key)).toEqual([`forecast:seven_day:${resets}`, `forecast:five_hour:${resets}`]);
+});
+
+test('a row text has no Markdown marks, keeps a command as typed, shows the Prompt of a turn with no reply text, and names no old day as today', () => {
+  const at = new Date(2026, 4, 11, 9).getTime();
+  const later = new Date(2026, 4, 14, 9).getTime();
+  expect(rowText('finished', '**Done.** See `a.ts`. · 1 task runs', at, 'Go.', at)).toBe('Done. See a.ts. · 1 task runs');
+  expect(rowText('finished', 'Finished · 2 tasks run', at, '**Fix** the build', at)).toBe('Finished: Fix the build · 2 tasks run');
+  expect(rowText('finished', '```', at, undefined, at)).toBe('Finished');
+  expect(rowText('permission', 'Bash: rm **/a_b_c/*.log', at, undefined, at)).toBe('Bash: rm **/a_b_c/*.log');
+  expect(rowText('error', '[ede_diagnostic] result_type=user stop_reason=null', at, undefined, at)).toBe('The Engine stopped the turn and gave no reason.');
+  expect(rowText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, at)).toBe('Weekly limit reached · resets today 14:05');
+  expect(rowText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, later)).toBe('Weekly limit reached · resets 14:05');
+  expect(rowText('forecast', 'Weekly limit: at this pace you reach it tomorrow 02:20', at, undefined, later)).toBe('Weekly limit: at this pace you reach it 12 May 02:20');
 });

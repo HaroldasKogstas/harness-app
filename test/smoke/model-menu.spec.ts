@@ -54,11 +54,12 @@ test('the model menu shows the newest model of each family, More models opens th
     await expect(page.getByTestId('chat-column').getByTestId('reply')).toHaveText('mpor', { timeout: 15000 });
 
     await chip.click();
-    await expect(models.getByRole('option')).toHaveText(['Fable 5.2Most capable for your hardest and longest-running tasks', 'Opus 5.5Best for everyday, complex tasks', 'Sonnet 5.5Efficient for routine tasks', 'Haiku 5.5Fastest for quick answers', 'More models▸', 'Other…']);
+    await expect(models.getByRole('option').filter({ hasText: /tasks$|answers$|^More models|^Other/ })).toHaveText(['Fable 5.2Most capable for your hardest and longest-running tasks', 'Opus 5.6Best for everyday, complex tasks', 'Sonnet 5.6Efficient for routine tasks', 'Haiku 5.5Fastest for quick answers', /^More models/, 'Other…']);
+    await expect(models.getByRole('option', { selected: true })).toHaveAccessibleName('Opus 5.5');
     await expectItemsVisible(menu, 'Model menu in the chat view');
     await page.screenshot({ path: path.join(shots, 'b8-model-menu.png') });
-    await models.getByRole('option', { name: /^More models/ }).click();
-    await expect(models.getByRole('option', { name: 'Haiku 4.5' })).toBeVisible();
+    await expect(models.getByRole('option', { name: /^More models/ })).toHaveAttribute('aria-expanded', 'true');
+    await models.getByRole('option', { name: 'Haiku 4.5' }).scrollIntoViewIfNeeded();
     await expectItemsVisible(menu, 'Model menu with More models in the chat view');
     await page.screenshot({ path: path.join(shots, 'b8-model-menu-more.png') });
     await models.getByRole('option', { name: 'Fable 5.1' }).click();

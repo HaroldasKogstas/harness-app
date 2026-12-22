@@ -98,7 +98,11 @@ export function SaveWindowDialog({
             <label htmlFor="window-preset-name" className="w-[96px] flex-none text-muted">
               Name
             </label>
-            <input id="window-preset-name" aria-label="Name" value={name} autoFocus spellCheck={false} onChange={(event) => setName(event.target.value)} disabled={busy} readOnly={fixedName} className="field min-w-0 flex-1" />
+            {fixedName ? (
+              <span className="min-w-0 flex-1 truncate">{name}</span>
+            ) : (
+              <input id="window-preset-name" aria-label="Name" value={name} autoFocus spellCheck={false} onFocus={(event) => event.target.select()} onChange={(event) => setName(event.target.value)} disabled={busy} className="field min-w-0 flex-1" />
+            )}
           </div>
           {same !== undefined && (
             <p role="status" className="text-acc2">

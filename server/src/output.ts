@@ -35,6 +35,7 @@ export function outputOf(message: unknown): Body[] {
   const raw = record(message);
   if (raw.type === 'result') return [{ kind: 'end' }];
   if (raw.type === 'system' && raw.subtype === 'session_state_changed' && raw.state === 'running') return [{ kind: 'running' }];
+  if (raw.type === 'system' && raw.subtype === 'status') return [{ kind: 'compacting', open: raw.status === 'compacting' }];
   if (raw.type === 'system' && raw.subtype === 'thinking_tokens' && typeof raw.estimated_tokens_delta === 'number' && raw.estimated_tokens_delta > 0) return [{ kind: 'estimate', tokens: raw.estimated_tokens_delta }];
   if (raw.parent_tool_use_id !== null && raw.parent_tool_use_id !== undefined) return [];
   if (raw.type === 'stream_event') return streamOf(record(raw.event));

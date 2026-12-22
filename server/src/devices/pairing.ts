@@ -104,8 +104,8 @@ export function createPairing(options: { self: () => DeviceCard; trust: Pick<Tru
       offer.nonces.delete(nonce);
       if (until === undefined || until <= now()) return refuse(403, 'The pairing start is unknown or too old.');
       const self = options.self();
-      if (device.deviceId === self.deviceId) return refuse(400, 'A device cannot pair with itself.');
-      if (publicKeyOf(device.publicKey) === null) return refuse(400, 'The key of the device has a wrong form.');
+      if (device.deviceId === self.deviceId) return refuse(400, 'A Device cannot pair with itself.');
+      if (publicKeyOf(device.publicKey) === null) return refuse(400, 'The key of the Device has a wrong form.');
       if (device.kind !== offer.kind) return refuse(409, `This offer is for a ${offer.kind === 'pc' ? 'PC' : 'phone'}.`);
       if (device.kind === 'pc' && device.origin === null) return refuse(400, 'A PC must give its address.');
       const key = pairKey(offer.code, nonce);
@@ -150,11 +150,11 @@ export async function limitedText(response: Response, limit: number): Promise<st
 
 async function readAnswer(response: Response): Promise<unknown> {
   const text = await limitedText(response, answerLimit);
-  if (text === null) throw new Error('The other device sent too much data.');
+  if (text === null) throw new Error('The other Device sent too much data.');
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error('The other device sent an answer with a wrong form.');
+    throw new Error('The other Device sent an answer with a wrong form.');
   }
 }
 

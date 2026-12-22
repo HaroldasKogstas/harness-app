@@ -40,7 +40,7 @@ export function StashButton(props: RegionProps) {
               { id: 'stash-save', label: 'Save stash…', hint: `${api.name}.stash-save`, ...(off === undefined ? {} : { off }), run: () => openSaveStash(props, null) },
               { id: 'stash-snapshot', label: 'Save snapshot…', ...(off === undefined ? {} : { off }), run: () => openSaveStash(props, null, true) },
             ],
-            newest.length === 0 ? [{ id: 'none', label: 'No Git stashes', off: 'This Repo has no Git stashes.' }] : newest,
+            newest.length === 0 ? [{ id: 'none', label: 'No Git stashes', off: 'This Repo has no Git stashes.' }] : [{ id: 'apply', label: 'Apply a Stash', heading: true }, ...newest],
           ],
         });
       }}

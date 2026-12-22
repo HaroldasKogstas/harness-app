@@ -242,14 +242,22 @@ function useFileMenu(region: RegionProps, target: Target, onTree: (file: string)
   const top = repoPathOf(api, page.repo);
   const menu = (file: Changed, at: { x: number; y: number }): void => api.openMenu({ label: 'File menu', at, groups: commitFileMenu({ region, top }, specOf(target), file, onTree) });
   const folderMenu = (folder: string, _files: Changed[], at: { x: number; y: number }): void => api.openMenu({ label: 'Folder menu', at, groups: folderEntries({ region, top }, folder, revOf(target)) });
-  const lineMenu = (file: Changed) => (line: number | null, at: { x: number; y: number }) => pathMenu(region, top, file, at, [[{ id: 'copy-patch', label: 'Copy as patch', run: () => copyPatch(region, { spec: specOf(target), paths: [file.path] }) }], ...(file.status === 'D' ? [] : lineHistoryMenu(region, file.path, revOf(target), line, at))], line);
+  const lineMenu = (file: Changed) => (line: number | null, at: { x: number; y: number }, extra: MenuEntry[][] = []) => pathMenu(region, top, file, at, [[...extra.flat(), { id: 'copy-patch', label: 'Copy the File as a Patch', run: () => copyPatch(region, { spec: specOf(target), paths: [file.path] }) }], ...(file.status === 'D' ? [] : lineHistoryMenu(region, file.path, revOf(target), line, at))], line);
   return { menu, folderMenu, lineMenu };
+}
+
+const localSpec = (spec: Spec): boolean => spec.kind === 'worktree' || spec.kind === 'index' || spec.kind === 'commit-to-worktree';
+
+function useLocalVersion({ api, page }: RegionProps, spec: Spec): number {
+  const version = api.useData('status', page.repo)?.version ?? 0;
+  return localSpec(spec) ? version : 0;
 }
 
 function useChangedFiles(region: RegionProps, spec: Spec, first?: { files: Changed[]; more: number }) {
   const { api, page } = region;
   const repo = page.repo ?? '';
-  const key = JSON.stringify([repo, spec]);
+  const place = JSON.stringify([repo, spec]);
+  const key = `${place}${useLocalVersion(region, spec)}`;
   const [state, setState] = useState<{ key: string; files: Changed[] | null; error: string | null }>({ key: '', files: null, error: null });
   const ready = first !== undefined && first.more === 0;
   useEffect(() => {
@@ -264,8 +272,10 @@ function useChangedFiles(region: RegionProps, spec: Spec, first?: { files: Chang
     };
   }, [key, ready]);
   if (ready) return { files: first.files, error: null };
-  return state.key === key ? state : { files: null, error: null };
+  return state.key.startsWith(place) ? state : { files: null, error: null };
 }
+
+const lateMs = 250;
 
 function CommitTab({ region, target, onTree }: { region: RegionProps; target: Target; onTree(file: string): void }) {
   const { api, page } = region;
@@ -281,8 +291,9 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
   const marks = api.useData('marks', page.repo);
   const highlightOf = (person: string): Highlight | null =>
     page.repo === null ? null : { color: marks?.authors[person], set: (color) => void api.call('setMarks', { repo, authors: authorMarks(marks?.authors ?? {}, person, color) }) };
+  const refsVersion = api.useData('repo', page.repo)?.versions.refs ?? 0;
+  useEffect(() => setAllOpen(null), [repo, sha]);
   useEffect(() => {
-    setAllOpen(null);
     if (sha === null) return;
     let live = true;
     api.call('commitDetails', { repo, sha }).then(
@@ -292,12 +303,19 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
     return () => {
       live = false;
     };
+  }, [repo, sha, refsVersion]);
+  const last = useRef<{ repo: string; shown: ReactNode } | null>(null);
+  const [late, setLate] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(sha), lateMs);
+    return () => clearTimeout(timer);
   }, [repo, sha]);
   const details = state.sha === sha ? state.details : null;
   const spec = specOf(target);
   const listed = useChangedFiles(region, spec, details === null || spec.kind === 'stash' ? undefined : { files: details.files, more: details.moreFiles });
+  const version = useLocalVersion(region, spec);
   if (state.sha === sha && state.error !== null) return <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{state.error}</p>;
-  if (sha !== null && details === null) return <api.Wait text="Loading the commit…" className="px-3 py-2" />;
+  if (sha !== null && details === null) return late !== sha && last.current?.repo === repo ? last.current.shown : <api.Wait text="Loading the commit…" className="px-3 py-2" />;
   const files = listed.files;
   const head = (
     <div className="px-4 pt-3">
@@ -383,8 +401,9 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
       </div>
     );
   }
-  return (
+  const shown = (
     <FileList
+      key={JSON.stringify(spec)}
       api={api}
       label="Changed files"
       files={files}
@@ -395,7 +414,7 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
       onFolderMenu={menus.folderMenu}
       onOpen={(file) => api.openPath(fullPath(top, file.path))}
       onSpace={(file) => openLargeFile({ spec, file })}
-      diff={{ repo, spec, options, lineMenu: menus.lineMenu }}
+      diff={{ repo, spec, options, version, lineMenu: menus.lineMenu }}
       head={head}
       startOpen={false}
       allOpen={allOpen}
@@ -403,6 +422,8 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
       testId="commit-files"
     />
   );
+  last.current = { repo, shown };
+  return shown;
 }
 
 const detailsFilesPane: Pane = { key: 'details.files', label: 'Width of the file list', sized: 'first', unit: 'px', initial: 300, least: 200, restLeast: 240 };
@@ -419,6 +440,7 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
   const [selected, setSelected] = useState<string | null>(null);
   const menus = useFileMenu(region, target, onTree ?? (() => {}));
   const listed = useChangedFiles(region, spec);
+  const version = useLocalVersion(region, spec);
   const box = useRef<HTMLDivElement>(null);
   const filterBox = useRef<HTMLInputElement>(null);
   useFindCommand(box, filterBox);
@@ -445,7 +467,7 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
         onFolderMenu={menus.folderMenu}
         onOpen={(file) => api.openPath(fullPath(top, file.path))}
         onSpace={(file) => openLargeFile({ spec, file })}
-        {...(combined ? { diff: { repo, spec, options, lineMenu: menus.lineMenu } } : {})}
+        {...(combined ? { diff: { repo, spec, options, version, lineMenu: menus.lineMenu } } : {})}
         empty={filter === '' ? 'No changed files' : 'No file fits the filter'}
         className="flex-1"
         testId="changes-files"
@@ -483,8 +505,8 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
               <DiffToolbar api={api} options={options}>
                 {chosen !== null && <DiffTitle path={chosen.path} />}
               </DiffToolbar>
-              <div className="min-h-0 flex-1 overflow-auto">
-                {chosen === null ? files !== null && <p className="px-3 py-2 text-[12.5px] text-faint">No file</p> : <FileDiffView api={api} repo={repo} spec={spec} file={chosen} options={options} lineMenu={menus.lineMenu(chosen)} />}
+              <div key={chosen?.path} className="min-h-0 flex-1 overflow-auto">
+                {chosen === null ? files !== null && <p className="px-3 py-2 text-[12.5px] text-faint">No file</p> : <FileDiffView api={api} repo={repo} spec={spec} file={chosen} options={options} version={version} lineMenu={menus.lineMenu(chosen)} />}
               </div>
             </>
           }
@@ -545,10 +567,35 @@ function DetailsBody({ region, target }: { region: RegionProps; target: Target }
   );
 }
 
+const burstMs = 150;
+const restMs = 100;
+
+function useSettled(repo: string | null, target: Target | null): Target | null {
+  const key = JSON.stringify([repo, target]);
+  const moved = useRef({ key, at: 0 });
+  const settled = useRef({ key, repo, target });
+  const [, setRound] = useState(0);
+  if (moved.current.key !== key) {
+    const quick = Date.now() - moved.current.at < burstMs;
+    moved.current = { key, at: Date.now() };
+    if (!quick || settled.current.repo !== repo || settled.current.target === null || target === null) settled.current = { key, repo, target };
+  }
+  useEffect(() => {
+    if (settled.current.key === key) return;
+    const timer = setTimeout(() => {
+      settled.current = { key, repo, target };
+      setRound((round) => round + 1);
+    }, restMs);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return settled.current.target;
+}
+
 export function Details(region: RegionProps) {
   const head = region.api.useData('repo', region.page.repo)?.head.sha;
   const compared = useCompared();
   const target = targetOf(region.page, head, region.api.useData('refs', region.page.repo)?.stashes);
+  const settled = useSettled(region.page.repo, target);
   const comparing = useRef(false);
   useEffect(() => {
     if (target?.kind === 'local') comparing.current = true;
@@ -560,5 +607,5 @@ export function Details(region: RegionProps) {
   });
   if (region.page.commits.length > 2) return <p className="m-auto p-3 text-center text-[12.5px] text-muted">{`${region.page.commits.length.toLocaleString('en-US')} commits selected`}</p>;
   if (region.page.repo === null || target === null) return <p className="m-auto p-3 text-center text-[12.5px] text-faint">Select a commit to see its details</p>;
-  return <DetailsBody region={region} target={target} />;
+  return <DetailsBody region={region} target={settled ?? target} />;
 }

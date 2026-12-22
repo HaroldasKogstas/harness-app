@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { CommandHandlers, CommandLink, CommandSpec, RunningCommand } from './host-link.ts';
-import { createShells, type ShellMessage, type ShellRows } from './shells.ts';
+import { createShells, shellKept, type ShellMessage, type ShellRows } from './shells.ts';
 
 function fakeLink() {
   const runs = new Map<string, { spec: CommandSpec; handlers: CommandHandlers; killed: boolean }>();
@@ -47,6 +47,22 @@ test('a ! command runs in the shell in the folder of the Session, its output str
   expect(done).toEqual([['s1', [{ text: '<bash-input>echo hi</bash-input>', query: false }, { text: '<bash-stdout>hi</bash-stdout><bash-stderr>warn</bash-stderr>', query: true }]]]);
   expect(shells.all()).toEqual({});
   expect(shells.running('s1')).toBe(false);
+});
+
+test('a command with a very long output keeps the start and the end of it, in the live row and in the message to the Engine, and the window gets few updates', () => {
+  const { shells, done, changes, only } = setup();
+  shells.start('s1', 'npm test', 'C:\\work');
+  const lines = Array.from({ length: 20_000 }, (_, index) => `line ${index}\n`);
+  for (const line of lines) only()?.handlers.output('stdout', line);
+  const whole = lines.join('');
+
+  const row = shells.all().s1?.[0]?.output ?? '';
+  expect(row.startsWith(whole.slice(0, shellKept))).toBe(true);
+  expect(row.endsWith(whole.slice(-shellKept))).toBe(true);
+  expect(row).toContain(`… ${(whole.length - 2 * shellKept).toLocaleString('en-US')} characters left out …`);
+  only()?.handlers.exit(0, null);
+  expect(done[0]?.[1][1]?.text.length).toBeLessThan(2 * shellKept + 200);
+  expect(changes.length).toBeLessThan(200);
 });
 
 test('with respondToBashCommands false, and after Esc, the output goes to the Engine with no reply', () => {

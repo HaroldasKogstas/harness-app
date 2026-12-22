@@ -1,12 +1,39 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap, type KeyRow } from '@harness/protocol/keys';
+import { Dialog } from './Dialog.tsx';
 import { KeyMap } from './keys.tsx';
 import { SessionInfo, SessionMenu } from './SessionMenu.tsx';
 
 afterEach(cleanup);
 
 const withClose = (keys: KeyRow['keys']): KeyRow[] => keyMap.map((row) => (row.action === 'menu.close' ? { ...row, keys } : row));
+
+test('a dialog that opens from a menu gives the focus back to the part that had it before the menu', () => {
+  const Parts = () => {
+    const [shown, setShown] = useState<'menu' | 'dialog' | null>(null);
+    return (
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <input aria-label="Opener" onContextMenu={() => setShown('menu')} />
+        {shown === 'menu' && <SessionMenu groups={[[{ id: 'info', label: 'Info', run: () => (setShown('dialog'), null) }]]} at={{ x: 0, y: 0 }} onClose={() => setShown((now) => (now === 'menu' ? null : now))} />}
+        {shown === 'dialog' && (
+          <Dialog title="Facts" onClose={() => setShown(null)}>
+            <button type="button">Fine</button>
+          </Dialog>
+        )}
+      </KeyMap>
+    );
+  };
+  render(<Parts />);
+  const opener = screen.getByRole('textbox', { name: 'Opener' });
+  opener.focus();
+  fireEvent.contextMenu(opener);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Info' }));
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Fine' }), { key: 'Escape', code: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
 
 test('the menu.close row of the key map closes the Session menu, and a click outside closes it too', () => {
   const onClose = vi.fn();
@@ -126,4 +153,24 @@ test('Info shows a wait for the words and the size while they load', async () =>
   );
   expect(await screen.findByText('Counting the words…')).toBeTruthy();
   expect(await screen.findByText('Reading the size…')).toBeTruthy();
+});
+
+test('an entry that asks a question hides the menu, so that the menu does not cover the question', async () => {
+  let answer: () => void = () => {};
+  const asked = new Promise<null>((resolve) => (answer = () => resolve(null)));
+  const onClose = vi.fn();
+  const at = { x: 10, y: 10 };
+  const menu = (dialog: boolean) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <SessionMenu groups={[[{ id: 'ask', label: 'Ask', run: () => asked }]]} at={at} onClose={onClose} />
+      {dialog && <Dialog title="Sure?" onClose={() => {}}>Text</Dialog>}
+    </KeyMap>
+  );
+  const { rerender } = render(menu(false));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Ask' }));
+  expect(screen.getByRole('menu')).toBeTruthy();
+  rerender(menu(true));
+  expect(screen.queryByRole('menu')).toBeNull();
+  await act(async () => answer());
+  expect(onClose).toHaveBeenCalled();
 });

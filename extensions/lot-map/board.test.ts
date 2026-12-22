@@ -24,8 +24,8 @@ test('classify puts each tool on its station, and a label holds a name, never co
   expect(classify('mcp__memory__read_record', { id: 12, query: 'x' })).toEqual({ station: 'memory', label: 'read record #12' });
   expect(classify('mcp__github__get_me', {})).toEqual({ station: 'web', label: 'github: get me' });
   expect(classify('SomeTool', {})).toEqual({ station: 'shell', label: 'SomeTool' });
-  expect(shortModel('claude-opus-4-5-20251101')).toBe('opus 4.5');
-  expect(shortModel('claude-sonnet-4-20250514')).toBe('sonnet 4');
+  expect(shortModel('claude-opus-4-5-20251101')).toBe('Opus 4.5');
+  expect(shortModel('claude-sonnet-4-20250514')).toBe('Sonnet 4');
 });
 
 test('the board of a transcript counts each station, marks errors and refusals, the model switch, the subagent, and the answer', () => {
@@ -42,9 +42,9 @@ test('the board of a transcript counts each station, marks errors and refusals, 
   expect(byId('t-bash')?.status).toBe('err');
   expect(byId('t-web')?.status).toBe('block');
   expect(byId('t-grep')).toMatchObject({ station: 'files', from: 'agents', agentId: 'k1', status: 'ok' });
-  expect(byId('a2:switch')).toMatchObject({ station: 'model', mark: 'switch', label: 'opus 4.5 → sonnet 4.5' });
+  expect(byId('a2:switch')).toMatchObject({ station: 'model', mark: 'switch', label: 'Opus 4.5 → Sonnet 4.5' });
   expect(byId('a3:done')).toMatchObject({ station: 'you', mark: 'done', label: 'answer ready' });
-  expect(byId('r4:model')).toMatchObject({ station: 'model', status: 'ok', label: 'sonnet 4.5 · step 3', startedAt: start + 20000, endedAt: start + 22000 });
+  expect(byId('r4:model')).toMatchObject({ station: 'model', status: 'ok', label: 'Sonnet 4.5 · step 3', startedAt: start + 20000, endedAt: start + 22000 });
   expect(board.entries.filter((entry) => entry.status === 'run')).toEqual([]);
 });
 
@@ -120,4 +120,30 @@ test('a subagent that ends with a tool call, whose last tool result lands a few 
   const board = boardOf(live, null);
   expect(board.entries.filter((entry) => entry.status === 'run' && entry.agentId === 'h')).toEqual([]);
   expect(board.agents).toEqual([]);
+});
+
+test('a running step names the model that the Session uses now, not the model of the last reply, and a step of a subagent names the model of that subagent', () => {
+  const at = (second: number): string => new Date(start + second * 1000).toISOString();
+  const state = newBoard();
+  applyLine(state, { uuid: 'm1', parent: null, type: 'assistant', kind: 'reply', timestamp: at(1), messageId: 'x1', model: 'claude-opus-4-5', content: [], stopReason: 'end_turn' });
+  applyLine(state, { uuid: 'm2', parent: null, type: 'user', kind: 'prompt', timestamp: at(2), content: 'Go on' });
+  applyLine(state, { uuid: 's1', parent: null, type: 'assistant', kind: 'reply', timestamp: at(3), messageId: 'y1', model: 'claude-haiku-4-5', content: [{ type: 'tool_use', id: 'r', name: 'Read', input: {} }], stopReason: 'tool_use' }, 'k1');
+  applyLine(state, { uuid: 's2', parent: null, type: 'user', kind: 'tool-result', timestamp: at(4), content: [{ type: 'tool_result', tool_use_id: 'r', content: 'x' }] }, 'k1');
+  const running = (name: string | null): string[] => boardOf(state, null, name).entries.filter((entry) => entry.status === 'run').map((entry) => entry.label);
+
+  expect(running('Sonnet 4.5')).toEqual(['Sonnet 4.5 · step 2', 'Haiku 4.5 · step 2 · subagent']);
+  expect(running(null)).toEqual(['step 2', 'Haiku 4.5 · step 2 · subagent']);
+});
+
+test('a step runs until its message ends, so the Map does not say that nothing runs while the model writes after its thinking', () => {
+  const at = (second: number): string => new Date(start + second * 1000).toISOString();
+  const state = newBoard();
+  const part = { parent: null, type: 'assistant', kind: 'reply', messageId: 'x1', model: 'claude-opus-4-5' } as const;
+  applyLine(state, { uuid: 'p1', parent: null, type: 'user', kind: 'prompt', timestamp: at(1), content: 'Go' });
+  applyLine(state, { ...part, uuid: 'm1', timestamp: at(5), content: [{ type: 'thinking', thinking: '' }], stopReason: null });
+  const steps = () => boardOf(state, null, 'Opus 4.5').entries.filter((entry) => entry.station === 'model').map((entry) => [entry.label, entry.status, (entry.endedAt ?? 0) - entry.startedAt]);
+  expect(steps()).toEqual([['Opus 4.5 · step 1', 'run', -start - 1000]]);
+  applyLine(state, { ...part, uuid: 'm2', timestamp: at(30), content: [{ type: 'text', text: 'Done.' }], stopReason: 'end_turn' });
+  expect(steps()).toEqual([['Opus 4.5 · step 1', 'ok', 29_000]]);
+  expect(state.board.counts.model).toBe(1);
 });

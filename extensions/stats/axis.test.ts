@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fullLabel, needsYear, sharedStarts, slotsOf, tickLabel, ticksOf } from './axis.ts';
+import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
 
 const day = (date: string): number => new Date(`${date}T00:00:00`).getTime();
 
@@ -11,16 +11,14 @@ test('the slots run from the range start, or from the first bucket for all time,
   expect(slotsOf([day('2026-11-02')], { from: day('2026-11-01'), to: day('2026-11-14') }, 'week')).toEqual([day('2026-10-26'), day('2026-11-02'), day('2026-11-09')]);
 });
 
-test('with all time and the same Per, the Usage chart and the Words chart start at the first day of the data of both, also when one chart has no data on that day', () => {
+test('two charts that get the first day of each other have the same slots, also when one chart has no data on that day', () => {
   const usage = [day('2026-07-13'), day('2026-07-20')];
   const words = [day('2026-07-12'), day('2026-07-19')];
   const range = { from: 0, to: day('2026-07-22') };
-  const usageSlots = slotsOf([...usage, ...sharedStarts({ range: 'all', per: 'day' }, { range: 'all', per: 'day', first: words[0] ?? null })], range, 'day');
-  const wordSlots = slotsOf([...words, ...sharedStarts({ range: 'all', per: 'day' }, { range: 'all', per: 'day', first: usage[0] ?? null })], range, 'day');
+  const usageSlots = slotsOf([...usage, words[0] ?? 0], range, 'day');
+  const wordSlots = slotsOf([...words, usage[0] ?? 0], range, 'day');
   expect(usageSlots).toEqual(wordSlots);
   expect(usageSlots[0]).toBe(day('2026-07-12'));
-  expect(sharedStarts({ range: 'all', per: 'day' }, { range: 'all', per: 'month', first: day('2026-07-01') })).toEqual([]);
-  expect(sharedStarts({ range: '30d', per: 'day' }, { range: 'all', per: 'day', first: day('2026-07-01') })).toEqual([]);
 });
 
 test('a label shows the year only when the slots reach into another year than this one, and the hover gives the full date', () => {
@@ -31,8 +29,10 @@ test('a label shows the year only when the slots reach into another year than th
   expect(tickLabel(day('2026-11-12'), 'day', true)).toContain('2026');
   expect(tickLabel(day('2026-11-01'), 'month', false)).not.toContain('2026');
   expect(tickLabel(day('2026-01-01'), 'year', false)).toBe('2026');
-  expect(fullLabel(day('2026-11-12'), 'day')).toBe(new Date(day('2026-11-12')).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }));
-  expect(fullLabel(day('2026-11-09'), 'week')).toMatch(/^Week of .*2026/);
+  expect(tickLabel(day('2026-11-12'), 'day', false)).toBe('12 Nov');
+  expect(fullLabel(day('2026-11-12'), 'day')).toBe('Thu 12 Nov 2026');
+  expect(fullLabel(day('2026-11-01'), 'month')).toBe('November 2026');
+  expect(fullLabel(day('2026-11-09'), 'week')).toBe('Week of 9 Nov 2026');
 });
 
 test('with 150 days and more, the ticks thin out until each label shows whole, with no overlap, inside the width', () => {

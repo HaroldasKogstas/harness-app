@@ -80,7 +80,7 @@ export default defineServer(shared, (api) => {
         const state = await load(sessionId, listed.file).ready;
         if (core.states.state(sessionId).state === 'idle') settleAll(state);
         const context = await core.context.get(sessionId);
-        return { ...boardOf(state, context?.percent ?? null), ...(context?.modelName == null ? {} : { modelName: context.modelName }), ...(context?.effort == null ? {} : { effort: context.effort }) };
+        return { ...boardOf(state, context?.percent ?? null, context?.modelName ?? null), ...(context?.modelName == null ? {} : { modelName: context.modelName }), ...(context?.effort == null ? {} : { effort: context.effort }) };
       },
     },
     actions: {},

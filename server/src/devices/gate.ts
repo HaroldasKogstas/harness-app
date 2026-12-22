@@ -9,7 +9,7 @@ export type RemoteSocket = { windowId: string; via: string | null; view(): Remot
 
 const tabOwner = (owner: string): string | null => (owner.startsWith('tab:') ? owner.slice('tab:'.length) : null);
 
-const tabKinds: ReadonlySet<string> = new Set(['send-prompt', 'send-now', 'ask-answer', 'tab-close', 'tab-close-others', 'tab-activate', 'tab-move', 'tab-place', 'tab-lock', 'tab-page-state', 'terminal-run', 'terminal-tab']);
+const tabKinds: ReadonlySet<string> = new Set(['send-prompt', 'send-now', 'ask-answer', 'tab-close', 'tab-close-others', 'tab-activate', 'tab-move', 'tab-place', 'tab-lock', 'tab-page-state', 'terminal-run', 'terminal-tab', 'history']);
 
 const ownerKinds: ReadonlySet<string> = new Set(['save-draft', 'draft-load', 'stash', 'stash-load', 'attach-data']);
 
@@ -36,6 +36,8 @@ export function outgoing(message: ServerMessage, remote: Pick<RemoteSocket, 'vie
       settingsNotice: on('settings') ? message.settingsNotice : null,
       engineFacts: on('settings') ? message.engineFacts : null,
       remoteControl: on('control') ? message.remoteControl : {},
+      adminMode: {},
+      projectJoins: on('devices') ? (message.projectJoins ?? []) : [],
       asks: Object.fromEntries(Object.entries(message.asks).filter(([tabId]) => ownTab(tabId))),
       builds: { builds: [], last: null, running: null },
       windows: [],

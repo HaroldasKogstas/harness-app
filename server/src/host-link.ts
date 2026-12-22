@@ -114,7 +114,7 @@ export function hostRequest(pipeName: string, token: string, message: BuildReque
   return awaitApplied(openPipe(pipeName, token), message).then(() => {});
 }
 
-export function hostSpawner(pipeName: string, token: string, record?: Recorder, onPid?: (pid: number) => void): (options: SpawnOptions, sessionId: string, attach?: boolean) => SpawnedProcess {
+export function hostSpawner(pipeName: string, token: string, record?: Recorder, onPid?: (pid: number) => void, onRefused?: (reason: string) => void): (options: SpawnOptions, sessionId: string, attach?: boolean, cut?: () => boolean) => SpawnedProcess {
   return (options, sessionId, attach = false, cut = () => true) => {
     const socket = openPipe(pipeName, token);
     const events = new EventEmitter();
@@ -172,6 +172,7 @@ export function hostSpawner(pipeName: string, token: string, record?: Recorder, 
         } else if (message.__host === 'engine-exit') {
           exit(message.code, message.signal);
         } else if (message.__host === 'engine-refused') {
+          onRefused?.(message.reason);
           fail(new Error(message.reason));
           exit(1, null);
         }

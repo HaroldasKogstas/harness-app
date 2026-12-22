@@ -168,3 +168,41 @@ test('a middle-click closes a Tab also while the Tab strip scrolls, where a midd
   await userEvent.click(screen.getAllByRole('tab')[1] as HTMLElement, { button: 'middle' });
   expect(onClose).toHaveBeenCalledWith('t1');
 });
+
+test('after a click on × the next Tab takes the width and the place of the closed Tab, so a second click closes that Tab, and the widths go free when the pointer leaves the row', async () => {
+  const closed: string[] = [];
+  function Closing() {
+    const [tabs, setTabs] = useState<Tab[]>(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, sessionId: id, page: null })));
+    return (
+      <TabStrip
+        state={{ tabs, active: 'a', closed: [] }}
+        labelOf={(tab) => ({ project: 'demo-game', name: tab.id === 'c' ? 'Go' : `Fix the build of ${tab.id}` })}
+        onActivate={vi.fn()}
+        onClose={(id) => {
+          closed.push(id);
+          setTabs((now) => now.filter((tab) => tab.id !== id));
+        }}
+        onNew={vi.fn()}
+        onReopen={vi.fn()}
+        design="top-row"
+      />
+    );
+  }
+  render(
+    <div style={{ width: 1200, display: 'flex' }}>
+      <Closing />
+    </div>,
+  );
+  const tabOf = (id: string): HTMLElement => document.querySelector(`[data-tab="${id}"]`)!;
+  await userEvent.hover(tabOf('b'));
+  const spot = tabOf('b').querySelector('.tab-close')!.getBoundingClientRect();
+  const at = { x: spot.left + spot.width / 2, y: spot.top + spot.height / 2 };
+  await userEvent.click(tabOf('b').querySelector('.tab-close')!);
+  await expect.poll(() => closed).toEqual(['b']);
+  await expect.poll(() => document.elementFromPoint(at.x, at.y)?.closest('.tab-close')?.closest('[data-tab]')?.getAttribute('data-tab')).toBe('c');
+  await userEvent.click(tabOf('c').querySelector('.tab-close')!);
+  await expect.poll(() => document.elementFromPoint(at.x, at.y)?.closest('.tab-close')?.closest('[data-tab]')?.getAttribute('data-tab')).toBe('d');
+  expect(tabOf('d').dataset['held']).toBeDefined();
+  await userEvent.unhover(tabOf('d'));
+  await expect.poll(() => tabOf('d').dataset['held']).toBeUndefined();
+});

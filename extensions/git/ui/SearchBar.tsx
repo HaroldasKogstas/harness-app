@@ -99,8 +99,10 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
   };
 
   const kept = (hits?.shas ?? []).filter((sha) => !removed.has(sha));
-  const state = useRef({ query, hits, kept, at, recentOpen, recentAt, recent, run, onGo, commit: page.commit });
-  state.current = { query, hits, kept, at, recentOpen, recentAt, recent, run, onGo, commit: page.commit };
+  const selectedHit = page.commit === null ? -1 : kept.indexOf(page.commit);
+  const place = selectedHit === -1 ? Math.max(0, Math.min(at, kept.length - 1)) : selectedHit;
+  const state = useRef({ query, hits, kept, at: place, recentOpen, recentAt, recent, run, onGo, commit: page.commit });
+  state.current = { query, hits, kept, at: place, recentOpen, recentAt, recent, run, onGo, commit: page.commit };
 
   const pick = (item: { kind: Kind; text: string }): void => {
     const next = { ...state.current.query, text: item.text, kind: item.kind };
@@ -182,7 +184,9 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
 
   const shas = kept;
   const status =
-    hits === undefined || hits === null ? null : hits.error !== null ? (
+    hits === undefined || hits === null ? null : query.text.trim() !== '' && !sameQuery(searched.current, query) ? (
+      <span className="text-faint">Enter searches</span>
+    ) : hits.error !== null ? (
       <span className="truncate text-red">{hits.error}</span>
     ) : !hits.done ? (
       <>
@@ -195,7 +199,7 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
       <span className="text-muted">No hits</span>
     ) : (
       <span className="font-mono text-muted">
-        {Math.min(at + 1, shas.length)} of {shas.length.toLocaleString('en-US')}
+        {place + 1} of {shas.length.toLocaleString('en-US')}
         {slow(searched.current?.kind ?? 'message') && <span className="pl-1.5 font-sans text-faint">{`${hits.seconds.toFixed(1)} s`}</span>}
       </span>
     );

@@ -66,14 +66,14 @@ test('the Stats button opens the Stats page, a model has the color of its all-ti
     const sonnet = 'rgb(244, 169, 58)';
     const haiku = 'rgb(74, 144, 226)';
     const fable = 'rgb(43, 179, 163)';
-    await expect.poll(() => swatchColors(page), { timeout: 15000 }).toMatchObject({ 'claude-sonnet-5-5': sonnet, 'claude-haiku-5-5': haiku, 'claude-fable-5': fable });
+    await expect.poll(() => swatchColors(page), { timeout: 15000 }).toMatchObject({ 'Sonnet 5.5': sonnet, 'Haiku 5.5': haiku, 'Fable 5': fable });
     await stats.getByRole('region', { name: 'Usage and Cost' }).screenshot({ path: path.join(repo, 'test-results', 'ux2-stats-colors.png') });
     await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), 'today');
-    await expect.poll(() => swatchColors(page)).toEqual({ 'claude-haiku-5-5': haiku, 'claude-sonnet-5-5': sonnet });
+    await expect.poll(() => swatchColors(page)).toEqual({ 'Haiku 5.5': haiku, 'Sonnet 5.5': sonnet });
     await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), '7d');
-    await expect.poll(() => swatchColors(page)).toEqual({ 'claude-haiku-5-5': haiku, 'claude-fable-5': fable, 'claude-sonnet-5-5': sonnet });
+    await expect.poll(() => swatchColors(page)).toEqual({ 'Haiku 5.5': haiku, 'Fable 5': fable, 'Sonnet 5.5': sonnet });
     await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), 'all');
-    await expect.poll(() => swatchColors(page)).toMatchObject({ 'claude-opus-5-5': opus, 'claude-sonnet-5-5': sonnet, 'claude-haiku-5-5': haiku, 'claude-fable-5': fable });
+    await expect.poll(() => swatchColors(page)).toMatchObject({ 'Opus 5.5': opus, 'Sonnet 5.5': sonnet, 'Haiku 5.5': haiku, 'Fable 5': fable });
 
     await choose(stats.getByRole('region', { name: 'Usage and Cost' }).getByRole('combobox', { name: 'Range' }), 'all');
     await choose(stats.getByRole('combobox', { name: 'Stack by' }), 'project');

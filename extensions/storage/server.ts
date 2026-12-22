@@ -11,7 +11,7 @@ export default defineServer(
   const { sessions, marks, deletes, pageStates, states, sessionFiles, worktrees, harnessData, folderSizes } = api.core;
   const disk = createDiskUse({
     store: api.store,
-    projects: () => [...new Map(sessions.list().flatMap((session) => (session.project === null ? [] : [[session.project.path, session.project.name] as const]))).entries()].map(([path, name]) => ({ path, name })),
+    projects: () => [...new Map(sessions.list().flatMap((session) => (session.project === null ? [] : [[session.project.path.toLowerCase(), { path: session.project.path, name: session.project.name }] as const]))).values()],
     sessions: () => sessions.list().map((session) => ({ sessionId: session.sessionId, project: session.project?.path ?? null })),
     sessionSize: async (sessionId) => (await sessionFiles.list(sessionId)).size,
     folders: (project) => worktrees.folders(project),

@@ -99,7 +99,7 @@ export type Stats = z.infer<typeof Stats>;
 
 const Amount = z.object({ tokens: z.number(), cost: z.number() });
 
-export const Summary = z.object({ today: Amount, week: Amount, heatmap: z.array(z.object({ day: z.number(), tokens: z.number(), cost: z.number() })) });
+export const Summary = z.object({ today: Amount, week: Amount, month: Amount, year: Amount, total: Amount, heatmap: z.array(z.object({ day: z.number(), tokens: z.number(), cost: z.number() })) });
 
 export type Summary = z.infer<typeof Summary>;
 
@@ -120,6 +120,7 @@ export type SessionTotals = z.infer<typeof SessionTotals>;
 export const modelColorCount = 9;
 
 export const shared = defineShared({
+  about: { title: 'Stats', adds: 'The Stats page, and the activity on the New Session page.' },
   settings: {
     monthlyPlanFee: z.number().positive().optional(),
     modelColors: z

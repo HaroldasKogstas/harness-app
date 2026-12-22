@@ -96,7 +96,7 @@ export function cleanName(text: string): string | null {
     .trim();
   if (name === '' || name.startsWith('/')) return null;
   const chars = Array.from(/^[a-z]+(?:\s|$)/.test(name) ? `${name.charAt(0).toUpperCase()}${name.slice(1)}` : name);
-  return chars.length <= nameLength ? name : chars.slice(0, nameLength).join('').trim();
+  return chars.slice(0, nameLength).join('').trim();
 }
 
 async function readHead(file: string, sentPrompts: ReadonlySet<string>): Promise<Omit<TranscriptLine, 'sidePath'>[]> {
@@ -170,8 +170,8 @@ export const madeNameList = (db: DatabaseSync): Record<string, string> =>
 
 export const namingChats = (chats: Chats, names: MadeNames): Chats => ({
   ...chats,
-  open(sessionId, listener, own) {
-    names.want(sessionId);
-    return chats.open(sessionId, listener, own);
+  open(sessionId, listener, own, ahead) {
+    if (ahead !== true) names.want(sessionId);
+    return chats.open(sessionId, listener, own, ahead);
   },
 });

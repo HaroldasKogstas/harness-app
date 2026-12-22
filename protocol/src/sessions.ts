@@ -1,5 +1,6 @@
 import { isDrivePath } from './executables.ts';
 import { resetTime } from './usage.ts';
+import { clock } from './when.ts';
 
 export const origins = ['app', 'cli', 'rider', 'harness'] as const;
 
@@ -7,7 +8,7 @@ export type Origin = (typeof origins)[number];
 
 export const originOfEntrypoint = (entrypoint: string | null): Origin => (entrypoint === 'claude-desktop' ? 'app' : entrypoint === 'sdk-ts' ? 'harness' : 'cli');
 
-export type Project = { path: string; name: string; folderGone: boolean };
+export type Project = { path: string; name: string; folderGone: boolean; repo?: string };
 
 export type SessionLink = { kind: 'fork'; source: string; forkPoint: string | null } | { kind: 'child'; parent: string };
 
@@ -115,7 +116,7 @@ export type TurnStart = 'prompt' | 'command' | 'task' | 'handback' | 'message' |
 export type LiveEvent =
   | { type: 'prompt'; sessionId: string; at: number; text: string; key?: string }
   | { type: 'wait'; sessionId: string; at: number; kind: 'permission' | 'question' | 'plan'; text: string; target?: string }
-  | { type: 'wait-end'; sessionId: string; at: number; outcome: string | null }
+  | { type: 'wait-end'; sessionId: string; at: number; outcome: string | null; target?: string }
   | { type: 'finished'; sessionId: string; at: number; text: string; tasks: number; start: TurnStart; key?: string; target?: string }
   | { type: 'error'; sessionId: string; at: number; text: string; key?: string };
 
@@ -139,14 +140,21 @@ export function sessionGuard(elsewhere: Elsewhere | null, terminal: boolean, can
 
 export type KeepGoingView = { next: number | null; limit: string | null; blocked: string | null };
 
-const clockOf = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export type AdminView = { state: 'asking' | 'on' | 'ended'; since: number };
+
+export function adminText(view: AdminView | undefined): string {
+  if (view === undefined) return 'Admin mode is off. Turn it on and answer one question of Windows, and the agent of this Session can run commands with administrator rights and press the dialogs that its work opens.';
+  if (view.state === 'asking') return 'Admin mode waits for Windows: answer the question of Windows with Yes. Click to stop the wait.';
+  if (view.state === 'ended') return 'Admin mode lost its administrator rights: its helper ended, because the PC or the Harness restarted. Click, and Windows asks you again.';
+  return 'Admin mode is on: the agent of this Session can run commands with administrator rights. Click to turn it off.';
+}
 
 export function keepGoingText(view: KeepGoingView | undefined): string {
   if (view === undefined) return 'Keep going is off.';
   if (view.blocked !== null) return `Keep going is on and waits: ${view.blocked}.`;
   if (view.next === null) return 'Keep going is on. The Session works now.';
   if (view.limit !== null) return `Keep going is on and waits for the reset of the ${view.limit}. The next keep-going Prompt comes ${resetTime(view.next, Date.now())}.`;
-  return `Keep going is on. The next keep-going Prompt comes at ${clockOf(view.next)}.`;
+  return `Keep going is on. The next keep-going Prompt comes at ${clock(view.next)}.`;
 }
 
 export type MoveTarget = { folder: string; name: string } | { error: string };

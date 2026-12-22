@@ -58,6 +58,7 @@ const HarnessSizes = z.array(z.object({ part: z.enum(harnessParts), size: z.numb
 export type HarnessSizes = z.infer<typeof HarnessSizes>;
 
 export const shared = defineShared({
+  about: { title: 'Storage', adds: 'The Storage page.' },
   data: { last: { scope: 'all', schema: Filters.nullable() }, disk: { scope: 'all', schema: DiskView } },
   actions: {
     list: { input: z.object({}), output: z.array(Row) },

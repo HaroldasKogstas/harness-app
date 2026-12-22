@@ -7,7 +7,7 @@ import { clipboardText, launchWindow, type HarnessWindow } from '../helpers/wind
 const demoId = 'c4a7e000-0000-4000-8000-000000000001';
 const helloId = '00000000-0000-4000-8000-000000000000';
 
-test('a right-click on a row gives Copy ID, Alt+Enter opens the menu of the active Tab, and the Tab menu closes the other Tabs', async () => {
+test('a right-click on a row gives Copy and Session ID, Alt+Enter opens the menu of the active Tab, and the Tab menu closes the other Tabs', async () => {
   const instance = await createTestInstance();
   let harness: HarnessWindow | undefined;
   try {
@@ -23,7 +23,8 @@ test('a right-click on a row gives Copy ID, Alt+Enter opens the menu of the acti
     const menu = page.getByRole('menu', { name: 'Session menu' });
 
     await rowOf(demoId).click({ button: 'right' });
-    await menu.getByRole('menuitem', { name: 'Copy ID' }).click();
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Session ID' }).click();
     await expect(menu).toBeHidden();
     await expect.poll(() => clipboardText(instance)).toBe(demoId);
     await rowOf(demoId).click({ button: 'right' });
@@ -87,7 +88,9 @@ test('a Session menu opened near the bottom edge stays inside the window, takes 
     await page.keyboard.press('End');
     await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
     await page.keyboard.press('c');
-    await expect(menu.getByRole('menuitem', { name: 'Copy ID' })).toBeFocused();
+    await expect(menu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('menuitem', { name: 'Session ID' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toBeHidden();
     await expect.poll(() => clipboardText(instance)).toBe(demoId);

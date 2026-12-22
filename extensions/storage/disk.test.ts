@@ -296,7 +296,7 @@ test('5,000 changed folders in a tree of 20,000 folders are measured with a few 
   relative.mockRestore();
 
   expect(operations).toBeLessThan(150_000);
-}, 120_000);
+});
 
 test('the real folder watcher notes a change, and the turn end measures it', async () => {
   const project = path.join(root, 'real');

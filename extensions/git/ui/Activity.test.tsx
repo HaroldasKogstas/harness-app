@@ -65,7 +65,7 @@ test('a failed operation opens a dialog with the output of git in place of a not
   );
   act(() => vi.advanceTimersByTime(600));
   const dialog = screen.getByRole('dialog', { name: 'Push failed' });
-  expect(dialog.textContent).toContain('The remote refused the push. Pull first, then push again.');
+  expect(dialog.textContent).toContain('The remote has commits that you do not have. Pull first, then push again.');
   expect(screen.getAllByTestId('git-failure-output').at(-1)?.textContent).toContain('error: failed to push some refs');
   expect(document.activeElement?.textContent).toBe('Close');
   expect(screen.getAllByRole('dialog')).toHaveLength(1);

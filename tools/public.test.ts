@@ -10,8 +10,8 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !n
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true }).trim();
 let tmp = '';
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 test('the scan finds a deny term in a file name and in the text in each case, a key, and the ID of a real Session, and it passes made-up data', () => {

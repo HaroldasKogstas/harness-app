@@ -54,6 +54,10 @@ export function parseNumstat(output: string): Map<string, { added: number; remov
   return counts;
 }
 
+export function stagePaths(status: Pick<ParsedStatus, 'unstaged'>, untracked: boolean): string[] {
+  return status.unstaged.filter((file) => file.status !== '!' && (untracked || file.status !== '?')).map((file) => file.path);
+}
+
 const pathspec = (args: string[], paths: readonly string[]): OperationStart['steps'][number] => ({ args: ['--literal-pathspecs', ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], input: paths.join('\0') });
 
 const inside = (top: string, file: string): string | null => {
@@ -146,7 +150,12 @@ export function createChanges(git: GitServer): ChangesPart {
     },
     actions: {
       stage: async (input) => {
-        const paths = pathsOf(input);
+        let paths = pathsOf(input);
+        if (paths === null) {
+          const [status, { hideUntracked }] = await Promise.all([freshStatus(folderOf(input.repo)), readView(input.repo)]);
+          if (status.conflicted.length > 0 || hideUntracked) paths = stagePaths(status, !hideUntracked);
+          if (paths?.length === 0) throw new Error(status.conflicted.length > 0 ? 'Only conflicts are left. Resolve them first.' : 'No file to stage. Untracked files are hidden.');
+        }
         const steps = paths === null ? [{ args: ['add', '-A'] }] : [pathspec(['add', '-A'], paths)];
         return { operation: await run(input.repo, { kind: 'stage', title: 'Stage', steps, network: false }) };
       },
@@ -154,8 +163,9 @@ export function createChanges(git: GitServer): ChangesPart {
         const folder = folderOf(input.repo);
         const head = await core().repos.read({ folder, args: ['rev-parse', '-q', '--verify', 'HEAD'], kind: 'meta', wait: 'user' });
         const unborn = !head.ok || head.stdout.trim() === '';
-        const paths = pathsOf(input);
-        const step = unborn ? (paths === null ? { args: ['rm', '--cached', '-r', '-q', '--ignore-unmatch', '.'] } : pathspec(['rm', '--cached', '-r', '-q', '--ignore-unmatch'], paths)) : paths === null ? { args: ['reset', '-q'] } : pathspec(['reset', '-q'], paths);
+        const paths = pathsOf(input) ?? (await freshStatus(folder)).staged.map((file) => file.path);
+        if (paths.length === 0) throw new Error('No file is staged.');
+        const step = pathspec(unborn ? ['rm', '--cached', '-r', '-q', '--ignore-unmatch'] : ['reset', '-q'], paths);
         return { operation: await run(input.repo, { kind: 'unstage', title: 'Unstage', steps: [step], network: false }) };
       },
       discardPlan: async (input) => {

@@ -10,6 +10,7 @@ export type Repos = GitPart<'tabs' | 'view', 'setView' | 'openRepo' | 'closeRepo
   openIds(): string[];
   ready(): Promise<void>;
   open(input: { path: string; activate: boolean }): Promise<{ repo: string } | { error: string }>;
+  openMissing(folder: string): Promise<string>;
   close(repos: readonly string[]): Promise<void>;
   mark(repo: string, folder: string, patch: { name?: string | null; color?: string | null }): Promise<void>;
   known(): Promise<Array<{ repo: string; path: string; name: string | null; usedAt: number | null }>>;
@@ -288,6 +289,14 @@ export function createRepos(git: GitServer): Repos {
     openIds: () => openRows().map((row) => row.repo),
     ready,
     open,
+    openMissing: async (folder) => {
+      await ready();
+      const repo = repoIdOf(folder);
+      const row = rows.get(repo) ?? { repo, path: path.resolve(folder), common: null, position: 0, open: false, closedAt: null, view: null, usedAt: null, linked: false, name: null, color: null };
+      rows.set(repo, row);
+      if (!row.open) await reopenMissing(row, false);
+      return repo;
+    },
     close,
     mark: async (repo, folder, patch) => {
       await ready();
@@ -304,12 +313,12 @@ export function createRepos(git: GitServer): Repos {
     },
   };
 
-  async function reopenMissing(row: Row): Promise<void> {
+  async function reopenMissing(row: Row, activate = true): Promise<void> {
     row.open = true;
     row.closedAt = null;
     row.position = (openRows().at(-1)?.position ?? -1) + 1;
     await save(row);
-    await setActive(row.repo);
+    if (activate) await setActive(row.repo);
     changedTabs();
   }
 }

@@ -283,7 +283,7 @@ test('a Prompt that the Session does not take comes back into the Prompt box', a
   typeInto(box, 'Half a thought');
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   expect(box.textContent).toBe('');
-  expect(engine.sent).toContainEqual({ type: 'send-prompt', tab: 't1', draft: { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 0 } });
+  expect(engine.sent).toContainEqual({ type: 'send-prompt', id: expect.any(String), tab: 't1', draft: { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 0 } });
 
   engine.deliver({ type: 'draft', owner: 'session-1', draft: { parts: [{ kind: 'text', text: 'Half a thought' }], cursor: 14 } });
 
@@ -400,7 +400,7 @@ test('the Tab strip shows the Tabs, a Tab that holds a Session shows it in the c
   expect(engine.sent).toContainEqual({ type: 'draft-load', owner: 'tab:t3' });
   typeInto(box, 'Start it');
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  expect(engine.sent).toContainEqual({ type: 'send-prompt', tab: 't3', draft: { parts: [{ kind: 'text', text: 'Start it' }], cursor: 0 } });
+  expect(engine.sent).toContainEqual({ type: 'send-prompt', id: expect.any(String), tab: 't3', draft: { parts: [{ kind: 'text', text: 'Start it' }], cursor: 0 } });
 });
 
 test('the Tab label shows the Project and the name from the Session list', () => {
@@ -663,7 +663,7 @@ test('Enter in the Prompt box sends the Prompt through the key map, and Shift+En
 
   expect(press(box, 'Enter', { shiftKey: true })).toBe(true);
   expect(press(box, 'Enter')).toBe(false);
-  expect(engine.sent.filter((message) => message.type === 'send-prompt')).toEqual([{ type: 'send-prompt', tab: 't1', draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }]);
+  expect(engine.sent.filter((message) => message.type === 'send-prompt')).toEqual([{ type: 'send-prompt', id: expect.any(String), tab: 't1', draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 0 } }]);
 });
 
 test('the zoom keys and Ctrl with the mouse wheel send zoom steps, and Ctrl+- sends none', () => {
@@ -785,15 +785,15 @@ test('the Prompt box asks for its Arrow Up history again when the Prompts of oth
 
 test('the Builds section shows the Builds list of the engine server, and its Apply and Roll back send the build requests', () => {
   const engine = startApp([], [], { tabs: [{ id: 't1', sessionId: null, page: { id: 'settings', state: { section: 'builds' } } }], active: 't1', closed: [] });
-  const row = (number: number, current: boolean) => ({ number, time: '2026-11-01T10:00:00.000Z', branch: 'master', commit: 'abc', uncommitted: false, state: 'good' as const, current, lastGood: current });
-  engine.deliver({ type: 'builds', builds: { builds: [row(2, false), row(1, true)], last: null, running: null } });
+  const row = (number: number, current: boolean) => ({ number, time: '2026-11-01T10:00:00.000Z', branch: 'master', commit: 'abc', uncommitted: false, state: 'good' as const, current, lastGood: number === 1 });
+  engine.deliver({ type: 'builds', builds: { builds: [row(3, false), row(2, true), row(1, false)], last: null, running: null } });
   const page = within(screen.getByTestId('page'));
 
-  fireEvent.click(page.getByRole('button', { name: 'Apply build 2' }));
+  fireEvent.click(page.getByRole('button', { name: 'Apply build 3' }));
   fireEvent.click(page.getByRole('button', { name: 'Roll back to build 1' }));
-  expect(engine.sent.filter((message) => message.type.startsWith('build-'))).toEqual([{ type: 'build-apply', build: 2 }, { type: 'build-roll-back' }]);
-  engine.deliver({ type: 'builds', builds: { builds: [row(2, false), row(1, true)], last: null, running: 2 } });
-  expect(page.getByRole('status').textContent).toBe('Build 2 is being applied.');
+  expect(engine.sent.filter((message) => message.type.startsWith('build-'))).toEqual([{ type: 'build-apply', build: 3 }, { type: 'build-roll-back' }]);
+  engine.deliver({ type: 'builds', builds: { builds: [row(3, false), row(2, true), row(1, false)], last: null, running: 3 } });
+  expect(page.getByRole('status').textContent).toBe('Build 3 is being applied.');
 });
 
 const motor = { sessionId: 's2', file: 'C:/claude/projects/C--work-motor/s2.jsonl', name: 'Fix the motor', project: { path: 'C:/work/motor', name: 'the-motor', folderGone: false }, folder: 'C:/work/my motor', worktree: null, origin: 'cli' as const, device: null, created: 1, lastActivity: 2, length: 12, link: null };
@@ -816,7 +816,7 @@ test('the Session menu sets and clears the Marks with a check while set, and the
   const project = motor.project?.path ?? '';
   fireEvent.contextMenu(within(screen.getByRole('region', { name: 'the-motor' })).getByRole('button', { expanded: true }), { clientX: 10, clientY: 10 });
   const projectMenu = await screen.findByRole('menu', { name: 'Project menu' });
-  expect([...projectMenu.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent)).toEqual(['New Session here', 'New Terminal Tab', 'Project settings...', 'Run the Start command', 'Pin', 'Unimportant', 'Move to group▸', 'Show in Explorer']);
+  expect([...projectMenu.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent)).toEqual(['New Session here', 'New Terminal Tab', 'Run the Start command', 'Pin', 'Unimportant', 'Move to group▸', 'Show in Explorer', 'Copy path', 'Project settings...']);
   expect(engine.sent).toContainEqual({ type: 'project-settings-load', project });
   fireEvent.click(within(projectMenu).getByRole('menuitemcheckbox', { name: 'Unimportant' }));
   expect(engine.sent).toContainEqual({ type: 'set-mark', target: { project }, mark: 'unimportant', on: true });
@@ -890,33 +890,33 @@ test('a right-click on a Sidebar row opens the Session menu with its items in or
     'Open in new Tab',
     'Rename',
     'Mark as unread',
-    'Fork',
-    'Fork into a new worktree',
-    'Move to terminal',
-    'Move to Project…',
-    'Copy ID',
-    'Copy resume command',
-    'Copy file path',
-    'Show in Explorer',
-    'Open in the Claude app',
+    'Fork▸',
+    'Open in▸',
+    'Copy▸',
     'Run the Start command',
     'Info',
+    'Move to Project…',
     'Open the sample page',
     'Delete',
   ]);
-  expect(within(menu).getAllByRole('separator')).toHaveLength(7);
+  expect(within(menu).getAllByRole('separator')).toHaveLength(5);
   expect(within(menu).getAllByRole('menuitemcheckbox').map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
     ['Pin', 'false'],
+    ['Keep going', 'false'],
+    ['Admin mode', 'false'],
+    ['Keep warm', 'false'],
     ['Unimportant', 'false'],
     ['Archive', 'false'],
-    ['Keep going', 'false'],
-    ['Keep warm', 'false'],
   ]);
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Copy ID' }));
+  const inMenu = (parent: RegExp, name: string): HTMLElement => {
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Session menu' })).getByRole('menuitem', { name: parent }));
+    return within(screen.getByRole('menu', { name: 'Session menu' })).getByRole('menuitem', { name });
+  };
+  fireEvent.click(inMenu(/^Copy/, 'Session ID'));
   expect(copy).toHaveBeenLastCalledWith('s2');
   expect(screen.queryByRole('menu')).toBeNull();
   fireEvent.contextMenu(row, { clientX: 40, clientY: 50 });
-  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Copy resume command' }));
+  fireEvent.click(inMenu(/^Copy/, 'Resume command'));
   expect(copy).toHaveBeenLastCalledWith('cmd /c "cd /d C:/work/my motor && claude -r s2"');
   fireEvent.contextMenu(row, { clientX: 40, clientY: 50 });
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Info' }));
@@ -931,12 +931,12 @@ test('a right-click on a Sidebar row opens the Session menu with its items in or
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open in new Tab' }));
   expect(engine.sent).toContainEqual({ type: 'open-session', sessionId: 's2', newTab: true });
   fireEvent.contextMenu(row, { clientX: 40, clientY: 50 });
-  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Fork' }), { ctrlKey: true });
+  fireEvent.click(inMenu(/^Fork/, 'Fork in the same folder'), { ctrlKey: true });
   expect(engine.sent).toContainEqual({ type: 'fork', source: 's2', start: { kind: 'end' }, tab: 'new' });
   expect(engine.sent).toContainEqual({ type: 'folder-facts', folder: 'C:/work/my motor' });
   engine.deliver({ type: 'folder-facts', folder: 'C:/work/my motor', git: false, unity: false, worktrees: null, project: 'C:/work/my motor', start: { startCommand: null, startOnResume: false, defaultModel: null, defaultEffort: null, defaultPermissionMode: null }, defaults: { model: null, effort: null, permissionMode: null } });
   fireEvent.contextMenu(row, { clientX: 40, clientY: 50 });
-  expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Fork into a new worktree' }).getAttribute('title')).toBe('The Project is not a git repo');
+  expect(inMenu(/^Fork/, 'Fork into a new worktree').getAttribute('title')).toBe('The Project is not a git repo');
 });
 
 test('Extension items with one submenu name show as one entry in their slot, which opens the items under it', async () => {
@@ -959,7 +959,7 @@ test('Extension items with one submenu name show as one entry in their slot, whi
   const menu = await screen.findByRole('menu', { name: 'Session menu' });
   const entry = await within(menu).findByRole('menuitem', { name: /^Export/ });
   const names = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
-  expect(names.indexOf(entry.textContent)).toBe(names.indexOf('Info') - 1);
+  expect(names.indexOf(entry.textContent)).toBe(names.indexOf('Copy▸') + 1);
   expect(within(menu).queryByRole('menuitem', { name: 'Export as Markdown' })).toBeNull();
   fireEvent.click(entry);
   expect(entry.getAttribute('aria-expanded')).toBe('true');
@@ -972,32 +972,35 @@ test('Open in the Claude app runs on the engine server, and its error shows in t
   const engine = startApp([], [], threeTabs);
   engine.deliver({ type: 'session-added', session: motor });
   fireEvent.contextMenu(within(screen.getByRole('region', { name: 'the-motor' })).getByRole('option'), { clientX: 40, clientY: 50 });
-  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open in the Claude app' }));
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open in' }));
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Session menu' })).getByRole('menuitem', { name: 'Claude app' }));
   const sent = engine.sent.find((message) => message.type === 'session-action');
   expect(sent).toMatchObject({ type: 'session-action', action: 'open-in-app', sessionId: 's2' });
   engine.deliver({ type: 'session-action-result', id: (sent as { id: number }).id, error: 'claude --desktop ended with code 1: made up' });
-  expect(await within(screen.getByRole('menu')).findByRole('alert')).toBeTruthy();
+  expect(await within(screen.getByRole('menu', { name: 'Session menu' })).findByRole('alert')).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toBe('claude --desktop ended with code 1: made up');
 });
 
-test('the Tab menu is the Session menu with Close, Close other Tabs, Lock Tab, Reopen closed Tab, Split right, Split down, Move to new window, and Save window as shortcut; a Tab with no Session shows only these; Alt+Enter opens the menu of the active Session', () => {
+test('the Tab menu starts with the items of the Tab, and then come the items of its Session; a Tab with no Session shows only the first ones; Alt+Enter opens the menu of the active Session', () => {
   const engine = startApp([], [], { ...threeTabs, closed: [{ id: 'c1', sessionId: 's9', page: null, closedAt: 1 }] });
   fireEvent.contextMenu(screen.getAllByRole('tab')[2] as HTMLElement, { clientX: 10, clientY: 10 });
-  expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Close', 'Close other Tabs', 'Lock Tab', 'Reopen closed Tab', 'Split right', 'Split down', 'Move to new window', 'Save window as shortcut…']);
-  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Lock Tab' }));
+  expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Close', 'Close other Tabs', 'Reopen closed Tab', 'Lock Tab', 'Split and move▸']);
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Split and move/ }));
+  expect(within(screen.getByRole('menu', { name: 'Split and move' })).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Split right', 'Split down', 'Move to new window', 'Save window as shortcut…']);
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Session menu' })).getByRole('menuitem', { name: 'Lock Tab' }));
   expect(engine.sent).toContainEqual({ type: 'tab-lock', tab: 't3', locked: true });
   fireEvent.contextMenu(screen.getAllByRole('tab')[2] as HTMLElement, { clientX: 10, clientY: 10 });
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Close other Tabs' }));
   expect(engine.sent).toContainEqual({ type: 'tab-close-others', tab: 't3' });
   fireEvent.contextMenu(screen.getAllByRole('tab')[0] as HTMLElement, { clientX: 10, clientY: 10 });
   const items = within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent);
-  expect(items.slice(0, 7)).toEqual(['Open in new Tab', 'Rename', 'Mark as unread', 'Fork', 'Fork into a new worktree', 'Move to terminal', 'Copy ID']);
-  expect(items.slice(-8)).toEqual(['Close', 'Close other Tabs', 'Lock Tab', 'Reopen closed Tab', 'Split right', 'Split down', 'Move to new window', 'Save window as shortcut…']);
+  expect(items).toEqual(['Close', 'Close other Tabs', 'Reopen closed Tab', 'Lock Tab', 'Split and move▸', 'Scroll bar of the chat▸', 'Rename', 'Mark as unread', 'Fork▸', 'Open in▸', 'Copy▸', 'Run the Start command']);
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Reopen closed Tab' }));
   expect(engine.sent).toContainEqual({ type: 'tab-reopen-last' });
   press(document.body, 'Enter', { altKey: true });
-  expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open in new Tab', 'Rename', 'Mark as unread', 'Fork', 'Fork into a new worktree', 'Move to terminal', 'Copy ID', 'Copy resume command', 'Run the Start command']);
-  expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Copy resume command' }).getAttribute('title')).toBe('The folder of the Session is not known');
+  expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open in new Tab', 'Rename', 'Mark as unread', 'Fork▸', 'Open in▸', 'Copy▸', 'Run the Start command']);
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Copy/ }));
+  expect(within(screen.getByRole('menu', { name: 'Copy' })).getByRole('menuitem', { name: 'Resume command' }).getAttribute('title')).toBe('The folder of the Session is not known');
 });
 
 test('a permission prompt of the Session in the active Tab docks as a card, a number answers it, and text in the box answers it too', async () => {
@@ -1048,18 +1051,19 @@ test('a menu call that waits for the engine server gets an error when the socket
   vi.useFakeTimers({ toFake: ['setTimeout'] });
   try {
     fireEvent.contextMenu(within(screen.getByRole('region', { name: 'the-motor' })).getByRole('option'), { clientX: 40, clientY: 50 });
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open in the Claude app' }));
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open in' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Open in' })).getByRole('menuitem', { name: 'Claude app' }));
     const sidebar = screen.getByTestId('sidebar-modules');
     first.drop();
     await act(async () => {});
-    expect(within(screen.getByRole('menu')).getByRole('alert').textContent).toBe('The engine server is not connected. Try again.');
+    expect(within(screen.getByRole('menu', { name: 'Open in' })).getByRole('alert').textContent).toBe('The engine server is not connected. Try again.');
 
     act(() => vi.advanceTimersByTime(1000));
     const second = FakeEngineServer.current;
     second.snapshot([], 100, threeTabs);
     await act(async () => {});
     expect(screen.getByTestId('sidebar-modules')).toBe(sidebar);
-    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(screen.getByRole('menu', { name: 'Session menu' })).toBeTruthy();
     expect(second.sent.filter((message) => message.type === 'ext-watch').map((message) => message.data)).toEqual(expect.arrayContaining(['count', 'greeting']));
     expect(second.sent.some((message) => message.type === 'draft-load')).toBe(true);
   } finally {
@@ -1330,7 +1334,7 @@ test('the Prompt row shows the mode, model, and effort of the Session, its keys 
     { effort: 'high' },
     { permissionMode: 'plan' },
   ]);
-  expect(engine.sent).toContainEqual({ type: 'send-prompt', tab: 't1', draft: { parts: [{ kind: 'text', text: 'Fix the parser.' }], cursor: 0 } });
+  expect(engine.sent).toContainEqual({ type: 'send-prompt', id: expect.any(String), tab: 't1', draft: { parts: [{ kind: 'text', text: 'Fix the parser.' }], cursor: 0 } });
   expect(engine.sent).toContainEqual({ type: 'session-facts', sessionId: 'session-1' });
 });
 

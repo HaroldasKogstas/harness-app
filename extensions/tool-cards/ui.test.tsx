@@ -10,9 +10,10 @@ function setup() {
   const api = {
     name: 'tool-cards',
     runCommand: vi.fn(async () => false),
-    openImages: vi.fn(),
     openPath: vi.fn(),
     showInExplorer: vi.fn(),
+    opensPaths: () => true,
+    Picture: ({ src, name, height, path }: { src: string; name: string; height: number; path?: string }) => <img src={src} alt={name} height={height} title={path} />,
     AudioPlayer: ({ name }: { name: string }) => <p data-testid="audio-player">{name}</p>,
   } as unknown as UiApi<typeof shared>;
   const renderers = definition.setup(api).chatRenderers ?? [];
@@ -59,15 +60,15 @@ test('a failed Edit or Write shows no diff', () => {
   expect(screen.queryByTestId('inline-diff')).toBeNull();
 });
 
-test('a tool image shows as a lazy thumbnail, and a click opens the large view; only calls with images ask for it', () => {
-  const { api, renderers, show } = setup();
+test('a tool image shows as a picture of its Turn, the picture of a Read has the name and the path of its file, and only calls with images ask for it', () => {
+  const { renderers, show } = setup();
   expect(renderers.find((item) => item.id === 'images')?.when?.({ id: 'x', name: 'Bash', label: 'Bash', argument: '', result: null, error: false, images: 0, subagent: null })).toBe(false);
   show('images', 'mcp__browser__shot', { result: [{ kind: 'text', text: 'A shot.' }, { kind: 'image', mime: 'image/png', src: '/tool-media?i=0' }] }, 1);
 
-  const image = screen.getByRole('img');
-  expect(image.getAttribute('loading')).toBe('lazy');
-  fireEvent.click(screen.getByRole('button', { name: /Open mcp__browser__shot image/ }));
-  expect(api.openImages).toHaveBeenCalledWith([{ src: '/tool-media?i=0', name: 'mcp__browser__shot image 2' }], 0);
+  expect(screen.getByRole('img', { name: 'mcp__browser__shot image 2' }).getAttribute('src')).toBe('/tool-media?i=0');
+  cleanup();
+  show('images', 'Read', { input: { file_path: 'C:\\work\\demo\\menu.png' }, result: [{ kind: 'image', mime: 'image/png', src: '/tool-media?i=1' }] }, 1);
+  expect(screen.getByRole('img', { name: 'menu.png' }).getAttribute('title')).toBe('C:\\work\\demo\\menu.png');
 });
 
 test('a WebSearch call shows its sources, and a WebFetch call its page', () => {

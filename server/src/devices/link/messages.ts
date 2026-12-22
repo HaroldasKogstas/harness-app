@@ -82,6 +82,8 @@ const Prompts = z.object({ full: z.boolean(), entries: z.array(z.unknown()).max(
 
 const Viewers = z.object({ devices: z.array(DeviceId).max(100) });
 
+const Gives = z.object({ control: z.boolean() });
+
 const Added = z.object({ device: DeviceCard });
 
 const Removed = z.object({ deviceId: DeviceId, at: z.number().int().nonnegative() });
@@ -104,6 +106,7 @@ export type LinkMessage =
   | { type: 'sessions'; full: boolean; sessions: PeerSession[]; removed: string[]; states: Record<string, SessionState> }
   | { type: 'prompts'; full: boolean; entries: PromptEntry[]; removed: string[]; cursor: number; more: boolean }
   | { type: 'viewers'; devices: string[] }
+  | { type: 'gives'; control: boolean }
   | { type: 'device-added'; device: DeviceCard }
   | { type: 'device-removed'; deviceId: string; at: number }
   | { type: 'stop'; what: Stream }
@@ -154,6 +157,10 @@ export function readLink(text: string): LinkMessage | null {
     const parsed = Viewers.safeParse(data);
     return parsed.success ? { type, devices: parsed.data.devices } : null;
   }
+  if (type === 'gives') {
+    const parsed = Gives.safeParse(data);
+    return parsed.success ? { type, control: parsed.data.control } : null;
+  }
   if (type === 'device-added') {
     const parsed = Added.safeParse(data);
     return parsed.success ? { type, device: parsed.data.device } : null;
@@ -189,7 +196,7 @@ export function peerSessionOf(session: ListedSession): PeerSession | null {
   const parsed = PeerSession.safeParse({
     sessionId: session.sessionId,
     name: session.name === null ? null : session.name.slice(0, 500),
-    project: { path: session.project?.path ?? folder, name: (session.project?.name ?? '').slice(0, 300) },
+    project: { path: session.project?.path ?? folder, name: (session.project?.name ?? '').slice(0, 300), ...(session.project?.repo === undefined ? {} : { repo: session.project.repo }), ...(session.project?.folderGone === true ? { gone: true } : {}) },
     folder,
     created: session.created,
     lastActivity: session.lastActivity,

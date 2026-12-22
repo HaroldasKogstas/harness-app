@@ -35,7 +35,8 @@ test('each menu, popup, and panel shows all its items inside the window, with no
       ] as const) {
         await size(width, height);
         await page.getByRole('button', { name: /^Model:/ }).click();
-        await models.getByRole('option', { name: /^More models/ }).click();
+        await expect(models).toBeVisible();
+        if ((await models.getByRole('option', { name: 'Fable 5.1' }).count()) === 0) await models.getByRole('option', { name: /^More models/ }).click();
         await expect(models.getByRole('option', { name: 'Fable 5.1' })).toHaveCount(1);
         await expectItemsVisible(models.locator('xpath=..'), `Model menu with More models in the ${place} at ${width}x${height}`);
         await page.keyboard.press('Escape');
@@ -102,7 +103,7 @@ test('each menu, popup, and panel shows all its items inside the window, with no
       [/^Effort:/, 'Effort levels'],
     ] as const) {
       await page.getByRole('button', { name: chip }).click();
-      await expectItemsVisible(page.getByRole('listbox', { name: list }), list);
+      await expectItemsVisible(page.getByRole('listbox', { name: list }).locator('xpath=..'), list);
       await page.getByRole('button', { name: chip }).click();
       await expect(page.getByRole('listbox', { name: list })).toBeHidden();
     }
@@ -154,7 +155,7 @@ test('each menu, popup, and panel shows all its items inside the window, with no
     await expect(mcp).toContainText('1 on', { timeout: 15000 });
     await mcp.getByRole('button', { name: /^docs/ }).click();
     await expectItemsVisible(page.getByRole('menu', { name: 'docs menu' }), 'MCP server menu');
-    await mcp.getByRole('button', { name: /^docs/ }).click();
+    await page.keyboard.press('Escape');
 
     await box.press('Control+Backquote');
     const pane = page.getByTestId('terminal-pane');

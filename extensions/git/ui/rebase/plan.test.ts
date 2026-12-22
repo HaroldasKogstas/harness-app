@@ -69,4 +69,5 @@ test('the change counts start at the first changed row and name the pushed commi
   expect(change.pushed).toEqual([]);
   expect(changeOf(setAction(initial, pick('b'), 'fixup'), initial).pushed.map((item) => item.subject)).toEqual(['Two']);
   expect(changeOf(initial, initial).from).toBeNull();
+  expect(changeOf(rows, initial, 1).from).toBe(0);
 });

@@ -7,7 +7,7 @@ export type StashEntry = { sha: string; message: string };
 
 type Step = { args: string[]; input?: string };
 
-const ref = (index: number): string => `stash@{${index}}`;
+const place = (sha: string): string => `{stash:${sha}}`;
 
 export function parseStashList(output: string): StashEntry[] {
   return output
@@ -28,17 +28,17 @@ function indexOf(entries: readonly StashEntry[], sha: string): number {
 
 export function dropSteps(entries: readonly StashEntry[], shas: readonly string[]): Step[] {
   const indexes = [...new Set(shas.map((sha) => indexOf(entries, sha)))].sort((a, b) => b - a);
-  return indexes.map((index) => ({ args: ['stash', 'drop', ref(index)] }));
+  return indexes.map((index) => ({ args: ['stash', 'drop', place(entries[index]?.sha ?? '')] }));
 }
 
 export function renameSteps(entries: readonly StashEntry[], sha: string, message: string): Step[] {
   const index = indexOf(entries, sha);
   const store = (entry: StashEntry, text: string): Step => ({ args: ['stash', 'store', '-m', text, entry.sha] });
-  if (index === 0) return [{ args: ['stash', 'drop', ref(0)] }, store({ sha, message }, message)];
+  if (index === 0) return [{ args: ['stash', 'drop', place(sha)] }, store({ sha, message }, message)];
   const moved = entries.slice(0, index + 1);
   if (new Set(moved.map((entry) => entry.sha)).size !== moved.length) throw new Error('The stash list holds the same stash twice. The rename would change the order.');
   const stores = moved.map((entry, at) => store(entry, at === index ? message : entry.message)).reverse();
-  const old = moved.map((_entry, at) => `refs/stash@{${index + 1 + at}}`).reverse();
+  const old = moved.map((entry) => `{old-stash:${entry.sha}}`).reverse();
   return [...stores, { args: ['reflog', 'delete', '--updateref', '--rewrite', ...old] }];
 }
 
@@ -89,9 +89,9 @@ export function createStash(git: GitServer): StashPart {
         return run(repo, title, [{ args: ['stash', 'apply', '--index', after] }]);
       },
       stashApply: async ({ repo, sha, drop }) => {
-        const index = indexOf(await list(repo), sha);
+        indexOf(await list(repo), sha);
         const title = drop ? 'Apply and delete stash' : 'Apply stash';
-        const steps = (withIndex: boolean): Step[] => [{ args: ['stash', 'apply', ...(withIndex ? ['--index'] : []), '--end-of-options', sha] }, ...(drop ? [{ args: ['stash', 'drop', ref(index)] }] : [])];
+        const steps = (withIndex: boolean): Step[] => [{ args: ['stash', 'apply', ...(withIndex ? ['--index'] : []), '--end-of-options', sha] }, ...(drop ? [{ args: ['stash', 'drop', place(sha)] }] : [])];
         const first = await run(repo, title, steps(true));
         if (first.operation.state === 'done' || !/Try without --index/i.test(first.operation.output)) return first;
         return run(repo, title, steps(false));

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { packagesHint } from './packages.ts';
 
 const root = path.join(import.meta.dirname, '..');
 const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -22,7 +23,8 @@ if (import.meta.main) {
   for (const [name, args] of steps) {
     process.stdout.write(`> ${name}\n`);
     if (spawnSync(process.execPath, args, { cwd: root, env, stdio: 'inherit' }).status !== 0) {
-      process.stderr.write(`Check failed: ${name}\n`);
+      const hint = packagesHint(root);
+      process.stderr.write(`Check failed: ${name}\n${hint === null ? '' : `${hint}\n`}`);
       process.exit(1);
     }
   }

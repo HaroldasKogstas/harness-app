@@ -15,6 +15,11 @@ test('"/grill-" lists the names with "grill-", and a name that starts with the t
   expect(names('Use /grill-w')).toEqual(['mattpocock-skills:grill-with-docs']);
 });
 
+test('a name that the Engine sends two times shows one time, with the first entry', () => {
+  const twice = [{ ...command('deploy'), description: 'First' }, command('build'), { ...command('deploy'), description: 'Second' }];
+  expect(menuRows(twice, null, true).map((row) => [row.name, row.description])).toEqual([['deploy', 'First'], ['build', '']]);
+});
+
 test('a picked command name keeps the attached files of the Draft', () => {
   const image = { kind: 'file' as const, text: '' as const, name: 'shot.png', path: 'C:/data/attachments/s1/ab-shot.png', size: 2048, mime: 'image/png' };
   const draft = { parts: [{ kind: 'text' as const, text: 'Look at it, /gri' }, image], cursor: 16 };

@@ -9,7 +9,7 @@ const nouns = { merge: 'merge', rebase: 'rebase', 'cherry-pick': 'cherry-pick', 
 
 export const plans3 = {
   openWorktree(branch: string): ConfirmPlan {
-    return { title: 'Do you want to open the worktree?', items: [], note: `Branch '${branch}' is checked out in another worktree.`, confirm: 'Open Worktree' };
+    return { title: 'Do you want to open the worktree?', items: [], note: `Branch '${branch}' is checked out in another worktree.`, confirm: 'Open Worktree', safe: true };
   },
   resetHard(branch: string, files: number, commits: readonly Commit[], more: number): ConfirmPlan {
     return {
@@ -49,7 +49,11 @@ export const plans3 = {
     return { title: `Remove the remote ${name}?`, items: [{ text: name, detail: plural(branches, 'branch', 'branches') }], note: 'The remote branches of this remote go from this Repo.', confirm: 'Remove' };
   },
   abort(kind: keyof typeof nouns, done: number): ConfirmPlan {
-    return { title: `Abort the ${nouns[kind]}?`, items: [{ text: `${plural(done, 'step')} done` }], note: `The work of this ${nouns[kind]} is lost.`, confirm: 'Abort' };
+    if (kind === 'merge') return { title: 'Abort the merge?', items: [], note: 'What you resolved and changed in this merge is lost. The changes from before the merge stay.', confirm: 'Abort' };
+    return { title: `Abort the ${nouns[kind]}?`, items: done === 0 ? [] : [{ text: `${plural(done, 'step')} done` }], note: `The work of this ${nouns[kind]} is lost.`, confirm: 'Abort' };
+  },
+  skip(kind: keyof typeof nouns, commit: Commit | null): ConfirmPlan {
+    return { title: kind === 'am' ? 'Skip this patch?' : 'Skip this commit?', items: commit === null ? [] : commitItems([commit]), note: `The ${nouns[kind]} goes on without it. Its changes and what you resolved in this step are lost.`, confirm: 'Skip' };
   },
   renameRemoteBranch(from: string, to: string): ConfirmPlan {
     return { title: 'Rename the remote branch?', items: [{ text: `${from} → ${to}` }], note: 'The page pushes the new name and deletes the old one on the remote. Other people lose the old name.', confirm: 'Rename' };
@@ -58,7 +62,7 @@ export const plans3 = {
     return { title: 'Trust this folder?', items: [{ text: folder }], note: 'Another Windows account owns this repository. The page adds the folder to safe.directory of your git config.', confirm: 'Trust' };
   },
   pushFirst(branch: string, remote: string): ConfirmPlan {
-    return { title: 'Push the branch first?', items: [{ text: branch }], note: `The branch is not on ${remote}. A pull request needs it there.`, confirm: 'Push' };
+    return { title: 'Push the branch first?', items: [{ text: branch }], note: `The branch is not on ${remote}. A pull request needs it there.`, confirm: 'Push', safe: true };
   },
   checkoutDiscard(changed: number): ConfirmPlan {
     return { title: 'Discard the changes for the checkout?', items: [{ text: plural(changed, 'changed file') }], note: 'The changes are lost. Untracked files stay.', confirm: 'Discard and check out' };
@@ -78,6 +82,18 @@ export const plans4 = {
   },
   submoduleDiscard(folder: string, changed: number): ConfirmPlan {
     return { title: 'Discard the changes of the submodule?', items: [{ text: folder, detail: plural(changed, 'changed file') }], note: 'The changes are lost.', confirm: 'Discard' };
+  },
+  dropCommits(commits: readonly Commit[]): ConfirmPlan {
+    return { title: commits.length === 1 ? 'Drop the commit?' : `Drop ${commits.length} commits?`, items: commitItems(commits), note: 'The branch loses the changes of these commits.', confirm: 'Drop' };
+  },
+  overwriteEdits(files: readonly string[], action: string): ConfirmPlan {
+    return { title: files.length === 1 ? 'Drop your edits of this file?' : `Drop your edits of ${files.length} files?`, items: files.map((file) => ({ text: file })), note: 'You changed the text since git stopped at the conflict. Your changes are lost.', confirm: action };
+  },
+  changedOnDisk(file: string): ConfirmPlan {
+    return { title: 'The file changed on the disk', items: [{ text: file }], note: 'Another program wrote this file after the conflict resolver opened it. Your result replaces that text.', confirm: 'Replace' };
+  },
+  stillMarked(files: readonly string[]): ConfirmPlan {
+    return { title: files.length === 1 ? 'Mark a file with conflict marks as resolved?' : `Mark ${files.length} files with conflict marks as resolved?`, items: files.map((file) => ({ text: file })), note: 'The marks <<<<<<< and >>>>>>> are still in the text, and they go into the commit.', confirm: 'Mark as resolved' };
   },
   resetConflict(file: string): ConfirmPlan {
     return { title: 'Reset to the conflict?', items: [{ text: file }], note: 'Your resolution of this file is lost.', confirm: 'Reset' };

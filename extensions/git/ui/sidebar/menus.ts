@@ -14,7 +14,7 @@ import { createPullRequest, openPull, openPush, remoteMenu } from '../remote/act
 import { openNewWorktree } from '../worktree/actions.tsx';
 import { customCommandsMenu } from '../commands/actions.tsx';
 import { claudeBranchEntries } from '../claude/actions.tsx';
-import { dropStashes } from '../stash/actions.tsx';
+import { dropStashes, openSaveStash } from '../stash/actions.tsx';
 
 export type View = z.infer<typeof RepoView>;
 
@@ -350,6 +350,11 @@ function sectionMenu(context: MenuContext, id: string): MenuEntry[][] {
       ],
     ];
   if (id === 'remotes') return remoteMenu(region, null);
+  if (id === 'stashes') {
+    const counts = known(region.page.repo).info?.counts;
+    const empty = counts != null && counts.staged + counts.unstaged + counts.untracked + counts.conflicted === 0;
+    return [[{ id: 'stash-save', label: 'Save Stash…', hint: 'git.stash-save', ...(empty ? { off: 'There are no local changes to stash.' } : {}), run: () => openSaveStash(region, null) }]];
+  }
   return [];
 }
 
@@ -381,8 +386,8 @@ export function rowMenu(context: MenuContext, row: Row): MenuEntry[][] {
       return [
         [
           { id: 'open', label: 'Open as a Repo tab', ...(row.here ? { off: 'This page shows it' } : {}), ...(row.worktree.missing ? { off: 'The folder is gone' } : {}), run: () => context.openWorktree(row.worktree.path) },
-          { id: 'explorer', label: 'Open in File Explorer', run: () => api.showInExplorer(row.worktree.path) },
-          { id: 'console', label: 'Open in Terminal', run: () => api.openTerminalTab(row.worktree.path, { newTab: true }) },
+          { id: 'explorer', label: 'Open in File Explorer', ...(row.worktree.missing ? { off: 'The folder is gone' } : {}), run: () => api.showInExplorer(row.worktree.path) },
+          { id: 'console', label: 'Open in Terminal', ...(row.worktree.missing ? { off: 'The folder is gone' } : {}), run: () => api.openTerminalTab(row.worktree.path, { newTab: true }) },
         ],
         [{ id: 'copy', label: 'Copy Path', run: () => api.copy(row.worktree.path) }],
       ];

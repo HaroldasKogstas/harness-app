@@ -61,7 +61,7 @@ export function alertsRoute(options: { reader: AlertReader; trust: Pick<TrustSto
   const holdMs = options.holdMs ?? 50_000;
   const tickMs = options.tickMs ?? 1_000;
   const held = new Map<string, Set<() => void>>();
-  const refused = { error: 'This PC does not share its Sessions with this device.' };
+  const refused = { error: 'This PC does not share its Sessions with this Device.' };
   return {
     path: alertsPath,
     methods: ['GET'],

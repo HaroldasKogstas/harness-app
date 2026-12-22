@@ -1,6 +1,7 @@
-import { draftText, type Draft } from '@harness/protocol/draft';
+import type { Draft } from '@harness/protocol/draft';
 import { effortLevels } from '@harness/protocol/launch';
 import { commandMarks, type MenuCommand } from './SlashMenu.tsx';
+import { filled, unitText } from './units.ts';
 
 export type ArgSlot = { name: string; values: readonly string[]; open: boolean };
 
@@ -55,9 +56,11 @@ function slotOf(inner: string, command: string, only: boolean): ArgSlot {
     const values = options.flatMap((item) => /^(?:--?)?[A-Za-z0-9][\w.-]*(?=$|\s|[[<(])/.exec(item)?.[0] ?? []);
     if (values.length > 0) return { name, values, open: values.length < options.length };
   }
-  const words = only ? `${name} ${command.slice(command.lastIndexOf(':') + 1)}` : name;
-  if (/\bmodels?\b/i.test(words)) return { name, values: modelValues, open: false };
-  if (/\beffort\b/i.test(words)) return { name, values: effortLevels, open: false };
+  const verb = only ? command.slice(command.lastIndexOf(':') + 1) : '';
+  for (const [kind, values] of [[/\bmodels?\b/i, modelValues], [/\beffort\b/i, effortLevels]] as const) {
+    if (kind.test(name)) return { name, values, open: false };
+    if (kind.test(verb)) return { name: verb, values, open: false };
+  }
   return { name, values: [], open: true };
 }
 
@@ -69,6 +72,7 @@ export function argSlots(hint: string, command = ''): ArgSlot[] {
 function commandsIn(text: string, commands: readonly MenuCommand[]): Array<{ slots: ArgSlot[]; end: number; stop: number }> {
   const marks = commandMarks(text, commands);
   return marks.flatMap(([from, end], index) => {
+    if (text.slice(text.lastIndexOf('\n', from - 1) + 1, from).trim() !== '') return [];
     const command = commands.find((item) => item.name === text.slice(from + 1, end));
     const line = text.indexOf('\n', end);
     const stop = Math.min(line === -1 ? text.length : line, (marks[index + 1]?.[0] ?? text.length + 1) - 1);
@@ -93,8 +97,7 @@ export function argMarks(text: string, commands: readonly MenuCommand[]): Array<
 }
 
 export function argQuery(draft: Draft, commands: readonly MenuCommand[]): ArgQuery | null {
-  if (draft.parts.some((part) => part.kind === 'paste')) return null;
-  const text = draftText(draft.parts);
+  const text = unitText(draft.parts);
   const command = commandsIn(text, commands).find((item) => draft.cursor > item.end && draft.cursor <= item.stop);
   if (command === undefined) return null;
   const blank = (at: number): boolean => /\s/.test(text[at] ?? ' ');
@@ -113,10 +116,4 @@ export function argRows(query: ArgQuery): string[] {
   return query.slot.values.filter((value) => value.toLowerCase().startsWith(word));
 }
 
-export function argTaken(draft: Draft, query: ArgQuery, value: string): Draft {
-  const text = draftText(draft.parts);
-  const after = text.slice(query.to);
-  const spaced = /^[^\S\n]/.test(after);
-  const next = `${text.slice(0, query.from)}${value}${spaced ? '' : ' '}${after}`;
-  return { parts: [{ kind: 'text', text: next }, ...draft.parts.filter((part) => part.kind === 'file')], cursor: query.from + value.length + 1 };
-}
+export const argTaken = (draft: Draft, query: ArgQuery, value: string): Draft => filled(draft.parts, query.from, query.to, value);

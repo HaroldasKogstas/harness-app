@@ -10,6 +10,7 @@ export const nearPx = 4;
 export const padSamples = 3;
 export const lagMs = 750;
 const markRowPx = 11;
+const wordRowPx = 12;
 
 export type PulseLine = { series: PulseView | null; color: string };
 
@@ -151,7 +152,7 @@ function drawLines(canvas: HTMLCanvasElement, lines: readonly PulseLine[], overl
   const plot = right - left;
   const perPx = chart ? chartMs / plot : msPerPx;
 
-  const pad = chart ? 8 : tall ? 10 : 4;
+  const pad = chart ? wordRowPx + 8 : tall ? 10 : 4;
   const base = chart ? height - 14 : height - 2;
   const room = base - pad;
   const xOf = (at: number): number => right - (time - at) / perPx;
@@ -185,17 +186,17 @@ function drawLines(canvas: HTMLCanvasElement, lines: readonly PulseLine[], overl
   const banded = lines[0];
   if (chart && banded?.series != null) {
     context.textAlign = 'left';
-    context.textBaseline = 'bottom';
+    context.textBaseline = 'top';
     for (const span of banded.series.spans) {
       const low = Math.max(left, xOf(span.from));
       const high = Math.min(right, xOf(Math.min(span.to ?? time, time)));
       if (high <= low) continue;
       context.globalAlpha = 0.07;
       context.fillStyle = paint(banded.color);
-      context.fillRect(low, pad, high - low, base - pad);
+      context.fillRect(low, 0, high - low, base);
       context.globalAlpha = 1;
       context.fillStyle = color('--faint');
-      if (context.measureText(span.label).width + 8 <= high - low) context.fillText(span.label, low + 4, base - 3);
+      if (context.measureText(span.label).width + 8 <= high - low) context.fillText(span.label, low + 4, 3);
     }
   }
 

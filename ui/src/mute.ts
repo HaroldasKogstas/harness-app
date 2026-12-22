@@ -1,4 +1,5 @@
-import { formatStamp } from './chat/format.ts';
+import { stamp } from '@harness/protocol/when';
+
 const year = 365 * 24 * 60 * 60 * 1000;
 
 export const muteForever = (until: number, now: number): boolean => until - now > year;
@@ -21,5 +22,5 @@ export function muteLeft(until: number, now: number): string | null {
 export function muteHint(until: number | null, now: number): string {
   if (until === null) return 'Mute the sounds until you turn them on. Right-click for a time.';
   if (muteForever(until, now)) return 'Sounds are muted. Click to turn sounds on.';
-  return `Sounds muted until ${formatStamp(new Date(until).toISOString(), new Date(now))}. Click to turn sounds on.`;
+  return `Sounds muted until ${stamp(until, now)}. Click to turn sounds on.`;
 }

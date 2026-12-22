@@ -10,10 +10,10 @@ export type OwnGroup = (typeof ownGroups)[number];
 
 export const ownTexts: Record<OwnGroup, { name: string; line: string }> = {
   panels: { name: 'Panels and status line', line: 'Sizes and contents of the left, right, and bottom panels, and the status line.' },
-  look: { name: 'Look and animations', line: 'Tab design, colors, videos, and animations.' },
+  look: { name: 'Look and animations', line: 'Tab design, colors, scroll bars, videos, and animations.' },
   zoom: { name: 'Zoom', line: 'The zoom of each panel.' },
   sidebar: { name: 'Sidebar and lists', line: 'Grouping, sorts, and filters.' },
-  chat: { name: 'Chat view', line: 'Transcript view, text width, wrapping, picture previews, and spell check.' },
+  chat: { name: 'Chat view', line: 'Transcript view, text width, wrapping, picture previews, picture zoom speed, and spell check.' },
   git: { name: 'Git page view', line: 'Panel sizes, diff view, and lists of the Git page.' },
 };
 
@@ -21,10 +21,11 @@ export const ownGroupsOf = (ownView: Readonly<Record<string, boolean>>): OwnGrou
 
 export const ownSwitches = (groups: readonly OwnGroup[]): Record<string, boolean> => Object.fromEntries(ownGroups.filter((group) => !groups.includes(group)).map((group) => [group, false]));
 
-const chatView: ReadonlySet<string> = new Set(['proseWidth', 'imagePreviewHeight', 'pathPreviews', 'chatWrap', 'snippetWrap', 'snippetLineNumbers', 'spellCheck'] satisfies Array<keyof Settings>);
+const chatView: ReadonlySet<string> = new Set(['proseWidth', 'imagePreviewHeight', 'pictureZoomSpeed', 'pathPreviews', 'chatWrap', 'snippetWrap', 'snippetLineNumbers', 'spellCheck'] satisfies Array<keyof Settings>);
 
 export function ownGroupOf(key: keyof Settings): OwnGroup | null {
   if (key === 'screenFacts') return 'look';
+  if (key === 'newSessionDevicesOff') return 'sidebar';
   const group = settingClasses[key];
   if (group === 'chat') return chatView.has(key) ? 'chat' : null;
   if (group === 'rail') return 'panels';

@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { defineUi, formSpans, idleAgentSearch, queryTerms, rangeBounds, searchPartSize, searchKinds, withoutTerms, type AgentSearchHit, type AgentSearchRun, type PageProps, type SearchFilters, type SearchKind, type SearchList, type SearchResult, type SearchSort, type Snippet } from '@harness/extension-api';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ago, allSearchFilters, allTime, day, defineUi, formSpans, fullTime, idleAgentSearch, keyTerms, markParts, plainMarkdown, queryTerms, rangeBounds, searchPartSize, searchKinds, withoutTerms, type AgentSearchHit, type AgentSearchRun, type PageProps, type SearchFilters, type SearchKind, type SearchList, type SearchResult, type SearchSort, type Snippet } from '@harness/extension-api';
 import { defaultChoices, PageState, shared, upgraded, type Choices, type DeviceAnswer } from './shared.ts';
 import { mergeSources, resultOrder, type Placed, type Source } from './merge.ts';
 
@@ -38,17 +38,19 @@ const originHints = { app: 'the Claude app', cli: 'the CLI', rider: 'Rider', har
 
 const originKinds = ['app', 'cli', 'rider', 'harness'] as const;
 
-const columns: Array<[SearchSort, string, string]> = [
-  ['origin', 'Origin', 'w-[72px]'],
-  ['name', 'Name', ''],
-  ['project', 'Project', 'w-[140px]'],
-  ['activity', 'Last activity', 'w-[96px]'],
-  ['created', 'Created', 'w-[84px]'],
-  ['length', 'Messages', 'w-[84px] text-right'],
-  ['size', 'Size', 'w-[72px] text-right'],
-  ['hits', 'Hits', 'w-[56px] text-right'],
-  ['match', 'Best match', 'w-[96px]'],
+const columns: Array<{ sort: SearchSort; label: string; width: string; from: number }> = [
+  { sort: 'origin', label: 'Origin', width: 'w-[76px]', from: 0 },
+  { sort: 'name', label: 'Name', width: '', from: 0 },
+  { sort: 'project', label: 'Project', width: 'w-[160px]', from: 600 },
+  { sort: 'activity', label: 'Last activity', width: 'w-[122px]', from: 0 },
+  { sort: 'created', label: 'Created', width: 'w-[96px]', from: 1050 },
+  { sort: 'length', label: 'Messages', width: 'w-[88px] text-right', from: 860 },
+  { sort: 'size', label: 'Size', width: 'w-[84px] text-right', from: 950 },
+  { sort: 'hits', label: 'Hits', width: 'w-[64px] text-right', from: 780 },
+  { sort: 'match', label: 'Best match', width: 'w-[108px]', from: 710 },
 ];
+
+const columnsAt = (width: number): ReadonlySet<SearchSort> => new Set(columns.flatMap((column) => (width === 0 || width >= column.from ? [column.sort] : [])));
 
 const textSorts: readonly SearchSort[] = ['origin', 'name', 'project'];
 
@@ -56,13 +58,13 @@ const confidenceColors: Record<AgentSearchHit['confidence'], string> = { high: '
 
 const minute = 60_000;
 
-function ago(time: number, now: number): string {
-  const minutes = Math.floor((now - time) / minute);
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
-  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
-  return `${Math.floor(minutes / (7 * 24 * 60))}w`;
+function useNow(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), minute);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }
 
 function size(bytes: number): string {
@@ -71,21 +73,25 @@ function size(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function marked(text: string, marks: ReadonlyArray<readonly [number, number]>): ReactNode[] {
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const [start, end] of marks) {
-    if (start > at) parts.push(text.slice(at, start));
-    parts.push(
-      <mark key={start} className="bg-tint text-text">
-        {text.slice(start, end)}
-      </mark>,
-    );
-    at = end;
-  }
-  if (at < text.length) parts.push(text.slice(at));
-  return parts;
-}
+const marked = (text: string, marks: ReadonlyArray<readonly [number, number]>): ReactNode[] =>
+  markParts(text, marks).map((part) =>
+    part.marked ? (
+      <mark key={part.at} className="bg-tint text-text">
+        {part.text}
+      </mark>
+    ) : (
+      part.text
+    ),
+  );
+
+type Terms = ReturnType<typeof queryTerms>['include'];
+
+const termMarks = (text: string, terms: Terms): Array<[number, number]> =>
+  marksOf(
+    text,
+    terms.map((term) => term.text),
+    terms.flatMap((term) => (term.stem === null ? [] : [term.stem])),
+  );
 
 export function askAtOnce(page: { main: string; name: string }, run: { state: AgentSearchRun['state']; prompt: string }): { ask?: string; find: boolean } {
   const query = page.main.trim() === '' ? page.name.trim() : page.main.trim();
@@ -120,6 +126,20 @@ function useThrottled<T>(value: T, ms: number): T {
   return shown;
 }
 
+function useWidth(box: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const measure = (): void => setWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [box.current]);
+  return width;
+}
+
 function useLate(key: string | null, ms: number): boolean {
   const [late, setLate] = useState<string | null>(null);
   useEffect(() => {
@@ -141,24 +161,48 @@ export default defineUi(shared, (api) => {
     for (const opener of openers) opener();
   };
 
-  function SnippetLine({ snippet }: { snippet: Snippet }) {
+  function SnippetLine({ snippet, onOpen }: { snippet: Snippet; onOpen: ((newTab: boolean) => void) | null }) {
+    const mark = snippet.marks[0]?.[0] ?? 0;
+    const first = mark > 0 && snippet.text[mark - 1] === ' ' ? mark - 1 : mark;
+    const lead = snippet.text.slice(0, first);
+    const rest = snippet.marks.map(([start, end]): [number, number] => [start - first, end - first]);
     return (
-      <p data-testid="snippet" className="truncate text-[12px] text-muted">
-        <span className="chip mr-1.5">{kindNames[snippet.kind]}</span>
-        {snippet.sidePath && <span className="mr-1.5 text-faint">side path</span>}
-        {marked(snippet.text, snippet.marks)}
+      <p
+        data-testid="snippet"
+        title={onOpen === null ? undefined : 'Open the Session at this message'}
+        onClick={(event) => {
+          if (onOpen === null) return;
+          event.stopPropagation();
+          onOpen(event.ctrlKey);
+        }}
+        onAuxClick={(event) => {
+          if (onOpen === null || event.button !== 1) return;
+          event.stopPropagation();
+          onOpen(true);
+        }}
+        className={`flex min-w-0 items-baseline rounded-[3px] py-px text-[12px] leading-[18px] text-muted ${onOpen === null ? '' : 'hover:bg-raised hover:text-text'}`}
+      >
+        <span className="w-[104px] flex-none text-[11px] text-faint">{snippet.kind === 'name' ? 'Other name' : kindNames[snippet.kind]}</span>
+        {snippet.sidePath && <span className="mr-1.5 flex-none text-faint">side path</span>}
+        {lead !== '' && (
+          <span dir="rtl" className="max-w-[45%] min-w-0 flex-none overflow-hidden text-ellipsis whitespace-pre">
+            <bdi dir="ltr">{lead}</bdi>
+          </span>
+        )}
+        <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre">{marked(snippet.text.slice(first), rest)}</span>
       </p>
     );
   }
 
-  function Row({ result, device = null, room = false, selected, nameTerms, now, nested = false, onPick, onOpen }: { result: SearchResult; device?: string | null; room?: boolean; selected: boolean; nameTerms: ReturnType<typeof queryTerms>['include']; now: number; nested?: boolean; onPick(): void; onOpen(newTab: boolean): void }) {
+  function Row({ result, device = null, room = false, selected, shown, nameTerms, now, nested = false, onPick, onOpen, onOpenAt }: { result: SearchResult; device?: string | null; room?: boolean; selected: boolean; shown: ReadonlySet<SearchSort>; nameTerms: Terms; now: number; nested?: boolean; onPick(): void; onOpen(newTab: boolean): void; onOpenAt?(uuid: string, newTab: boolean): void }) {
     const name = result.name ?? result.sessionId.slice(0, 8);
     const flair = <span className={`flair ${result.origin === 'harness' ? 'flair-harness' : ''}`}>{originNames[result.origin]}</span>;
     return (
-      <tr
+      <tbody
         data-testid="search-result"
         data-session={result.sessionId}
         data-device={device ?? undefined}
+        data-fork={nested || undefined}
         aria-selected={selected}
         onClick={(event) => {
           onPick();
@@ -172,62 +216,69 @@ export default defineUi(shared, (api) => {
           event.preventDefault();
           if (device === null) api.openSessionMenu(result.sessionId, { x: event.clientX, y: event.clientY });
         }}
-        className={`cursor-default border-b border-line align-top ${selected ? 'bg-hover' : 'hover:bg-hover'}`}
+        className={`cursor-default border-b border-line align-baseline ${selected ? 'bg-hover' : 'hover:bg-hover'}`}
       >
-        <td className="px-2 py-1.5">
-          {device === null && !room ? (
-            flair
-          ) : (
-            <span className="inline-flex items-center gap-1">
-              {device === null ? <span className="inline-block size-3 flex-none" /> : <api.DeviceIcon device={device} />}
-              {flair}
-            </span>
+        <tr>
+          <td className={`px-2 pt-1.5 pb-0.5 ${selected ? 'shadow-[inset_2px_0_0_var(--acc)]' : ''}`}>
+            {device === null && !room ? (
+              flair
+            ) : (
+              <span className="inline-flex items-center gap-1">
+                {device === null ? <span className="inline-block size-3 flex-none" /> : <api.DeviceIcon device={device} />}
+                {flair}
+              </span>
+            )}
+          </td>
+          <td className={`max-w-0 pt-1.5 pb-0.5 pr-2 ${nested ? 'pl-7' : 'pl-2'}`}>
+            <div className="flex items-baseline gap-1.5">
+              <span data-testid="result-name" className="truncate" title={name}>
+                {marked(name, termMarks(name, nameTerms))}
+              </span>
+              {result.archived && <span className="flair">Archived</span>}
+              {result.unimportant && <span className="flair">Unimportant</span>}
+            </div>
+          </td>
+          {shown.has('project') && (
+            <td className="truncate px-2 pt-1.5 pb-0.5" title={result.project?.path}>
+              {result.project?.name ?? 'No Project'}
+            </td>
           )}
-        </td>
-        <td className={`max-w-0 py-1.5 pr-2 ${nested ? 'pl-7' : 'pl-2'}`}>
-          <div className="flex items-center gap-1.5">
-            <span data-testid="result-name" className="truncate">
-              {marked(
-                name,
-                marksOf(
-                  name,
-                  nameTerms.map((term) => term.text),
-                  nameTerms.flatMap((term) => (term.stem === null ? [] : [term.stem])),
-                ),
+          <td className="px-2 pt-1.5 pb-0.5 font-mono text-[11px] whitespace-nowrap text-faint" title={result.lastActivity === null ? undefined : fullTime(result.lastActivity)}>
+            {result.lastActivity === null ? '' : ago(result.lastActivity, now)}
+          </td>
+          {shown.has('created') && (
+            <td className="px-2 pt-1.5 pb-0.5 font-mono text-[11px] whitespace-nowrap text-faint" title={result.created === null ? undefined : fullTime(result.created)}>
+              {result.created === null ? '' : day(result.created, now)}
+            </td>
+          )}
+          {shown.has('length') && <td className="px-2 pt-1.5 pb-0.5 text-right font-mono text-[11px]">{result.length}</td>}
+          {shown.has('size') && <td className="px-2 pt-1.5 pb-0.5 text-right font-mono text-[11px] whitespace-nowrap">{size(result.size)}</td>}
+          {shown.has('hits') && <td className="px-2 pt-1.5 pb-0.5 text-right font-mono text-[11px]">{result.hits}</td>}
+          {shown.has('match') && (
+            <td className="px-2 pt-1.5 pb-0.5 align-middle" title={result.match?.why}>
+              {result.match !== undefined && (
+                <span data-testid="match-meter" className="meter" aria-label={`Match ${Math.round(result.match.score * 100)}%`}>
+                  <span className="meter-fill" style={{ width: `${Math.round(result.match.score * 100)}%` }} />
+                </span>
               )}
-            </span>
-            {result.archived && <span className="flair">Archived</span>}
-            {result.unimportant && <span className="flair">Unimportant</span>}
-          </div>
-          {result.snippets.map((snippet, index) => (
-            <SnippetLine key={index} snippet={snippet} />
-          ))}
-          {result.lacks !== undefined && result.lacks.length > 0 && (
-            <p data-testid="lacks" className="truncate text-[12px] text-faint">
-              Lacks {result.lacks.map((term) => `"${term}"`).join(', ')}
-            </p>
+            </td>
           )}
-        </td>
-        <td className="px-2 py-1.5 whitespace-nowrap" title={result.project?.path}>
-          {result.project?.name ?? 'No Project'}
-        </td>
-        <td className="px-2 py-1.5 font-mono text-[11px] whitespace-nowrap text-faint" title={result.lastActivity === null ? undefined : new Date(result.lastActivity).toLocaleString()}>
-          {result.lastActivity === null ? '' : ago(result.lastActivity, now)}
-        </td>
-        <td className="px-2 py-1.5 font-mono text-[11px] whitespace-nowrap text-faint" title={result.created === null ? undefined : new Date(result.created).toLocaleString()}>
-          {result.created === null ? '' : new Date(result.created).toLocaleDateString()}
-        </td>
-        <td className="px-2 py-1.5 text-right font-mono text-[11px]">{result.length}</td>
-        <td className="px-2 py-1.5 text-right font-mono text-[11px] whitespace-nowrap">{size(result.size)}</td>
-        <td className="px-2 py-1.5 text-right font-mono text-[11px]">{result.hits}</td>
-        <td className="px-2 py-2.5" title={result.match?.why}>
-          {result.match !== undefined && (
-            <span data-testid="match-meter" className="meter" aria-label={`Match ${Math.round(result.match.score * 100)}%`}>
-              <span className="meter-fill" style={{ width: `${Math.round(result.match.score * 100)}%` }} />
-            </span>
-          )}
-        </td>
-      </tr>
+        </tr>
+        <tr>
+          <td className={selected ? 'shadow-[inset_2px_0_0_var(--acc)]' : ''} />
+          <td colSpan={shown.size - 1} className={`max-w-0 pr-2 pb-1.5 ${nested ? 'pl-7' : 'pl-2'}`}>
+            {result.snippets.map((snippet, index) => {
+              const uuid = snippet.uuid;
+              return <SnippetLine key={index} snippet={snippet} onOpen={device !== null || uuid === undefined || onOpenAt === undefined ? null : (newTab) => (onPick(), onOpenAt(uuid, newTab))} />;
+            })}
+            {result.lacks !== undefined && result.lacks.length > 0 && (
+              <p data-testid="lacks" className="truncate text-[12px] text-faint">
+                Lacks {result.lacks.map((term) => `"${term}"`).join(', ')}
+              </p>
+            )}
+          </td>
+        </tr>
+      </tbody>
     );
   }
 
@@ -253,8 +304,8 @@ export default defineUi(shared, (api) => {
           <span className="min-w-0 truncate">{hit.name ?? hit.sessionId.slice(0, 8)}</span>
           <span className="flex-none text-[12px] text-muted">{hit.project?.name ?? 'No Project'}</span>
           {hit.time !== null && (
-            <span className="flex-none font-mono text-[11px] text-faint" title={new Date(hit.time).toLocaleString()}>
-              {ago(hit.time, now)} · {new Date(hit.time).toLocaleDateString()}
+            <span className="flex-none font-mono text-[11px] text-faint" title={fullTime(hit.time)}>
+              {ago(hit.time, now)} · {day(hit.time, now)}
             </span>
           )}
           <span className={`ml-auto flex-none font-mono text-[11px] ${confidenceColors[hit.confidence]}`}>{hit.confidence} confidence</span>
@@ -262,7 +313,7 @@ export default defineUi(shared, (api) => {
         {hit.quote !== null && (
           <p className="truncate text-[12px] text-muted">
             <span className="chip mr-1.5">{hit.role === 'assistant' ? "Claude's reply" : 'My message'}</span>
-            {hit.quote}
+            {plainMarkdown(hit.quote)}
           </p>
         )}
         <p className="text-[12.5px] text-text">{hit.reason}</p>
@@ -272,7 +323,7 @@ export default defineUi(shared, (api) => {
 
   function AgentPart({ ask, onAsk }: { ask: string | undefined; onAsk(ask: string): void }) {
     const run = api.useData('agent') ?? idleAgentSearch;
-    const [now] = useState(Date.now);
+    const now = useNow();
     const text = ask ?? run.prompt;
     const running = run.state === 'running';
     const box = useRef<HTMLTextAreaElement>(null);
@@ -361,13 +412,16 @@ export default defineUi(shared, (api) => {
     const agentRun = api.useData('agent') ?? idleAgentSearch;
     const [projects, setProjects] = useState(0);
     const [selected, setSelected] = useState(0);
-    const [now] = useState(Date.now);
+    const now = useNow();
     const scroller = useRef<HTMLDivElement>(null);
     const restored = useRef(false);
     const asked = useRef(0);
     const loading = useRef(false);
     const [loadingMore, setLoadingMore] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
+    const width = useWidth(scroller);
+    const shown = columnsAt(width);
+    const lane = useRef(crypto.randomUUID());
     const mainBox = useRef<HTMLInputElement>(null);
     const searchBox = api.useSearchBox();
     const latest = useRef(page);
@@ -402,6 +456,7 @@ export default defineUi(shared, (api) => {
       setName(latest.current.name);
       setState(latest.current);
       mainBox.current?.focus();
+      if (change.main === undefined) mainBox.current?.select();
     }, [opened]);
 
     const change = (next: Partial<PageState>): void => {
@@ -454,7 +509,7 @@ export default defineUi(shared, (api) => {
           let typoList: NonNullable<SearchList['typos']> = [];
           setProblem(null);
           for (let part = 0; part < wanted; part++) {
-            const list = await api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part }).catch((error: unknown) => {
+            const list = await api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part, lane: lane.current }).catch((error: unknown) => {
               if (run === asked.current) {
                 setProblem(`The search failed: ${error instanceof Error ? error.message : String(error)}`);
                 setAnswered(asking);
@@ -473,7 +528,7 @@ export default defineUi(shared, (api) => {
             setFresh(0);
             if (found.length >= list.total) break;
           }
-          const nearFirst = found.length === 0 && nearCount > 0 ? await api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: 0, near: true }).catch(() => null) : null;
+          const nearFirst = found.length === 0 && nearCount > 0 ? await api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: 0, near: true, lane: lane.current }).catch(() => null) : null;
           if (run !== asked.current) return;
           setNear(nearCount);
           setWeak(weakCount);
@@ -484,7 +539,10 @@ export default defineUi(shared, (api) => {
           setLocalTop(top);
           setShownRun(run);
           setAnswered(asking);
-          setSelected(0);
+          const kept = shownKey.current === asking ? found.findIndex((result) => result.sessionId === selectedId.current) : -1;
+          setSelected(Math.max(kept, 0));
+          if (restored.current && shownKey.current !== asking && scroller.current !== null) scroller.current.scrollTop = 0;
+          shownKey.current = asking;
           if (!restored.current) {
             restored.current = true;
             requestAnimationFrame(() => {
@@ -495,6 +553,9 @@ export default defineUi(shared, (api) => {
       }, delay);
       return () => clearTimeout(timer);
     }, [key]);
+
+    const shownKey = useRef<string | null>(null);
+    const selectedId = useRef<string | null>(null);
 
     const devicesShown = remote.run === shownRun ? remote.devices : {};
     const okDevices = Object.entries(devicesShown).flatMap(([device, entry]) => (entry.state === 'ok' ? [{ device, entry }] : []));
@@ -546,7 +607,7 @@ export default defineUi(shared, (api) => {
       setLoadingMore(true);
       const run = asked.current;
       try {
-        const list = await api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: full ? Math.ceil(nearRows.length / searchPartSize) : latest.current.parts, ...(full ? { near: true } : {}) });
+        const list = await api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: full ? Math.ceil(nearRows.length / searchPartSize) : latest.current.parts, ...(full ? { near: true } : {}), lane: lane.current });
         if (run !== asked.current) return;
         if (full) {
           setNearRows((current) => [...current, ...list.results]);
@@ -570,9 +631,13 @@ export default defineUi(shared, (api) => {
       }
       seenChanges.current = changes;
       const known = new Set(results.map((result) => result.sessionId));
-      void api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: 0 }).then((list) => {
-        setFresh(Math.max(list.total - total, list.results.filter((result) => !known.has(result.sessionId)).length));
-      });
+      const run = asked.current;
+      void api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: 0, lane: lane.current }).then(
+        (list) => {
+          if (run === asked.current) setFresh(Math.max(list.total - total, list.results.filter((result) => !known.has(result.sessionId)).length));
+        },
+        () => {},
+      );
     }, [changes]);
 
     const openResult = (sessionId: string, newTab: boolean, lacks: readonly string[] = [], device: string | null = null): void => {
@@ -584,10 +649,12 @@ export default defineUi(shared, (api) => {
       api.openSession(sessionId, { newTab, ...(find.trim() === '' ? {} : { at: { kind: 'hit' as const, query: find } }) });
     };
 
+    const openMessage = (sessionId: string, uuid: string, newTab: boolean): void => api.openSession(sessionId, { newTab, at: { kind: 'message', uuid } });
+
     const openNear = (): void => {
       setNearOpen(true);
       const run = asked.current;
-      void api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: 0, near: true }).then(
+      void api.call('list', { query, filters, sort: page.sort, reversed: page.reversed, part: 0, near: true, lane: lane.current }).then(
         (list) => {
           if (run === asked.current) setNearRows(list.results);
         },
@@ -605,6 +672,8 @@ export default defineUi(shared, (api) => {
     };
     const nearShown = nearOpen && localOn && allRead;
     const rows: Placed[] = nearShown ? [...merged.rows, ...nearRows.map((result) => ({ device: null, result }))] : merged.rows;
+    selectedId.current = rows[selected]?.result.sessionId ?? null;
+    const titleTerms: Terms = [...queryTerms(name).include, ...(page.scope.includes('name') ? keyTerms(queryTerms(main).include) : [])];
     const ranking = queryTerms(main).include.length + queryTerms(name).include.length > 0;
     const shownSort: SearchSort = page.sort === 'match' && !ranking ? 'activity' : page.sort;
     const ascending = (sort: SearchSort): boolean => textSorts.includes(sort) !== page.reversed;
@@ -613,7 +682,9 @@ export default defineUi(shared, (api) => {
     const controller: Controller = {
       move: (by) => {
         if (latest.current.agent === true) return;
-        setSelected((index) => Math.min(Math.max(index + by, 0), Math.max(rows.length - 1, 0)));
+        const next = Math.min(Math.max(selected + by, 0), Math.max(rows.length - 1, 0));
+        setSelected(next);
+        scroller.current?.querySelectorAll('[data-testid="search-result"]:not([data-fork])')[next]?.scrollIntoView?.({ block: 'nearest' });
       },
       open: (newTab) => {
         if (latest.current.agent === true) return;
@@ -637,6 +708,18 @@ export default defineUi(shared, (api) => {
       [],
     );
 
+    const searchingLine = (
+      <p role="status" data-testid="searching" className="searching flex items-center gap-2 text-muted">
+        <api.Spinner />
+        Searching
+      </p>
+    );
+    const narrowed = page.noProjects || page.filters.offProjects.length > 0 || page.date.range !== 'all' || page.filters.origins.length < originKinds.length || !page.filters.archived || !page.filters.unimportant || deviceChoice !== 'all';
+    const clearFilters = (): void => {
+      remember({ filters: allSearchFilters, noProjects: false, date: allTime, device: 'all' });
+      mainBox.current?.focus();
+    };
+
     const filterChip = (key: string, label: string, title: string, on: boolean, set: (on: boolean) => void) => (
       <api.Checkbox key={key} checked={on} onChange={set} title={title} className={`chip ${on ? 'bg-raised text-text' : 'text-faint'}`}>
         {label}
@@ -654,7 +737,7 @@ export default defineUi(shared, (api) => {
             }}
             type="search"
             aria-label="Main box"
-            placeholder={'"exact phrase" -without'}
+            placeholder={'Text: word "exact phrase" -without'}
             value={main}
             onChange={(event) => {
               typed.current = event.target.value;
@@ -666,7 +749,7 @@ export default defineUi(shared, (api) => {
           <input
             type="search"
             aria-label="Name box"
-            placeholder="-without"
+            placeholder="Name: word -without"
             value={name}
             onChange={(event) => {
               setName(event.target.value);
@@ -686,10 +769,12 @@ export default defineUi(shared, (api) => {
             );
           })}
         </div>
-        <button type="button" aria-pressed={agentOn} onClick={askAgent} title="An agent finds the Session and the message of the text in the search box. With an empty box, describe the message first." className={`h-7 flex-none rounded-[3px] border border-line2 px-2.5 text-xs whitespace-nowrap ${agentOn ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-muted hover:text-text'}`}>
-          Ask an agent
-        </button>
-        <api.ModelChips setting="agentSearch" />
+        <div className="flex flex-none items-center gap-2">
+          <button type="button" aria-pressed={agentOn} onClick={askAgent} title="An agent finds the Session and the message of the text in the search box. With an empty box, describe the message first." className={`h-7 flex-none rounded-[3px] border border-line2 px-2.5 text-xs whitespace-nowrap ${agentOn ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-muted hover:text-text'}`}>
+            Ask an agent
+          </button>
+          <api.ModelChips setting="agentSearch" />
+        </div>
         </div>
         {agentOn ? <AgentPart ask={page.ask} onAsk={(ask) => change({ ask })} /> : <>
         <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-1.5">
@@ -701,23 +786,26 @@ export default defineUi(shared, (api) => {
           {filterChip('unimportant', 'Show Unimportant', 'Show or hide the Unimportant Sessions: the Session or its Project has the Mark', page.filters.unimportant, (on) => remember({ filters: { ...page.filters, unimportant: on } }))}
           {filterChip('typos', 'Fix typos', 'Also find a word with a small typo: "recieve" finds "receive"', page.typos !== false, (on) => remember({ typos: on }))}
         </div>
-        {fresh > 0 && (
-          <button type="button" data-testid="new-bar" onClick={() => setRefresh((count) => count + 1)} className="btn btn-secondary self-start">
-            {fresh} new · refresh
-          </button>
-        )}
-        <div data-testid="count-line" className="min-h-4 font-mono text-[11px] text-faint">
-          {progress?.building === true
-            ? <api.Wait text={`Building the index: ${progress.done} of ${progress.total} transcripts. Search works on the built part.`} delay={0} className="text-faint" />
-            : total === null || slow || (searching && total === 0)
-              ? ''
-              : `${shownTotal} ${shownTotal === 1 ? 'Session' : 'Sessions'} in ${shownProjects} ${shownProjects === 1 ? 'Project' : 'Projects'}`}
-          {typoWords.length > 0 && !slow && progress?.building !== true && <span data-testid="typo-line">{typoWords.map(({ term, words }) => ` · "${term}" also finds ${words.map((word) => `"${word}"`).join(', ')}`).join('')}</span>}
-          {deviceLines.map((line) => (
-            <p key={line} data-testid="device-line">
-              {line}
-            </p>
-          ))}
+        <div className="flex items-start gap-3">
+          <div data-testid="count-line" className="min-h-5 min-w-0 flex-1 font-mono text-[11px] leading-5 text-faint">
+            {progress?.building === true
+              ? <api.Wait text={`Building the index: ${progress.done} of ${progress.total} transcripts. Search works on the built part.`} delay={0} className="text-faint" />
+              : total === null || slow || (searching && total === 0)
+                ? ''
+                : `${shownTotal.toLocaleString('en-US')} ${shownTotal === 1 ? 'Session' : 'Sessions'} in ${shownProjects} ${shownProjects === 1 ? 'Project' : 'Projects'}`}
+            {slow && progress?.building !== true && merged.rows.length > 0 && searchingLine}
+            {typoWords.length > 0 && !slow && progress?.building !== true && <span data-testid="typo-line">{typoWords.map(({ term, words }) => ` · "${term}" also finds ${words.map((word) => `"${word}"`).join(', ')}`).join('')}</span>}
+            {deviceLines.map((line) => (
+              <p key={line} data-testid="device-line">
+                {line}
+              </p>
+            ))}
+          </div>
+          {fresh > 0 && (
+            <button type="button" data-testid="new-bar" onClick={() => setRefresh((count) => count + 1)} className="btn btn-secondary -my-1 h-7 flex-none">
+              {fresh} new · refresh
+            </button>
+          )}
         </div>
         <div
           ref={scroller}
@@ -734,11 +822,8 @@ export default defineUi(shared, (api) => {
               {problem}
             </p>
           )}
-          {slow ? (
-            <p role="status" data-testid="searching" className="searching flex items-center gap-2 text-muted">
-              <api.Spinner />
-              Searching
-            </p>
+          {slow && (merged.rows.length === 0 || progress?.building === true) ? (
+            searchingLine
           ) : (searching && (total ?? 0) === 0) || (shownTotal === 0 && shownNear === 0 && remoteAsking) ? null : shownTotal === 0 && shownNear === 0 ? (
             progress?.down === true ? (
               <p role="alert" className="text-red">
@@ -747,15 +832,29 @@ export default defineUi(shared, (api) => {
             ) : (
               <div data-testid="no-matches" className="relative grid h-full min-h-40 place-items-center overflow-hidden">
                 <api.GlyphWater still ring className="opacity-50" />
-                <p className="water-veil relative px-4 py-1 text-muted">{progress?.building === true ? 'No matches yet. The index is still being built.' : 'No matches'}</p>
+                <div className="water-veil relative flex flex-col items-center gap-3 px-4 py-1 text-muted">
+                  <p>{progress?.building === true ? 'No matches yet. The index is still being built.' : 'No matches'}</p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {narrowed && (
+                      <button type="button" onClick={clearFilters} className="btn btn-secondary h-7">
+                        Turn all filters off
+                      </button>
+                    )}
+                    {!isAll(page.scope) && main.trim() !== '' && (
+                      <button type="button" onClick={() => remember({ scope: [...searchKinds] })} className="btn btn-secondary h-7">
+                        Search all kinds of text
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )
           ) : (
-            <table className="w-full table-fixed text-[13px]">
-              <thead className="text-left font-mono text-[11px] text-faint">
+            <table aria-busy={slow} className={`w-full table-fixed text-[13px] ${slow ? 'opacity-50' : ''}`}>
+              <thead className="sticky -top-0.5 z-10 bg-glass text-left font-mono text-[11px] text-faint">
                 <tr>
-                  {columns.map(([sort, label, width]) => (
-                    <th key={sort} className={`px-2 ${sort === 'origin' && peers.length > 0 ? 'w-[92px]' : width}`} aria-sort={shownSort === sort ? (ascending(sort) ? 'ascending' : 'descending') : undefined}>
+                  {columns.filter(({ sort }) => shown.has(sort)).map(({ sort, label, width }) => (
+                    <th key={sort} className={`px-2 py-1 whitespace-nowrap ${sort === 'origin' && peers.length > 0 ? 'w-[92px]' : width}`} aria-sort={shownSort === sort ? (ascending(sort) ? 'ascending' : 'descending') : undefined}>
                       <button type="button" onClick={() => sortBy(sort)}>
                         {label}
                         {shownSort === sort ? (ascending(sort) ? ' ↑' : ' ↓') : ''}
@@ -764,54 +863,58 @@ export default defineUi(shared, (api) => {
                   ))}
                 </tr>
               </thead>
-              <tbody>
                 {merged.rows.map(({ device, result }, index) => {
                   const forks = result.forks ?? [];
-                  const shown = open.has(result.sessionId);
+                  const forksOpen = open.has(result.sessionId);
                   return (
                     <Fragment key={`${device ?? ''}:${result.sessionId}`}>
                       {result.weak === true && merged.rows[index - 1]?.result.weak !== true && (
-                        <tr data-testid="weak-row">
-                          <td colSpan={columns.length} className="px-2 pt-3 pb-1 font-mono text-[11px] text-faint">
-                            {shownWeak} weak {shownWeak === 1 ? 'match' : 'matches'}: the terms are far apart, only in tool calls or tool output, or only inside longer words
-                          </td>
-                        </tr>
+                        <tbody>
+                          <tr data-testid="weak-row">
+                            <td colSpan={shown.size} className="px-2 pt-3 pb-1 font-mono text-[11px] text-faint">
+                              {shownWeak} weak {shownWeak === 1 ? 'match' : 'matches'}: the terms are far apart, only in tool calls or tool output, or only inside longer words
+                            </td>
+                          </tr>
+                        </tbody>
                       )}
-                      <Row result={result} device={device} room={peers.length > 0} selected={index === selected} nameTerms={queryTerms(name).include} now={now} onPick={() => setSelected(index)} onOpen={(newTab) => openResult(result.sessionId, newTab, [], device)} />
+                      <Row result={result} device={device} room={peers.length > 0} selected={index === selected} shown={shown} nameTerms={titleTerms} now={now} onPick={() => setSelected(index)} onOpen={(newTab) => openResult(result.sessionId, newTab, [], device)} onOpenAt={(uuid, newTab) => openMessage(result.sessionId, uuid, newTab)} />
                       {forks.length > 0 && (
-                        <tr>
-                          <td />
-                          <td colSpan={8} className="px-2 pb-1">
-                            <button
-                              type="button"
-                              aria-expanded={shown}
-                              onClick={() => setOpen((current) => (current.has(result.sessionId) ? new Set([...current].filter((id) => id !== result.sessionId)) : new Set([...current, result.sessionId])))}
-                              className="font-mono text-[11px] text-faint"
-                            >
-                              +{forks.length} {forks.length === 1 ? 'Fork' : 'Forks'}
-                            </button>
-                          </td>
-                        </tr>
+                        <tbody>
+                          <tr>
+                            <td />
+                            <td colSpan={shown.size - 1} className="px-2 pb-1">
+                              <button
+                                type="button"
+                                aria-expanded={forksOpen}
+                                onClick={() => setOpen((current) => (current.has(result.sessionId) ? new Set([...current].filter((id) => id !== result.sessionId)) : new Set([...current, result.sessionId])))}
+                                className="font-mono text-[11px] text-faint"
+                              >
+                                +{forks.length} {forks.length === 1 ? 'Fork' : 'Forks'}
+                              </button>
+                            </td>
+                          </tr>
+                        </tbody>
                       )}
-                      {shown && forks.map((fork) => <Row key={fork.sessionId} result={fork} room={peers.length > 0} selected={false} nested nameTerms={queryTerms(name).include} now={now} onPick={() => {}} onOpen={(newTab) => openResult(fork.sessionId, newTab)} />)}
+                      {forksOpen && forks.map((fork) => <Row key={fork.sessionId} result={fork} room={peers.length > 0} selected={false} shown={shown} nested nameTerms={titleTerms} now={now} onPick={() => {}} onOpen={(newTab) => openResult(fork.sessionId, newTab)} />)}
                     </Fragment>
                   );
                 })}
                 {shownNear > 0 && allRead && (
-                  <tr data-testid="near-row">
-                    <td colSpan={columns.length} className="px-2 py-2">
-                      {nearOpen ? (
-                        <span className="font-mono text-[11px] text-faint">{near} more {near === 1 ? 'Session holds' : 'Sessions hold'} some of the terms</span>
-                      ) : (
-                        <button type="button" data-testid="near-open" onClick={openNear} className="btn btn-secondary">
-                          {near} more {near === 1 ? 'Session holds' : 'Sessions hold'} some of the terms
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+                  <tbody>
+                    <tr data-testid="near-row">
+                      <td colSpan={shown.size} className="px-2 py-2">
+                        {nearOpen ? (
+                          <span className="font-mono text-[11px] text-faint">{near} more {near === 1 ? 'Session holds' : 'Sessions hold'} some of the terms</span>
+                        ) : (
+                          <button type="button" data-testid="near-open" onClick={openNear} className="btn btn-secondary">
+                            {near} more {near === 1 ? 'Session holds' : 'Sessions hold'} some of the terms
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  </tbody>
                 )}
-                {nearShown && nearRows.map((result, index) => <Row key={`near ${result.sessionId}`} result={result} room={peers.length > 0} selected={merged.rows.length + index === selected} nameTerms={queryTerms(name).include} now={now} onPick={() => setSelected(merged.rows.length + index)} onOpen={(newTab) => openResult(result.sessionId, newTab, result.lacks)} />)}
-              </tbody>
+                {nearShown && nearRows.map((result, index) => <Row key={`near ${result.sessionId}`} result={result} room={peers.length > 0} selected={merged.rows.length + index === selected} shown={shown} nameTerms={titleTerms} now={now} onPick={() => setSelected(merged.rows.length + index)} onOpen={(newTab) => openResult(result.sessionId, newTab, result.lacks)} onOpenAt={(uuid, newTab) => openMessage(result.sessionId, uuid, newTab)} />)}
             </table>
           )}
           {loadingMore && !slow ? <api.Wait text="Reading more results…" className="px-2 py-1.5" /> : null}

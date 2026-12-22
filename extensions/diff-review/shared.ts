@@ -19,6 +19,7 @@ const file = z.object({
 const comment = z.object({ id: z.string().min(1), path: z.string(), from: z.number().int().nullable(), to: z.number().int().nullable(), side: z.object({ from: z.enum(['old', 'new']), to: z.enum(['old', 'new']) }).optional(), diff: z.string(), diffId: z.string().optional(), quote: z.array(z.string()), text: z.string() });
 
 export const shared = defineShared({
+  about: { title: 'Diff review', adds: 'The Diff pane next to the chat, its button in the chat header, and the changed lines under a reply.' },
   data: {
     counts: { scope: 'session', schema: z.object({ session: counts.extend({ names: z.array(z.string()) }), turns: z.record(z.string(), counts) }).nullable() },
     diffs: {

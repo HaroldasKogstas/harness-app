@@ -32,10 +32,11 @@ export function BranchButton(region: RegionProps) {
       icon="branch"
       onClick={() => openNewBranch(region)}
       arrowLabel="More: New tag, New worktree, Quick checkout, Git flow, Lean branching"
-      onArrow={(event) =>
+      onArrow={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
         api.openMenu({
           label: 'Branch',
-          at: { x: event.clientX, y: event.clientY },
+          at: { x: rect.left, y: rect.bottom },
           groups: [
             [
               { id: 'new-branch', label: 'New Branch…', hint: 'git.new-branch', run: () => openNewBranch(region) },
@@ -47,8 +48,8 @@ export function BranchButton(region: RegionProps) {
             ],
             ...flowMenu(region),
           ],
-        })
-      }
+        });
+      }}
     />
   );
 }

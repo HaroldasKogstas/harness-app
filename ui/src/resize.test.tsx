@@ -71,3 +71,15 @@ test('in a narrowing window the rail gives way first: it narrows, its columns st
     expect(groups).toBeGreaterThanOrEqual(Math.min(least, window - 16));
   }
 });
+
+test('a rail with no width of the user gives up its width before the chat goes under 640 px, down to 160 px for each column, and a width of the user stays', () => {
+  const chatOf = (area: number, kept: number | null): [number, number] => {
+    const { width } = railFit(2, kept, area - 370);
+    return [width, area - 10 - width];
+  };
+  expect(chatOf(1600, null)).toEqual([618, 972]);
+  expect(chatOf(1200, null)).toEqual([550, 640]);
+  expect(chatOf(990, null)).toEqual([340, 640]);
+  expect(chatOf(900, null)).toEqual([330, 560]);
+  expect(chatOf(1200, 618)).toEqual([618, 572]);
+});

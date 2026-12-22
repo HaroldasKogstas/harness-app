@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { NewHarnessEvent } from '../harness-events.ts';
 import os from 'node:os';
 import path from 'node:path';
+import { wholeMinute } from '@harness/protocol/usage';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { migrations } from '../migrations.ts';
 import { openSessionList, type CoreSessionList } from '../sessions/session-list.ts';
@@ -1034,8 +1035,8 @@ test('the stats give each rule of the other stats over the range, the heatmap an
         costliestSession: { sessionId: id(1), name: 'Plan a lot.', cost: expect.closeTo(0.0451, 9) },
       },
       limitHistory: [
-        { limit: 'five_hour', name: '5-hour limit', end: resetOne, percent: 40 },
         { limit: 'five_hour', name: '5-hour limit', end: resetTwo, percent: 5 },
+        { limit: 'five_hour', name: '5-hour limit', end: resetOne, percent: 40 },
       ],
     });
   });
@@ -1217,8 +1218,8 @@ test('the Limit history gives the Stats name of each Limit, and a Limit with no 
     { limit: 'overage', percent: 25, resetsAt: null, asOf: time(9 * day), source: 'usage-run' },
   ]);
   expect(record.stats({ from: time(-day), to: time(30 * day) }).limitHistory).toEqual([
-    { limit: 'seven_day_opus', name: 'Weekly limit, Opus', end: time(5 * day), percent: 30 },
     { limit: 'overage', name: 'Usage credits', end: time(9 * day), percent: 25 },
+    { limit: 'seven_day_opus', name: 'Weekly limit, Opus', end: time(5 * day), percent: 30 },
   ]);
 });
 
@@ -1233,8 +1234,8 @@ test('readings of one Limit window whose reset time moves by a second give one r
     { limit: 'seven_day', percent: 4, resetsAt: reset + 7 * day, asOf: time(6 * day), source: 'usage-run' },
   ]);
   expect(record.stats({ from: time(-day), to: time(30 * day) }).limitHistory).toEqual([
-    { limit: 'seven_day', name: 'Weekly limit', end: reset + 2, percent: 33 },
-    { limit: 'seven_day', name: 'Weekly limit', end: reset + 7 * day, percent: 4 },
+    { limit: 'seven_day', name: 'Weekly limit', end: wholeMinute(reset + 7 * day), percent: 4 },
+    { limit: 'seven_day', name: 'Weekly limit', end: wholeMinute(reset), percent: 33 },
   ]);
 });
 

@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { MadeWorktree, WorktreeFolder } from '@harness/extension-api';
 import { readLane } from './git/runner.ts';
 
-export type FolderFacts = { git: boolean; hasCommit: boolean; repo: string | null; unity: boolean };
+export type FolderFacts = { git: boolean; repo: string | null; unity: boolean };
 
 const excludeLine = '.claude/worktrees/';
 
@@ -69,15 +69,14 @@ export function worktreePlace(repo: string, name: string): { folder: string; bra
 export async function folderFacts(folder: string): Promise<FolderFacts> {
   const unity = fs.existsSync(path.join(folder, 'ProjectSettings', 'ProjectVersion.txt'));
   const common = fs.existsSync(folder) ? await git(folder, ['rev-parse', '--path-format=absolute', '--git-common-dir']) : null;
-  if (common === null) return { git: false, hasCommit: false, repo: null, unity };
-  const hasCommit = (await git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== null;
-  return { git: true, hasCommit, repo: path.dirname(path.resolve(common)), unity };
+  if (common === null) return { git: false, repo: null, unity };
+  return { git: true, repo: path.dirname(path.resolve(common)), unity };
 }
 
 export async function makeWorktree(folder: string, name: string, options: { copyChanges?: boolean } = {}): Promise<{ folder: string; branch: string }> {
   const facts = await folderFacts(folder);
   if (!facts.git || facts.repo === null) throw new Error('The folder is not in a git repo.');
-  if (!facts.hasCommit) throw new Error('The repo has no commit yet.');
+  if ((await git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD'])) === null) throw new Error('The repo has no commit yet.');
   const exclude = path.join(facts.repo, '.git', 'info', 'exclude');
   const lines = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8').split(/\r?\n/) : [];
   if (!lines.includes(excludeLine)) {

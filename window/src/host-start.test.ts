@@ -19,7 +19,7 @@ test('the started process is not a child of the caller, so a kill of the caller 
     expect(facts.marker).toBe('made-up');
     expect(fs.realpathSync(facts.cwd)).toBe(fs.realpathSync(dir));
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.promises.rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -39,8 +39,42 @@ test('when the Session host of the current build ends without an answer, the win
   });
 
   expect(socket).toBe('host 5');
-  expect(started).toEqual([6, 5]);
+  expect(started).toEqual([6, 6, 5]);
   expect(fallbacks).toEqual([[5, 6]]);
+});
+
+test('a Session host that ends one time without an answer starts again, so one bad start never rolls a good build back', async () => {
+  const started: number[] = [];
+  const fallbacks: Array<[number, number]> = [];
+  const socket = await connectOrStart({
+    connect: async () => (started.length === 2 ? 'host 6' : null),
+    current: () => ({ current: 6, lastGood: 5 }),
+    start: (build) => (started.push(build), run('')),
+    runs: processRuns,
+    fallBack: (to, failed) => void fallbacks.push([to, failed]),
+    waitMs: 50,
+    stepMs: 10,
+  });
+
+  expect(socket).toBe('host 6');
+  expect(started).toEqual([6, 6]);
+  expect(fallbacks).toEqual([]);
+});
+
+test('when the last good build does not answer either, the current build stays current and does not count as failed', async () => {
+  const fallbacks: Array<[number, number]> = [];
+  const socket = await connectOrStart({
+    connect: async () => null,
+    current: () => ({ current: 6, lastGood: 5 }),
+    start: () => run(''),
+    runs: processRuns,
+    fallBack: (to, failed) => void fallbacks.push([to, failed]),
+    waitMs: 50,
+    stepMs: 10,
+  });
+
+  expect(socket).toBeNull();
+  expect(fallbacks).toEqual([]);
 });
 
 test('while Windows ends the session, a Session host of the current build that does not answer causes no fall back to the last good build', async () => {
@@ -117,5 +151,5 @@ test('a Session host that answers is used, and with no older good build there is
 
   expect(running).toBe('host');
   expect(none).toBeNull();
-  expect(started).toEqual([6]);
+  expect(started).toEqual([6, 6]);
 });

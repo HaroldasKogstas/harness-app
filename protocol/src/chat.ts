@@ -1,7 +1,7 @@
 import type { Origin, Project } from './sessions.ts';
 import type { ProseWidth, TranscriptView } from './settings.ts';
 import type { PendingWait } from './waits.ts';
-import type { FilePart } from './draft.ts';
+import { draftText, isCommand, type DraftPart, type FilePart } from './draft.ts';
 import type { DiffCounts } from './diffs.ts';
 import type { WarmSwitch } from './keep-warm.ts';
 
@@ -26,6 +26,7 @@ export type ChatToolCall = {
   result: string | null;
   error: boolean;
   errorText: string | null;
+  refused?: string;
   quiet: boolean;
   subagent: ChatSubagent | null;
   details: string | null;
@@ -100,7 +101,7 @@ export type WorkItem =
   | ChatLine
   | ChatQuestion;
 
-export type WorkCounts = { tools: number; subagents: number; thinking: number; thinkingMs: number; errors: number };
+export type WorkCounts = { tools: number; subagents: number; thinking: number; thinkingMs: number; errors: number; refused?: number };
 
 export type TurnAgentState = 'done' | 'failed' | 'stopped' | 'running';
 
@@ -135,9 +136,18 @@ export type ChatTurn = {
   links?: Record<string, ChatLinkTarget>;
 };
 
-export type ChatPrompt = { kind: 'prompt'; id: string; text: string; time: string | null; pastes: string[]; files?: FilePart[]; images?: number };
+export type ChatPrompt = { kind: 'prompt'; id: string; text: string; time: string | null; pastes: string[]; files?: FilePart[]; images?: number; sending?: true };
 
-export type ChatCommand = { kind: 'command'; id: string; command: string; output: string; time: string | null };
+export type SendingPrompt = { id: string; parts: readonly DraftPart[]; at: number; steer?: true };
+
+export function sendingRow({ id, parts, at }: SendingPrompt): ChatPrompt | ChatCommand {
+  const time = new Date(at).toISOString();
+  if (isCommand(parts)) return { kind: 'command', id, command: draftText(parts).trim(), output: '', time, sending: true };
+  const files = parts.flatMap((part) => (part.kind === 'file' ? [part] : []));
+  return { kind: 'prompt', id, text: draftText(parts), time, pastes: parts.flatMap((part) => (part.kind === 'paste' ? [part.text] : [])), ...(files.length === 0 ? {} : { files }), sending: true };
+}
+
+export type ChatCommand = { kind: 'command'; id: string; command: string; output: string; time: string | null; sending?: true };
 
 export type ChatShell = { kind: 'shell'; id: string; command: string; output: string; error: boolean; time: string | null; folder: string | null };
 
@@ -168,7 +178,9 @@ export type ChatChildSession = { sessionId: string; name: string; created: numbe
 
 export type ChatHeader = { project: Project | null; branch: string | null; origin: Origin; start: string | null; version: string | null };
 
-export type ChatUpdate = { header: ChatHeader | null; tasks?: ChatTask[]; background?: ChatBackgroundTask[]; rows: ChatRow[]; order: string[]; live: ChatLive | null; focus: ChatFocus | null; view: TranscriptView; width: ProseWidth; asked?: string };
+export type OpenQuestion = { target: string; lines: string[] };
+
+export type ChatUpdate = { header: ChatHeader | null; tasks?: ChatTask[]; background?: ChatBackgroundTask[]; rows: ChatRow[]; order: string[]; live: ChatLive | null; focus: ChatFocus | null; view: TranscriptView; width: ProseWidth; asked?: OpenQuestion };
 
 export type ChatWaiting = { kind: PendingWait['kind']; text: string };
 

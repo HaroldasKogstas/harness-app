@@ -4,6 +4,7 @@ import { ListSort } from './list-sort.ts';
 import { defaultActivityPhrases } from './activity-phrases.ts';
 import { videoFits, waterLooks } from './water-looks.ts';
 import { RailTree } from './rail-tree.ts';
+import { scrollBars } from './scroll-bars.ts';
 import { CompactWindow, defaultCompactWindow } from './compact.ts';
 import { microManage } from './directives.ts';
 import { devicePortDefault, DevicesSettings } from './devices.ts';
@@ -17,6 +18,10 @@ export type Zoom = (typeof zoomSteps)[number];
 export const previewHeights = [100, 150, 200, 300, 400, 500, 600, 800, 1000] as const;
 
 export type PreviewHeight = (typeof previewHeights)[number];
+
+export const pictureZoomSpeeds = [10, 25, 40, 60] as const;
+
+export type PictureZoomSpeed = (typeof pictureZoomSpeeds)[number];
 
 export function stepPreviewHeight(height: PreviewHeight, step: 'bigger' | 'smaller'): PreviewHeight {
   const index = previewHeights.indexOf(height) + (step === 'bigger' ? 1 : -1);
@@ -209,10 +214,12 @@ export const Settings = z.object({
   filterActive: z.boolean().default(false),
   filterUnread: z.boolean().default(false),
   sessionDevices: z.enum(['all', 'this']).default('all'),
+  newSessionDevicesOff: z.array(z.string().min(1).max(100)).max(100).default([]),
   listSorts: z.record(z.string(), ListSort).default({}),
   defaultTranscriptView: TranscriptView.default('normal'),
   proseWidth: ProseWidth.default('text'),
   imagePreviewHeight: z.literal(previewHeights).default(400),
+  pictureZoomSpeed: z.literal(pictureZoomSpeeds).default(25),
   pathPreviews: z.boolean().default(true),
   chatWrap: z.boolean().default(true),
   fileLinkPrompt: z.boolean().default(true),
@@ -238,6 +245,7 @@ export const Settings = z.object({
   moduleSizes: z.record(z.string(), z.enum(moduleSizes)).default({}),
   railLayout: RailLayout.default(defaultRailLayout),
   railTree: RailTree.optional(),
+  scrollBars: z.record(z.string(), z.enum(scrollBars)).default({}),
   defaultModel: z.string().min(1).default(lastUsedChoice),
   defaultEffort: z.enum([claudeCodeChoice, lastUsedChoice, ...effortLevels]).default(lastUsedChoice),
   defaultPermissionMode: z.enum([claudeCodeChoice, lastUsedChoice, ...permissionModes]).default(lastUsedChoice),

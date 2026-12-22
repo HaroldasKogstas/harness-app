@@ -47,7 +47,7 @@ export function copySideStore(db: DatabaseSync, copiesDir: string, version: numb
 
 export function openSideStore(dataDir: string, migrations: Migration[], log: Log = () => {}): SideStore {
   fs.mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir, 'side-store.db'));
+  const db = new DatabaseSync(path.join(dataDir, 'side-store.db'), { timeout: 5000 });
   db.exec('PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 4194304');
   const from = versionOf(db);
   const pending = migrations.filter((migration) => migration.number > from);
@@ -66,6 +66,7 @@ export const sessionTables: SessionTable[] = [
   { table: 'sent_prompts', column: 'session_id' },
   { table: 'chat_scroll', column: 'session_id' },
   { table: 'chat_views', column: 'session_id' },
+  { table: 'closed_questions', column: 'session_id' },
   { table: 'context_windows', column: 'session_id' },
   { table: 'session_grants', column: 'session_id' },
   { table: 'turn_records', column: 'session_id' },
@@ -106,6 +107,7 @@ export const sessionTables: SessionTable[] = [
   { table: 'remote_control', column: 'session_id' },
   { table: 'compact_windows', column: 'session_id' },
   { table: 'budgets', column: 'session_id' },
+  { table: 'admin_mode', column: 'session_id' },
 ];
 
 export function addSessionTables(tables: readonly SessionTable[]): void {
@@ -116,7 +118,15 @@ const presentSessionTables = (db: DatabaseSync): SessionTable[] =>
   sessionTables.filter(({ table, column }) => db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column) !== undefined);
 
 export function deleteSessionRows(db: DatabaseSync, sessionId: string): void {
-  for (const { table, column, keptAfterDelete } of presentSessionTables(db)) if (keptAfterDelete !== true) db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(sessionId);
+  const tables = presentSessionTables(db).filter(({ keptAfterDelete }) => keptAfterDelete !== true);
+  db.exec('BEGIN');
+  try {
+    for (const { table, column } of tables) db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(sessionId);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function moveSessionRows(db: DatabaseSync, moves: ReadonlyArray<{ from: string; to: string }>): void {

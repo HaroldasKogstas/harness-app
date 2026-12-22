@@ -36,10 +36,10 @@ afterEach(async () => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
-async function start({ device = 'PC-1', sentPrompts, appData = false, forkLinks, imports, moved, goneMs }: { device?: string; sentPrompts?: SentPrompts; appData?: boolean; forkLinks?: (sessionId: string) => { source: string; forkPoint: string | null } | null; imports?: SessionListOptions['imports']; moved?: SessionListOptions['moved']; goneMs?: number } = {}): Promise<CoreSessionList> {
+async function start({ repos, device = 'PC-1', sentPrompts, appData = false, forkLinks, imports, moved, goneMs }: { repos?: SessionListOptions['repos']; device?: string; sentPrompts?: SentPrompts; appData?: boolean; forkLinks?: (sessionId: string) => { source: string; forkPoint: string | null } | null; imports?: SessionListOptions['imports']; moved?: SessionListOptions['moved']; goneMs?: number } = {}): Promise<CoreSessionList> {
   const watcher = watchTranscripts({ claudeFolder, db: store.db, sentPrompts });
   const appRecords = appData ? openAppRecords({ env: { LOCALAPPDATA: path.join(tmp, 'Local'), APPDATA: path.join(tmp, 'Roaming') }, events: { emit: () => {} } }) : undefined;
-  const list = openSessionList({ claudeFolder, db: store.db, transcripts: watcher, device, sentPrompts, appRecords, forkLinks, ...(imports === undefined ? {} : { imports }), ...(moved === undefined ? {} : { moved }), ...(goneMs === undefined ? {} : { goneMs }) });
+  const list = openSessionList({ claudeFolder, db: store.db, transcripts: watcher, device, sentPrompts, appRecords, forkLinks, ...(imports === undefined ? {} : { imports }), ...(moved === undefined ? {} : { moved }), ...(goneMs === undefined ? {} : { goneMs }), ...(repos === undefined ? {} : { repos }) });
   running.push({ watcher, list, appRecords });
   await watcher.ready;
   await appRecords?.ready;
@@ -101,6 +101,33 @@ function writeTranscript(sessionId: string, lines: readonly Line[], projectFolde
 
 const byId = <T>(list: CoreSessionList, pick: (session: ListedSession) => T): Record<string, T> =>
   Object.fromEntries(list.list().map((session) => [session.sessionId, pick(session)]));
+
+test('the repo of a Project comes in as one message for all its Sessions, and the next start knows it at once', async () => {
+  for (const number of [1, 2]) writeTranscript(id(number), [prompt(`p${number}`, null, 'Fix the build')]);
+  const known = new Map<string, string | null>();
+  const listeners = new Set<(project: string) => void>();
+  const seeded: Array<[string, string | null]> = [];
+  const repos: SessionListOptions['repos'] = {
+    of: (project) => known.get(project) ?? null,
+    seed: (project, repo) => void (seeded.push([project, repo]), known.set(project, repo)),
+    subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+  };
+  const list = await start({ repos });
+  const events: SessionListEvent[] = [];
+  const found: Array<Record<string, string | null>> = [];
+  list.subscribe((event) => events.push(event));
+  list.onRepos((next) => found.push(next));
+  known.set('C:\\work\\demo', 'github.com/demo/game');
+  for (const listener of listeners) listener('C:\\work\\demo');
+  expect(byId(list, (session) => session.project?.repo)).toEqual({ [id(1)]: 'github.com/demo/game', [id(2)]: 'github.com/demo/game' });
+  await expect.poll(() => found).toEqual([{ 'C:\\work\\demo': 'github.com/demo/game' }]);
+  expect(events).toEqual([]);
+  await stop();
+  known.clear();
+  seeded.length = 0;
+  expect(byId(await start({ repos }), (session) => session.project?.repo)).toEqual({ [id(1)]: 'github.com/demo/game', [id(2)]: 'github.com/demo/game' });
+  expect(seeded[0]).toEqual(['C:\\work\\demo', 'github.com/demo/game']);
+});
 
 test('the list holds one Session for each main transcript, and a Subagent transcript is not a Session', async () => {
   copyFixture('cli-rewind', id(1));

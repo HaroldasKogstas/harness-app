@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ContentBlock, ListedSession, RunningTask, SessionList, SessionModel, SessionState, TranscriptReader } from '@harness/extension-api';
-import { endTarget, type ChatBackgroundTask, type ChatFocus, type ChatHeader, type ChatLive, type ChatRow, type ChatTask, type ChatToolCall, type ChatUpdate, type FindHit, type ToolDetail } from '@harness/protocol/chat';
+import { endTarget, type ChatBackgroundTask, type ChatFocus, type ChatHeader, type ChatLive, type ChatRow, type ChatTask, type ChatToolCall, type ChatUpdate, type FindHit, type SendingPrompt, type ToolDetail } from '@harness/protocol/chat';
 import { draftText, type DraftPart } from '@harness/protocol/draft';
 import type { WarmSwitch } from '@harness/protocol/keep-warm';
 import type { Log } from '@harness/protocol/log';
@@ -10,16 +10,20 @@ import { findInChat, type FindSearch } from './find.ts';
 import { openQuestionOf } from './for-you.ts';
 import { withForkMarks } from './forks.ts';
 import { chatBuilder, type ChatTarget } from './model.ts';
-import { promptMedia, toolDetail, toolFile, toolMedia } from './tool-detail.ts';
+import { headText } from '../git/head.ts';
+import { promptMedia, toolDetail, toolFile, toolMedia, toolResultOf } from './tool-detail.ts';
 import { isRemotePath, sessionFilesOf } from './turn-files.ts';
 import { withWarmSwitches } from './warm-switches.ts';
 import { withSideQuestions, type SideRecord } from './side-rows.ts';
+import { stillSending } from './sending.ts';
 
 export type ChatScroll = { row: string; offset: number };
 
 export type ChatScrolls = { get(sessionId: string): ChatScroll | null; set(sessionId: string, scroll: ChatScroll | null): void };
 
 export type ChatViews = { get(sessionId: string): TranscriptView | null; set(sessionId: string, view: TranscriptView): void };
+
+export type ChatAsks = { closed(sessionId: string): string | null; close(sessionId: string, target: string): void };
 
 export type ChatSettings = { current(): Pick<Settings, 'defaultTranscriptView' | 'proseWidth'>; subscribe(listener: () => void): () => void };
 
@@ -32,12 +36,14 @@ export type ChatsOptions = {
   listed?: Promise<void>;
   scrolls: ChatScrolls;
   views: ChatViews;
+  asks: ChatAsks;
   prompts: { parts(sessionId: string, uuid: string): DraftPart[] | null };
   settings: ChatSettings;
   search: FindSearch;
   log: Log;
   extraFolders?: (sessionId: string) => readonly string[];
   warm?: { switches(sessionId: string): WarmSwitch[]; onSwitch(listener: (sessionId: string) => void): () => void };
+  sending?: (sessionId: string) => readonly SendingPrompt[];
   side?: { record(sessionId: string): SideRecord; subscribe(listener: (sessionId: string) => void): () => void };
 };
 
@@ -50,7 +56,7 @@ export type LiveTurns = { get(sessionId: string): ChatLive | null; subscribe(lis
 export type ChatHandle = { sessionId: string; view(view: TranscriptView): void; close(): void; load(part: number): void; jump(target: string): void; find(query: string): Promise<FindHit[]> };
 
 export type Chats = {
-  open(sessionId: string, listener: (update: ChatUpdate) => void, own?: { view: TranscriptView | undefined }): ChatHandle;
+  open(sessionId: string, listener: (update: ChatUpdate) => void, own?: { view: TranscriptView | undefined }, ahead?: boolean): ChatHandle;
   output(sessionId: string, toolUseId: string): Promise<string | null>;
   detail(sessionId: string, toolUseId: string): Promise<ToolDetail | null>;
   media(sessionId: string, toolUseId: string, index: number): Promise<{ mime: string; body: Buffer } | null>;
@@ -59,6 +65,7 @@ export type Chats = {
   localFile(sessionId: string, file: string): Promise<string | null>;
   scroll(sessionId: string, scroll: ChatScroll | null): void;
   view(sessionId: string, view: TranscriptView): void;
+  closeAsk(sessionId: string, target: string): void;
   reread(sessionId: string): void;
   close(): void;
 };
@@ -238,7 +245,7 @@ export function openChats(options: ChatsOptions): Chats {
     const model = chat.build(session, children, chat.running, listed.folder, options.extraFolders?.(chat.sessionId) ?? []);
     const rows = withSideQuestions(withWarmSwitches(withForkMarks(model.rows, model.targets, session, listed, options.sessions.list()), options.warm?.switches(chat.sessionId) ?? []), options.side?.record(chat.sessionId) ?? { entries: [], running: null });
     return {
-      header: { project: listed.project, branch: model.branch, origin: listed.origin, start: model.start, version: model.version },
+      header: { project: listed.project, branch: model.branch !== 'HEAD' ? model.branch : listed.folder === null ? null : await headText(listed.folder), origin: listed.origin, start: model.start, version: model.version },
       rows: await withTails(chat, withPastes(chat.sessionId, rows)),
       tasks: model.tasks,
       targets: model.targets,
@@ -300,13 +307,13 @@ export function openChats(options: ChatsOptions): Chats {
     const rows: ChatRow[] = [
       ...(above.length === 0 ? [] : [{ kind: 'gap' as const, id: 'gap-above', part: window.lo - 1, text: gapText(above) }]),
       ...full.rows.filter((_, index) => partAt(index) >= window.lo && partAt(index) <= window.hi),
-      ...(below.length === 0 ? [] : [{ kind: 'gap' as const, id: 'gap-below', part: window.hi + 1, text: gapText(below) }]),
+      ...(below.length > 0 ? [{ kind: 'gap' as const, id: 'gap-below', part: window.hi + 1, text: gapText(below) }] : stillSending(full.rows, options.sending?.(chat.sessionId) ?? [])),
     ];
     const settings = options.settings.current();
     const view = chat.view ?? viewOf(chat.sessionId);
     const engine = options.states.background?.(chat.sessionId) ?? null;
     const background = engine === null ? transcriptTasks(full.rows) : engineTasks(engine, full.rows);
-    const asked = openQuestionOf(full.rows);
+    const asked = openQuestionOf(full.rows, options.asks.closed(chat.sessionId));
     send(chat, { header: full.header, tasks: full.tasks, background, rows, order: rows.map((row) => row.id), live: options.live.get(chat.sessionId), focus: chat.focus, view, width: settings.proseWidth, ...(asked === null ? {} : { asked }) });
     chat.focus = null;
   }
@@ -356,8 +363,11 @@ export function openChats(options: ChatsOptions): Chats {
     if (full === undefined) return;
     const turn = target.startsWith('turn:') ? target.slice('turn:'.length) : null;
     const finalReply = /^:(next|previous)-final-reply:/.exec(target);
-    const place =
-      finalReply !== null
+    const reply = target.startsWith('reply:') ? target.slice('reply:'.length) : null;
+    const place: ChatTarget | undefined =
+      reply !== null
+        ? { row: reply, open: false, mark: `reply-${reply}` }
+        : finalReply !== null
         ? finalReplyPlace(full.rows, finalReply[1] === 'next' ? 1 : -1, target.slice(finalReply[0].length))
         : turn !== null
           ? full.rows.some((row) => row.id === `turn-${turn}`)
@@ -369,7 +379,7 @@ export function openChats(options: ChatsOptions): Chats {
     const part = partsOf(full.rows)[index] ?? 0;
     if (chat.window === null || part < chat.window.lo || part > chat.window.hi) chat.window = { lo: part, hi: part };
     chat.restore = null;
-    chat.focus = { id: ++chat.jumps, row: place.row, offset: null, open: place.open, folds: place.folds ?? [], ...(target.startsWith('item:') && place.mark !== undefined ? { mark: place.mark } : {}) };
+    chat.focus = { id: ++chat.jumps, row: place.row, offset: null, open: place.open, folds: place.folds ?? [], ...((target.startsWith('item:') || reply !== null) && place.mark !== undefined ? { mark: place.mark } : {}) };
   }
 
   function schedule(chat: Chat, ms = settleMs): void {
@@ -500,6 +510,10 @@ export function openChats(options: ChatsOptions): Chats {
     reread(sessionId) {
       for (const chat of chats) if (chat.sessionId === sessionId) void refresh(chat);
     },
+    closeAsk(sessionId, target) {
+      options.asks.close(sessionId, target);
+      for (const chat of chats) if (chat.sessionId === sessionId) publish(chat);
+    },
     view(sessionId, view) {
       options.views.set(sessionId, view);
       for (const chat of chats) if (chat.sessionId === sessionId) publish(chat);
@@ -529,9 +543,7 @@ export function openChats(options: ChatsOptions): Chats {
       const listed = options.sessions.get(sessionId);
       if (listed === undefined) return null;
       const model = await readModel(listed);
-      const block = [...model.lines, ...model.subagents.flatMap((subagent) => subagent.lines)]
-        .flatMap((line) => (Array.isArray(line.content) ? line.content : []))
-        .find((item) => item.type === 'tool_result' && item.tool_use_id === toolUseId);
+      const block = toolResultOf(model, toolUseId);
       if (block === undefined) return null;
       const text = textOf(block);
       const saved = /<persisted-output>[\s\S]*?saved to:\s*(.+?)\s*$/m.exec(text)?.[1];

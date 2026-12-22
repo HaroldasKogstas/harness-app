@@ -1,6 +1,7 @@
 import type { z } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import type { BlameBand, BlameLines, GitPart } from '../shared.ts';
+import { decodeText } from './commit.ts';
 import { createJobs, failure, revOf } from './history.ts';
 
 export type BlamePart = GitPart<'blameLines', 'blame'> & { cancel(job: string): void };
@@ -124,7 +125,8 @@ export function createBlame(git: GitServer): BlamePart {
               if (!blob.ok) return finish(failure(blob));
               if (blob.cut) return finish('The file is too large for Blame.');
               if (blob.stdout.includes('\0')) return finish('Blame shows only text files.');
-              state.text = fileLines(blob.stdout);
+              const bytes = blob.stdout.includes('\ufffd') ? await api.core.repos.readBytes({ folder, args: ['cat-file', 'blob', `${rev}:${path}`], kind: 'blob', wait: 'user' }) : null;
+              state.text = fileLines(bytes?.ok === true ? decodeText(bytes.bytes) : blob.stdout);
               control.changed(true);
               const stream = api.core.repos.stream({ folder, args: ['blame', '--incremental', rev, '--', path], kind: 'history', wait: 'user' }, (text) => {
                 parser.push(text);

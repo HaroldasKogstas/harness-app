@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { draftText } from '@harness/protocol/draft';
+import { draftText, fileNames } from '@harness/protocol/draft';
 import type { HistoryScope, SearchEntry } from '@harness/protocol/history';
+import { ago, fullTime } from '@harness/protocol/when';
+import { Marked } from './controls.tsx';
 import { useRoomAbove } from './float.ts';
 import { Wait } from './Wait.tsx';
 
@@ -10,9 +12,23 @@ export const searchScopes: ReadonlyArray<{ scope: HistoryScope; label: string }>
   { scope: 'all', label: 'All Projects' },
 ];
 
-export const nextScope = (scope: HistoryScope): HistoryScope => (scope === 'all' ? 'session' : scope === 'session' ? 'project' : 'all');
+export function nextScope(scope: HistoryScope, ofSession: boolean): HistoryScope {
+  if (scope === 'all') return ofSession ? 'session' : 'project';
+  return scope === 'session' ? 'project' : 'all';
+}
 
 const shownMost = 200;
+
+const startShown = 60;
+
+function excerpt(text: string, query: string): { text: string; at: number } {
+  const at = query === '' ? -1 : text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < startShown) return { text, at };
+  const from = text.lastIndexOf(' ', at - startShown / 3) + 1;
+  return { text: `…${text.slice(from)}`, at: at - from + 1 };
+}
+
+const wordsOf = (entry: SearchEntry): string => (draftText(entry.parts).trim() === '' ? fileNames(entry.parts) : draftText(entry.parts));
 
 export function found(entries: readonly SearchEntry[], scope: HistoryScope, query: string): SearchEntry[] {
   const wanted = query.toLowerCase();
@@ -20,7 +36,7 @@ export function found(entries: readonly SearchEntry[], scope: HistoryScope, quer
   const rows: SearchEntry[] = [];
   for (const entry of entries) {
     if (scope === 'session' ? entry.scope !== 'session' : scope === 'project' && entry.scope === 'all') continue;
-    const value = draftText(entry.parts);
+    const value = wordsOf(entry);
     if (!value.toLowerCase().includes(wanted)) continue;
     if (!entry.unsent) {
       if (seen.has(value)) continue;
@@ -41,7 +57,9 @@ export function HistorySearch({
   onQuery,
   onScope,
   onPick,
+  onHover,
   loading = false,
+  ofSession,
 }: {
   rows: readonly SearchEntry[];
   selected: number;
@@ -51,36 +69,51 @@ export function HistorySearch({
   onQuery(query: string): void;
   onScope(scope: HistoryScope): void;
   onPick(index: number): void;
+  onHover(index: number): void;
   loading?: boolean;
+  ofSession: boolean;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   useRoomAbove(frame);
   useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [selected, rows]);
-  const row = (index: number, text: string, unsent: boolean) => (
+    if (hovered.current !== selected) list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    hovered.current = -2;
+  }, [selected, rows.length, query]);
+  const hovered = useRef(-2);
+  const row = (index: number, whole: string, entry: SearchEntry | null) => {
+    const { text, at } = excerpt(whole, entry === null ? '' : query);
+    return (
     <div
       key={index}
       role="option"
       aria-selected={index === selected}
       onMouseDown={(event) => {
         event.preventDefault();
-        onPick(index);
+        if (event.button === 0) onPick(index);
       }}
-      className={`flex items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
+      onMouseMove={() => {
+        if (index === selected) return;
+        hovered.current = index;
+        onHover(index);
+      }}
+      title={entry === null ? 'Back to the text of the box' : fullTime(entry.time)}
+      className={`flex cursor-pointer items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
     >
       {index === -1 && <span className="font-mono text-[11px] text-faint">Draft</span>}
-      <span className="min-w-0 flex-1 truncate">{text}</span>
-      {unsent && <span className="font-mono text-[11px] text-acc2">unsent</span>}
+      <span className={`min-w-0 flex-1 truncate ${text === '' ? 'text-faint' : ''}`}>{text === '' ? 'empty' : <Marked text={text} spans={at < 0 ? [] : [[at, at + query.length]]} />}</span>
+      {entry?.unsent === true && <span className="font-mono text-[11px] text-acc2">unsent</span>}
+      {entry !== null && <span className="w-7 flex-none text-right font-mono text-[11px] text-faint">{ago(entry.time)}</span>}
     </div>
-  );
+    );
+  };
   return (
     <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-80 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
       <div ref={list} role="listbox" aria-label="Prompt history" className="min-h-0 overflow-y-auto py-1">
         {loading && <Wait text="Reading the Prompt history…" className="px-3 py-1 text-[13px]" />}
-        {[...rows.entries()].reverse().map(([index, entry]) => row(index, draftText(entry.parts).replace(/\s+/g, ' '), entry.unsent))}
-        {row(-1, draft.replace(/\s+/g, ' '), false)}
+        {[...rows.entries()].reverse().map(([index, entry]) => row(index, wordsOf(entry).replace(/\s+/g, ' '), entry))}
+        {!loading && rows.length === 0 && <p className="px-3 py-1 text-[13px] text-faint">No Prompt has this text</p>}
+        {row(-1, draft.replace(/\s+/g, ' '), null)}
       </div>
       <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
         <input
@@ -91,7 +124,7 @@ export function HistorySearch({
           onChange={(event) => onQuery(event.target.value)}
           className="min-w-0 flex-1 bg-transparent text-[13px] text-text outline-none"
         />
-        {searchScopes.map((chip) => (
+        {searchScopes.filter((chip) => ofSession || chip.scope !== 'session').map((chip) => (
           <button
             key={chip.scope}
             type="button"

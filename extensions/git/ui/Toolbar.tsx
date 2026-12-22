@@ -16,26 +16,30 @@ export function Toolbar(props: RegionProps & { sidebar: SidebarToggle }) {
   const label = sidebar.hidden ? 'Show the Git sidebar' : 'Hide the Git sidebar';
   return (
     <div role="toolbar" aria-label="Git toolbar" className="@container/gittools flex h-[46px] flex-none items-center gap-1 px-2">
-      <div className="flex flex-[1_0_auto] items-center gap-1 @max-[940px]/gittools:min-w-0 @max-[940px]/gittools:flex-auto">
+      <div className="flex flex-[1_0_auto] items-center gap-1 @max-[700px]/gittools:gap-0 @max-[940px]/gittools:min-w-0 @max-[940px]/gittools:flex-auto @max-[460px]/gittools:flex-none">
         <button type="button" aria-label={label} title={label} aria-pressed={!sidebar.hidden} onClick={sidebar.toggle} className="flex h-[38px] w-[34px] flex-none items-center justify-center rounded-[3px] text-muted hover:bg-hover hover:text-text">
           <ToolbarIcon name="sidebar" />
         </button>
-        <QuickLaunchButton {...props} />
+        <span className="contents @max-[560px]/gittools:hidden">
+          <QuickLaunchButton {...props} />
+        </span>
         <FetchButton {...props} />
         <PullButton {...props} />
         <PushButton {...props} />
         <StashButton {...props} />
       </div>
-      <div className="mx-2 flex h-[34px] min-w-[140px] flex-[0_1_300px] items-center justify-center rounded-[3px] border border-line bg-field px-3 @max-[940px]/gittools:flex-1">
+      <div className="mx-2 flex h-[34px] overflow-hidden @max-[460px]/gittools:mx-0 @max-[460px]/gittools:min-w-0 min-w-[140px] @max-[700px]/gittools:mx-1 @max-[700px]/gittools:min-w-[90px] @max-[700px]/gittools:px-1 flex-[0_1_300px] items-center justify-center rounded-[3px] border border-line bg-field px-3 @max-[940px]/gittools:flex-1">
         <OperationLine {...props}>
           <RepoBox {...props} />
         </OperationLine>
       </div>
-      <div className="flex flex-[1_0_auto] items-center gap-1 @max-[940px]/gittools:min-w-0 @max-[940px]/gittools:flex-auto">
+      <div className="flex flex-[1_0_auto] items-center gap-1 @max-[700px]/gittools:gap-0 @max-[940px]/gittools:min-w-0 @max-[940px]/gittools:flex-auto @max-[460px]/gittools:flex-none">
         <BranchButton {...props} />
         <span className="min-w-0 flex-1" />
         <OpenInButton {...props} />
-        <ConsoleButton {...props} />
+        <span className="contents @max-[560px]/gittools:hidden">
+          <ConsoleButton {...props} />
+        </span>
         <AppearanceButton {...props} />
         <WorkspaceButton {...props} />
         <GitHubBell {...props} />

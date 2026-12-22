@@ -351,7 +351,7 @@ export function createOperations(options: OperationsOptions = {}): Operations {
   return {
     run(start) {
       const id = randomUUID();
-      const command = start.steps.map((step) => [step.program ?? 'git', ...step.args].join(' ')).join(' && ');
+      const command = start.steps.map((step) => [step.program ?? 'git', ...step.args].join(' ')).join(' && ').replaceAll('{input}', '<file>').replace(/\{(?:old-)?stash:([0-9a-f]{7})[0-9a-f]*\}/g, '$1');
       return new Promise((resolve) => {
         const item = newItem(
           { id, folder: start.folder, kind: start.kind, title: start.title, command, state: 'waiting', waitsFor: null, failure: null, startedAt: Date.now(), endedAt: null, code: null, progress: null, output: '', automatic: start.automatic === true, survives: false },

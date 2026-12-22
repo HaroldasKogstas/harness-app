@@ -19,12 +19,15 @@ import type { DiffCounts } from '@harness/protocol/diffs';
 import { turnCounts } from '../diffs/changes.ts';
 import { diskFile } from '../diffs/disk.ts';
 import { toolLine, toolResult } from '@harness/protocol/tools';
+import { limitName } from '@harness/protocol/usage';
 import { laneOf } from './lanes.ts';
 import { notifiedOf, outputTokensOf, turnAgentOf, workTokensOf, type Notified } from './turn-agents.ts';
 import { activityOf } from './activity.ts';
 import { isForYou } from './for-you.ts';
 import { isNarration } from './narration.ts';
 import { questionOf } from './questions.ts';
+import { toolErrorOf } from './tool-errors.ts';
+import { arrivalOf, reportOf, reportsOf, taskEnded, type Reports } from './reports.ts';
 import { listReads, listTools, nextTasks } from './task-list.ts';
 import { promptImages } from './tool-detail.ts';
 import { touchedFilesOf, turnFilesOf, workFoldersOf, type Touched, type WorkFolder } from './turn-files.ts';
@@ -57,6 +60,7 @@ type Context = {
   work: readonly WorkFolder[];
   order: ReadonlyMap<string, number>;
   lastTurn: string | null;
+  reports: Reports;
 };
 
 type Kept = {
@@ -73,9 +77,12 @@ type Kept = {
 };
 
 const subagentTools = new Set(['Agent', 'Task', 'Workflow']);
+const shellNames = new Set(['Bash', 'PowerShell', 'Monitor']);
+const pasteTag = /<pasted_content id="([^"]*)">\r?\n?([\s\S]*?)\r?\n?<\/pasted_content(?: id="\1")?>/g;
 const thinkingBlocks = new Set(['thinking', 'redacted_thinking']);
 const hiddenKinds = new Set<LineKind>(['attachment', 'turn-duration', 'tool-result', 'reply']);
 const errorTextLength = 2000;
+const colorCodes = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
 
 const blocksOf = (line: TranscriptLine): readonly ContentBlock[] => (Array.isArray(line.content) ? line.content : []);
 
@@ -125,10 +132,15 @@ function contextOf(session: SessionModel, children: readonly ChatChildSession[],
   }
   const subagents = new Map(session.subagents.flatMap((subagent): Array<[string, Subagent]> => (subagent.toolUseId === null ? [] : [[subagent.toolUseId, subagent]])));
   const sorted = [...children].sort((a, b) => (a.created ?? Infinity) - (b.created ?? Infinity));
-  const finished = new Map(session.lines.flatMap((line): Array<[string, Notified]> => (line.kind === 'task-notification' ? [notifiedOf(line.uuid, textOf(line))].map(({ toolUseId, ...notified }) => [toolUseId, notified]) : [])));
+  const finished = new Map(
+    session.lines.flatMap((line): Array<[string, Notified]> => {
+      const arrival = arrivalOf(line);
+      return arrival?.kind === 'task-notification' && taskEnded(arrival.text) ? [notifiedOf(line.uuid, arrival.text)].map(({ toolUseId, ...notified }) => [toolUseId, notified]) : [];
+    }),
+  );
   const agents = Map.groupBy(session.subagents, (subagent) => rootOf(session.subagents, subagent));
   const touched = touchedFilesOf(session.lines, folder);
-  return { targets: new Map(), results, finished, subagents, tasks: new Map(), children: sorted, agents, side: null, changes: turnCounts(session, diskFile), live, folder, extra, tools: [], touched, work: workFoldersOf(touched), order: new Map(session.lines.map((line, at) => [line.uuid, at])), lastTurn: session.turns.findLast((turn) => !turn.sidePath)?.start ?? null };
+  return { targets: new Map(), results, finished, subagents, tasks: new Map(), children: sorted, agents, side: null, changes: turnCounts(session, diskFile), live, folder, extra, tools: [], touched, work: workFoldersOf(touched), order: new Map(session.lines.map((line, at) => [line.uuid, at])), lastTurn: session.turns.findLast((turn) => !turn.sidePath)?.start ?? null, reports: reportsOf(session) };
 }
 
 function factsOf(context: Context, tools: readonly string[], children: string): unknown[] {
@@ -137,6 +149,7 @@ function factsOf(context: Context, tools: readonly string[], children: string): 
     context.live,
     context.folder,
     context.extra.join('|'),
+    [...context.reports.handedBack].join('|'),
     children,
     ...tools.flatMap((id) => {
       const subagent = context.subagents.get(id);
@@ -193,16 +206,26 @@ function tasksOf(context: Context, name: string, input: Readonly<Record<string, 
   return { kind: 'tasks', id, done: tasks.filter((task) => task.status === 'completed').length, total: tasks.length, now: now === undefined ? null : now.active };
 }
 
+function withNames(context: Context, name: string, input: Readonly<Record<string, unknown>>, argument: string): string {
+  const id = str(name === 'SendMessage' ? input.to : name === 'TaskStop' || name === 'TaskOutput' ? (input.task_id ?? input.shell_id) : '');
+  if (shellNames.has(name)) return str(input.command).trim().includes('\n') ? `${argument}…` : argument;
+  const known = id === '' ? undefined : (context.reports.names.get(id) ?? context.reports.tasks.get(id));
+  return known === undefined ? argument : argument.replace(id, known);
+}
+
 function toolOf(context: Context, block: ContentBlock, line: TranscriptLine, nested: boolean): ChatToolCall {
   const cwd = line.cwd;
   const id = str(block.id);
   const name = str(block.name);
   const result = context.results.get(id);
   context.tools.push(id);
-  const { label, argument, quiet } = toolLine(name, block.input, cwd);
+  const { label, argument: asked, quiet } = toolLine(name, block.input, cwd);
+  const argument = withNames(context, name, record(block.input), asked);
   const subagent = nested || !subagentTools.has(name) ? undefined : context.subagents.get(id);
   const outputFile = record(block.input).run_in_background === true && context.live && !context.finished.has(id) ? (/Output is being written to:\s*(\S+)/.exec(result?.text ?? '')?.[1]?.replace(/\.$/, '') ?? null) : null;
   const description = str(record(block.input).description);
+  const failed = result?.error === true ? toolErrorOf(result.text) : null;
+  const refused = failed !== null && failed.kind !== 'error';
   return {
     kind: 'tool',
     id,
@@ -210,14 +233,15 @@ function toolOf(context: Context, block: ContentBlock, line: TranscriptLine, nes
     label,
     argument,
     ...(result === undefined ? { activity: activityOf(name, block.input, cwd) } : {}),
-    result: result === undefined ? null : toolResult(name, block.input, result.text, result.error),
-    error: result?.error ?? false,
-    errorText: result?.error === true ? result.text.slice(0, errorTextLength) : null,
+    result: result === undefined ? null : name === 'Read' && result.images > 0 ? 'picture' : refused ? failed.kind : toolResult(name, block.input, result.text, result.error),
+    error: failed?.kind === 'error',
+    errorText: failed?.kind === 'error' ? failed.text.slice(0, errorTextLength) : null,
+    ...(refused ? { refused: failed.text.slice(0, errorTextLength) } : {}),
     quiet,
     details: null,
     time: line.timestamp ?? null,
     outputFile,
-    ...(outputFile !== null && description !== '' ? { description } : {}),
+    ...((outputFile !== null || shellNames.has(name)) && description !== '' ? { description } : {}),
     tail: null,
     ...((result?.images ?? 0) > 0 ? { images: result?.images } : {}),
     subagent:
@@ -234,11 +258,12 @@ function noticeOf(line: TranscriptLine): WorkItem & ChatRow {
   if (line.kind === 'retry') return { kind: 'notice', id: line.uuid, tone: 'warn', text: `API error · attempt ${line.retryAttempt ?? '?'} of ${line.maxRetries ?? '?'}`, resetsAt: null };
   const limit = record(line.quotaLimits);
   if (limit.status === 'rejected') {
-    const kind = str(limit.rateLimitType).replaceAll('_', ' ') || 'usage';
-    return { kind: 'notice', id: line.uuid, tone: 'warn', text: `${kind.charAt(0).toUpperCase()}${kind.slice(1)} limit reached`, resetsAt: num(limit.resetsAt) };
+    const kind = str(limit.rateLimitType);
+    return { kind: 'notice', id: line.uuid, tone: 'warn', text: `${kind === '' ? 'Usage limit' : limitName(kind)} reached`, resetsAt: num(limit.resetsAt) };
   }
   const status = line.apiErrorStatus === undefined ? '' : ` ${line.apiErrorStatus}`;
-  const text = textOf(line).trim() || `API error${status}`;
+  const said = textOf(line).trim();
+  const text = said.startsWith('[ede_diagnostic]') ? 'The Engine stopped the Turn and gave no reason.' : said || `API error${status}`;
   return { kind: 'notice', id: line.uuid, tone: 'error', text, resetsAt: null, ...(needsSignIn(line.error, text) ? { signIn: true as const } : {}) };
 }
 
@@ -246,7 +271,7 @@ const senders: Readonly<Record<string, string>> = { 'claude-desktop': 'the Claud
 
 const senderOf = (line: TranscriptLine): string => senders[line.entrypoint ?? ''] ?? 'Claude Code';
 
-function entryOf(line: TranscriptLine): (WorkItem & ChatRow) | null {
+function entryOf(context: Context, line: TranscriptLine): (WorkItem & ChatRow) | null {
   const text = textOf(line);
   switch (line.kind) {
     case 'retry':
@@ -258,15 +283,11 @@ function entryOf(line: TranscriptLine): (WorkItem & ChatRow) | null {
       const from = attributeOf(text, 'cross-session-message', 'from-name') ?? attributeOf(text, 'cross-session-message', 'from') ?? 'another Session';
       return { kind: 'message', id: line.uuid, from, text: (tagOf(text, 'cross-session-message') ?? withoutTags(text)).trim() };
     }
-    case 'peer': {
-      const from = attributeOf(text, 'agent-message', 'from') ?? 'A Subagent';
-      const body = (tagOf(text, 'agent-message') ?? text).replace(/^\s*\[Subagent hand-back\]\s*/, '');
-      return { kind: 'report', id: line.uuid, title: `${from} reported back`, text: body.trim(), time: line.timestamp ?? null };
-    }
-    case 'task-notification': {
-      const summary = tagOf(text, 'summary')?.trim();
-      const body = tagOf(text, 'result')?.trim() ?? withoutTags(text);
-      return { kind: 'report', id: line.uuid, title: summary || 'A background task reported back', text: body, time: line.timestamp ?? null };
+    case 'peer':
+    case 'task-notification':
+    case 'attachment': {
+      const arrival = arrivalOf(line);
+      return arrival === null || (line.kind === 'attachment' && !fromAgent(context, arrival)) ? null : reportOf(context.reports, arrival, line);
     }
     case 'user':
       if (text.trim() === '' || text.trimStart().startsWith('<system-reminder>')) return null;
@@ -286,6 +307,8 @@ function entryOf(line: TranscriptLine): (WorkItem & ChatRow) | null {
   }
 }
 
+const fromAgent = (context: Context, arrival: { kind: string; text: string }): boolean => arrival.kind === 'peer' || context.reports.names.has(tagOf(arrival.text, 'task-id')?.trim() ?? '');
+
 function commandRowOf(line: TranscriptLine): ChatRow {
   const text = textOf(line);
   const shell = tagOf(text, 'bash-input');
@@ -298,12 +321,13 @@ function commandRowOf(line: TranscriptLine): ChatRow {
 function attachOutput(rows: ChatRow[], line: TranscriptLine): boolean {
   const last = rows.at(-1);
   if (last === undefined || (last.kind !== 'command' && last.kind !== 'shell') || last.output !== '') return false;
-  const text = textOf(line);
+  const text = textOf(line).replace(colorCodes, '');
   if (last.kind === 'shell') {
     const stderr = tagOf(text, 'bash-stderr')?.trim() ?? '';
     rows[rows.length - 1] = { ...last, output: [tagOf(text, 'bash-stdout')?.trim() ?? '', stderr].filter((part) => part !== '').join('\n'), error: stderr !== '' };
   } else {
-    rows[rows.length - 1] = { ...last, output: (tagOf(text, 'local-command-stdout') ?? tagOf(text, 'local-command-stderr') ?? withoutTags(text)).trim() };
+    const output = (tagOf(text, 'local-command-stdout') ?? tagOf(text, 'local-command-stderr') ?? withoutTags(text)).trim();
+    rows[rows.length - 1] = { ...last, output: last.command.startsWith('/compact') && /^Compacted\b/.test(output) ? '' : output };
   }
   return true;
 }
@@ -315,15 +339,17 @@ function attachSummary(list: Array<WorkItem | ChatRow>, line: TranscriptLine): b
   return true;
 }
 
-function rowOf(line: TranscriptLine): ChatRow | null {
+function rowOf(context: Context, line: TranscriptLine): ChatRow | null {
   if (line.kind === 'prompt' || line.kind === 'queued-prompt') return promptRow(line);
   if (line.kind === 'command') return commandRowOf(line);
-  return entryOf(line);
+  return entryOf(context, line);
 }
 
 function promptRow(line: TranscriptLine): ChatPrompt {
   const images = promptImages(line).length;
-  return { kind: 'prompt', id: line.uuid, text: textOf(line), time: line.timestamp ?? null, pastes: [...(line.pastes ?? [])], ...(images > 0 ? { images } : {}) };
+  const pasted: string[] = [];
+  const text = textOf(line).replace(pasteTag, (_tag, _id: string, paste: string) => (pasted.push(paste), paste));
+  return { kind: 'prompt', id: line.uuid, text: pasted.length === 0 ? text : text.trim(), time: line.timestamp ?? null, pastes: [...(line.pastes ?? []), ...pasted], ...(images > 0 ? { images } : {}) };
 }
 
 function entriesOf(lines: readonly TranscriptLine[], start: TranscriptLine | undefined): Entry[] {
@@ -359,7 +385,7 @@ function workOf(
         skill.details = textOf(line).trim();
         return;
       }
-      const item = entryOf(line);
+      const item = entryOf(context, line);
       if (item === null) return;
       work.push(item);
       if (line.kind === 'retry') counts.errors++;
@@ -396,6 +422,7 @@ function workOf(
           agents.push(agentOf(context, tool, record(block.input), family));
         } else counts.tools++;
         if (tool.error) counts.errors++;
+        if (tool.refused !== undefined) counts.refused = (counts.refused ?? 0) + 1;
       }
     }
   });
@@ -477,7 +504,7 @@ function turnRows(context: Context, turn: Turn, lines: readonly TranscriptLine[]
     return [row];
   }
   const opened = first.kind !== 'reply' && first.kind !== 'api-error';
-  const opener = opened ? rowOf(first) : null;
+  const opener = opened ? rowOf(context, first) : null;
   const rows: ChatRow[] = opener === null ? [] : [opener];
   if (opener !== null) aimRow(context, first.uuid, opener);
   const parts = partsOf(first, opened ? rest : lines);
@@ -489,7 +516,8 @@ function turnRows(context: Context, turn: Turn, lines: readonly TranscriptLine[]
     const { replyLines, ...row } = turnRow(context, turn, part, index === parts.length - 1, parts.length === 1);
     for (const line of part.lines) aim(context, line.uuid, { row: row.id, open: line.uuid !== turn.end && !replyLines.has(line.uuid) });
     aimItems(context, row, part.lines, replyLines);
-    if (row.work.length > 0 || row.reply !== '' || row.end !== null) rows.push(row);
+    if (index < parts.length - 1 && row.reply === '' && row.work.every((item) => item.kind === 'report')) rows.push(...row.work.flatMap((item) => (item.kind === 'report' ? [item] : [])));
+    else if (row.work.length > 0 || row.reply !== '' || row.end !== null) rows.push(row);
   });
   const stop = turn.endedBy === 'api-error' ? lines.find((line) => line.uuid === turn.end) : undefined;
   return stop === undefined ? rows : [...rows, noticeOf(stop)];
@@ -514,7 +542,7 @@ function walk(context: Context, uuids: readonly string[], byUuid: ReadonlyMap<st
     } else if (line.kind === 'compact-summary' && attachSummary(rows, line)) {
       continue;
     } else {
-      const row = rowOf(line);
+      const row = rowOf(context, line);
       if (row !== null) rows.push(row);
       if (row !== null) aimRow(context, line.uuid, row);
     }

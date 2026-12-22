@@ -59,8 +59,10 @@ const revision = 'a revision or a branch name, which git reads as a ref';
 
 const exempt: Record<string, string> = {
   'client:project-group:action.project': 'the key of a Project in a Project group of the side store; it opens no file',
+  'client:project-join:project': 'the key of a Project of another PC in the side store; it opens no file',
   'client:set-mark:target.project': 'the key of a Project Mark in the side store; it opens no file',
   'client:chat-jump:target': 'the ID of a row of the chat view',
+  'client:chat-ask-close:target': 'the ID of a question in the chat view; it opens no file',
   'client:device-ticket:folder': 'a folder of the other PC that this PC only puts into the address of the remote window; the other PC checks it when its remote window sends tab-new-session',
   'client:open-remote:folder': 'a folder of the other PC that this PC only keeps in the state of the remote Tab; the other PC checks it when its remote window sends tab-new-session',
   'agents:watch:session:key': 'a Session ID',
@@ -132,7 +134,7 @@ test('each place-like field of each client message, Extension action, Extension 
     for (const [data, spec] of Object.entries(shared.data ?? {})) if (spec.scope === 'key') verdict(`${name}:watch:${data}`, repos?.watchKey === true ? ['key'] : [], 'key');
   }
   const queries: Record<string, readonly string[]> = {
-    '/attachment': ['path'],
+    '/attachment': ['path', 'owner'],
     '/tool-media': ['session', 'tool', 'index'],
     '/tool-file': ['session', 'tool', 'index'],
     '/prompt-media': ['session', 'line', 'index'],

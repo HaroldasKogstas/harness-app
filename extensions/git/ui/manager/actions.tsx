@@ -19,6 +19,7 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  api.usePopup(renaming === null ? null : () => setRenaming(null), () => [list.current]);
   const asked = useRef<string | null | undefined>(undefined);
 
   const rescan = async (): Promise<void> => {
@@ -33,11 +34,16 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
     void rescan();
   }, [job, data]);
 
+  useEffect(() => {
+    list.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
+
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const rows = (data?.rows ?? []).filter((row) => words.every((word) => `${row.name} ${row.path}`.toLowerCase().includes(word)));
   const recent = rows.filter((row) => row.recent);
-  const ordered = [...recent, ...rows];
-  const current = rows.find((row) => row.path === selected) ?? null;
+  const keyOf = (part: 'recent' | 'all', row: Row): string => `${part}:${row.path}`;
+  const ordered = [...recent.map((row) => ({ key: keyOf('recent', row), row })), ...rows.map((row) => ({ key: keyOf('all', row), row }))];
+  const current = ordered.find((item) => item.key === selected)?.row ?? null;
 
   const open = async (row: Row | null): Promise<void> => {
     if (row === null) return;
@@ -53,9 +59,9 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
 
   const remove = async (row: Row | null): Promise<void> => {
     if (row === null) return;
-    const at = ordered.findIndex((item) => item.path === row.path);
+    const at = ordered.findIndex((item) => item.key === selected);
     await api.call('managerEdit', { path: row.path, remove: true });
-    setSelected(ordered.slice(at + 1).find((item) => item.path !== row.path)?.path ?? null);
+    setSelected(ordered.slice(at + 1).find((item) => item.row.path !== row.path)?.key ?? null);
   };
 
   const rename = async (): Promise<void> => {
@@ -65,14 +71,14 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
     list.current?.focus();
   };
 
-  const onKey = (event: KeyboardEvent<HTMLDivElement>): void => {
+  const onKey = (event: KeyboardEvent<HTMLElement>): void => {
     if (renaming !== null) return;
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     if (step !== 0) {
       event.preventDefault();
-      const at = ordered.findIndex((row) => row.path === selected);
+      const at = ordered.findIndex((item) => item.key === selected);
       const next = ordered[Math.max(0, Math.min(ordered.length - 1, at + step))];
-      if (next !== undefined) setSelected(next.path);
+      if (next !== undefined) setSelected(next.key);
       return;
     }
     if (event.key === 'Enter') void open(current);
@@ -82,15 +88,20 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
     event.preventDefault();
   };
 
-  const rowView = (row: Row, part: string) => {
-    const picked = row.path === selected;
+  const onFilterKey = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') onKey(event);
+    else if (event.key === 'Enter') void open(current ?? ordered[0]?.row ?? null);
+  };
+
+  const rowView = (row: Row, part: 'recent' | 'all') => {
+    const picked = keyOf(part, row) === selected;
     return (
       <div
-        key={`${part}:${row.path}`}
+        key={keyOf(part, row)}
         role="option"
         aria-selected={picked}
         title={row.valid ? row.path : `${row.path}\nThis is not a git repository now.`}
-        onClick={() => setSelected(row.path)}
+        onClick={() => setSelected(keyOf(part, row))}
         onDoubleClick={() => void open(row)}
         className={`flex h-7 cursor-default items-center gap-2 rounded-[3px] px-2 ${picked ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
       >
@@ -101,7 +112,7 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
             <SidebarIcon name="warning" className="size-3.5" />
           </span>
         )}
-        {renaming?.path === row.path ? (
+        {picked && renaming?.path === row.path ? (
           <input
             autoFocus
             aria-label="New name"
@@ -149,7 +160,7 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
       }
     >
       <div className="flex items-center gap-2">
-        <input autoFocus aria-label="Filter the repositories" placeholder="Filter" className="field h-7 min-w-0 flex-1" value={filter} onChange={(event) => setFilter(event.target.value)} />
+        <input autoFocus aria-label="Filter the repositories" placeholder="Filter" className="field h-7 min-w-0 flex-1" value={filter} onChange={(event) => setFilter(event.target.value)} onKeyDown={onFilterKey} />
         <api.BusyButton className="btn btn-secondary" busy={data != null && !data.done} busyText="Scanning…" onClick={rescan}>
           Rescan
         </api.BusyButton>

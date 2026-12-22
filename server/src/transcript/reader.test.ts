@@ -610,7 +610,7 @@ test('a model read through the cache, whole or built up as the transcript and it
     fs.mkdirSync(path.dirname(file), { recursive: true });
     await growAndCompare(file, { sentPrompts: new Set(users.filter((_, at) => at % 2 === 0)) }, grown(source, file, random));
   }
-}, 60_000);
+});
 
 test('a model with older transcripts of an app rewind, built up as both files grow, equals a fresh build of the same bytes', async () => {
   const random = seeded(7);
@@ -757,5 +757,5 @@ test('a read of a 60 MB transcript never holds the event loop for long, equals a
   const started = performance.now();
   expect((await cache.read(file)).mainLine).toEqual(['n1', 'n2']);
   expect(performance.now() - started).toBeLessThan(2000);
-}, 120_000);
+});
 

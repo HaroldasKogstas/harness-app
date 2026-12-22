@@ -51,7 +51,7 @@ beforeEach(() => {
   made.length = 0;
 });
 
-afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => fs.promises.rm(tmp, { recursive: true, force: true }));
 
 function terminalsWith(processHelper: string | null) {
   return createTerminals({ outputDir: tmp, saveEveryMs: 3_600_000, environment: (named) => named, log: () => {}, processHelper: () => processHelper });

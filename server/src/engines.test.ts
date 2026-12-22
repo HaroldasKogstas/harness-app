@@ -47,6 +47,8 @@ function fakeSession(id: string): FakeSession {
     asking: () => asking,
     hold: () => (busy ? 'turn' : null),
     untaken: () => [],
+    takeUntaken: () => [],
+    sending: () => [],
     generateTitle() {},
     rewindFiles: async () => null,
     askSide: async () => null,

@@ -152,12 +152,12 @@ test('while Claude works, the Normal view folds the Work line with the newest no
     await settings.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Chat' }).click();
     const area = settings.getByRole('textbox', { name: 'Activity phrases' });
     await expect(area).toHaveValue(defaultActivityPhrases.join('\n'));
-    await expect(settings.getByRole('button', { name: 'Reset to default' })).toBeDisabled();
+    await expect(settings.getByRole('button', { name: 'Reset Activity phrases' })).toHaveCount(0);
     await page.screenshot({ path: path.join(shots, 'settings-phrases.png') });
     await area.fill('Baking\nBrewing');
     const file = path.join(instance.dataDir, 'settings.json');
     await expect.poll(() => (JSON.parse(fs.readFileSync(file, 'utf8')) as { activityPhrases?: string[] }).activityPhrases).toEqual(['Baking', 'Brewing']);
-    await settings.getByRole('button', { name: 'Reset to default' }).click();
+    await settings.getByRole('button', { name: 'Reset Activity phrases' }).click();
     await expect.poll(() => 'activityPhrases' in (JSON.parse(fs.readFileSync(file, 'utf8')) as object)).toBe(false);
     await expect(area).toHaveValue(defaultActivityPhrases.join('\n'));
   } finally {

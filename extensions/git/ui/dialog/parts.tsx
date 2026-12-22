@@ -3,7 +3,7 @@ import type { GitOperationView, SettingName, SettingValue } from '@harness/exten
 import type { shared } from '../../shared.ts';
 import type { GitUi } from '../Page.tsx';
 import { writeSetting } from '../Settings.tsx';
-import { failureTexts, waitTexts } from './texts.ts';
+import { failureHint, waitTexts } from './texts.ts';
 import { useKnownInfo, useKnownRefs } from '../branch/state.ts';
 
 type Name = SettingName<typeof shared>;
@@ -334,7 +334,7 @@ export function OutputText({ output, className = 'max-h-48' }: { output: string;
 }
 
 export function OperationFailure({ view }: { view: GitOperationView }) {
-  const text = view.state === 'canceled' ? 'The operation was canceled.' : view.failure === null ? failureTexts.other : failureTexts[view.failure];
+  const text = view.state === 'canceled' ? 'The operation was canceled.' : failureHint(view) || 'git failed.';
   useEffect(() => {
     shownFailures.add(view.id);
   }, [view.id]);

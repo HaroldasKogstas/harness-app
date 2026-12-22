@@ -39,10 +39,10 @@ test('a Prompt always shows its time: the 24-hour time for today, the month and 
 
   const [today, before] = screen.getAllByTestId('prompt-time');
   expect(today?.textContent).toBe('14:05');
-  expect(today?.getAttribute('title')).toBe('Sat, Nov 7, 2026, 14:05:09');
+  expect(today?.getAttribute('title')).toBe('Sat 7 Nov 2026 14:05:09');
   expect(today?.closest('[data-testid="prompt-actions"]')).toBeNull();
-  expect(before?.textContent).toBe('Oct 2 09:40');
-  expect(before?.getAttribute('title')).toBe('Fri, Oct 2, 2026, 09:40:30');
+  expect(before?.textContent).toBe('2 Oct 09:40');
+  expect(before?.getAttribute('title')).toBe('Fri 2 Oct 2026 09:40:30');
   vi.useRealTimers();
 });
 
@@ -63,7 +63,7 @@ test('a sent Prompt with files shows its thumbnails and chips above the text', (
   const pdf = { kind: 'file' as const, text: '' as const, name: 'spec.pdf', path: 'C:\data\attachments\s1\cd-spec.pdf', size: 1536, mime: 'application/pdf' };
   render(<Prompt prompt={{ kind: 'prompt', id: 'p1', text: 'Read these', time: null, pastes: [], files: [image, pdf] }} />);
 
-  expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('src')).toBe(`/attachment?path=${encodeURIComponent(image.path)}`);
+  expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('data-src')).toBe(`/attachment?path=${encodeURIComponent(image.path)}`);
   expect(screen.getByTestId('file-chip').textContent).toBe('spec.pdf1.5 KB');
   expect(screen.queryByRole('button', { name: /Take out/ })).toBeNull();
 });
@@ -79,11 +79,12 @@ test('a Prompt with images shows their thumbnails above the text, a click opens 
   );
 
   const [first, only] = screen.getAllByTestId('prompt');
-  expect(within(first as HTMLElement).getAllByRole('img').map((image) => image.getAttribute('src'))).toEqual(['/prompt-media?session=s%201&line=p1&index=0', '/prompt-media?session=s%201&line=p1&index=1']);
+  expect(within(first as HTMLElement).getAllByRole('img').map((image) => image.getAttribute('data-src'))).toEqual(['/prompt-media?session=s%201&line=p1&index=0', '/prompt-media?session=s%201&line=p1&index=1']);
   fireEvent.click(within(first as HTMLElement).getByRole('button', { name: 'Open Image 2' }));
   const view = screen.getByRole('dialog', { name: 'Large view' });
-  expect(within(view).getByRole('img').getAttribute('src')).toBe('/prompt-media?session=s%201&line=p1&index=1');
-  expect(view.textContent).toContain('Image 2 · 2 of 2');
+  expect(view.querySelector('img:not([aria-hidden])')?.getAttribute('src')).toBe('/prompt-media?session=s%201&line=p1&index=1');
+  expect(within(view).getByTestId('picture-place').textContent).toBe('2 of 2');
+  expect(within(view).getByTestId('picture-name').textContent).toBe('Image 2');
   fireEvent.click(within(view).getByRole('button', { name: 'Close' }));
   expect(within(first as HTMLElement).getByTestId('prompt-text').closest('.hidden')).toBeNull();
   expect(within(only as HTMLElement).getByTestId('prompt-text').closest('.hidden')).not.toBeNull();

@@ -12,8 +12,8 @@ beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-mentions-'));
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const write = (file: string, text = 'x'): void => {
@@ -78,4 +78,20 @@ test('a folder that is not a git repo is walked, and each item provider adds its
   const mentions = createMentions([async () => [{ kind: 'file', label: 'one', insert: '@one' }], async () => { throw new Error('broken'); }]);
   expect(await mentions.list({ cwd: tmp, folders: [] })).toEqual([{ kind: 'file', label: 'one', insert: '@one' }]);
   expect((await createMentions().list({ cwd: path.join(tmp, 'plain'), folders: [path.join(tmp, 'plain')] })).map((item) => item.label)).toEqual(['a.txt']);
+});
+
+test('the @ list answers with the list that it knows and sends a new one only after a change, and an extra folder above the Project lists the files of the Project one time', async () => {
+  const project = path.join(tmp, 'work', 'app');
+  write(path.join(project, 'src', 'main.ts'));
+  write(path.join(tmp, 'work', 'notes', 'plan.md'));
+  const mentions = createMentions();
+  const replies: string[][] = [];
+  const ask = (): Promise<void> => mentions.follow({ cwd: project, folders: [project, path.join(tmp, 'work')] }, (items) => replies.push(items.map((item) => path.basename(item.label))));
+  await ask();
+  expect(replies).toEqual([['src', 'main.ts', 'notes', 'plan.md']]);
+  await ask();
+  expect(replies).toHaveLength(2);
+  write(path.join(project, 'src', 'other.ts'));
+  await ask();
+  expect(replies.slice(2)).toEqual([['src', 'main.ts', 'notes', 'plan.md'], ['src', 'main.ts', 'other.ts', 'notes', 'plan.md']]);
 });

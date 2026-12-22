@@ -6,6 +6,8 @@ import { createPace } from './pace.ts';
 import { watchRepo } from './repo-watch.ts';
 import { limitsMs, outputLimits, readArgs, readLane, type Lane, type RunResult } from './runner.ts';
 
+const bytesMost = 512 * 1024 * 1024;
+
 const plain = (result: RunResult): GitReadResult => (result.ok ? { ok: true, stdout: result.stdout, cut: result.cut } : result);
 
 export function createRepos(lane: Lane = readLane): Repos {
@@ -20,9 +22,22 @@ export function createRepos(lane: Lane = readLane): Repos {
       ...(request.wait === undefined ? {} : { wait: request.wait }),
       ...(onText === undefined ? {} : { onText }),
     });
+  const readBytes: Repos['readBytes'] = async (request) => {
+    const result = await lane.run({
+      folder: request.folder,
+      args: readArgs(request.kind, request.args),
+      limitMs: limitsMs[request.kind],
+      failAt: request.cutAt ?? bytesMost,
+      bytes: true,
+      ...(request.input === undefined ? {} : { input: request.input }),
+      ...(request.wait === undefined ? {} : { wait: request.wait }),
+    }).done;
+    return result.ok ? { ok: true, bytes: result.bytes ?? Buffer.alloc(0) } : result;
+  };
   const read = async (request: GitRead): Promise<GitReadResult> => plain(await start(request).done);
   return {
     read: (request) => (request.key === undefined ? read(request) : shared(`${path.resolve(request.folder).toLowerCase()}|${request.key}`, () => read(request))),
+    readBytes,
     stream(request, onText) {
       const running = start(request, onText);
       return { done: running.done.then((result) => plain(result.ok ? { ...result, stdout: '' } : result)), cancel: running.cancel };

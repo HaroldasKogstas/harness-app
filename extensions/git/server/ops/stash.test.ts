@@ -37,7 +37,10 @@ function makeRepo({ stashes }: { stashes: number }): FixtureRepo {
 const listOf = (repo: FixtureRepo): StashEntry[] => parseStashList(repo.git('stash', 'list', '--format=%H %gs'));
 
 const runSteps = (repo: FixtureRepo, steps: ReadonlyArray<{ args: string[] }>): void => {
-  for (const step of steps) repo.git(...step.args);
+  for (const step of steps) {
+    const shas = listOf(repo).map((entry) => entry.sha);
+    repo.git(...step.args.map((arg) => arg.replace(/^\{old-stash:(\w+)\}$/, (_, sha: string) => `refs/stash@{${shas.lastIndexOf(sha)}}`).replace(/^\{stash:(\w+)\}$/, (_, sha: string) => `stash@{${shas.indexOf(sha)}}`)));
+  }
 };
 
 test('a drop of two stashes drops exactly those two and keeps the others in order', () => {

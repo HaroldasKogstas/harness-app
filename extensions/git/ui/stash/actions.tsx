@@ -17,12 +17,6 @@ export function rememberStashes(repo: string, stashes: readonly Stash[]): void {
 
 const quote = (text: string): string => (/^[\w./@{}:-]+$/.test(text) ? text : `"${text.replaceAll('"', '\\"')}"`);
 
-const submitOnEnter = (event: KeyboardEvent<HTMLInputElement>): void => {
-  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-  event.preventDefault();
-  event.currentTarget.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>('.btn-primary:not([disabled])')?.click();
-};
-
 function useStash(api: GitUi, repo: string, sha: string): Stash | undefined {
   return api.useData('refs', repo)?.stashes.find((stash) => stash.sha === sha);
 }
@@ -33,6 +27,7 @@ function SaveStashDialog({ api, repo, paths, snapshot, close }: { api: GitUi; re
   const [keepIndex, setKeepIndex] = useMemoryChoice(api, 'stashKeepIndex', false);
   const counts = api.useData('repo', repo)?.counts;
   const empty = counts != null && counts.staged + counts.unstaged + counts.untracked + counts.conflicted === 0;
+  const onlyNew = paths === null && !untracked && counts != null && counts.untracked > 0 && counts.staged + counts.unstaged + counts.conflicted === 0;
   const fileArgs = paths === null ? '' : ` -- ${paths.slice(0, 3).map(quote).join(' ')}${paths.length > 3 ? ' ...' : ''}`;
   const command =
     snapshot && !untracked && paths === null
@@ -46,13 +41,17 @@ function SaveStashDialog({ api, repo, paths, snapshot, close }: { api: GitUi; re
       title={snapshot ? 'Save snapshot' : paths === null ? 'Save stash' : 'Stash these files'}
       command={command}
       confirm={confirmText}
-      off={empty ? 'There are no local changes to stash.' : null}
-      onRun={() => api.call('stashSave', { repo, message: message.trim(), untracked, keepIndex: keepIndex && !snapshot, paths: paths === null ? null : [...paths], snapshot })}
+      off={empty ? 'There are no local changes to stash.' : onlyNew ? 'Only new files are there. Turn on "Stage new files".' : null}
+      onRun={async () => {
+        const answer = await api.call('stashSave', { repo, message: message.trim(), untracked, keepIndex: keepIndex && !snapshot, paths: paths === null ? null : [...paths], snapshot });
+        if (/^No local changes to save/m.test(answer.operation.output)) api.notice('git found nothing to stash. It does not stash the changes inside a submodule.');
+        return answer;
+      }}
       onClose={close}
     >
       <label className="flex flex-col gap-1">
         <span className="text-muted">Message</span>
-        <input autoFocus className="field h-8 px-2" placeholder="Optional" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={submitOnEnter} />
+        <input autoFocus className="field h-8 px-2" placeholder="Optional" value={message} onChange={(event) => setMessage(event.target.value)} />
       </label>
       {paths !== null && (
         <div className="flex flex-col gap-1">
@@ -74,6 +73,7 @@ function SaveStashDialog({ api, repo, paths, snapshot, close }: { api: GitUi; re
           Keep the staged files in the working tree
         </api.Checkbox>
       )}
+      {onlyNew && <p className="text-acc2">Only new files are there. Without "Stage new files", git has nothing to stash.</p>}
       {snapshot && <p className="text-muted">The changes stay in the working tree.</p>}
     </GitDialog>
   );
@@ -123,7 +123,7 @@ function RenameStashDialog({ api, repo, sha, close }: { api: GitUi; repo: string
     >
       <label className="flex flex-col gap-1">
         <span className="text-muted">Message</span>
-        <input autoFocus className="field h-8 px-2" value={shown} onChange={(event) => setMessage(event.target.value)} onFocus={(event) => event.currentTarget.select()} onKeyDown={submitOnEnter} />
+        <input autoFocus className="field h-8 px-2" value={shown} onChange={(event) => setMessage(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
       </label>
     </GitDialog>
   );

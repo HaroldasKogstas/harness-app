@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { defineUi, type ChatRendererProps } from '@harness/extension-api';
+import { Admin } from './admin.tsx';
 import { barWidth, cardOf, diffOf, laneText, newFileLines, sizeText, sourcesOf } from './parts.ts';
 import { shared } from './shared.ts';
 
@@ -42,13 +43,12 @@ export default defineUi(shared, (api) => {
 
   function Images({ call, detail }: ChatRendererProps) {
     const images = (detail.result ?? []).flatMap((part, index) => (part.kind === 'image' ? [{ src: part.src, name: `${call.label} image ${index + 1}` }] : []));
+    const file = call.name === 'Read' && images.length === 1 && typeof detail.input.file_path === 'string' ? detail.input.file_path : null;
     if (images.length === 0) return null;
     return (
       <div data-testid="tool-images" className="flex flex-wrap gap-2 border-t border-line px-3 py-2">
-        {images.map((image, index) => (
-          <button key={image.src} type="button" aria-label={`Open ${image.name}`} onClick={() => api.openImages(images, index)}>
-            <img src={image.src} alt={image.name} loading="lazy" decoding="async" className="h-20 max-w-40 rounded-[3px] border border-line2 object-cover" />
-          </button>
+        {images.map((image) => (
+          <api.Picture key={image.src} src={image.src} name={file === null ? image.name : (file.split(/[\\/]/).at(-1) ?? file)} height={80} {...(file === null ? {} : { path: file })} />
         ))}
       </div>
     );
@@ -78,15 +78,23 @@ export default defineUi(shared, (api) => {
         {detail.files.map((file) => (
           <div key={file.path} data-testid="file-card" className="flex flex-col gap-2 rounded-[3px] border border-line2 bg-field p-2">
             <div className="flex items-center gap-2.5 text-[12.5px]">
-              {file.mime.startsWith('image/') && <img src={file.src} alt={file.name} loading="lazy" decoding="async" className="size-12 rounded-[2px] object-cover" />}
+              {file.mime.startsWith('image/') && <api.Picture src={file.src} name={file.name} height={48} path={file.path} />}
               <b className="min-w-0 flex-1 truncate font-semibold text-text">{file.name}</b>
               <span className="font-mono text-[11px] text-faint">{sizeText(file.size)}</span>
-              <button type="button" onClick={() => api.openPath(file.path)} className="btn btn-secondary">
-                Open
-              </button>
-              <button type="button" onClick={() => api.showInExplorer(file.path)} className="btn btn-secondary">
-                Show in Explorer
-              </button>
+              {api.opensPaths() ? (
+                <>
+                  <button type="button" onClick={() => api.openPath(file.path)} className="btn btn-secondary">
+                    Open
+                  </button>
+                  <button type="button" onClick={() => api.showInExplorer(file.path)} className="btn btn-secondary">
+                    Show in Explorer
+                  </button>
+                </>
+              ) : (
+                <a href={file.src} download={file.name} className="btn btn-secondary">
+                  Save
+                </a>
+              )}
             </div>
             {file.mime.startsWith('audio/') && <api.AudioPlayer src={file.src} name={file.name} />}
           </div>
@@ -119,19 +127,21 @@ export default defineUi(shared, (api) => {
     if (lane === null) return null;
     const text = laneText(lane);
     return (
-      <div className={call.error ? 'text-red' : ''}>
+      <div className={`@container ${call.error ? 'text-red' : ''}`}>
         <button
           type="button"
           data-testid="subagent-lane"
           aria-expanded={open}
           onClick={onToggle}
-          className="grid min-h-8 w-full grid-cols-[16px_minmax(0,1fr)_auto_120px_auto] items-center gap-2.5 px-3 text-left text-[12.5px]"
+          className="grid min-h-8 w-full grid-cols-[16px_minmax(0,1fr)_auto_64px_auto] items-center @lg:grid-cols-[16px_minmax(0,1fr)_100px_64px_minmax(180px,auto)] gap-2.5 px-3 text-left text-[12.5px]"
         >
           <span className="grid place-items-center">
             {lane.running ? <i data-testid="lane-live" className="size-2 rounded-full bg-acc" /> : <span data-testid="lane-done" className="text-[12px] text-green">✓</span>}
           </span>
-          <span className="truncate font-semibold">{lane.name}</span>
-          <span className="max-w-[16ch] truncate font-mono text-[11px] text-faint">{lane.type ?? ''}</span>
+          <span title={lane.name} className="truncate font-semibold">
+            {lane.name}
+          </span>
+          <span className="max-w-[16ch] min-w-0 truncate font-mono text-[11px] text-faint">{lane.type ?? ''}</span>
           <span className="h-1.5 overflow-hidden rounded-[1px] bg-raised">
             <i data-testid="lane-bar" className={`block h-full ${lane.running ? 'bg-acc' : 'bg-line2'}`} style={{ width: `${barWidth(lane.uses)}%` }} />
           </span>
@@ -159,6 +169,7 @@ export default defineUi(shared, (api) => {
       { id: 'images', tools: ['*'], when: (call) => call.images > 0, component: Images },
       { id: 'sources', tools: ['WebSearch', 'WebFetch'], component: Sources },
       { id: 'files', tools: ['SendUserFile'], component: Files },
+      { id: 'admin', tools: ['mcp__harness__run_as_admin'], component: Admin },
       { id: 'cards', tools: ['Artifact', 'ReportFindings', 'Workflow', 'Monitor'], component: Card },
     ],
   };

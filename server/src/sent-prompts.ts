@@ -6,9 +6,27 @@ export type SentPrompts = {
   record(sessionId: string, uuid: string, parts?: readonly DraftPart[]): void;
   parts(sessionId: string, uuid: string): DraftPart[] | null;
   of(sessionId: string): ReadonlySet<string>;
-  last(sessionId: string): { uuid: string; parts: DraftPart[] } | null;
+  last(sessionId: string): { uuid: string; parts: DraftPart[]; at: number } | null;
   all(): ReadonlySet<string>;
 };
+
+const clockSlackMs = 1000;
+
+function heldIn(line: string, prompt: { at: number; text: string }): boolean {
+  if (!line.includes('"queue-operation"') || !line.includes('"enqueue"')) return false;
+  try {
+    const { timestamp, content } = JSON.parse(line) as { timestamp?: unknown; content?: unknown };
+    const text = typeof content === 'string' ? content : JSON.stringify(content ?? '');
+    return Date.parse(String(timestamp)) >= prompt.at - clockSlackMs && (prompt.text === '' ? !text.trimStart().startsWith('<') : text.includes(prompt.text));
+  } catch {
+    return false;
+  }
+}
+
+export function reachedEngine(transcript: string, prompt: { uuid: string; at: number; text: string }): boolean {
+  if (['uuid', 'source_uuid', 'commandUuid'].some((key) => transcript.includes(`"${key}":"${prompt.uuid}"`))) return true;
+  return transcript.split('\n').some((line) => heldIn(line, prompt));
+}
 
 const uuids = (rows: Record<string, SQLOutputValue>[]): Set<string> => new Set(rows.map((row) => String(row.uuid)));
 
@@ -17,7 +35,7 @@ export function createSentPrompts(db: DatabaseSync): SentPrompts {
   const selectParts = db.prepare('SELECT data FROM sent_prompts WHERE session_id = ? AND uuid = ?');
   const selectSession = db.prepare('SELECT uuid FROM sent_prompts WHERE session_id = ?');
   const selectAll = db.prepare('SELECT uuid FROM sent_prompts');
-  const selectLast = db.prepare('SELECT uuid, data FROM sent_prompts WHERE session_id = ? ORDER BY sent_at DESC, rowid DESC LIMIT 1');
+  const selectLast = db.prepare('SELECT uuid, data, sent_at FROM sent_prompts WHERE session_id = ? ORDER BY sent_at DESC, rowid DESC LIMIT 1');
   return {
     record(sessionId, uuid, parts) {
       insert.run(sessionId, uuid, Date.now(), parts === undefined ? null : JSON.stringify(parts));
@@ -33,7 +51,7 @@ export function createSentPrompts(db: DatabaseSync): SentPrompts {
       const row = selectLast.get(sessionId);
       if (row === undefined || typeof row.data !== 'string') return null;
       const parsed = z.array(DraftPart).safeParse(JSON.parse(row.data));
-      return parsed.success ? { uuid: String(row.uuid), parts: parsed.data } : null;
+      return parsed.success ? { uuid: String(row.uuid), parts: parsed.data, at: Number(row.sent_at) } : null;
     },
     all: () => uuids(selectAll.all()),
   };

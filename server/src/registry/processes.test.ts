@@ -24,8 +24,8 @@ afterEach(() => {
   for (const child of children.splice(0)) child.kill();
 });
 
-afterAll(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+afterAll(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const sleeperScript = 'setTimeout(() => {}, 600000)';

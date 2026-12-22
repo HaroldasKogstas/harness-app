@@ -36,8 +36,8 @@ beforeAll(() => {
   compileHelper(source, fakeExplorer);
 });
 
-afterAll(() => {
-  fs.rmSync(explorerDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+afterAll(async () => {
+  await fs.promises.rm(explorerDir, { recursive: true, force: true });
 });
 
 const commandLine = (): string => fs.readFileSync(path.join(explorerDir, 'command-line.txt'), 'utf8');
@@ -55,8 +55,8 @@ if (process.argv.includes('fail-me')) { process.stderr.write('The made-up app is
   );
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const listed = (sessionId: string, folder: string): ListedSession => ({

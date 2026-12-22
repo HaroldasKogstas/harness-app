@@ -49,7 +49,7 @@ test('a finished Turn shows its Work line folded, the reply in full as Markdown,
   expect(screen.getByRole('heading', { name: 'The slow test' }).tagName).toBe('H2');
   expect(screen.getByText('clock').tagName).toBe('CODE');
   const footer = screen.getByTestId('turn-footer');
-  expect(footer.textContent).toContain('Opus 5.5 · done Oct 2 12:49 · 48.2k tokens');
+  expect(footer.textContent).toContain('Opus 5.5 · done 2 Oct 12:49 · 48.2k tokens');
   expect(within(footer).getByTestId('fork-place')).toBeDefined();
 
   fireEvent.click(within(footer).getByRole('button', { name: 'Copy' }));
@@ -60,7 +60,7 @@ test('a finished Turn shows its Work line folded, the reply in full as Markdown,
 
 test('the footer shows the effort after the model when the transcript records it, and a hover on the model shows the full model ID and fast mode', () => {
   render(<Turn turn={{ ...finished, effort: 'high' }} live={false} />);
-  expect(screen.getByTestId('turn-footer').textContent).toContain('Opus 5.5 · high · done Oct 2 12:49 · 48.2k tokens');
+  expect(screen.getByTestId('turn-footer').textContent).toContain('Opus 5.5 · high · done 2 Oct 12:49 · 48.2k tokens');
   expect(screen.getByTestId('reply-model').title).toBe('claude-opus-5-5');
   cleanup();
 
@@ -70,7 +70,7 @@ test('the footer shows the effort after the model when the transcript records it
 
   render(<Turn turn={finished} live={false} />);
   expect(screen.queryByTestId('reply-effort')).toBeNull();
-  expect(screen.getByTestId('turn-footer').textContent).toContain('Opus 5.5 · done Oct 2 12:49');
+  expect(screen.getByTestId('turn-footer').textContent).toContain('Opus 5.5 · done 2 Oct 12:49');
 });
 
 test('the reply time in the footer is the 24-hour time for today, with the month and day for another day, and the full date with seconds on hover', () => {
@@ -81,8 +81,8 @@ test('the reply time in the footer is the 24-hour time for today, with the month
 
   const [today, before] = screen.getAllByTestId('reply-time');
   expect(today?.textContent).toBe('12:49');
-  expect(today?.getAttribute('title')).toBe('Fri, Oct 2, 2026, 12:49:56');
-  expect(before?.textContent).toBe('Sep 30 23:01');
+  expect(today?.getAttribute('title')).toBe('Fri 2 Oct 2026 12:49:56');
+  expect(before?.textContent).toBe('30 Sep 23:01');
   expect(screen.getAllByTestId('turn-footer')[0]?.textContent).toContain('Opus 5.5 · done 12:49 · 48.2k tokens');
   vi.useRealTimers();
 });
@@ -183,22 +183,22 @@ test('the Work line of the running Turn stays folded in the Normal view and open
   expect(screen.queryByTestId('turn-footer')).toBeNull();
 });
 
-test('the running Turn of a Harness Session shows Working with its time, the output tokens, the current tool call with its run time, and the reply as Claude writes it, with no activity row in the Work line', () => {
+test('the running Turn of a Harness Session shows Working with its counts, and no time and no tokens, because the Activity line shows them, the current tool call with its run time, and the reply as Claude writes it, with no activity row in the Work line', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-10-02T12:41:12.000Z'));
   const running = { ...finished, work: [tool('t1', 'Bash')], counts: { ...finished.counts, tools: 1, subagents: 0, thinking: 0, errors: 0 }, end: null, reply: '', model: null, finished: null };
   render(inView('thinking', <Turn turn={running} live overlay={{ startedAt: Date.parse('2026-10-02T12:40:00.000Z'), outputTokens: 48200, now: 'Bash(npm run build)', reply: 'The build **runs**.', toolSeconds: 41, waiting: null, activity: { text: 'Build the made-up app', since: Date.parse('2026-10-02T12:41:00.000Z') } }} />));
 
   const line = screen.getByRole('button', { name: /^Working/ });
-  expect(within(line).getAllByTestId('work-chip').map((chip) => chip.textContent)).toEqual(['1 tool call', '48.2k tokens']);
-  expect(line.textContent).toContain('Working 1m 12s');
+  expect(within(line).getAllByTestId('work-chip').map((chip) => chip.textContent)).toEqual(['1 tool call']);
+  expect(line.textContent).toBe('Working1 tool call');
   expect(screen.queryByText('Build the made-up app')).toBeNull();
   expect(screen.getAllByTestId('tool-call')[0]?.textContent).toContain('running · 41s');
   expect(screen.getByText('runs').tagName).toBe('STRONG');
   vi.useRealTimers();
 });
 
-test('the running Turn of another program shows Working from its first line, the current tool call from the transcript, and the last lines of a background call', () => {
+test('the running Turn of another program shows Working, the current tool call from the transcript, and the last lines of a background call', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-10-02T12:40:30.000Z'));
   const call = { ...tool('t1', 'Bash'), argument: 'npm test', activity: 'Run npm test', time: '2026-10-02T12:40:20.000Z', outputFile: 'C:/tasks/b1.output', tail: ['4 passed', '5 passed'] };
@@ -206,7 +206,7 @@ test('the running Turn of another program shows Working from its first line, the
   render(inView('thinking', <Turn turn={running} live overlay={null} />));
 
   const line = screen.getByRole('button', { name: /^Working/ });
-  expect(line.textContent).toContain('Working 30s');
+  expect(line.textContent).toContain('Working');
   expect(within(line).getAllByTestId('work-chip').some((chip) => chip.textContent?.startsWith('now:'))).toBe(false);
   expect(screen.getAllByTestId('tool-call')[0]?.textContent).toContain('running · 10s');
   expect(screen.getByTestId('tool-tail').textContent).toBe('4 passed\n5 passed');

@@ -1,25 +1,15 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Switch } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
 import { IconPick, LinkState, LocalOnly, NameField, kindName } from './DevicesPage.tsx';
 import { DeviceIcon } from './icons.tsx';
 import { CopySettingsButton, type SettingsCopy } from './CopySettings.tsx';
+import { SettingRow } from '../SettingRow.tsx';
 import { ShareSwitches } from './ShareSwitches.tsx';
 import { differing, globalShare, shareTexts } from './shares.ts';
 import { awayFrom, type DeviceRequest, type DeviceSend, type DevicesState } from './state.ts';
 import { shareClasses, type Shares } from '@harness/protocol/devices';
 import { ownGroups, ownGroupsOf, ownSwitches, ownTexts, type OwnGroup } from '@harness/protocol/own-view';
-
-function Row({ name, changed = false, children }: { name: string; changed?: boolean; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={name} data-changed={String(changed)} className={`@container border-l-2 py-1.5 pl-3 ${changed ? 'border-acc' : 'border-transparent'}`}>
-      <div className="setting-row">
-        <span className="setting-label">{name}</span>
-        <span className="setting-control">{children}</span>
-      </div>
-    </div>
-  );
-}
 
 function OwnViewSection({ ownView, phone, onOwnView }: { ownView: Readonly<Record<string, boolean>>; phone: boolean; onOwnView(ownView: Record<string, boolean>): void }) {
   const groups = ownGroupsOf(ownView);
@@ -31,10 +21,9 @@ function OwnViewSection({ ownView, phone, onOwnView }: { ownView: Readonly<Recor
       {ownGroups.map((group) => {
         const on = groups.includes(group);
         return (
-          <Row key={group} name={ownTexts[group].name} changed={!on}>
+          <SettingRow key={group} name={ownTexts[group].name} changed={!on} onReset={() => change(group, true)} note={ownTexts[group].line}>
             <Switch label={`Own ${ownTexts[group].name}`} checked={on} onChange={(next) => change(group, next)} />
-            <span className="text-muted">{ownTexts[group].line}</span>
-          </Row>
+          </SettingRow>
         );
       })}
       <p className="pt-1 pl-3 text-muted">Always shared: Sessions, Projects, Drafts, Prompts, unread marks, defaults of new Sessions, Prompt templates, and helpers.</p>
@@ -55,7 +44,7 @@ export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, al
   const paired = view?.devices.filter((device) => device.state === 'trusted') ?? [];
   const away = awayFrom(state);
   return (
-    <div data-testid="device-settings" className="flex flex-col gap-1">
+    <div data-testid="device-settings" className="flex max-w-5xl flex-col gap-1">
       <p className="pb-2 pl-3 text-muted">
         What this Device gives to your other Devices. Each share is on until you turn it off.{' '}
         <button type="button" className="text-acc2 hover:underline" onClick={onOpenPage}>
@@ -71,37 +60,34 @@ export function DeviceSettings({ state, shares, ownColor, promptsFromDevices, al
         <p className="pl-3 text-muted">Reading the Devices…</p>
       ) : (
         <>
-          <Row name="Device link" changed={view.link.enabled}>
+          <SettingRow name="Device link" changed={view.link.enabled}>
             <Switch label="Device link" checked={view.link.enabled} disabled={away !== null} onChange={(on) => send({ type: 'devices-enable', on })} />
             <span className="text-[12.5px]">
               <LinkState view={view.link} />
             </span>
-          </Row>
-          <Row name="Device name">
+          </SettingRow>
+          <SettingRow name="Device name">
             <NameField name={view.self.name} onName={(name) => update({ name })} />
-          </Row>
-          <Row name="Device icon">
+          </SettingRow>
+          <SettingRow name="Device icon">
             <IconPick icon={view.self.icon} color={view.self.color} picked={ownColor} kind={view.self.kind} seed={view.self.deviceId} size={34} title="Pick the icon and the color of this Device" onIcon={(icon) => update({ icon })} onColor={(color) => update({ color })} />
-          </Row>
+          </SettingRow>
         </>
       )}
-      <Row name="Arrow Up shows the Prompts of my other Devices" changed={!promptsFromDevices}>
+      <SettingRow name="Arrow Up shows the Prompts of my other Devices" changed={!promptsFromDevices} onReset={() => onPrompts(true)} note="Arrow Up in the Prompt box also shows the sent Prompts and the Drafts of your other Devices, when they share Prompts.">
         <Switch label="Arrow Up shows the Prompts of my other Devices" checked={promptsFromDevices} disabled={away !== null} onChange={onPrompts} />
-        <span className="text-muted">Arrow Up in the Prompt box also shows the sent Prompts and the Drafts of your other Devices, when they share Prompts.</span>
-      </Row>
-      <Row name="Alerts from the other Devices" changed={!alertsFromDevices}>
+      </SettingRow>
+      <SettingRow name="Alerts from the other Devices" changed={!alertsFromDevices} onReset={() => onAlerts(true)} note="When a Session on another PC needs you or finishes, this PC plays the sound and shows the Windows notification, when that PC shares its Sessions.">
         <Switch label="Alerts from the other Devices" checked={alertsFromDevices} disabled={away !== null} onChange={onAlerts} />
-        <span className="text-muted">When a Session on another PC needs you or finishes, this PC plays the sound and shows the Windows notification, when that PC shares its Sessions.</span>
-      </Row>
+      </SettingRow>
       {onOwnView !== undefined && <OwnViewSection ownView={ownView} phone={away !== null} onOwnView={onOwnView} />}
       <h3 className="pt-4 pb-1 pl-3 text-[12.5px] font-semibold">Shares for each paired Device</h3>
       {shareClasses.map((share) => {
         const on = globalShare(shares, share);
         return (
-          <Row key={share} name={shareTexts[share].name} changed={!on}>
+          <SettingRow key={share} name={shareTexts[share].name} changed={!on} onReset={() => setShare(share, true)} note={shareTexts[share].line}>
             <Switch label={`Share ${shareTexts[share].name}`} checked={on} disabled={away !== null} onChange={(next) => setShare(share, next)} />
-            <span className="text-muted">{shareTexts[share].line}</span>
-          </Row>
+          </SettingRow>
         );
       })}
       <h3 className="pt-4 pb-1 pl-3 text-[12.5px] font-semibold">Switches that differ for one Device</h3>

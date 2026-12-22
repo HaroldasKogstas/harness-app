@@ -51,6 +51,7 @@ export function parseKey(key: string): { sessionId: string; index: number | null
 }
 
 export const shared = defineShared({
+  about: { title: 'Timeline', adds: 'The Timeline in the rail.' },
   data: {
     turn: { scope: 'key', schema: Flame.nullable() },
   },

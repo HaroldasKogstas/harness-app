@@ -4,6 +4,7 @@ import type { PhoneSharing } from '@harness/protocol/phone-files';
 import type { Settings } from '@harness/protocol/settings';
 import type { Devices } from './devices.ts';
 import type { RemoteSocket } from './gate.ts';
+import type { DevicePlacesLink } from './places.ts';
 import { joinOffer, limitedText, noAnswer, noAnswerText } from './pairing.ts';
 import { notTrustedText } from './signed.ts';
 import type { TailnetNode, TailnetStatus } from './tailscale.ts';
@@ -11,7 +12,7 @@ import type { Device } from './trust.ts';
 
 export type DeviceSettings = { current(): Settings; change(values: Partial<Settings>): boolean };
 
-export type PeerFacts = (deviceId: string) => { online?: boolean; sessions?: number; lastSeen?: number | null; trustsThis?: boolean; files?: PhoneSharing };
+export type PeerFacts = (deviceId: string) => { online?: boolean; sessions?: number; lastSeen?: number | null; trustsThis?: boolean; controls?: boolean; files?: PhoneSharing };
 
 export type DeviceMessages = {
   view(): DevicesView;
@@ -31,7 +32,7 @@ const secondHop = (remote: RemoteSocket | undefined): boolean => remote !== unde
 
 const emptyTailnet: TailnetView = { installed: false, running: false, https: false, self: null, peers: [], problem: null };
 
-export function createDeviceMessages(options: { devices: Devices; settings: DeviceSettings; fetch?: typeof fetch; now?: () => number }): DeviceMessages {
+export function createDeviceMessages(options: { devices: Devices; settings: DeviceSettings; places?: Pick<DevicePlacesLink, 'ask'>; fetch?: typeof fetch; now?: () => number }): DeviceMessages {
   const { devices, settings } = options;
   const now = options.now ?? Date.now;
   const doFetch = options.fetch ?? fetch;
@@ -83,6 +84,7 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
       custom: device.shares ?? {},
       sessions: facts.sessions ?? 0,
       trustsThis: facts.trustsThis ?? true,
+      ...(facts.controls === undefined ? {} : { controls: facts.controls }),
       ...(facts.files === undefined ? {} : { files: facts.files }),
     };
   }
@@ -140,11 +142,11 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
   async function ticket(message: Extract<DeviceClientMessage, { type: 'device-ticket' }>, context: { remote?: RemoteSocket; enginePort: number }): Promise<{ url: string | null; error: string | null }> {
     if (devices.link().state !== 'on') return { url: null, error: 'Turn on the device link first.' };
     const target = devices.trust.trusted(message.device);
-    if (target === null || target.kind !== 'pc' || target.origin === null) return { url: null, error: 'This PC is not a trusted PC.' };
+    if (target === null || target.kind !== 'pc' || target.origin === null) return { url: null, error: 'The other PC is not paired with this PC. Pair it again on the Devices page, or close this Tab.' };
     const viewer = context.remote?.view().viewer;
     const hostOrigin = viewer === undefined ? `http://127.0.0.1:${context.enginePort}` : devices.origin();
     if (viewer !== undefined && viewer === target.deviceId) return { url: null, error: 'This is the PC of the window.' };
-    const name = message.view === 'session' && message.session !== undefined ? `s-${message.session}` : message.view === 'page' && message.page !== undefined ? `p-${message.page}` : 'window';
+    const name = message.view === 'session' && message.session !== undefined ? `s-${message.session}` : message.view === 'page' && message.page !== undefined ? `p-${message.page}${message.form === undefined ? '' : `-${message.form}`}` : 'window';
     let answer: Response;
     try {
       answer = await devices.signer().signedFetch(target, 'POST', '/device/ticket', { window: name.slice(0, 80), hostOrigin, ...(viewer === undefined ? {} : { onBehalfOf: viewer }) });
@@ -163,7 +165,7 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
       const error = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error.slice(0, 300) : `${target.name} refused the remote window.`;
       return { url: null, error: answer.status === 403 && error === notTrustedText ? distrustText(target.name) : error };
     }
-    const next = new URLSearchParams({ remote: '1', window: parsed.data.window, view: message.view, ...(message.session === undefined ? {} : { session: message.session }), ...(message.page === undefined ? {} : { page: message.page }), ...(message.folder === undefined ? {} : { folder: message.folder }) });
+    const next = new URLSearchParams({ remote: '1', window: parsed.data.window, view: message.view, ...(message.session === undefined ? {} : { session: message.session }), ...(message.page === undefined ? {} : { page: message.page }), ...(message.folder === undefined ? {} : { folder: message.folder }), ...(message.place === undefined ? {} : { place: message.place }), ...(message.fresh === true ? { fresh: '1' } : {}), ...(message.form === undefined ? {} : { form: message.form }) });
     const enter = new URL('/device/enter', target.origin);
     enter.search = new URLSearchParams({ ticket: parsed.data.ticket, next: `/?${next.toString()}` }).toString();
     return { url: enter.toString(), error: null };
@@ -204,12 +206,12 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
         case 'device-approve': {
           if (context.remote !== undefined && !Object.values(context.remote.shares()).every(Boolean)) return result(message.id, `Approve it on ${devices.card().name} itself.`);
           const device = devices.trust.get(message.deviceId);
-          if (device?.state !== 'pending') return result(message.id, 'Only a device that waits for approval can be approved.');
+          if (device?.state !== 'pending') return result(message.id, 'Only a Device that waits for approval can be approved.');
           devices.trust.setState(message.deviceId, 'trusted');
           return result(message.id, null);
         }
         case 'device-remove':
-          return result(message.id, devices.trust.setState(message.deviceId, 'removed') ? null : 'The device is unknown or removed.');
+          return result(message.id, devices.trust.setState(message.deviceId, 'removed') ? null : 'The Device is unknown or removed.');
         case 'device-update': {
           if (message.deviceId === 'self') {
             setDevices({ ...(message.name === undefined ? {} : { name: message.name }), ...(message.icon === undefined ? {} : { icon: message.icon }), ...(message.color === undefined ? {} : { color: message.color }), ...(message.shares === undefined ? {} : { shares: message.shares ?? {} }) });
@@ -217,7 +219,7 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
             return result(message.id, null);
           }
           const done = devices.trust.update(message.deviceId, { name: message.name, icon: message.icon, color: message.color, shares: message.shares });
-          return result(message.id, done ? null : 'The device is unknown.');
+          return result(message.id, done ? null : 'The Device is unknown.');
         }
         case 'devices-shares':
           setDevices({ shares: message.shares });
@@ -227,6 +229,9 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
           send({ type: 'device-ticket-result', id: message.id, url: answer.url, error: answer.error });
           return;
         }
+        case 'device-places':
+          send({ type: 'device-places-result', id: message.id, ...(context.remote !== undefined || options.places === undefined ? { state: 'off', git: false, places: [] } : await options.places.ask(message.device, message.folder)) });
+          return;
         case 'open-remote':
           if (secondHop(context.remote)) send({ type: 'remote-refused', kind: message.type, share: 'never', text: oneHopText });
           return;
@@ -238,5 +243,6 @@ export function createDeviceMessages(options: { devices: Devices; settings: Devi
 export function noDevices(message: DeviceClientMessage, send: (message: ServerMessage) => void): void {
   const error = 'This engine server has no device link.';
   if (message.type === 'device-ticket') send({ type: 'device-ticket-result', id: message.id, url: null, error });
+  else if (message.type === 'device-places') send({ type: 'device-places-result', id: message.id, state: 'off', git: false, places: [] });
   else if ('id' in message) send({ type: 'device-result', id: message.id, error });
 }

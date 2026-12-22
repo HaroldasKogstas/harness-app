@@ -1,74 +1,82 @@
-import { useContext, useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import type { ChatFile } from '@harness/protocol/chat';
-import { bridge } from '../bridge.ts';
 import { useKeyPart } from '../keys.tsx';
 import { showsKind } from '../remote/access.ts';
 import { ChatContext } from './context.ts';
-import { openImages } from './previews.tsx';
+import { useGroupedPicture } from './PictureGroup.tsx';
+import type { Size } from './pictureZoom.ts';
+import { Thumb } from './Thumb.tsx';
+import { naturalSize, watchSizes } from './thumbs.ts';
 
 export const chatFileUrl = (sessionId: string, file: string, mtime: number | null = null): string => `/chat-file?session=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(file)}${mtime === null ? '' : `&v=${mtime}`}`;
 
-const boxOf = (file: ChatFile, height: number): CSSProperties =>
-  file.width === undefined || file.height === undefined
-    ? { maxHeight: height }
-    : { maxHeight: height, width: `min(${Math.round(Math.min(file.width, (height * file.width) / file.height))}px, ${Math.round((50 * file.width) / file.height)}vh)`, aspectRatio: `${file.width} / ${file.height}` };
+type Anchor = { element: Element; y: number; part: number };
 
-const thumbnailMax = 2048;
-const kept = new Map<string, { width: number; url: string }>();
+let anchor: Anchor | null = null;
 
-export const thumbnailWidth = (height: number, ratio: number): number => Math.min(thumbnailMax, Math.ceil(Math.max(800, height) * ratio));
-
-function useThumbnail(sessionId: string, file: ChatFile, height: number): string | null {
-  const full = chatFileUrl(sessionId, file.path, file.mtime);
-  const key = `${file.path.toLowerCase()}|${file.mtime ?? ''}`;
-  const width = thumbnailWidth(height, window.devicePixelRatio || 1);
-  const shell = bridge();
-  const [url, setUrl] = useState<string | null>(() => (shell?.thumbnail === undefined ? full : (kept.get(key)?.url ?? null)));
-  useEffect(() => {
-    if (shell?.thumbnail === undefined) return setUrl(full);
-    const have = kept.get(key);
-    if (have !== undefined && have.width >= width) return setUrl(have.url);
-    let current = true;
-    void shell.thumbnail(file.path, width).then(
-      (made) => {
-        if (made !== null) kept.set(key, { width, url: made });
-        if (current) setUrl(made ?? full);
-      },
-      () => current && setUrl(full),
-    );
-    return () => {
-      current = false;
-    };
-  }, [key, width, full]);
-  return url;
+function holdAt(event: Event): void {
+  const element = event.target instanceof Element ? event.target.closest('button') : null;
+  if (element === null || !(event instanceof WheelEvent)) return;
+  const box = element.getBoundingClientRect();
+  if (box.height > 0) anchor = { element, y: event.clientY, part: (event.clientY - box.top) / box.height };
 }
 
-function Preview({ sessionId, file, height, onOpen, onMenu, part }: { sessionId: string; file: ChatFile; height: number; onOpen(): void; onMenu(at: { x: number; y: number }): void; part: (element: Element | null) => (() => void) | undefined }) {
-  const src = useThumbnail(sessionId, file, height);
+function scrollerOf(element: Element): Element | null {
+  for (let at = element.parentElement; at !== null; at = at.parentElement) if (at.scrollHeight > at.clientHeight && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  return null;
+}
+
+function useHeldPicture(box: { readonly current: HTMLElement | null }, height: number): void {
+  useLayoutEffect(() => {
+    const held = anchor;
+    if (held === null || box.current?.contains(held.element) !== true) return;
+    anchor = null;
+    const now = held.element.getBoundingClientRect();
+    const scroller = scrollerOf(held.element);
+    if (scroller !== null) scroller.scrollTop += (now.top + held.part * now.height - held.y) / (scroller.currentCSSZoom ?? 1);
+  }, [height]);
+}
+
+function boxOf(file: ChatFile, height: number, natural: Size | undefined): CSSProperties {
+  const width = natural?.width ?? file.width;
+  const high = natural?.height ?? file.height;
+  return width === undefined || high === undefined
+    ? { height: Math.min(height, 200), width: 256 }
+    : { maxHeight: height, width: `min(${Math.round(Math.min(width, (height * width) / high))}px, ${Math.round((50 * width) / high)}vh)`, aspectRatio: `${width} / ${high}` };
+}
+
+function Preview({ sessionId, file, height, part }: { sessionId: string; file: ChatFile; height: number; part: (element: Element | null) => (() => void) | undefined }) {
+  const { files: actions } = useContext(ChatContext);
+  const src = chatFileUrl(sessionId, file.path, file.mtime);
+  const natural = useSyncExternalStore(watchSizes, () => naturalSize(src));
   const [broken, setBroken] = useState<string | null>(null);
-  if (src !== null && broken === src) {
-    return (
-      <span data-testid="image-broken" className="flex h-16 w-64 max-w-full items-center justify-center rounded-[3px] border border-line2 bg-field font-mono text-[11px] text-faint">
-        {file.name}
-      </span>
-    );
-  }
+  const menu = (at: { x: number; y: number }): void => actions?.menu(file.path, at, { image: true, preview: true });
+  const picture = useGroupedPicture({ src, name: file.name, path: file.path, open: () => actions?.open(file.path), show: () => actions?.show(file.path), menu });
+  const ref = useCallback(
+    (element: HTMLButtonElement | null) => {
+      picture.ref.current = element;
+      return part(element);
+    },
+    [part],
+  );
   return (
     <button
-      ref={part}
+      ref={ref}
       type="button"
       aria-label={`Show ${file.name} at full size`}
-      onClick={onOpen}
+      onClick={picture.open}
       onContextMenu={(event) => {
         event.preventDefault();
-        onMenu({ x: event.clientX, y: event.clientY });
+        menu({ x: event.clientX, y: event.clientY });
       }}
       className="flex w-fit max-w-full"
     >
-      {src === null ? (
-        <span style={file.width === undefined ? { height: Math.min(height, 200) } : boxOf(file, height)} className="block w-64 max-w-full rounded-[3px] border border-line2 bg-field" />
+      {broken === src ? (
+        <span data-testid="image-broken" className="flex h-16 w-64 max-w-full items-center justify-center rounded-[3px] border border-line2 bg-field font-mono text-[11px] text-faint">
+          {file.name}
+        </span>
       ) : (
-        <img src={src} alt={file.name} loading="lazy" decoding="async" onError={() => setBroken(src)} style={boxOf(file, height)} className="max-w-full rounded-[3px] border border-line2 object-contain" />
+        <Thumb src={src} alt={file.name} onFail={() => setBroken(src)} style={boxOf(file, height, natural)} className="picture-ground max-w-full rounded-[3px] border border-line2" />
       )}
     </button>
   );
@@ -84,20 +92,26 @@ function sizeText(size: number | null): string {
 export function TurnFiles({ files }: { files: readonly ChatFile[] }) {
   const { sessionId, files: actions } = useContext(ChatContext);
   const part = useKeyPart('Image preview', {
-    'preview.bigger': () => actions?.resize('bigger'),
-    'preview.smaller': () => actions?.resize('smaller'),
+    'preview.bigger': (event) => {
+      holdAt(event);
+      actions?.resize('bigger');
+    },
+    'preview.smaller': (event) => {
+      holdAt(event);
+      actions?.resize('smaller');
+    },
   });
-  if (sessionId === undefined || files.length === 0) return null;
   const height = actions?.previewHeight ?? 400;
-  const images = files.filter((file) => file.image && file.exists);
-  const full = (file: ChatFile) => ({ src: chatFileUrl(sessionId, file.path, file.mtime), name: file.name, open: () => actions?.open(file.path), show: () => actions?.show(file.path), menu: (at: { x: number; y: number }) => actions?.menu(file.path, at, { image: true, preview: true }) });
+  const box = useRef<HTMLDivElement>(null);
+  useHeldPicture(box, height);
+  if (sessionId === undefined || files.length === 0) return null;
   return (
-    <div data-testid="turn-files" className="flex flex-col gap-3">
+    <div ref={box} data-testid="turn-files" className="flex flex-col gap-3">
       {files.map((file) =>
         file.image && file.exists ? (
           <figure key={file.path} data-testid="image-preview" className="flex flex-col gap-1.5">
             {file.caption !== null && <figcaption className="text-[13px] text-muted">{file.caption}</figcaption>}
-            <Preview sessionId={sessionId} file={file} height={height} part={part} onOpen={() => openImages(images.map(full), images.indexOf(file))} onMenu={(at) => actions?.menu(file.path, at, { image: true, preview: true })} />
+            <Preview sessionId={sessionId} file={file} height={height} part={part} />
             <span className="font-mono text-[11px] text-faint">{file.name}</span>
           </figure>
         ) : (

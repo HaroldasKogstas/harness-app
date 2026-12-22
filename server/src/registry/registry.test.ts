@@ -35,8 +35,8 @@ beforeAll(() => {
   fs.copyFileSync(process.execPath, riderCopy);
 });
 
-afterAll(() => {
-  fs.rmSync(helperDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+afterAll(async () => {
+  await fs.promises.rm(helperDir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
@@ -61,7 +61,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const registry of running.splice(0)) await registry.close();
   for (const child of children.splice(0)) child.kill();
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 async function start({

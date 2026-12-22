@@ -1,10 +1,14 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import '../index.css';
+import { keyMap } from '@harness/protocol/keys';
+import { KeyMap } from '../keys.tsx';
 import { AudioPlayer } from './AudioPlayer.tsx';
 import { FileStrip } from './FileStrip.tsx';
-import { LargeViewHost } from './previews.tsx';
+import { PictureGroup } from './PictureGroup.tsx';
+import { LargeViewHost, openImages } from './previews.tsx';
+import { GroupedThumb } from './ThumbButton.tsx';
 
 afterEach(cleanup);
 
@@ -33,38 +37,102 @@ const image = (name: string) => ({ kind: 'file' as const, text: '' as const, nam
 
 test('a click on a thumbnail opens the large view of that image, the arrows and the arrow keys move between the images of the strip, and Esc closes it', async () => {
   render(
-    <>
+    <KeyMap rows={keyMap} runCommand={() => {}}>
       <FileStrip files={[image('one.png'), image('two.png')]} />
       <LargeViewHost />
-    </>,
+    </KeyMap>,
   );
 
   await userEvent.click(screen.getByRole('button', { name: 'Open two.png' }));
   const view = screen.getByRole('dialog', { name: 'Large view' });
-  expect(view.textContent).toContain('two.png · 2 of 2');
-  expect(view.querySelector('img')?.getAttribute('src')).toBe(`/attachment?path=${encodeURIComponent(image('two.png').path)}`);
+  const place = (): string => `${within(view).getByTestId('picture-name').textContent} ${within(view).getByTestId('picture-place').textContent}`;
+  expect(place()).toBe('two.png 2 of 2');
+  expect(view.querySelector('img:not([aria-hidden])')?.getAttribute('src')).toBe(`/attachment?path=${encodeURIComponent(image('two.png').path)}`);
   await userEvent.click(screen.getByRole('button', { name: 'Next image' }));
-  expect(view.textContent).toContain('one.png · 1 of 2');
+  expect(place()).toBe('one.png 1 of 2');
   await userEvent.keyboard('{ArrowLeft}');
-  expect(view.textContent).toContain('two.png · 2 of 2');
+  expect(place()).toBe('two.png 2 of 2');
   await userEvent.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-test('the Close button of the large view sits under the image, away from the window buttons, and a click on the backdrop closes the view', async () => {
+async function largePicture(width: number, height: number): Promise<string> {
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext('2d')?.fillRect(0, 0, width, height);
+  return URL.createObjectURL(await canvas.convertToBlob({ type: 'image/png' }));
+}
+
+test('the bar of the large view stays at its place for each picture and each zoom, a drag never closes the view, and a click next to the picture closes it', async () => {
+  const images = [
+    { src: await largePicture(3000, 400), name: 'wide.png' },
+    { src: await largePicture(60, 90), name: 'a small picture.png' },
+  ];
   render(
-    <>
-      <FileStrip files={[image('one.png')]} />
+    <KeyMap rows={keyMap} runCommand={() => {}}>
       <LargeViewHost />
-    </>,
+    </KeyMap>,
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Open one.png' }));
-  const close = screen.getByRole('button', { name: 'Close' });
-  expect(close.getBoundingClientRect().top).toBeGreaterThan(within(screen.getByRole('dialog', { name: 'Large view' })).getByRole('img').getBoundingClientRect().bottom);
-  expect(close.getBoundingClientRect().top).toBeGreaterThan(100);
-  const backdrop = screen.getByRole('dialog', { name: 'Large view' }).lastElementChild as HTMLElement;
-  await userEvent.click(backdrop, { position: { x: 4, y: 4 } });
+  act(() => openImages(images, 0));
+  const view = screen.getByRole('dialog', { name: 'Large view' });
+  const next = within(view).getByRole('button', { name: 'Next image' });
+  const zoom = within(view).getByTestId('picture-zoom');
+  await expect.poll(() => zoom.textContent).toMatch(/%$/);
+  const at = next.getBoundingClientRect();
+  const same = (): void => expect([next.getBoundingClientRect().x, next.getBoundingClientRect().y]).toEqual([at.x, at.y]);
+  const stage = within(view).getByTestId('picture-stage');
+  await userEvent.click(within(view).getByRole('button', { name: '100%' }));
+  expect(zoom.textContent).toBe('100%');
+  same();
+  const press = (type: string, x: number, y: number): boolean => fireEvent(stage, new PointerEvent(type, { pointerId: 1, button: 0, clientX: x, clientY: y, bubbles: true }));
+  vi.spyOn(stage, 'setPointerCapture').mockImplementation(() => {});
+  press('pointerdown', 10, 10);
+  press('pointermove', 60, 30);
+  press('pointerup', 60, 30);
+  fireEvent.click(stage, { detail: 1 });
+  expect(screen.queryByRole('dialog', { name: 'Large view' })).not.toBeNull();
+  await userEvent.click(next);
+  await expect.poll(() => within(view).getByTestId('picture-name').textContent).toBe('a small picture.png');
+  same();
+  await userEvent.click(within(view).getByRole('button', { name: 'Previous image' }));
+  expect(within(view).getByRole('button', { name: 'Fit' }).getAttribute('aria-pressed')).toBe('true');
+  await userEvent.click(stage, { position: { x: 4, y: 4 } });
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('a click on one of the pictures of a part opens all of them in the order of the page, and a picture that shows two times counts one time', async () => {
+  const src = await largePicture(300, 200);
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PictureGroup>
+        <FileStrip files={[image('first.png')]} />
+        <GroupedThumb src={src} name="second.png" height={56} path="C:/work/demo/second.png" />
+        <GroupedThumb src={`${src}#again`} name="second again.png" height={56} path="c:\work\demo\SECOND.png" />
+        <GroupedThumb src={`${src}#last`} name="last.png" height={56} />
+      </PictureGroup>
+      <GroupedThumb src={`${src}#alone`} name="alone.png" height={56} />
+      <LargeViewHost />
+    </KeyMap>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Open last.png' }));
+  const view = screen.getByRole('dialog', { name: 'Large view' });
+  const name = (): string | null => within(view).getByTestId('picture-name').textContent;
+  expect([name(), within(view).getByTestId('picture-place').textContent]).toEqual(['last.png', '3 of 3']);
+  await userEvent.keyboard('{ArrowRight}');
+  expect(name()).toBe('first.png');
+  await userEvent.keyboard('{ArrowRight}');
+  expect(name()).toBe('second.png');
+  await userEvent.keyboard('{Escape}');
+  await userEvent.click(screen.getByRole('button', { name: 'Open alone.png' }));
+  expect(screen.queryByTestId('picture-place')).toBeNull();
+  await userEvent.keyboard('{Escape}');
+});
+
+test('a thumbnail draws its own pixels: the canvas has the size of its box on the screen', async () => {
+  render(<GroupedThumb src={await largePicture(3200, 1200)} name="wide.png" height={56} />);
+  const canvas = screen.getByRole('img', { name: 'wide.png' }) as HTMLCanvasElement;
+  await expect.poll(() => canvas.width).toBe(Math.round(Math.round(54 * window.devicePixelRatio) * (16 / 9)));
+  expect(canvas.height).toBe(Math.round(54 * window.devicePixelRatio));
+  expect(canvas.clientWidth * window.devicePixelRatio).toBeCloseTo(canvas.width, 0);
 });
 
 test('the audio player shows the waveform of the file and its length; the full player sets the speed and the volume, and only one file plays at a time', async () => {

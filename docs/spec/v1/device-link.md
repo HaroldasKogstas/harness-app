@@ -51,6 +51,7 @@ Each message is one JSON text frame with a `type`. The link ignores a binary fra
 | `subscribe` | Dialer | `what` (a list of stream names) and `prompts` (the Prompt cursor of the dialer, or null for a full list). |
 | `sessions` | Listener | `full`, `sessions` (a list of Sessions), `removed` (Session IDs), and `states` (Session ID to state). |
 | `viewers` | Listener | `devices`: the IDs of the Devices that the listener lets see its Sessions. |
+| `gives` | Listener | `control`: true when the listener lets the dialer control it. The listener sends it at the start and after each change of the shares. |
 | `prompts` | Listener | `full`, `entries`, `removed` (entry IDs), `cursor`, and `more`. |
 | `device-added` | Listener | `device`: the card of a trusted Device (`deviceId`, `name`, `kind`, `icon`, `publicKey`, `origin`). |
 | `device-removed` | Listener | `deviceId` and `at` (the time of the removal). |
@@ -59,7 +60,7 @@ Each message is one JSON text frame with a `type`. The link ignores a binary fra
 
 - **Version:** `hello` has `v: 1`. A dialer closes a link with another `v` (4000).
 - **Two builds:** the link ignores a message of an unknown type and an unknown field. It drops an item of a list that fails its check, and it keeps the other items. A wrong message never ends the link.
-- **Session:** `sessionId`, `name`, `project` (`path` and `name`), `folder`, `created`, `lastActivity`, `origin`, and `length`. No transcript text crosses.
+- **Session:** `sessionId`, `name`, `project` (`path`, `name`, and the optional `repo` and `gone`), `folder`, `created`, `lastActivity`, `origin`, and `length`. No transcript text crosses.
 - **State:** `state`, `needs`, `tasks`, `busy`, `turnEnd`, and the optional fields of the Session state. A field that fails its check gets its default.
 - **Prompt entry:** `id`, `kind` (`sent` or `unsent`), `text`, `at`, `remoteSession`, and `project`.
 - **Hello:** a `hello` on a link with a proof of the key (the signed upgrade, or the `proof` of the listener) records the version, and the `name`, `icon`, and `color` of that Device in the forms of the pairing card. A bad field changes none of them, and a field that the Device did not change keeps the pick of this PC. A PC sends `hello` again on each open link when its own name, icon, or color changes.
@@ -71,7 +72,7 @@ Each message is one JSON text frame with a `type`. The link ignores a binary fra
 - **Copy:** the dialer keeps the list in `peer_sessions`, with at most 5000 Sessions for each Device. It deletes the oldest Sessions over the limit. It keeps the states in memory only.
 - **UI, full list:** the engine server sends `peer-sessions` (`device`, `online`, `sessions`, `states`) to each UI client. It sends one for each trusted PC when the client connects. It sends one 500 ms after a Session comes or goes, after a Session changes its name, its Project, or its folder, and after the PC goes online or offline. For a change of another field, such as the last activity or the length, it sends the full list at most one time in 10 seconds. An offline PC has no states.
 - **UI, states:** the engine server sends each state change in `peer-states` (`device`, `online`, `states`, `activity`), at most one in 500 ms for each Device. `states` holds only the Sessions with a new state. `activity` holds the new last activity of only the changed Sessions. So a state change of one Session of 3000 is a message of less than 2 KB. `peer-states` has the share `sessions` (`serverAccess`), and a remote window gets it only when it can see the Sessions of that Device.
-- **Facts:** the Devices page gets the online mark and the Session count of each PC (`setPeerFacts`).
+- **Facts:** the Devices page gets the online mark and the Session count of each PC (`setPeerFacts`). A PC that said `gives` with `control: false` has `controls: false` in its facts, and no entry of this PC starts a Session on it.
 - **Remote windows:** a window that Device V opened on this PC gets the Sessions of Device X only when X lets V see them: the `viewers` list of X holds V. Else the list is empty. A remote window of X never gets the Sessions of X back.
 
 ## Prompts across Devices

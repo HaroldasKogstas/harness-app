@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { focusBack, focusBefore } from './float.ts';
 import { Spinner } from './Spinner.tsx';
 
-export function RenameField({ name, onDone, label = 'Session name' }: { name: string; onDone(name: string | null): void; label?: string }) {
+export function RenameField({ name, onDone, label = 'Session name', inDialog = false }: { name: string; onDone(name: string | null): void; label?: string; inDialog?: boolean }) {
   const [value, setValue] = useState(name);
   const [saving, setSaving] = useState(false);
+  const [before] = useState(focusBefore);
+  useEffect(() => () => focusBack(before), [before]);
   const finish = (kept: boolean): void => {
     if (saving) return;
     const clean = value.trim();
@@ -29,7 +32,9 @@ export function RenameField({ name, onDone, label = 'Session name' }: { name: st
           if (event.key === 'Enter') finish(true);
           if (event.key === 'Escape') finish(false);
         }}
-        onBlur={() => finish(false)}
+        onBlur={(event) => {
+          if (!inDialog && document.activeElement !== event.target) finish(true);
+        }}
         className="h-[22px] min-w-0 flex-1 rounded-[2px] border border-acc-line bg-field px-1.5 text-[12.5px] text-text outline-none"
       />
       {saving && <Spinner />}

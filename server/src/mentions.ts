@@ -35,9 +35,11 @@ async function walkedFiles(folder: string): Promise<string[]> {
   return files;
 }
 
+const slashed = (file: string): string => file.replaceAll(path.sep, '/');
+
 export function mentionPath(cwd: string, target: string): string {
   const relative = path.relative(cwd, target);
-  return (relative === '' || relative.startsWith('..') || path.isAbsolute(relative) ? target : relative).replaceAll(path.sep, '/');
+  return slashed(relative === '' || relative.startsWith('..') || path.isAbsolute(relative) ? target : relative);
 }
 
 export const projectFiles: MentionProvider = async ({ cwd, folders }) => {
@@ -45,27 +47,50 @@ export const projectFiles: MentionProvider = async ({ cwd, folders }) => {
   const seen = new Set<string>();
   for (const folder of folders) {
     const files = (await gitFiles(folder)) ?? (await walkedFiles(folder));
+    const place = path.relative(folder, cwd) === '' ? '' : `${mentionPath(cwd, folder)}/`;
+    const inner = path.relative(folder, cwd);
+    const listed = inner === '' || inner.startsWith('..') || path.isAbsolute(inner) ? null : `${slashed(inner)}/`;
+    const parents = new Set<string>();
     const add = (kind: MentionItem['kind'], relative: string): void => {
-      const insert = mentionPath(cwd, path.join(folder, relative)) + (kind === 'folder' ? '/' : '');
+      const insert = `${place}${relative}${kind === 'folder' ? '/' : ''}`;
       if (seen.has(insert)) return;
       seen.add(insert);
       items.push({ kind, label: insert, insert: mentionText(insert) });
     };
     for (const file of files) {
-      const parts = file.split('/');
-      for (let depth = 1; depth < parts.length; depth++) add('folder', parts.slice(0, depth).join('/'));
+      if (listed !== null && file.startsWith(listed)) continue;
+      const missing: string[] = [];
+      for (let end = file.lastIndexOf('/'); end > 0; end = file.lastIndexOf('/', end - 1)) {
+        const parent = file.slice(0, end);
+        if (parents.has(parent)) break;
+        parents.add(parent);
+        missing.push(parent);
+      }
+      for (const parent of missing.reverse()) add('folder', parent);
       add('file', file);
     }
   }
   return items;
 };
 
-export type Mentions = { list(context: MentionContext): Promise<MentionItem[]> };
+const contextsKept = 4;
+
+export type Mentions = { list(context: MentionContext): Promise<MentionItem[]>; follow(context: MentionContext, reply: (items: MentionItem[]) => void): Promise<void> };
 
 export function createMentions(providers: readonly MentionProvider[] = [projectFiles]): Mentions {
+  const kept = new Map<string, MentionItem[]>();
+  const list = async (context: MentionContext): Promise<MentionItem[]> => (await Promise.all(providers.map((provider) => provider(context).catch(() => [])))).flat();
   return {
-    async list(context) {
-      return (await Promise.all(providers.map((provider) => provider(context).catch(() => [])))).flat();
+    list,
+    async follow(context, reply) {
+      const key = JSON.stringify([context.cwd, context.folders]);
+      const known = kept.get(key);
+      if (known !== undefined) reply(known);
+      const items = await list(context);
+      kept.delete(key);
+      kept.set(key, items);
+      if (kept.size > contextsKept) kept.delete(kept.keys().next().value as string);
+      if (known === undefined || known.length !== items.length || known.some((item, index) => item.insert !== items[index]?.insert)) reply(items);
     },
   };
 }

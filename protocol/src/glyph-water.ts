@@ -9,6 +9,7 @@ import { drift } from './glyph-scenes/drift.ts';
 import { magnet } from './glyph-scenes/magnet.ts';
 import { storm } from './glyph-scenes/storm.ts';
 import { lava } from './glyph-scenes/lava.ts';
+import { onFrame } from './frames.ts';
 
 const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const CELL: readonly [number, number] = [8.5, 17];
@@ -206,9 +207,38 @@ export type WaterOptions = {
   onShown?: ((listener: (shown: boolean) => void) => () => void) | undefined;
 };
 
+type Pixels = { width: number; height: number; data: Uint8Array };
+type Atlas = { canvas: HTMLCanvasElement; ramp: number[] };
+
+const sheetPixels = new Map<string, Pixels>();
+const atlases = new Map<string, Atlas>();
+const mostAtlases = 6;
+
+function readSheet(image: HTMLImageElement): Pixels | null {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  const paper = document.createElement('canvas');
+  paper.width = width;
+  paper.height = height;
+  const paint = paper.getContext('2d', { willReadFrequently: true });
+  if (paint === null) return null;
+  paint.drawImage(image, 0, 0);
+  const colors = paint.getImageData(0, 0, width, height).data;
+  const data = new Uint8Array(width * height);
+  for (let i = 0; i < data.length; i++) data[i] = colors[i * 4]!;
+  return { width, height, data };
+}
+
+const fitCanvas = (canvas: HTMLCanvasElement, device: number): void => {
+  const width = Math.round(canvas.clientWidth * device);
+  const height = Math.round(canvas.clientHeight * device);
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+};
+
 export function startWater(canvas: HTMLCanvasElement, { still = false, ring = false, look: asked = 'waves-2', video, fit = 'fill', small = false, dim = 1, onShown }: WaterOptions = {}): () => void {
   const host = canvas.parentElement;
   if (typeof WebGLRenderingContext === 'undefined') return () => {};
+  if (canvas.clientWidth > 0 && canvas.clientHeight > 0) fitCanvas(canvas, (canvas.getBoundingClientRect().width / canvas.clientWidth) * (window.devicePixelRatio || 1));
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' });
   if (gl === null || host === null) return () => {};
   const look: GlyphLook = asked === 'whiplash' && video === undefined ? 'waves-2' : asked;
@@ -222,7 +252,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   const background = colorOf(style.getPropertyValue('--bg'));
   const font = style.getPropertyValue('--font-mono').trim() || 'monospace';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  const sheetImage = usesVideo && video !== undefined ? new Image() : null;
+  const sheetImage = usesVideo && video !== undefined && !sheetPixels.has(video.src) ? new Image() : null;
   let field: Program | null = null;
   let draw: Program | null = null;
   let quad: WebGLBuffer | null = null;
@@ -245,7 +275,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   let last = 0;
   let lastDraw = 0;
   let raf = 0;
-  let timer = 0;
+  let calm: (() => void) | null = null;
   let shown = true;
   let seen = false;
   let lost = false;
@@ -281,14 +311,14 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return made;
   };
-  const buildAtlas = (ratio: number): void => {
+  const makeAtlas = (ratio: number): Atlas | null => {
     const tileWidth = Math.round(cellSize[0] * ratio);
     const tileHeight = Math.round(cellSize[1] * ratio);
     const atlas = document.createElement('canvas');
     atlas.width = tileWidth * TILES;
     atlas.height = tileHeight * TILES;
     const paint = atlas.getContext('2d', { willReadFrequently: true });
-    if (paint === null) return;
+    if (paint === null) return null;
     paint.fillStyle = 'white';
     paint.textAlign = 'center';
     paint.textBaseline = 'alphabetic';
@@ -316,18 +346,31 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
       const best = inks.reduce((near, item) => (Math.abs(item[1] - want) < Math.abs(near[1] - want) ? item : near));
       if (levels.at(-1) !== best[0]) levels.push(best[0]);
     }
-    ramp = levels.map((code, index) => {
+    const levelTiles = levels.map((code, index) => {
       write(String.fromCharCode(code), RAMP_TILE + index);
       return RAMP_TILE + index + 1;
     });
+    return { canvas: atlas, ramp: levelTiles };
+  };
+  const buildAtlas = (ratio: number): void => {
+    const key = `${ratio}|${k}|${font}|${document.fonts.status}`;
+    const atlas = atlases.get(key) ?? makeAtlas(ratio);
+    if (atlas === null) return;
+    atlases.delete(key);
+    atlases.set(key, atlas);
+    for (const old of [...atlases.keys()].slice(0, -mostAtlases)) atlases.delete(old);
+    ramp = atlas.ramp;
     gl.bindTexture(gl.TEXTURE_2D, atlasTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
   };
   const uploadSheet = (): void => {
-    if (sheetImage === null || !sheetImage.complete || sheetImage.naturalWidth === 0) return;
+    if (!usesVideo || video === undefined) return;
+    const sheet = sheetPixels.get(video.src) ?? (sheetImage !== null && sheetImage.complete && sheetImage.naturalWidth > 0 ? readSheet(sheetImage) : null);
+    if (sheet === null) return;
+    sheetPixels.set(video.src, sheet);
     gl.bindTexture(gl.TEXTURE_2D, sheetTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, gl.LUMINANCE, gl.UNSIGNED_BYTE, sheetImage);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, sheet.width, sheet.height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, sheet.data);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     sheetReady = true;
   };
@@ -359,8 +402,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     width = w;
     height = h;
     pixels = device;
-    canvas.width = Math.round(w * device);
-    canvas.height = Math.round(h * device);
+    fitCanvas(canvas, device);
     cols = Math.ceil(w / cellSize[0]);
     rows = Math.ceil(h / cellSize[1]);
     gl.bindTexture(gl.TEXTURE_2D, fieldTexture);
@@ -452,14 +494,15 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   const busy = (): boolean => (scene !== null ? scene.busy(clock) : drops.some((drop) => drop !== null && clock - drop[2] < life));
   const halt = (): void => {
     if (raf !== 0) cancelAnimationFrame(raf);
-    if (timer !== 0) window.clearTimeout(timer);
+    calm?.();
     raf = 0;
-    timer = 0;
+    calm = null;
   };
   const tick = (now: number): void => {
     raf = 0;
-    if (!moving()) return;
+    if (!moving()) return halt();
     if (busy() && now - lastDraw < 1000 / BUSY_FPS - 2) {
+      halt();
       raf = requestAnimationFrame(tick);
       return;
     }
@@ -468,12 +511,10 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     last = now;
     lastDraw = now;
     render(dt);
-    if (busy()) raf = requestAnimationFrame(tick);
-    else if (!still)
-      timer = window.setTimeout(() => {
-        timer = 0;
-        raf = requestAnimationFrame(tick);
-      }, Math.max(0, 1000 / rest() - (performance.now() - now)));
+    if (busy()) {
+      halt();
+      raf = requestAnimationFrame(tick);
+    } else if (!still) calm ??= onFrame(tick, 1000 / rest());
   };
   const dropAt = (x: number, y: number): boolean => {
     const box = canvas.getBoundingClientRect();
@@ -504,7 +545,7 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
     raf = requestAnimationFrame(tick);
   };
   const wake = (): void => {
-    if (raf === 0 || timer !== 0) run();
+    if (raf === 0) run();
   };
   const aim = (event: PointerEvent): void => {
     const box = canvas.getBoundingClientRect();
@@ -553,10 +594,10 @@ export function startWater(canvas: HTMLCanvasElement, { still = false, ring = fa
   const loaded = (): void => {
     if (lost) return;
     uploadSheet();
-    if (raf === 0 && timer === 0 && showing()) run();
+    if (raf === 0 && calm === null && showing()) run();
   };
   const sized = new ResizeObserver(() => {
-    if (raf === 0 && timer === 0 && !lost && showing()) render();
+    if (raf === 0 && calm === null && !lost && showing()) render();
   });
   const view = new IntersectionObserver((entries) => {
     const entry = entries.at(-1);

@@ -3,6 +3,7 @@ import type net from 'node:net';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, session, shell, systemPreferences, Tray } from 'electron';
 import { appendApply, buildFolder, explorerHelper, readCurrent, startCommand, writeCurrent } from '@harness/protocol/builds';
+import { parseJson } from '@harness/protocol/files';
 import { loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import { keyMap, keyOf } from '@harness/protocol/keys';
 import { createLineSplitter } from '@harness/protocol/lines';
@@ -14,14 +15,14 @@ import { emptyTray, taskbarBadge, trayDot, trayTooltip, type TaskbarBadge, type 
 import { appUserModelId, startMenuShortcut, toastActivatorClsid } from './identity.ts';
 import { copyText, devArea, devClipboardFile, devExtra, devKeepInside, devNotifyFile, devPlace, devSoundFile, devToggleDevTools, devWindows } from './dev-windows.ts';
 import { activate, createNotifications } from './notifications.ts';
-import { holdSessionEnd } from './session-end.ts';
+import { createSessionEnd, holdSessionEnd } from './session-end.ts';
 import { updateItems } from './update-item.ts';
 import { noUpdate, type UpdateState } from '@harness/protocol/update';
 import { createSoundPlayer } from './sound-player.ts';
 import { connectOrStart, processRuns, startOutsideTree } from './host-start.ts';
-import { readWindowFile, readWindowState, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
-import { crashLoop } from '@harness/protocol/crash-loop';
-import { rescuePage } from './rescue.ts';
+import { canGrab, readWindowFile, readWindowState, recenterWindow, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
+import { crashLimit, crashLoop } from '@harness/protocol/crash-loop';
+import { rescuePage, type RescuePart } from './rescue.ts';
 import { bubblePixels, pulseTimer, trayIconPixels, whenChanged, type Dot, type IconLook } from './tray-icon.ts';
 import { frameCount } from '@harness/protocol/taskbar-icon';
 import { taskbarAnimation, type TaskbarAnimation } from './taskbar-animation.ts';
@@ -47,7 +48,7 @@ const titleBarOverlay = (zoom: number): Electron.TitleBarOverlayOptions => ({ ..
 
 function savedZoom(settingsFile: string): number {
   try {
-    return zoomFactor(settingsFrom(JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>).settings.zoom);
+    return zoomFactor(settingsFrom(parseJson(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>).settings.zoom);
   } catch {
     return zoomFactor(defaultWindowZoom);
   }
@@ -55,7 +56,7 @@ function savedZoom(settingsFile: string): number {
 
 function savedWater(settingsFile: string): WaterLook | null {
   try {
-    const saved = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as { glyphWater?: unknown; glyphWaterLook?: unknown };
+    const saved = parseJson(fs.readFileSync(settingsFile, 'utf8')) as { glyphWater?: unknown; glyphWaterLook?: unknown };
     return saved.glyphWater === false ? null : (waterLooks.find((look) => look === saved.glyphWaterLook) ?? defaultSettings.glyphWaterLook);
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? defaultSettings.glyphWaterLook : null;
@@ -102,26 +103,39 @@ function writeHarnessShortcut(folder: string, dataDir: string, icon: string): { 
   }
 }
 
-const uiShellMs = 10_000;
+const uiShellMs = 20_000;
+const uiLoadMs = 30_000;
+const uiRetryMs = 1000;
+const abortedLoad = -3;
+const endSessionMessage = 0x0016;
 let hostSocket: net.Socket | null = null;
 let reloadUi = (): void => {};
 let onHostMessage = (_message: PipeMessage): void => {};
 let lastUpdate: UpdateState = noUpdate;
 let onHostGone = (): void => {};
-let sessionEndAt = -Infinity;
-const inSessionEnd = (): boolean => Date.now() - sessionEndAt < 120_000;
+const sessionEnd = createSessionEnd();
 let beforeLeave = (): void => {};
 
 const toHost = (message: PipeMessage): void => void hostSocket?.write(hostLine(message));
 
 let hostHung = (_pid: number): Promise<'retry' | 'roll-back'> => Promise.resolve('retry');
 
+function olderBuild(config: HarnessConfig): { current: number; lastGood: number } | null {
+  try {
+    const builds = readCurrent(config.dataDir);
+    return builds === null || builds.lastGood === builds.current ? null : builds;
+  } catch {
+    return null;
+  }
+}
+
+function fallBack(config: HarnessConfig, log: Log, builds: { current: number; lastGood: number }, error: string): void {
+  log('host-fall-back', { to: builds.lastGood, failed: builds.current });
+  writeCurrent(config.dataDir, { current: builds.lastGood, lastGood: builds.lastGood });
+  appendApply(config.dataDir, { build: builds.current, ok: false, running: builds.lastGood, parts: ['host'], error, log: '', time: new Date().toISOString() });
+}
+
 async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
-  const fallBack = (to: number, failed: number, error: string): void => {
-    log('host-fall-back', { to, failed });
-    writeCurrent(config.dataDir, { current: to, lastGood: to });
-    appendApply(config.dataDir, { build: failed, ok: false, running: to, parts: ['host'], error, log: '', time: new Date().toISOString() });
-  };
   const connect = () =>
     connectOrStart({
       connect: () => connectHost(config),
@@ -132,9 +146,9 @@ async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
         return startOutsideTree(host, process.env);
       },
       runs: processRuns,
-      fallBack: (to, failed) => fallBack(to, failed, 'The Session host ended without an answer.'),
+      fallBack: (lastGood, current) => fallBack(config, log, { current, lastGood }, 'The Session host ended without an answer.'),
       sessionEnds(build) {
-        if (!inSessionEnd()) return false;
+        if (!sessionEnd.active()) return false;
         log('host-kept', { build });
         return true;
       },
@@ -147,11 +161,11 @@ async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
     try {
       process.kill(socket.hung);
     } catch {}
-    const builds = readCurrent(config.dataDir);
-    if (choice === 'roll-back' && builds !== null && builds.lastGood !== builds.current) fallBack(builds.lastGood, builds.current, 'The Session host did not answer.');
+    const builds = olderBuild(config);
+    if (choice === 'roll-back' && builds !== null) fallBack(config, log, builds, 'The Session host did not answer.');
     socket = await connect();
   }
-  if (socket === null) throw new Error(inSessionEnd() ? 'Windows ended the Session host for a shutdown or a sign-out. Retry starts it again.' : 'The Session host did not start.');
+  if (socket === null) throw new Error(sessionEnd.active() ? 'Windows ended the Session host for a shutdown or a sign-out. Retry starts it again.' : 'The Session host did not start.');
   socket.on(
     'data',
     createLineSplitter((line) => {
@@ -211,7 +225,21 @@ const framesOf = (key: string, count: number, paint: (frame: number) => Electron
 
 const animationsOff = (): boolean => systemPreferences.getAnimationSettings().prefersReducedMotion;
 
+const maximizeAtShow = new WeakSet<BrowserWindow>();
+
+const isMaximized = (window: BrowserWindow): boolean => window.isMaximized() || maximizeAtShow.has(window);
+
+function beforeShow(window: BrowserWindow): void {
+  if (!window.isVisible() && !window.isMinimized() && !canGrab(screen.getAllDisplays().map((display) => display.workArea), window.getBounds())) {
+    const place = recenterWindow(screen.getPrimaryDisplay().workArea, { bounds: window.getNormalBounds(), maximized: isMaximized(window) });
+    if (!devWindows) window.setBounds(place.bounds);
+    if (!devWindows && place.maximized) maximizeAtShow.add(window);
+  }
+  if (maximizeAtShow.delete(window)) window.maximize();
+}
+
 function showWindow(window: BrowserWindow): void {
+  beforeShow(window);
   if (window.isMinimized()) window.restore();
   if (devWindows) window.showInactive();
   else {
@@ -275,7 +303,7 @@ function startTray(window: BrowserWindow, log: Log, askShutdown: (kind: 'quit' |
 }
 
 function openExternally(url: string): void {
-  if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+  if (/^(https?:\/\/|mailto:)/i.test(url)) void shell.openExternal(url);
 }
 
 function shellAction(input: Electron.Input): string | undefined {
@@ -367,7 +395,8 @@ async function main(): Promise<void> {
   const startPreset = presetOf(process.argv);
   const hidden = startsHidden(process.argv, readWindowFile(stateFile)) || startPreset !== null;
   if (readWindowFile(stateFile).restartHidden === true) updateWindowFile(stateFile, { restartHidden: undefined });
-  const restored = restoreWindow(screen.getAllDisplays().map((display) => display.workArea), readWindowState(stateFile));
+  const saved = readWindowState(stateFile);
+  const restored = restoreWindow(screen.getAllDisplays().map((display) => display.workArea), saved) ?? (saved === null ? null : recenterWindow(screen.getPrimaryDisplay().workArea, saved));
   const place = devWindows ? devPlace(screen.getAllDisplays(), screen.getPrimaryDisplay().id, restored) : restored;
   const window = new BrowserWindow({
     ...(place?.bounds ?? { width: 1100, height: 800 }),
@@ -436,8 +465,8 @@ async function main(): Promise<void> {
     if (typeof text === 'string') copyText(text, clipboard, devClipboardFile);
   });
   const images = createImageJobs({
-    thumbnail: (file, width) => nativeImage.createThumbnailFromPath(file, { width, height: width }),
     fromPath: (file) => nativeImage.createFromPath(file),
+    fromPng: (url) => nativeImage.createFromDataURL(url),
     writeImage: (image) => void clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]),
     devClipboardFile,
     saveDialog: async (defaultPath, extension) => {
@@ -447,8 +476,7 @@ async function main(): Promise<void> {
       return result.canceled || result.filePath === '' ? null : result.filePath;
     },
   });
-  ipcMain.handle('thumbnail', (_event, file: unknown, width: unknown) => images.thumbnail(file, width));
-  ipcMain.handle('copy-image', (_event, file: unknown) => images.copyImage(file));
+  ipcMain.handle('copy-image', (_event, file: unknown, png: unknown) => images.copyImage(file, png));
   ipcMain.handle('save-image', (_event, file: unknown) => images.saveImage(file));
   const away = watchAway(powerMonitor, (value) => {
     for (const item of allWindows()) item.webContents.send('away', value);
@@ -522,6 +550,7 @@ async function main(): Promise<void> {
     for (const extra of extras.values()) {
       if (extra.shown || extra.window.isDestroyed()) continue;
       extra.shown = true;
+      beforeShow(extra.window);
       extra.window.showInactive();
     }
   };
@@ -544,8 +573,13 @@ async function main(): Promise<void> {
     ownerOf(event.sender).setTitleBarOverlay(titleBarOverlay(zoom));
   });
   if (place !== null) fitBounds(window, place.bounds);
-  if (place?.maximized === true) window.maximize();
-  const bounds = saveLater(() => updateWindowFile(stateFile, { bounds: window.getNormalBounds(), maximized: window.isMaximized() }), 500);
+  if (place?.maximized === true) {
+    if (hidden) maximizeAtShow.add(window);
+    else window.maximize();
+  }
+  const bounds = saveLater(() => {
+    if (!window.isDestroyed()) updateWindowFile(stateFile, { bounds: window.getNormalBounds(), maximized: isMaximized(window) });
+  }, 500);
   window.on('move', bounds.soon);
   window.on('resize', bounds.soon);
   window.on('maximize', bounds.soon);
@@ -598,9 +632,17 @@ async function main(): Promise<void> {
   });
   ipcMain.on('show-window', (event) => showWindow(ownerOf(event.sender)));
   window.on('query-session-end', (event) => {
-    sessionEndAt = Date.now();
+    sessionEnd.asked();
     log('query-session-end', { running });
+    if (running > 0) beforeShow(window);
     holdSessionEnd(running, window, event);
+  });
+  window.hookWindowMessage(endSessionMessage, (wParam) => {
+    const ends = wParam.some((byte) => byte !== 0);
+    log('end-session', { ends });
+    if (ends) return;
+    sessionEnd.cancelled();
+    if (retryAfterSessionEnd) hostChoice?.('retry');
   });
   app.on('second-instance', (_event, argv) => {
     const preset = presetOf(argv);
@@ -632,17 +674,28 @@ async function main(): Promise<void> {
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(permitted({ permission, url: details.requestingUrl, mainFrame: details.isMainFrame, harness: harnessOrigin, frames: framesOf(contents.id), devClipboard: devClipboardFile !== null })));
   session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => permitted({ permission, url: details.requestingUrl ?? origin, mainFrame: details.isMainFrame, harness: harnessOrigin, frames: framesOf(contents?.id), devClipboard: devClipboardFile !== null }));
   const water = savedWater(config.settingsFile);
-  await window.loadFile(path.join(import.meta.dirname, 'starting.html'), water === null ? {} : { query: { water } });
+  const showStarting = (): Promise<void> => window.loadFile(path.join(import.meta.dirname, 'starting.html'), water === null ? {} : { query: { water } }).catch((error: unknown) => log('page-failed', { error: String(error) }));
+  await showStarting();
   const template = fs.readFileSync(path.join(import.meta.dirname, 'rescue.html'), 'utf8');
-  let failed: 'ui' | 'server' | 'host' | null = null;
-  const showRescue = (part: 'ui' | 'server' | 'host', error: string, tail: string): void => {
+  let failed: RescuePart | null = null;
+  let uiLoad = 0;
+  let uiSince = 0;
+  let uiRetry: NodeJS.Timeout | undefined;
+  const showRescue = (part: RescuePart, error: string, tail: string): void => {
     failed = part;
     uiReady = false;
+    uiLoad++;
+    clearTimeout(uiRetry);
+    uiRetry = undefined;
     log('rescue', { part, error });
     const page = path.join(config.dataDir, 'tmp', 'rescue.html');
-    fs.mkdirSync(path.dirname(page), { recursive: true });
-    fs.writeFileSync(page, rescuePage(template, error, tail));
-    void window.loadFile(page);
+    try {
+      fs.mkdirSync(path.dirname(page), { recursive: true });
+      fs.writeFileSync(page, rescuePage(template, part, error, tail, olderBuild(config)?.lastGood ?? null));
+    } catch (problem) {
+      log('page-failed', { error: String(problem) });
+    }
+    window.loadFile(page).catch((error: unknown) => log('page-failed', { error: String(error) }));
   };
   const rescue = (error: string): void => {
     toHost({ __host: 'ui-failed', error });
@@ -651,44 +704,67 @@ async function main(): Promise<void> {
   const uiCrashes = crashLoop();
   const hostCrashes = crashLoop();
   const crashNotices = createCrashNotices(toHost);
-  const startHostAgain = (): void => {
-    void serverPort(config, log).then(
-      () => {
-        crashNotices.hostBack();
-        failed = null;
-        reloadUi();
-      },
-      (error: unknown) => showRescue('host', error instanceof Error ? error.message : String(error), ''),
-    );
-  };
-  let hungChoice: ((choice: 'retry' | 'roll-back') => void) | null = null;
-  hostHung = (pid) =>
+  type HostChoice = 'retry' | 'roll-back';
+  let hostChoice: ((choice: HostChoice) => void) | null = null;
+  let retryAfterSessionEnd = false;
+  const askHost = (error: string): Promise<HostChoice> =>
     new Promise((resolve) => {
-      hungChoice = resolve;
-      showRescue('host', `The Session host did not answer in time, and its process ${pid} still runs. Retry ends it and starts it again. Roll back ends it and starts the last good build.`, '');
+      retryAfterSessionEnd = sessionEnd.active();
+      hostChoice = (choice) => {
+        hostChoice = null;
+        retryAfterSessionEnd = false;
+        hostCrashes.reset();
+        void showStarting().then(() => resolve(choice));
+      };
+      showRescue('host', error, '');
     });
-  window.webContents.on('did-navigate-in-page', (_event, url) => {
-    if (hungChoice !== null && (url.endsWith('#retry') || url.endsWith('#roll-back'))) {
-      const choose = hungChoice;
-      hungChoice = null;
-      choose(url.endsWith('#retry') ? 'retry' : 'roll-back');
-      return;
+  let hostStarts = false;
+  const startParts = async (problem: string | null = null): Promise<number> => {
+    hostStarts = true;
+    let error = problem;
+    try {
+      for (;;) {
+        if (error !== null) {
+          const choice = await askHost(error);
+          const builds = olderBuild(config);
+          if (choice === 'roll-back' && builds !== null) fallBack(config, log, builds, error);
+        }
+        const before = hostSocket;
+        try {
+          return await serverPort(config, log);
+        } catch (thrown) {
+          error = thrown instanceof Error ? thrown.message : String(thrown);
+          log('host-start-failed', { error });
+          if (hostSocket !== before && !hostCrashes.crash(Date.now())) error = null;
+        }
+      }
+    } finally {
+      hostStarts = false;
     }
-    if (url.endsWith('#retry') && failed === 'server') toHost({ __host: 'restart', part: 'server' });
-    else if (url.endsWith('#retry') && failed === 'host') {
-      hostCrashes.reset();
-      startHostAgain();
-    } else if (url.endsWith('#retry')) {
+  };
+  const startHostAgain = async (problem: string | null): Promise<void> => {
+    await startParts(problem);
+    crashNotices.hostBack();
+    reloadUi();
+  };
+  hostHung = (pid) => askHost(`The Session host did not answer in time, and its process ${pid} still runs. Retry ends it and starts it again.`);
+  window.webContents.on('did-navigate-in-page', (_event, url) => {
+    const choice = url.endsWith('#retry') ? 'retry' : url.endsWith('#roll-back') ? 'roll-back' : null;
+    if (choice === null) return;
+    log('rescue-choice', { part: failed, choice });
+    if (hostChoice !== null) return hostChoice(choice);
+    if (choice === 'roll-back') toHost({ __host: 'roll-back' });
+    if (choice === 'roll-back' || failed === 'server') void showStarting();
+    if (choice === 'retry' && failed === 'server') toHost({ __host: 'restart', part: 'server' });
+    else if (choice === 'retry') {
       uiCrashes.reset();
-      failed = null;
       reloadUi();
     }
-    if (url.endsWith('#roll-back')) toHost({ __host: 'roll-back' });
   });
   onHostMessage = (message) => {
     if (message.__host === 'part-failed') showRescue('server', message.error, message.log);
   };
-  const port = await serverPort(config, log);
+  const port = await startParts();
   failed = null;
   const origin = `http://127.0.0.1:${port}`;
   const token = await readToken(config.tokenFile);
@@ -702,6 +778,7 @@ async function main(): Promise<void> {
     const extra = extras.get(id);
     if (extra === undefined || extra.window.isDestroyed()) return;
     extra.shown = true;
+    beforeShow(extra.window);
     if (mode === 'front') showWindow(extra.window);
     else extra.window.showInactive();
   };
@@ -710,7 +787,8 @@ async function main(): Promise<void> {
     win.setAppDetails(preset === null ? { appId: appUserModelId, relaunchCommand: '', relaunchDisplayName: '' } : { appId: presetAppId(preset), relaunchCommand: `"${process.execPath}" --window=${preset}`, relaunchDisplayName: presetNames.get(preset) ?? 'Harness', appIconPath: icon });
   };
   const openExtra = (info: WindowInfo, mode: 'front' | 'inactive' | 'hidden'): void => {
-    const displays = screen.getAllDisplays();
+    const primary = screen.getPrimaryDisplay();
+    const displays = [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)];
     const from = focusedWindow();
     const placed = extraBounds(displays.map((display) => display.workArea), readWindowsFile(windowsFile).bounds?.[boundsKey(info)] ?? null, info.place, from.isVisible() && !from.isMinimized() ? from.getNormalBounds() : null);
     const bounds = devWindows ? devExtra(displays, screen.getPrimaryDisplay().id, placed.bounds) : placed.bounds;
@@ -722,12 +800,12 @@ async function main(): Promise<void> {
     if (info.preset !== null) presetDetails(win, info.preset);
     prepare(win);
     fitBounds(win, bounds);
-    if (placed.maximized && !devWindows) win.maximize();
+    if (placed.maximized && !devWindows) maximizeAtShow.add(win);
     windowIcons.set(win, startIcon);
     taskbarLook.refresh(win);
     win.setOverlayIcon(...taskbarOverlay);
     const later = saveLater(() => {
-      if (!win.isDestroyed()) updateWindowsFile(windowsFile, (current) => ({ ...current, bounds: { ...current.bounds, [boundsKey(extras.get(info.id)?.info ?? info)]: { bounds: win.getNormalBounds(), maximized: win.isMaximized() } } }));
+      if (!win.isDestroyed()) updateWindowsFile(windowsFile, (current) => ({ ...current, bounds: { ...current.bounds, [boundsKey(extras.get(info.id)?.info ?? info)]: { bounds: win.getNormalBounds(), maximized: isMaximized(win) } } }));
     }, 500);
     for (const name of ['move', 'resize', 'maximize', 'unmaximize'] as const) win.on(name as 'move', later.soon);
     win.on('close', (event) => {
@@ -737,13 +815,20 @@ async function main(): Promise<void> {
       if (win.webContents.getURL().startsWith(origin)) win.webContents.send('close-window', null);
       else toMainUi('close-window', info.id);
     });
+    const load = (): void => {
+      if (!win.isDestroyed()) win.loadURL(extraUrl(info.id)).catch(() => {});
+    };
+    const crashes = crashLoop();
     win.webContents.on('render-process-gone', (_event, details) => {
       log('ui-gone', { reason: details.reason, window: info.id });
-      if (!win.isDestroyed()) void win.loadURL(extraUrl(info.id));
+      setTimeout(load, crashes.crash(Date.now()) ? 30_000 : 0);
+    });
+    win.webContents.on('did-fail-load', (_event, code, _text, url, mainFrame) => {
+      if (mainFrame && code !== abortedLoad && url.startsWith(origin) && !quitting) setTimeout(load, uiRetryMs);
     });
     extras.set(info.id, { window: win, info, shown: false, save: later.now });
     log('window-open', { window: info.id, preset: info.preset, mode });
-    void win.loadURL(extraUrl(info.id));
+    load();
     if (pendingFront === info.id) {
       pendingFront = null;
       showExtra(info.id, 'front');
@@ -839,18 +924,19 @@ async function main(): Promise<void> {
   onHostGone = () => {
     log('host-gone');
     crashNotices.hostGone();
-    if (hostCrashes.crash(Date.now())) showRescue('host', 'The Session host crashed 3 times in 5 minutes.', '');
-    else startHostAgain();
+    if (hostStarts) return;
+    hostStarts = true;
+    void sessionEnd.settled().then(() => startHostAgain(hostCrashes.crash(Date.now()) ? `The Session host crashed ${crashLimit} times in 5 minutes.` : null));
   };
   onHostMessage = (message) => {
     if (message.__host === 'update-state') updateTray({ update: message.state });
     if (message.__host === 'part-failed') showRescue('server', message.error, message.log);
-    if (message.__host === 'server-ready' && failed === 'server') {
-      failed = null;
-      reloadUi();
-    }
+    if (message.__host === 'server-ready' && failed === 'server') reloadUi();
+    if (message.__host === 'applied' && failed !== null) reloadUi();
     if (message.__host === 'no-server') {
-      const quit = pendingShutdown === 'quit';
+      const kind = message.kind ?? pendingShutdown;
+      const quit = kind === 'quit';
+      showWindow(window);
       void dialog
         .showMessageBox(window, { type: 'question', buttons: [quit ? 'Quit now' : 'Restart now', 'Cancel'], defaultId: 1, cancelId: 1, message: `${quit ? 'Quit' : 'Restart'} now? The Harness cannot see which Sessions are busy` })
         .then(({ response }) => {
@@ -858,10 +944,14 @@ async function main(): Promise<void> {
         });
     }
   };
+  updateTray({ update: lastUpdate });
   const checkUi = async (): Promise<void> => {
+    const load = ++uiLoad;
     for (let waited = 0; waited < uiShellMs; waited += 100) {
       const shown = await window.webContents.executeJavaScript('document.querySelector(\'[data-testid="main-area"]\') !== null').catch(() => false);
+      if (load !== uiLoad || window.isDestroyed()) return;
       if (shown === true) {
+        uiSince = 0;
         toHost({ __host: 'ui-ready' });
         uiReady = true;
         for (const preset of pendingPresets.splice(0)) window.webContents.send('open-preset', preset);
@@ -871,13 +961,33 @@ async function main(): Promise<void> {
     }
     rescue('The window did not show the UI shell in time.');
   };
-  reloadUi = () => {
+  const loadUi = (): Promise<void> => {
+    failed = null;
     uiReady = false;
-    void window.loadURL(`${origin}/`);
+    uiLoad++;
+    clearTimeout(uiRetry);
+    uiRetry = undefined;
+    return window.isDestroyed() ? Promise.resolve() : window.loadURL(`${origin}/`).catch(() => {});
+  };
+  reloadUi = () => {
+    void loadUi();
     for (const [id, extra] of extras) if (!extra.window.isDestroyed()) void extra.window.loadURL(extraUrl(id));
   };
+  window.webContents.on('did-fail-load', (_event, code, text, url, mainFrame) => {
+    if (!mainFrame || code === abortedLoad || !url.startsWith(origin) || quitting || failed !== null) return;
+    if (uiSince === 0) uiSince = Date.now();
+    log('ui-load-failed', { code, text });
+    const late = Date.now() - uiSince > uiLoadMs;
+    if (late) {
+      uiSince = 0;
+      return rescue(`The window did not get the UI from the engine server: ${text}.`);
+    }
+    clearTimeout(uiRetry);
+    uiRetry = setTimeout(() => void loadUi(), uiRetryMs);
+    void showStarting();
+  });
   window.webContents.on('did-finish-load', () => {
-    if (window.webContents.getURL().startsWith(origin)) void checkUi();
+    if (uiRetry === undefined && window.webContents.getURL().startsWith(origin)) void checkUi();
   });
   window.webContents.on('render-process-gone', (_event, details) => {
     uiReady = false;
@@ -887,7 +997,7 @@ async function main(): Promise<void> {
     else reloadUi();
   });
   log('load-ui', { origin });
-  await window.loadURL(`${origin}/`);
+  await loadUi();
 }
 
 app.on('window-all-closed', () => app.quit());

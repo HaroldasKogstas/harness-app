@@ -90,7 +90,7 @@ test('an engine server that crashes 3 times before it is ready shows the rescue 
   const harness = await launchWindow(instance, env);
   try {
     const { page } = harness;
-    await expect(page.getByRole('heading', { name: 'The Harness UI failed' })).toBeVisible({ timeout: 30000 });
+    await expect(page.getByRole('heading', { name: 'The engine server failed' })).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('The engine server crashed 3 times in 5 minutes.')).toBeVisible();
     fs.writeFileSync(main, good);
     await page.getByRole('link', { name: 'Retry' }).click();
@@ -133,7 +133,7 @@ test('a UI that fails later shows the rescue page of the window shell, and Retry
 
     await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows()[0]?.webContents.loadURL(url), `${page.url()}no-ui-here`);
 
-    await expect(page.getByRole('heading', { name: 'The Harness UI failed' })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: 'The Harness UI failed' })).toBeVisible({ timeout: 30000 });
     await page.screenshot({ path: path.join(repo, 'test-results', 'rescue-page.png') });
     await page.getByRole('link', { name: 'Retry' }).click();
     await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeVisible();

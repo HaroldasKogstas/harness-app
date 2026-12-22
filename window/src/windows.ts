@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { appUserModelId } from './identity.ts';
-import { areaOf, restoreWindow, WindowState, type Rect } from './placement.ts';
+import { areaOf, recenterWindow, restoreWindow, WindowState, writeJson, type Rect } from './placement.ts';
 
 export const windowMin = { width: 1024, height: 640 };
 
@@ -20,7 +20,7 @@ export function readWindowsFile(file: string): WindowsFile {
 }
 
 export function updateWindowsFile(file: string, change: (current: WindowsFile) => WindowsFile): void {
-  fs.writeFileSync(file, JSON.stringify(change(readWindowsFile(file))));
+  writeJson(file, change(readWindowsFile(file)));
 }
 
 export const boundsKey = (window: { id: string; preset: string | null }): string => (window.preset === null ? window.id : `preset:${window.preset}`);
@@ -57,6 +57,8 @@ export function extraBounds(areas: readonly Rect[], saved: WindowState | null, p
   const restored = restoreWindow(areas, saved);
   if (restored !== null) return restored;
   if (place !== undefined) return { bounds: fitPlace(areas, place), maximized: false };
+  const own = from === null ? areas[0] : (areaOf(areas, from) ?? areas[0]);
+  if (saved !== null && own !== undefined) return recenterWindow(own, saved);
   const base = from ?? areas[0] ?? { x: 0, y: 0, width: 1100, height: 800 };
   return { bounds: fitPlace(areas, { x: base.x + 32, y: base.y + 32, width: 1600, height: 1000 }), maximized: false };
 }

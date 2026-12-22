@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DiffFile, DiffHunkAction, DiffViewProps, MenuEntry, z } from '@harness/extension-api';
+import { linesOfHunks, type DiffFile, type DiffHunkAction, type DiffLine, type DiffViewProps, type MenuEntry, type z } from '@harness/extension-api';
 import type { FileDiff } from '../../shared.ts';
 import type { GitUi, RegionProps } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
 import { confirm, plans } from '../confirm.tsx';
 import { markFailureShown } from '../dialog/parts.tsx';
-import { errorText } from '../FileList.tsx';
+import { errorText, lineText } from '../FileList.tsx';
 
 export type LineTarget = { path: string; oldPath?: string | null; side: 'unstaged' | 'staged'; untracked: boolean; diff: z.infer<typeof FileDiff>; file: DiffFile; reload?(): void };
 
-type Shown = { kind: ' ' | '+' | '-'; text: string; old: number | null; now: number | null; hunk: number };
+type Shown = DiffLine;
 
 type Op = 'stage' | 'unstage' | 'discard';
 
@@ -17,19 +17,7 @@ const moves = { stage: { from: 'worktree', to: 'index', reverse: false }, unstag
 
 const busyText = 'Wait for the last line action';
 
-export function shownLines(hunks: z.infer<typeof FileDiff>['hunks']): Shown[] {
-  return hunks.flatMap((hunk, index) => {
-    let old = hunk.oldStart;
-    let now = hunk.newStart;
-    return hunk.lines.map((text): Shown => {
-      const kind: Shown['kind'] = text[0] === '+' || text[0] === '-' ? text[0] : ' ';
-      const line = { kind, text: text.slice(1), old: kind === '+' ? null : old, now: kind === '-' ? null : now, hunk: index };
-      if (kind !== '+') old++;
-      if (kind !== '-') now++;
-      return line;
-    });
-  });
-}
+export const shownLines = linesOfHunks;
 
 const keyOf = (line: Shown): string => `${line.kind}${line.old}:${line.now}:${line.text}`;
 
@@ -129,6 +117,7 @@ export function useLineActions(region: RegionProps, target: LineTarget | null): 
     const pickedNow = (): Shown[] => [...live.current.selected].sort((a, b) => a - b).flatMap((index) => live.current.lines[index] ?? []);
     const offs = [
       registerCommand('stage', { when: ready, run: () => live.current.run(live.current.target?.side === 'staged' ? 'unstage' : 'stage', pickedNow(), 'lines') }),
+      registerCommand('copy', { when: () => ready() && (window.getSelection()?.toString() ?? '') === '', run: () => api.copy(lineText(pickedNow())) }),
       registerCommand('discard', { when: () => ready() && live.current.target?.side === 'unstaged', run: () => live.current.run('discard', pickedNow(), 'lines') }),
     ];
     return () => {
@@ -158,7 +147,9 @@ export function useLineActions(region: RegionProps, target: LineTarget | null): 
     patchMenu: () => {
       const picked = [...selected].sort((a, b) => a - b).flatMap((index) => lines[index] ?? []);
       if (!picked.some((line) => line.kind !== ' ')) return [];
-      return [[{ id: 'copy-lines-patch', label: 'Copy the selected lines as a patch', run: () => copyLinesPatch(api, repo, target, picked).catch((error: unknown) => api.notice(errorText(error))) }]];
+      const lineAction = (op: Op, label: string): MenuEntry => ({ id: `${op}-lines`, label, hint: `${api.name}.${op === 'discard' ? 'discard' : 'stage'}`, ...off, run: () => void run(op, picked, 'lines') });
+      const count = picked.length === 1 ? 'the Line' : `${picked.length} Lines`;
+      return [target.side === 'staged' ? [lineAction('unstage', `Unstage ${count}`)] : [lineAction('stage', `Stage ${count}`), lineAction('discard', `Discard ${count}…`)], [{ id: 'copy-lines-patch', label: 'Copy the Selected Lines as a Patch', run: () => copyLinesPatch(api, repo, target, picked).catch((error: unknown) => api.notice(errorText(error))) }]];
     },
   };
 }

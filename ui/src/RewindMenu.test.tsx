@@ -30,13 +30,15 @@ test('with no Prompt given, the menu lists the Prompts newest first, and a pick 
   const list = screen.getByRole('listbox', { name: 'Prompts' });
   expect(within(list).getAllByRole('option').map((item) => item.textContent)).toEqual(['Only a question.', 'Now the second file.', 'Make the plan.']);
   fireEvent.click(within(list).getByRole('option', { name: 'Now the second file.' }));
-  expect(options()).toEqual(['Restore code and conversation', 'Restore conversation', 'Restore code', 'Never mind']);
+  expect(options()).toEqual(['Restore code and conversation', 'Restore conversation', 'Restore code', 'Pick another Prompt', 'Never mind']);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Pick another Prompt' }));
+  expect(screen.getByRole('listbox', { name: 'Prompts' })).toBeTruthy();
 });
 
 test('the code options show only with file changes, with the files and the line counts, and Show diff only when its command exists', () => {
   const onShowDiff = vi.fn();
   const { onRestore } = show({ at: 'p2', onShowDiff });
-  expect(within(screen.getByTestId('rewind-files')).getByText('C:\\work\\demo\\b.ts')).toBeTruthy();
+  expect(within(screen.getByTestId('rewind-files')).getByTitle('C:\\work\\demo\\b.ts').textContent).toContain('b.ts');
   expect(within(screen.getByTestId('rewind-files')).getByText('+1 −0')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
   expect(onShowDiff).toHaveBeenCalledWith('p2');

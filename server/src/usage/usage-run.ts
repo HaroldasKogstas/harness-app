@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { query, type SpawnedProcess, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { usageRunPrefix } from '@harness/protocol/pipe';
-import { readingsOfUsageReport, type Reading } from './limits.ts';
+import { readingsOfUsageReport, readingsOfUsageText, type Reading } from './limits.ts';
 
 export type UsageRunOptions = {
   enginePath: string;
@@ -45,5 +45,6 @@ export async function runUsage(options: UsageRunOptions): Promise<UsageRun> {
     Object.assign(ended, { subtype: message.subtype, isError: message.is_error, result: message.subtype === 'success' ? message.result : message.errors.join('\n') });
     break;
   }
-  return { readings: readingsOfUsageReport(report, Date.now()), ...ended };
+  const now = Date.now();
+  return { readings: readingsOfUsageReport(report, now) ?? (ended.isError === false ? readingsOfUsageText(ended.result, now) : null), ...ended };
 }

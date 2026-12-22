@@ -7,12 +7,15 @@ import { repoPathProblem, s4Titles, type BlobRef, type Conflict, type ConflictSi
 import { isImage, largeText, parseLfsPointer } from '../commit.ts';
 import { readInProgress } from '../state.ts';
 
-export type ConflictPart = GitPart<never, 'conflict' | 'conflictSides' | 'conflictSave' | 'conflictPick' | 'conflictReset' | 'mergeToolRun'>;
+export type ConflictPart = GitPart<never, 'conflict' | 'conflictSides' | 'conflictEdits' | 'conflictSave' | 'conflictPick' | 'conflictReset' | 'mergeToolRun'>;
 
 type Stage = { mode: string; sha: string };
 export type Stages = { base: Stage | null; ours: Stage | null; theirs: Stage | null };
 type Side = z.input<typeof ConflictSide>;
 type Blob = z.input<typeof BlobRef>;
+
+const emptyBlob = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+const bigFile = 64 * 1024 * 1024;
 
 const stageNames = { '1': 'base', '2': 'ours', '3': 'theirs' } as const;
 
@@ -26,6 +29,8 @@ export function parseStages(output: string): Stages {
 }
 
 export const hasMarks = (text: string): boolean => /^<{7}(?: |\r?$)/m.test(text) && /^={7}\r?$/m.test(text) && /^>{7}(?: |\r?$)/m.test(text);
+
+export const withoutLabels = (text: string): string => text.replace(/\r\n/g, '\n').replace(/^([<|>])\1{6}(?: .*)?$/gm, (_mark, char: string) => char.repeat(7));
 
 export function toolArgs(args: string, values: Readonly<Record<string, string>>): string[] {
   const parts: string[] = [];
@@ -85,6 +90,40 @@ export function createConflict(git: GitServer): ConflictPart {
     const stages = parseStages(await read(repo, ['ls-files', '-u', '-z', '--', literal(file)], 'status'));
     if (stages.base === null && stages.ours === null && stages.theirs === null) throw new Error(`${file} is not in conflict.`);
     return stages;
+  }
+
+  async function bytesOf(repo: string, sha: string): Promise<Buffer> {
+    const result = await git.api.core.repos.readBytes({ folder: folderOf(repo), args: ['cat-file', 'blob', sha], kind: 'blob', wait: 'user' });
+    if (!result.ok) throw new Error(result.stderr.trim() || `git cat-file failed: ${result.reason}.`);
+    return result.bytes;
+  }
+
+  async function mergedText(repo: string, algorithm: 'histogram' | 'myers', ours: string, base: string, theirs: string): Promise<string> {
+    let text = '';
+    await git.api.core.repos.stream({ folder: folderOf(repo), args: ['merge-file', '-p', `--diff-algorithm=${algorithm}`, '--object-id', ours, base, theirs], kind: 'blob', wait: 'user' }, (part) => {
+      text += part;
+    }).done;
+    return text;
+  }
+
+  async function edited(repo: string, file: string): Promise<{ edited: boolean; marked: boolean }> {
+    const stages = await stagesOf(repo, file);
+    const sides = [stages.ours, stages.theirs].filter((side) => side !== null);
+    const stat = await fs.promises.lstat(fileOf(repo, file)).catch(() => null);
+    if (stat === null || !stat.isFile() || sides.some((side) => side.mode === '160000')) return { edited: false, marked: false };
+    if (stat.size > bigFile) return { edited: false, marked: false };
+    const bytes = await fs.promises.readFile(fileOf(repo, file));
+    const now = bytes.toString('latin1').replace(/\r\n/g, '\n');
+    const text = bytes.toString('utf8');
+    const marked = hasMarks(text);
+    for (const side of [...sides, ...(stages.base === null ? [] : [stages.base])]) {
+      const blob = await bytesOf(repo, side.sha);
+      const pointer = parseLfsPointer(blob.subarray(0, 1024).toString('utf8'));
+      if (blob.toString('latin1').replace(/\r\n/g, '\n') === now || (pointer !== null && pointer.size === stat.size)) return { edited: false, marked };
+    }
+    if (stages.ours === null || stages.theirs === null) return { edited: true, marked };
+    for (const algorithm of ['histogram', 'myers'] as const) if (withoutLabels(await mergedText(repo, algorithm, stages.ours.sha, stages.base?.sha ?? emptyBlob, stages.theirs.sha)) === withoutLabels(text)) return { edited: false, marked };
+    return { edited: true, marked };
   }
 
   const fileOf = (repo: string, file: string): string => path.join(folderOf(repo), ...repoPath(file).split('/'));
@@ -168,8 +207,18 @@ export function createConflict(git: GitServer): ConflictPart {
     actions: {
       conflict,
       conflictSides,
-      async conflictSave({ repo, path: file, text }) {
+      async conflictEdits({ repo, paths }) {
+        const found = { edited: [] as string[], marked: [] as string[] };
+        for (const file of paths) {
+          const answer = await edited(repo, file);
+          if (answer.edited) found.edited.push(file);
+          if (answer.marked) found.marked.push(file);
+        }
+        return found;
+      },
+      async conflictSave({ repo, path: file, text, was }) {
         await stagesOf(repo, file);
+        if (was !== undefined && (await fs.promises.readFile(fileOf(repo, file)).then(decoded, () => null)) !== was) return { changed: true as const };
         await fs.promises.writeFile(fileOf(repo, file), text, 'utf8');
         return stage(repo, file, s4Titles.conflictSave);
       },
@@ -196,7 +245,7 @@ export function createConflict(git: GitServer): ConflictPart {
           for (const [name, label] of [['base', 'BASE'], ['ours', 'LOCAL'], ['theirs', 'REMOTE']] as const) {
             const target = path.join(temp, `${stem}.${label}${ext}`);
             const sha = stages[name]?.sha;
-            await fs.promises.writeFile(target, sha === undefined || stages[name]?.mode === '160000' ? '' : await read(repo, ['cat-file', 'blob', sha], 'blob'), 'utf8');
+            await fs.promises.writeFile(target, sha === undefined || stages[name]?.mode === '160000' ? '' : await bytesOf(repo, sha));
             values[name === 'ours' ? 'local' : name === 'theirs' ? 'remote' : 'base'] = target;
           }
           const ran = await git.api.core.programs.start({ command: found.program, args: toolArgs(found.args, values), cwd: folderOf(repo), wait: true });

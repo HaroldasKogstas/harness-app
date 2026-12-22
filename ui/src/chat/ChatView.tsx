@@ -1,22 +1,25 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { finalReplyTarget, endTarget, type ChatHeader as Header, type ChatLive, type ChatRow, type ChatSidePath, type ChatTask, type ChatTurn, type OpenAt } from '@harness/protocol/chat';
+import { startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { finalReplyTarget, endTarget, type ChatHeader as Header, type ChatLive, type ChatRow, type ChatSidePath, type ChatTask, type ChatTurn, type OpenAt, type OpenQuestion } from '@harness/protocol/chat';
 import type { ForkStart } from '@harness/protocol/launch';
 import type { ChatRendererSpec, TurnEndItemSpec } from '@harness/extension-api';
 import { defaultActivityPhrases, TranscriptView as TranscriptViewSchema, type ThinkingVideo as VideoPlace, type TranscriptView, type VideoFit } from '@harness/protocol/settings';
 import { Icon } from '../icons.tsx';
+import { askMark, askRanges, useAskMark } from './askMark.ts';
 import { ChatContext, type FileActions, type SignInActions } from './context.ts';
 import { formatStart, originText } from './format.ts';
 import { useChat, type ChatLink } from './link.ts';
+import { noSends, type SentRow } from './sends.ts';
 import { Prompt } from './Prompt.tsx';
 import { Child, Command, Compaction, ForkHere, ForkMark, Forks, Gap, Hooks, Interrupt, KeepWarm, Message, Notice, Report, Shell } from './rows.tsx';
 import { foldsOf, foldTable, useFocusFold, useFold } from './folds.ts';
 import { useKeyPart } from '../keys.tsx';
 import { zoomOf } from '../float.ts';
-import { formatTime } from './format.ts';
+import { stamp } from '@harness/protocol/when';
 import { Turn } from './Turn.tsx';
 import { WarmSwitch } from './WarmSwitch.tsx';
 import { SideQuestion } from './SideQuestion.tsx';
 import { TaskList } from './TaskList.tsx';
+import { rendersTool } from './renderers.tsx';
 import { ActivityLine, activityState, videoOf, type TaskActions } from './Activity.tsx';
 import { FindBar, useFindMarks, useFinder } from './Find.tsx';
 import { Wait } from '../Wait.tsx';
@@ -33,6 +36,25 @@ const upInputMs = 500;
 const upKeys = new Set(['PageUp', 'ArrowUp', 'Home']);
 const views = TranscriptViewSchema.options;
 const takenFinds = new Set<number>();
+const firstRows = 32;
+const rowsAbove = 4;
+const wholeMs = 40;
+const heldMs = 400;
+const warmMs = 400;
+
+type Held = { nodes: HTMLElement[]; top: number; column: string; header: Header | null; view: TranscriptView };
+
+let leaving: Held | null = null;
+
+function HeldChat({ held }: { held: Held }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => box.current?.replaceChildren(...held.nodes), [held]);
+  return (
+    <div aria-hidden="true" inert data-testid="held-chat" className="absolute inset-0 overflow-hidden px-6">
+      <div ref={box} style={{ marginTop: held.top }} className={`mx-auto flex ${held.column} flex-col gap-4`} />
+    </div>
+  );
+}
 
 const startingTurn: ChatTurn = {
   kind: 'turn',
@@ -48,9 +70,22 @@ const startingTurn: ChatTurn = {
   outputTokens: null,
 };
 
+const nameOf = (view: TranscriptView): string => view.charAt(0).toUpperCase() + view.slice(1);
+
 function ViewSwitch({ view, onView }: { view: TranscriptView; onView(view: TranscriptView): void }) {
   return (
-    <div role="group" aria-label="Transcript view" className="flex h-7 overflow-hidden rounded-[3px] border border-line2">
+    <>
+    <button
+      type="button"
+      data-testid="view-next"
+      aria-label={`Transcript view: ${nameOf(view)}`}
+      title={`The view is ${nameOf(view)}. Click for the next view (Ctrl+O).`}
+      onClick={() => onView(views[(views.indexOf(view) + 1) % views.length] ?? 'normal')}
+      className="hidden h-7 items-center rounded-[3px] border border-line2 bg-raised px-2.5 text-xs text-text @max-[520px]:flex"
+    >
+      {nameOf(view)}
+    </button>
+    <div role="group" aria-label="Transcript view" className="flex h-7 overflow-hidden rounded-[3px] border border-line2 @max-[520px]:hidden">
       {views.map((item) => (
         <button
           key={item}
@@ -59,10 +94,11 @@ function ViewSwitch({ view, onView }: { view: TranscriptView; onView(view: Trans
           onClick={() => onView(item)}
           className={`px-2.5 text-xs ${item === view ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-faint'}`}
         >
-          {item.charAt(0).toUpperCase() + item.slice(1)}
+          {nameOf(item)}
         </button>
       ))}
     </div>
+    </>
   );
 }
 
@@ -140,7 +176,7 @@ function SidePath({ row }: { row: ChatSidePath }) {
       <div className="flex h-9 items-center gap-2 px-3 text-[12.5px] text-muted">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
           <Icon name="rewind" className="size-3.5 text-faint" />
-          <span className="truncate">{`Side path · ${row.count} message${row.count === 1 ? '' : 's'} that a rewind left${row.time === null ? '' : ` at ${formatTime(row.time)}`}`}</span>
+          <span className="truncate">{`Side path · ${row.count} message${row.count === 1 ? '' : 's'} that a rewind left${row.time === null ? '' : ` at ${stamp(row.time)}`}`}</span>
           <Icon name="down" className={`ml-auto size-3 text-faint transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
         <span data-testid="fork-place" className="contents" />
@@ -222,6 +258,9 @@ export function ChatView({
   onBranch,
   onTasks,
   onMarkRead,
+  sends = noSends,
+  onSent,
+  cut = false,
   find,
   renderers = [],
   turnEnds,
@@ -235,7 +274,7 @@ export function ChatView({
   wrap = true,
   commands,
 }: {
-  link: Pick<ChatLink, 'watch' | 'output' | 'scroll' | 'view'> & Partial<Pick<ChatLink, 'detail'>>;
+  link: Pick<ChatLink, 'watch' | 'output' | 'scroll' | 'view'> & Partial<Pick<ChatLink, 'closeAsk' | 'detail' | 'last' | 'keep' | 'leave' | 'knownOutput' | 'knownDetail'>>;
   renderers?: readonly ChatRendererSpec[];
   turnEnds?: ReadonlyArray<TurnEndItemSpec & { extension: string }>;
   onTurnDiff?: (turn: string) => void;
@@ -258,6 +297,9 @@ export function ChatView({
   onBranch?: () => void;
   onTasks?: { show(): void; stop(taskId: string): Promise<unknown> };
   onMarkRead?: () => void;
+  sends?: readonly SentRow[];
+  onSent?: (ids: readonly string[]) => void;
+  cut?: boolean;
   find?: { query: string; id: number } | undefined;
   files?: FileActions;
   signIn?: SignInActions;
@@ -271,7 +313,17 @@ export function ChatView({
   const { chat, jumping, jumpLate, load, find: findHits, jump } = useChat(link, sessionId);
   const errorNotice = useMemo(() => (chat === undefined ? null : lastErrorNotice(chat.order.flatMap((id) => chat.rows.get(id) ?? []))), [chat]);
   const focus = chat?.focus ?? null;
-  const view = chat?.view ?? 'normal';
+  const asked = chat?.asked ?? null;
+  const [askShown, setAskShown] = useState<OpenQuestion | null>(null);
+  const markedAsk = askShown !== null && askShown.target === asked?.target ? askShown : null;
+  const [held, setHeld] = useState<Held | null>(null);
+  const [waited, setWaited] = useState(false);
+  const [whole, setWhole] = useState(false);
+  const view = chat?.view ?? held?.view ?? 'normal';
+  const [askedView, setAskedView] = useState<TranscriptView | null>(null);
+  const viewAsk = useRef(0);
+  const drawn = useRef<{ view: TranscriptView; whole: boolean } | null>(null);
+  const reading = useRef<{ element: HTMLElement; top: number } | null>(null);
   const column = chat?.width === 'full' ? 'max-w-none' : 'max-w-[800px]';
   const topRows = (): HTMLElement[] => (content.current === null ? [] : [...content.current.querySelectorAll<HTMLElement>(':scope > [data-row]')]);
   const finder = useFinder(
@@ -290,7 +342,7 @@ export function ChatView({
     () => scroller.current,
   );
   const session = useKeyPart('Session view', {
-    'chat.view': () => link.view(sessionId, views[(views.indexOf(view) + 1) % views.length] ?? 'normal'),
+    'chat.view': () => askView(views[(views.indexOf(askedView ?? view) + 1) % views.length] ?? 'normal'),
     'chat.find': () => finder.show(),
     'chat.findNext': () => finder.step(1),
     'chat.findPrevious': () => finder.step(-1),
@@ -300,8 +352,8 @@ export function ChatView({
   const scrollKeys = useKeyPart('Chat view', {
     'chat.lineUp': () => scrollBy(-lineStep),
     'chat.lineDown': () => scrollBy(lineStep),
-    'chat.pageUp': () => scrollBy(-pageStep()),
-    'chat.pageDown': () => scrollBy(pageStep()),
+    'chat.pageUp': (event) => pageBy(event, -1),
+    'chat.pageDown': (event) => pageBy(event, 1),
     'chat.stop': (event) => (onStop === undefined || editable(event) ? false : onStop()),
     'chat.selectAll': (event) => {
       if (editable(event) || content.current === null) return false;
@@ -326,12 +378,14 @@ export function ChatView({
       turnDiff: (turn: string) => callbacks.current.onTurnDiff?.(turn),
       detail: (toolUseId: string) => link.detail?.(sessionId, toolUseId) ?? Promise.resolve(null),
       output: (toolUseId: string) => link.output(sessionId, toolUseId),
+      known: { output: (toolUseId: string) => link.knownOutput?.(sessionId, toolUseId), detail: (toolUseId: string) => link.knownDetail?.(sessionId, toolUseId) },
     }),
     [link, sessionId],
   );
   const actions = useMemo(
     () => ({
       output: stable.output,
+      known: stable.known,
       openSession: stable.openSession,
       load,
       focus,
@@ -370,13 +424,13 @@ export function ChatView({
   const pinnedFocus = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [latest, setLatest] = useState(false);
-  const listed = chat === undefined ? [] : chat.order.flatMap((id) => chat.rows.get(id) ?? []);
+  const listed: ChatRow[] = [...(chat === undefined ? [] : chat.order.flatMap((id) => chat.rows.get(id) ?? [])), ...sends.filter((row) => chat?.rows.has(row.id) !== true)];
   const overlay = chat?.live ?? null;
   const starting = overlay !== null && listed.findLast((row) => row.kind !== 'hooks' && row.kind !== 'warm-switch' && row.kind !== 'side-question')?.kind !== 'turn';
   const rows = starting ? [...listed, startingTurn] : listed;
   if (replies !== undefined) replies.current = listed.flatMap((row) => (row.kind === 'turn' && row.reply !== '' ? [row.reply] : []));
   const lastTurn = rows.findLast((row) => row.kind === 'turn');
-  const liveId = lastTurn?.kind === 'turn' && lastTurn.end === null ? lastTurn.id : null;
+  const liveId = !cut && lastTurn?.kind === 'turn' && lastTurn.end === null ? lastTurn.id : null;
   const open = lastTurn?.kind === 'turn' && lastTurn.id === liveId && lastTurn.reply === '' && (overlay?.reply ?? '') === '' ? liveId : null;
   const shown = (list: readonly LocalNotice[]): LocalNotice[] => list.filter((item) => view !== 'verbose' || item.warm !== true);
   const placed = [
@@ -397,14 +451,105 @@ export function ChatView({
       </>
     );
   const endLoaded = rows.at(-1)?.kind !== 'gap';
+  const focusAt = focus === null ? -1 : placed.findIndex((item) => 'row' in item && item.row.id === focus.row);
+  const from = whole || placed.length <= firstRows ? 0 : focusAt < 0 ? placed.length - firstRows : Math.max(0, focusAt - rowsAbove);
+  const listedRows = whole ? placed : placed.slice(from, from + firstRows);
   const activity = chat === undefined ? null : activityState(lastTurn?.kind === 'turn' && lastTurn.id === liveId ? lastTurn : overlay === null ? null : startingTurn, overlay, chat.tasks, chat.background);
   const agentsRun = chat !== undefined && (chat.background.some((task) => task.kind === 'agent') || (lastTurn?.kind === 'turn' && lastTurn.id === liveId && lastTurn.agents?.some((agent) => agent.state === 'running') === true));
   const video = videoOf(thinkingVideo, agentsVideo, activity, agentsRun);
   const videoBehind = video?.place === 'background';
 
+  if (chat !== undefined && drawn.current !== null && (drawn.current.view !== view || drawn.current.whole !== whole)) reading.current = readingPlace();
+
+  function readingPlace(): { element: HTMLElement; top: number } | null {
+    const element = scroller.current;
+    if (element === null) return null;
+    const { top } = element.getBoundingClientRect();
+    const inView = (item: HTMLElement): boolean => item.getBoundingClientRect().bottom > top + 1;
+    const row = topRows().find(inView);
+    const part = row === undefined ? undefined : ([...row.querySelectorAll<HTMLElement>('[data-testid="reply"] > .markdown > *, [data-testid="for-you"], [data-testid="tool-call"], [data-testid="note"], [data-find]')].find((item) => inView(item) && item.getBoundingClientRect().top < top + element.clientHeight) ?? row);
+    return part === undefined ? null : { element: part, top: (part.getBoundingClientRect().top - top) / zoomOf(element) };
+  }
+
+  function look(): Held | null {
+    const element = scroller.current;
+    if (chat === undefined || element === null || content.current === null) return null;
+    const box = element.getBoundingClientRect();
+    const nodes = [...content.current.children].filter((item): item is HTMLElement => {
+      const { top, bottom } = item.getBoundingClientRect();
+      return item instanceof HTMLElement && bottom > box.top && top < box.bottom;
+    });
+    const first = nodes[0];
+    return first === undefined ? null : { nodes, top: (first.getBoundingClientRect().top - box.top) / zoomOf(element), column, header: chat.header, view };
+  }
+
+  function warm(next: TranscriptView): Array<Promise<unknown>> {
+    const element = scroller.current;
+    if (next === 'normal' || chat === undefined || element === null) return [];
+    const box = element.getBoundingClientRect();
+    const near = new Set(topRows().flatMap((item) => (item.getBoundingClientRect().bottom > box.top - box.height && item.getBoundingClientRect().top < box.bottom + box.height ? [item.dataset.row] : [])));
+    const calls = listed.flatMap((row) => (row.kind === 'turn' && near.has(row.id) ? row.work.flatMap((item) => (item.kind === 'tool' && item.activity === undefined ? [item] : [])) : []));
+    return calls.flatMap((call) => [
+      ...(next === 'verbose' && call.subagent === null && call.errorText === null && call.refused === undefined && link.knownOutput !== undefined && link.knownOutput(sessionId, call.id) === undefined ? [link.output(sessionId, call.id)] : []),
+      ...(link.detail !== undefined && link.knownDetail?.(sessionId, call.id) === undefined && renderers.some((renderer) => renderer.detail !== false && rendersTool(renderer, call.name)) ? [link.detail(sessionId, call.id)] : []),
+    ]);
+  }
+
+  function askView(next: TranscriptView): void {
+    const ask = ++viewAsk.current;
+    const send = (): void => {
+      if (ask === viewAsk.current) link.view(sessionId, next);
+    };
+    const waits = warm(next);
+    setAskedView(next);
+    if (waits.length === 0) return send();
+    void Promise.race([Promise.allSettled(waits), new Promise((resolve) => setTimeout(resolve, warmMs))]).then(send);
+  }
+
+  function pin(target: () => Pick<Element, 'getBoundingClientRect'> | null, gap: number): void {
+    const element = scroller.current;
+    const box = content.current;
+    unpin.current();
+    if (element === null || box === null) return;
+    let height = box.offsetHeight;
+    let pinned = element.scrollTop;
+    const place = (): void => {
+      const item = target();
+      if (item === null) return;
+      const delta = (item.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoomOf(element) + gap;
+      if (Math.abs(delta) >= 1) element.scrollTop += delta;
+      pinned = element.scrollTop;
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (box.offsetHeight === height) return;
+      height = box.offsetHeight;
+      place();
+    });
+    observer.observe(box);
+    const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+    const moved = (): void => {
+      if (box.offsetHeight === height && Math.abs(element.scrollTop - pinned) > 1) release();
+    };
+    const release = (): void => {
+      observer.disconnect();
+      clearTimeout(stop);
+      for (const input of inputs) element.removeEventListener(input, release);
+      element.removeEventListener('scroll', moved);
+    };
+    const stop = setTimeout(release, pinMs);
+    for (const input of inputs) element.addEventListener(input, release, { passive: true });
+    element.addEventListener('scroll', moved, { passive: true });
+    unpin.current = release;
+  }
+
   function measure(): void {
     const element = scroller.current;
     if (element === null) return;
+    const bar = `${element.offsetWidth - element.clientWidth}px`;
+    const view = element.closest<HTMLElement>('[data-chat-view]');
+    if (view !== null && view.style.getPropertyValue('--chat-bar') !== bar) view.style.setProperty('--chat-bar', bar);
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const up = element.scrollTop < lastTop.current - 1;
     lastTop.current = element.scrollTop;
@@ -412,13 +557,17 @@ export function ChatView({
     setLatest(distance > latestAfter || !endLoaded);
   }
 
-  function save(): void {
+  function placeNow(): { row: string; offset: number } | null {
     const element = scroller.current;
-    if (element === null) return;
+    if (element === null || atEnd.current) return null;
     const top = element.getBoundingClientRect().top;
-    const first = [...element.querySelectorAll<HTMLElement>('[data-row]')].find((row) => row.getBoundingClientRect().bottom > top);
-    if (atEnd.current || first === undefined) link.scroll(sessionId, null, 0);
-    else link.scroll(sessionId, first.dataset.row ?? null, (top - first.getBoundingClientRect().top) / zoomOf(element));
+    const first = topRows().find((row) => row.getBoundingClientRect().bottom > top);
+    return first?.dataset.row === undefined ? null : { row: first.dataset.row, offset: (top - first.getBoundingClientRect().top) / zoomOf(element) };
+  }
+
+  function save(): void {
+    const place = placeNow();
+    link.scroll(sessionId, place?.row ?? null, place?.offset ?? 0);
   }
 
   function onScroll(): void {
@@ -439,6 +588,12 @@ export function ChatView({
 
   function editable(event: Event): boolean {
     return (event.target as HTMLElement).closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+  }
+
+  function pageBy(event: Event, direction: number): false | void {
+    const space = event instanceof KeyboardEvent && event.key === ' ';
+    if (space && (editable(event) || (event.target as HTMLElement).closest('button, a, [role="button"]') !== null)) return false;
+    scrollBy(direction * pageStep());
   }
 
   function toBox(event: Event): false {
@@ -466,20 +621,60 @@ export function ChatView({
     if (element !== null) element.scrollTop = element.scrollHeight;
   }
 
-  const saveLate = useRef(save);
-  saveLate.current = save;
+  const leave = (): void => {
+    if (chat !== undefined) link.leave?.(sessionId, placeNow());
+  };
+  const late = useRef({ save, look, leave, measure });
+  late.current = { save, look, leave, measure };
 
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    if (chat === undefined) setHeld(leaving);
+    leaving = null;
+    return () => {
+      const seen = late.current.look();
+      late.current.leave();
+      leaving = seen;
+      setTimeout(() => {
+        if (leaving === seen) leaving = null;
+      });
       if (saveTimer.current === undefined) return;
       clearTimeout(saveTimer.current);
-      saveLate.current();
-    },
-    [],
-  );
+      late.current.save();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (held === null) return;
+    const timer = setTimeout(() => {
+      setHeld(null);
+      setWaited(true);
+    }, heldMs);
+    return () => clearTimeout(timer);
+  }, [held]);
+
+  useEffect(() => {
+    if (chat === undefined) return;
+    setHeld(null);
+    const timer = setTimeout(() => startTransition(() => setWhole(true)), wholeMs);
+    return () => clearTimeout(timer);
+  }, [chat === undefined]);
+
+  useEffect(() => setAskedView(null), [view]);
+
+  useLayoutEffect(() => {
+    if (sends.length > 0) toEnd();
+  }, [sends.at(-1)?.id]);
+
+  useEffect(() => {
+    const done = sends.flatMap((row) => (chat?.rows.has(row.id) === true ? [row.id] : []));
+    if (done.length > 0) onSent?.(done);
+  }, [chat, sends, onSent]);
 
   useLayoutEffect(() => {
     const element = scroller.current;
+    const place = reading.current;
+    reading.current = null;
+    if (chat !== undefined) drawn.current = { view, whole };
     if (focus !== null && focused.current !== focus.id && element !== null) {
       const row = element.querySelector<HTMLElement>(`[data-row="${CSS.escape(focus.row)}"]`);
       if (row !== null) {
@@ -489,15 +684,19 @@ export function ChatView({
       }
     } else if (atEnd.current && !(element !== null && performance.now() - upInput.current < upInputMs && element.scrollTop < lastTop.current - 1 && element.scrollHeight - element.scrollTop - element.clientHeight >= 2)) {
       toEnd();
+    } else if (place !== null && !atEnd.current) {
+      const row = place.element.closest<HTMLElement>('[data-row]')?.dataset.row ?? '';
+      pin(() => (place.element.isConnected ? place.element : (element?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"]`) ?? null)), -place.top);
     }
     measure();
-  }, [chat]);
+  }, [chat, whole]);
 
   useEffect(() => {
     const element = scroller.current;
     if (element === null || content.current === null || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (atEnd.current) element.scrollTop = element.scrollHeight;
+      else late.current.measure();
     });
     observer.observe(element);
     observer.observe(content.current);
@@ -527,45 +726,17 @@ export function ChatView({
   }, []);
 
   useEffect(() => {
-    const element = scroller.current;
-    if (element === null || content.current === null || focus === null || pinnedFocus.current === focus.id || typeof ResizeObserver === 'undefined') return;
+    if (focus === null || pinnedFocus.current === focus.id) return;
     pinnedFocus.current = focus.id;
     if (finder.open) return;
     const selector = focus.mark === undefined ? `[data-row="${CSS.escape(focus.row)}"]` : `[data-find="${CSS.escape(focus.mark)}"]`;
-    const gap = focus.mark === undefined ? (focus.offset ?? -jumpMargin) : -jumpMargin;
-    const box = content.current;
-    let height = box.offsetHeight;
-    let pinned = element.scrollTop;
-    const pin = (): void => {
-      const target = element.querySelector<HTMLElement>(selector);
-      if (target === null) return;
-      const delta = (target.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoomOf(element) + gap;
-      if (Math.abs(delta) >= 1) element.scrollTop += delta;
-      pinned = element.scrollTop;
-    };
-    pin();
-    const observer = new ResizeObserver(() => {
-      if (box.offsetHeight === height) return;
-      height = box.offsetHeight;
-      pin();
-    });
-    observer.observe(box);
-    const release = (): void => observer.disconnect();
-    const moved = (): void => {
-      if (box.offsetHeight === height && Math.abs(element.scrollTop - pinned) > 1) release();
-    };
-    unpin.current = release;
-    const stop = setTimeout(release, pinMs);
-    const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
-    for (const input of inputs) element.addEventListener(input, release, { passive: true });
-    element.addEventListener('scroll', moved, { passive: true });
-    return () => {
-      release();
-      clearTimeout(stop);
-      for (const input of inputs) element.removeEventListener(input, release);
-      element.removeEventListener('scroll', moved);
-    };
+    const ask = markedAsk !== null && focus.mark === askMark(markedAsk) ? markedAsk : null;
+    const gap = ask === null ? jumpMargin : (scroller.current?.clientHeight ?? 0) / 3;
+    pin(() => (ask === null ? null : askRanges(scroller.current, ask).at(-1)) ?? scroller.current?.querySelector<HTMLElement>(selector) ?? null, focus.mark === undefined ? (focus.offset ?? -jumpMargin) : -gap);
+    return () => unpin.current();
   }, [focus?.id, finder.open]);
+
+  useAskMark(scroller, markedAsk, chat);
 
   useFindMarks(scroller, finder, focus?.id ?? null, chat);
 
@@ -608,8 +779,8 @@ export function ChatView({
           Drop the files to add them to the Draft
         </div>
       )}
-      <div className="chat-top relative flex flex-none flex-col">
-        <ChatHeader header={chat?.header ?? null} view={view} onView={(next) => link.view(sessionId, next)} onFind={() => finder.show()} onBranch={onBranch} items={headerItems} />
+      <div className="chat-top @container relative flex flex-none flex-col">
+        <ChatHeader header={chat === undefined ? (held?.header ?? null) : chat.header} view={askedView ?? view} onView={askView} onFind={() => finder.show()} onBranch={onBranch} items={headerItems} />
         {banner}
         {chat !== undefined && strip?.(chat.tasks)}
       </div>
@@ -639,18 +810,19 @@ export function ChatView({
           tabIndex={0}
           onScroll={onScroll}
           data-testid="chat-scroll"
-          className={`min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-4 outline-none ${compact ? 'hidden' : ''} ${chat === undefined ? 'relative' : ''}`}
+          className={`min-h-0 flex-1 overflow-y-auto px-6 pt-5 [scrollbar-gutter:stable] pb-4 outline-none ${compact ? 'hidden' : ''} ${chat === undefined ? 'relative' : ''}`}
         >
-          {chat === undefined && <GlyphWater className="glyph-water-late" />}
-          <div ref={content} data-backed={videoBehind || undefined} className={`mx-auto flex ${column} ${wrap ? '' : 'min-w-[800px]'} flex-col gap-4`}>
-            {chat === undefined && <Wait text="Opening the Session…" className="water-veil relative self-center px-4 py-1" />}
+          {chat === undefined && listed.length === 0 && (held === null ? <GlyphWater className="glyph-water-late" /> : <HeldChat held={held} />)}
+          <div ref={content} data-backed={videoBehind || undefined} className={`@container mx-auto flex ${column} ${wrap ? '' : 'min-w-[800px]'} flex-col gap-4`}>
+            {chat === undefined && held === null && listed.length === 0 && <Wait {...(waited ? { delay: 0 } : {})} text="Opening the Session…" className="water-veil relative self-center px-4 py-1" />}
             {chat?.header === null && (
               <p role="status" className="self-center font-mono text-[11.5px] text-faint">
                 The Harness has no Session with the ID {sessionId}.
               </p>
             )}
-            {chat?.header != null && rows[0]?.kind !== 'gap' && <FirstRow header={chat.header} />}
-            {placed.map((item) =>
+            {chat === undefined && listed.length > 0 && <FirstRow header={{ project: null, branch: null, origin: 'harness', start: null, version: null }} />}
+            {chat?.header != null && rows[0]?.kind !== 'gap' && from === 0 && <FirstRow header={chat.header} />}
+            {listedRows.map((item) =>
               'notices' in item ? (
                 noticeBox(item.notices, item.key)
               ) : (
@@ -669,8 +841,9 @@ export function ChatView({
         {latest && (
           <button
             type="button"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={toEnd}
-            className={`absolute ${wrap ? 'bottom-2' : 'bottom-5'} left-1/2 z-10 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-[3px] border border-line2 bg-raised px-3 text-xs text-muted shadow-(--shadow-float)`}
+            className={`absolute ${wrap ? 'bottom-2' : 'bottom-5'} left-[calc(50%-var(--chat-bar,0px)/2)] z-10 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-[3px] border border-line2 bg-raised px-3 text-xs text-muted shadow-(--shadow-float)`}
           >
             <Icon name="arrowDown" className="size-3.5" />
             Latest
@@ -678,17 +851,29 @@ export function ChatView({
         )}
       </div>
       {footer !== undefined && (
-        <div className="relative flex-none px-6 pt-1.5 pb-3.5">
+        <div className="chat-foot relative flex-none pt-1.5 pb-3.5 pl-6">
           <div className={`mx-auto ${column}`}>
             {chat !== undefined && <TaskList sessionId={sessionId} tasks={chat.tasks} running={liveId !== null} docked={overlay?.waiting != null} />}
             {chat !== undefined && <ActivityLine state={activity} phrases={phrases} background={chat.background} actions={taskActions} video={video?.place === 'block' ? video.clip : null} />}
-            {chat?.asked !== undefined && (
+            {asked !== null && (
               <p role="status" data-testid="open-question" className="mb-2 flex items-center gap-2 rounded-[3px] border border-line2 bg-tint py-1 pr-1 pl-3 text-[12.5px] text-acc2">
                 <Icon name="ask" className="size-3.5 flex-none" />
                 <span className="min-w-0 flex-1">Claude asked you a question in an earlier Turn.</span>
-                <button type="button" className="btn btn-secondary h-6" onClick={() => chat.asked !== undefined && jump(chat.asked)}>
+                <button
+                  type="button"
+                  className="btn btn-secondary h-6"
+                  onClick={() => {
+                    setAskShown(asked);
+                    jump(asked.target);
+                  }}
+                >
                   Show
                 </button>
+                {link.closeAsk !== undefined && (
+                  <button type="button" aria-label="Close" title="Close" onClick={() => link.closeAsk?.(sessionId, asked.target)} className="flex size-[26px] flex-none items-center justify-center rounded-[3px] text-muted hover:bg-hover hover:text-text">
+                    <Icon name="x" className="size-3.5" />
+                  </button>
+                )}
               </p>
             )}
             {footer}

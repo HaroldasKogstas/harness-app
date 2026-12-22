@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { appendApply, buildFolder, changedParts, processHelper, readCurrent, pendingStage, startCommand, switchWindow, writeCurrent, writeRunning, type BuildPart } from '@harness/protocol/builds';
+import { appendApply, buildFolder, changedParts, partsToSwitch, processHelper, readCurrent, pendingStage, startCommand, switchWindow, writeCurrent, writeRunning, type BuildPart } from '@harness/protocol/builds';
 import { defaultClaudeFolder, systemTool, userSid, type HarnessConfig } from '@harness/protocol/config';
 import { childEnvironment } from '@harness/protocol/environment';
 import { createLineSplitter } from '@harness/protocol/lines';
@@ -13,6 +13,7 @@ import { hostLine, isHostLine, parseHostLine, usageRunPrefix, type PipeMessage }
 import { runProgram } from '@harness/protocol/programs';
 import { isToken, sameToken } from '@harness/protocol/pipe-client';
 import { openChildList, processStarts } from './child-list.ts';
+import { crashCause } from './crash-cause.ts';
 import { crashLimit, crashLoop } from '@harness/protocol/crash-loop';
 import { freshEnvironment, keptEnvironment } from './environment.ts';
 import { createJobs, serverLimits, type Jobs } from './jobs.ts';
@@ -125,6 +126,9 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     killTree(child.pid);
     jobs.stop(child);
   };
+  const cutCommand = (command: Command): void => {
+    if (!command.env || !jobs.stop(command.child)) cutTree(command.child);
+  };
   const idleStop = (child: ChildProcess): void => {
     killTree(child.pid);
     jobs.release(child);
@@ -137,6 +141,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   let applying = false;
   let hostTarget: number | null = null;
   let serverBuild: number | undefined;
+  let serverRuns: number | undefined;
 
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
     const next = queue.then(task, task);
@@ -156,9 +161,20 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     });
   }
 
-  function windowsGone(): Promise<void> {
+  async function closeWindows(): Promise<boolean> {
     const open = [...watchers];
-    return Promise.all(open.map((socket) => new Promise<void>((resolve) => (socket.destroyed ? resolve() : socket.once('close', () => resolve()))))).then(() => {});
+    const gone = Promise.all(open.map((socket) => new Promise<void>((resolve) => (socket.destroyed ? resolve() : socket.once('close', () => resolve()))))).then(() => true);
+    for (const watcher of open) watcher.write(hostLine({ __host: 'replace-window' }));
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), goodWaitMs)));
+    const closed = await Promise.race([gone, late]);
+    clearTimeout(timer);
+    if (closed) return true;
+    log('window-stays', { waitMs: goodWaitMs });
+    void gone.then(() => {
+      if (!closing) startWindow();
+    });
+    return false;
   }
 
   function startWindow(): void {
@@ -176,6 +192,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   async function switchParts(parts: readonly BuildPart[], build: number, windowRan: boolean): Promise<string | null> {
     serverBuild = build;
     if (parts.includes('server')) {
+      serverCrashes.reset();
       const ready = waitFor(serverWaiters, false);
       restartServer();
       if (!(await ready)) return 'The engine server did not answer in time.';
@@ -184,9 +201,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       serverSocket?.write(hostLine({ __host: 'ui-build', build }));
     }
     if (parts.includes('window')) {
-      const gone = windowsGone();
-      for (const watcher of watchers) watcher.write(hostLine({ __host: 'replace-window' }));
-      await gone;
+      if (!(await closeWindows())) return 'The window did not close in time.';
       await switchWindow(config.dataDir, build);
       if (!windowRan) return null;
       const shown = waitFor<string | null>(uiWaiters, 'The window did not show the UI shell in time.');
@@ -202,7 +217,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     return null;
   }
 
-  const inUse = (): number[] => [...new Set([options.build, serverBuild].flatMap((item) => (item === undefined ? [] : [item])))];
+  const inUse = (): number[] => [...new Set([options.build, serverRuns, serverBuild].flatMap((item) => (item === undefined ? [] : [item])))];
 
   function recordRunning(builds: number[]): void {
     try {
@@ -249,28 +264,31 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   async function switchTo(build: number, rollBack: boolean): Promise<Applied> {
     const before = readCurrent(config.dataDir);
     if (before === null) return { __host: 'applied', ok: false, build, running: build, parts: [], error: 'No current build.', log: '' };
-    const changed = changedParts(config.dataDir, before.current, build);
+    const ran = serverBuild ?? before.current;
+    const partsTo = (to: number): BuildPart[] => partsToSwitch(config.dataDir, { server: serverRuns ?? ran, ui: serverBuild ?? ran }, to);
+    const changed = partsTo(build);
+    const next = { current: build, lastGood: rollBack ? build : build === ran ? before.lastGood : ran };
     const hostDiffers = options.build === undefined ? changed.includes('host') : changedParts(config.dataDir, options.build, build).includes('host');
     const parts = [...(hostDiffers ? ['host' as const] : []), ...changed.filter((part) => part !== 'host')];
     const windowRan = watchers.size > 0;
-    log('apply', { build, from: before.current, parts });
-    writeCurrent(config.dataDir, { current: build, lastGood: rollBack ? build : before.current });
+    log('apply', { build, from: ran, parts });
+    writeCurrent(config.dataDir, next);
     const error = await switchParts(parts.filter((part) => part !== 'host'), build, windowRan).catch(messageOf);
     if (error === null) {
-      writeCurrent(config.dataDir, { current: build, lastGood: rollBack ? build : before.current });
+      writeCurrent(config.dataDir, next);
       log('applied', { build });
       hostTarget = hostDiffers ? build : null;
       waitForHostRestart();
       return { __host: 'applied', ok: true, build, running: build, parts, error: null, log: '' };
     }
     const tail = logTail();
-    log('apply-failed', { build, error, back: before.current });
+    log('apply-failed', { build, error, back: ran });
     writeCurrent(config.dataDir, before);
-    const back = changedParts(config.dataDir, build, before.current).filter((part) => part !== 'host');
-    const backError = await switchParts(back, before.current, windowRan).catch(messageOf);
-    if (backError !== null) log('roll-back-failed', { build: before.current, error: backError });
+    const back = partsTo(ran).filter((part) => part !== 'host');
+    const backError = await switchParts(back, ran, windowRan).catch(messageOf);
+    if (backError !== null) log('roll-back-failed', { build: ran, error: backError });
     waitForHostRestart();
-    return { __host: 'applied', ok: false, build, running: before.current, parts, error, log: tail };
+    return { __host: 'applied', ok: false, build, running: ran, parts, error, log: tail };
   }
 
   function keep(engine: Engine, line: string): void {
@@ -376,7 +394,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       child.once('error', (error) => socket.end(hostLine({ __host: 'command-refused', reason: error.message })));
       return null;
     }
-    if (!keep) jobs.add(child);
+    if (!keep) jobs.add(child, undefined, message.env !== undefined);
     let code: number | null = null;
     let signal: NodeJS.Signals | null = null;
     const ended = new Promise<void>((resolve) => {
@@ -452,13 +470,13 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     } else if (options.server !== null) {
       serverCrashes.reset();
       serverFailure = null;
-      serverChild = startServer(options.server(serverBuild));
+      startServer();
     }
   }
 
   function waitShutdown(socket: net.Socket, kind: 'quit' | 'restart', quiet = false): void {
-    if (serverSocket === null) socket.write(hostLine({ __host: 'no-server' }));
-    else serverSocket.write(hostLine({ __host: 'shutdown-wait', kind, quiet }));
+    if (serverSocket !== null) serverSocket.write(hostLine({ __host: 'shutdown-wait', kind, quiet }));
+    else for (const asked of new Set([socket, ...watchers])) asked.write(hostLine({ __host: 'no-server', kind }));
   }
 
   function startNewHost(): void {
@@ -483,9 +501,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   }
 
   async function swapAndStartWindow(): Promise<void> {
-    const gone = windowsGone();
-    for (const watcher of watchers) watcher.write(hostLine({ __host: 'replace-window' }));
-    await gone;
+    if (!(await closeWindows())) return;
     await swapWindow();
     startWindow();
   }
@@ -601,7 +617,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
             break;
           case 'restart':
             log('restart', { part: message.part });
-            socket.write(hostLine({ __host: 'restarting', part: message.part }));
+            socket.write(hostLine({ __host: 'restarting', part: message.part, ...(message.part === 'all' && serverSocket === null ? { asks: watchers.size > 0 ? ('window' as const) : ('nobody' as const) } : {}) }));
             void enqueue(async () => {
               if (message.part === 'server') restartServer();
               else if (message.part === 'all') waitShutdown(socket, 'restart');
@@ -657,7 +673,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
             if (engine?.client === socket && !engine.exited) (message.cut === false ? idleStop : cutTree)(engine.child);
             if (command?.client === socket && command.exit === null) {
               if (command.keep) command.child.kill();
-              else cutTree(command.child);
+              else cutCommand(command);
             }
             break;
           case 'quit':
@@ -675,7 +691,25 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     );
   }
 
-  function startServer(server: ServerCommand, crash?: string): ChildProcess {
+  function serverFails(error: string): void {
+    const tail = logTail();
+    serverFailure = { __host: 'part-failed', part: 'server', error: `${error}${crashCause(tail, config.settingsFile)}`, log: tail };
+    for (const watcher of watchers) watcher.write(hostLine(serverFailure));
+    for (const waiter of [...serverWaiters]) waiter(false);
+  }
+
+  function startServer(crash?: string): void {
+    if (options.server === null) return;
+    let server: ServerCommand;
+    try {
+      server = options.server(serverBuild);
+    } catch (error) {
+      log('server-start-failed', { build: serverBuild, error: messageOf(error) });
+      serverChild = null;
+      serverFails(`The engine server did not start: ${messageOf(error)}`);
+      return;
+    }
+    serverRuns = serverBuild;
     recordRunning(inUse());
     let out: number | 'ignore' = 'ignore';
     try {
@@ -690,10 +724,18 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       stdio: ['ignore', out, out],
       windowsHide: true,
     });
-    const inJob = jobs.add(child, serverLimits);
+    serverChild = child;
+    child.once('error', (error) => {
+      if (child.pid !== undefined) return void log('server-error', { error: error.message });
+      log('server-start-failed', { build: serverBuild, error: error.message });
+      serverChild = null;
+      serverFails(`The engine server did not start: ${error.message}`);
+    });
     if (out !== 'ignore') fs.closeSync(out);
+    if (child.pid === undefined) return;
+    const inJob = jobs.add(child, serverLimits);
     log('server-started', { pid: child.pid, build: serverBuild });
-    if (child.pid !== undefined) children.add(child.pid);
+    children.add(child.pid);
     if (inJob) log('server-job', serverLimits);
     child.on('exit', (code, signal) => {
       log('server-exit', { code, signal });
@@ -704,17 +746,15 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       if (!plannedServerExit) {
         const now = Date.now();
         if (serverCrashes.crash(now)) {
-          serverFailure = { __host: 'part-failed', part: 'server', error: `The engine server crashed ${crashLimit} times in 5 minutes.`, log: logTail() };
           log('server-failed', { crashes: crashLimit });
-          for (const watcher of watchers) watcher.write(hostLine(serverFailure));
+          serverFails(`The engine server crashed ${crashLimit} times in 5 minutes.`);
           return;
         }
       }
       const crash = plannedServerExit ? undefined : `The engine server ended with ${signal === null ? `code ${code}` : `signal ${signal}`}.`;
       plannedServerExit = false;
-      serverChild = startServer(options.server(serverBuild), crash);
+      startServer(crash);
     });
-    return child;
   }
 
   async function stopChildren(cut?: string[]): Promise<void> {
@@ -724,7 +764,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     for (const [key, child] of [...engines.entries(), ...stopped]) waiting.set(`${key} ${child.child.pid ?? ''}`, child.closed);
     waiting.set('terminals', terminals.stopAll());
     for (const [session, engine] of engines) (cut === undefined || cut.includes(session) ? cutTree : idleStop)(engine.child);
-    for (const [, command] of stopped) cutTree(command.child);
+    for (const [, command] of stopped) cutCommand(command);
     if (serverChild !== null && serverChild.exitCode === null) {
       waiting.set(`server ${serverChild.pid ?? ''}`, new Promise((resolve) => serverChild?.once('exit', () => resolve())));
       killTree(serverChild.pid);
@@ -755,7 +795,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   const ended = children.endLeftovers(starts(), killTree);
   if (ended.length > 0) log('children-ended', { pids: ended });
   log('listening', { pipe: config.pipeName, node: process.version, exe: process.execPath, main: process.argv[1] });
-  if (options.server !== null) serverChild = startServer(options.server(serverBuild));
+  startServer();
   if (processEnv.HARNESS_DATA_DIR === undefined) {
     const checkWhenDue = (start: boolean): void => {
       if (checkDue(readUpdateRule(config.settingsFile), updates.state(), Date.now(), start)) checkUpdate();

@@ -1,4 +1,4 @@
-import { memo, useContext, useMemo, type ComponentProps } from 'react';
+import { memo, useContext, useMemo, type ComponentProps, type ReactNode } from 'react';
 import type { ChatLinkTarget } from '@harness/protocol/chat';
 import { bareRefsOf } from '@harness/protocol/file-refs';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -8,7 +8,7 @@ import remarkGfm from 'remark-gfm';
 import { Icon } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
 import { ChatContext, useSessionLink } from './context.ts';
-import { openImages } from './previews.tsx';
+import { useOpenPicture } from './PictureGroup.tsx';
 import { Snippet } from './Snippet.tsx';
 import { chatFileUrl } from './TurnFiles.tsx';
 
@@ -146,6 +146,7 @@ function SessionLink({ target, children }: { target: SessionTarget; children: Co
 
 function FileLink({ target, children }: { target: ChatLinkTarget; children: ComponentProps<'a'>['children'] }) {
   const { files, sessionId } = useContext(ChatContext);
+  const openPicture = useOpenPicture();
   const image = target.folder !== true && imageFile.test(target.path);
   const menu = (at: { x: number; y: number }): void => files?.menu(target.path, at, { image, preview: false, ...(target.folder === true ? { isFolder: true } : {}), ...(target.line === undefined ? {} : { line: target.line }) });
   const part = useKeyPart('Whole window', {
@@ -164,7 +165,7 @@ function FileLink({ target, children }: { target: ChatLinkTarget; children: Comp
   const open = (): void => {
     if (sessionId === undefined || !image) return files.open(target.path);
     const name = target.path.split(/[\\/]/).at(-1) ?? target.path;
-    openImages([{ src: chatFileUrl(sessionId, target.path), name, open: () => files.open(target.path), show: () => files.show(target.path), menu: (at) => files.menu(target.path, at, { image: true, preview: true }) }], 0);
+    openPicture({ src: chatFileUrl(sessionId, target.path), name, path: target.path, open: () => files.open(target.path), show: () => files.show(target.path), menu: (at) => files.menu(target.path, at, { image: true, preview: true }) });
   };
   return (
     <a
@@ -273,26 +274,45 @@ function Table({ children }: ComponentProps<'table'>) {
   );
 }
 
-export const Markdown = memo(function Markdown({ text, className = '', links, plain = false }: { text: string; className?: string; links?: Readonly<Record<string, ChatLinkTarget>> | undefined; plain?: boolean }) {
-  const { plugins, components } = useMemo(() => {
-    const found: ChatLinkTarget[] = [];
-    const sessions: SessionTarget[] = [];
-    const fileLinks = () => (tree: HastNode) => {
-      found.length = 0;
-      if (links !== undefined) markFiles(tree, links, found);
-    };
-    const sessionLinks = () => (tree: HastNode) => {
-      sessions.length = 0;
-      markSessions(tree, sessions);
-    };
-    const parts: Components = { a: (props) => <Link {...props} found={found} sessions={sessions} />, img: Image, pre: CodeBlock, table: Table };
-    return { plugins: [rawAsText, fileLinks, sessionLinks, rehypeSanitize, issueLinks, ...(plain ? [] : [bigAsPlain, rehypeHighlight]), codeLines], components: parts };
-  }, [links, plain]);
-  return (
-    <div className={`markdown ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} components={components}>
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
+function TaskBox({ checked }: ComponentProps<'input'>) {
+  return <span role="img" aria-label={checked === true ? 'Done' : 'Open'} data-done={checked === true || undefined} className="task-box" />;
+}
+
+type Links = Readonly<Record<string, ChatLinkTarget>> | undefined;
+
+function pipelineOf(links: Links, plain: boolean): (text: string) => ReactNode {
+  const found: ChatLinkTarget[] = [];
+  const sessions: SessionTarget[] = [];
+  const fileLinks = () => (tree: HastNode) => {
+    found.length = 0;
+    if (links !== undefined) markFiles(tree, links, found);
+  };
+  const sessionLinks = () => (tree: HastNode) => {
+    sessions.length = 0;
+    markSessions(tree, sessions);
+  };
+  const components: Components = { a: (props) => <Link {...props} found={found} sessions={sessions} />, img: Image, input: TaskBox, pre: CodeBlock, table: Table };
+  const rehypePlugins = [rawAsText, fileLinks, sessionLinks, rehypeSanitize, issueLinks, ...(plain ? [] : [bigAsPlain, rehypeHighlight]), codeLines];
+  return (text) => ReactMarkdown({ remarkPlugins: [remarkGfm], rehypePlugins, components, children: text });
+}
+
+const keptTexts = 300;
+const rendered = new Map<string, { links: Links; node: ReactNode }>();
+
+function renderedOf(text: string, links: Links): ReactNode {
+  const kept = rendered.get(text);
+  const entry = kept !== undefined && kept.links === links ? kept : { links, node: pipelineOf(links, false)(text) };
+  rendered.delete(text);
+  rendered.set(text, entry);
+  for (const old of rendered.keys()) {
+    if (rendered.size <= keptTexts) break;
+    rendered.delete(old);
+  }
+  return entry.node;
+}
+
+export const Markdown = memo(function Markdown({ text, className = '', links, plain = false }: { text: string; className?: string; links?: Links; plain?: boolean }) {
+  const streamed = useMemo(() => (plain ? pipelineOf(links, true) : null), [links, plain]);
+  const node = useMemo(() => streamed?.(text) ?? renderedOf(text, links), [text, links, streamed]);
+  return <div className={`markdown ${className}`}>{node}</div>;
 });

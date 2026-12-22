@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { linesOfHunks } from '@harness/protocol/diffs';
 import { gitEnv } from '../worktrees.ts';
 import { gitBaseText, gitDiff } from './git-diff.ts';
 
@@ -26,6 +27,16 @@ beforeEach(() => {
 });
 
 afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
+
+test('a file name with spaces has no tab at its end, and the note of a missing last line end counts as no line', async () => {
+  write('two words.txt', 'one\ntwo');
+  run('add', '-A');
+  run('commit', '-q', '-m', 'A name with a space');
+  write('two words.txt', 'one\ntwo\n');
+  const [file] = (await gitDiff(repo, 'uncommitted')) ?? [];
+  expect(path.basename(file?.path ?? '')).toBe('two words.txt');
+  expect(linesOfHunks(file?.hunks ?? []).map(({ kind, old, now, noEnd }) => [kind, old, now, noEnd])).toEqual([[' ', 1, 1, undefined], ['-', 2, null, true], ['+', null, 2, undefined]]);
+});
 
 const summary = (files: Awaited<ReturnType<typeof gitDiff>>) => (files ?? []).map((file) => ({ name: path.basename(file.path), added: file.added, removed: file.removed, created: file.created, deleted: file.deleted, binary: file.binary }));
 

@@ -47,6 +47,7 @@ export function openSeen(options: SeenOptions): Seen {
   let viewing: ReadonlySet<string> = new Set();
   let away = false;
   let started = false;
+  let firstStart = 0;
 
   const rows = new Map<string, Row>();
 
@@ -70,7 +71,7 @@ export function openSeen(options: SeenOptions): Seen {
     const completed = row.completed === 1 && state.state === 'needs-you';
     const looks = [row.viewed_at, row.read_at, options.appRecords?.facts(sessionId)?.lastFocusedAt ?? null].filter((time) => time !== null);
     const lastLook = looks.length === 0 ? null : Math.max(...looks);
-    const ended = state.turnEnd !== null && (lastLook === null || state.turnEnd > lastLook);
+    const ended = state.turnEnd !== null && (lastLook === null ? state.turnEnd >= firstStart : state.turnEnd > lastLook);
     const unread = row.unread_at !== null || (!viewing.has(sessionId) && ended);
     const base = completed ? { ...state, state: 'idle' as const, needs: null } : state;
     return { ...base, unread, completed, lastViewed: row.viewed_at, seenAt: lastLook, viewing: viewing.has(sessionId) };
@@ -169,6 +170,7 @@ export function openSeen(options: SeenOptions): Seen {
       }
       load();
     }
+    firstStart = Number(db.prepare('SELECT at FROM seen_start').get()?.at ?? 0);
     started = true;
     for (const [sessionId, state] of Object.entries(states.all())) shown.set(sessionId, JSON.stringify(compose(sessionId, state)));
   }

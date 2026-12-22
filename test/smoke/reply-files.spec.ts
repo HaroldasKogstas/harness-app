@@ -48,9 +48,10 @@ test('a reply that names a screenshot in inline code shows its thumbnail, and th
 
     const chat = page.getByTestId('chat-column');
     const text = chat.getByTestId('reply');
-    const thumb = chat.getByTestId('image-preview').locator('img');
+    const thumb = chat.getByTestId('image-preview').getByRole('img');
     await expect(thumb).toBeVisible();
-    await expect.poll(() => thumb.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    const exact = (image: Locator): Promise<number> => image.evaluate((canvas: HTMLCanvasElement) => Math.abs(canvas.width - canvas.clientWidth * window.devicePixelRatio));
+    await expect.poll(() => exact(thumb)).toBeLessThan(2);
     const links = text.getByTestId('file-link');
     await expect(links).toHaveCount(2);
     const link = links.nth(0);
@@ -92,6 +93,7 @@ test('a reply that names a screenshot in inline code shows its thumbnail, and th
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menuitem')).toHaveCount(0);
+    await page.mouse.move(0, 0);
     await link.focus();
     await page.keyboard.press('Shift+F10');
     await expect(page.getByRole('menuitem')).toHaveText(['Attach as context', 'Copy▸', 'Open in▸', 'Show in Explorer']);
@@ -163,7 +165,7 @@ test('a Read of an image file shows the picture as a thumbnail in the open Work 
     await chat.getByRole('button', { name: /^Worked/ }).click();
     const image = chat.getByTestId('tool-images').getByRole('img');
     await expect(image).toBeVisible();
-    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(320);
+    await expect.poll(() => image.evaluate((canvas: HTMLCanvasElement) => canvas.height - Math.round(78 * window.devicePixelRatio * canvas.currentCSSZoom))).toBe(0);
     await page.mouse.move(0, 0);
     await page.screenshot({ path: path.join(shots, 'd2-tool-image.png') });
     await chat.getByTestId('tool-images').getByRole('button').click();

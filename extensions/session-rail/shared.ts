@@ -1,6 +1,7 @@
 import { defineShared, z } from '@harness/extension-api';
 
 export const shared = defineShared({
+  about: { title: 'Session details', adds: 'Context, Environment, MCP servers, Background tasks, and Outputs in the rail.' },
   data: {
     tasks: {
       scope: 'session',
@@ -17,7 +18,7 @@ export const shared = defineShared({
     },
     context: {
       scope: 'session',
-      schema: z.object({ length: z.number().nullable(), window: z.number(), percent: z.number().nullable(), usable: z.number().nullable() }).nullable(),
+      schema: z.object({ length: z.number().nullable(), window: z.number(), percent: z.number().nullable(), usable: z.number().nullable(), point: z.number().nullable() }).nullable(),
     },
     contextDetail: {
       scope: 'session',

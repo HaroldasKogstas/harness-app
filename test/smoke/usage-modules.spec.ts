@@ -44,7 +44,7 @@ test('Cost and Tokens of a fixture Session match the usage record, and 5-hour an
     await page.getByTestId('sidebar-list').locator(`[data-session="${sessionId}"]`).click();
     await expect(statusLine.getByRole('region', { name: 'Cost' })).toContainText('$0.04');
     await expect(statusLine.getByRole('region', { name: 'Tokens' })).toContainText('3.0k total');
-    await expect(statusLine.getByRole('region', { name: 'Tokens' })).toContainText('Tokens · in 1.0k · out 2.0k · cached 0');
+    await expect(statusLine.getByRole('region', { name: 'Tokens' }).locator('[data-hover*="Tokens · in 1.0k · out 2.0k · cached 0"]')).toHaveCount(1);
     await page.screenshot({ path: path.join(repo, 'test-results', 'usage-modules.png') });
 
     await statusLine.getByRole('button', { name: /5-hour/ }).click();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import type { z } from '@harness/extension-api';
+import { clock, dayWithYear, type z } from '@harness/extension-api';
 import type { ChangedFile } from '../../shared.ts';
 import type { GitUi } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
@@ -14,13 +14,7 @@ import { actionNames, autosquash, changeOf, fullMessage, hasAutosquash, headOf, 
 type Changed = z.infer<typeof ChangedFile>;
 type Loaded = { rows: PlanRow[]; onto: string | null; merges: number };
 
-const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const two = (value: number): string => String(value).padStart(2, '0');
-
-export function shortDate(time: number): string {
-  const date = new Date(time);
-  return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()} ${two(date.getHours())}:${two(date.getMinutes())}`;
-}
+export const shortDate = (time: number): string => `${dayWithYear(time)} ${clock(time)}`;
 
 const actionLooks: Record<Action, string> = {
   pick: 'text-muted',
@@ -107,7 +101,7 @@ function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: str
   latest.current = { selected };
 
   const shown = useMemo(() => [...rows].reverse(), [rows]);
-  const change = changeOf(rows, initial);
+  const change = changeOf(rows, initial, loaded.merges);
   const problem = problemOf(rows);
   const changes = data == null ? 0 : data.counts.staged + data.counts.unstaged + data.counts.conflicted;
   const remote = remoteOf(data?.upstream?.ref, refs?.remotes);

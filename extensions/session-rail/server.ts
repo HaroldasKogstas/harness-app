@@ -5,9 +5,11 @@ import { outputsOf } from './outputs.ts';
 import { shared } from './shared.ts';
 
 const keptWatches = 4;
+const keptWaits = 50;
 
 export default defineServer(shared, (api) => {
   const { core } = api;
+  const noDetail = new Set<string>();
   const watched = new Map<string, { folder: string; stop(): void }>();
   const watchGit = (sessionId: string, folder: string): void => {
     const known = watched.get(sessionId);
@@ -31,7 +33,7 @@ export default defineServer(shared, (api) => {
   core.context.subscribe((sessionId, pointMoved) => {
     api.changed('context', sessionId);
     api.changed('mcp', sessionId);
-    if (pointMoved) api.changed('contextDetail', sessionId);
+    if (pointMoved || noDetail.has(sessionId)) api.changed('contextDetail', sessionId);
   });
   core.mcp.subscribe((sessionId) => api.changed('mcp', sessionId));
   core.tasks.subscribe((sessionId) => api.changed('tasks', sessionId));
@@ -51,9 +53,15 @@ export default defineServer(shared, (api) => {
       tasks: (sessionId) => core.tasks.list(sessionId),
       async context(sessionId) {
         const view = await core.context.get(sessionId);
-        return view === null ? null : { length: view.length, window: view.window, percent: view.percent, usable: view.usable };
+        return view === null ? null : { length: view.length, window: view.window, percent: view.percent, usable: view.usable, point: view.point };
       },
-      contextDetail: (sessionId) => core.context.detail(sessionId),
+      async contextDetail(sessionId) {
+        const detail = await core.context.detail(sessionId);
+        noDetail.delete(sessionId);
+        if (detail === null) noDetail.add(sessionId);
+        if (noDetail.size > keptWaits) noDetail.delete(noDetail.values().next().value ?? sessionId);
+        return detail;
+      },
       async environment(sessionId) {
         const listed = core.sessions.get(sessionId);
         if (listed === undefined) return null;
@@ -77,7 +85,7 @@ export default defineServer(shared, (api) => {
         const model = await core.transcripts.readSession(listed.file);
         const root = listed.project?.path ?? null;
         const git = root === null ? null : await core.git.facts(root);
-        return outputsOf(model.lines, { gitRoot: git === null ? null : root, exists: (file) => fs.existsSync(file) });
+        return outputsOf(model.lines, { gitRoot: git === null ? null : root, root, exists: (file) => fs.existsSync(file) });
       },
     },
     actions: {

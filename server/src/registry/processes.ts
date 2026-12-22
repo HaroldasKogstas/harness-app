@@ -8,9 +8,9 @@ export type Command = { command: string; args: string[] };
 
 export type ProcessTable = ReadonlyMap<number, ProcessFact>;
 
-export function readProcesses(helper: Command): Promise<ProcessTable> {
+export function readProcesses(helper: Command, limitMs = 15_000): Promise<ProcessTable> {
   return new Promise((resolve, reject) => {
-    const child = spawn(helper.command, helper.args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(helper.command, helper.args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: limitMs, killSignal: 'SIGKILL' });
     let output = '';
     let errors = '';
     child.stdout.setEncoding('utf8').on('data', (text: string) => (output += text));

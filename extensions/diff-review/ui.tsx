@@ -1,27 +1,17 @@
 import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
-import { commentsPrompt, defineUi, isOutdated, type ChatHeaderItemProps, type DiffComment, type DiffSide, type DiffViewProps, type FileChange, type PaneProps, type TurnEndProps } from '@harness/extension-api';
+import { commentsPrompt, defineUi, isOutdated, linesOfHunks, type ChatHeaderItemProps, type DiffComment, type DiffLine, type DiffSide, type DiffViewProps, type FileChange, type PaneProps, type TurnEndProps } from '@harness/extension-api';
 import { collapsedAtStart, countText, paneViewOf, shared, type PaneView } from './shared.ts';
 
 const baseName = (file: string): string => file.split(/[\\/]/).at(-1) ?? file;
+const folderName = (file: string): string => file.split(/[\\/]/).slice(0, -1).join('\\');
 const sizeText = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-type Line = { kind: '+' | '-' | ' '; text: string; old: number | null; now: number | null; hunk: number };
+const linesOf = (file: FileChange): DiffLine[] => linesOfHunks(file.hunks);
 
-function linesOf(file: FileChange): Line[] {
-  return file.hunks.flatMap((hunk, index) => {
-    let oldLine = hunk.oldStart;
-    let newLine = hunk.newStart;
-    return hunk.lines.map((line): Line => {
-      const kind = (line[0] === '+' || line[0] === '-' ? line[0] : ' ') as Line['kind'];
-      return { kind, text: line.slice(1), old: kind === '+' ? null : oldLine++, now: kind === '-' ? null : newLine++, hunk: index };
-    });
-  });
-}
+const numberOf = (line: DiffLine | undefined): number | null => line?.now ?? line?.old ?? null;
 
-const numberOf = (line: Line | undefined): number | null => line?.now ?? line?.old ?? null;
-
-const sideOf = (line: Line | undefined): DiffSide => (line !== undefined && line.now === null ? 'old' : 'new');
+const sideOf = (line: DiffLine | undefined): DiffSide => (line !== undefined && line.now === null ? 'old' : 'new');
 
 const keyOf = (side: DiffSide, number: number | null): string => `${side}:${number}`;
 
@@ -30,8 +20,23 @@ const inDiff = (comment: DiffComment, id: string, label: string): boolean => (co
 const none: DiffComment[] = [];
 
 type Field = { from: number | null; to: number | null; id: string | null; text: string };
+type Kept = { field: Field; lines: readonly DiffLine[] };
 
-export type CommentProps = { comments: readonly DiffComment[]; diff: string; diffId: string; save(comment: DiffComment): void; discard(id: string): void; rider(file: string): void; menu(file: string, at: { x: number; y: number }, line: number | null): void };
+const keptFields = new Map<string, Kept>();
+
+export function movedLine(before: readonly DiffLine[], after: readonly DiffLine[], index: number): number {
+  const line = before[index];
+  if (line === undefined) return Math.min(index, after.length - 1);
+  let best = -1;
+  after.forEach((other, at) => {
+    if (other.kind === line.kind && other.text === line.text && (best === -1 || Math.abs(at - index) < Math.abs(best - index))) best = at;
+  });
+  return best === -1 ? Math.max(0, Math.min(index, after.length - 1)) : best;
+}
+
+const movedField = ({ field, lines }: Kept, after: readonly DiffLine[]): Field => ({ ...field, from: field.from === null ? null : movedLine(lines, after, field.from), to: field.to === null ? null : movedLine(lines, after, field.to) });
+
+export type CommentProps = { place: string; comments: readonly DiffComment[]; diff: string; diffId: string; save(comment: DiffComment): void; discard(id: string): void; rider(file: string): void; menu(file: string, at: { x: number; y: number }, line: number | null): void };
 
 function CommentField({ field, onText, onSave, onClose }: { field: Field; onText(text: string): void; onSave(): void; onClose(): void }) {
   return (
@@ -74,9 +79,18 @@ type FileDiffProps = { file: FileChange; query: string; notes: CommentProps; Vie
 
 const FileDiff = memo(function FileDiff({ file, query, notes, View }: FileDiffProps) {
   const [open, setOpen] = useState(!collapsedAtStart(file));
-  const [field, setField] = useState<Field | null>(null);
+  const lines = useMemo(() => linesOf(file), [file]);
+  const place = `${notes.place}|${file.path}`;
+  const [held, setHeld] = useState<Kept | null>(() => keptFields.get(place) ?? null);
+  const field = held === null ? null : held.lines === lines ? held.field : movedField(held, lines);
+  const setField = (next: Field | null | ((current: Field | null) => Field | null)): void => {
+    const now = typeof next === 'function' ? next(field) : next;
+    const kept = now === null ? null : { field: now, lines };
+    if (kept === null) keptFields.delete(place);
+    else keptFields.set(place, kept);
+    setHeld(kept);
+  };
   const [dragFrom, setDragFrom] = useState<number | null>(null);
-  const lines = linesOf(file);
   const view = useMemo(() => ({ path: file.path, hunks: file.hunks, binary: false }), [file]);
   const mine = notes.comments.filter((comment) => comment.path === file.path && inDiff(comment, notes.diffId, notes.diff));
   const lastAt = new Map(lines.map((line, at) => [keyOf(sideOf(line), numberOf(line)), at] as const));
@@ -111,8 +125,9 @@ const FileDiff = memo(function FileDiff({ file, query, notes, View }: FileDiffPr
     <section data-file={file.path} aria-label={file.path} className="border-b border-line">
       <div className="flex items-center bg-raised">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-[12.5px]">
-          <span className="min-w-0 flex-1 truncate font-mono text-text" title={file.path}>
-            {file.path}
+          <span className="flex min-w-0 flex-1 items-baseline gap-2" title={file.path}>
+            <span className="min-w-0 truncate font-semibold text-text">{baseName(file.path)}</span>
+            <span className="min-w-0 flex-1 shrink-[10] truncate text-[11.5px] text-faint">{folderName(file.path)}</span>
           </span>
           {marks.map((mark) => (
             <span key={mark} className="chip">
@@ -191,12 +206,19 @@ export default defineUi(shared, (api) => {
     const scroll = useRef<HTMLDivElement>(null);
     const findBox = useRef<HTMLInputElement>(null);
     const [query, setQuery] = useState<string | null>(null);
+    const [hits, setHits] = useState({ at: 0, all: 0 });
     const [sending, setSending] = useState(false);
     const at = useRef(-1);
     const stepThrough = (selector: string, by: number): void => {
       const marks = [...(scroll.current?.querySelectorAll<HTMLElement>(selector) ?? [])];
       if (marks.length === 0) return;
-      at.current = (((at.current + by) % marks.length) + marks.length) % marks.length;
+      if (at.current === -1) {
+        const top = scroll.current?.getBoundingClientRect().top ?? 0;
+        const below = marks.findIndex((mark) => mark.getBoundingClientRect().top >= top);
+        const first = below === -1 ? marks.length : below;
+        at.current = by > 0 ? first % marks.length : (first - 1 + marks.length) % marks.length;
+      } else at.current = (((at.current + by) % marks.length) + marks.length) % marks.length;
+      if (selector === '[data-match]') setHits({ at: at.current + 1, all: marks.length });
       for (const mark of marks) mark.removeAttribute('data-current');
       const mark = marks[at.current] as HTMLElement;
       mark.setAttribute('data-current', '');
@@ -241,6 +263,7 @@ export default defineUi(shared, (api) => {
         comments,
         diff: diffName,
         diffId: view.diff,
+        place: `${sessionId}|${view.diff}`,
         save: (comment: DiffComment) => void api.call('saveComment', { sessionId, comment }),
         discard: (id: string) => void api.call('removeComments', { sessionId, ids: [id] }),
         rider: (file: string) =>
@@ -263,8 +286,20 @@ export default defineUi(shared, (api) => {
     }
     const files = rewindPrompt !== null ? (preview?.prompt === rewindPrompt ? preview.files : []) : view.diff === 'session' ? (diffs?.session ?? []) : view.diff === 'uncommitted' ? (git?.uncommitted ?? []) : view.diff === 'branch' ? (git?.branch ?? []) : (turn?.files ?? []);
     const findKey = (event: KeyboardEvent<HTMLInputElement>): void => {
-      if (event.key === 'Enter') stepThrough('[data-match]', event.shiftKey ? -1 : 1);
+      if (event.key === 'Enter' || event.key === 'F3') stepThrough('[data-match]', event.shiftKey ? -1 : 1);
+      else if (event.key === 'Escape') closeFind();
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
     };
+    const closeFind = (): void => {
+      setQuery(null);
+      scroll.current?.focus();
+    };
+    useEffect(() => {
+      const all = query === null || query === '' ? 0 : (scroll.current?.querySelectorAll('[data-match]').length ?? 0);
+      setHits((before) => (before.at === 0 && before.all === all ? before : { at: 0, all }));
+    }, [query, diffs, git, view.diff]);
     const jump = (file: string): void => [...(scroll.current?.querySelectorAll<HTMLElement>('[data-file]') ?? [])].find((item) => item.dataset.file === file)?.scrollIntoView?.({ block: 'start' });
     const loaded = diffs !== undefined;
     useEffect(() => {
@@ -307,7 +342,13 @@ export default defineUi(shared, (api) => {
         </div>
         {rewindPrompt !== null && <p className="px-3 py-1.5 text-[12.5px] text-muted">Each file from its text at that Prompt to the file now. The restore can also undo changes that commands made to these files.</p>}
         {query !== null && (
-          <input ref={findBox} aria-label="Find in the diff" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={findKey} className="field mx-3 my-1.5 h-7 px-2 text-[12.5px]" />
+          <div className="mx-3 my-1.5 flex flex-none items-center gap-2 text-[12.5px]">
+            <input ref={findBox} data-keeps-esc="" aria-label="Find in the diff" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={findKey} className="field h-7 min-w-0 flex-1 px-2" />
+            <span className="flex-none text-faint tabular-nums">{query === '' ? '' : hits.all === 0 ? 'No hits' : hits.at === 0 ? `${hits.all}` : `${hits.at} of ${hits.all}`}</span>
+            <button type="button" aria-label="Close the find bar" title="Close (Esc)" onClick={closeFind} className="flex-none px-1.5 text-muted hover:text-text">
+              ×
+            </button>
+          </div>
         )}
         {stray.length > 0 && (
           <ul aria-label="Comments not in this diff" className="flex-none border-b border-line py-1">
@@ -327,7 +368,14 @@ export default defineUi(shared, (api) => {
         {!ready ? (
           <api.Wait text={diffs === undefined ? 'Reading the diffs…' : rewindPrompt !== null ? 'Reading the rewind preview…' : 'Reading the git diff…'} className="px-3 py-2" />
         ) : files.length === 0 ? (
-          <p className="px-3 py-2 text-muted">No changes</p>
+          <div className="flex flex-col items-start gap-2 px-3 py-2 text-muted">
+            <p>{view.diff === 'session' ? 'Claude edited no file in this Session, or each file has its old text again.' : 'No changes'}</p>
+            {view.diff === 'session' && (git?.uncommitted.length ?? 0) > 0 && (
+              <button type="button" onClick={() => setState({ diff: 'uncommitted' })} className="text-acc2 hover:underline">
+                {`Show the uncommitted changes of git: ${plural(git?.uncommitted.length ?? 0, 'file')}`}
+              </button>
+            )}
+          </div>
         ) : (
           <>
             <ul aria-label="Files" className="max-h-48 flex-none overflow-y-auto border-b border-line py-1">
@@ -340,7 +388,7 @@ export default defineUi(shared, (api) => {
                 </li>
               ))}
             </ul>
-            <div ref={scroll} data-testid="diff-scroll" className="min-h-0 flex-1 overflow-y-auto">
+            <div ref={scroll} tabIndex={-1} data-testid="diff-scroll" className="outline-none min-h-0 flex-1 overflow-y-auto">
               {files.map((file) => (
                 <FileDiff key={`${view.diff}:${file.path}`} file={file} query={query ?? ''} notes={notes} View={api.DiffView} />
               ))}

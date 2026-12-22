@@ -1,6 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { RegistryProcess } from '@harness/protocol/sessions';
-import { openElsewhere } from './elsewhere.ts';
+import { createOwnedPids, openElsewhere } from './elsewhere.ts';
 
 const process = (pid: number, sessionId: string, entrypoint: string, status: RegistryProcess['status'], waitingFor: RegistryProcess['waitingFor'] = null): RegistryProcess => ({
   pid,
@@ -11,6 +11,24 @@ const process = (pid: number, sessionId: string, entrypoint: string, status: Reg
   status,
   waitingFor,
   statusUpdatedAt: null,
+});
+
+test('the process ID of an ended Engine is free again after a moment, so a CLI that gets the same ID counts as open elsewhere; a new Engine with the ID keeps it', () => {
+  vi.useFakeTimers();
+  const { pids, own } = createOwnedPids(1000);
+  const first = own(42);
+  const other = own(43);
+  first();
+  other();
+  const second = own(43);
+
+  expect([...pids]).toEqual([42, 43]);
+  vi.advanceTimersByTime(1001);
+  expect([...pids]).toEqual([43]);
+  second();
+  vi.advanceTimersByTime(1001);
+  expect([...pids]).toEqual([]);
+  vi.useRealTimers();
 });
 
 function fakeRegistry(start: RegistryProcess[]) {

@@ -57,6 +57,7 @@ export function readBuilds(dataDir: string): BuildsList {
         branch: info.branch,
         commit: info.commit,
         uncommitted: info.uncommitted,
+        ...(info.version === undefined ? {} : { version: info.version }),
         state: newest?.ok === false ? ('failed' as const) : ('good' as const),
         current: current?.current === number,
         lastGood: current?.lastGood === number,

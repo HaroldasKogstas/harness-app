@@ -41,7 +41,7 @@ test('pick a folder, a name, and an extra folder, keep them over a restart, send
     await page.getByRole('button', { name: 'New Session', exact: true }).click();
     const folder = options(page).getByRole('combobox', { name: 'Folder' });
     await expect(folder).toHaveAttribute('data-value', alpha);
-    expect(await optionTexts(folder)).toEqual(['beta-project', 'alpha-project']);
+    expect(await optionTexts(folder)).toEqual([`beta-project${beta}`, `alpha-project${alpha}`]);
     await choose(folder, beta);
     await options(page).getByRole('textbox', { name: 'Name' }).fill('Made-up beta task');
     await options(page).getByRole('textbox', { name: 'Extra folder' }).fill(shared);

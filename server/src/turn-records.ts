@@ -10,6 +10,7 @@ export type TurnRecords = {
   end(sessionId: string): void;
   cut(sessionId: string): void;
   open(): OpenTurn[];
+  endedAt(sessionId: string): number | null;
 };
 
 export const maxCutAgeMs = 60 * 60 * 1000;
@@ -21,7 +22,12 @@ export function createTurnRecords(db: DatabaseSync, now: () => number = Date.now
   const finish = db.prepare("UPDATE turn_records SET running = 0, tools = '{}', updated_at = ?, cut_at = NULL WHERE session_id = ?");
   const markCut = db.prepare('UPDATE turn_records SET cut_at = updated_at WHERE session_id = ? AND running = 1');
   const selectOpen = db.prepare('SELECT session_id, tools, updated_at, cut_at FROM turn_records WHERE running = 1 ORDER BY session_id');
+  const selectEnd = db.prepare('SELECT updated_at FROM turn_records WHERE session_id = ? AND running = 0');
   return {
+    endedAt(sessionId) {
+      const row = selectEnd.get(sessionId);
+      return row === undefined ? null : Number(row.updated_at);
+    },
     start: (sessionId) => void upsert.run(sessionId, now()),
     tool(sessionId, toolUseId, state) {
       const row = selectTools.get(sessionId);

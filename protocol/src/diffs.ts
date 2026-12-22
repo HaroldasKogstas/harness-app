@@ -1,5 +1,27 @@
 export type DiffHunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
 
+export type DiffLine = { kind: ' ' | '+' | '-'; text: string; old: number | null; now: number | null; hunk: number; noEnd?: true };
+
+export function linesOfHunks(hunks: readonly DiffHunk[]): DiffLine[] {
+  return hunks.flatMap((hunk, index) => {
+    let old = hunk.oldStart;
+    let now = hunk.newStart;
+    const lines: DiffLine[] = [];
+    for (const text of hunk.lines) {
+      const last = lines.at(-1);
+      if (text.startsWith('\\')) {
+        if (last !== undefined) last.noEnd = true;
+        continue;
+      }
+      const kind = text[0] === '+' || text[0] === '-' ? text[0] : ' ';
+      lines.push({ kind, text: text.slice(1), old: kind === '+' ? null : old, now: kind === '-' ? null : now, hunk: index });
+      if (kind !== '+') old++;
+      if (kind !== '-') now++;
+    }
+    return lines;
+  });
+}
+
 export type DiffCounts = { files: number; added: number; removed: number };
 
 export type FileChange = {
@@ -33,7 +55,9 @@ function joinPath(top: string, name: string): string {
   return [top.replace(/[\\/]+$/, ''), ...parts].join(separator);
 }
 
-export function parseGitDiff(output: string, top: string): FileChange[] {
+const headerName = (text: string): string => unquote(text.replace(/\t$/, ''));
+
+export function parseGitDiff(output: string, top: string, keepReturns = false): FileChange[] {
   const files: FileChange[] = [];
   let file: FileChange | null = null;
   let hunk: DiffHunk | null = null;
@@ -52,10 +76,10 @@ export function parseGitDiff(output: string, top: string): FileChange[] {
     if (hunk === null) {
       if (line.startsWith('new file mode')) file.created = true;
       else if (line.startsWith('deleted file mode')) file.deleted = true;
-      else if (line.startsWith('--- ')) oldPath = line.slice(4) === '/dev/null' ? null : unquote(line.slice(4)).replace(/^a\//, '');
+      else if (line.startsWith('--- ')) oldPath = line.slice(4) === '/dev/null' ? null : headerName(line.slice(4)).replace(/^a\//, '');
       else if (line.startsWith('+++ ')) {
         const name = line.slice(4);
-        file.path = joinPath(top, name === '/dev/null' ? (oldPath ?? '') : unquote(name).replace(/^b\//, ''));
+        file.path = joinPath(top, name === '/dev/null' ? (oldPath ?? '') : headerName(name).replace(/^b\//, ''));
       } else if (line.startsWith('Binary files ')) file.binary = { oldSize: 0, newSize: 0 };
     }
     const head = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -64,7 +88,7 @@ export function parseGitDiff(output: string, top: string): FileChange[] {
       file.hunks.push(hunk);
       continue;
     }
-    if (hunk !== null && (line.startsWith('+') || line.startsWith('-') || line.startsWith(' '))) hunk.lines.push(line.replace(/\r$/, ''));
+    if (hunk !== null && /^[-+ \\]/.test(line)) hunk.lines.push(keepReturns ? line : line.replace(/\r$/, ''));
   }
   for (const item of files) {
     const lines = item.hunks.flatMap((part) => part.lines);

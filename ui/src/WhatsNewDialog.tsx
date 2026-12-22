@@ -1,4 +1,5 @@
 import type { ChangeSection, WhatsNew } from '@harness/protocol/changelog';
+import { dayWithYear } from '@harness/protocol/when';
 import { Dialog } from './Dialog.tsx';
 
 function Line({ text }: { text: string }) {
@@ -23,7 +24,7 @@ function Section({ section, head }: { section: ChangeSection; head: boolean }) {
       {head && (
         <h3 className="font-semibold">
           {section.version}
-          {section.date !== null && <span className="font-normal text-muted"> · {section.date}</span>}
+          {section.date !== null && <span className="font-normal text-muted"> · {dayWithYear(section.date) || section.date}</span>}
         </h3>
       )}
       {section.groups.map((group, index) => (

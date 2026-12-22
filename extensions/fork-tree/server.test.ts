@@ -63,6 +63,25 @@ test('the rows give each link with the Prompt of its fork point, and a missing s
   expect(reads).toEqual(['C:/claude/projects/P/source.jsonl', 'C:/claude/projects/P/fork.jsonl']);
 });
 
+test('a source that cannot be read costs only its fork point, and the tree changes also while the Sessions work', async () => {
+  vi.useFakeTimers();
+  try {
+    const { core } = setup([session('source', null), session('fork', { kind: 'fork', source: 'source', forkPoint: 'r1' })]);
+    let tell: () => void = () => {};
+    const busy = { ...core, sessions: { ...core.sessions, subscribe: (listener: () => void) => ((tell = listener), () => {}) }, transcripts: { ...core.transcripts, readSession: async () => Promise.reject(new Error('no file')) } } as unknown as CoreServices;
+    const changed = vi.fn();
+    const half = await definition.setup({ name: 'fork-tree', core: busy, store: noStore, settings: { get: () => undefined as never, subscribe: () => () => {} }, changed });
+    expect((await half.data.rows()).map((row) => row.link)).toEqual([null, { kind: 'fork', source: 'source', point: null, missing: null }]);
+    for (let at = 0; at < 30; at++) {
+      tell();
+      vi.advanceTimersByTime(100);
+    }
+    expect(changed.mock.calls.length).toBeGreaterThanOrEqual(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('the side store keeps the last filters', async () => {
   const { core } = setup([]);
   const changed = vi.fn();

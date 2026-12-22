@@ -18,7 +18,7 @@ export const claudePrompts = {
 };
 
 export function diffArgs(spec: Spec, path?: string): string[] {
-  const only = path === undefined ? [] : ['--', path];
+  const only = path === undefined ? [] : ['--', `:(literal)${path}`];
   const flags = ['--no-color', '--no-ext-diff'];
   switch (spec.kind) {
     case 'commit':

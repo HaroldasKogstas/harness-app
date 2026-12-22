@@ -17,7 +17,7 @@ export function protectFile(file: string): void {
   execFileSync(systemTool('icacls.exe'), [file, '/inheritance:r', '/grant:r', `*${userSid()}:F`], { stdio: 'ignore', windowsHide: true });
 }
 
-export const keyUnreadable = 'The device key cannot be read. The Harness keeps the file. Move it away by hand to make a new key, and pair each device again.';
+export const keyUnreadable = 'The device key cannot be read. The Harness keeps the file. Move it away by hand to make a new key, and pair each Device again.';
 
 function readKey(file: string): { deviceId: string; privateKey: KeyObject } | null {
   let text: string;

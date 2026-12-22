@@ -18,6 +18,7 @@ export type Deletes = {
   plan(sessionIds: readonly string[], options?: DeleteOptions): Promise<DeletePlan>;
   run(sessionIds: readonly string[], options?: DeleteOptions): Promise<DeleteResult>;
   cleanup(): void;
+  deleted(sessionId: string): boolean;
 };
 
 export type DeleteOptions = { storage?: boolean };
@@ -86,6 +87,7 @@ export function createDeletes(options: DeletesOptions): Deletes {
   const { db } = options;
   const now = options.now ?? Date.now;
   const relink = db.prepare('INSERT INTO fork_links (session_id, source, fork_point) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET source = excluded.source, fork_point = excluded.fork_point');
+  const isDeleted = db.prepare('SELECT session_id FROM deleted_sessions WHERE session_id = ?');
   const record = db.prepare('INSERT INTO deleted_sessions (session_id, deleted_at) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET deleted_at = excluded.deleted_at');
 
   const idsOf = (sessionId: string): string[] => [sessionId, ...options.sessions.olderFiles(sessionId).map((file) => path.basename(file, '.jsonl'))];
@@ -166,6 +168,7 @@ export function createDeletes(options: DeletesOptions): Deletes {
 
   return {
     files,
+    deleted: (sessionId) => options.sessions.get(sessionId) === undefined && isDeleted.get(sessionId) !== undefined,
     async plan(sessionIds, deleteOptions = {}) {
       const sessions = await Promise.all(
         sessionIds.map(async (sessionId) => {

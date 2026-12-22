@@ -5,6 +5,7 @@ import { registerCommand } from './commands.ts';
 import type { GitUi, RegionProps } from './Page.tsx';
 import { isUnsafe, openClone, openInit, trustFolder } from './remote/actions.tsx';
 import { openRepoManager } from './manager/actions.tsx';
+import { useRowInView } from './row-in-view.ts';
 
 type Offer = { path: string; name: string; branch: string | null; source: 'project' | 'worktree' | 'fork-app'; parent: string | null };
 type View = PageState['view'];
@@ -12,8 +13,33 @@ type View = PageState['view'];
 const sourceLabels: Record<Offer['source'], string> = { project: 'Project', worktree: 'worktree', 'fork-app': 'Fork app' };
 
 export const folderName = (folder: string): string => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
-export const looksLikeFolder = (text: string): boolean => /^(?:[a-zA-Z]:[\\/]|\\\\[^\\])/.test(text.trim());
+export const plainFolder = (text: string): string => text.trim().replace(/^"(.*)"$/, '$1').trim();
+export const looksLikeFolder = (text: string): boolean => /^(?:[a-zA-Z]:[\\/]|\\\\[^\\])/.test(plainFolder(text));
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export type OpenRow<T> = { kind: 'offer'; offer: T } | { kind: 'fold'; parent: string; count: number; open: boolean };
+
+export const foldedFrom = 6;
+
+export function openRows<T extends { path: string; source: Offer['source']; parent: string | null }>(offers: readonly T[], unfolded: ReadonlySet<string>, filtering: boolean): OpenRow<T>[] {
+  const counts = new Map<string, number>();
+  for (const offer of offers) if (offer.source === 'worktree' && offer.parent !== null) counts.set(offer.parent, (counts.get(offer.parent) ?? 0) + 1);
+  const rows: OpenRow<T>[] = [];
+  const named = new Set<string>();
+  for (const offer of offers) {
+    const parent = offer.source === 'worktree' ? offer.parent : null;
+    const count = parent === null ? 0 : (counts.get(parent) ?? 0);
+    if (parent === null || filtering || count < foldedFrom) {
+      rows.push({ kind: 'offer', offer });
+      continue;
+    }
+    const open = unfolded.has(parent);
+    if (!named.has(parent)) rows.push({ kind: 'fold', parent, count, open });
+    named.add(parent);
+    if (open) rows.push({ kind: 'offer', offer });
+  }
+  return rows;
+}
 
 let failure: string | null = null;
 const failureListeners = new Set<() => void>();
@@ -103,15 +129,41 @@ export function BranchIcon() {
   );
 }
 
+function OfferRow({ api, offer, selected, opening, onPoint, onOpen }: { api: GitUi; offer: Offer; selected: boolean; opening: boolean; onPoint(): void; onOpen(): void }) {
+  return (
+    <div
+      role="option"
+      aria-selected={selected}
+      title={`${offer.path}${offer.branch === null ? '' : `\n${offer.branch}`}`}
+      onPointerMove={onPoint}
+      onClick={onOpen}
+      className={`flex h-9 cursor-pointer items-center gap-3 rounded-[3px] pr-3 ${offer.source === 'worktree' ? 'pl-8' : 'pl-3'} ${selected ? 'bg-tint text-text' : 'text-muted'}`}
+    >
+      <span className="max-w-[40%] flex-none truncate font-mono text-[12.5px] text-text">{offer.name}</span>
+      {offer.branch !== null && (
+        <span className="flex max-w-[30%] flex-none items-center gap-1 truncate font-mono text-[11.5px] text-muted">
+          <BranchIcon />
+          <span className="truncate">{offer.branch}</span>
+        </span>
+      )}
+      <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint">{offer.path}</span>
+      {opening ? <api.Wait text={`Opening ${offer.name}...`} className="flex-none text-[11.5px]" /> : <span className="chip h-5 flex-none px-1.5 text-[10.5px]">{sourceLabels[offer.source]}</span>}
+    </div>
+  );
+}
+
 export function OpenPage({ api, page, setPage }: RegionProps) {
   const offers = api.useData('offers');
   const tabs = api.useData('tabs');
   const shownFailure = useFailure();
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState(0);
+  const [byKey, setByKey] = useState(false);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const active = tabs?.tabs.find((tab) => tab.id === tabs.active) ?? tabs?.tabs[0];
+  const list = useRowInView(byKey ? selected : -1);
   const adopt = page.repo === null && page.view !== 'open' && active !== undefined;
 
   useEffect(() => {
@@ -121,7 +173,7 @@ export function OpenPage({ api, page, setPage }: RegionProps) {
   if (adopt || (page.repo === null && page.view !== 'open' && tabs === undefined)) return <api.Wait text="Looking for repositories…" className="m-auto" />;
 
   const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = looksLikeFolder(filter) ? [] : (offers?.rows ?? []).filter((offer) => matches(offer, words));
+  const rows = looksLikeFolder(filter) ? [] : openRows((offers?.rows ?? []).filter((offer) => matches(offer, words)), unfolded, words.length > 0);
   const current = Math.min(selected, Math.max(0, rows.length - 1));
   const names = new Map((offers?.rows ?? []).filter((offer) => offer.source === 'project').map((offer) => [offer.path, offer.name]));
   const view = shownView(page.view);
@@ -171,18 +223,28 @@ export function OpenPage({ api, page, setPage }: RegionProps) {
 
   const labelOf = (offer: Offer): string => (offer.source === 'worktree' && offer.parent !== null ? `${names.get(offer.parent) ?? folderName(offer.parent)}: ${offer.name}` : offer.name);
 
+  const fold = (parent: string): void => setUnfolded((old) => new Set(old.has(parent) ? [...old].filter((item) => item !== parent) : [...old, parent]));
+
   function onKey(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
+      setByKey(true);
       setSelected(Math.max(0, Math.min(rows.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1))));
     } else if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      const offer = rows[current];
-      if (looksLikeFolder(filter)) void open(filter.trim(), folderName(filter.trim()));
-      else if (offer !== undefined) void open(offer.path, labelOf(offer));
+      const row = rows[current];
+      if (looksLikeFolder(filter)) void open(plainFolder(filter), folderName(plainFolder(filter)));
+      else if (row?.kind === 'fold') fold(row.parent);
+      else if (row !== undefined && busy === null) void open(row.offer.path, labelOf(row.offer));
     }
   }
+
+  const point = (index: number): void => {
+    if (index === current) return;
+    setByKey(false);
+    setSelected(index);
+  };
 
   const header = (source: Offer['source']) => {
     const count = (offers?.rows ?? []).filter((offer) => offer.source === source).length;
@@ -204,8 +266,8 @@ export function OpenPage({ api, page, setPage }: RegionProps) {
 
   return (
     <div data-testid="git-open-page" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-3">
-        <h2 className="mr-2 text-[14px] font-semibold text-text">Open a repository</h2>
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+        <h2 className="mr-2 flex-none text-[14px] font-semibold text-text">Open a repository</h2>
         <input
           autoFocus
           aria-label="Filter the repositories, or type the path of a folder"
@@ -216,7 +278,7 @@ export function OpenPage({ api, page, setPage }: RegionProps) {
             setSelected(0);
           }}
           onKeyDown={onKey}
-          className="field h-8 min-w-0 flex-1 px-2 text-[12.5px]"
+          className="field h-8 min-w-[220px] flex-1 px-2 text-[12.5px]"
         />
         <api.BusyButton type="button" className="btn btn-secondary h-8 gap-2 px-3 text-[12.5px]" disabled={busy !== null} onClick={() => openPicked()}>
           Open folder…
@@ -260,39 +322,40 @@ export function OpenPage({ api, page, setPage }: RegionProps) {
           </button>
         </p>
       )}
-      <div role="listbox" aria-label="Repositories that are not open" className="min-h-0 flex-1 overflow-y-auto px-1 py-3">
+      <div ref={list} role="listbox" aria-label="Repositories that are not open" onMouseDown={(event) => event.preventDefault()} className="min-h-0 flex-1 overflow-y-auto px-1 py-3">
         {offers === undefined ? (
           <api.Wait text="Looking for repositories…" className="px-3" />
         ) : rows.length === 0 ? (
-          <p className="px-3 text-faint">{looksLikeFolder(filter) ? 'Press Enter to open this folder.' : offers.rows.length === 0 ? 'Each repository that is known is open. "Open folder…" opens another folder.' : 'No repository matches the filter.'}</p>
+          <p className="px-3 text-faint">{looksLikeFolder(filter) ? 'Press Enter to open this folder.' : offers.rows.length === 0 ? (tabs?.tabs.length ?? 0) === 0 ? 'No repository is known yet. "Open folder…" opens one, and "Clone…" gets one from the web. The repositories of your Projects show here by themselves.' : 'Each repository that is known is open. "Open folder…" opens another folder.' : 'No repository matches the filter.'}</p>
         ) : (
-          rows.map((offer, index) => {
-            const previous = rows[index - 1];
+          rows.map((row, index) => {
+            const before = rows[index - 1];
+            const previous = before === undefined ? undefined : before.kind === 'fold' ? { source: 'worktree' as const, path: '', parent: before.parent } : before.offer;
+            const offer = row.kind === 'fold' ? { source: 'worktree' as const, path: '', parent: row.parent } : row.offer;
             const sourceGroup = offer.source === 'fork-app' ? 'fork-app' : 'project';
             const newGroup = previous === undefined || (previous.source === 'fork-app') !== (offer.source === 'fork-app');
             const lonely = offer.source === 'worktree' && offer.parent !== null && previous?.path !== offer.parent && previous?.parent !== offer.parent;
             return (
-              <Fragment key={`${offer.source}:${offer.path}`}>
+              <Fragment key={row.kind === 'fold' ? `fold:${row.parent}` : `${offer.source}:${offer.path}`}>
                 {newGroup && header(sourceGroup)}
                 {lonely && offer.parent !== null && <p className="truncate px-3 pt-1 font-mono text-[12px] text-faint">{names.get(offer.parent) ?? folderName(offer.parent)} (open)</p>}
-                <div
-                  role="option"
-                  aria-selected={index === current}
-                  title={`${offer.path}${offer.branch === null ? '' : `\n${offer.branch}`}`}
-                  onPointerMove={() => index !== current && setSelected(index)}
-                  onClick={() => busy === null && void open(offer.path, labelOf(offer))}
-                  className={`flex h-9 cursor-pointer items-center gap-3 rounded-[3px] pr-3 ${offer.source === 'worktree' ? 'pl-8' : 'pl-3'} ${index === current ? 'bg-tint text-text' : 'text-muted'}`}
-                >
-                  <span className="max-w-[40%] flex-none truncate font-mono text-[12.5px] text-text">{offer.name}</span>
-                  {offer.branch !== null && (
-                    <span className="flex max-w-[30%] flex-none items-center gap-1 truncate font-mono text-[11.5px] text-muted">
-                      <BranchIcon />
-                      <span className="truncate">{offer.branch}</span>
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint">{offer.path}</span>
-                  {busy === offer.path ? <api.Wait text={`Opening ${offer.name}...`} className="flex-none text-[11.5px]" /> : <span className="chip h-5 flex-none px-1.5 text-[10.5px]">{sourceLabels[offer.source]}</span>}
-                </div>
+                {row.kind === 'fold' ? (
+                  <div
+                    role="option"
+                    aria-selected={index === current}
+                    aria-expanded={row.open}
+                    onPointerMove={() => point(index)}
+                    onClick={() => fold(row.parent)}
+                    className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-[3px] pr-3 pl-7 text-[12.5px] ${index === current ? 'bg-tint text-text' : 'text-muted'}`}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={`size-3.5 flex-none ${row.open ? '' : '-rotate-90'}`}>
+                      <path d="m4 6 4 4 4-4" />
+                    </svg>
+                    {row.count} worktrees
+                  </div>
+                ) : (
+                  <OfferRow offer={row.offer} selected={index === current} opening={busy === row.offer.path} onPoint={() => point(index)} onOpen={() => busy === null && void open(row.offer.path, labelOf(row.offer))} api={api} />
+                )}
               </Fragment>
             );
           })

@@ -23,6 +23,16 @@ export function Wait({ text, delay = waitDelayMs, className = '' }: WaitProps) {
   );
 }
 
+export function useLate(waitsFor: string | null, delay = waitDelayMs): boolean {
+  const [late, setLate] = useState<string | null>(null);
+  useEffect(() => {
+    if (waitsFor === null) return;
+    const timer = setTimeout(() => setLate(waitsFor), delay);
+    return () => clearTimeout(timer);
+  }, [waitsFor, delay]);
+  return waitsFor !== null && late === waitsFor;
+}
+
 export function useAnswerWait(answer: unknown, limitMs: number): { busy: boolean; late: boolean; start(): void } {
   const [state, setState] = useState({ busy: false, late: false });
   useEffect(() => setState((current) => (current.busy ? { busy: false, late: false } : current)), [answer]);

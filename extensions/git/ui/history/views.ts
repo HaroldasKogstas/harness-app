@@ -7,7 +7,7 @@ export type FileViewState =
 
 type Opened = Omit<Extract<FileViewState, { kind: 'blame' }>, 'id'> | Omit<Extract<FileViewState, { kind: 'history' }>, 'id'>;
 
-let current: FileViewState | null = null;
+let stack: readonly FileViewState[] = [];
 let serial = 0;
 const listeners = new Set<() => void>();
 
@@ -16,27 +16,33 @@ const tell = (): void => {
 };
 
 export function openFileView(view: Opened): void {
-  current = { ...view, id: ++serial } as FileViewState;
+  stack = [...stack, { ...view, id: ++serial } as FileViewState];
   tell();
 }
 
 export function closeFileView(): void {
-  if (current === null) return;
-  current = null;
+  if (stack.length === 0) return;
+  stack = stack.slice(0, -1);
+  tell();
+}
+
+export function closeFileViews(): void {
+  if (stack.length === 0) return;
+  stack = [];
   tell();
 }
 
 export function fileViewOpen(): boolean {
-  return current !== null;
+  return stack.length > 0;
 }
 
-export function useFileView(): FileViewState | null {
+export function useFileViews(): readonly FileViewState[] {
   return useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => current,
+    () => stack,
   );
 }
 

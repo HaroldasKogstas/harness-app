@@ -32,14 +32,18 @@ test('the Builds section lists a new build with no reload, and Roll back goes to
     await expect(rows.nth(1)).toContainText('Failed');
     await expect(settings.getByRole('region', { name: 'Last apply' })).toContainText('Build 2 failed: The engine server did not answer in time. Build 1 runs again.');
 
-    await settings.getByRole('button', { name: 'Roll back to build 1' }).click();
-    await expect(settings.getByRole('region', { name: 'Last apply' })).toContainText('Build 1 runs.');
+    await expect(settings.getByRole('button', { name: /^Roll back/ })).toHaveCount(0);
+    fs.renameSync(path.join(builds, '2'), path.join(builds, '3'));
+    fs.cpSync(path.join(builds, '1'), path.join(builds, '2'), { recursive: true });
+    fs.writeFileSync(path.join(builds, '2', 'build.json'), JSON.stringify({ ...info, number: 2 }));
+    fs.writeFileSync(path.join(builds, 'current.json'), JSON.stringify({ current: 1, lastGood: 2 }));
+    await settings.getByRole('button', { name: 'Roll back to build 2' }).click();
+    await expect(settings.getByRole('region', { name: 'Last apply' })).toContainText('Build 2 runs.', { timeout: 60000 });
     const applies = JSON.parse(fs.readFileSync(path.join(builds, 'applies.json'), 'utf8')) as { build: number; ok: boolean }[];
     expect(applies.map(({ build, ok }) => ({ build, ok }))).toEqual([
       { build: 2, ok: false },
-      { build: 1, ok: true },
+      { build: 2, ok: true },
     ]);
-    await expect(settings.getByRole('button', { name: 'Roll back to build 1' })).toBeEnabled();
     await page.screenshot({ path: path.join(repo, 'test-results', 'builds.png') });
   } finally {
     await harness?.close();

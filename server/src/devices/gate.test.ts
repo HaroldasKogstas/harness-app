@@ -1,5 +1,13 @@
 import { expect, test } from 'vitest';
-import { refusal } from './gate.ts';
+import { sharesFor } from '@harness/protocol/devices';
+import { outgoing, refusal } from './gate.ts';
+
+test('Admin mode never reaches another Device, also with each share on', () => {
+  const remote = { view: () => ({}) as never, shares: () => sharesFor('pc', {}, null) };
+  const sessions = { s1: { state: 'on' as const, since: 1 } };
+  expect(outgoing({ type: 'admin-mode', sessions }, remote, () => true)).toBeNull();
+  expect(outgoing({ type: 'snapshot', asks: {}, adminMode: sessions } as never, remote, () => true)).toHaveProperty('adminMode', {});
+});
 
 test('a refusal names the share with its label, and a thing that no share allows keeps its own text', () => {
   expect(refusal({ type: 'ext-watch', watch: 4, extension: 'git', data: 'repos' }, 'git', 'desk-pc')).toEqual([

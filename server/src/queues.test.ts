@@ -71,6 +71,19 @@ test('Enter during a Turn queues the Prompt and gives it to the Engine for after
   expect(rows()).toEqual([]);
 });
 
+test('a Prompt that a dead Engine held stays in the Queue: a tool-call end of the next Engine does not take it out, and it goes out at the end of the Turn', () => {
+  const { queues, log, rows, idle } = setup();
+  queues.add('s1', text('one'));
+  queues.ended('s1');
+
+  queues.edge('s1', 'tools');
+  expect(rows()).toEqual(['one']);
+  idle();
+  queues.edge('s1', 'end');
+  expect(rows()).toEqual([]);
+  expect(log).toEqual(['next one', 'send one']);
+});
+
 test('Edit, Remove, and a new order cancel the Prompts that the Engine holds, and the new order goes to the Engine again', () => {
   const { queues, log, rows } = setup();
   queues.add('s1', text('one'));

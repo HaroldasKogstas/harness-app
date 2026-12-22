@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react';
-import type { DiffControls, DiffFile, DiffViewProps, MenuEntry, z } from '@harness/extension-api';
-import { compareTextLoose } from '@harness/extension-api';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react';
+import type { DiffControls, DiffFile, DiffLine, DiffViewProps, MenuEntry, z } from '@harness/extension-api';
+import { compareTextLoose, linesOfHunks } from '@harness/extension-api';
 import type { BlobRef, ChangedFile, DiffSpec, FileDiff } from '../shared.ts';
 import type { GitUi, RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
@@ -141,10 +141,10 @@ export function DiffToolbar({ api, options, children }: { api: GitUi; options: D
     api.openMenu({ label: 'Context lines', at: { x: rect.left, y: rect.bottom }, groups: [contexts.map((value) => ({ id: `context-${value}`, label: `${value} lines`, checked: options.context === value, run: () => api.setSetting('diffContext', value) }))] });
   };
   return (
-    <div role="toolbar" aria-label="Diff options" className="flex h-8 min-w-0 flex-none items-center gap-0.5 border-b border-line px-1.5">
+    <div role="toolbar" aria-label="Diff options" className="@container flex min-h-8 min-w-0 flex-none flex-wrap items-center gap-0.5 border-b border-line px-1.5">
       <IconButton icon="up" label="Previous change (Ctrl+Up)" onClick={(event) => stepFrom(event.currentTarget, -1)} />
       <IconButton icon="down" label="Next change (Ctrl+Down)" onClick={(event) => stepFrom(event.currentTarget, 1)} />
-      <div className="flex min-w-0 flex-1 items-center justify-center px-2">{children}</div>
+      <div className="flex min-w-0 flex-1 basis-0 items-center justify-center px-2 @max-[280px]:invisible @max-[280px]:px-0">{children}</div>
       <IconButton icon="ignore-space" label="Ignore white space" on={options.ignoreWhitespace} onClick={() => api.setSetting('diffIgnoreWhitespace', !options.ignoreWhitespace)} />
       <IconButton icon="show-space" label="Show white space" on={options.showWhitespace} onClick={() => api.setSetting('diffShowWhitespace', !options.showWhitespace)} />
       <IconButton icon="wrap" label="Wrap lines" on={options.wrap} onClick={() => api.setSetting('diffWordWrap', !options.wrap)} />
@@ -164,12 +164,25 @@ function remember(key: string, diff: LoadedDiff): void {
   if (diffCache.size > 300) diffCache.delete(diffCache.keys().next().value as string);
 }
 
+let diffRound = 0;
+const diffRounds = new Set<() => void>();
+const onDiffRound = (listener: () => void): (() => void) => {
+  diffRounds.add(listener);
+  return () => diffRounds.delete(listener);
+};
+
+export function readDiffsAgain(): void {
+  diffRound++;
+  diffCache.clear();
+  for (const listener of diffRounds) listener();
+}
+
 export type DiffState = { diff: LoadedDiff | null; error: string | null };
 
 export function useFileDiff(api: GitUi, repo: string, spec: Spec, file: Changed, options: DiffOptions, version: number | string = 0, on = true): DiffState {
   const request = { repo, spec, path: file.path, ...(file.oldPath === null ? {} : { oldPath: file.oldPath }), context: options.context, ignoreWhitespace: options.ignoreWhitespace, entire: options.entire };
   const base = `${JSON.stringify(request)}|`;
-  const key = `${base}${version}`;
+  const key = `${base}${version}.${useSyncExternalStore(onDiffRound, () => diffRound)}`;
   const [state, setState] = useState<DiffState & { key: string }>(() => ({ key, diff: diffCache.get(key) ?? null, error: null }));
   useEffect(() => {
     if (!on) return;
@@ -235,6 +248,16 @@ export function useDiffKeys(): void {
 
 export const diffFileOf = (file: Changed, diff: LoadedDiff): DiffFile => ({ path: file.path, ...(file.oldPath === null ? {} : { oldPath: file.oldPath }), hunks: diff.hunks, binary: false, ...(diff.language === null ? {} : { language: diff.language }) });
 
+export const lineText = (lines: readonly DiffLine[]): string => lines.map((line) => line.text.replace(/\r$/, '')).join('\n');
+
+function copyLines(api: GitUi, line: DiffLine, chosen: readonly DiffLine[]): MenuEntry {
+  const text = window.getSelection()?.toString() ?? '';
+  const lines = chosen.some((item) => item.kind === line.kind && item.old === line.old && item.now === line.now) ? chosen : [line];
+  return { id: 'copy-lines', label: text !== '' ? 'Copy' : lines.length === 1 ? 'Copy the Line' : `Copy ${lines.length} Lines`, run: () => api.copy(text !== '' ? text : lineText(lines)) };
+}
+
+const stamped = (blob: Blob | null, stamp: string): Blob | null => (blob === null ? null : { ...blob, url: `${blob.url}&stamp=${encodeURIComponent(stamp)}` });
+
 export type LineActions = Pick<DiffViewProps, 'selection' | 'hunkActions'>;
 
 export function DiffBody({ api, file, diff, options, lineMenu, actions, source }: { api: GitUi; file: Changed; diff: LoadedDiff; options: DiffOptions; lineMenu?: LineMenu; actions?: LineActions; source?: { repo: string; spec: Spec } }) {
@@ -245,13 +268,15 @@ export function DiffBody({ api, file, diff, options, lineMenu, actions, source }
     bound.current = next === null ? null : host.current;
     if (next !== null && host.current !== null) diffHosts.set(host.current, next);
   }, []);
+  const picked = actions?.selection?.lines;
+  const chosenLines = useMemo(() => (picked === undefined || picked.size === 0 ? [] : linesOfHunks(diff.hunks).filter((_, index) => picked.has(index))), [diff, picked]);
   const notes = (
     <>
       {diff.mode !== null && <p className="px-3 py-1 font-mono text-[11.5px] text-muted">{`${diff.mode[0]} → ${diff.mode[1]}`}</p>}
       {diff.cut && <p className="px-3 py-1 text-[12px] text-red">The diff is cut. It shows the first 4 MiB.</p>}
     </>
   );
-  if (diff.kind === 'image') return <ImageDiff api={api} path={file.path} old={diff.old} now={diff.new} />;
+  if (diff.kind === 'image') return <ImageDiff api={api} path={file.path} old={stamped(diff.old, diff.stamp)} now={stamped(diff.new, diff.stamp)} />;
   if (diff.kind === 'binary') return <p data-testid="binary-row" className="px-3 py-2 font-mono text-[12px] text-muted">{`Binary file · ${blobsOf(diff)}`}</p>;
   if (diff.kind === 'lfs') return <p data-testid="lfs-row" className="px-3 py-2 font-mono text-[12px] text-muted">{lfsLine(diff)}{source !== undefined && <LfsDownload api={api} repo={source.repo} spec={source.spec} path={file.path} diff={diff} />}</p>;
   if (diff.kind === 'submodule') {
@@ -270,7 +295,7 @@ export function DiffBody({ api, file, diff, options, lineMenu, actions, source }
     return (
       <>
         {notes}
-        <p className="px-3 py-2 text-[12px] text-muted">{file.oldPath !== null ? 'Renamed with no change of the text' : diff.mode !== null ? 'Only the file mode changed' : 'No change of the text'}</p>
+        <p className="px-3 py-2 text-[12px] text-muted">{options.ignoreWhitespace && file.status === 'M' && diff.mode === null ? 'Only white space changed. "Ignore white space" is on.' : file.oldPath !== null ? 'Renamed with no change of the text' : diff.mode !== null ? 'Only the file mode changed' : file.status === '?' || file.status === 'A' ? 'The file is empty' : 'No change of the text'}</p>
       </>
     );
   }
@@ -286,7 +311,7 @@ export function DiffBody({ api, file, diff, options, lineMenu, actions, source }
         changeMarks={options.changeMarks}
         syntax={options.syntax}
         fontSize={options.fontSize}
-        {...(lineMenu === undefined ? {} : { onLineMenu: (line, at) => lineMenu(line.now ?? line.old, at) })}
+        {...(lineMenu === undefined ? {} : { onLineMenu: (line, at) => lineMenu(line.now ?? line.old, at, [[copyLines(api, line, chosenLines)]]) })}
         {...actions}
       />
     </div>
@@ -530,7 +555,7 @@ const CombinedRow = memo(function CombinedRow({ api, file, open, selected, diff,
         <FileName file={file} full />
         {badge}
         <LfsMark repo={diff.repo} path={file.path} />
-        {loaded !== null && loaded.kind === 'text' && <span className="flex-none font-mono text-[11px] text-faint">{`+${loaded.added} −${loaded.removed}`}</span>}
+        {loaded !== null && loaded.kind === 'text' && loaded.added + loaded.removed > 0 && <span className="flex-none font-mono text-[11px] text-faint">{`+${loaded.added} −${loaded.removed}`}</span>}
       </div>
       {open && (state.error !== null ? <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{state.error}</p> : loaded === null ? <api.Wait text="Loading the diff…" className="px-3 py-2" /> : diff.body !== undefined ? diff.body(file, loaded) : <DiffBody api={api} file={file} diff={loaded} options={diff.options} {...(lineMenu === undefined ? {} : { lineMenu })} source={{ repo: diff.repo, spec: diff.spec }} />)}
     </div>
@@ -574,7 +599,14 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
     const row = rows[index];
     if (row === undefined) return;
     setCursor(index);
-    if (row.kind !== 'file') return;
+    if (row.kind !== 'file') {
+      const first = files.find((file) => file.path.startsWith(`${row.path}/`));
+      if (onChoose === undefined || first === undefined) return;
+      const start = rows.findIndex((item) => item.kind === 'file' && item.file.path === anchor.current);
+      if (!keys.shift || start === -1) return pickFolder(index, row.path, keys);
+      const range = new Set(rows.slice(Math.min(start, index), Math.max(start, index) + 1).flatMap((item) => (item.kind === 'file' ? [item.file.path] : files.filter((file) => file.path.startsWith(`${item.path}/`)).map((file) => file.path))));
+      return onChoose([...range], first);
+    }
     if (onChoose === undefined) return onSelect(row.file);
     const from = rows.findIndex((item) => item.kind === 'file' && item.file.path === anchor.current);
     if (keys.shift && from !== -1) {
@@ -801,5 +833,21 @@ export function useFindCommand(box: { current: HTMLElement | null }, input: { cu
 }
 
 export function pathMenu(region: RegionProps, top: string, file: Changed, at: { x: number; y: number }, extra: MenuEntry[][] = [], line?: number | null): void {
-  region.api.openPathMenu(fullPath(top, file.path), { at, extra, ...(line == null ? {} : { line }) });
+  const { api } = region;
+  const path = fullPath(top, file.path);
+  api.openMenu({
+    label: 'Diff line',
+    at,
+    groups: [
+      ...extra,
+      [
+        { id: 'open-editor', label: line == null ? 'Open in Editor' : 'Open in Editor at This Line', run: () => api.openPath(path, { editor: true, ...(line == null ? {} : { line }) }) },
+        { id: 'show-in-explorer', label: 'Show in File Explorer', run: () => api.showInExplorer(path) },
+      ],
+      [
+        { id: 'copy-path', label: 'Copy Path', run: () => api.copy(file.path) },
+        { id: 'copy-full-path', label: 'Copy Full Path', run: () => api.copy(path) },
+      ],
+    ],
+  });
 }

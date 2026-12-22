@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { sortRows, type z } from '@harness/extension-api';
+import { dayWithYear, sortRows, type z } from '@harness/extension-api';
 import type { Stats } from '../../shared.ts';
 import type { GitUi } from '../Page.tsx';
 import { waitTexts } from '../dialog/texts.ts';
@@ -30,7 +30,7 @@ const dateValue = (time: number | null): string => {
 
 const timeOfDate = (value: string): number | null => (value === '' ? null : new Date(`${value}T00:00:00`).getTime());
 
-const counted = (count: number, one: string, many = `${one}s`): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+const counted = (count: number, one: string, many = `${one}s`): string => `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 
 function bucketOf(time: number, per: Per): number {
   const date = new Date(time);
@@ -46,9 +46,9 @@ function nextBucket(time: number, per: Per): number {
 }
 
 function bucketName(time: number, per: Per, long: boolean): string {
-  const date = new Date(time);
-  if (per === 'month') return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-  const text = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(long ? { year: 'numeric' } : {}) });
+  const full = dayWithYear(time);
+  if (per === 'month') return full.slice(full.indexOf(' ') + 1);
+  const text = long ? full : full.slice(0, full.lastIndexOf(' '));
   return per === 'week' && long ? `Week of ${text}` : text;
 }
 
@@ -136,7 +136,7 @@ function Authors({ api, result }: { api: GitUi; result: Result }) {
                 {row.name}
                 <span className="text-faint"> {row.email}</span>
               </td>
-              <td className="pr-3 tabular-nums">{row.commits.toLocaleString()}</td>
+              <td className="pr-3 tabular-nums">{row.commits.toLocaleString('en-US')}</td>
               <td>
                 <div className="flex items-center gap-2">
                   <div className="h-2 rounded-sm" style={{ width: `${(row.commits / most) * 80}%`, backgroundColor: 'var(--chart-1)' }} />

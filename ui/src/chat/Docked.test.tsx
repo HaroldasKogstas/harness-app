@@ -269,17 +269,17 @@ test('a question card and a plan card keep their state when they mount again, as
 
 test('with several cards, the first shows with "1 of N", and the arrows step through them', () => {
   const answers: [string, WaitAnswer][] = [];
-  const second: PermissionWait = { ...wait, id: 'toolu_2', target: 'git push --tags' };
+  const second: PermissionWait = { ...wait, id: 'toolu_2', target: 'git push --tags', input: { command: 'git push --tags' } };
   const { rerender } = render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
       <WaitCards waits={[wait, second]} project="demo" onAnswer={(id, answer) => answers.push([id, answer])} />
     </KeyMap>,
   );
 
-  expect(screen.getByTestId('card-steps').textContent).toBe('‹1 of 2›');
+  expect(screen.getByTestId('card-steps').textContent).toBe('‹Card 1 of 2›');
   expect(screen.getByRole('region', { name: 'Permission prompt' }).textContent).not.toContain('--tags');
   fireEvent.click(screen.getByRole('button', { name: 'Next card' }));
-  expect(screen.getByTestId('card-steps').textContent).toBe('‹2 of 2›');
+  expect(screen.getByTestId('card-steps').textContent).toBe('‹Card 2 of 2›');
   expect(screen.getByRole('region', { name: 'Permission prompt' }).textContent).toContain('git push --tags');
   fireEvent.click(screen.getByRole('option', { name: /Allow once/ }));
   expect(answers).toEqual([['toolu_2', 'once']]);
@@ -291,6 +291,24 @@ test('with several cards, the first shows with "1 of N", and the arrows step thr
   );
   expect(screen.queryByTestId('card-steps')).toBeNull();
   expect(screen.getByRole('region', { name: 'Permission prompt' }).textContent).toContain('git push');
+});
+
+test('the keys of the next card work at once when the card before it goes', () => {
+  const answers: [string, WaitAnswer][] = [];
+  const second: PermissionWait = { ...wait, id: 'toolu_2' };
+  const dock = (waits: PendingWait[]) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <DockedArea card={<WaitCards waits={waits} project="demo" onAnswer={(id, answer) => answers.push([id, answer])} />}>
+        <PromptBox draft={{ parts: [], cursor: 0 }} card running onSend={() => {}} onSave={() => {}} />
+      </DockedArea>
+    </KeyMap>
+  );
+  const { rerender } = render(dock([wait, second]));
+  press(screen.getByRole('textbox', { name: 'Prompt' }), 'Digit1', '1');
+  rerender(dock([second]));
+  press(screen.getByRole('textbox', { name: 'Prompt' }), 'Digit2', '2');
+
+  expect(answers).toEqual([['toolu_1', 'once'], ['toolu_2', 'session']]);
 });
 
 test('an MCP form docks in the card frame with one field for each form field, Send waits for the required fields, and Esc declines it', () => {

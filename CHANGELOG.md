@@ -2,6 +2,63 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.8.0 - 2026-12-22
+
+A long hunt for bugs and rough edges through the whole app, with some hundred fixes. This list names the ones that you notice.
+
+### New
+
+- One Project for the same git repo on each of your PCs, also when the folder differs. The menu of a Project merges it with another one or splits it by Device, and starts a Session on each PC that has it.
+- New Session on another PC from the New Session form: the Folder list shows the Projects of all your PCs with the icons of their Devices, and the Worktree list has a section for each Device. Your text, pictures, and files go along, and they come back when you change your mind. The Device icons next to New and Continue show or hide the Projects of a Device.
+- Admin mode: a shield button in the Prompt row gives the agent of one Session administrator rights. Windows asks you one time, and the agent then runs its administrator steps by itself. It can also read and press a dialog that its work opened. It never touches a sign-in, a password, or a payment. Settings > Admin mode shows a log of each command.
+- Scroll bars: pick Shown, On hover, or Hidden for each section of the window and for each column of the rail (Settings > Visuals > Scroll bars, or the menu of a column).
+- New models show in the model menu on each PC as soon as Claude Code announces them, before a new Harness knows them.
+- Subagents and new Sessions that you ask for by a family name, such as `/sub-min opus max`, start on the newest model of the family.
+- Each list with more than 10 options has a search field, for example the Folder list with your Projects. It shows the path of each Project.
+- The line "Claude asked you a question in an earlier Turn" has a close button, and Show goes to the question and marks it.
+- Undo for "Mark all as read" in the Inbox and for each Reset in Settings.
+
+### Changed
+
+- The Engine is Claude Code 2.1.355 (Agent SDK 0.3.355). Opus 5.6 and Sonnet 5.6 are the models behind `opus` and `sonnet`, and they have their prices.
+- Pictures: one bar at the bottom holds all buttons. The wheel moves the picture, Shift+wheel moves it sideways, and Ctrl+wheel zooms, about two times faster than before. Settings > Chat > Picture zoom speed changes the step. Previous and Next go through all pictures of a Prompt or a Turn.
+- A switch to a Tab shows its chat at once, at the place where you left it. Before, the chat was empty for about a quarter of a second.
+- A sent Prompt shows in the chat at once, with "Sending…" until Claude has it.
+- All live graphs of the window draw together, 30 times each second. With five subagents on a 120 Hz screen, the window takes less than half of the processor time.
+- The Session menu and the Tab menu are short: Fork, Open in, Copy, and Split and move are submenus.
+- Settings: sections in groups, one grid, a mark and a Reset for each changed row, a search that finds each section and each key, and real names for the Extensions.
+- Times and dates have one form in the whole app: 24 hours, and the day before the month.
+- Stats: Activity shows this month, this year, and the total next to today and this week. The page opens at once with its last numbers, the long lists show their top rows, and the activity map has months, days, and a key.
+- Search: each hit has the full width with the match in view, and a click opens the chat at that message.
+- Inbox: no Markdown marks in the rows, wide names, and one forecast for each Limit window.
+- Chat: one row for each agent that ends, with its name and its report. Each tool row says what the call did.
+- Git page: larger arrows on the toolbar, folders fold when a Project has more than five worktrees, and times in the form of the app.
+- Remote Tabs: the last 5 stay loaded, so you come back to the same place at once. They connect again by themselves when the other PC comes back, and they load the new page after an update of the other PC. The text has the same size as in a local Tab.
+- The rail, the Sidebar, and the panels start with their last sizes, and Modules no longer push each other while they load.
+
+### Fixed
+
+- The preview of a picture in a Prompt could switch between two slightly different pictures.
+- The list of argument values moved along with the cursor. Now each list belongs to its word and closes when you leave the word.
+- A Prompt that you sent while Claude worked went to Claude two times when the engine server restarted, for example at an update.
+- A Prompt got lost when its Engine ended or did not start. It stays in the Queue or comes back into the Draft. A double Enter starts only one Session.
+- Letters that you typed right after a click on a Tab or on a Session went nowhere, or into the Draft of the old Session.
+- After an update with a hidden window, the maximized window opened by itself.
+- One bad start of the Harness marked a good build as failed and went back to the build before.
+- Each Full restart waited 10 seconds for the link to another PC.
+- A page that cannot load shows what is wrong and what you can do, also when another program uses the port or the disk is full.
+- A Terminal: the last columns were under the scroll bar, a resize dropped lines, and a click on its Tab did not give it the keys. No hidden console program stays after its end.
+- Git page: "Stash and reapply" could apply or delete an older stash. "Stage all" staged files with conflict marks, and "Unstage all" ended a merge. The page now asks before it drops work of a merge or a commit.
+- Git page: an open diff follows its file, text that is not UTF-8 shows right, and the Details pane no longer goes blank between two commits.
+- "Always allow" had no effect in the next Session when Claude Code did not trust the folder. The Session now says so, with the way out.
+- The icon of a remote Tab still showed a running Session after the Session ended on the other PC. It now follows the other PC at once, as the row in the Sidebar does.
+- A click on a file in a remote window did nothing. It now opens the menu of the file, and Copy image and Save image work.
+- Phone: the rows of Search show their names and hits, the names in the Inbox are whole, the chat stays readable with the open keyboard and on its side, and the buttons are large enough for a thumb.
+- With two open permissions, an answer closed the wrong row in the Inbox.
+- An audio file showed no length and could not seek.
+- An SVG, BMP, AVIF, or HEIC picture made the Turn fail. It now goes as a file.
+- Many smaller faults in the Sidebar, the Tab groups, the dialogs, the Modules, the Devices page, and the phone layout.
+
 ## 0.7.1 - 2026-12-22
 
 ### Fixed

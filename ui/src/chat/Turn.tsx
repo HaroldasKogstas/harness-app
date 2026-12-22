@@ -5,12 +5,14 @@ import { formatDuration, formatTokens, modelName } from './format.ts';
 import { useFocusFold, useFold } from './folds.ts';
 import { Markdown } from './Markdown.tsx';
 import { Stamp } from './Stamp.tsx';
+import { PictureGroup } from './PictureGroup.tsx';
 import { TurnFiles } from './TurnFiles.tsx';
 import { TurnAgents } from './TurnAgents.tsx';
 import { ExtensionSlot } from '../extensions.tsx';
 import { ChatContext } from './context.ts';
 import { Question } from './Question.tsx';
-import { Child, Compaction, CopyButton, ForkHere, Hooks, Interrupt, Message, Notice, Report, Tasks, ToolCalls } from './rows.tsx';
+import { CopyButton } from './CopyButton.tsx';
+import { Child, Compaction, ForkHere, Hooks, Interrupt, Message, Notice, Report, Tasks, ToolCalls } from './rows.tsx';
 
 type Chip = { text: string; error?: boolean; title?: string };
 
@@ -32,7 +34,8 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
 
 function tokensChip(turn: ChatTurn, live: number | null): Chip | null {
   const facts = turn.workTokens;
-  const main = live === null ? (facts?.main ?? turn.outputTokens) : Math.max(live, facts?.main ?? 0);
+  if (live !== null) return facts?.subagents == null ? null : { text: `${formatTokens(facts.subagents)} tokens by subagents`, title: 'Output tokens of the subagents of the Turn. The line above the Prompt box counts the tokens of the main agent.' };
+  const main = facts?.main ?? turn.outputTokens;
   const subagents = facts?.subagents ?? null;
   if (main === null && subagents === null) return null;
   const parts = [
@@ -53,6 +56,7 @@ function chipsOf(turn: ChatTurn, live: number | null): Chip[] {
   const tokens = tokensChip(turn, live);
   if (tokens !== null) chips.push(tokens);
   if (counts.errors > 0) chips.push({ text: plural(counts.errors, 'error'), error: true });
+  if (counts.refused !== undefined) chips.push({ text: `${counts.refused} refused or stopped` });
   return chips;
 }
 
@@ -133,13 +137,12 @@ function WorkLine({ turn, live, overlay, open, setOpen }: { turn: ChatTurn; live
   const now = useNow(running);
   const agentsNow = useNow(turn.agents?.some((agent) => agent.state === 'running') === true);
   const call = running ? turn.work.findLast((item): item is ChatToolCall => item.kind === 'tool' && item.result === null && !item.error) : undefined;
-  const started = overlay?.startedAt ?? (turn.started === null ? null : Date.parse(turn.started));
   const waiting = running ? (overlay?.waiting ?? null) : null;
   const label =
     waiting !== null
       ? 'Waiting for you'
       : running
-        ? `Working${started === null ? '' : ` ${formatDuration(now - started)}`}`
+        ? 'Working'
         : turn.end === 'interrupt'
           ? 'Stopped by you'
           : `Worked${turn.ms === null ? '' : ` ${formatDuration(turn.ms)}`}`;
@@ -238,7 +241,7 @@ function Footer({ turn }: { turn: ChatTurn }) {
             <item.component sessionId={sessionId} turn={promptOf(turn)} changes={turn.changes ?? null} />
           </ExtensionSlot>
         ))}
-      <span className="flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <span className="flex flex-none gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
         <span data-testid="fork-place" className="contents">
           {turn.endLine !== undefined && <ForkHere start={{ kind: 'turn', uuid: turn.endLine }} label="Fork from here" />}
         </span>
@@ -258,6 +261,7 @@ export const Turn = memo(function Turn({ turn, live, overlay = null, inside }: {
   const reply = streamed === '' ? note : streamed;
   const inView = open ? [] : turn.work.filter((item): item is ChatNote | ChatQuestion => (item.kind === 'note' && item.forYou === true) || item.kind === 'question');
   return (
+    <PictureGroup>
     <article data-testid="turn" data-reply-kind={turn.replyKind} className="group flex min-w-0 flex-col gap-2.5">
       <WorkLine turn={turn} live={live} overlay={live ? overlay : null} open={open} setOpen={setOpen} />
       {inView.map((item) =>
@@ -278,5 +282,6 @@ export const Turn = memo(function Turn({ turn, live, overlay = null, inside }: {
       {turn.files !== undefined && <TurnFiles files={turn.files} />}
       {(turn.end === 'reply' || (turn.end !== null && turn.reply !== '')) && <Footer turn={turn} />}
     </article>
+    </PictureGroup>
   );
 });

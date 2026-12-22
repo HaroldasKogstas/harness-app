@@ -3,7 +3,7 @@ import type { Away, ClaudeAsk, ContextDetail, CoreServices, Programs, PromptReco
 import type { Context } from './context.ts';
 import type { SentPrompts } from './sent-prompts.ts';
 import type { CoreSessionList } from './sessions/session-list.ts';
-import { readSession } from './transcript/reader.ts';
+import { emptySession, missingFile, readSession } from './transcript/reader.ts';
 import { fileSides, rewindPreview, sessionChanges } from './diffs/changes.ts';
 import type { DiffSide } from './diffs/rider-diff.ts';
 import { diskFile } from './diffs/disk.ts';
@@ -17,15 +17,21 @@ import { createAgentSearch } from './agent-search.ts';
 import { moveToRecycleBin, type RecycleBinHelper } from './recycle-bin.ts';
 import type { TranscriptWatcher } from './transcript/watcher.ts';
 import type { LimitReadings } from './usage/limits.ts';
+import type { UsageReader } from './usage/usage-reader.ts';
 import type { UsageRecord } from './usage/usage-record.ts';
 
 export type StatsServices = {
+  reads?: Pick<UsageReader, 'sums' | 'wordSums' | 'stats' | 'heatmap' | 'ranks'>;
   usage: Pick<UsageRecord, 'totals' | 'sums' | 'wordSums' | 'stats' | 'heatmap' | 'ranks' | 'partialBefore' | 'progress' | 'onChange'>;
   limits: Pick<LimitReadings, 'latest' | 'subscribe' | 'failedAt' | 'subscribeRun'>;
   pageStates: PageStates;
   hits: { list(): LimitHitView[]; subscribe(listener: (event: LimitHitEvent) => void): () => void };
   context: Pick<Context, 'get' | 'subscribe'>;
 };
+
+const missingWaitMs = 200;
+
+const missingLimitMs = 3000;
 
 const noSearch: Search = { list: async (request) => ({ results: [], total: 0, resultProjects: 0, part: request.part, projects: [] }), progress: () => ({ building: false, done: 0, total: 0 }), subscribe: () => () => {}, onChange: () => () => {} };
 
@@ -71,11 +77,24 @@ export function createCoreServices(
   stats: StatsServices,
   seen: { away: Away; marks: Marks; rewindPoint?: (sessionId: string) => string | undefined; search?: Search; prompts?: PromptRecords; sessionFiles?: CoreServices['sessionFiles']; deletes?: CoreServices['deletes']; place?: SessionPlace; mcp?: McpServers; tasks?: BackgroundTasks; contextDetail?: (sessionId: string) => Promise<ContextDetail | null>; worktrees?: Worktrees; harnessData?: HarnessData; folderSizes?: FolderSizes; imports?: CoreServices['imports']; liveEvents?: LiveEvents; output?: OutputEvents; recycleBin?: RecycleBin; programs?: Programs; claude?: ClaudeAsk; agentSearch?: CoreServices['agentSearch']; riderDiff?: (name: string, left: DiffSide, right: DiffSide) => Promise<string | null>; elsewhere?: CoreServices['elsewhere']; claudeFolder?: string; builtInSounds?: string; operations?: Operations; system?: SystemStats; peerAlerts?: PeerAlerts },
 ): CoreServices {
+  const usage = stats.reads ?? stats.usage;
   const { locks, ...operations } = seen.operations ?? createOperations();
-  const read: CoreServices['transcripts']['readSession'] = (file, options) => {
+  const read: CoreServices['transcripts']['readSession'] = async (file, options) => {
     const sessionId = path.basename(file, '.jsonl');
-    const rewindPoint = seen.rewindPoint?.(sessionId);
-    return readSession(file, { olderFiles: sessions.olderFiles(sessionId), ...(rewindPoint === undefined ? {} : { rewindPoint }), ...options, sentPrompts: sentPrompts.of(sessionId) });
+    const from = (place: string) => {
+      const rewindPoint = seen.rewindPoint?.(sessionId);
+      return readSession(place, { olderFiles: sessions.olderFiles(sessionId), ...(rewindPoint === undefined ? {} : { rewindPoint }), ...options, sentPrompts: sentPrompts.of(sessionId) });
+    };
+    for (let tries = 0; ; tries++) {
+      const place = sessions.get(sessionId)?.file ?? file;
+      try {
+        return await from(tries === 0 ? file : place);
+      } catch (error) {
+        if (!missingFile(error)) throw error;
+        if (tries * missingWaitMs >= missingLimitMs || sessions.get(sessionId) === undefined) return emptySession(file);
+        if (place === file || tries > 0) await new Promise((resolve) => setTimeout(resolve, missingWaitMs));
+      }
+    }
   };
   return {
     transcripts: { readSession: read, subscribe: watcher.subscribe },
@@ -118,11 +137,11 @@ export function createCoreServices(
     harnessEvents: { list: harnessEvents.list, subscribe: harnessEvents.subscribe },
     usage: {
       totals: async (sessionId) => stats.usage.totals(sessionId),
-      sums: async (query) => stats.usage.sums(query),
-      wordSums: async (query) => stats.usage.wordSums(query),
-      stats: async (range) => stats.usage.stats(range),
-      heatmap: async () => stats.usage.heatmap(),
-      ranks: async () => stats.usage.ranks(),
+      sums: async (query) => usage.sums(query),
+      wordSums: async (query) => usage.wordSums(query),
+      stats: async (range) => usage.stats(range),
+      heatmap: async () => usage.heatmap(),
+      ranks: async () => usage.ranks(),
       partialBefore: async () => stats.usage.partialBefore(),
       progress: async () => stats.usage.progress(),
       subscribe: (listener) => stats.usage.onChange(listener),

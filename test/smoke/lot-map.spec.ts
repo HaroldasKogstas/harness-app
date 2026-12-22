@@ -69,7 +69,7 @@ test('the Map rail part shows the stations and the feed of a Session, and a new 
     await expect(map.getByTestId('map-core-name')).toHaveText('Sonnet 4.5');
     const feed = map.getByRole('list', { name: 'Feed' });
     await expect(feed).toContainText('Start the server');
-    await expect(feed).toContainText('sonnet 4.5');
+    await expect(feed).toContainText('Sonnet 4.5');
     await expect(map.locator('[data-station="shell"]')).toHaveAttribute('data-faults', '1');
 
     second = 118;

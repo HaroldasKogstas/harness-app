@@ -34,6 +34,13 @@ const oneMillion = 1_000_000;
 
 const baseModel = (model: string): string => model.replace(/\[[^\]]*\]$/, '');
 
+const families = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/;
+
+function nameOf(model: string): string {
+  const [, family = '', major, minor] = families.exec(model) ?? [];
+  return family === '' ? model : `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? '' : `.${minor}`}`;
+}
+
 const count = (value: unknown): number => (typeof value === 'number' ? value : 0);
 
 const promptOf = (usage: Readonly<Record<string, unknown>>): number => count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens);
@@ -109,7 +116,7 @@ export function openContext({ db, readSession, fileOf, launchOf }: Options): Con
       const point = own ?? (pointRow === undefined || pointRow.window !== window ? null : (pointRow.point ?? window));
       return {
         model,
-        modelName: model === null ? null : (modelFacts(baseModel(model))?.name ?? model),
+        modelName: model === null ? null : (modelFacts(baseModel(model))?.name ?? nameOf(baseModel(model))),
         effort: chosen.effort ?? reply?.effort ?? null,
         fast: launch === null ? usage.speed === 'fast' : launch.fastMode,
         length,

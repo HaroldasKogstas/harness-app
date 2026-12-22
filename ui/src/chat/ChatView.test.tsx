@@ -105,7 +105,7 @@ test('the chat view shows the Project and the branch in the chat header with a r
   send('s1', { header, rows, order: rows.map((row) => row.id) });
 
   const chatHeader = screen.getByTestId('chat-header');
-  expect(chatHeader.textContent).toBe('demo/feature/chat-viewNormalThinkingVerbose');
+  expect(chatHeader.textContent).toBe('demo/feature/chat-viewNormalNormalThinkingVerbose');
   expect(within(chatHeader).getByTestId('chat-header-items')).toBeDefined();
   expect(screen.getByTestId('first-row').textContent).toBe('Session start · Fri 2 Oct 12:40 · started in the CLI (2.1.286)');
   expect(screen.getAllByTestId('prompt-text').map((prompt) => prompt.textContent)).toEqual(['Find the slow test.', 'Thanks.']);
@@ -318,7 +318,7 @@ test('the switch and Ctrl+O change the Transcript view of the Session, and the P
   fireEvent.click(screen.getByRole('button', { name: 'Verbose' }));
   fireEvent.keyDown(screen.getByTestId('chat-scroll'), { key: 'o', code: 'KeyO', ctrlKey: true });
 
-  expect(views).toEqual(['verbose', 'verbose']);
+  expect(views).toEqual(['verbose', 'normal']);
   expect(screen.getByTestId('chat-scroll').firstElementChild?.className).toContain('max-w-none');
 });
 
@@ -399,6 +399,16 @@ test('the Activity line sits under the Task list card and above the Prompt box w
   expect(screen.queryByTestId('activity-line')).toBeNull();
 });
 
+test('a Turn whose Engine ended before its end shows no Activity line and no running work', () => {
+  const { link, send } = fakeLink();
+  const cutTurn = turn('turn-p3', '', { work: [], end: null, model: null, finished: null, started: '2026-11-01T09:59:00.000Z' });
+  const view = render(<ChatView link={link} sessionId="s1" footer={<div />} />);
+  send('s1', { header, rows: [...rows, cutTurn], order: [...rows.map((row) => row.id), 'turn-p3'] });
+  expect(screen.queryByTestId('activity-line')).not.toBeNull();
+  view.rerender(<ChatView link={link} sessionId="s1" footer={<div />} cut />);
+  expect(screen.queryByTestId('activity-line')).toBeNull();
+});
+
 test('the chat view shows a wait while the Session opens, and a jump shows a wait until the answer comes', async () => {
   const posted: ClientMessage[] = [];
   const link = createChatLink((message) => posted.push(message));
@@ -466,8 +476,10 @@ test('a jump from one chat view goes only to that view when two views show the s
   );
   const chats = posted.flatMap((message) => (message.type === 'chat-open' ? [message.chat] : []));
   expect(chats).toHaveLength(2);
-  for (const chat of chats) act(() => link.receive({ type: 'chat', chat, header, rows, order: rows.map((row) => row.id), live: null, focus: null, view: 'normal', width: 'text', asked: 'p2' }));
+  for (const chat of chats) act(() => link.receive({ type: 'chat', chat, header, rows, order: rows.map((row) => row.id), live: null, focus: null, view: 'normal', width: 'text', asked: { target: 'reply:p2', lines: ['Which one?'] } }));
   fireEvent.click(within(screen.getByTestId('left')).getByRole('button', { name: 'Show' }));
-  expect(posted.filter((message) => message.type === 'chat-jump')).toEqual([{ type: 'chat-jump', chat: chats[0], target: 'p2' }]);
+  expect(posted.filter((message) => message.type === 'chat-jump')).toEqual([{ type: 'chat-jump', chat: chats[0], target: 'reply:p2' }]);
   expect(within(screen.getByTestId('right')).queryByText('Going to the message…')).toBeNull();
+  fireEvent.click(within(within(screen.getByTestId('left')).getByTestId('open-question')).getByRole('button', { name: 'Close' }));
+  expect(posted.at(-1)).toEqual({ type: 'chat-ask-close', sessionId: 's1', target: 'reply:p2' });
 });

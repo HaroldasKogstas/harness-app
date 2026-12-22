@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { compareTextLoose } from '@harness/protocol/list-sort';
+import { day as dayOf } from '@harness/protocol/when';
 import { Switch } from '../controls.tsx';
 import { Dialog } from '../Dialog.tsx';
 import { Icon } from '../icons.tsx';
@@ -27,7 +28,7 @@ export function seenText(time: number | null, now: number): string {
   if (ago < hour) return `Seen ${Math.floor(ago / minute)} min ago`;
   if (ago < day) return `Seen ${Math.floor(ago / hour)} h ago`;
   if (ago < 30 * day) return `Seen ${Math.floor(ago / day)} d ago`;
-  return `Seen ${new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
+  return `Seen ${dayOf(time)}`;
 }
 
 export const kindName = (kind: DeviceKind): string => (kind === 'phone' ? 'Phone' : 'PC');
@@ -251,13 +252,15 @@ function RemoveDialog({ device, onRemove, onClose }: { device: DeviceView; onRem
   );
 }
 
+const justLeft = (lastSeen: number | null): boolean => lastSeen !== null && Date.now() - lastSeen < 10 * second;
+
 function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, copy, onFiles }: { device: DeviceView; shares: Shares; now: number; linkOn: boolean; away: string | null; opens: boolean; send: DeviceSend; request: DeviceRequest; copy?: SettingsCopy; onFiles?(device: string): void }) {
   const [sharesOpen, setSharesOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const pending = device.state === 'pending';
   const update = (change: { icon?: string; color?: string | null; shares?: Shares | null }): Promise<void> => request((id) => ({ type: 'device-update', id, deviceId: device.deviceId, ...change }));
   const changed = differing(device.custom).length;
-  const facts = [device.version === null ? null : `v${device.version}`, device.kind === 'pc' ? `${device.sessions} ${device.sessions === 1 ? 'Session' : 'Sessions'}` : null, `paired ${new Date(device.addedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`].filter((fact) => fact !== null);
+  const facts = [device.version === null ? null : `v${device.version}`, device.kind === 'pc' ? `${device.sessions} ${device.sessions === 1 ? 'Session' : 'Sessions'}` : null, `paired ${dayOf(device.addedAt)}`].filter((fact) => fact !== null);
   return (
     <article aria-label={device.name} data-testid="device-card" data-device={device.deviceId} className={`pane flex flex-col gap-3 p-3.5 ${pending ? 'edge' : ''} ${!device.online && !pending ? 'opacity-90' : ''}`}>
       <div className="flex items-start gap-3">
@@ -272,7 +275,7 @@ function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, c
         </div>
       </div>
       {pending && device.addedBy !== null && away === null && <p className="text-[12px] text-muted">Your Device {device.addedBy} paired it. It has no access until you approve it here.</p>}
-      {!pending && !device.online && linkOn && <p className="text-[12px] text-faint">{!device.trustsThis ? distrustText(device.name) : device.kind === 'phone' ? 'The Harness app on it is not connected now. The app can be closed, the phone can be off, or the Tailscale app on it is not connected.' : 'It does not answer. It can be off. A VPN program on that PC can also block Tailscale.'}</p>}
+      {!pending && !device.online && linkOn && !(device.trustsThis && justLeft(device.lastSeen)) && <p className="text-[12px] text-faint">{!device.trustsThis ? distrustText(device.name) : device.kind === 'phone' ? 'The Harness app on it is not connected now. The app can be closed, the phone can be off, or the Tailscale app on it is not connected.' : 'It does not answer. It can be off. A VPN program on that PC can also block Tailscale.'}</p>}
       {pending && away !== null && <LocalOnly device={away} />}
       <div className="flex flex-wrap items-center gap-1.5">
         {pending && away !== null ? null : pending ? (
@@ -301,7 +304,7 @@ function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, c
             <Icon name="down" className={`size-3 ${sharesOpen ? 'rotate-180' : ''}`} />
           </button>
         )}
-        {!pending && away === null && device.kind === 'pc' && copy !== undefined && <CopySettingsButton device={device} copy={copy} />}
+        {!pending && away === null && device.kind === 'pc' && copy !== undefined && <CopySettingsButton short device={device} copy={copy} />}
         <span className="flex-1" />
         <button type="button" onClick={() => setRemoving(true)} className="btn btn-plain h-[30px] px-2.5 text-faint hover:text-red">
           Remove
@@ -336,6 +339,20 @@ function Offer({ view, send, request, now }: { view: DevicesView; send: DeviceSe
       </div>
     );
   const left = Math.max(0, offer.expires - now);
+  if (left === 0)
+    return (
+      <div data-testid="pairing-offer" className="flex flex-col items-start gap-3">
+        <p className="text-muted">The pairing code has expired.</p>
+        <div className="flex flex-wrap gap-2">
+          <BusyButton className="btn btn-secondary" disabled={!linkOn} busyText="Making a code…" onClick={() => request((id) => ({ type: 'device-pair-offer', id, kind: offer.kind }))}>
+            Make a new code
+          </BusyButton>
+          <button type="button" className="btn btn-plain" onClick={() => send({ type: 'device-pair-cancel' })}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
   const time = `${Math.floor(left / minute)}:${String(Math.floor((left % minute) / second)).padStart(2, '0')}`;
   return (
     <div data-testid="pairing-offer" className="flex flex-wrap items-start gap-5">
@@ -346,7 +363,7 @@ function Offer({ view, send, request, now }: { view: DevicesView; send: DeviceSe
           {offer.code}
         </span>
         <span className="text-[12px] text-muted">
-          {left === 0 ? 'The code has expired.' : <>Holds for <span className="font-mono text-text">{time}</span>, for one Device.</>}
+          Holds for <span className="font-mono text-text">{time}</span>, for one Device.
         </span>
         {offer.kind === 'phone' ? (
           <p className="text-[12px] text-muted">
@@ -474,14 +491,14 @@ export function DevicesPage({ state, shares, ownColor, send, request, onSettings
           {shown.length === 0 ? (
             <p className="text-muted">No Device is paired yet. Show a pairing code below, or join a PC of your tailnet.</p>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(330px,1fr))] items-start gap-3">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(330px,100%),1fr))] items-start gap-3">
               {shown.map((device) => (
                 <DeviceCard key={device.deviceId} device={device} shares={shares} now={slow} linkOn={linkOn} away={away} opens={state.remote === null || (state.remote.via === null && state.remote.viewer !== device.deviceId)} send={send} request={request} copy={copy} onFiles={onFiles} />
               ))}
             </div>
           )}
         </Section>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(380px,1fr))] gap-6">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-6">
           <Section title="Add a Device">
             <div className="pane p-4">
               {away === null ? <Offer view={view} send={send} request={request} now={now} /> : <LocalOnly device={away} />}

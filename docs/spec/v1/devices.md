@@ -88,6 +88,7 @@ An upgrade gets the Host, Origin, and Owner checks first, then its route and its
 | `POST /device/files/upload/<job ID>` | A signed stream, a phone only | The content of a file of the phone |
 | `GET /device/files/download/<job ID>` | Signed, a phone only | The content of a file of this PC for the phone |
 | `POST /device/search` | Signed | A search in the Sessions of this PC ([Search across Devices](search-and-stats.md#search-across-devices)) |
+| `POST /device/places` | Signed | The branch of a Project folder, its worktrees, and their branches ([New Session on another PC](window.md#new-session-on-another-pc)). It needs the shares `sessions` and `control`. The folder must be a Project of the Session list of this PC, else 404. The git runner reads the list. |
 | `GET /device/settings` | Signed | The settings for a copy to another PC ([Copy settings from another PC](settings-and-keys.md#copy-settings-from-another-pc)) |
 | The UI, `/ws/<name>`, and the media routes | Remote session | [What a remote session gets](#what-a-remote-session-gets) |
 
@@ -303,7 +304,7 @@ A phone pairs with one PC. The other PCs of the user learn the phone from that P
 - **Before the handler:** the device listener checks each client message of a remote socket against the table, with the shares in effect at that moment. It checks each route the same way.
 - **Out:** each server message passes `serverAccess`. The snapshot of a remote window has empty values for what is off, and `remote: {device, viewer, shares}`, so the UI hides what is off.
 - **Refused:** the message gets `remote-refused {kind, share, text}`. The text names the share with its label: "<name of the home Device> does not share Git with this Device." A message that no share allows gets "This needs the Harness window on <name of the home Device>." A call or a watch of an Extension also gets its error, so the UI does not wait. The socket stays.
-- **Never from a remote window:** the share switches, the device link switch, and pairing; the actions that open a program or a window on the PC (Explorer, Rider, a merge tool); `attach-path`; windows and presets; builds and updates; Quit and shutdown; the sign-in dialogs; the settings keys that the first question makes `never`; and a program, a path, or a folder in the [Extension settings](#extension-settings).
+- **Never from a remote window:** the share switches, the device link switch, and pairing; the actions that open a program or a window on the PC (Explorer, Rider, a merge tool); `attach-path`; windows and presets; builds and updates; Quit and shutdown; the sign-in dialogs; [Admin mode](session-view.md#admin-mode) and its log; the settings keys that the first question makes `never`; and a program, a path, or a folder in the [Extension settings](#extension-settings).
 - **Tabs:** a message that names a Tab must name a Tab of its own window.
 
 ### Three questions

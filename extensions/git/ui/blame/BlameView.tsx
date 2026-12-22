@@ -7,7 +7,7 @@ import { commitDate, showCommit } from '../CommitList.tsx';
 import { closeLargeView } from '../Details.tsx';
 import { useDiffOptions } from '../FileList.tsx';
 import { AgeMark, ReadState, selectedLines, TimeLine, ViewHeader } from '../history/parts.tsx';
-import { baseOf, closeFileView, openFileView, timeRange, useJob } from '../history/views.ts';
+import { baseOf, closeFileView, closeFileViews, openFileView, timeRange, useJob } from '../history/views.ts';
 
 type Band = z.infer<typeof BlameBand>;
 type Step = { rev: string; path: string };
@@ -67,7 +67,7 @@ export function BlameView({ region, path, rev }: { region: RegionProps; path: st
   const go = (next: Step): void => setTrail((current) => ({ steps: [...current.steps.slice(0, current.at + 1), next], at: current.at + 1 }));
   const move = (by: 1 | -1): void => setTrail((current) => ({ ...current, at: Math.max(0, Math.min(current.steps.length - 1, current.at + by)) }));
   const showInList = (sha: string): void => {
-    closeFileView();
+    closeFileViews();
     closeLargeView();
     showCommit(region, sha);
   };

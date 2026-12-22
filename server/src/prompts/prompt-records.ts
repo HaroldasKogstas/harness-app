@@ -56,7 +56,10 @@ export function createPromptRecords(options: PromptRecordsOptions): PromptRecord
 
   const load = (): Promise<void> =>
     (loaded ??= (async () => {
-      const rows = await options.index.prompts(null);
+      const rows = await options.index.prompts(null).catch((error: unknown) => {
+        loaded = null;
+        throw error;
+      });
       if (rows === null) loaded = null;
       else texts = grouped(rows);
     })());
@@ -86,7 +89,7 @@ export function createPromptRecords(options: PromptRecordsOptions): PromptRecord
       chain = chain.then(flush, flush);
     }, options.waitMs ?? 500).unref();
   });
-  void load();
+  void load().catch(() => {});
 
   return {
     async list() {

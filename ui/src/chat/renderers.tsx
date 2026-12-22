@@ -29,12 +29,12 @@ type Toggle = { open: boolean; onToggle(): void };
 const noDetail: ToolDetail = { input: {}, result: null, error: false, meta: null, files: [] };
 
 export function useRenderers(call: ChatToolCall) {
-  const { renderers = [], detail, sessionId } = useContext(ChatContext);
+  const { renderers = [], detail, known, sessionId } = useContext(ChatContext);
   const view = viewOf(call);
   const mine = renderers.filter((renderer) => rendersTool(renderer, call.name) && (renderer.when?.(view) ?? true));
-  const [shown, setShown] = useState<ToolDetail | null>(null);
-  const [answered, setAnswered] = useState(false);
-  const asked = useRef<string | null>(null);
+  const [shown, setShown] = useState<ToolDetail | null>(() => (call.result === null ? null : (known?.detail(call.id) ?? null)));
+  const [answered, setAnswered] = useState(shown !== null);
+  const asked = useRef<string | null>(shown === null ? null : `${call.id}\n${call.result ?? ''}`);
   const wanted = mine.some((renderer) => renderer.detail !== false) && detail !== undefined && sessionId !== undefined;
   useEffect(() => {
     const ask = `${call.id}\n${call.result ?? ''}`;

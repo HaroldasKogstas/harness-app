@@ -128,19 +128,30 @@ test('the other stats come from the usage record of the core, for the range of t
   expect(core.usage.stats).toHaveBeenCalledWith({ from: 100, to: 400 });
 });
 
-test('the summary gives the Usage and the Cost of today and of this week, from Monday, and the heatmap, and changes with the usage record', async () => {
+test('the summary gives the Usage and the Cost of today, this week from Monday, this month, this year, and all time, and the heatmap, and reads the days before today one time in 10 minutes', async () => {
   const { core, usageListeners } = fakeCore();
   const changed = vi.fn();
   const half = await definition.setup({ name: 'stats', core, store: noStore, settings: { get: () => undefined as never, subscribe: () => () => {} }, changed });
   vi.useFakeTimers({ now: new Date(2026, 10, 4, 15, 0), toFake: ['Date'] });
   try {
-    vi.mocked(core.usage.sums).mockImplementation(async (query) => ({ ...sums, buckets: [{ start: query.from, stack: 'claude-opus-5-5', tokens: query.from === new Date(2026, 10, 4).getTime() ? 40 : 300, cost: query.from === new Date(2026, 10, 4).getTime() ? 0.4 : 3 }] }));
+    const days = [new Date(2025, 11, 31), new Date(2026, 0, 1), new Date(2026, 10, 1), new Date(2026, 10, 2), new Date(2026, 10, 4)].map((day, index) => ({ start: day.getTime(), stack: 'claude-opus-5-5', tokens: 10 ** index, cost: index }));
+    vi.mocked(core.usage.sums).mockImplementation(async (query) => ({ ...sums, buckets: days.filter((day) => day.start >= query.from && day.start < query.to) }));
+    core.usage.progress = async () => ({ filling: false, done: 5, total: 5 });
+    const summary = {
+      today: { tokens: 10_000, cost: 4 },
+      week: { tokens: 11_000, cost: 7 },
+      month: { tokens: 11_100, cost: 9 },
+      year: { tokens: 11_110, cost: 10 },
+      total: { tokens: 11_111, cost: 10 },
+      heatmap: [{ day: 1, tokens: 7 }],
+    };
 
-    expect(await half.data.summary()).toEqual({ today: { tokens: 40, cost: 0.4 }, week: { tokens: 300, cost: 3 }, heatmap: [{ day: 1, tokens: 7 }] });
-    expect(vi.mocked(core.usage.sums).mock.calls.map(([query]) => [new Date(query.from).toDateString(), new Date(query.to).toDateString()])).toEqual([
-      [new Date(2026, 10, 4).toDateString(), new Date(2026, 10, 5).toDateString()],
-      [new Date(2026, 10, 2).toDateString(), new Date(2026, 10, 5).toDateString()],
-    ]);
+    expect(await half.data.summary()).toEqual(summary);
+    expect(await half.data.summary()).toEqual(summary);
+    vi.setSystemTime(new Date(2026, 10, 4, 15, 11));
+    expect(await half.data.summary()).toEqual(summary);
+    const today = new Date(2026, 10, 4).getTime();
+    expect(vi.mocked(core.usage.sums).mock.calls.map(([query]) => (query.from === 0 && query.to === today ? 'past' : query.from === today && query.to === new Date(2026, 10, 5).getTime() ? 'today' : 'other'))).toEqual(['past', 'today', 'today', 'past', 'today']);
     expect(core.usage.stats).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();

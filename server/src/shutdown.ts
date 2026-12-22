@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { GitOperationView } from '@harness/extension-api';
 import type { ShutdownState } from '@harness/protocol';
 import type { PipeMessage } from '@harness/protocol/pipe';
+import { callEach } from './listeners.ts';
 
 export type { ShutdownState };
 
@@ -48,7 +49,7 @@ export function createShutdown(options: { engines: ShutdownEngines; toHost(messa
     return { kind: wait.kind, busy: wait.busy, ...(commands.length === 0 ? {} : { commands }) };
   };
   const emit = (): void => {
-    for (const listener of listeners) listener(state());
+    callEach(listeners, [state()]);
   };
   const finish = (): void => {
     if (wait === null || wait.done) return;
@@ -92,12 +93,13 @@ export function createShutdown(options: { engines: ShutdownEngines; toHost(messa
       timer = setInterval(check, recheckMs);
       timer.unref?.();
       check();
-      void options.commands?.().then((commands) => {
+      const took = (commands: Commands): void => {
         if (wait !== started) return;
         started.commands = commands;
         emit();
         check();
-      });
+      };
+      void options.commands?.().then(took, () => took([]));
     },
     now: finish,
     cancel() {

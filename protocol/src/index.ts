@@ -3,7 +3,7 @@ import { AppIcon } from './app-icons.ts';
 import type { BuildsView } from './builds.ts';
 import type { ChatUpdate, FindHit, ToolDetail } from './chat.ts';
 import { Draft, DraftPart, draftText, type FilePart } from './draft.ts';
-import type { DeletePlan, DeleteResult, Elsewhere, KeepGoingView, ListedSession, MarksView, ProjectGroup, ProjectView, RewindTarget, RegistryProcess, SessionListEvent, SessionState, SessionStateEvent } from './sessions.ts';
+import type { DeletePlan, DeleteResult, Elsewhere, KeepGoingView, AdminView, ListedSession, MarksView, ProjectGroup, ProjectView, RewindTarget, RegistryProcess, SessionListEvent, SessionState, SessionStateEvent } from './sessions.ts';
 import { pageKeys, TranscriptView, ZoomStep, type PageSettings, type Zoom } from './settings.ts';
 import { effortLevels, ForkStart, LaunchChange, ProjectSettings, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type ModelList, type SessionFacts, type WorktreeRow } from './launch.ts';
 import { TabPage, type TabsState, type WindowInfo, type WindowPreset } from './tabs.ts';
@@ -20,7 +20,8 @@ import type { ExplorerRequest } from './programs.ts';
 import type { WordCounts } from './usage.ts';
 import { DialogKind, type TerminalsState } from './terminals.ts';
 import { railColumnLimit, Shell } from './settings.ts';
-import { deviceClientMessages, type DeviceServerMessage, type RemoteWindowView } from './devices.ts';
+import { deviceClientMessages, DeviceId, RemoteFolder, type DeviceServerMessage, type RemoteWindowView } from './devices.ts';
+import type { ProjectJoin } from './project-join.ts';
 import { settingsCopyClientMessages, type SettingsCopyServerMessage } from './settings-copy.ts';
 import { phoneFilesClientMessages, type PhoneFilesServerMessage } from './phone-files.ts';
 
@@ -42,7 +43,7 @@ export type SessionView = {
   mode?: string;
 };
 
-export type QueueRow = { uuid: string; text: string; later: boolean };
+export type QueueRow = { uuid: string; text: string; later: boolean; files?: string };
 
 export type ShellRow = { id: string; command: string; folder: string; time: string; output: string; error: boolean };
 
@@ -81,6 +82,7 @@ export type ServerMessage =
       spellCheck: boolean;
       projectViews: Record<string, ProjectView>;
       projectGroups?: ProjectGroup[];
+      projectJoins?: ProjectJoin[];
       marks: MarksView;
       settingsNotice: string | null;
       extensionsOff: string[];
@@ -101,6 +103,7 @@ export type ServerMessage =
       rail: RailState;
       panes?: Record<string, PaneState>;
       keepGoing?: Record<string, KeepGoingView>;
+      adminMode?: Record<string, AdminView>;
       keepWarm?: Record<string, KeepWarmView>;
       remoteControl?: Record<string, RemoteControlView>;
       windows?: WindowInfo[];
@@ -112,6 +115,7 @@ export type ServerMessage =
   | { type: 'presets'; presets: WindowPreset[] }
   | { type: 'preset-saved'; id: number; preset: { id: string; name: string } | null }
   | { type: 'keep-going'; sessions: Record<string, KeepGoingView> }
+  | { type: 'admin-mode'; sessions: Record<string, AdminView> }
   | { type: 'keep-warm'; sessions: Record<string, KeepWarmView> }
   | { type: 'remote-control'; sessions: Record<string, RemoteControlView> }
   | { type: 'compact-window'; sessionId: string; view: CompactView }
@@ -126,7 +130,7 @@ export type ServerMessage =
   | { type: 'models'; models: ModelList }
   | { type: 'prompt-history'; sessionId: string | null; project: string | null; entries: HistoryEntry[] }
   | { type: 'mentions'; sessionId: string | null; folder: string | null; items: MentionItem[] }
-  | { type: 'prompt-search'; sessionId: string | null; project: string | null; entries: SearchEntry[] }
+  | { type: 'prompt-search'; sessionId: string | null; project: string | null; entries: SearchEntry[]; more?: true }
   | { type: 'stash'; owner: string; parts: DraftPart[] | null }
   | ({ type: 'session-facts'; sessionId: string } & SessionFacts)
   | { type: 'engine'; sessionId: string; engine: EngineState | null }
@@ -140,6 +144,8 @@ export type ServerMessage =
   | { type: 'start-command-result'; id: number; ok: boolean; text: string }
   | { type: 'project-views'; views: Record<string, ProjectView> }
   | { type: 'project-groups'; groups: ProjectGroup[] }
+  | { type: 'project-joins'; joins: ProjectJoin[] }
+  | { type: 'project-repos'; repos: Record<string, string | null> }
   | { type: 'marks'; marks: MarksView }
   | { type: 'session-words'; sessionId: string; words: WordCounts }
   | { type: 'rewind-targets'; sessionId: string; targets: RewindTarget[] }
@@ -188,7 +194,7 @@ export type ServerMessage =
   | SettingsCopyServerMessage;
 
 export const ClientMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('send-prompt'), tab: z.string().min(1), draft: Draft.refine((draft) => draftText(draft.parts).trim() !== '' || draft.parts.some((part) => part.kind === 'file')) }),
+  z.object({ type: z.literal('send-prompt'), tab: z.string().min(1), id: z.uuid().optional(), draft: Draft.refine((draft) => draftText(draft.parts).trim() !== '' || draft.parts.some((part) => part.kind === 'file')) }),
   z.object({ type: z.literal('save-draft'), owner: z.string().min(1), draft: Draft }),
   z.object({ type: z.literal('draft-load'), owner: z.string().min(1) }),
   z.object({ type: z.literal('stop'), sessionId: z.string().min(1) }),
@@ -214,9 +220,9 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project-settings-load'), project: z.string().min(1) }),
   z.object({ type: z.literal('project-settings-save'), project: z.string().min(1), settings: ProjectSettings }),
   z.object({ type: z.literal('start-command-run'), id: z.number().int(), project: z.string().min(1).optional(), sessionId: z.string().min(1).optional() }),
-  z.object({ type: z.literal('folder-facts'), folder: z.string().min(1) }),
+  z.object({ type: z.literal('folder-facts'), folder: z.string().min(1), ahead: z.boolean().optional() }),
   z.object({ type: z.literal('launch-change'), sessionId: z.string().min(1), change: LaunchChange }),
-  z.object({ type: z.literal('session-facts'), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal('session-facts'), sessionId: z.string().min(1), ahead: z.boolean().optional() }),
   z.object({ type: z.literal('prompt-history'), sessionId: z.string().min(1).nullable(), project: z.string().min(1).nullable() }),
   z.object({ type: z.literal('unsent'), sessionId: z.string().min(1).nullable(), project: z.string().min(1).nullable(), draft: Draft }),
   z.object({ type: z.literal('prompt-search'), sessionId: z.string().min(1).nullable(), project: z.string().min(1).nullable() }),
@@ -226,12 +232,13 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('stash'), owner: z.string().min(1), sessionId: z.string().min(1).nullable(), project: z.string().min(1).nullable(), parts: z.array(DraftPart).nullable() }),
   z.object({ type: z.literal('session-rename'), sessionId: z.string().min(1), name: z.string().trim().min(1) }),
   z.object({ type: z.literal('add-dir'), sessionId: z.string().min(1), folder: z.string().min(1) }),
-  z.object({ type: z.literal('tab-new-session'), newTab: z.boolean().optional(), folder: z.string().min(1).optional(), text: z.string().optional(), mode: z.enum(['claude', 'terminal']).optional() }),
+  z.object({ type: z.literal('tab-new-session'), newTab: z.boolean().optional(), folder: z.string().min(1).optional(), worktreeFolder: z.string().min(1).optional(), worktree: z.boolean().optional(), text: z.string().optional(), mode: z.enum(['claude', 'terminal']).optional() }),
   z.object({ type: z.literal('tab-page'), page: TabPage, newTab: z.boolean().optional(), front: z.boolean().optional() }),
-  z.object({ type: z.literal('tab-page-state'), tab: z.string().min(1), state: z.unknown() }),
-  z.object({ type: z.literal('history'), to: z.enum(['back', 'forward', 'session']) }),
+  z.object({ type: z.literal('tab-page-state'), tab: z.string().min(1), page: z.string().min(1).optional(), state: z.unknown() }),
+  z.object({ type: z.literal('history'), to: z.enum(['back', 'forward', 'session']), tab: z.string().min(1).optional() }),
   z.object({ type: z.literal('project-order'), projects: z.array(z.string().min(1)) }),
   z.object({ type: z.literal('project-view'), project: z.string(), collapsed: z.boolean().optional(), more: z.boolean().optional(), fold: z.boolean().optional(), opened: z.boolean().optional() }),
+  z.object({ type: z.literal('project-join'), device: DeviceId, project: RemoteFolder, to: z.enum(['rule', 'alone', 'with']), path: z.string().min(1).max(1000).optional() }),
   z.object({
     type: z.literal('project-group'),
     action: z.discriminatedUnion('do', [
@@ -295,6 +302,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('window-view'), focused: z.boolean(), away: z.boolean(), input: z.number().optional() }),
   z.object({ type: z.literal('session-seen'), sessionId: z.string().min(1), action: z.enum(['read', 'unread', 'completed']) }),
   z.object({ type: z.literal('keep-going'), sessionId: z.string().min(1), on: z.boolean() }),
+  z.object({ type: z.literal('admin-mode'), sessionId: z.string().min(1).nullable(), on: z.boolean() }),
+  z.object({ type: z.literal('admin-log'), id: z.number().int() }),
   z.object({ type: z.literal('keep-warm'), sessionId: z.string().min(1), on: z.boolean(), hours: z.number().min(1 / 60).max(168).optional(), minutes: z.number().int().min(1).max(59).optional(), all: z.literal(true).optional() }),
   z.object({ type: z.literal('remote-control'), sessionId: z.string().min(1), on: z.boolean(), name: z.string().trim().min(1).max(200).optional() }),
   z.object({ type: z.literal('compact-window'), sessionId: z.string().min(1), value: CompactWindow.nullable() }),
@@ -305,11 +314,12 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('side-pick'), sessionId: z.string().min(1), model: z.string().trim().min(1).max(200).nullable(), effort: z.enum(effortLevels).nullable() }),
   z.object({ type: z.literal('keep-warm-list') }),
   z.object({ type: z.literal('set-mark'), target: z.union([z.object({ session: z.string().min(1) }), z.object({ project: z.string().min(1) })]), mark: z.enum(['pinned', 'unimportant', 'archived']), on: z.boolean() }),
-  z.object({ type: z.literal('chat-open'), chat: z.number().int(), sessionId: z.string().min(1), own: z.literal(true).optional(), view: TranscriptView.optional() }),
+  z.object({ type: z.literal('chat-open'), chat: z.number().int(), sessionId: z.string().min(1), own: z.literal(true).optional(), view: TranscriptView.optional(), ahead: z.literal(true).optional() }),
   z.object({ type: z.literal('chat-close'), chat: z.number().int() }),
   z.object({ type: z.literal('chat-load'), chat: z.number().int(), part: z.number().int().min(0) }),
   z.object({ type: z.literal('chat-jump'), chat: z.number().int(), target: z.string().min(1) }),
   z.object({ type: z.literal('chat-scroll'), sessionId: z.string().min(1), row: z.string().min(1).nullable(), offset: z.number() }),
+  z.object({ type: z.literal('chat-ask-close'), sessionId: z.string().min(1), target: z.string().min(1).max(200) }),
   z.object({ type: z.literal('chat-view'), sessionId: z.string().min(1), view: TranscriptView, own: z.literal(true).optional() }),
   z.object({ type: z.literal('tool-output'), id: z.number().int(), sessionId: z.string().min(1), toolUseId: z.string().min(1) }),
   z.object({ type: z.literal('tool-detail'), id: z.number().int(), sessionId: z.string().min(1), toolUseId: z.string().min(1) }),
@@ -359,8 +369,7 @@ export type Bridge = {
   saveFile?(options: SaveFileOptions): Promise<string | null>;
   openFile?(options: OpenFileOptions): Promise<string | null>;
   pathOf(file: File): string | null;
-  thumbnail?(file: string, width: number): Promise<string | null>;
-  copyImage?(file: string): Promise<boolean>;
+  copyImage?(file: string, png?: string): Promise<boolean>;
   copyFile?(file: string): Promise<string | null>;
   saveImage?(file: string): Promise<string | null>;
   setTray(state: TrayState): void;

@@ -1,19 +1,13 @@
-export function formatTook(ms: number): string {
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} min`;
-  return `${Math.floor(ms / 3_600_000)} h ${Math.floor((ms % 3_600_000) / 60_000)} min`;
-}
-
 export function formatTokens(tokens: number): string {
-  if (tokens < 1000) return `${tokens} tok`;
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0)}k tok`;
-  return `${(tokens / 1_000_000).toFixed(1)}M tok`;
+  if (tokens < 1000) return String(tokens);
+  if (tokens < 999_500) return `${Number((tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0))}k`;
+  return `${Number((tokens / 1_000_000).toFixed(1))}M`;
 }
 
-export function clockOf(at: number): string {
-  const date = new Date(at);
-  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, '0')).join(':');
+export function formatIdle(ms: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return 'less than a minute';
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 export function idleRadius(idleMs: number): number {

@@ -11,13 +11,21 @@ export function formatRate(bytes: number | undefined): string {
     unit++;
   }
   const number = unit === 0 || value >= 9.95 ? String(Math.round(value)) : value.toFixed(1);
-  return `${number.padStart(3, ' ')} ${(rateUnits[unit] ?? '').padStart(4, ' ')}`;
+  return `${number} ${rateUnits[unit] ?? ''}`;
+}
+
+export function formatRates(first: string, one: number | undefined, second: string, two: number | undefined): string {
+  return `${`${first} ${formatRate(one)}`.padStart(10, ' ')}  ${`${second} ${formatRate(two)}`.padStart(10, ' ')}`;
+}
+
+export function shortRates(first: string, one: number | undefined, second: string, two: number | undefined): string {
+  return `${`${first}${shortRate(one)}`.padStart(5, ' ')} ${`${second}${shortRate(two)}`.padStart(5, ' ')}`;
 }
 
 const shortUnits = ['B', 'k', 'M', 'G'];
 
 export function shortRate(bytes: number | undefined): string {
-  if (bytes === undefined || !Number.isFinite(bytes)) return '   —';
+  if (bytes === undefined || !Number.isFinite(bytes)) return '—';
   let value = Math.max(0, bytes);
   let unit = 0;
   while (value >= 999.5 && unit < shortUnits.length - 1) {
@@ -25,11 +33,7 @@ export function shortRate(bytes: number | undefined): string {
     unit++;
   }
   const number = unit === 0 || value >= 9.95 ? String(Math.round(value)) : value.toFixed(1);
-  return `${number}${shortUnits[unit] ?? ''}`.padStart(4, ' ');
-}
-
-export function rateText(bytes: number | undefined): string {
-  return formatRate(bytes).trim().replace(/\s+/, ' ');
+  return `${number}${shortUnits[unit] ?? ''}`;
 }
 
 export function formatBytes(bytes: number | undefined, digits = 1): string {

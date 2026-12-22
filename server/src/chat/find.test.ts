@@ -51,6 +51,7 @@ beforeAll(async () => {
         resolve();
       }
     });
+    if (!index.progress().building) resolve();
   });
   chats = openChats({ ...chatFakes(), sessions: list, transcripts: { readSession, subscribe: watcher.subscribe }, search: index });
   await new Promise<void>((resolve) => {
@@ -67,7 +68,7 @@ afterAll(async () => {
   await list.close();
   await watcher.close();
   store.close();
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const marks = (hits: FindHit[]): string[] => hits.map((hit) => hit.mark);

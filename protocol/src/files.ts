@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 
+export const parseJson = (text: string): unknown => JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+
 const renameTries = 50;
 const renameRetryMs = 20;
 

@@ -1,11 +1,13 @@
-import type { ProjectGroup } from '@harness/protocol/sessions';
+import type { ProjectGroup, SessionState } from '@harness/protocol/sessions';
 import { Icon } from './icons.tsx';
 import { RenameField } from './RenameField.tsx';
+import { StateDot } from './StateDot.tsx';
 
 type Props = {
   group: ProjectGroup;
   count: number;
   open: boolean;
+  urgent?: SessionState | undefined;
   renaming: boolean;
   over: boolean;
   drop: boolean;
@@ -19,7 +21,7 @@ type Props = {
   drag?: { start(): void; end(): void };
 };
 
-export function GroupHeader({ group, count, open, renaming, over, drop, line, onFold, onMenu, onRenamed, onOver, onLeave, onDrop, drag }: Props) {
+export function GroupHeader({ group, count, open, urgent, renaming, over, drop, line, onFold, onMenu, onRenamed, onOver, onLeave, onDrop, drag }: Props) {
   return (
     <div
       data-testid="group-header"
@@ -69,6 +71,7 @@ export function GroupHeader({ group, count, open, renaming, over, drop, line, on
           <span data-testid="group-count" className="flex-none font-mono text-[11px] text-faint">
             {count}
           </span>
+          {urgent !== undefined && <StateDot state={urgent} tasks={false} />}
           <span className="h-px min-w-3 flex-1 bg-line2" />
         </button>
       )}

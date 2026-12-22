@@ -129,7 +129,8 @@ export const s4 = {
 
     conflict: { input: withRepo({ path: RepoPath.min(1) }), output: Conflict },
     conflictSides: { input: withRepo({ path: RepoPath.min(1) }), output: ConflictSides },
-    conflictSave: { input: withRepo({ path: RepoPath.min(1), text: FreeText }), output: started },
+    conflictEdits: { input: withRepo({ paths: z.array(RepoPath.min(1)).min(1) }), output: z.object({ edited: z.array(text), marked: z.array(text) }) },
+    conflictSave: { input: withRepo({ path: RepoPath.min(1), text: FreeText, was: FreeText.nullable().optional() }), output: z.union([started, z.object({ changed: z.literal(true) })]) },
     conflictPick: { input: withRepo({ path: RepoPath.min(1), side }), output: started },
     conflictReset: { input: withRepo({ path: RepoPath.min(1) }), output: started },
     mergeToolRun: { input: withRepo({ path: RepoPath.min(1), tool: name }), output: z.object({ code: z.number().int().nullable(), resolved: z.boolean(), error: maybe }) },

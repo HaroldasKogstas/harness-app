@@ -77,7 +77,19 @@ function rowsOf(db: DatabaseSync, where: (params: Params) => string): number[] {
   return statement.all(params).map((row) => Number(row.row));
 }
 
-const matchedRows = (db: DatabaseSync, term: FormTerm): number[] => rowsOf(db, (params) => formMatch(term, 't', params));
+const matchesKept = 8;
+let matchCache: { db: DatabaseSync; version: number; rows: Map<string, number[]> } | null = null;
+
+function matchedRows(db: DatabaseSync, term: FormTerm): readonly number[] {
+  const version = Number(db.prepare('SELECT total_changes() AS version').get()?.version);
+  if (matchCache === null || matchCache.db !== db || matchCache.version !== version) matchCache = { db, version, rows: new Map() };
+  const key = JSON.stringify([term.text, term.stem]);
+  const rows = matchCache.rows.get(key) ?? rowsOf(db, (params) => formMatch(term, 't', params));
+  matchCache.rows.delete(key);
+  matchCache.rows.set(key, rows);
+  for (const old of matchCache.rows.keys()) if (matchCache.rows.size > matchesKept) matchCache.rows.delete(old);
+  return rows;
+}
 
 const anyOf = (db: DatabaseSync, texts: readonly string[]): number[] =>
   rowsOf(db, (params) => {
@@ -114,7 +126,7 @@ export function rankSessions(db: DatabaseSync, table: RowTable, query: SearchQue
   const nameKinds = new Set([searchKinds.indexOf('name')]);
   const known = new Set(db.prepare('SELECT id FROM sessions').all().map((row) => String(row.id)));
   const { rows: rowsOfSession, mean } = sessionRows(db);
-  const inScope = (rows: number[], kinds: ReadonlySet<number>): number[] => {
+  const inScope = (rows: readonly number[], kinds: ReadonlySet<number>): number[] => {
     table.ensure(db, rows);
     return rows.filter((row) => table.session(row) >= 0 && kinds.has(table.kind(row)));
   };
@@ -244,6 +256,11 @@ export function rankSessions(db: DatabaseSync, table: RowTable, query: SearchQue
 
 export type SnippetRow = { session: string; uuid: string | null; block: number; kind: SearchKind; text: string };
 
+const nameKind = searchKinds.indexOf('name');
+const replyKinds = new Set([searchKinds.indexOf('prompt'), searchKinds.indexOf('reply')]);
+
+const snippetTier = (kind: number): number => (kind === nameKind ? 2 : replyKinds.has(kind) ? 0 : 1);
+
 export function snippetRows(db: DatabaseSync, table: RowTable, sessions: readonly string[], query: SearchQuery, limit = 2, typos: readonly string[] = []): SnippetRow[] {
   const include = keyTerms(queryTerms(query.main).include);
   if (include.length === 0 || sessions.length === 0) return [];
@@ -251,16 +268,20 @@ export function snippetRows(db: DatabaseSync, table: RowTable, sessions: readonl
   const wanted = new Set(sessions);
   const kinds = new Set(query.scope.map((kind) => searchKinds.indexOf(kind)));
   const marked = [...include, ...typos.map((text) => ({ text, stem: null }))];
-  const rows = [...new Set([...include.flatMap((term) => matchedRows(db, typedOnly(term.stem ?? term.text))), ...(typos.length === 0 ? [] : anyOf(db, typos))])];
-  table.ensure(db, rows);
+  const held = new Map<number, number>();
+  for (const found of [...include.map((term) => matchedRows(db, typedOnly(term.stem ?? term.text))), ...(typos.length === 0 ? [] : [anyOf(db, typos)])]) for (const row of new Set(found)) held.set(row, (held.get(row) ?? 0) + 1);
+  table.ensure(db, [...held.keys()]);
+  const rows = [...held]
+    .filter(([row]) => kinds.has(table.kind(row)) && wanted.has(table.sessionId(table.session(row))))
+    .map(([row, terms]) => ({ row, terms, tier: snippetTier(table.kind(row)) }))
+    .sort((a, b) => b.terms - a.terms || a.tier - b.tier || a.row - b.row);
   const read = db.prepare('SELECT session, uuid, block, kind, text FROM search WHERE rowid = ?');
   const kept = new Map<string, number>();
   const picked: Array<Record<string, SQLInputValue>> = [];
-  for (const row of rows.sort((a, b) => a - b)) {
-    if (!kinds.has(table.kind(row))) continue;
+  for (const { row } of rows) {
     const session = table.sessionId(table.session(row));
     const count = kept.get(session) ?? 0;
-    if (!wanted.has(session) || count >= Math.max(1, Math.floor(limit))) continue;
+    if (count >= Math.max(1, Math.floor(limit))) continue;
     const found = read.get(row);
     if (found === undefined || formSpans(String(found.text), marked).length === 0) continue;
     kept.set(session, count + 1);

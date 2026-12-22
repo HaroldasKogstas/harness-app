@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { sendToServer } from '../helpers/client.ts';
 import { createTestInstance, repo } from '../helpers/instance.ts';
 import { launchWindow } from '../helpers/window.ts';
@@ -25,9 +25,9 @@ test('the images of a CLI Prompt show as thumbnails that load, and a click opens
     const [first, only] = [chat.getByTestId('prompt').first(), chat.getByTestId('prompt').last()];
     await expect(first.getByTestId('prompt-text')).toHaveText('What is in this made-up screenshot?');
     await expect(only.getByTestId('prompt-text')).toBeHidden();
-    const thumb = first.getByRole('img', { name: 'Image 1' });
-    await expect.poll(() => thumb.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(48);
-    await expect.poll(() => only.getByRole('img', { name: 'Image 1' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(48);
+    const drawn = (prompt: Locator): Promise<number> => prompt.getByRole('img', { name: 'Image 1' }).evaluate((thumb: HTMLCanvasElement) => thumb.height - Math.round(54 * window.devicePixelRatio * thumb.currentCSSZoom));
+    await expect.poll(() => drawn(first)).toBe(0);
+    await expect.poll(() => drawn(only)).toBe(0);
     await first.screenshot({ path: path.join(repo, 'test-results', 'parity-prompt-image.png') });
 
     await first.getByRole('button', { name: 'Open Image 1' }).click();
@@ -89,9 +89,11 @@ test('two images and an audio file: the large view moves with the arrows, and th
 
     await page.getByRole('button', { name: 'Open one.png' }).click();
     const view = page.getByRole('dialog', { name: 'Large view' });
-    await expect(view).toContainText('one.png · 1 of 2');
+    await expect(view.getByTestId('picture-name')).toHaveText('one.png');
+    await expect(view.getByTestId('picture-place')).toHaveText('1 of 2');
     await view.getByRole('button', { name: 'Next image' }).click();
-    await expect(view).toContainText('two.png · 2 of 2');
+    await expect(view.getByTestId('picture-name')).toHaveText('two.png');
+    await expect(view.getByTestId('picture-place')).toHaveText('2 of 2');
     await page.keyboard.press('Escape');
     await expect(view).toHaveCount(0);
 

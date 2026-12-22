@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import type { PageProps, ResizeLimits, UiApi } from '@harness/extension-api';
 import { PageState, type shared } from '../shared.ts';
-import { registerCommand } from './commands.ts';
+import { registerCommand, runRegistered } from './commands.ts';
 import { Toolbar } from './Toolbar.tsx';
 import { RepoTabs } from './RepoTabs.tsx';
 import { GitSidebar } from './GitSidebar.tsx';
@@ -17,6 +17,7 @@ import { useDiffKeys } from './FileList.tsx';
 import { Banner } from './Banner.tsx';
 import { Prompts } from './Prompts.tsx';
 import { DialogHost } from './dialog/host.tsx';
+import { forgetFocus, noteFocus } from './dialog/focus-back.ts';
 import { focusCommitSubject } from './CommitBox.tsx';
 import { usePatchWays } from './patch/actions.tsx';
 import { useWorktreeCommands } from './worktree/actions.tsx';
@@ -67,6 +68,25 @@ export function Stub({ name }: { name: string }) {
   return <p className="m-auto p-3 text-center text-faint">{name}</p>;
 }
 
+function GoneFolder({ api, repo, path }: { api: GitUi; repo: string; path: string }) {
+  return (
+    <div role="alert" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 border-t border-line p-4 text-center">
+      <p className="text-[14px] font-semibold text-text">The folder is gone</p>
+      <p className="max-w-full truncate font-mono text-[12px] text-muted" title={path}>
+        {path}
+      </p>
+      <div className="flex gap-2">
+        <api.BusyButton className="btn btn-secondary" busyText="Reading the Repo…" onClick={() => api.call('refresh', { repo })}>
+          Try again
+        </api.BusyButton>
+        <button type="button" className="btn btn-secondary" onClick={() => void runRegistered('close-repo')}>
+          Close the Repo tab
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function GitPage({ api, state, setState }: PageProps & { api: GitUi }) {
   const page = PageState.parse(state ?? {});
   const setPage = (patch: Partial<PageState>): void => setState({ ...page, ...(patch.repo !== undefined && patch.repo !== page.repo ? { commits: [] } : {}), ...patch });
@@ -100,15 +120,22 @@ export function GitPage({ api, state, setState }: PageProps & { api: GitUi }) {
   useDiffKeys();
   useLfsCommands(region);
   useSubmoduleCommands(region);
+  const tabs = api.useData('tabs')?.tabs;
+  const gone = page.view === 'open' ? undefined : tabs?.find((tab) => tab.id === page.repo && tab.missing);
   const MainView: ComponentType<RegionProps> = page.repo === null || page.view === 'open' ? OpenPage : page.view === 'changes' ? LocalChanges : CommitList;
   const shell = useRef<HTMLDivElement>(null);
   usePatchWays(region, shell);
   useWorktreeCommands(region);
   const latest = useRef({ page, setPage });
   latest.current = { page, setPage };
+  const landed = useRef(false);
+  useEffect(forgetFocus, [page.repo]);
   useEffect(() => {
+    if (page.repo === null || page.view === 'open') return;
     const active = document.activeElement;
-    if (page.repo === null || (active !== null && active !== document.body && !(shell.current !== null && active.contains(shell.current)))) return;
+    const wayIn = !landed.current && active?.closest('button, a, [role="tab"]') != null && active.closest('[role="dialog"], [role="menu"]') === null && shell.current?.contains(active) !== true;
+    landed.current = true;
+    if (!wayIn && active !== null && active !== document.body && !(shell.current !== null && active.contains(shell.current))) return;
     shell.current?.querySelector<HTMLElement>('[data-git-region="Main view"]')?.focus();
   }, [page.repo, page.view]);
   useEffect(() => {
@@ -145,13 +172,14 @@ export function GitPage({ api, state, setState }: PageProps & { api: GitUi }) {
   }, []);
 
   return (
-    <div ref={shell} data-testid="git-page" data-keeps-esc="" className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div ref={shell} data-testid="git-page" data-keeps-esc="" onFocusCapture={(event) => noteFocus(event.target)} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Toolbar {...region} sidebar={sidebarToggle} />
       <section aria-label="Repo tabs" className="flex h-8 min-w-0 flex-none items-stretch border-t border-line">
         <RepoTabs {...region} />
       </section>
       <Banner {...region} />
-      <div ref={row} className="flex min-h-0 flex-1 border-t border-line">
+      {gone !== undefined && <GoneFolder api={api} repo={gone.id} path={gone.path} />}
+      <div ref={row} className={`${gone === undefined ? 'flex' : 'hidden'} min-h-0 flex-1 border-t border-line`}>
         {!sidebarHidden && (
           <Region name="Git sidebar" style={{ width: sidebar }} className="flex-none border-r border-line">
             <GitSidebar {...region} />

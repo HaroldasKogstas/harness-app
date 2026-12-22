@@ -13,16 +13,23 @@ export function ImportPage({ api, file }: { api: UiApi<typeof shared>; file: str
 
   useEffect(() => {
     if (file === null) return;
+    let current = true;
     setPlan(null);
     setProblem(null);
     api.call('inspect', { file }).then(
       (found) => {
+        if (!current) return;
         setPlan(found);
         setFolder(found.folder ?? '');
         setCopy(false);
       },
-      (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
+      (error: unknown) => {
+        if (current) setProblem(error instanceof Error ? error.message : String(error));
+      },
     );
+    return () => {
+      current = false;
+    };
   }, [file]);
 
   if (file === null) return <p className="p-6 text-faint">Pick a Session bundle or a transcript on the New Session page.</p>;

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { UsageRanks, UsageStats } from '@harness/protocol/usage';
+import { wholeMinute, type UsageRanks, type UsageStats } from '@harness/protocol/usage';
 import { limitKind, limitName, windowOf } from './limits.ts';
-import { costOf } from './prices.ts';
+import { costOf, longPromptOver } from './prices.ts';
 import { bucketStart } from './sums.ts';
 
 type Range = { from: number; to: number };
@@ -16,6 +16,8 @@ const usageOf = (row: Row): number => n(row.input_tokens) + n(row.output_tokens)
 function add(map: Map<string, number>, key: string, value: number): void {
   map.set(key, (map.get(key) ?? 0) + value);
 }
+
+const longPrompt = `input_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens > ${longPromptOver}`;
 
 const byValue = <T extends { name: string; value: number }>(items: T[]): T[] => items.sort((a, b) => b.value - a.value || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
@@ -71,7 +73,14 @@ function limitHistoryOf(rows: Row[]): UsageStats['limitHistory'] {
     }
   }
   for (const [limit, current] of open) history.push({ limit, name: limitName(limit), end: current.end, percent: current.percent });
-  return history.sort((a, b) => a.end - b.end || (a.limit < b.limit ? -1 : 1));
+  const windows = new Map<string, UsageStats['limitHistory'][number]>();
+  for (const item of history) {
+    if (item.percent <= 0) continue;
+    const end = wholeMinute(item.end);
+    const key = `${item.limit} ${end}`;
+    windows.set(key, { ...item, end, percent: Math.max(item.percent, windows.get(key)?.percent ?? 0) });
+  }
+  return [...windows.values()].sort((a, b) => b.end - a.end || (a.limit < b.limit ? -1 : 1));
 }
 
 
@@ -88,7 +97,7 @@ function cached<T>(key: () => string, compute: () => T): () => T {
 
 export function createHeatmap(db: DatabaseSync, version: () => number): (now: number) => UsageStats['heatmap'] {
   const quarters = db.prepare(
-    `SELECT time - (time % ${quarterHour}) AS at, model, speed, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read_tokens) AS reads, SUM(cache_write_5m_tokens) AS writes_5m, SUM(cache_write_1h_tokens) AS writes_1h, SUM(web_searches) AS searches FROM usage_replies WHERE time >= ? GROUP BY 1, 2, 3`,
+    `SELECT time - (time % ${quarterHour}) AS at, model, speed, ${longPrompt} AS long_prompt, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read_tokens) AS reads, SUM(cache_write_5m_tokens) AS writes_5m, SUM(cache_write_1h_tokens) AS writes_1h, SUM(web_searches) AS searches FROM usage_replies WHERE time >= ? GROUP BY 1, 2, 3, 4`,
   );
   let today = 0;
   const heatmap = cached(
@@ -98,7 +107,7 @@ export function createHeatmap(db: DatabaseSync, version: () => number): (now: nu
       for (const row of quarters.all(bucketStart(today - 364 * day + hour, 'day'))) {
         const start = bucketStart(n(row.at), 'day');
         const known = heat.get(start) ?? { tokens: 0, cost: 0 };
-        const reply = { model: text(row.model), speed: text(row.speed), input: n(row.input), output: n(row.output), cacheRead: n(row.reads), cacheWrite5m: n(row.writes_5m), cacheWrite1h: n(row.writes_1h), webSearches: n(row.searches) };
+        const reply = { model: text(row.model), speed: text(row.speed), input: n(row.input), output: n(row.output), cacheRead: n(row.reads), cacheWrite5m: n(row.writes_5m), cacheWrite1h: n(row.writes_1h), webSearches: n(row.searches), longPrompt: row.long_prompt === 1 };
         heat.set(start, { tokens: known.tokens + reply.input + reply.output + reply.cacheRead + reply.cacheWrite5m + reply.cacheWrite1h, cost: known.cost + (costOf(reply) ?? 0) });
       }
       return [...heat].sort((a, b) => a[0] - b[0]).map(([start, sum]) => ({ day: start, ...sum }));
@@ -134,7 +143,7 @@ export function createStats(db: DatabaseSync, heatmapOf: (now: number) => UsageS
     'SELECT model, effort, speed, SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens) AS tokens, SUM(cache_read_tokens) AS reads, SUM(input_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens) AS context, SUM(web_searches) AS searches, COUNT(*) AS n FROM usage_replies WHERE time >= ? AND time < ? GROUP BY model, effort, speed',
   );
   const allReplies = db.prepare(
-    'SELECT r.session_id, r.time, r.model, r.speed, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_5m_tokens, r.cache_write_1h_tokens, r.web_searches FROM usage_replies r',
+    `SELECT session_id, time - (time % ${quarterHour}) AS at, model, speed, ${longPrompt} AS long_prompt, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_write_5m_tokens) AS cache_write_5m_tokens, SUM(cache_write_1h_tokens) AS cache_write_1h_tokens, SUM(web_searches) AS web_searches FROM usage_replies GROUP BY 1, 2, 3, 4, 5`,
   );
   const sessionsStarted = db.prepare('SELECT origin, COUNT(*) AS n FROM usage_sessions WHERE started >= ? AND started < ? GROUP BY origin');
   const prompts = db.prepare("SELECT COALESCE(s.origin, 'unknown') AS origin, COUNT(*) AS n FROM usage_prompts p LEFT JOIN usage_sessions s ON s.session_id = p.session_id WHERE p.time >= ? AND p.time < ? AND p.uuid NOT LIKE 'command:%' GROUP BY 1");
@@ -154,9 +163,10 @@ export function createStats(db: DatabaseSync, heatmapOf: (now: number) => UsageS
       const days = new Map<number, number>();
       const sessionCost = new Map<string, number>();
       for (const row of allReplies.all()) {
-        const time = n(row.time);
-        const dayStart = bucketStart(time, 'day');
-        days.set(dayStart, (days.get(dayStart) ?? 0) + usageOf(row));
+        if (row.at !== null) {
+          const dayStart = bucketStart(n(row.at), 'day');
+          days.set(dayStart, (days.get(dayStart) ?? 0) + usageOf(row));
+        }
         const cost = costOf({
           model: text(row.model),
           speed: text(row.speed),
@@ -166,6 +176,7 @@ export function createStats(db: DatabaseSync, heatmapOf: (now: number) => UsageS
           cacheWrite5m: n(row.cache_write_5m_tokens),
           cacheWrite1h: n(row.cache_write_1h_tokens),
           webSearches: n(row.web_searches),
+          longPrompt: row.long_prompt === 1,
         });
         add(sessionCost as Map<string, number>, String(row.session_id), cost ?? 0);
       }

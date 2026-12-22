@@ -45,17 +45,17 @@ export function FetchButton(props: RegionProps) {
   const facts = useRemoteFacts(props.api, props.page.repo);
   useRemoteCommands(props);
   const off = props.page.repo === null ? noRepo : facts.refs !== null && facts.refs.remotes.length === 0 ? noRemote : undefined;
-  return <ToolbarButton label="Fetch" icon="fetch" {...(off === undefined ? {} : { off })} onClick={(event) => (quick(event) ? void quickFetch(props) : openFetch(props))} />;
+  return <ToolbarButton label="Fetch" icon="fetch" hint="Ctrl+click: fetch at once, with no dialog" {...(off === undefined ? {} : { off })} onClick={(event) => (quick(event) ? void quickFetch(props) : openFetch(props))} />;
 }
 
 export function PullButton(props: RegionProps) {
   const facts = useRemoteFacts(props.api, props.page.repo);
   const off = props.page.repo === null ? noRepo : facts.refs !== null && facts.refs.remotes.length === 0 ? noRemote : undefined;
-  return <ToolbarButton label="Pull" icon="pull" badge={facts.repo?.upstream?.behind ?? 0} {...(off === undefined ? {} : { off })} onClick={(event) => (quick(event) ? void quickPull(props) : openPull(props))} />;
+  return <ToolbarButton label="Pull" icon="pull" hint="Ctrl+click: pull at once, with no dialog" badge={facts.repo?.upstream?.behind ?? 0} {...(off === undefined ? {} : { off })} onClick={(event) => (quick(event) ? void quickPull(props) : openPull(props))} />;
 }
 
 export function PushButton(props: RegionProps) {
   const facts = useRemoteFacts(props.api, props.page.repo);
   const off = props.page.repo === null ? noRepo : undefined;
-  return <ToolbarButton label="Push" icon="push" badge={facts.repo?.upstream?.ahead ?? 0} {...(off === undefined ? {} : { off })} onClick={(event) => (quick(event) ? void quickPush(props) : openPush(props))} />;
+  return <ToolbarButton label="Push" icon="push" hint="Ctrl+click: push at once, with no dialog" badge={facts.repo?.upstream?.ahead ?? 0} {...(off === undefined ? {} : { off })} onClick={(event) => (quick(event) ? void quickPush(props) : openPush(props))} />;
 }

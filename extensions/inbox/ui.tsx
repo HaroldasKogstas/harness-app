@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { defineUi, type OpenAt, type PageProps, type SelectOption } from '@harness/extension-api';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { clock, defineUi, fullTime, sameDay, stamp, type OpenAt, type PageProps, type SelectOption } from '@harness/extension-api';
 import { catchUpMs, createAlertQueue, notifies, soundDecision } from './alerts.ts';
-import { audioTypes, blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, shared, soundKinds, type Alert, type AlertResult, type BuiltInSound, type Kind, type List, type Row, type SoundKind } from './shared.ts';
+import { audioTypes, blockKinds, chipNames, chips, defaultFilters, Filters, kindNames, muteForever, PageState, shared, soundKinds, type Alert, type AlertResult, type BuiltInSound, type Kind, type List, type Marked, type Row, type SoundKind } from './shared.ts';
 
 const kindViews: Record<Kind, { glyph: string; color: string }> = {
   permission: { glyph: '!', color: 'text-acc' },
@@ -24,10 +24,8 @@ const eventColumns = [
 
 const pageSize = 200;
 const dayMs = 24 * 60 * 60 * 1000;
-
-const timeOf = (at: number): string => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
-
-const dateOf = (at: number): string => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short' });
+const undoMs = 12_000;
+const minuteMs = 60_000;
 
 const dayStart = (at: number): number => new Date(new Date(at).toDateString()).getTime();
 
@@ -35,7 +33,8 @@ export function dayLabel(at: number, now: number): string {
   const day = dayStart(at);
   if (day === dayStart(now)) return 'Today';
   if (day === dayStart(dayStart(now) - dayMs / 2)) return 'Yesterday';
-  return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }) }).format(at);
 }
 
 export function openAt(row: Pick<Row, 'kind' | 'open' | 'target'>): OpenAt | undefined {
@@ -52,6 +51,18 @@ const filtersOf = (state: unknown): Filters | null => {
   return parsed.success ? parsed.data : null;
 };
 
+const rowsIn = (element: HTMLElement): HTMLElement[] => [...element.querySelectorAll<HTMLElement>('[data-testid="inbox-row"]')];
+
+function moveFocus(event: KeyboardEvent<HTMLElement>): void {
+  if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || (event.target instanceof HTMLElement && event.target.closest('input, [role="menu"], [role="listbox"]') !== null)) return;
+  const rows = rowsIn(event.currentTarget);
+  const at = rows.findIndex((row) => row.contains(document.activeElement));
+  const to = event.key === 'ArrowDown' ? Math.min(at + 1, rows.length - 1) : event.key === 'ArrowUp' ? Math.max(at - 1, 0) : event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : -1;
+  if (to < 0) return;
+  event.preventDefault();
+  rows[to]?.focus();
+}
+
 const randomPick = ':random';
 
 const choosePick = ':choose';
@@ -61,7 +72,7 @@ const fileName = (file: string): string => file.split(/[\\/]/).pop() ?? file;
 function randomDetail(files: readonly string[], builtIn: readonly BuiltInSound[]): string {
   if (files.length === 0) return 'No files';
   const shipped = files.every((file) => builtIn.some((sound) => sound.file === file));
-  return shipped ? `${files.length} built-in ${files.length === 1 ? 'sound' : 'sounds'}` : `${files.length} ${files.length === 1 ? 'file' : 'files'}`;
+  return shipped ? `${files.length} built-in` : `${files.length} ${files.length === 1 ? 'file' : 'files'}`;
 }
 
 export default defineUi(shared, (api) => {
@@ -102,6 +113,12 @@ export default defineUi(shared, (api) => {
       <li
         data-testid="inbox-row"
         data-unread={row.unread}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
+          event.preventDefault();
+          open(row, event.ctrlKey);
+        }}
         onClick={(event) => open(row, event.ctrlKey)}
         onMouseDown={(event) => event.button === 1 && event.preventDefault()}
         onAuxClick={(event) => {
@@ -112,20 +129,36 @@ export default defineUi(shared, (api) => {
           if (sessionId !== null) api.openSessionMenu(sessionId, { x: event.clientX, y: event.clientY });
           else if (row.kind === 'limit') setMenu({ x: event.clientX, y: event.clientY });
         }}
-        className={`group flex cursor-default items-center gap-3 rounded-md px-3 py-2 hover:bg-hover ${row.unread ? 'font-semibold' : ''}`}
+        className={`group flex min-h-[42px] cursor-default items-center gap-3 rounded-md px-3 py-1.5 hover:bg-hover ${row.unread ? 'font-semibold' : ''}`}
       >
         <span className="flex w-2 flex-none justify-center">{row.unread && <span data-testid="unread-dot" className="dot dot-unread" title="Unread" />}</span>
-        <span role="img" aria-label={kindNames[row.kind]} className={`w-4 flex-none text-center font-mono ${kind.color}`}>
+        <span role="img" aria-label={kindNames[row.kind]} title={kindNames[row.kind]} className={`w-4 flex-none text-center font-mono ${kind.color}`}>
           {kind.glyph}
         </span>
-        <span className={`${dated ? 'w-32 whitespace-nowrap' : 'w-12'} flex-none font-mono text-[11.5px] text-faint`}>{dated ? `${dateOf(row.at)} ${timeOf(row.at)}` : timeOf(row.at)}</span>
-        <span className="flex w-40 min-w-0 flex-none flex-col leading-tight">
-          <span className="truncate text-[11px] text-faint">{row.project?.name ?? ''}</span>
-          <span className="truncate">{row.name}</span>
+        <span title={fullTime(row.at)} className={`${dated ? 'w-24 whitespace-nowrap' : 'w-10'} flex-none font-mono text-[11.5px] text-faint`}>
+          {dated ? stamp(row.at) : clock(row.at)}
         </span>
-        <span data-testid="inbox-text" className="min-w-0 flex-1 truncate">
+        <span className="flex w-[clamp(7rem,24%,26rem)] min-w-0 flex-none flex-col leading-tight">
+          {row.project !== null && <span className="truncate text-[11px] font-normal text-faint">{row.project.name}</span>}
+          <span className="truncate" title={row.name}>
+            {row.name}
+          </span>
+        </span>
+        <span data-testid="inbox-text" className="min-w-0 flex-1 truncate" title={row.text}>
           {row.text}
         </span>
+        {markable && (
+          <span className="hidden flex-none gap-1 font-normal group-focus-within:flex group-hover:flex">
+            <api.BusyButton className="btn btn-secondary h-7 px-2 text-[12px]" onClick={(event) => mark(event, row.unread ? 'read' : 'unread')}>
+              {row.unread ? 'Mark as read' : 'Mark as unread'}
+            </api.BusyButton>
+            {inBlock && (
+              <api.BusyButton className="btn btn-secondary h-7 px-2 text-[12px]" onClick={(event) => mark(event, 'completed')}>
+                Mark as completed
+              </api.BusyButton>
+            )}
+          </span>
+        )}
         {row.moreUnread !== undefined && (
           <span data-testid="inbox-more" className="chip flex-none text-muted" title={`${row.moreUnread} more unread ${row.moreUnread === 1 ? 'event' : 'events'} of this Session`}>
             +{row.moreUnread}
@@ -147,17 +180,7 @@ export default defineUi(shared, (api) => {
           </button>
         )}
         {row.outcome !== null && <span className="chip flex-none text-muted">{row.outcome}</span>}
-        {markable && <span className="hidden flex-none gap-1 font-normal group-hover:flex">
-          <api.BusyButton className="btn btn-secondary" onClick={(event) => mark(event, row.unread ? 'read' : 'unread')}>
-            {row.unread ? 'Mark as read' : 'Mark as unread'}
-          </api.BusyButton>
-          {inBlock && (
-            <api.BusyButton className="btn btn-secondary" onClick={(event) => mark(event, 'completed')}>
-              Mark as completed
-            </api.BusyButton>
-          )}
-        </span>}
-        <span className="flex flex-none items-center gap-1">{row.state !== null && <api.StateDot state={row.state} />}</span>
+        <span className="flex min-w-2 flex-none items-center gap-1">{row.state !== null && <api.StateDot state={{ ...row.state, unread: false }} />}</span>
         {menu !== null && (
           <ul role="menu" aria-label="Limit menu" style={{ left: menu.x, top: menu.y }} className="pane unzoom fixed z-50 p-1 font-normal" onMouseLeave={() => setMenu(null)}>
             <li role="menuitem" tabIndex={-1} className="cursor-default rounded px-3 py-1 hover:bg-hover" onClick={(event) => void mark(event, row.unread ? 'read' : 'unread')}>
@@ -170,7 +193,11 @@ export default defineUi(shared, (api) => {
   }
 
   function DayList({ rows, flat }: { rows: readonly Row[]; flat: boolean }) {
-    const [now] = useState(Date.now);
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+      const timer = setInterval(() => setNow((old) => (sameDay(old, Date.now()) ? old : Date.now())), minuteMs);
+      return () => clearInterval(timer);
+    }, []);
     if (flat)
       return (
         <ul aria-label="Events" className="flex flex-col">
@@ -203,11 +230,33 @@ export default defineUi(shared, (api) => {
     );
   }
 
+  function MarkAll({ size = '' }: { size?: string }) {
+    const [marked, setMarked] = useState<Marked | null>(null);
+    useEffect(() => {
+      if (marked === null) return;
+      const timer = setTimeout(() => setMarked(null), undoMs);
+      return () => clearTimeout(timer);
+    }, [marked]);
+    const count = marked === null ? 0 : marked.sessions.length + marked.events.length;
+    if (marked !== null && count > 0)
+      return (
+        <api.BusyButton className={`btn btn-secondary ${size}`} title={`${count} marked as read. Click to make ${count === 1 ? 'it' : 'them'} unread again.`} onClick={() => api.call('undoMarkAll', marked).then(() => setMarked(null))}>
+          {`Undo: ${count} marked as read`}
+        </api.BusyButton>
+      );
+    return (
+      <api.BusyButton busyText="Marking…" className={`btn btn-secondary ${size}`} onClick={() => api.call('markAll', {}).then(setMarked)}>
+        Mark all as read
+      </api.BusyButton>
+    );
+  }
+
   function InboxPage({ state, setState }: PageProps) {
     const last = api.useData('last');
     const changes = api.useData('changes');
     const filters = filtersOf(state) ?? last ?? defaultFilters;
-    const [limit, setLimit] = useState(pageSize);
+    const place = PageState.safeParse(state).data ?? null;
+    const [limit, setLimit] = useState(place?.limit ?? pageSize);
     const [list, setList] = useState<List | null>(null);
     const [answered, setAnswered] = useState<{ key: string; limit: number } | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
@@ -215,6 +264,31 @@ export default defineUi(shared, (api) => {
     const searchBox = api.useSearchBox();
     const sort = api.useListSort('inbox.events');
     const key = JSON.stringify([filters, sort]);
+    const scroller = useRef<HTMLDivElement>(null);
+    const restored = useRef(false);
+    const shownKey = useRef(key);
+    const keep = useRef<{ filters: Filters; scroll: number; limit: number }>({ filters, scroll: place?.scroll ?? 0, limit });
+    keep.current.filters = filters;
+
+    useEffect(() => {
+      if (document.activeElement?.closest('input, textarea, [contenteditable="true"]') == null) scroller.current?.focus({ preventScroll: true });
+    }, []);
+
+    useLayoutEffect(() => {
+      const element = scroller.current;
+      if (element === null || answered === null || answered.key !== key) return;
+      if (!restored.current) {
+        restored.current = true;
+        element.scrollTop = keep.current.scroll;
+      } else if (shownKey.current !== key) element.scrollTop = 0;
+      shownKey.current = key;
+    }, [answered, key]);
+
+    const remember = (scroll: number, size: number): void => {
+      if (!restored.current || (keep.current.scroll === scroll && keep.current.limit === size)) return;
+      keep.current = { filters: keep.current.filters, scroll, limit: size };
+      setState({ ...keep.current.filters, scroll, limit: size });
+    };
 
     useEffect(() => {
       searchBox({ focus: () => projectBox.current?.querySelector('button')?.focus() });
@@ -244,20 +318,30 @@ export default defineUi(shared, (api) => {
 
     const change = (next: Partial<Filters>): void => {
       const value = { ...filters, ...next };
+      keep.current = { filters: value, scroll: 0, limit: pageSize };
       setState(value);
       setLimit(pageSize);
       void api.call('remember', value);
     };
 
+    const narrowed = filters.chip !== 'all' || filters.unread || filters.noProjects || filters.offProjects.length > 0;
     return (
       <div
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-6"
+        ref={scroller}
+        tabIndex={-1}
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-6 outline-none"
+        onKeyDown={moveFocus}
         onScroll={(event) => {
           const element = event.currentTarget;
-          if (list?.more === true && element.scrollHeight - element.scrollTop - element.clientHeight < 400 && list.list.length >= limit) setLimit(limit + pageSize);
+          const more = list?.more === true && element.scrollHeight - element.scrollTop - element.clientHeight < 1200 && list.list.length >= limit;
+          if (more) setLimit(limit + pageSize);
+          remember(element.scrollTop, more ? limit + pageSize : limit);
         }}
       >
-        <h1 className="text-xl">Inbox</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-xl">Inbox</h1>
+          {list !== null && answered?.key !== key && <api.Wait text="Reading the events…" className="text-muted" />}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Filters" className="flex gap-1.5">
             {chips.map((chip) => (
@@ -272,18 +356,18 @@ export default defineUi(shared, (api) => {
           <span ref={projectBox}>
             <api.ProjectFilter projects={list?.projects ?? []} off={filters.offProjects} none={filters.noProjects} onChange={(offProjects, noProjects) => change({ offProjects, noProjects })} />
           </span>
-          <api.SortMenu list="inbox.events" own={{ by: 'time', direction: 'desc' }} columns={eventColumns} className="ml-auto" />
-          <api.BusyButton busyText="Marking…" className="btn btn-secondary" onClick={() => api.call('markAll', {})}>
-            Mark all as read
-          </api.BusyButton>
-          <MuteButton />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <api.SortMenu list="inbox.events" own={{ by: 'time', direction: 'desc' }} columns={eventColumns} />
+            <MarkAll size="h-7" />
+            <MuteButton size="h-7" />
+          </div>
         </div>
         {problem !== null && (
           <p role="alert" className="text-red">
             {problem}
           </p>
         )}
-        {list === null || answered?.key !== key ? <api.Wait text="Reading the events…" /> : null}
+        {list === null && <api.Wait text="Reading the events…" />}
         {list !== null && list.waiting.length > 0 && (
           <section aria-label="Waiting for you" className="pane flex flex-col gap-1 p-2">
             <h2 className="type-module-title px-3 py-1">Waiting for you</h2>
@@ -296,7 +380,16 @@ export default defineUi(shared, (api) => {
         )}
         {list !== null && filters.chip !== 'needs-you' && <DayList rows={list.list} flat={sort !== null && sort.by !== 'time'} />}
         {list !== null && answered?.key === key && answered.limit !== limit ? <api.Wait text="Reading more events…" /> : null}
-        {list !== null && answered?.key === key && problem === null && list.waiting.length === 0 && list.list.length === 0 && <p className="text-muted">No events.</p>}
+        {list !== null && answered?.key === key && problem === null && list.waiting.length === 0 && list.list.length === 0 && (
+          <p className="flex items-center gap-3 text-muted">
+            {filters.chip === 'needs-you' ? 'Nothing waits for you.' : filters.unread ? 'Nothing unread.' : 'No events.'}
+            {narrowed && (
+              <button type="button" className="btn btn-secondary h-7" onClick={() => change(defaultFilters)}>
+                Show all events
+              </button>
+            )}
+          </p>
+        )}
       </div>
     );
   }
@@ -326,7 +419,9 @@ export default defineUi(shared, (api) => {
             <span className="truncate text-text">{row.name}</span>
           </span>
           <span className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="font-mono text-[11px] text-faint">{timeOf(row.at)}</span>
+            <span className="font-mono text-[11px] text-faint" title={fullTime(row.at)}>
+              {stamp(row.at)}
+            </span>
             <span data-testid="inbox-text" className="truncate text-muted">
               {row.text}
             </span>
@@ -377,11 +472,7 @@ export default defineUi(shared, (api) => {
           </ul>
         )}
         <div className="flex items-center gap-1.5 border-t border-line px-2 py-2">
-          {rows.length > 0 && (
-            <api.BusyButton busyText="Marking…" className="btn btn-secondary" onClick={() => api.call('markAll', {})}>
-              Mark all as read
-            </api.BusyButton>
-          )}
+          {list !== null && <MarkAll />}
           <button
             type="button"
             className="btn btn-secondary ml-auto"
@@ -397,10 +488,10 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function MuteButton() {
+  function MuteButton({ size = '' }: { size?: string }) {
     const muted = api.useData('muted') ?? null;
     return (
-      <api.BusyButton aria-pressed={muted !== null} className="btn btn-secondary" title={muted === null ? 'Mute the sounds until you turn them on' : muted >= muteForever ? 'Muted until you turn the sounds on' : `Muted until ${dateOf(muted)} ${timeOf(muted)}`} onClick={() => api.call('mute', { on: muted === null })}>
+      <api.BusyButton aria-pressed={muted !== null} className={`btn btn-secondary ${size} ${muted === null ? '' : 'text-acc2'}`} title={muted === null ? 'Mute the sounds until you turn them on' : muted >= muteForever ? 'Muted until you turn the sounds on' : `Muted until ${stamp(muted)}`} onClick={() => api.call('mute', { on: muted === null })}>
         Mute sounds
       </api.BusyButton>
     );
@@ -461,6 +552,10 @@ export default defineUi(shared, (api) => {
           else if (id === 'limits') {
             void api.call('readNewestLimit', {});
             void api.runCommand('stats.open');
+          } else if (id.includes(':')) {
+            const cut = id.lastIndexOf(':');
+            const sessionId = id.slice(cut + 1);
+            api.openRemote(id.slice(0, cut), sessionId === 'limits' ? null : sessionId);
           } else api.openSession(id, {});
         }),
       [],
@@ -544,7 +639,7 @@ export default defineUi(shared, (api) => {
     const playable = choices?.picked.files ?? [];
     return (
       <tr data-testid="sound-kind" data-kind={kind}>
-        <td className="py-1 pr-3">{kindNames[kind]}</td>
+        <td className="py-1 pr-3 whitespace-nowrap">{kindNames[kind]}</td>
         <td className="pr-3">
           <api.Checkbox label={`${kindNames[kind]} sound`} checked={sounds?.[kind] !== false} onChange={(on) => api.setSetting('sounds', { ...sounds, [kind]: on })} />
         </td>
@@ -553,17 +648,17 @@ export default defineUi(shared, (api) => {
             <api.Wait text="Reading the files…" />
           ) : (
             <div className="flex flex-col gap-0.5">
-              <api.Select label={`${kindNames[kind]} sound file`} value={pick ?? randomPick} options={options} onChange={(value) => (value === choosePick ? choose() : setPick(value === randomPick ? null : value))} className="w-56" />
+              <api.Select label={`${kindNames[kind]} sound file`} value={pick ?? randomPick} options={options} onChange={(value) => (value === choosePick ? choose() : setPick(value === randomPick ? null : value))} className="w-[clamp(8.5rem,7.5vw,14rem)]" />
               {choices.picked.missing && <span className="text-red">The file is missing, so Random plays.</span>}
             </div>
           )}
         </td>
-        <td className="pr-3">
-          <span className="flex gap-1.5">
-            <button type="button" className="btn btn-secondary" disabled={playable.length === 0} onClick={() => playable.length > 0 && void api.playSound(playable[Math.floor(Math.random() * playable.length)] ?? '', volume / 100)}>
+        <td className="py-1 pr-3">
+          <span className="flex flex-wrap gap-1.5">
+            <button type="button" className="btn btn-secondary h-7 px-2 text-[12px]" disabled={playable.length === 0} onClick={() => playable.length > 0 && void api.playSound(playable[Math.floor(Math.random() * playable.length)] ?? '', volume / 100)}>
               Play
             </button>
-            <api.BusyButton className="btn btn-secondary" onClick={() => api.call('openFolder', { folder, kind }).then((answer) => api.openPath(answer.path))}>
+            <api.BusyButton className="btn btn-secondary h-7 px-2 text-[12px]" onClick={() => api.call('openFolder', { folder, kind }).then((answer) => api.openPath(answer.path))}>
               Open folder
             </api.BusyButton>
           </span>
@@ -578,29 +673,31 @@ export default defineUi(shared, (api) => {
   function SoundSection() {
     const folder = api.useSetting('soundFolder');
     const volume = api.useSetting('volume') ?? 100;
+    const saveFolder = (text: string): void => {
+      const next = text.trim().replace(/^"(.*)"$/, '$1');
+      if (next !== (folder ?? '')) api.setSetting('soundFolder', next === '' ? undefined : next);
+    };
     return (
-      <div className="flex flex-col gap-3">
-        <label className="flex items-center gap-2">
-          Sound folder
-          <input className="field h-7 flex-1" aria-label="Sound folder" placeholder="sounds in the Claude folder" defaultValue={folder ?? ''} onBlur={(event) => api.setSetting('soundFolder', event.target.value.trim() === '' ? undefined : event.target.value.trim())} />
-        </label>
-        <div className="flex items-center gap-2">
-          <label className="flex items-center gap-2">
-            Volume
-            <api.Range label="Volume" min={0} max={100} value={volume} onChange={(next) => api.setSetting('volume', next)} />
-            <span className="text-muted">{volume}%</span>
-          </label>
+      <>
+        <api.SettingRow name="Sound folder" changed={folder !== undefined} onReset={() => api.setSetting('soundFolder', undefined)} note="Random plays a file of the folder of the kind in the sound folder, else a file at the top of the sound folder, else a built-in sound.">
+          <input key={folder ?? ''} className="field h-7 w-[26rem]" aria-label="Sound folder" spellCheck={false} placeholder="sounds in the Claude folder" defaultValue={folder ?? ''} onBlur={(event) => saveFolder(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && saveFolder(event.currentTarget.value)} />
+          <button type="button" className="btn btn-secondary" onClick={() => void api.pickFolder(folder ?? null).then((picked) => picked !== null && saveFolder(picked))}>
+            Browse…
+          </button>
+        </api.SettingRow>
+        <api.SettingRow name="Volume" changed={volume !== 100} onReset={() => api.setSetting('volume', undefined)}>
+          <api.Range slow label="Volume" min={0} max={100} value={volume} onChange={(next) => api.setSetting('volume', next)} />
+          <span className="w-10 text-muted">{volume}%</span>
           <MuteButton />
-        </div>
-        <p className="text-muted">Random plays a file of the folder of the kind in the sound folder, else a file at the top of the sound folder, else a built-in sound.</p>
-        <table className="w-max">
+        </api.SettingRow>
+        <table className="ml-3 w-max">
           <thead>
             <tr className="text-left text-muted">
-              <th className="pr-3 font-normal">Alert</th>
-              <th className="pr-3 font-normal">Sound</th>
+              <th className="pr-3 font-normal whitespace-nowrap">Alert</th>
+              <th className="pr-3 font-normal whitespace-nowrap">Sound</th>
               <th className="pr-3 font-normal">File</th>
               <th className="pr-3 font-normal" />
-              <th className="font-normal">Windows notification</th>
+              <th className="font-normal [overflow-wrap:normal]">Windows notification</th>
             </tr>
           </thead>
           <tbody>
@@ -609,14 +706,14 @@ export default defineUi(shared, (api) => {
             ))}
           </tbody>
         </table>
-      </div>
+      </>
     );
   }
 
   return {
     background: AlertPlayer,
     windowBackground: MuteLink,
-    settings: { title: 'Audio', names: ['Audio', 'Sound folder', 'Volume', 'Sound', 'Built-in sound', 'Random', 'Choose a file', 'Windows notification', 'Play', 'Open folder', 'Mute sounds'], component: SoundSection },
+    settings: { title: 'Audio', group: 'app', names: ['Audio', 'Sound folder', 'Volume', 'Sound', 'Built-in sound', 'Random', 'Choose a file', 'Windows notification', 'Play', 'Open folder', 'Mute sounds'], component: SoundSection },
     pages: [{ id: 'main', title: 'Inbox', component: InboxPage, button: { count: 'unread', preview: Preview }, label: (state: unknown) => chipNames[(filtersOf(state) ?? defaultFilters).chip] }],
   };
 });

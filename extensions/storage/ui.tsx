@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { compareTextLoose, defineUi, sortRows, type PageProps, type SortValue } from '@harness/extension-api';
-import { DiskUse, HarnessData } from './disk-ui.tsx';
+import { useEffect, useRef, useState } from 'react';
+import { compareTextLoose, day, defineUi, fullTime, sortRows, z, type PageProps, type SortValue } from '@harness/extension-api';
+import { DiskUse, HarnessData, head } from './disk-ui.tsx';
 import { defaultFilters, origins, shared, type Filters, type HarnessSizes, type Row } from './shared.ts';
 import { size } from './size.ts';
 
@@ -16,17 +16,23 @@ const sections = [
 
 type Section = (typeof sections)[number][0];
 
+const PageState = z.object({ section: z.enum(['sessions', 'disk', 'harness']) });
+
+const whole = (count: number): string => count.toLocaleString('en-US');
+const countOf = (count: number): string => `${whole(count)} ${count === 1 ? 'Session' : 'Sessions'}`;
+const nameOf = (row: Row): string => row.name ?? row.sessionId.slice(0, 8);
+
 const originNames = { app: 'App', cli: 'CLI', rider: 'Rider', harness: 'Harness' } as const;
 
 const marksOf = (row: Row): string => [row.archived ? 'Archived' : '', row.unimportant ? 'Unimportant' : ''].filter(Boolean).join(', ');
 
 const sessionColumns: Array<[string, string, string, 'asc' | 'desc', (row: Row) => SortValue]> = [
-  ['name', 'Name', '', 'asc', (row) => row.name ?? row.sessionId.slice(0, 8)],
-  ['project', 'Project', 'w-[140px]', 'asc', (row) => row.project?.name ?? null],
-  ['origin', 'Origin', 'w-[72px]', 'asc', (row) => originNames[row.origin]],
-  ['activity', 'Last activity', 'w-[110px]', 'desc', (row) => row.lastActivity],
-  ['created', 'Created', 'w-[96px]', 'desc', (row) => row.created],
-  ['size', 'Size', 'w-[80px] text-right', 'desc', (row) => row.size],
+  ['name', 'Name', '', 'asc', nameOf],
+  ['project', 'Project', 'w-[132px]', 'asc', (row) => row.project?.name ?? null],
+  ['origin', 'Origin', 'w-[70px]', 'asc', (row) => originNames[row.origin]],
+  ['activity', 'Last activity', 'w-[100px]', 'desc', (row) => row.lastActivity],
+  ['created', 'Created', 'w-[84px]', 'desc', (row) => row.created],
+  ['size', 'Size', 'w-[78px] text-right', 'desc', (row) => row.size],
   ['marks', 'Marks', 'w-[120px]', 'asc', (row) => marksOf(row) || null],
 ];
 
@@ -43,15 +49,37 @@ export function shownRows(rows: readonly Row[], filters: Filters, now: number): 
     .sort((a, b) => b.size - a.size);
 }
 
+export function hiddenText(rows: readonly Row[], filters: Filters, now: number): string {
+  const shown = shownRows(rows, filters, now).length;
+  const free = rows.filter((row) => row.leftOut === null);
+  const young = filters.inactiveDays === null ? 0 : shownRows(rows, { ...filters, inactiveDays: null }, now).length - shown;
+  const other = free.length - shown - young;
+  const kept = rows.length - free.length;
+  const parts = [
+    young === 0 ? '' : `${whole(young)} with activity in the last ${filters.inactiveDays} days`,
+    other === 0 ? '' : `${whole(other)} by the other filters`,
+    kept === 0 ? '' : `${whole(kept)} that ${kept === 1 ? 'is' : 'are'} in a Tab, pinned, or in use`,
+  ].filter((part) => part !== '');
+  return parts.length === 0 ? '' : `Not in the list: ${parts.join(', ')}.`;
+}
+
 export default defineUi(shared, (api) => {
-  function StoragePage(_props: PageProps) {
-    const [section, setSection] = useState<Section>('sessions');
+  function StoragePage({ state, setState }: PageProps) {
+    const kept = PageState.safeParse(state).data?.section;
+    const [section, setSection] = useState<Section>(kept ?? 'sessions');
+    useEffect(() => {
+      if (kept !== undefined) setSection(kept);
+    }, [kept]);
+    const show = (next: Section): void => {
+      setSection(next);
+      setState({ section: next });
+    };
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
         <h1 className="text-xl">Storage</h1>
         <div role="group" aria-label="Sections" className="flex gap-1.5">
           {sections.map(([id, title]) => (
-            <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)} className={`chip ${section === id ? 'text-text' : 'text-faint'}`}>
+            <button key={id} type="button" aria-pressed={section === id} onClick={() => show(id)} className={`chip ${section === id ? 'text-text' : 'text-faint'}`}>
               {title}
             </button>
           ))}
@@ -92,11 +120,18 @@ export default defineUi(shared, (api) => {
     const [moving, setMoving] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const [now, setNow] = useState(Date.now);
+    const range = useRef<{ from: string | null; shift: boolean }>({ from: null, shift: false });
     const current = filters ?? last ?? defaultFilters;
 
     const load = (): void => {
       setNow(Date.now());
-      api.call('list', {}).then(setRows, (error: unknown) => setProblem(`The Session list could not be read: ${messageOf(error)}`));
+      api.call('list', {}).then(
+        (list) => {
+          setRows(list);
+          setProblem(null);
+        },
+        (error: unknown) => setProblem(`The Session list could not be read: ${messageOf(error)}`),
+      );
     };
     useEffect(load, []);
 
@@ -110,30 +145,57 @@ export default defineUi(shared, (api) => {
     const sorted = sortRows(shown, api.useListSort('storage.sessions'), sessionSorts);
     const projects = [...new Map((rows ?? []).flatMap((row) => (row.project === null ? [] : [[row.project.path, row.project.name] as const]))).entries()].sort((a, b) => compareTextLoose(a[1], b[1]));
 
+    const picked = shown.filter((row) => selected.has(row.sessionId));
+    const all = shown.length > 0 && picked.length === shown.length;
+    const marked = shown.some((row) => marksOf(row) !== '');
+    const hidden = rows === null ? '' : hiddenText(rows, current, now);
+    const sizeOf = (list: readonly Row[]): string => size(list.reduce((sum, row) => sum + row.size, 0));
+
+    const toggle = (sessionId: string): void => {
+      const { from, shift } = range.current;
+      range.current = { from: sessionId, shift: false };
+      const next = new Set(selected);
+      const on = !next.has(sessionId);
+      const places = [from, sessionId].map((id) => sorted.findIndex((row) => row.sessionId === id)).sort((a, b) => a - b);
+      const [first = -1, last = -1] = places;
+      const touched = shift && first >= 0 ? sorted.slice(first, last + 1).map((row) => row.sessionId) : [sessionId];
+      for (const id of touched) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      setSelected(next);
+    };
+
     const startDelete = (): void => {
-      const ids = shown.filter((row) => selected.has(row.sessionId)).map((row) => row.sessionId);
+      const ids = picked.map((row) => row.sessionId);
       setConfirm({ ids, plan: null });
       api.call('plan', { sessionIds: ids }).then(
-        (plan) => setConfirm((state) => (state === null ? null : { ...state, plan })),
+        (plan) => setConfirm((state) => (state?.ids === ids ? { ...state, plan } : state)),
         (error: unknown) => {
-          setConfirm(null);
+          setConfirm((state) => (state?.ids === ids ? null : state));
           setProblem(`The Delete could not read the Session files: ${messageOf(error)}`);
         },
       );
     };
     const runDelete = (ids: string[]): void => {
       setConfirm(null);
+      setDone(null);
+      setProblem(null);
       setMoving(true);
       api
         .call('run', { sessionIds: ids })
         .finally(() => setMoving(false))
         .then(
           (result) => {
-            setDone([`Moved ${result.moved.length} ${result.moved.length === 1 ? 'Session' : 'Sessions'} (${size(result.size)}) to the Recycle Bin.`, ...result.kept.map((item) => `Kept ${item.sessionId.slice(0, 8)}: ${item.reason}`)].join(' '));
+            const names = new Map((rows ?? []).map((row) => [row.sessionId, nameOf(row)]));
+            setDone([`Moved ${countOf(result.moved.length)} (${size(result.size)}) to the Recycle Bin.`, ...result.kept.map((item) => `Kept ${names.get(item.sessionId) ?? item.sessionId.slice(0, 8)}: ${item.reason}`)].join('\n'));
             setSelected(new Set());
             setRows((list) => (list === null ? null : list.filter((row) => !result.moved.includes(row.sessionId))));
           },
-          (error: unknown) => setProblem(`The Delete failed: ${messageOf(error)}`),
+          (error: unknown) => {
+            load();
+            setProblem(`The Delete failed: ${messageOf(error)}`);
+          },
         );
     };
 
@@ -175,33 +237,36 @@ export default defineUi(shared, (api) => {
           })}
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setSelected(new Set(shown.map((row) => row.sessionId)))} className="btn btn-secondary">
-            Select all shown
+          <button type="button" disabled={shown.length === 0} onClick={() => setSelected(all ? new Set() : new Set(shown.map((row) => row.sessionId)))} className="btn btn-secondary">
+            {all ? 'Select none' : 'Select all shown'}
           </button>
-          <api.BusyButton busy={moving} busyText="Moving to the Recycle Bin…" disabled={selected.size === 0} onClick={startDelete} className="btn btn-secondary">
+          <api.BusyButton busy={moving} busyText="Moving to the Recycle Bin…" disabled={picked.length === 0} onClick={startDelete} className="btn btn-secondary">
             Delete
           </api.BusyButton>
-          <span data-testid="storage-count" className="font-mono text-[11px] text-faint">
-            {rows === null ? '' : `${shown.length} ${shown.length === 1 ? 'Session' : 'Sessions'}, ${size(shown.reduce((sum, row) => sum + row.size, 0))}`}
+          <span data-testid="storage-count" className="text-muted tabular-nums">
+            {rows === null ? '' : picked.length === 0 ? `${countOf(shown.length)}, ${sizeOf(shown)}` : `${whole(picked.length)} of ${countOf(shown.length)} selected, ${sizeOf(picked)}`}
           </span>
         </div>
+        <p data-testid="storage-hidden" className="min-h-5 text-faint">
+          {hidden}
+        </p>
         {problem !== null && (
           <p role="alert" className="text-red">
             {problem}
           </p>
         )}
         {done !== null && (
-          <p role="status" className="text-acc2">
+          <p role="status" className="whitespace-pre-line text-acc2">
             {done}
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <table className="w-full table-fixed text-[13px]">
-            <thead className="text-left font-mono text-[11px] text-faint">
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full min-w-[42rem] table-fixed text-[13px]">
+            <thead className={head}>
               <tr>
-                <th className="w-[32px]" />
-                {sessionColumns.map(([id, name, width, first]) => (
-                  <api.SortHeader key={id} list="storage.sessions" column={id} first={first} className={`px-2 ${width}`}>
+                <th className="w-[34px]" />
+                {sessionColumns.filter(([id]) => id !== 'marks' || marked).map(([id, name, width, first]) => (
+                  <api.SortHeader key={id} list="storage.sessions" column={id} first={first} className={`px-2 py-1.5 font-normal ${width}`}>
                     {name}
                   </api.SortHeader>
                 ))}
@@ -209,28 +274,46 @@ export default defineUi(shared, (api) => {
             </thead>
             <tbody>
               {sorted.map((row) => (
-                <tr key={row.sessionId} data-testid="storage-row" data-session={row.sessionId} className="border-b border-line">
-                  <td className="px-2">
-                    <api.Checkbox
-                      label={`Select ${row.name ?? row.sessionId.slice(0, 8)}`}
-                      checked={selected.has(row.sessionId)}
-                      onChange={() => setSelected((set) => (set.has(row.sessionId) ? new Set([...set].filter((id) => id !== row.sessionId)) : new Set([...set, row.sessionId])))}
-                    />
+                <tr
+                  key={row.sessionId}
+                  data-testid="storage-row"
+                  data-session={row.sessionId}
+                  className={`border-b border-line ${selected.has(row.sessionId) ? 'bg-active' : 'hover:bg-hover'}`}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY });
+                  }}
+                >
+                  <td className="px-2 leading-none" onClickCapture={(event) => (range.current.shift = event.shiftKey)}>
+                    <api.Checkbox label={`Select ${nameOf(row)}`} checked={selected.has(row.sessionId)} onChange={() => toggle(row.sessionId)} />
                   </td>
-                  <td className="truncate px-2">{row.name ?? row.sessionId.slice(0, 8)}</td>
+                  <td className="truncate px-2 py-1.5" title={nameOf(row)}>
+                    <button type="button" className="max-w-full truncate align-bottom hover:text-acc" onClick={(event) => api.openSession(row.sessionId, { newTab: event.ctrlKey })}>
+                      {nameOf(row)}
+                    </button>
+                  </td>
                   <td className="truncate px-2" title={row.project?.path}>
                     {row.project?.name ?? 'No Project'}
                   </td>
                   <td className="px-2">{originNames[row.origin]}</td>
-                  <td className="px-2 font-mono text-[11px]">{row.lastActivity === null ? '' : new Date(row.lastActivity).toLocaleDateString()}</td>
-                  <td className="px-2 font-mono text-[11px]">{row.created === null ? '' : new Date(row.created).toLocaleDateString()}</td>
-                  <td className="px-2 text-right font-mono text-[11px]">{size(row.size)}</td>
-                  <td className="px-2 text-[11px] text-muted">{marksOf(row)}</td>
+                  <td className="px-2 tabular-nums" title={row.lastActivity === null ? undefined : fullTime(row.lastActivity)}>
+                    {row.lastActivity === null ? '' : day(row.lastActivity)}
+                  </td>
+                  <td className="px-2 tabular-nums" title={row.created === null ? undefined : fullTime(row.created)}>
+                    {row.created === null ? '' : day(row.created)}
+                  </td>
+                  <td className="px-2 text-right tabular-nums">{size(row.size)}</td>
+                  {marked ? (
+                    <td className="truncate px-2 text-muted" title={marksOf(row)}>
+                      {marksOf(row)}
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
           </table>
           {rows === null && problem === null && <api.Wait text="Reading the Session files…" className="px-2 py-1.5" />}
+          {rows !== null && shown.length === 0 && <p className="px-2 py-1.5 text-muted">No Session matches the filters.</p>}
         </div>
         {confirm !== null && <api.DeleteConfirm plan={confirm.plan} onConfirm={() => runDelete(confirm.ids)} onClose={() => setConfirm(null)} />}
       </div>

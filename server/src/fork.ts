@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import type { SessionModel, TranscriptLine } from '@harness/extension-api';
+import { defaultClaudeFolder } from '@harness/protocol/config';
 import type { ForkStart } from '@harness/protocol/launch';
 import type { ListedSession } from '@harness/protocol/sessions';
 import type { CompactWindows } from './compact-windows.ts';
@@ -27,6 +29,7 @@ const textOf = (line: TranscriptLine | undefined): string =>
 let claudeFolderTurn: Promise<unknown> = Promise.resolve();
 
 export function withClaudeFolder<T>(claudeFolder: string, run: () => Promise<T>): Promise<T> {
+  if (path.relative(claudeFolder, process.env.CLAUDE_CONFIG_DIR ?? defaultClaudeFolder()) === '') return run();
   const turn = claudeFolderTurn.then(async () => {
     const previous = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = claudeFolder;
@@ -51,6 +54,7 @@ export function createForks(options: {
   newSessions: Pick<NewSessions, 'resumeLaunch' | 'lastReply'>;
   sentPrompts?: Pick<SentPrompts, 'parts'>;
   compactWindows?: Pick<CompactWindows, 'own' | 'set'>;
+  sessionFolders?: { record(sessionId: string, folder: string): void };
 }): Forks {
   const upsert = options.db.prepare('INSERT INTO fork_links (session_id, source, fork_point, last_copied) VALUES (?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET source = excluded.source, fork_point = excluded.fork_point, last_copied = excluded.last_copied');
   const select = options.db.prepare('SELECT source, fork_point, last_copied FROM fork_links WHERE session_id = ?');
@@ -94,7 +98,10 @@ export function createForks(options: {
       const file = listed.file.replace(/[^\\/]+\.jsonl$/, `${sessionId}.jsonl`);
       upsert.run(sessionId, source, upTo ?? null, fs.existsSync(file) ? lastCopiedOf(file) : null);
       const launch = sessionLaunch(options.launches, options.newSessions, source);
-      options.launches.save(sessionId, launch);
+      const home = listed.project?.path;
+      const cwd = home !== undefined && !fs.existsSync(launch.cwd) && fs.existsSync(home) ? home : launch.cwd;
+      if (cwd !== launch.cwd) options.sessionFolders?.record(sessionId, cwd);
+      options.launches.save(sessionId, { ...launch, cwd });
       options.grants.add(sessionId, options.grants.of(source));
       const compact = options.compactWindows?.own(source) ?? null;
       if (compact !== null) options.compactWindows?.set(sessionId, compact);

@@ -1,28 +1,60 @@
 import { expect, test } from 'vitest';
 import { editorCap } from '../promptHeight.ts';
-import { fitView, zoomAt, type PictureView } from './pictureZoom.ts';
+import { fitScale, keepInView, nextScale, panBy, wheelStep, zoomTo, type PictureView } from './pictureZoom.ts';
 
+const picture = { width: 2000, height: 1000 };
+const stage = { width: 1000, height: 800 };
 const under = (view: PictureView, at: { x: number; y: number }) => ({ x: (at.x - view.x) / view.scale, y: (at.y - view.y) / view.scale });
 
-test('a zoom step keeps the point of the picture under the mouse pointer, stays between 25% and 800%, and goes back to the fit size at 100%', () => {
-  let view = fitView;
-  for (const at of [{ x: 100, y: 50 }, { x: 300, y: 20 }, { x: 7, y: 400 }]) {
+test('the fit scale leaves the margin, and it never makes a small picture larger than 100%', () => {
+  expect(fitScale(picture, stage, 20)).toBeCloseTo(0.48);
+  expect(fitScale({ width: 1000, height: 10000 }, stage, 0)).toBeCloseTo(0.08);
+  expect(fitScale({ width: 990, height: 400 }, stage, 20)).toBe(1);
+  expect(fitScale({ width: 16, height: 16 }, stage, 20)).toBe(1);
+});
+
+test('a zoom keeps the point of the picture under the mouse pointer while the picture covers the view', () => {
+  let view = keepInView({ scale: 1, x: -300, y: -100 }, picture, stage);
+  for (const at of [{ x: 500, y: 400 }, { x: 300, y: 500 }, { x: 700, y: 300 }]) {
     const before = under(view, at);
-    view = zoomAt(view, 1, at);
+    view = zoomTo(view, view.scale * 1.25, at, picture, stage);
     expect(under(view, at).x).toBeCloseTo(before.x);
     expect(under(view, at).y).toBeCloseTo(before.y);
   }
-  expect(view.scale).toBeCloseTo(1.331);
-  for (let index = 0; index < 3; index++) view = zoomAt(view, -1, { x: 50, y: 50 });
-  expect(view).toEqual(fitView);
-  for (let index = 0; index < 40; index++) view = zoomAt(view, 1, { x: 10, y: 10 });
-  expect(view.scale).toBe(8);
-  for (let index = 0; index < 80; index++) view = zoomAt(view, -1, { x: 10, y: 10 });
-  expect(view.scale).toBe(0.25);
-  for (let index = 0; index < 14; index++) view = zoomAt(view, 1, { x: 10, y: 10 });
-  expect(view.scale).toBeLessThan(1);
-  view = zoomAt(view, 1, { x: 10, y: 10 });
-  expect(view).toEqual(fitView);
+});
+
+test('the edge of a large picture stops at the edge of the view, and a small picture stays in the middle', () => {
+  expect(keepInView({ scale: 1, x: 300, y: -900 }, picture, stage)).toEqual({ scale: 1, x: 0, y: -200 });
+  expect(keepInView({ scale: 0.5, x: -4000, y: 4000 }, picture, stage)).toEqual({ scale: 0.5, x: 0, y: 150 });
+});
+
+test('the wheel zooms by its notches: one notch by the percent of the setting, and ten tenths of a notch by the same', () => {
+  expect(wheelStep(25, -1)).toBeCloseTo(1.25);
+  expect(wheelStep(25, 1)).toBeCloseTo(0.8);
+  expect(wheelStep(60, -3)).toBeCloseTo(1.6 ** 3);
+  expect(wheelStep(25, -0.1) ** 10).toBeCloseTo(1.25);
+});
+
+test('a zoom stops at the fit size and at 100% on its way, and it stays between 10% and 2000%', () => {
+  expect(nextScale(0.45, 1.25, 0.48)).toBe(0.48);
+  expect(nextScale(0.48, 1.25, 0.48)).toBeCloseTo(0.6);
+  expect(nextScale(0.9, 1.25, 0.48)).toBe(1);
+  expect(nextScale(1.1, 0.8, 0.48)).toBe(1);
+  expect(nextScale(1, 0.8, 0.48)).toBeCloseTo(0.8);
+  expect(nextScale(0.5, 4, 0.48)).toBe(1);
+  expect(nextScale(18, 1.25, 0.48)).toBe(20);
+  expect(nextScale(0.11, 0.5, 0.48)).toBe(0.1);
+  expect(nextScale(0.05, 0.5, 0.04)).toBe(0.04);
+});
+
+test('the wheel moves a large picture up and down, Shift and the wheel to the side, a touchpad both ways, and a wide picture that is not high to the side', () => {
+  const from = { scale: 1, x: -300, y: -100 };
+  expect(panBy(from, { deltaX: 0, deltaY: 50, shiftKey: false }, picture, stage)).toEqual({ scale: 1, x: -300, y: -150 });
+  expect(panBy(from, { deltaX: 0, deltaY: 50, shiftKey: true }, picture, stage)).toEqual({ scale: 1, x: -350, y: -100 });
+  expect(panBy(from, { deltaX: 100, deltaY: 0, shiftKey: true }, picture, stage)).toEqual({ scale: 1, x: -400, y: -100 });
+  expect(panBy(from, { deltaX: 10, deltaY: 20, shiftKey: false }, picture, stage)).toEqual({ scale: 1, x: -310, y: -120 });
+  expect(panBy({ scale: 0.7, x: -100, y: 50 }, { deltaX: 0, deltaY: 100, shiftKey: false }, picture, stage)).toEqual({ scale: 0.7, x: -200, y: 50 });
+  expect(panBy({ scale: 0.4, x: 100, y: 200 }, { deltaX: 0, deltaY: 100, shiftKey: false }, picture, stage)).toEqual({ scale: 0.4, x: 100, y: 200 });
 });
 
 test('the text of the Prompt box gets the room that leaves the chat 60% of the chat view, and never less than its floor of 3 lines', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useFocusBack } from './focus-back.ts';
 
 type Opened = { id: number; render(close: () => void): ReactNode };
 
@@ -41,6 +42,7 @@ export function DialogHost() {
       emit();
     };
   }, [token]);
+  useFocusBack(top !== undefined && last === token);
   if (top === undefined || last !== token) return null;
   return (
     <div key={top.id} className="contents">

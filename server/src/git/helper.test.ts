@@ -51,7 +51,7 @@ afterEach(() => {
 
 afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const ask = (answerFile: string, question: string): string[] => ['-c', `alias.ask=!'${slash(process.execPath)}' '${slash(askScript)}' '${slash(answerFile)}' "${question}"`, 'ask'];

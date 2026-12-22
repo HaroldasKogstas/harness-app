@@ -6,12 +6,13 @@ import { spawn as spawnPty, type IPty } from 'node-pty';
 import { hostLine, type PipeMessage } from '@harness/protocol/pipe';
 import { parseProcesses, type ProcessFact } from '@harness/protocol/processes';
 import { createOutputTail, outputFolderName, type OutputTail } from '@harness/protocol/terminal-output';
+import { createConsoleHosts, type ConsoleHost } from './consoles.ts';
 
 type SpawnTerminal = Extract<PipeMessage, { __host: 'spawn-terminal' }>;
 
 type Listed = Extract<PipeMessage, { __host: 'terminals' }>['terminals'][number];
 
-type Terminal = { pty: IPty; session: string; command: string; client: net.Socket | null; tail: OutputTail; code: number | null; stopped: boolean; keep: boolean; closed: Promise<void>; frame: string; timer: NodeJS.Timeout | null; paused: boolean };
+type Terminal = { pty: IPty; session: string; command: string; client: net.Socket | null; tail: OutputTail; code: number | null; stopped: boolean; keep: boolean; closed: Promise<void>; frame: string; timer: NodeJS.Timeout | null; paused: boolean; console: ConsoleHost | null; ended: boolean; done(): void };
 
 export type TerminalDeps = {
   outputDir: string;
@@ -40,6 +41,25 @@ const consoleHosts = new Set(['conhost.exe', 'openconsole.exe']);
 
 export const frameMs = 16;
 
+const closeMs = 6000;
+
+const stopMs = 8000;
+
+const lookMs = 100;
+
+const idleHostMs = 1000;
+
+const startSlackMs = 500;
+
+const stuckLooks = 10;
+
+type ListsConsole = { _agent?: { _getConsoleProcessList?: () => Promise<number[]> } };
+
+function closeOnly(pty: IPty): void {
+  const agent = (pty as unknown as ListsConsole)._agent;
+  if (agent?._getConsoleProcessList !== undefined) agent._getConsoleProcessList = () => Promise.resolve([]);
+}
+
 function readProcesses(helper: string): Promise<ProcessFact[] | null> {
   return new Promise((resolve) => {
     execFile(helper, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, output) => {
@@ -66,6 +86,8 @@ export function runsCommand(facts: readonly ProcessFact[], pid: number): boolean
 
 export function createTerminals(deps: TerminalDeps): Terminals {
   const terminals = new Map<string, Terminal>();
+  const consoles = createConsoleHosts(deps.log);
+  const closings = new Set<Promise<void>>();
   const fileOf = (id: string, terminal: Terminal): string => path.join(deps.outputDir, outputFolderName(terminal.session), `${id}.txt`);
   const save = (id: string, terminal: Terminal): void => {
     try {
@@ -79,10 +101,79 @@ export function createTerminals(deps: TerminalDeps): Terminals {
     for (const [id, terminal] of terminals) save(id, terminal);
   };
   setInterval(saveAll, deps.saveEveryMs).unref();
-  const kill = (terminal: Terminal): void => terminal.pty.kill();
+  const endAll = (terminal: Terminal, pids: readonly number[], waited: number): void => {
+    if (pids.length === 0) return;
+    deps.log('terminal-survivors', { session: terminal.session, pids, waited });
+    for (const pid of pids) {
+      try {
+        process.kill(pid);
+      } catch {}
+    }
+  };
+  const endPrograms = async (terminal: Terminal, stoppedAt: number): Promise<void> => {
+    const shell = (): number[] => {
+      const startedAt = terminal.ended ? null : consoles.startedAt(terminal.pty.pid);
+      return startedAt !== null && startedAt <= stoppedAt ? [terminal.pty.pid] : [];
+    };
+    let idleSince: number | null = null;
+    let lateOnes = '';
+    let starting = new Map<number, { cycles: bigint; looks: number }>();
+    while (Date.now() - stoppedAt < stopMs) {
+      await new Promise((resolve) => setTimeout(resolve, lookMs));
+      terminal.console ??= consoles.of(terminal.pty.pid);
+      const clients = terminal.console?.clients() ?? [];
+      const programs = clients.filter((client) => !client.windowed && client.joined);
+      starting = new Map(
+        clients.flatMap((client) => {
+          if (client.windowed || client.joined) return [];
+          const before = starting.get(client.pid);
+          return [[client.pid, { cycles: client.cycles, looks: before?.cycles === client.cycles ? before.looks + 1 : 1 }] as const];
+        }),
+      );
+      const stuck = [...starting].flatMap(([pid, { looks }]) => (looks >= stuckLooks ? [pid] : []));
+      endAll(terminal, stuck, Date.now() - stoppedAt);
+      if (starting.size > stuck.length && programs.length === 0) continue;
+      const waited = Date.now() - stoppedAt;
+      const pids = [...new Set([...programs.map((client) => client.pid), ...shell()])];
+      if (pids.length === 0) {
+        if (terminal.console?.runs() !== true) break;
+        if (clients.some((client) => client.windowed && client.joined)) break;
+        idleSince ??= Date.now();
+        if (Date.now() - idleSince < idleHostMs) continue;
+        terminal.console.end();
+        break;
+      }
+      idleSince = null;
+      const late = shell().length === 0 && programs.every((client) => client.startedAt > stoppedAt - startSlackMs) ? pids.join(' ') : '';
+      const seenBefore = late !== '' && late === lateOnes;
+      lateOnes = late;
+      if (waited < closeMs && !seenBefore) continue;
+      endAll(terminal, pids, waited);
+    }
+    terminal.console?.release();
+    terminal.console = null;
+  };
+  const kill = (terminal: Terminal): void => {
+    terminal.console ??= consoles.of(terminal.pty.pid);
+    terminal.console?.clients();
+    terminal.pty.kill();
+    const closing = endPrograms(terminal, Date.now())
+      .catch((error: unknown) => deps.log('terminal-end-failed', { session: terminal.session, error: String(error) }))
+      .finally(() => {
+        closings.delete(closing);
+        terminal.done();
+      });
+    closings.add(closing);
+  };
   const end = (id: string, terminal: Terminal): void => {
     terminals.delete(id);
     if (!terminal.keep) fs.rmSync(fileOf(id, terminal), { force: true });
+  };
+
+  const findConsole = (terminal: Terminal, tries = 10): void => {
+    if (terminal.code !== null) return;
+    terminal.console = consoles.of(terminal.pty.pid);
+    if (terminal.console === null && tries > 1) setTimeout(() => findConsole(terminal, tries - 1), 200).unref();
   };
 
   const greet = (socket: net.Socket, terminal: Terminal): void => {
@@ -113,21 +204,27 @@ export function createTerminals(deps: TerminalDeps): Terminals {
         socket.write(hostLine({ __host: 'terminal-refused', reason: `Terminal ${message.terminal} already runs.` }));
         return null;
       }
+      if (!fs.existsSync(message.cwd)) {
+        socket.write(hostLine({ __host: 'terminal-refused', reason: `The folder ${message.cwd} is not there, so no shell can start in it.` }));
+        return null;
+      }
       let pty: IPty;
       try {
         pty = spawnPty(message.command, message.commandLine ?? message.args, { name: 'xterm-256color', cols: message.cols, rows: message.rows, cwd: message.cwd, env: deps.environment(message.env), useConpty: true });
+        closeOnly(pty);
       } catch (error) {
         socket.write(hostLine({ __host: 'terminal-refused', reason: error instanceof Error ? error.message : String(error) }));
         return null;
       }
       let closed!: () => void;
-      const terminal: Terminal = { pty, session: message.session, command: message.command, client: socket, tail: createOutputTail(), code: null, stopped: false, keep: false, closed: new Promise((resolve) => (closed = resolve)), frame: '', timer: null, paused: false };
+      const terminal: Terminal = { pty, session: message.session, command: message.command, client: socket, tail: createOutputTail(), code: null, stopped: false, keep: false, closed: new Promise((resolve) => (closed = resolve)), ended: false, done: () => closed(), frame: '', timer: null, paused: false, console: null };
       if (message.kept !== undefined) terminal.tail.append(message.kept);
       terminals.set(message.terminal, terminal);
       let announced = false;
       const announce = (): void => {
         if (announced) return;
         announced = true;
+        findConsole(terminal);
         deps.log('terminal-started', { terminal: message.terminal, session: message.session, pid: pty.pid });
         if (terminal.client !== null) greet(terminal.client, terminal);
       };
@@ -138,14 +235,20 @@ export function createTerminals(deps: TerminalDeps): Terminals {
         terminal.frame += data;
         terminal.timer ??= setTimeout(() => flush(terminal), frameMs);
       });
-      pty.onExit(({ exitCode }) => {
+      pty.onExit(({ exitCode: shellCode }: { exitCode: number | undefined }) => {
+        const exitCode = shellCode ?? -1;
+        terminal.ended = shellCode !== undefined;
         announce();
         flush(terminal);
         terminal.code = exitCode;
         deps.log('terminal-exit', { terminal: message.terminal, pid: pty.pid, code: exitCode });
         terminal.client?.write(hostLine({ __host: 'terminal-exit', code: exitCode }));
+        if (!terminal.stopped) {
+          terminal.console?.end();
+          terminal.console = null;
+        }
         if (terminal.stopped) end(message.terminal, terminal);
-        closed();
+        if (!terminal.stopped) closed();
       });
       return message.terminal;
     },
@@ -221,7 +324,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
         terminal.stopped = true;
         kill(terminal);
       }
-      await Promise.all(running.map((terminal) => terminal.closed));
+      await Promise.all([...running.map((terminal) => terminal.closed), ...closings]);
     },
   };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { RewindRestore, RewindTarget } from '@harness/protocol/sessions';
+import { fullTime, stamp } from '@harness/protocol/when';
 import { useDismiss } from './SessionMenu.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 
@@ -11,7 +12,24 @@ export const rewindOptions: readonly Option[] = [
   { restore: 'code', label: 'Restore code', code: true, conversation: false },
 ];
 
-const firstLine = (text: string): string => text.split('\n')[0] ?? '';
+const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '') ?? '(no text)';
+
+const step = (by: number) => (event: Event) => {
+  const box = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
+  const items = [...(box?.querySelectorAll<HTMLElement>('[role="option"], [role="menuitem"]:not([aria-disabled="true"])') ?? [])];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  items[at === -1 ? 0 : (at + by + items.length) % items.length]?.focus();
+};
+
+const steps = { 'menu.up': step(-1), 'menu.down': step(1) };
+
+function When({ time }: { time: string | null }) {
+  return time === null ? null : (
+    <span title={fullTime(time)} className="ml-auto flex-none font-mono text-[11px] text-faint">
+      {stamp(time)}
+    </span>
+  );
+}
 
 export function RewindMenu({
   targets,
@@ -30,11 +48,12 @@ export function RewindMenu({
   onRestore(prompt: string, restore: RewindRestore): void;
   onClose(): void;
 }) {
-  const { ref } = useDismiss(onClose);
+  const { box, ref } = useDismiss(onClose, { keys: steps });
   const [picked, setPicked] = useState<string | null>(at);
   const [restoring, setRestoring] = useState<RewindRestore | null>(null);
   useEffect(() => setRestoring(null), [error]);
   const target = targets?.find((item) => item.uuid === picked);
+  useEffect(() => box.current?.querySelector<HTMLElement>('[role="option"], [role="menuitem"]:not([aria-disabled="true"])')?.focus(), [box, target, targets]);
   const button = 'rounded-[3px] px-2.5 py-1.5 text-left text-text outline-none hover:bg-hover focus:bg-hover';
   return (
     <div className="no-drag fixed inset-0 z-50 grid place-items-center bg-field">
@@ -48,20 +67,27 @@ export function RewindMenu({
           <div role="listbox" aria-label="Prompts" className="flex flex-col">
             {targets.length === 0 && <p className="text-muted">This Session has no Prompt of its own to rewind to.</p>}
             {targets.map((item) => (
-              <button key={item.uuid} type="button" role="option" aria-selected={false} onClick={() => setPicked(item.uuid)} className={`${button} truncate`}>
-                {firstLine(item.text)}
+              <button key={item.uuid} type="button" role="option" aria-selected={false} onClick={() => setPicked(item.uuid)} className={`${button} flex items-baseline gap-3`}>
+                <span className="min-w-0 truncate">{firstLine(item.text)}</span>
+                <When time={item.time} />
               </button>
             ))}
           </div>
         ) : (
           <>
-            <p className="truncate text-muted">Before: {firstLine(target.text)}</p>
+            <p className="flex items-baseline gap-3 text-muted">
+              <span className="min-w-0 truncate">Before: {firstLine(target.text)}</span>
+              <When time={target.time} />
+            </p>
             {target.files.length > 0 && (
               <div data-testid="rewind-files" className="flex flex-col gap-1 rounded-[3px] border border-line p-2 font-mono text-[12px]">
                 {target.files.map((file) => (
-                  <div key={file.path} className="flex justify-between gap-3">
-                    <span className="truncate">{file.path}</span>
-                    <span className="text-muted">
+                  <div key={file.path} title={file.path} className="flex justify-between gap-3">
+                    <span className="min-w-0 truncate">
+                      {file.path.split(/[\\/]/).at(-1)}
+                      <span className="ml-2 text-faint">{file.path.split(/[\\/]/).slice(0, -1).join('\\')}</span>
+                    </span>
+                    <span className="flex-none text-muted">
                       +{file.added} −{file.removed}
                     </span>
                   </div>
@@ -99,6 +125,11 @@ export function RewindMenu({
                     </BusyButton>
                   );
                 })}
+              {at === null && (
+                <button type="button" role="menuitem" disabled={restoring !== null} onClick={() => setPicked(null)} className={button}>
+                  Pick another Prompt
+                </button>
+              )}
               <button type="button" role="menuitem" onClick={onClose} className={button}>
                 Never mind
               </button>

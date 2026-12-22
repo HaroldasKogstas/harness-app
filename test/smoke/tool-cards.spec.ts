@@ -56,8 +56,8 @@ test('tool cards: an Edit and a Write show inline diffs, a tool image a thumbnai
     await expect(chat.getByTestId('inline-diff')).toHaveCount(2);
     await expect(chat.getByTestId('inline-diff').first()).toContainText('const a = 2;');
     await expect(chat.getByTestId('tool-images').getByRole('img')).toHaveCount(1);
-    await expect.poll(() => chat.getByTestId('tool-images').getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
-    await expect.poll(() => chat.getByTestId('file-card').getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+    await expect.poll(() => chat.getByTestId('tool-images').getByRole('img').evaluate((image: HTMLCanvasElement) => image.height - Math.round(78 * window.devicePixelRatio * image.currentCSSZoom))).toBe(0);
+    await expect.poll(() => chat.getByTestId('file-card').getByRole('img').evaluate((image: HTMLCanvasElement) => image.height - Math.round(46 * window.devicePixelRatio * image.currentCSSZoom))).toBe(0);
     await expect(chat.getByRole('link', { name: 'Made-up source' })).toBeVisible();
     await expect(chat.getByTestId('file-card')).toContainText('made-up-shot.png');
     await expect(chat.getByTestId('sample-renderer')).toHaveText('Sample view of x');

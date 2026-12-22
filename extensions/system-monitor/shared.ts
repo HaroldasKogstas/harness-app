@@ -21,6 +21,7 @@ const View = z.object({ graph: z.boolean().optional(), range: z.number().int().p
 export type View = z.output<typeof View>;
 
 export const shared = defineShared({
+  about: { title: 'System monitor', adds: 'CPU, RAM, GPU, network, and disk in the rail and in the status line.' },
   data: {
     state: { scope: 'key', schema: SystemStateSchema },
   },

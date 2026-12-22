@@ -33,8 +33,8 @@ test('with a slow engine server, the Storage page, the Stats page, and the Searc
     await expect(main.getByTestId('disk-row')).toHaveCount(1, { timeout: 15000 });
 
     await pageButton('Stats').click();
-    await expect(main.getByRole('region', { name: 'Usage and Cost' }).getByRole('status').filter({ hasText: 'Reading the usage…' })).toBeVisible();
     await expect(main.getByRole('region', { name: 'Limits' }).getByRole('status').filter({ hasText: 'Reading the Limit readings…' })).toBeVisible();
+    await expect(main.getByRole('region', { name: 'Usage and Cost' }).getByRole('status').filter({ hasText: 'Reading the usage…' })).toBeVisible();
     await expect(main.getByRole('region', { name: 'Other stats' }).getByRole('status').filter({ hasText: 'Reading the stats…' })).toBeVisible();
     await expect(main.getByRole('region', { name: 'Totals' })).not.toContainText('No data');
     await expect(main.getByRole('region', { name: 'Usage and Cost' }).getByRole('status')).toHaveCount(0, { timeout: 15000 });

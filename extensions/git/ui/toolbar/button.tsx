@@ -55,17 +55,17 @@ export function ToolbarIcon({ name }: { name: ToolbarIconName }) {
   );
 }
 
-export type ToolbarButtonProps = { label: string; icon: ToolbarIconName; off?: string; badge?: number; arrowLabel?: string; onClick?(event: MouseEvent<HTMLButtonElement>): void; onArrow?(event: MouseEvent<HTMLButtonElement>): void };
+export type ToolbarButtonProps = { label: string; icon: ToolbarIconName; off?: string; badge?: number; hint?: string; arrowLabel?: string; onClick?(event: MouseEvent<HTMLButtonElement>): void; onArrow?(event: MouseEvent<HTMLButtonElement>): void };
 
-export function ToolbarButton({ label, icon, off, badge, arrowLabel, onClick, onArrow }: ToolbarButtonProps) {
+export function ToolbarButton({ label, icon, off, badge, hint, arrowLabel, onClick, onArrow }: ToolbarButtonProps) {
   const button = (
     <button
       type="button"
-      title={off ?? label}
+      title={off ?? (hint === undefined ? label : `${label}\n${hint}`)}
       aria-label={badge !== undefined && badge > 0 ? `${label} ${badge}` : label}
       aria-disabled={off !== undefined}
       onClick={off === undefined ? onClick : undefined}
-      className={`relative flex h-[38px] min-w-[34px] flex-none flex-col @max-[940px]/gittools:shrink items-center justify-center gap-0.5 rounded-[3px] px-2.5 text-[11px] text-muted ${off === undefined ? 'hover:bg-hover hover:text-text' : 'opacity-45'}`}
+      className={`relative flex h-[38px] min-w-[34px] flex-none flex-col @max-[940px]/gittools:shrink items-center justify-center gap-0.5 rounded-[3px] px-2.5 @max-[700px]/gittools:min-w-7 @max-[700px]/gittools:px-1 text-[11px] text-muted ${off === undefined ? 'hover:bg-hover hover:text-text' : 'opacity-45'}`}
     >
       <ToolbarIcon name={icon} />
       <span className="max-w-full truncate leading-none @max-[940px]/gittools:hidden">{label}</span>
@@ -76,8 +76,10 @@ export function ToolbarButton({ label, icon, off, badge, arrowLabel, onClick, on
   return (
     <div className="flex min-w-0 flex-none items-stretch @max-[940px]/gittools:shrink">
       {button}
-      <button type="button" aria-label={arrowLabel ?? `More: ${label}`} title={arrowLabel ?? `More: ${label}`} onClick={onArrow} className="flex h-[38px] w-3.5 flex-none items-center justify-center rounded-[3px] text-[10px] text-faint hover:bg-hover hover:text-text">
-        ▾
+      <button type="button" aria-label={arrowLabel ?? `More: ${label}`} title={arrowLabel ?? `More: ${label}`} onClick={onArrow} className="flex h-[38px] w-5 flex-none items-center justify-center rounded-[3px] text-muted @max-[700px]/gittools:w-4 hover:bg-hover hover:text-text">
+        <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="size-3.5 flex-none">
+          <path d="m4 6 4 4 4-4" />
+        </svg>
       </button>
     </div>
   );

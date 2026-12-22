@@ -1,5 +1,6 @@
 import type { MenuEntry } from '@harness/extension-api';
 import type { GitUi, RegionProps } from '../Page.tsx';
+import { selectHeadAfterPull } from '../CommitList.tsx';
 import { confirm } from '../confirm.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { plans3 } from '../dialog/plans.ts';
@@ -26,7 +27,7 @@ export function openFetch(region: RegionProps, remote: string | null = null): vo
 export function openPull(region: RegionProps, branch: string | null = null): void {
   const repo = region.page.repo;
   if (repo === null) return;
-  openDialog((close) => <PullDialog api={region.api} repo={repo} branch={branch} onClose={close} />);
+  openDialog((close) => <PullDialog api={region.api} repo={repo} branch={branch} onDone={() => selectHeadAfterPull(repo)} onClose={close} />);
 }
 
 export function openPush(region: RegionProps, options: { branches?: readonly string[]; upTo?: string | null } = {}): void {
@@ -52,7 +53,8 @@ export async function quickPull(region: RegionProps): Promise<void> {
     openPull(region);
     return;
   }
-  await region.api.call('pull', { repo, ...upstream, rebase: facts.choices.pullRebase, stash: facts.choices.pullStash, into: null });
+  const { operation } = await region.api.call('pull', { repo, ...upstream, rebase: facts.choices.pullRebase, stash: facts.choices.pullStash, into: null });
+  if (operation.state === 'done') selectHeadAfterPull(repo);
 }
 
 export async function quickPush(region: RegionProps): Promise<void> {

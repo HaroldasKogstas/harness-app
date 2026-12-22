@@ -14,6 +14,10 @@ _Avoid_: chat, conversation, thread
 The folder where a Session started, or the folder that `/cd` moved it to. All worktrees of one git repo are one Project. It is often a git repo, but not always.
 _Avoid_: repository, repo, folder, environment
 
+**Joined Project**:
+A Project of this Device that also shows the Sessions of the same Project on another Device: the same folder path, the same git repo, or your choice.
+_Avoid_: merged Project, shared Project
+
 **Project settings**:
 The settings that one Project keeps in the side store, such as its Start command and its New Session defaults. All worktrees of a repo share them. The Project menu opens them.
 _Avoid_: project config, workspace settings
@@ -395,6 +399,10 @@ _Avoid_: quota, rate limit, session limit
 **Keep going**:
 A switch of a Session. While it is on and the Session is idle for the idle time, the engine server sends the keep-going Prompt, so a Session that waits never stands still. It waits for a Limit reset, and it turns itself off after 3 Turns in a row that call no tool.
 _Avoid_: auto-continue, watchdog, keep-alive
+
+**Admin mode**:
+A switch of a Session. While it is on, the agent of the Session can run commands with administrator rights and press dialogs, through a helper that the user approved one time in the question of Windows.
+_Avoid_: elevated mode, sudo mode, UAC bypass
 
 **Harness plugin**:
 The Claude Code plugin `harness` that ships in each build and that each Engine of the Harness loads. Its skills are the commands `/harness:new-session`, `/harness:find-session`, `/harness:overseer`, `/harness:harness-overseer`, `/harness:crew`, and `/harness:budget`.

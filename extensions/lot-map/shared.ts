@@ -34,10 +34,11 @@ export type Board = z.infer<typeof Board>;
 
 export function shortModel(model: string): string {
   const match = /claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/.exec(model);
-  return match === null ? model : `${match[1]} ${match[2]}${match[3] === undefined ? '' : `.${match[3]}`}`;
+  return match === null ? model : `${(match[1] ?? '').charAt(0).toUpperCase()}${(match[1] ?? '').slice(1)} ${match[2]}${match[3] === undefined ? '' : `.${match[3]}`}`;
 }
 
 export const shared = defineShared({
+  about: { title: 'Map', adds: 'The Map in the rail.' },
   data: {
     board: { scope: 'session', schema: Board.nullable() },
   },

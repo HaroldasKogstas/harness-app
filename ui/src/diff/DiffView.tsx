@@ -3,6 +3,7 @@ import type { DiffLine, DiffViewProps } from '@harness/extension-api';
 import { flatLines, floatTop, linesOfRows, partners, rowsOfLines, sideBySide, startsChange, wordMarks, type Range, type Span } from './model.ts';
 import { languageOf, plainText, syntaxJobs, type Token } from './syntax.ts';
 import { useLineSelect } from './select.ts';
+import { zoomOf } from '../float.ts';
 
 export { flatLines } from './model.ts';
 
@@ -24,7 +25,7 @@ const floatHeight = 22;
 
 const sign = { '+': '+', '-': '−', ' ': ' ' } as const;
 
-const eolClass = { crlf: "after:text-faint after:content-['␍␊']", lf: "after:text-faint after:content-['␊']" } as const;
+const eolClass = { crlf: "after:text-faint after:content-['␍␊']", lf: "after:text-faint after:content-['␊']", crlfWord: "after:pl-3 after:text-faint after:italic after:content-['CRLF_line_end']", lfWord: "after:pl-3 after:text-faint after:italic after:content-['LF_line_end']", none: "after:pl-3 after:text-faint after:italic after:content-['No_newline_at_the_end_of_the_file']" } as const;
 
 const spaceClass = 'bg-[radial-gradient(circle,var(--faint)_0.09em,transparent_0.11em)] bg-[length:1ch_100%]';
 
@@ -319,8 +320,9 @@ export function DiffView({
     const area = content.current;
     if (!windowed || area === null) return;
     const rect = area.getBoundingClientRect();
-    const start = lastAtMost(offsets, Math.max(0, -rect.top - overscan), rows.length);
-    const end = Math.min(rows.length, lastAtMost(offsets, Math.max(0, window.innerHeight - rect.top + overscan), rows.length) + 1);
+    const zoom = zoomOf(area);
+    const start = lastAtMost(offsets, Math.max(0, -rect.top / zoom - overscan), rows.length);
+    const end = Math.min(rows.length, lastAtMost(offsets, Math.max(0, (window.innerHeight - rect.top) / zoom + overscan), rows.length) + 1);
     setRange((before) => (before[0] === start && before[1] === end ? before : [start, end]));
   };
   const updateRef = useRef(update);
@@ -368,14 +370,14 @@ export function DiffView({
     }
     const box = scrollerOf(area);
     if (box === null) return;
-    box.scrollTop += area.getBoundingClientRect().top - box.getBoundingClientRect().top + (offsets[at] as number) - box.clientHeight / 2;
+    box.scrollTop += (area.getBoundingClientRect().top - box.getBoundingClientRect().top) / zoomOf(box) + (offsets[at] as number) - box.clientHeight / 2;
   };
   const topRow = (): number => {
     const area = content.current;
     const box = area === null ? null : scrollerOf(area);
     if (area === null || box === null) return 0;
     const top = box.getBoundingClientRect().top;
-    if (windowed) return lastAtMost(offsets, top - area.getBoundingClientRect().top, rows.length);
+    if (windowed) return lastAtMost(offsets, (top - area.getBoundingClientRect().top) / zoomOf(area), rows.length);
     for (const child of area.children) if (child instanceof HTMLElement && child.getBoundingClientRect().bottom > top) return Number(child.dataset.row);
     return 0;
   };
@@ -460,10 +462,19 @@ export function DiffView({
     if (syntaxTokens !== undefined) layers.push({ ranges: syntaxTokens });
     const marks = marksOf(index);
     if (marks !== null) layers.push({ ranges: marks.map(([start, end]) => ({ start, end, className: markClass[line.kind] })) });
-    if (findOpen && searched !== '') layers.push({ ranges: hitsIn(text, searched) });
+    if (searched !== '') layers.push({ ranges: hitsIn(text, searched) });
     return decorated(text, layers, showWhitespace);
   };
-  const eol = (line: DiffLine): string => (showWhitespace ? ` ${eolClass[line.text.endsWith('\r') ? 'crlf' : 'lf']}` : '');
+  const onlyEndDiffers = (line: DiffLine, index: number): boolean => {
+    const partner = lineOf(pairs.get(index) ?? null);
+    return partner !== undefined && partner.text !== line.text && plainText(partner.text) === plainText(line.text);
+  };
+  const eol = (line: DiffLine, index: number): string => {
+    const returns = line.text.endsWith('\r');
+    if (line.noEnd === true) return ` ${eolClass.none}`;
+    if (onlyEndDiffers(line, index)) return ` ${eolClass[returns ? 'crlfWord' : 'lfWord']}`;
+    return showWhitespace ? ` ${eolClass[returns ? 'crlf' : 'lf']}` : '';
+  };
   const menu = (line: DiffLine) =>
     onLineMenu === undefined
       ? undefined
@@ -478,11 +489,11 @@ export function DiffView({
     ...(matches(row) ? { 'data-match': '' } : {}),
     ...(current === at || (findOpen && hits[hitAt] === at) ? { 'data-at': '' } : {}),
   });
-  const rowLook = (row: Row, at: number): string => `${matches(row) ? 'outline outline-1 outline-acc2' : ''} ${current === at || (findOpen && hits[hitAt] === at) ? 'shadow-[inset_3px_0_0_var(--acc2)]' : ''}`;
+  const rowLook = (row: Row, at: number): string => `${matches(row) ? 'data-current:outline data-current:-outline-offset-1 data-current:outline-acc2' : ''} data-current:shadow-[inset_3px_0_0_var(--acc2)] ${current === at || (findOpen && hits[hitAt] === at) ? 'shadow-[inset_3px_0_0_var(--acc2)]' : ''}`;
 
   const hunkRow = (hunk: number): ReactNode => {
     const part = file.hunks[hunk];
-    return <p className="border-t border-line bg-tint px-2 text-faint">{`@@ −${part?.oldStart},${part?.oldLines} +${part?.newStart},${part?.newLines} @@`}</p>;
+    return <p className="border-t border-line bg-tint px-2 text-faint select-none">{`@@ −${part?.oldStart},${part?.oldLines} +${part?.newStart},${part?.newLines} @@`}</p>;
   };
 
   const runAction = (action: NonNullable<typeof hunkActions>[number]): void => {
@@ -500,10 +511,10 @@ export function DiffView({
       <>
         <div data-kind={line.kind} {...rowState(row, at)} {...pick(index)} onContextMenu={menu(line)} className={`group grid pr-2 ${kindClass(line.kind, colored, selected(index))} ${rowLook(row, at)}`} style={{ gridTemplateColumns: unifiedColumns }}>
           {gutter !== undefined && <span className="flex">{gutter(line, index)}</span>}
-          {!plain && <span className="text-right text-faint">{line.old ?? ''}</span>}
-          <span className="text-right text-faint">{line.now ?? ''}</span>
-          {changeMarks && <span className="pl-1">{sign[line.kind]}</span>}
-          <span className={`${textClass}${eol(line)}`}>{textOf(line, index)}</span>
+          {!plain && <span className="text-right text-faint select-none">{line.old ?? ''}</span>}
+          <span className="text-right text-faint select-none">{line.now ?? ''}</span>
+          {changeMarks && <span className="pl-1 select-none">{sign[line.kind]}</span>}
+          <span className={`${textClass}${eol(line, index)}`}>{textOf(line, index)}</span>
         </div>
         {lineSlot?.(line, index)}
       </>
@@ -515,11 +526,11 @@ export function DiffView({
     const line = lineOf(index);
     if (index === null || line === undefined) return <div data-gap="" className={`${gapClass} ${edge}`} />;
     return (
-      <div data-kind={line.kind} {...pick(index)} onContextMenu={menu(line)} className={`group grid min-w-0 pr-2 ${edge} ${kindClass(line.kind, colored, selected(index))}`} style={{ gridTemplateColumns: sideColumns(side) }}>
+      <div data-kind={line.kind} {...pick(index)} onContextMenu={menu(line)} onMouseDownCapture={() => root.current?.setAttribute('data-pick', side)} className={`group grid min-w-0 pr-2 ${side === 'left' ? '[[data-pick=right]_&]:select-none' : '[[data-pick=left]_&]:select-none'} ${edge} ${kindClass(line.kind, colored, selected(index))}`} style={{ gridTemplateColumns: sideColumns(side) }}>
         {gutter !== undefined && <span className="flex">{gutter(line, index)}</span>}
-        <span className="text-right text-faint">{(side === 'left' ? line.old : line.now) ?? ''}</span>
-        {changeMarks && <span className="pl-1">{sign[line.kind]}</span>}
-        <span className={`${textClass}${eol(line)}`}>{textOf(line, index)}</span>
+        <span className="text-right text-faint select-none">{(side === 'left' ? line.old : line.now) ?? ''}</span>
+        {changeMarks && <span className="pl-1 select-none">{sign[line.kind]}</span>}
+        <span className={`${textClass}${eol(line, index)}`}>{textOf(line, index)}</span>
       </div>
     );
   };
@@ -540,7 +551,7 @@ export function DiffView({
   };
 
   const rowOf = (row: Row, at: number): ReactNode => (
-    <div key={at} data-row={at} {...(actionsOn ? { onMouseEnter: () => setHover(blockAt.get(at) ?? null) } : {})}>
+    <div key={at} data-row={at} {...(actionsOn ? { onMouseEnter: () => setHover(blockAt.get(at) ?? null), onMouseMove: () => setHover(blockAt.get(at) ?? null) } : {})}>
       {row.kind === 'hunk' ? hunkRow(row.hunk) : layout === 'unified' ? unifiedRow(row, at) : sideRow(row, at)}
     </div>
   );

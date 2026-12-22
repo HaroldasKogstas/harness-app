@@ -39,9 +39,38 @@ test('the list opens below the Select, and above it when the room below is short
   expect(box.bottom).toBeLessThan(bottom.getBoundingClientRect().top);
   expect(box.top).toBeGreaterThanOrEqual(0);
   expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+  const field = screen.getByRole('searchbox').getBoundingClientRect();
+  expect(field.top).toBeGreaterThanOrEqual(box.bottom - 1);
+  expect(bottom.getBoundingClientRect().top - field.bottom).toBeLessThan(12);
   const chosen = screen.getByRole('option', { name: 'Project 30' }).getBoundingClientRect();
   expect(chosen.top).toBeGreaterThanOrEqual(box.top);
   expect(chosen.bottom).toBeLessThanOrEqual(box.bottom + 1);
+});
+
+test('a list of more than 10 options has a search field: a letter on the closed Select goes into it, the size of the list stays, Esc clears the text and then closes, and Enter picks the best match', async () => {
+  await page.viewport(800, 600);
+  render(<Picker />);
+  const button = screen.getByRole('combobox', { name: 'Folder' });
+  const size = (): number[] => {
+    const box = screen.getByRole('listbox').getBoundingClientRect();
+    return [box.width, box.height];
+  };
+  button.focus();
+  await userEvent.keyboard('3');
+  const field = screen.getByRole('searchbox') as HTMLInputElement;
+  expect([document.activeElement === field, field.value]).toEqual([true, '3']);
+  const before = size();
+  await userEvent.keyboard('7');
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Project 37']);
+  await userEvent.keyboard(' x');
+  expect([screen.queryAllByRole('option').length, screen.getByRole('listbox').textContent]).toEqual([0, 'No match']);
+  expect(size()).toEqual(before);
+  await userEvent.keyboard('{Escape}');
+  expect([field.value, screen.getAllByRole('option').length]).toEqual(['', 40]);
+  await userEvent.keyboard('{Escape}');
+  expect([screen.queryByRole('listbox'), document.activeElement]).toEqual([null, button]);
+  await userEvent.keyboard('12{Enter}');
+  expect([screen.queryByRole('listbox'), document.activeElement, button.dataset.value]).toEqual([null, button, 'p12']);
 });
 
 test('a pick in a Select inside a label closes the list and does not open it again', async () => {
@@ -72,8 +101,10 @@ test('in a zoomed panel, the list opens right under the Select at the zoom of th
   const list = screen.getByRole('listbox').getBoundingClientRect();
   expect(list.left - button.left).toBeGreaterThanOrEqual(0);
   expect(list.left - button.left).toBeLessThan(3);
-  expect(list.top - button.bottom).toBeGreaterThan(0);
-  expect(list.top - button.bottom).toBeLessThan(15);
+  const field = screen.getByRole('searchbox').getBoundingClientRect();
+  expect(field.top - button.bottom).toBeGreaterThan(0);
+  expect(field.top - button.bottom).toBeLessThan(25);
+  expect(list.top).toBeGreaterThanOrEqual(field.bottom);
   expect(list.bottom).toBeLessThanOrEqual(600);
 });
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { MenuEntry } from '@harness/extension-api';
+import { clock, type MenuEntry } from '@harness/extension-api';
 import { registerCommand } from '../commands.ts';
 import type { RegionProps } from '../Page.tsx';
 import { setQuickLaunch } from '../QuickLaunch.tsx';
@@ -57,11 +57,11 @@ export function RepoBox(props: RegionProps) {
     if (tab !== undefined && tab.name !== page.name) setPage({ name: tab.name });
   }, [tab?.name, page.name]);
 
-  if (page.repo === null) return <p className="min-w-0 truncate text-center text-faint">{noRepo}</p>;
+  if (page.repo === null) return <p className="min-w-0 truncate text-center text-faint">{tabs === undefined || (tabs.tabs.length > 0 && page.view !== 'open') ? '' : noRepo}</p>;
   const running = folder === null ? undefined : operations?.find((operation) => (operation.state === 'running' || operation.state === 'waiting') && sameFolder(operation.folder, folder));
   const head = repo?.head;
   const branch = head === undefined ? (tab?.branch ?? null) : head.detached ? `HEAD detached at ${(head.sha ?? '').slice(0, 8)}` : head.unborn ? `${head.branch ?? 'HEAD'} (no commits yet)` : head.branch;
-  const read = repo === undefined || repo === null ? null : new Date(repo.readAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const read = repo === undefined || repo === null ? null : clock(repo.readAt);
   return (
     <div data-testid="git-repo-box" className="flex min-w-0 flex-col items-center leading-tight" title={`${folder ?? page.repo}${branch === null ? '' : `\n${branch}`}`}>
       {repo != null && parentOfSubmodule(repo.gitDir) !== null ? (

@@ -41,3 +41,24 @@ test('the size of an image comes from its header, and a file that is no image or
   expect(imageSizeOf(write('f.png', Buffer.from('made-up')))).toBeNull();
   expect(imageSizeOf(path.join(tmp, 'gone.png'))).toBeNull();
 });
+
+test('a photo that a phone turned has the size as it shows, also when long data stands before its size', () => {
+  const exif = Buffer.alloc(32);
+  exif.write('Exif\0\0MM', 0, 'latin1');
+  exif.writeUInt16BE(42, 8);
+  exif.writeUInt32BE(8, 10);
+  exif.writeUInt16BE(1, 14);
+  exif.writeUInt16BE(0x0112, 16);
+  exif.writeUInt16BE(3, 18);
+  exif.writeUInt32BE(1, 20);
+  exif.writeUInt16BE(6, 24);
+  const segment = (marker: number, body: Buffer): Buffer => {
+    const head = Buffer.from([0xff, marker, 0, 0]);
+    head.writeUInt16BE(body.length + 2, 2);
+    return Buffer.concat([head, body]);
+  };
+  const frame = segment(0xc0, Buffer.from([8, 0x00, 0xc8, 0x01, 0x40, 3, 0, 0, 0, 0]));
+  const file = path.join(tmp, 'photo.jpg');
+  fs.writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xe1, exif), segment(0xe2, Buffer.alloc(60000)), segment(0xe2, Buffer.alloc(60000)), frame]));
+  expect(imageSizeOf(file)).toEqual({ width: 200, height: 320 });
+});

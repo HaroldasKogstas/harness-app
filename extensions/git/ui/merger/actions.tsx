@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react';
-import type { z } from '@harness/extension-api';
+import { day, type z } from '@harness/extension-api';
 import type { ConflictSides } from '../../shared.ts';
 import type { RegionProps } from '../Page.tsx';
 import { confirm } from '../confirm.tsx';
@@ -11,7 +11,7 @@ import { FileIcon } from '../changes/icons.tsx';
 import { SidebarIcon } from '../sidebar/icons.tsx';
 import { conflictNames, useConflictSides } from '../merge/Conflicts.tsx';
 import { ExternalMerge } from './External.tsx';
-import { Merger, reportOperation } from './Merger.tsx';
+import { keepsEdits, Merger, reportOperation } from './Merger.tsx';
 
 type Sides = z.output<typeof ConflictSides>;
 type Side = 'ours' | 'theirs';
@@ -34,19 +34,31 @@ export async function resetConflict(region: RegionProps, path: string): Promise<
   }
 }
 
-export async function resolveUsing(region: RegionProps, path: string, side: Side): Promise<void> {
+export async function resolveUsing(region: RegionProps, paths: readonly string[], side: Side): Promise<void> {
+  const { api, page } = region;
+  const repo = page.repo;
+  if (repo === null) return;
+  try {
+    if (await keepsEdits(region, paths, `Resolve using ${conflictNames(repo)[side]}`)) return;
+    reportOperation(await (paths.length === 1 ? api.call('conflictPick', { repo, path: paths[0] ?? '', side }) : api.call('resolveWith', { repo, paths: [...paths], side })));
+  } catch (error) {
+    api.notice(errorText(error));
+  }
+}
+
+export async function markResolved(region: RegionProps, paths: readonly string[]): Promise<void> {
   const { api, page } = region;
   if (page.repo === null) return;
   try {
-    reportOperation(await api.call('conflictPick', { repo: page.repo, path, side }));
+    const { marked } = await api.call('conflictEdits', { repo: page.repo, paths: [...paths] });
+    if (marked.length > 0 && !(await confirm(plans4.stillMarked(marked)))) return;
+    await api.call('markResolved', { repo: page.repo, paths: [...paths] });
   } catch (error) {
     api.notice(errorText(error));
   }
 }
 
 const statusMarks = { modified: 'M', added: 'A', deleted: 'D' } as const;
-
-const dayText = (time: number): string => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 function BranchCard({ region, name, branch }: { region: RegionProps; name: string; branch: Sides[Side] }) {
   return (
@@ -64,7 +76,7 @@ function BranchCard({ region, name, branch }: { region: RegionProps; name: strin
               <Avatar name={commit.author} />
               <span className="flex-none font-mono text-[11.5px] text-muted">{commit.sha.slice(0, 6)}</span>
               <span className="min-w-0 flex-1 truncate text-text">{commit.subject}</span>
-              <span className="flex-none text-muted">{dayText(commit.time)}</span>
+              <span className="flex-none text-muted">{day(commit.time)}</span>
             </button>
           </li>
         ))}
@@ -136,7 +148,7 @@ export function ConflictPanel({ region, path, version }: { region: RegionProps; 
             Merge
           </button>
         ) : (
-          <api.BusyButton className="btn btn-secondary h-7 max-w-96 truncate px-4" busyText="Resolve…" onClick={() => resolveUsing(region, path, single)}>
+          <api.BusyButton className="btn btn-secondary h-7 max-w-96 truncate px-4" busyText="Resolve…" onClick={() => resolveUsing(region, [path], single)}>
             {`Resolve Using '${names[single]}'${data[single].status === 'deleted' ? ': delete the file' : ''}`}
           </api.BusyButton>
         )}

@@ -230,8 +230,9 @@ export function usePatchWays(region: RegionProps, shell: { current: HTMLElement 
       }
       if (!open() || file === undefined || !/\.(patch|diff)$/i.test(file.name)) return;
       event.preventDefault();
+      const full = latest.current.api.pathOf(file);
       void file.text().then((text) => {
-        if (isPatch(text)) openApplyPatch(latest.current, { text });
+        if (isPatch(text)) openApplyPatch(latest.current, full === null ? { text } : { file: full });
         else latest.current.api.notice(`${file.name} is not a patch.`);
       });
     };

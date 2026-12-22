@@ -25,12 +25,12 @@ export function copiedLines(file: string): Set<string> {
   return copied;
 }
 
-const askOf = ({ id: _, ...ask }: { type: string; id?: unknown }): string => JSON.stringify(ask);
+type LaneAsk = { type: string; lane?: string | undefined; query?: unknown };
 
-export function takeNext<T extends { type: string }>(queue: T[], replaced: (kind: string) => boolean): { next: T | undefined; dropped: T[] } {
+export function takeNext<T extends LaneAsk>(queue: T[]): { next: T | undefined; dropped: T[] } {
   const next = queue.shift();
-  if (next === undefined || !replaced(next.type)) return { next, dropped: [] };
-  if (!queue.some((item) => item.type === next.type && askOf(item) !== askOf(next))) return { next, dropped: [] };
+  if (next?.lane === undefined) return { next, dropped: [] };
+  if (!queue.some((item) => item.type === next.type && item.lane === next.lane && JSON.stringify(item.query) !== JSON.stringify(next.query))) return { next, dropped: [] };
   return { next: undefined, dropped: [next] };
 }
 

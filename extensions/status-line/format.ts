@@ -7,7 +7,7 @@ export function formatTokens(count: number): string {
 export function formatWindow(count: number): string {
   if (count < 1000) return String(Math.round(count));
   if (count < 999_500) return `${Math.round(count / 1000)}k`;
-  return `${(count / 1_000_000).toFixed(1)}M`;
+  return `${Number((count / 1_000_000).toFixed(1))}M`;
 }
 
 export type WordCounts = { you: { words: number; chars: number }; claude: { words: number; chars: number } };
@@ -48,6 +48,12 @@ export function formatWords(counts: WordCounts): string {
 export const formatCost = (usd: number): string => `$${(Math.round(usd * 100) / 100).toFixed(2)}`;
 
 export const formatPercent = (percent: number): string => `${Math.round(percent)}%`;
+
+export function formatClock(ms: number): string {
+  return ms < 60_000 ? `${Math.max(0, Math.floor(ms / 1000))}s` : formatDuration(ms);
+}
+
+export const shortDuration = (text: string): string => text.split(' ').slice(0, 2).join(' ');
 
 export function formatDuration(ms: number): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);

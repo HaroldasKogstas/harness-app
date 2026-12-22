@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { colorsVersion, onColors, type UiApi } from '@harness/extension-api';
-import { angleOf, formatTook, idleRadius } from './format.ts';
-import { reducedMotion } from './flow.tsx';
+import { colorsVersion, onColors, onFrame, type UiApi } from '@harness/extension-api';
+import { angleOf, formatIdle, idleRadius } from './format.ts';
+import { reducedMotion, useInView } from './flow.tsx';
 import type { Blip, shared } from './shared.ts';
 
 type Api = UiApi<typeof shared>;
@@ -10,7 +10,8 @@ type Spot = { blip: Blip; x: number; y: number };
 
 const tau = Math.PI * 2;
 const sweepMs = 4000;
-const rings = ['now', '5 m', '30 m', '2 h'];
+const leastNamedRadius = 90;
+const rings = ['now', '5 min ago', '30 min ago', '2 h ago'];
 
 export const blipStates: ReadonlyArray<{ id: Blip['state']; title: string; color: keyof Colors }> = [
   { id: 'running', title: 'Running', color: 'live' },
@@ -63,7 +64,7 @@ function draw(ctx: CanvasRenderingContext2D, c: Colors, w: number, h: number, bl
   rings.forEach((label, index) => {
     const r = (R * (index + 1)) / rings.length;
     circle(cx, cy, r, c.line2);
-    text(label, cx + 4, cy + r - 8, c.faint, 9);
+    if (R >= leastNamedRadius) text(label, cx + 4, cy + r - 8, c.faint, 9);
   });
   ctx.beginPath();
   ctx.moveTo(cx - R, cy);
@@ -97,7 +98,9 @@ function draw(ctx: CanvasRenderingContext2D, c: Colors, w: number, h: number, bl
   }
 
   const spots: Spot[] = [];
-  for (const blip of blips) {
+  const names: Array<{ left: number; right: number; y: number }> = [];
+  const first = (blip: Blip): number => (blip.sessionId === hover ? -1 : blipStates.findIndex((item) => item.id === blip.state));
+  for (const blip of [...blips].sort((a, b) => first(a) - first(b))) {
     const angle = angleOf(blip.sessionId);
     const wobble = blip.state === 'running' && !reduced ? Math.sin(t / 300 + angle * 7) * 0.012 : 0;
     const r = R * (radiusOf(blip, now) + wobble);
@@ -120,13 +123,15 @@ function draw(ctx: CanvasRenderingContext2D, c: Colors, w: number, h: number, bl
     ctx.font = font(10);
     const width = ctx.measureText(name).width;
     const labelX = x + 9 + width <= w ? x + 9 : Math.max(2, x - 9 - width);
+    spots.push({ blip, x, y });
+    if (hover !== blip.sessionId && (R < leastNamedRadius || names.some((other) => Math.abs(other.y - y) < 12 && labelX < other.right + 6 && labelX + width > other.left - 6))) continue;
+    names.push({ left: labelX, right: labelX + width, y });
     text(name, labelX, y - 9, idle && hover !== blip.sessionId ? c.faint : c.muted, 10);
     if (!idle && glow > 0) {
       ctx.globalAlpha = glow;
       text(name, labelX, y - 9, c.text, 10);
       ctx.globalAlpha = 1;
     }
-    spots.push({ blip, x, y });
   }
   dot(cx, cy, 3, c.text);
   return spots;
@@ -144,15 +149,14 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
   const [hover, setHover] = useState<{ spot: Spot; x: number; y: number } | null>(null);
   const hoverId = hover?.spot.blip.sessionId ?? null;
   const scheme = useSyncExternalStore(onColors, colorsVersion);
+  const inView = useInView(canvas);
 
   useEffect(() => {
     const element = canvas.current;
     const ctx = element?.getContext('2d');
-    if (element === null || ctx === null || ctx === undefined) return;
+    if (element === null || ctx === null || ctx === undefined || !inView) return;
     const colors = readColors(element);
     const reduced = reducedMotion();
-    let frame = 0;
-    let timer: ReturnType<typeof setInterval> | undefined;
     const paint = (t: number): void => {
       const dpr = globalThis.devicePixelRatio || 1;
       const w = element.clientWidth;
@@ -164,21 +168,14 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       spots.current = draw(ctx, colors, w, h, blips, t, reduced, hoverId);
     };
-    if (reduced) {
-      paint(0);
-      timer = setInterval(() => paint(0), 5000);
-    } else {
-      const tick = (t: number): void => {
-        paint(t);
-        frame = requestAnimationFrame(tick);
-      };
-      frame = requestAnimationFrame(tick);
+    if (!reduced) {
+      paint(performance.now());
+      return onFrame(paint);
     }
-    return () => {
-      cancelAnimationFrame(frame);
-      clearInterval(timer);
-    };
-  }, [blips, hoverId, scheme]);
+    paint(0);
+    const timer = setInterval(() => paint(0), 5000);
+    return () => clearInterval(timer);
+  }, [blips, hoverId, scheme, inView]);
 
   const find = (clientX: number, clientY: number): { spot: Spot; x: number; y: number } | null => {
     const box = canvas.current?.getBoundingClientRect();
@@ -201,7 +198,7 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
   const now = Date.now();
 
   return (
-    <div className="relative flex min-h-0 flex-1 select-none flex-col rounded-[6px] border border-line bg-well">
+    <div className="@container relative flex min-h-0 flex-1 select-none flex-col rounded-[6px] border border-line bg-well">
       {blips.length === 0 && <p className="absolute inset-x-0 top-1/2 text-center text-faint">No Session was active in the last 2 hours</p>}
       <canvas
         ref={canvas}
@@ -226,15 +223,16 @@ export function RadarView({ api, blips }: { api: Api; blips: readonly Blip[] }) 
           <span className="text-text">{hover.spot.blip.name}</span>
           <Look api={api} sessionId={hover.spot.blip.sessionId} />
           <span className="text-faint">
-            {`${blipStates.find((item) => item.id === hover.spot.blip.state)?.title ?? ''}${hover.spot.blip.state === 'running' ? '' : ` · ${formatTook(now - hover.spot.blip.since)} idle`}`}
+            {`${blipStates.find((item) => item.id === hover.spot.blip.state)?.title ?? ''}${hover.spot.blip.state === 'running' ? '' : ` · last work ${formatIdle(now - hover.spot.blip.since)} ago`}`}
           </span>
         </div>
       )}
-      <div aria-label="Legend" className="flex flex-none flex-wrap justify-center gap-x-6 gap-y-1 px-2 pb-3 text-[12px] text-muted">
+      <p className="hidden flex-none px-2 pb-1 @min-[260px]:block text-center text-[12px] text-faint">Each dot is a Session. The closer to the center, the more recent its work.</p>
+      <div aria-label="Legend" className="flex flex-none flex-wrap justify-center gap-x-6 gap-y-1 @max-[260px]:gap-x-3 @max-[260px]:[&_[data-word]]:hidden px-2 pb-3 text-[12px] text-muted">
         {counts.map((item) => (
-          <span key={item.id} className="flex items-center gap-1.5">
+          <span key={item.id} title={item.title} className="flex items-center gap-1.5">
             <span className="inline-block size-[7px] rounded-full" style={{ background: `var(--${item.color})` }} />
-            {item.title}
+            <span data-word>{item.title}</span>
             <span className="text-faint">{item.count}</span>
           </span>
         ))}

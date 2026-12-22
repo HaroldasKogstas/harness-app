@@ -107,6 +107,25 @@ test('a copy that the Session list has not taken yet still gets its name, so the
   expect(JSON.parse(lines.at(-1) ?? '')).toMatchObject({ type: 'custom-title', customTitle: 'Motor talk (copy)', sessionId });
 });
 
+test('a target folder with a backslash at its end is the same folder, and a file or a relative path is no target folder', async () => {
+  const target = path.join(tmp, 'motor');
+  fs.mkdirSync(target);
+  const file = bundle({ 'manifest.json': manifest(), [`transcript/${sourceId}.jsonl`]: transcript(sourceId) });
+  await expect(imports.write({ file, folder: 'motor', copy: false })).rejects.toThrow('full path');
+  await expect(imports.write({ file, folder: file, copy: false })).rejects.toThrow('not on this PC');
+  await imports.write({ file, folder: ` ${target}\\ `, copy: false });
+  expect(fs.readdirSync(path.join(claude, 'projects'))).toEqual([target.replace(/[^a-zA-Z0-9]/g, '-')]);
+});
+
+test('a broken zip and a file that is no transcript give a reason that a person can read', async () => {
+  const broken = path.join(tmp, 'broken.zip');
+  fs.writeFileSync(broken, 'not a zip');
+  await expect(imports.inspect(broken)).rejects.toThrow('The file is not a zip file');
+  const other = path.join(tmp, `${sourceId}.jsonl`);
+  fs.writeFileSync(other, '{"a":1}\nhello\n');
+  await expect(imports.inspect(other)).rejects.toThrow('not a transcript of Claude Code');
+});
+
 test('the import preview never checks a folder that is a UNC or device path or has no drive letter', async () => {
   for (const cwd of [`\\\\?\\${tmp}`, '.', '\\\\attacker.example@80\\s']) {
     const lines = transcript(sourceId).replace('"C:\\\\gone\\\\motor"', JSON.stringify(cwd));

@@ -23,8 +23,8 @@ test('the hints of the commands read into slots with their values', () => {
     { name: 'subagent model', values: modelValues, open: false },
     { name: 'minimum effort', values: effort, open: false },
   ]);
-  expect(argSlots(hint('model'), 'model')).toEqual([{ name: 'name', values: modelValues, open: false }]);
-  expect(argSlots(hint('effort'), 'effort')).toEqual([{ name: 'level', values: effort, open: false }]);
+  expect(argSlots(hint('model'), 'model')).toEqual([{ name: 'model', values: modelValues, open: false }]);
+  expect(argSlots(hint('effort'), 'effort')).toEqual([{ name: 'effort', values: effort, open: false }]);
   expect(argSlots(hint('keep-going'), 'keep-going')).toEqual([{ name: 'on|off', values: ['on', 'off'], open: false }]);
   expect(argSlots(hint('keep-warm'), 'keep-warm')).toEqual([
     { name: 'how long', values: [], open: true },
@@ -55,13 +55,14 @@ test('only a word that is a value of its slot gets the color, and each slot take
   expect(marked('Run /btw why')).toEqual([]);
 });
 
-test('the arguments end at the end of the line of the command, also for a skill later in the text', () => {
+test('the arguments end at the end of the line of the command, and only a command at the start of a line takes arguments', () => {
   const text = ['/skill1 one two three', 'four five', '/skill2 six seven eight', '/skill1', 'nine ten'].join('\n');
   expect(marked(text)).toEqual(['one', 'six', 'seven']);
   expect(marked('/skill1\nFix the build\nnow')).toEqual([]);
   expect(marked('/harness:overseer\nopus high')).toEqual([]);
-  expect(marked('Run /harness:overseer  opus  high fix')).toEqual(['opus', 'high']);
-  expect(marked('/skill2 one /skill1 two three')).toEqual(['one', 'two']);
+  expect(marked('Fix it\n  /harness:overseer  opus  high fix')).toEqual(['opus', 'high']);
+  expect(marked('Run /harness:overseer opus high fix')).toEqual([]);
+  expect(marked('/skill2 one /skill1 two three')).toEqual(['one']);
 });
 
 test('the list follows the slot at the caret and the typed part', () => {
@@ -103,6 +104,7 @@ test('the list opens only on the line of its command', () => {
   expect(at('/harness:overseer \nFix the build', 18)?.slot.name).toBe('subagent model');
   expect(at('/harness:overseer opus\nh')).toBeNull();
   expect(at('Fix the build\n/harness:overseer opus h')?.slot.name).toBe('minimum effort');
+  expect(at('Fix it /harness:overseer ')).toBeNull();
 });
 
 test('a taken value replaces the word, adds one space, and keeps the files', () => {

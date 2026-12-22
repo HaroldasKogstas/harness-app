@@ -65,7 +65,7 @@ export function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer(yes: boolean, wa
         {((ask.kind === 'start' && ask.phase === 'running') || ask.kind === 'wait') && <Spinner />}
         {text.title}
       </h2>
-      {text.body !== '' && <p className={`break-all text-[13px] text-muted ${ask.kind === 'start' && ask.phase !== 'blocked' ? 'font-mono text-[12px]' : ''}`}>{text.body}</p>}
+      {text.body !== '' && <p className={`[overflow-wrap:anywhere] text-[13px] text-muted ${ask.kind === 'start' && ask.phase !== 'blocked' ? 'font-mono text-[12px]' : ''}`}>{text.body}</p>}
       {tail !== '' && (
         <pre data-testid="start-output" className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded-[3px] border border-line bg-field px-2.5 py-2 font-mono text-[11.5px] text-muted">
           {tail}

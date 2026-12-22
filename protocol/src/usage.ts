@@ -1,3 +1,5 @@
+import { clock, day, weekday } from './when.ts';
+
 export type Per = 'day' | 'week' | 'month' | 'year';
 
 export type WordCount = { words: number; chars: number };
@@ -85,14 +87,29 @@ export function limitName(kind: string): string {
   return limitNames[limit] ?? (scoped === undefined ? limit : `Weekly limit, ${scoped.charAt(0).toUpperCase()}${scoped.slice(1)}`);
 }
 
+const newModel = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/;
+const oldModel = /^claude-(\d+)(?:-(\d{1,2}))?-([a-z]+)(?:-\d{8})?$/;
+
+export function modelLabel(model: string): string {
+  const id = model.replace(/\[[^\]]*\]$/, '');
+  const [, family, major, minor] = newModel.exec(id) ?? [];
+  const [, oldMajor, oldMinor, oldFamily] = oldModel.exec(id) ?? [];
+  const name = family ?? oldFamily;
+  if (name === undefined) return id;
+  const version = [major ?? oldMajor, minor ?? oldMinor].filter((part) => part !== undefined).join('.');
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${version}`;
+}
+
 const dayStart = (at: number): number => new Date(at).setHours(0, 0, 0, 0);
 
-export function resetTime(at: number, now: number): string {
-  const date = new Date(at);
-  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const wholeMinute = (at: number): number => Math.round(at / 60_000) * 60_000;
+
+export function resetTime(reset: number, now: number): string {
+  const at = wholeMinute(reset);
+  const time = clock(at);
   const days = Math.round((dayStart(at) - dayStart(now)) / 86_400_000);
   if (days === 0) return `today ${time}`;
   if (days === 1) return `tomorrow ${time}`;
-  if (days > 1 && days < 7) return `${date.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-  return `${date.toLocaleDateString([], { month: 'short', day: 'numeric', ...(date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) })} ${time}`;
+  if (days > 1 && days < 7) return `${weekday(at)} ${time}`;
+  return `${day(at, now)} ${time}`;
 }

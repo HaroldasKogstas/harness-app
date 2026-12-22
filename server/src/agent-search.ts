@@ -138,7 +138,6 @@ export function agentSearchOptions(options: AgentSearchOptions, runId: string, c
     tools: [],
     allowedTools: agentSearchTools,
     permissionMode: 'dontAsk',
-    canUseTool: async (name) => (agentSearchTools.includes(name) ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only find_sessions and report_results work here.' }),
     maxTurns: 30,
     systemPrompt: agentSearchPrompt(options.now?.() ?? new Date()),
     model: pick.model,

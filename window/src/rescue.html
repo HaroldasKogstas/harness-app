@@ -34,6 +34,15 @@
         white-space: pre-wrap;
         font-size: 12px;
       }
+      pre:empty {
+        display: none;
+      }
+      #drag {
+        position: fixed;
+        inset: 0 0 auto;
+        height: 50px;
+        -webkit-app-region: drag;
+      }
       nav {
         display: flex;
         gap: 10px;
@@ -48,14 +57,15 @@
     </style>
   </head>
   <body>
+    <div id="drag"></div>
     <main>
-      <h1>The Harness UI failed</h1>
+      <h1>{{title}}</h1>
       <p id="error">{{error}}</p>
       <pre id="log">{{log}}</pre>
-      <p>Retry starts the failed part again. Roll back switches to the last good build.</p>
+      <p>Retry starts the failed part again. <span id="older">Roll back switches to build {{build}}, the last good build.</span></p>
       <nav>
         <a id="retry" href="#retry">Retry</a>
-        <a id="roll-back" href="#roll-back">Roll back</a>
+        <a id="roll-back" href="#roll-back">Roll back to build {{build}}</a>
       </nav>
     </main>
   </body>

@@ -11,8 +11,8 @@ import { createSubmodule } from './submodule.ts';
 const hasLfs = spawnSync('git', ['lfs', 'version'], { encoding: 'utf8', windowsHide: true }).status === 0;
 const roots: string[] = [];
 
-afterEach(() => {
-  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+afterEach(async () => {
+  for (const root of roots.splice(0)) await fs.promises.rm(root, { recursive: true, force: true });
 });
 
 function fixtureEnv(root: string): Record<string, string> {

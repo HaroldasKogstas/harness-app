@@ -5,7 +5,7 @@ import type { HitRow } from './query.ts';
 type Spot = { turn: string | null; sidePath: boolean };
 type Place = Spot & { order: number };
 
-export function placeHits(model: SessionModel, rows: readonly HitRow[]): SearchHit[] {
+function placesOf(model: SessionModel): { main: Map<string, Place>; inSubagents: Map<string, Place> } {
   const turnOf = new Map(model.turns.flatMap((turn) => turn.lines.map((uuid) => [uuid, turn.start] as const)));
   const calledAt = Map.groupBy(model.subagents, (subagent) => subagent.callLine);
   const main = new Map<string, Place>();
@@ -26,6 +26,19 @@ export function placeHits(model: SessionModel, rows: readonly HitRow[]): SearchH
   };
   place(model.lines, null);
   for (const subagent of model.subagents) enter(subagent, subagent.parentAgentId, { turn: null, sidePath: false });
+  return { main, inSubagents };
+}
+
+export type SidePaths = { main: ReadonlySet<string>; inSubagents: ReadonlySet<string> };
+
+export function sidePathsOf(model: SessionModel): SidePaths {
+  const { main, inSubagents } = placesOf(model);
+  const side = (places: Map<string, Place>): Set<string> => new Set([...places].flatMap(([uuid, place]) => (place.sidePath ? [uuid] : [])));
+  return { main: side(main), inSubagents: side(inSubagents) };
+}
+
+export function placeHits(model: SessionModel, rows: readonly HitRow[]): SearchHit[] {
+  const { main, inSubagents } = placesOf(model);
   return rows
     .flatMap((row) => {
       const at = (row.kind === 'subagent' ? inSubagents : main).get(row.uuid);

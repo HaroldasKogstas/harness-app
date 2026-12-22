@@ -1,4 +1,7 @@
 import type { Origin } from '@harness/protocol/sessions';
+import { clock, day, weekday } from '@harness/protocol/when';
+
+export { stamp as formatStamp } from '@harness/protocol/when';
 
 export function formatDuration(ms: number): string {
   const seconds = ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 0;
@@ -10,7 +13,7 @@ export function formatDuration(ms: number): string {
 
 export function formatTokens(count: number): string {
   if (count < 1000) return String(count);
-  const [value, unit] = count < 1_000_000 ? [count / 1000, 'k'] : [count / 1_000_000, 'M'];
+  const [value, unit] = count < 999_950 ? [count / 1000, 'k'] : [count / 1_000_000, 'M'];
   return `${value.toFixed(1).replace(/\.0$/, '')}${unit}`;
 }
 
@@ -20,30 +23,9 @@ export function oneLine(text: string): string {
   return rest.length > 0 ? `${line}…` : line;
 }
 
-export function formatTime(iso: string): string {
-  return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
-}
+export const formatStart = (iso: string, now: Date = new Date()): string => [weekday(iso), day(iso, now), clock(iso)].join(' ');
 
-export function formatStamp(iso: string, now = new Date()): string {
-  const date = new Date(iso);
-  if (date.toDateString() === now.toDateString()) return formatTime(iso);
-  return `${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date)} ${formatTime(iso)}`;
-}
-
-export function formatFullStamp(iso: string): string {
-  return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
-}
-
-export function formatStart(iso: string, now = new Date()): string {
-  const date = new Date(iso);
-  const options: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' };
-  if (date.getFullYear() !== now.getFullYear()) options.year = 'numeric';
-  const parts = new Intl.DateTimeFormat('en-GB', options).formatToParts(date);
-  const part = (type: Intl.DateTimeFormatPartTypes): string[] => parts.filter((item) => item.type === type).map((item) => item.value);
-  return [...part('weekday'), ...part('day'), ...part('month'), ...part('year'), formatTime(iso)].join(' ');
-}
-
-const families = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/;
+const families = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$/;
 const oldFamilies = /^claude-(\d+)(?:-(\d{1,2}))?-([a-z]+)(?:-\d{8})?$/;
 
 export function modelName(id: string): string {
@@ -53,6 +35,25 @@ export function modelName(id: string): string {
   const old = oldFamilies.exec(id);
   if (old !== null) return `${capital(old[3] ?? '')} ${old[1]}${old[2] === undefined ? '' : `.${old[2]}`}`;
   return id;
+}
+
+const effortWords = /^Set (?:the )?effort(?: level)? to `?([\w-]+)`?/;
+const modelWords = /^Set (?:the )?model to `?([^`\n]+?)`?(?= and saved| with | ·|\.?(?:\n|$))/;
+
+const shownModel = (name: string): string => {
+  const known = modelName(name.trim());
+  return known.charAt(0).toUpperCase() + known.slice(1);
+};
+
+export function settingLine(command: string, output: string, sending = false): string | null {
+  const [, name, arg = ''] = /^\/(model|effort)(?:\s+(\S+))?\s*$/.exec(command.trim()) ?? [];
+  if (name === undefined) return null;
+  if (sending && arg !== '') return name === 'model' ? `Model: ${shownModel(arg)}` : `Effort: ${arg}`;
+  if (/^Kept the model/.test(output)) return 'Model: not changed';
+  const said = (name === 'model' ? modelWords : effortWords).exec(output)?.[1];
+  if (said === undefined) return null;
+  const effort = name === 'model' ? (/ with `?([\w-]+)`? effort/.exec(output)?.[1] ?? /· `?([\w-]+)`? effort/.exec(output)?.[1]) : undefined;
+  return [name === 'model' ? `Model: ${shownModel(said)}` : `Effort: ${said}`, ...(effort === undefined ? [] : [`effort ${effort}`]), ...(/default for new sessions|Saved as the default/i.test(output) ? ['also the default for new Sessions'] : [])].join(' · ');
 }
 
 const places: Record<Origin, string> = { app: 'the Claude app', cli: 'the CLI', rider: 'Rider', harness: 'the Harness' };

@@ -1,22 +1,10 @@
-import type { DiffFile, DiffLine } from '@harness/extension-api';
+import { linesOfHunks, type DiffFile, type DiffLine } from '@harness/extension-api';
 
 export type Pair = { left: number | null; right: number | null };
 
 export type Range = readonly [start: number, end: number];
 
-export function flatLines(file: DiffFile): DiffLine[] {
-  return file.hunks.flatMap((hunk, index) => {
-    let old = hunk.oldStart;
-    let now = hunk.newStart;
-    return hunk.lines.map((text): DiffLine => {
-      const kind = text[0] === '+' || text[0] === '-' ? text[0] : ' ';
-      const line = { kind, text: text.slice(1), old: kind === '+' ? null : old, now: kind === '-' ? null : now, hunk: index } as const;
-      if (kind !== '+') old++;
-      if (kind !== '-') now++;
-      return line;
-    });
-  });
-}
+export const flatLines = (file: DiffFile): DiffLine[] => linesOfHunks(file.hunks);
 
 export const startsChange = (lines: readonly DiffLine[], index: number): boolean => {
   const line = lines[index];

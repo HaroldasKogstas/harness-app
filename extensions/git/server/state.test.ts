@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { parseStatus, readInProgress } from './state.ts';
+import { contentStamp, parseStatus, readInProgress } from './state.ts';
 
 const sha1 = 'f719efd430d52bcfc8566a43b2eb655688d38871';
 const sha2 = '5626abf0f72e58d7a153368ba57db4c673c0e171';
@@ -74,4 +74,13 @@ test('each in-progress state comes from the state files that git writes for it',
   expect(readInProgress(gitDir({ CHERRY_PICK_HEAD: `${sha1}\n`, MERGE_MSG: 'x\n' }))).toEqual({ kind: 'cherry-pick', step: null, total: null, onto: null, commit: sha1 });
   expect(readInProgress(gitDir({ REVERT_HEAD: `${sha2}\n`, MERGE_MSG: 'x\n' }))).toEqual({ kind: 'revert', step: null, total: null, onto: null, commit: sha2 });
   expect(readInProgress(gitDir({ BISECT_LOG: 'git bisect start\n', BISECT_START: 'main\n', BISECT_TERMS: 'bad\ngood\n' }))).toEqual({ kind: 'bisect', step: null, total: null, onto: null, commit: null });
+});
+
+test('the content stamp changes when a file that already has changes gets a new text', async () => {
+  const folder = gitDir({ 'a.txt': 'one\n' });
+  const files = [{ path: 'a.txt' }, { path: 'gone.txt' }];
+  const before = await contentStamp(folder, files);
+  expect(await contentStamp(folder, files)).toBe(before);
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'one two\n');
+  expect(await contentStamp(folder, files)).not.toBe(before);
 });

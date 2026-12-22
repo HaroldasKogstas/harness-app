@@ -1,0 +1,38 @@
+import { expect, test } from 'vitest';
+import type { DevicesView, DeviceView, PeerSession } from '@harness/protocol/devices';
+import { homesOf, peerPart, peerProjects } from './sidebar.ts';
+import type { DevicesState } from './state.ts';
+import { mergeBack } from './projectMenu.ts';
+
+const laptop = '0b000000-0000-4000-8000-0000000000aa';
+const game = 'github.com/demo/game';
+const session = (sessionId: string, path: string, repo?: string): PeerSession => ({ sessionId, name: sessionId, project: { path, name: path.split('\\').at(-1) ?? '', ...(repo === undefined ? {} : { repo }) }, folder: path, created: 1, lastActivity: 5, origin: 'cli', length: 1 });
+
+const state = (sessions: PeerSession[]): DevicesState => ({
+  view: { self: { deviceId: 'desk', name: 'desk-pc', icon: 'tower', color: '#5b8def', kind: 'pc', origin: null }, devices: [{ deviceId: laptop, name: 'travel-laptop', icon: 'laptop', color: '#5b8def', kind: 'pc', state: 'trusted', online: true } as DeviceView] } as DevicesView,
+  peers: { [laptop]: { type: 'peer-sessions', device: laptop, online: true, sessions, states: {} } },
+  remote: null,
+});
+
+test('a joined Session sits in the Project of this PC and keeps the folder of its own PC for each action there', () => {
+  const devices = state([session('s1', 'D:\\code\\game', game), session('s2', 'D:\\code\\notes')]);
+  const own = [{ path: 'C:\\work\\demo-game', name: 'demo-game', repo: game, newest: 1 }];
+  const homes = homesOf(peerProjects(devices), own, [], new Map());
+  const part = peerPart(devices, 'all', homes);
+  expect(part.sessions.map((item) => [item.project?.path, item.project?.name, item.folder])).toEqual([
+    ['C:\\work\\demo-game', 'demo-game', 'D:\\code\\game'],
+    ['D:\\code\\notes', 'notes', 'D:\\code\\notes'],
+  ]);
+  expect(part.devices?.placeOf(`peer:${laptop}:s1`)).toMatchObject({ path: 'D:\\code\\game', device: { name: 'travel-laptop' } });
+  expect(part.devices?.places('C:\\work\\demo-game').map((place) => place.path)).toEqual(['D:\\code\\game']);
+  expect([part.devices?.away('C:\\work\\demo-game'), part.devices?.away('D:\\code\\notes')]).toEqual([false, true]);
+  expect(homesOf(peerProjects(devices), own, [], homes)).toBe(homes);
+  expect(peerPart(devices, 'this', homes).sessions).toEqual([]);
+
+  const joins = [{ device: laptop, project: 'd:\\code\\game', joined: null }];
+  const split = peerPart(devices, 'all', homesOf(peerProjects(devices), own, joins, homes));
+  const places = split.devices?.places(`split:${laptop}:D:\\code\\game`) ?? [];
+  expect(places.map((place) => place.path)).toEqual(['D:\\code\\game']);
+  expect(mergeBack(places, own, peerProjects(devices), joins, () => null)).toEqual({ name: 'demo-game', back: places });
+  expect(mergeBack(split.devices?.places('D:\\code\\notes') ?? [], own, peerProjects(devices), joins, () => null)).toBeNull();
+});

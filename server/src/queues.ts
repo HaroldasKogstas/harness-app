@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { QueueRow } from '@harness/protocol';
-import { draftText, isCommand, type Draft, type DraftPart } from '@harness/protocol/draft';
+import { draftText, fileNames, isCommand, type Draft, type DraftPart } from '@harness/protocol/draft';
 import type { Drafts } from './drafts.ts';
 import { callEach } from './listeners.ts';
 import type { Queued, QueueStore } from './queue.ts';
@@ -14,7 +14,7 @@ export type QueueSession = {
 };
 
 export type Queues = {
-  add(sessionId: string, parts: readonly DraftPart[]): void;
+  add(sessionId: string, parts: readonly DraftPart[], id?: string): void;
   remove(uuid: string): void;
   edit(uuid: string): DraftPart[] | null;
   move(sessionId: string, order: readonly string[]): void;
@@ -25,11 +25,12 @@ export type Queues = {
   stop(sessionId: string): void;
   edge(sessionId: string, edge: 'tools' | 'end'): void;
   release(attached: ReadonlySet<string>): void;
+  ended(sessionId: string): void;
   all(): Record<string, QueueRow[]>;
   subscribe(listener: (sessionId: string, rows: QueueRow[]) => void): () => void;
 };
 
-function joined(groups: ReadonlyArray<readonly DraftPart[]>, between: string): DraftPart[] {
+export function joined(groups: ReadonlyArray<readonly DraftPart[]>, between: string): DraftPart[] {
   let id = 0;
   const numbered = (parts: readonly DraftPart[]): DraftPart[] => parts.map((part) => (part.kind === 'paste' ? { ...part, id: ++id } : part));
   return groups.filter((parts) => parts.length > 0).flatMap((parts, index) => (index === 0 ? numbered(parts) : [{ kind: 'text' as const, text: between }, ...numbered(parts)]));
@@ -38,7 +39,7 @@ function joined(groups: ReadonlyArray<readonly DraftPart[]>, between: string): D
 export function createQueues(options: { store: QueueStore; sessions: { get(sessionId: string): QueueSession | undefined }; paused?: (sessionId: string) => boolean }): Queues {
   const { store } = options;
   const listeners = new Set<(sessionId: string, rows: QueueRow[]) => void>();
-  const rowsOf = (sessionId: string): QueueRow[] => store.list(sessionId).map((item) => ({ uuid: item.uuid, text: draftText(item.parts), later: item.later }));
+  const rowsOf = (sessionId: string): QueueRow[] => store.list(sessionId).map((item) => ({ uuid: item.uuid, text: draftText(item.parts), later: item.later, ...(item.parts.some((part) => part.kind === 'file') ? { files: fileNames(item.parts) } : {}) }));
   const changed = (sessionId: string): void => callEach(listeners, [sessionId, rowsOf(sessionId)]);
   const session = (sessionId: string): QueueSession | undefined => options.sessions.get(sessionId);
 
@@ -66,8 +67,8 @@ export function createQueues(options: { store: QueueStore; sessions: { get(sessi
   }
 
   return {
-    add(sessionId, parts) {
-      const item = store.add(sessionId, parts, isCommand(parts));
+    add(sessionId, parts, id) {
+      const item = store.add(sessionId, parts, isCommand(parts), id);
       give(sessionId, item);
       changed(sessionId);
     },
@@ -143,6 +144,9 @@ export function createQueues(options: { store: QueueStore; sessions: { get(sessi
         if (attached.has(sessionId)) continue;
         for (const item of store.list(sessionId)) store.hold(item.uuid, false);
       }
+    },
+    ended(sessionId) {
+      for (const item of store.list(sessionId)) if (item.held) store.hold(item.uuid, false);
     },
     all: () => Object.fromEntries(store.sessions().map((sessionId) => [sessionId, rowsOf(sessionId)])),
     subscribe(listener) {

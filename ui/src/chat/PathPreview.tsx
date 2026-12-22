@@ -1,45 +1,60 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { picturePathsOf } from '@harness/protocol/file-refs';
 import { ChatContext } from './context.ts';
-import { LazyImage } from './LazyImage.tsx';
+import { useGroupedPicture } from './PictureGroup.tsx';
 import { PictureRow } from './PictureRow.tsx';
-import { openImages } from './previews.tsx';
+import { Thumb } from './Thumb.tsx';
 
 const waitMs = 400;
+const triesMs = [1000, 3000, 10_000, 30_000];
 const glow = 'border-acc shadow-[var(--glow-dot-run)]';
 const hoverGlow = 'border-line2 hover:border-acc hover:shadow-[var(--glow-dot-run)]';
-const resolved = new Map<string, Promise<string | null>>();
+const files = new Map<string, string>();
+const lost = new Set<string>();
 
-const previewUrl = (key: string): string => `/path-preview?path=${encodeURIComponent(key)}`;
+export const previewUrl = (key: string): string => `/path-preview?path=${encodeURIComponent(key)}`;
 
-function fileOf(key: string): Promise<string | null> {
-  let file = resolved.get(key);
-  if (file === undefined) {
-    file = fetch(previewUrl(key), { method: 'HEAD' }).then(
-      (response) => {
-        const named = response.headers.get('X-Harness-Path');
-        return response.ok && named !== null ? decodeURIComponent(named) : null;
-      },
-      () => null,
-    );
-    resolved.set(key, file);
-  }
+async function fileOf(key: string): Promise<string | null> {
+  const known = files.get(key);
+  if (known !== undefined) return known;
+  const response = await fetch(previewUrl(key), { method: 'HEAD' }).catch(() => null);
+  const named = response?.ok === true ? response.headers.get('X-Harness-Path') : null;
+  if (named === null || named === undefined) return null;
+  const file = decodeURIComponent(named);
+  files.set(key, file);
   return file;
 }
 
 export function PathPreview({ path: key, look = 'thumb', hot = false, onHover, onShown }: { path: string; look?: 'thumb' | 'inline' | 'named'; hot?: boolean; onHover?(key: string | null): void; onShown?(key: string): void }) {
-  const { files } = useContext(ChatContext);
-  const [state, setState] = useState<'wait' | 'shown' | 'gone'>('wait');
+  const { files: actions } = useContext(ChatContext);
+  const [state, setState] = useState<'wait' | 'shown' | 'gone'>(lost.has(key) ? 'gone' : 'wait');
+  const [tries, setTries] = useState(0);
   const chip = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (hot && look === 'named') chip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [hot]);
-  if (state === 'gone') return null;
+  useEffect(() => {
+    const wait = triesMs[tries];
+    if (state !== 'gone' || wait === undefined) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      void fileOf(key).then((file) => {
+        if (!current) return;
+        setTries(tries + 1);
+        if (file !== null) setState('wait');
+      });
+    }, wait);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [state, tries, key]);
   const src = previewUrl(key);
   const name = key.split(/[\\/]/).at(-1) ?? key;
   const withFile = (run: (file: string) => void) => () => void fileOf(key).then((file) => file !== null && run(file));
-  const open = (): void =>
-    openImages([{ src, name, ...(files === undefined ? {} : { open: withFile(files.open), show: withFile(files.show), menu: (at: { x: number; y: number }) => withFile((file) => files.menu(file, at, { image: true, preview: true }))() }) }], 0);
+  const menu = actions === undefined ? undefined : (at: { x: number; y: number }): void => withFile((file) => actions.menu(file, at, { image: true, preview: true }))();
+  const picture = useGroupedPicture({ src, name, ...(actions === undefined ? {} : { open: withFile(actions.open), show: withFile(actions.show), menu }) }, state === 'shown');
+  if (state === 'gone') return null;
   return (
     <span
       ref={chip}
@@ -48,24 +63,30 @@ export function PathPreview({ path: key, look = 'thumb', hot = false, onHover, o
       title={key}
       {...(onHover === undefined ? {} : { onMouseEnter: () => onHover(key), onMouseLeave: () => onHover(null) })}
       onContextMenu={(event) => {
-        if (files === undefined) return;
+        if (menu === undefined) return;
         event.preventDefault();
-        const at = { x: event.clientX, y: event.clientY };
-        withFile((file) => files.menu(file, at, { image: true, preview: false }))();
+        event.stopPropagation();
+        menu({ x: event.clientX, y: event.clientY });
       }}
       className={`${look === 'named' ? `path-glow flex items-center gap-1.5 rounded-[3px] border bg-raised py-1 pr-2 pl-1 font-mono text-[11.5px] ${hot ? glow : hoverGlow}` : look === 'inline' ? 'mx-1 inline-flex align-middle' : 'flex'} ${state === 'wait' ? 'invisible' : ''}`}
     >
-      <button type="button" aria-label={`Open ${name}`} onMouseDown={(event) => event.preventDefault()} onClick={open} className="flex">
-        <LazyImage
+      <button ref={picture.ref} type="button" aria-label={`Open ${name}`} onMouseDown={(event) => event.preventDefault()} onClick={picture.open} className="flex">
+        <Thumb
           eager={look === 'named'}
           src={src}
           alt={name}
-          onLoad={() => {
+          height={look === 'inline' ? 40 : 56}
+          onShown={() => {
+            lost.delete(key);
             setState('shown');
             onShown?.(key);
           }}
-          onError={() => setState('gone')}
-          className={`${look === 'inline' ? 'size-10' : 'size-14'} rounded-[3px] border object-cover ${look === 'named' ? 'border-line2' : `path-glow ${hot ? glow : hoverGlow}`}`}
+          onFail={() => {
+            lost.add(key);
+            files.delete(key);
+            setState('gone');
+          }}
+          className={`picture-ground rounded-[3px] border ${look === 'named' ? 'border-line2' : `path-glow ${hot ? glow : hoverGlow}`}`}
         />
       </button>
       {look === 'named' && <span className="max-w-36 truncate text-text">{name}</span>}

@@ -14,6 +14,8 @@ const open = new Map<string, number>();
 const unseen = new Set<string>();
 const shown = new Map<string, number>();
 const lastIds = new Map<string, number>();
+const typed = new Map<string, string>();
+const focusedRounds = new Map<string, number>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -35,13 +37,14 @@ export function showSideChat(tab: string): void {
 }
 
 export function toggleSideChat(tab: string): void {
-  if (open.has(tab)) open.delete(tab);
-  else open.set(tab, 1);
+  if (open.has(tab)) return closeSideChat(tab);
+  open.set(tab, 1);
   changed();
 }
 
 function closeSideChat(tab: string): void {
   open.delete(tab);
+  focusedRounds.delete(tab);
   changed();
 }
 
@@ -198,7 +201,11 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, models, sessi
   const panel = useRef<HTMLElement | null>(null);
   const thread = useRef<HTMLDivElement | null>(null);
   const field = useRef<HTMLTextAreaElement | null>(null);
-  const [text, setText] = useState('');
+  const [text, setTyped] = useState(() => typed.get(sessionId) ?? '');
+  const setText = (next: string): void => {
+    typed.set(sessionId, next);
+    setTyped(next);
+  };
   const [height, setHeight] = useState<number | null>(null);
   const loaded = view !== undefined;
 
@@ -215,8 +222,10 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, models, sessi
   }, [sessionId]);
 
   useEffect(() => {
+    if (focusedRounds.get(tab) === focusRound) return;
+    focusedRounds.set(tab, focusRound);
     field.current?.focus();
-  }, [focusRound]);
+  }, [tab, focusRound]);
 
   useEffect(() => {
     const element = panel.current;
@@ -329,7 +338,7 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, models, sessi
             <textarea
               ref={field}
               aria-label="Side question"
-              rows={Math.min(6, Math.max(1, text.split('\n').length))}
+              rows={1}
               placeholder="Ask about this Session"
               value={text}
               onChange={(event) => setText(event.target.value)}
@@ -338,7 +347,7 @@ function OpenPanel({ tab, sessionId, view, blocked, cacheAt, size, models, sessi
                 event.preventDefault();
                 ask();
               }}
-              className="min-w-0 flex-1 resize-none rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 text-[12.5px] leading-[18px] text-text outline-none placeholder:text-faint focus:border-acc-line"
+              className="max-h-[122px] min-w-0 flex-1 resize-none rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 text-[12.5px] [field-sizing:content] leading-[18px] text-text outline-none placeholder:text-faint focus:border-acc-line"
             />
             <button type="button" className="btn btn-primary h-[32px]" disabled={text.trim() === '' || running !== null} onClick={ask}>
               Ask

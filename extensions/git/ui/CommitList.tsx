@@ -3,8 +3,9 @@ import type { MenuEntry, ResizeLimits, z } from '@harness/extension-api';
 import type { Refs, RepoView, Tracker } from '../shared.ts';
 import type { RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
+import { keepLast } from './kept.ts';
 import { Graph, graphColumns, lane, laneBg, laneText, laneWidth, nodeX, type LogRow } from './Graph.tsx';
-import { chipGap, chipWidth, fitChips, moreWidth, RefChip, refChips, stashChip, textWidth, withPlaces, type ChipLabel } from './refLabels.tsx';
+import { chipGap, chipWidth, fitChips, hasFound, moreWidth, RefChip, refChips, stashChip, textWidth, withPlaces, type ChipLabel } from './refLabels.tsx';
 import { SearchBar, setSearchCommit, useSearchFound } from './SearchBar.tsx';
 import { commitMenu } from './commit-menu.ts';
 import { defaultView, rowMenu, type MenuContext } from './sidebar/menus.ts';
@@ -115,6 +116,8 @@ export function subjectParts(subject: string, trackers: ReadonlyArray<z.infer<ty
   return parts;
 }
 
+export const patternName = (pattern: string): string => pattern.replace(/^refs\/(?:heads|remotes|tags)\//, '').replace(/\/\*$/, '/');
+
 export function isFolded(collapsed: readonly string[], sha: string): boolean {
   return collapsed.includes(sha) || (collapsed.includes('*') && !collapsed.includes(`!${sha}`));
 }
@@ -145,8 +148,31 @@ const bisectChips: Record<BisectMark, string> = { good: 'border-green text-green
 
 const focusRequests = new Map<string, string>();
 
-type TabMemory = { commit: string; commits: string[]; top: number };
+type AskedMenu = { row: LogRow; label: ChipLabel | null; shas: string[]; at: { x: number; y: number } };
+
+type TabMemory = { commit: string; commits: string[]; top: number; filter: string };
 const tabMemory = new Map<string, TabMemory>();
+
+const storesKept = 8;
+const storeMemory = new Map<string, Store>();
+
+function rememberStore(repo: string, store: Store): void {
+  storeMemory.delete(repo);
+  storeMemory.set(repo, store);
+  if (storeMemory.size > storesKept) storeMemory.delete(storeMemory.keys().next().value ?? '');
+}
+
+export const forgetSelection = (repo: string): void => void tabMemory.delete(repo);
+
+const headRequestMs = 5000;
+const headRequests = new Map<string, number>();
+const requestListeners = new Set<() => void>();
+
+export function selectHeadAfterPull(repo: string): void {
+  headRequests.set(repo, Date.now() + headRequestMs);
+  tabMemory.delete(repo);
+  for (const listener of requestListeners) listener();
+}
 
 export function rememberedSelection(repo: string): { commit: string | null; commits: string[] } {
   const memory = tabMemory.get(repo);
@@ -154,8 +180,12 @@ export function rememberedSelection(repo: string): { commit: string | null; comm
 }
 
 export function showCommit(region: RegionProps, sha: string): void {
-  if (region.page.repo !== null) focusRequests.set(region.page.repo, sha);
+  if (region.page.repo !== null) {
+    focusRequests.set(region.page.repo, sha);
+    headRequests.delete(region.page.repo);
+  }
   region.setPage({ view: 'commits', commit: sha, commits: [] });
+  for (const listener of requestListeners) listener();
 }
 
 function Labels({ row, compact, refs, here, room, found, onMenu, onOpen }: { row: LogRow; compact: boolean; refs: z.infer<typeof Refs> | null | undefined; here: string | null; room: number; found: string | null; onMenu(label: ChipLabel, event: MouseEvent): void; onOpen(label: ChipLabel): void }) {
@@ -176,7 +206,7 @@ function Labels({ row, compact, refs, here, room, found, onMenu, onOpen }: { row
         <RefChip key={`${chip.label.kind}:${chip.label.name}:${chip.text === ''}`} chip={chip} color={row.color} shrink={index === named} found={found} onMenu={(event) => onMenu(chip.label, event)} onOpen={() => onOpen(chip.label)} />
       ))}
       {rest.length > 0 && (
-        <span data-testid="ref-more" title={rest.map((chip) => chip.label.name).join('\n')} className="inline-flex h-[18px] flex-none items-center rounded-[3px] border border-line2 px-1 text-[12px] leading-none font-normal text-muted">
+        <span data-testid="ref-more" title={rest.map((chip) => chip.label.name).join('\n')} className={`inline-flex h-[18px] flex-none items-center rounded-[3px] border border-line2 px-1 text-[12px] leading-none font-normal ${rest.some((chip) => hasFound(chip, found)) ? 'text-acc2' : 'text-muted'}`}>
           +{rest.length}
         </span>
       )}
@@ -197,8 +227,8 @@ function useLatest<T>(value: T): { current: T } {
 export function CommitList(region: RegionProps) {
   const { api, page, setPage } = region;
   const repo = page.repo;
-  const log = api.useData('log', repo);
-  const view = api.useData('view', repo);
+  const log = keepLast('log', repo, api.useData('log', repo));
+  const view = keepLast('view', repo, api.useData('view', repo));
   const layoutData = api.useData('layout');
   const side = api.useSetting('layout') === 'side-by-side';
   const compact = api.useSetting('compactBranchLabels');
@@ -209,7 +239,7 @@ export function CommitList(region: RegionProps) {
     scroller.current = element;
     setListElement(element);
   }, []);
-  const store = useRef<Store>({ snapshot: '', pages: new Map(), loading: new Set() });
+  const store = useRef<Store>((repo === null ? undefined : storeMemory.get(repo)) ?? { snapshot: '', pages: new Map(), loading: new Set() });
   const [, setTick] = useState(0);
   const redraw = (): void => setTick((tick) => tick + 1);
   const [scrollTop, setScrollTop] = useState(0);
@@ -218,8 +248,8 @@ export function CommitList(region: RegionProps) {
   const [selected, setSelected] = useState<string[]>(page.commits.length > 0 ? page.commits : page.commit === null ? [] : [page.commit]);
   const marks = api.useData('marks', repo);
   const bisect = api.useData('bisectState', repo);
-  const refsData = api.useData('refs', repo);
-  const repoData = api.useData('repo', repo);
+  const refsData = keepLast('refs', repo, api.useData('refs', repo));
+  const repoData = keepLast('repo', repo, api.useData('repo', repo));
   const [hover, setHover] = useState<Hover | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [hits, setHits] = useState<ReadonlySet<string>>(new Set());
@@ -230,6 +260,12 @@ export function CommitList(region: RegionProps) {
   const placed = useRef(false);
   const retries = useRef(0);
   const [placeRound, setPlaceRound] = useState(0);
+  const [requestRound, setRequestRound] = useState(0);
+  useEffect(() => {
+    const listener = (): void => setRequestRound((round) => round + 1);
+    requestListeners.add(listener);
+    return () => void requestListeners.delete(listener);
+  }, []);
   const count = log?.count ?? 0;
   const snapshot = log?.snapshot ?? null;
 
@@ -238,6 +274,8 @@ export function CommitList(region: RegionProps) {
   const solo = view?.solo ?? [];
   const hidden = view?.hidden ?? [];
   const width = (name: ColumnName): number => drag[name] ?? layoutData?.columns[columnKey(name)] ?? columnLimits[name].initial;
+
+  const filterKey = JSON.stringify([logView, solo, hidden]);
 
   const rowAt = (index: number, from: Store = store.current): LogRow | undefined => from.pages.get(Math.floor(index / pageSize))?.rows[index % pageSize];
 
@@ -249,6 +287,7 @@ export function CommitList(region: RegionProps) {
     const answer = await api.call('logRows', { repo, snapshot: target.snapshot, from: number * pageSize, count: pageSize }).catch(() => null);
     if (answer === null) await new Promise((resolve) => setTimeout(resolve, askAgainMs));
     else if ('rows' in answer) target.pages.set(number, { rows: answer.rows, count: asked });
+    else await new Promise((resolve) => setTimeout(resolve, askAgainMs));
     target.loading.delete(number);
     if (store.current === target) redraw();
   };
@@ -272,11 +311,17 @@ export function CommitList(region: RegionProps) {
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
+    const memory = repo === null ? undefined : tabMemory.get(repo);
+    if (!placed.current && memory !== undefined && memory.commit === page.commit && element.scrollTop !== memory.top) {
+      element.scrollTop = memory.top;
+      setScrollTop(element.scrollTop);
+    }
     const region = element.closest<HTMLElement>('[data-git-region]');
     const forward = (event: FocusEvent): void => {
       if (event.target === region) element.focus({ preventScroll: true });
     };
     region?.addEventListener('focus', forward);
+    if (region !== null && document.activeElement === region) element.focus({ preventScroll: true });
     return () => {
       observer.disconnect();
       region?.removeEventListener('focus', forward);
@@ -290,9 +335,10 @@ export function CommitList(region: RegionProps) {
     void (async () => {
       const fresh: Store = { snapshot, pages: new Map(), loading: new Set() };
       const element = scroller.current;
-      const offset = element === null ? 0 : element.scrollTop % rowHeight;
-      let top = firstShown;
-      const anchorSha = old.snapshot === '' ? null : (rowAt(firstShown, old)?.sha ?? null);
+      const atTop = element === null || element.scrollTop < rowHeight;
+      const offset = atTop ? 0 : element.scrollTop % rowHeight;
+      let top = atTop ? 0 : firstShown;
+      const anchorSha = old.snapshot === '' || atTop ? null : (rowAt(firstShown, old)?.sha ?? null);
       if (anchorSha !== null && repo !== null) {
         const found = await api.call('logFind', { repo, sha: anchorSha }).catch(() => ({ row: null }));
         if (found.row !== null) top = found.row;
@@ -300,6 +346,7 @@ export function CommitList(region: RegionProps) {
       await Promise.all(pagesAround(top, top + Math.ceil(height / rowHeight)).map((number) => fetchPage(fresh, number)));
       if (!live) return;
       store.current = fresh;
+      if (repo !== null) rememberStore(repo, fresh);
       cursor.current = null;
       anchor.current = null;
       if (element !== null && old.snapshot !== '') {
@@ -335,7 +382,7 @@ export function CommitList(region: RegionProps) {
     cursor.current = index;
     if (focus === null) return;
     const commits = shas.length > 1 ? oldestFirst(shas) : [];
-    if (repo !== null) tabMemory.set(repo, { commit: focus, commits, top: scroller.current?.scrollTop ?? 0 });
+    if (repo !== null) tabMemory.set(repo, { commit: focus, commits, top: scroller.current?.scrollTop ?? 0, filter: filterKey });
     setPage({ commit: focus, commits });
   };
 
@@ -369,6 +416,7 @@ export function CommitList(region: RegionProps) {
     if (mode === 'toggle') {
       const next = selected.includes(row.sha) ? selected.filter((sha) => sha !== row.sha) : [...selected, row.sha];
       anchor.current = index;
+      if (next.length === 0) return;
       return select(next, index, next.includes(row.sha) ? row.sha : (next.at(-1) ?? null));
     }
     const from = anchor.current ?? cursorIndex();
@@ -415,7 +463,10 @@ export function CommitList(region: RegionProps) {
         setScrollTop(element.scrollTop);
       }
       void api.call('logFind', { repo, sha: memory.commit }).then(({ row }) => {
-        if (row === null) return;
+        if (row === null) {
+          if (memory.filter === filterKey && log?.done === true && log.headRow !== null) void goTo(log.headRow);
+          return;
+        }
         cursor.current = row;
         anchor.current = row;
       });
@@ -427,7 +478,7 @@ export function CommitList(region: RegionProps) {
       placed.current = true;
       void api.call('logFind', { repo, sha: target }).then(({ row }) => {
         if (row === null) return;
-        if (!selected.includes(target) || wanted !== undefined) setSelected(page.commits.length > 1 ? page.commits : [target]);
+        if (!selected.includes(target) || wanted !== undefined) setSelected(wanted === undefined && page.commits.length > 1 ? page.commits : [target]);
         cursor.current = row;
         anchor.current = row;
         void rowsBetween(row, row).then(() => reveal(row, true));
@@ -436,6 +487,7 @@ export function CommitList(region: RegionProps) {
     }
     if (!placed.current && log?.headRow != null) {
       placed.current = true;
+      headRequests.set(repo, Date.now() + headRequestMs);
       void goTo(log.headRow).then((done) => {
         if (done || retries.current >= 5) return;
         retries.current++;
@@ -443,14 +495,46 @@ export function CommitList(region: RegionProps) {
         setPlaceRound((round) => round + 1);
       });
     }
-  }, [repo, snapshot, page.commit, store.current.snapshot, log?.headRow, placeRound]);
+  }, [repo, snapshot, page.commit, store.current.snapshot, log?.headRow, placeRound, requestRound]);
 
   useEffect(() => {
     const memory = repo === null ? undefined : tabMemory.get(repo);
     if (memory !== undefined && placed.current) memory.top = scrollTop;
   }, [repo, scrollTop]);
 
+  const listed = useRef<{ sha: string; filter: string } | null>(null);
+  useEffect(() => {
+    const sha = page.commit;
+    if (repo === null || snapshot === null || store.current.snapshot !== snapshot || log?.done !== true || sha === null || page.commits.length > 1 || !placed.current) return;
+    if (cursorIndex() !== null) {
+      listed.current = { sha, filter: filterKey };
+      return;
+    }
+    const was = listed.current;
+    if (was?.sha !== sha || was.filter !== filterKey) return;
+    let live = true;
+    void api.call('logFind', { repo, sha }).then(
+      ({ row }) => {
+        if (live && row === null && log.headRow !== null) void goTo(log.headRow);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [repo, snapshot, store.current.snapshot, log?.done, page.commit, filterKey]);
+
   const headNow = repoData?.head.sha ?? null;
+  useEffect(() => {
+    const until = repo === null ? undefined : headRequests.get(repo);
+    if (repo === null || until === undefined) return;
+    if (Date.now() > until) return void headRequests.delete(repo);
+    if (snapshot === null || store.current.snapshot !== snapshot || log?.headRow == null) return;
+    const at = log.headRow;
+    void rowsBetween(at, at).then(([row]) => {
+      if (headRequests.has(repo) && row?.sha === headNow && page.commit !== headNow) void goTo(at);
+    });
+  }, [repo, requestRound, headNow, snapshot, store.current.snapshot, log?.headRow]);
   const headKey = repoData == null ? null : (repoData.head.branch ?? `detached ${headNow ?? ''}`);
   const seenHead = useRef<string | null>(null);
   useEffect(() => {
@@ -481,6 +565,7 @@ export function CommitList(region: RegionProps) {
 
   const goToSha = async (sha: string): Promise<void> => {
     if (repo === null) return;
+    headRequests.delete(repo);
     const { row } = await api.call('logFind', { repo, sha }).catch(() => ({ row: null }));
     if (row !== null) await goTo(row);
   };
@@ -563,6 +648,7 @@ export function CommitList(region: RegionProps) {
     else if (event.key === 'End') next = count - 1;
     if (next === null || event.ctrlKey || event.altKey) return;
     event.preventDefault();
+    if (repo !== null) headRequests.delete(repo);
     const target = next;
     void (async () => {
       if (rowAt(target) === undefined) await rowsBetween(target, target);
@@ -574,6 +660,7 @@ export function CommitList(region: RegionProps) {
 
   const onRowClick = (event: MouseEvent, index: number): void => {
     scroller.current?.focus({ preventScroll: true });
+    if (repo !== null) headRequests.delete(repo);
     void pick(index, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'one');
   };
 
@@ -583,7 +670,7 @@ export function CommitList(region: RegionProps) {
     else setPage({ repo: result.repo, name: folder.split(/[\\/]/).pop() ?? folder, view: 'commits', commit: null, commits: [] });
   };
 
-  const labelMenu = (row: LogRow, label: ChipLabel, event: MouseEvent): void => {
+  const openLabelMenu = (row: LogRow, label: ChipLabel, at: AskedMenu['at']): void => {
     if (repo === null) return;
     let groups: MenuEntry[][];
     const place = label.kind === 'place' ? refsData?.worktrees.find((item) => item.path === label.name) : undefined;
@@ -594,9 +681,7 @@ export function CommitList(region: RegionProps) {
       const context: MenuContext = { api, repo, path: repoData?.path ?? repo, view: view ?? defaultView, patchView: setView, openWorktree: (folder) => void openWorktree(folder), region };
       groups = rowMenu(context, labelRow(label, row, refsData));
     }
-    event.preventDefault();
-    event.stopPropagation();
-    if (groups.length > 0) api.openMenu({ label: 'Ref menu', at: { x: event.clientX, y: event.clientY }, groups });
+    if (groups.length > 0) api.openMenu({ label: 'Ref menu', at, groups });
   };
 
   const openLabel = (label: ChipLabel): void => {
@@ -627,6 +712,20 @@ export function CommitList(region: RegionProps) {
     return [...groups, ...extra.filter((group) => group.length > 0)];
   };
 
+  const openAsked = ({ row, label, shas, at }: AskedMenu): void => {
+    if (label === null) api.openMenu({ label: 'Commit menu', at, groups: extraMenu(row, commitMenu(region, shas, row)) });
+    else openLabelMenu(row, label, at);
+  };
+  const [asked, setAsked] = useState<AskedMenu | null>(null);
+  const known = repoData !== undefined && refsData !== undefined;
+  const askMenu = (menu: AskedMenu): void => (known ? openAsked(menu) : setAsked(menu));
+  useEffect(() => setAsked(null), [repo]);
+  useEffect(() => {
+    if (asked === null || !known) return;
+    setAsked(null);
+    openAsked(asked);
+  }, [asked, known]);
+
   const showFold = (sha: string, element: HTMLElement): void => {
     if (repo === null) return;
     const box = element.getBoundingClientRect();
@@ -641,32 +740,42 @@ export function CommitList(region: RegionProps) {
   if (repo === null) return null;
 
   const filtered = solo.length > 0 || logView.activeBranch;
-  const filterText = [logView.activeBranch ? 'the current branch' : null, ...solo].filter((item) => item !== null).join(', ');
+  const filterText = [logView.activeBranch ? 'the current branch' : null, ...solo.map(patternName)].filter((item) => item !== null).join(', ');
   const loading = log !== undefined && log !== null && !log.done;
+  const change = (patch: ViewPatch): void => {
+    setView(patch);
+    scroller.current?.focus({ preventScroll: true });
+  };
 
-  const status =
-    filtered || hidden.length > 0 || (log?.error != null && count > 0) || (loading && log.count > 0) ? (
-      <div data-testid="commit-list-status" className="absolute top-1 right-4 z-20 flex max-w-[70%] items-center gap-2 rounded-[3px] border border-line2 bg-raised py-0.5 pr-0.5 pl-2 text-[12px] shadow-[var(--shadow-float)]">
+  const filterBar =
+    filtered || hidden.length > 0 ? (
+      <div data-testid="commit-list-status" className="flex h-7 flex-none items-center gap-2 border-b border-line bg-raised pr-1 pl-3 text-[12px]">
         {filtered && (
           <>
-            <span className="min-w-0 truncate text-muted">
+            <span title={filterText} className="min-w-0 truncate text-muted">
               Only <span className="text-text">{filterText}</span>
             </span>
-            <button type="button" onClick={() => setView({ solo: [], log: { ...logView, activeBranch: false } })} className="btn btn-plain h-5 flex-none px-1.5 text-[12px]">
+            <button type="button" onClick={() => change({ solo: [], log: { ...logView, activeBranch: false } })} className="btn btn-plain h-5 flex-none px-1.5 text-[12px]">
               Clear
             </button>
           </>
         )}
         {hidden.length > 0 && (
           <>
-            <span className="min-w-0 truncate text-muted">
-              Hidden <span className="text-text">{hidden.join(', ')}</span>
+            <span title={hidden.map(patternName).join('\n')} className="min-w-0 truncate text-muted">
+              Hidden: <span className="text-text">{hidden.map(patternName).join(', ')}</span>
             </span>
-            <button type="button" onClick={() => setView({ hidden: [] })} className="btn btn-plain h-5 flex-none px-1.5 text-[12px]">
+            <button type="button" onClick={() => change({ hidden: [] })} className="btn btn-plain h-5 flex-none px-1.5 text-[12px]">
               Show all
             </button>
           </>
         )}
+      </div>
+    ) : null;
+
+  const status =
+    (log?.error != null && count > 0) || (loading && log.count > 0) ? (
+      <div className="absolute top-1 right-4 z-20 flex max-w-[70%] items-center gap-2 rounded-[3px] border border-line2 bg-raised py-0.5 pr-0.5 pl-2 text-[12px] shadow-[var(--shadow-float)]">
         {log?.error != null && count > 0 && <span className="min-w-0 truncate pr-1.5 text-red">{log.error}</span>}
         {loading && log.count > 0 && <api.Wait text={`Loading the commits… ${log.count.toLocaleString('en-US')}`} className="pr-1.5 text-[12px]" />}
       </div>
@@ -727,7 +836,11 @@ export function CommitList(region: RegionProps) {
               lost
             </span>
           )}
-          <Labels row={row} compact={compact} refs={refsData} here={repoData?.path ?? null} room={room} found={hits.has(row.sha) ? found : null} onMenu={(label, event) => labelMenu(row, label, event)} onOpen={openLabel} />
+          <Labels row={row} compact={compact} refs={refsData} here={repoData?.path ?? null} room={room} found={hits.has(row.sha) ? found : null} onMenu={(label, event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              askMenu({ row, label, shas: [row.sha], at: { x: event.clientX, y: event.clientY } });
+            }} onOpen={openLabel} />
           <span className="min-w-0 truncate">
             {subjectParts(row.subject, marks?.trackers ?? []).map((part, at) =>
               part.kind === 'link' ? (
@@ -783,12 +896,9 @@ export function CommitList(region: RegionProps) {
           }}
           onClick={(event) => onRowClick(event, index)}
           onContextMenu={(event) => {
-            const shas = isSelected ? selected : [row.sha];
-            const groups = extraMenu(row, commitMenu(region, shas, row));
-            if (groups.length === 0) return;
             event.preventDefault();
             if (!isSelected) void pick(index, 'one');
-            api.openMenu({ label: 'Commit menu', at: { x: event.clientX, y: event.clientY }, groups });
+            askMenu({ row, label: null, shas: isSelected ? selected : [row.sha], at: { x: event.clientX, y: event.clientY } });
           }}
           className={`absolute inset-x-0 flex cursor-default items-stretch ${tone} ${row.sha === headSha ? 'font-bold' : ''} ${isSelected ? 'bg-tint' : 'hover:bg-hover'}`}
         >
@@ -863,6 +973,7 @@ export function CommitList(region: RegionProps) {
         setSearchOpen(false);
         scroller.current?.focus({ preventScroll: true });
       }} />}
+      {filterBar}
       {body ?? (
         <div className="relative flex min-h-0 flex-1 flex-col">
           {status}

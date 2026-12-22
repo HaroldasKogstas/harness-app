@@ -6,7 +6,7 @@ import type { TranscriptFile } from '@harness/extension-api';
 import { keyTerms, queryTerms, type SearchHit, type Snippet } from '@harness/protocol/search';
 import { buildSession } from '../transcript/model.ts';
 import { readLines, startOf, type FilePoint } from './file-reads.ts';
-import { placeHits } from './hits.ts';
+import { placeHits, sidePathsOf } from './hits.ts';
 import { openIndexFile } from './index-file.ts';
 import { findHitRows, findSessions, type SessionMatch } from './query.ts';
 import { rankSessions, snippetRows, type Ranked } from './rank.ts';
@@ -305,22 +305,30 @@ async function catchUp(run: number): Promise<void> {
   }
 }
 
-const models = createModelCache((file, key) => {
+const readModel = (file: string, key: string) => {
   const read = JSON.parse(key) as SessionReads;
   return buildSession(file, { sentPrompts: new Set(read.sentPrompts), olderFiles: read.olderFiles, ...(read.rewindPoint === undefined ? {} : { rewindPoint: read.rewindPoint }) });
-});
+};
 
-const modelOf = (file: string, read: SessionReads | undefined) => models(file, JSON.stringify(read ?? { sentPrompts: [], olderFiles: [] }));
+const keyOf = (read: SessionReads | undefined): string => JSON.stringify(read ?? { sentPrompts: [], olderFiles: [] });
+
+const models = createModelCache(readModel);
+const modelOf = (file: string, read: SessionReads | undefined) => models(file, keyOf(read));
+const sidePaths = createModelCache((file, key) => sidePathsOf(readModel(file, key)), Infinity);
+const copies = createModelCache((file) => copiedLines(file), Infinity);
 
 function snippets(sessions: readonly string[], query: Extract<ToWorker, { type: 'snippets' }>['query'], reads: Record<string, SessionReads>): Record<string, Snippet[]> {
   const terms = keyTerms(queryTerms(query.main).include);
   const typos = query.typos === false ? [] : terms.flatMap((term) => (term.quoted ? [] : vocabulary.nearWords(term.text, term.stem)));
   const result: Record<string, Snippet[]> = {};
   for (const [session, rows] of Map.groupBy(snippetRows(db, rowTable, sessions, query, 2, typos), (row) => row.session)) {
-    const lined = rows.flatMap((row) => (row.uuid === null ? [] : [{ uuid: row.uuid, block: row.block, kind: row.kind }]));
-    const file = lined.length === 0 ? undefined : transcriptOf(session);
-    const placed = file === undefined ? [] : placeHits(modelOf(file, reads[session]), lined);
-    result[session] = rows.map((row) => ({ kind: row.kind, ...snippetOf(row.text, [...terms.map((term) => term.text), ...typos], terms.flatMap((term) => (term.stem === null ? [] : [term.stem]))), sidePath: placed.some((hit) => hit.uuid === row.uuid && hit.block === row.block && hit.sidePath) }));
+    const file = rows.some((row) => row.uuid !== null) ? transcriptOf(session) : undefined;
+    const side = file === undefined ? null : sidePaths(file, keyOf(reads[session]));
+    result[session] = rows.map((row) => {
+      const sidePath = side !== null && row.uuid !== null && (row.kind === 'subagent' ? side.inSubagents : side.main).has(row.uuid);
+      const target = side !== null && !sidePath && (row.kind === 'prompt' || row.kind === 'reply') ? row.uuid : null;
+      return { kind: row.kind, ...snippetOf(row.text, [...terms.map((term) => term.text), ...typos], terms.flatMap((term) => (term.stem === null ? [] : [term.stem]))), sidePath, ...(target === null ? {} : { uuid: target }) };
+    });
   }
   return result;
 }
@@ -330,7 +338,7 @@ function copiedOnly(sessions: readonly string[], query: Extract<ToWorker, { type
     const rows = findHitRows(db, session, { ...query, forms: true });
     const file = rows.length === 0 ? undefined : transcriptOf(session);
     if (file === undefined || rows.some((row) => row.kind === 'subagent')) return false;
-    const copied = copiedLines(file);
+    const copied = copies(file);
     return rows.every((row) => copied.has(row.uuid));
   });
 }
@@ -347,7 +355,18 @@ function answer(request: Ask): SessionMatch[] | SearchHit[] | Record<string, Sni
   return file === undefined ? [] : placeHits(modelOf(file, request.read), rows);
 }
 
+const foundAt = new Map<string, string>();
+
 function transcriptOf(session: string): string | undefined {
+  const known = foundAt.get(session);
+  if (known !== undefined && fs.existsSync(known)) return known;
+  const file = findTranscript(session);
+  if (file === undefined) foundAt.delete(session);
+  else foundAt.set(session, file);
+  return file;
+}
+
+function findTranscript(session: string): string | undefined {
   const projects = path.join(claudeFolder, 'projects');
   return entries(projects)
     .filter((project) => project.isDirectory())
@@ -434,7 +453,7 @@ type Ask = Extract<ToWorker, { type: 'search' | 'rank' | 'search-session' | 'sni
 const asks: Ask[] = [];
 
 function nextAsk(): void {
-  const { next, dropped } = takeNext(asks, (kind) => kind === 'search' || kind === 'rank' || kind === 'snippets');
+  const { next, dropped } = takeNext(asks);
   for (const old of dropped) post({ type: 'result', id: old.id, result: old.type === 'snippets' ? {} : old.type === 'rank' ? null : [] });
   if (next !== undefined) {
     try {

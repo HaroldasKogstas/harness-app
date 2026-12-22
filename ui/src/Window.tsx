@@ -15,6 +15,9 @@ import { useLayoutMode } from './compact/mode.ts';
 import { opensView, usePhoneNav } from './compact/nav.ts';
 import { PhoneBar, type PhoneParts } from './compact/PhoneBar.tsx';
 import { useLongPress } from './compact/press.ts';
+import { useScrollBar } from './scrollBars.tsx';
+import { keepFocus } from './TabStrip.tsx';
+import type { ScrollSection } from '@harness/protocol/scroll-bars';
 
 const gap = 10;
 
@@ -37,7 +40,7 @@ export function TitleLead({ sidebarHidden = false, onSidebarToggle, drag = false
         </span>
       )}
       {onSidebarToggle !== undefined && (
-        <button type="button" aria-label={sidebarHidden ? 'Show the Sidebar' : 'Hide the Sidebar'} title={sidebarHidden ? 'Show the Sidebar (Ctrl+Shift+[)' : 'Hide the Sidebar (Ctrl+Shift+[)'} aria-pressed={!sidebarHidden} onClick={onSidebarToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
+        <button type="button" aria-label={sidebarHidden ? 'Show the Sidebar' : 'Hide the Sidebar'} title={sidebarHidden ? 'Show the Sidebar (Ctrl+Shift+[)' : 'Hide the Sidebar (Ctrl+Shift+[)'} aria-pressed={!sidebarHidden} onMouseDown={keepFocus} onClick={onSidebarToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
           <Icon name="sidebar" />
         </button>
       )}
@@ -47,7 +50,7 @@ export function TitleLead({ sidebarHidden = false, onSidebarToggle, drag = false
 
 function RailButton({ railHidden, onRailToggle }: { railHidden: boolean; onRailToggle(): void }) {
   return (
-    <button type="button" aria-label={railHidden ? 'Show the Session rail' : 'Hide the Session rail'} title={railHidden ? 'Show the Session rail (Ctrl+Shift+])' : 'Hide the Session rail (Ctrl+Shift+])'} aria-pressed={!railHidden} onClick={onRailToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
+    <button type="button" aria-label={railHidden ? 'Show the Session rail' : 'Hide the Session rail'} title={railHidden ? 'Show the Session rail (Ctrl+Shift+])' : 'Hide the Session rail (Ctrl+Shift+])'} aria-pressed={!railHidden} onMouseDown={keepFocus} onClick={onRailToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
       <Icon name="sidebar" className="size-3.5 -scale-x-100" />
     </button>
   );
@@ -55,7 +58,7 @@ function RailButton({ railHidden, onRailToggle }: { railHidden: boolean; onRailT
 
 function StatusButton({ statusHidden, onStatusToggle }: { statusHidden: boolean; onStatusToggle(): void }) {
   return (
-    <button type="button" aria-label={statusHidden ? 'Show the status line' : 'Hide the status line'} title={statusHidden ? 'Show the status line (Ctrl+Shift+\\)' : 'Hide the status line (Ctrl+Shift+\\)'} aria-pressed={!statusHidden} onClick={onStatusToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
+    <button type="button" aria-label={statusHidden ? 'Show the status line' : 'Hide the status line'} title={statusHidden ? 'Show the status line (Ctrl+Shift+\\)' : 'Hide the status line (Ctrl+Shift+\\)'} aria-pressed={!statusHidden} onMouseDown={keepFocus} onClick={onStatusToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
       <Icon name="panelBottom" />
     </button>
   );
@@ -165,6 +168,7 @@ export function Window({
   const [root, end] = useMergeRight(merged);
   const [railWidth, setRailWidth] = useState<number | null>(null);
   const railTop = useMemo(() => ({ width: setRailWidth }), []);
+  const sidebarBar = useScrollBar('sidebar');
   const sidebarBody = (
     <Zoomed panel="sidebar" className="flex min-h-0 flex-1 flex-col gap-2">
       <Region name="Sidebar">
@@ -172,6 +176,7 @@ export function Window({
         <div
           ref={keepScroll}
           data-testid="sidebar-modules"
+          data-bar={sidebarBar}
           onScroll={(event) => {
             scrolled.current = event.currentTarget.scrollTop;
           }}
@@ -306,6 +311,7 @@ export function SessionLayout({
   onRoom?(room: boolean): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const chatBar = useScrollBar('chat');
   const [space, setSpace] = useState<number | null>(null);
   const [dragged, setDragged] = useState<number | null>(null);
   const [whole, setWhole] = useState<number | null>(null);
@@ -341,8 +347,8 @@ export function SessionLayout({
     <div ref={box} className="relative flex min-w-0 flex-1 gap-2.5">
       {main ?? (
         <>
-          <section data-testid="chat-column" className={`pane min-w-0 flex-1 flex-col ${paneFill ? 'hidden' : 'flex'}`}>
-            <Zoomed panel="main" className={`flex min-h-0 flex-col ${chatCompact ? 'flex-none' : 'flex-1'} ${terminalFill && !chatCompact && terminal != null ? 'hidden' : ''}`}>
+          <section data-testid="chat-column" className={`pane overflow-clip min-w-0 flex-1 flex-col ${paneFill ? 'hidden' : 'flex'}`}>
+            <Zoomed panel="main" bar={chatBar} className={`flex min-h-0 flex-col ${chatCompact ? 'flex-none' : 'flex-1'} ${terminalFill && !chatCompact && terminal != null ? 'hidden' : ''}`}>
               {chat}
             </Zoomed>
             <TerminalPlace fill={terminalFill}>{terminal}</TerminalPlace>
@@ -394,10 +400,11 @@ export function RailBox({ children }: { children: ReactNode }) {
   );
 }
 
-export function Page({ children, ref, tabIndex }: { children: ReactNode; ref?: Ref<HTMLElement>; tabIndex?: number }) {
+export function Page({ children, ref, tabIndex, section }: { children: ReactNode; ref?: Ref<HTMLElement>; tabIndex?: number; section?: ScrollSection | undefined }) {
+  const bar = useScrollBar(section);
   return (
     <section ref={ref} tabIndex={tabIndex} data-testid="page" className="pane flex min-w-0 flex-1 flex-col outline-none">
-      <Zoomed panel="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <Zoomed panel="main" bar={bar} className="flex min-h-0 min-w-0 flex-1 flex-col">
         {children}
       </Zoomed>
     </section>
@@ -405,8 +412,9 @@ export function Page({ children, ref, tabIndex }: { children: ReactNode; ref?: R
 }
 
 export function TerminalPlace({ children, fill = false }: { children: ReactNode; fill?: boolean }) {
+  const bar = useScrollBar('terminal');
   return (
-    <div data-testid="terminal-place" className={`unzoom flex flex-col empty:hidden ${fill ? 'min-h-0 flex-1' : 'flex-none'}`}>
+    <div data-testid="terminal-place" data-bar={bar} className={`unzoom flex flex-col empty:hidden ${fill ? 'min-h-0 flex-1' : 'flex-none'}`}>
       <NoPanelZoom>{children}</NoPanelZoom>
     </div>
   );

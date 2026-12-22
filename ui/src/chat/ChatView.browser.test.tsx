@@ -185,6 +185,7 @@ test('a placeholder row near the screen loads its part, a kept scroll position c
   await vi.waitFor(() => expect(Math.round((row?.getBoundingClientRect().top ?? 0) - scroll.getBoundingClientRect().top)).toBe(-30));
   expect(loads).toEqual([]);
 
+  await vi.waitFor(() => expect(scroll.querySelectorAll('[data-row]')).toHaveLength(25));
   scroll.scrollTop = 0;
   fireEvent.scroll(scroll);
   await vi.waitFor(() => expect(loads).toEqual([2]));
@@ -246,6 +247,7 @@ test('typing in the chat view goes to the Prompt box, Ctrl+V pastes into it, and
   expect(document.activeElement).toBe(box);
 
   box.focus();
+  await vi.waitFor(() => expect(scroll.querySelectorAll('[data-row]').length).toBeGreaterThanOrEqual(80));
   const end = scroll.scrollTop;
   await userEvent.keyboard('{PageUp}');
   await vi.waitFor(() => expect(scroll.scrollTop).toBeLessThan(end - 300));

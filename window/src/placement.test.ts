@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
-import { readWindowFile, readWindowState, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
+import { canGrab, readWindowFile, readWindowState, recenterWindow, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
 
 const left = { x: -2000, y: -200, width: 2000, height: 1200 };
 const main = { x: 0, y: 0, width: 2400, height: 1300 };
@@ -28,6 +28,30 @@ describe('restoreWindow', () => {
   test('saved bounds that are off every display give no bounds', () => {
     expect(restoreWindow(areas, { bounds: { x: -9000, y: 5000, width: 1400, height: 900 }, maximized: false })).toBeNull();
   });
+});
+
+test('a window of a display that is gone comes to the middle of the main display with its size and its maximized state', () => {
+  expect(recenterWindow(main, { bounds: { x: 5000, y: 300, width: 1400, height: 900 }, maximized: true })).toEqual({ bounds: { x: 500, y: 200, width: 1400, height: 900 }, maximized: true });
+  expect(recenterWindow(main, { bounds: { x: 5000, y: 300, width: 3000, height: 2000 }, maximized: false }).bounds).toEqual(main);
+});
+
+test('a window counts as lost only when no display shows a part of its top edge that you can drag', () => {
+  expect(canGrab(areas, { x: 100, y: 100, width: 1400, height: 900 })).toBe(true);
+  expect(canGrab(areas, { x: 2300, y: 100, width: 1400, height: 900 })).toBe(true);
+  expect(canGrab(areas, { x: 2390, y: 100, width: 1400, height: 900 })).toBe(false);
+  expect(canGrab(areas, { x: 100, y: -300, width: 1400, height: 900 })).toBe(false);
+  expect(canGrab(areas, { x: -8, y: -8, width: 2416, height: 1316 })).toBe(true);
+  expect(canGrab(areas, { x: 5000, y: 100, width: 1400, height: 900 })).toBe(false);
+});
+
+test('a window file that cannot be written throws nothing, so Close still hides the window', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-window-file-'));
+  try {
+    const file = path.join(dir, 'gone', 'window-state.json');
+    expect(() => updateWindowFile(file, { autostartSet: true })).not.toThrow();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the window file keeps the two first-start flags when the bounds change, and a file with only the flags gives no place', () => {

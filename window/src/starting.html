@@ -38,6 +38,12 @@
         opacity: 1;
         transition: opacity 400ms ease-out;
       }
+      #drag {
+        position: fixed;
+        inset: 0 0 auto;
+        height: 50px;
+        -webkit-app-region: drag;
+      }
       span {
         position: relative;
         padding: 4px 16px;
@@ -50,6 +56,7 @@
   </head>
   <body>
     <main><canvas aria-hidden="true"></canvas></main>
+    <div id="drag"></div>
     <span>Starting…</span>
   </body>
 </html>

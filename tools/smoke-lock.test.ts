@@ -13,8 +13,8 @@ beforeEach(() => {
   file = path.join(dir, 'harness-smoke.lock');
 });
 
-afterEach(() => {
-  fs.rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  await fs.promises.rm(dir, { recursive: true, force: true });
 });
 
 const goneProcess = (): number => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid ?? 0;

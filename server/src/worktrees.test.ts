@@ -31,8 +31,8 @@ beforeEach(() => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-worktrees-')));
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function processesWith(mark: string): string[] {
@@ -57,7 +57,7 @@ test('a git call that runs past its time limit ends with its whole process tree 
     vi.useRealTimers();
   }
   await vi.waitFor(() => expect(processesWith(mark)).toEqual([]), { timeout: 15_000, interval: 500 });
-}, 60_000);
+});
 
 test('a git call whose start fails at once, as at the process limit of the Job of the engine server, gives null', async () => {
   expect(await runGit('C:\\no\0folder', ['status'])).toBeNull();
@@ -69,17 +69,17 @@ test('the name is a short form of the text plus 6 hex characters, and the place 
   expect(worktreePlace('C:\\work\\demo', 'fix-a1b2c3')).toEqual({ folder: path.join('C:\\work\\demo', '.claude', 'worktrees', 'fix-a1b2c3'), branch: 'claude/fix-a1b2c3' });
 });
 
-test('the folder facts say whether a folder is in a git repo with a commit, its main repo folder, and whether it is a Unity Project', async () => {
+test('the folder facts say whether a folder is in a git repo, its main repo folder, and whether it is a Unity Project', async () => {
   const plain = path.join(tmp, 'plain');
   fs.mkdirSync(plain);
-  expect(await folderFacts(plain)).toEqual({ git: false, hasCommit: false, repo: null, unity: false });
+  expect(await folderFacts(plain)).toEqual({ git: false, repo: null, unity: false });
   const empty = repo('empty');
-  expect(await folderFacts(empty)).toEqual({ git: true, hasCommit: false, repo: empty, unity: false });
+  expect(await folderFacts(empty)).toEqual({ git: true, repo: empty, unity: false });
   const unity = repo('unity');
   fs.mkdirSync(path.join(unity, 'ProjectSettings'));
   fs.writeFileSync(path.join(unity, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.0.0f1');
   commit(unity, 'README.md', 'made up');
-  expect(await folderFacts(unity)).toEqual({ git: true, hasCommit: true, repo: unity, unity: true });
+  expect(await folderFacts(unity)).toEqual({ git: true, repo: unity, unity: true });
 });
 
 test('a worktree starts from the checked-out commit, with no uncommitted changes and no ignored files, and the exclude line goes in only once', async () => {
@@ -167,7 +167,7 @@ test('a worktree add that runs past its 10 minute limit ends with its whole proc
     vi.useRealTimers();
   }
   await vi.waitFor(() => expect(processesWith(mark)).toEqual([]), { timeout: 15_000, interval: 500 });
-}, 60_000);
+});
 
 test('a Fork into a worktree whose diff of the changes fails gives an error, and the diff stops at its limit with its whole process tree', async () => {
   const folder = repo();
@@ -187,7 +187,7 @@ test('a Fork into a worktree whose diff of the changes fails gives an error, and
     vi.useRealTimers();
   }
   await vi.waitFor(() => expect(processesWith(mark)).toEqual([]), { timeout: 15_000, interval: 500 });
-}, 60_000);
+});
 
 test('the folders of a Project are its main folder and each worktree with its branch; a folder outside git has none', async () => {
   const folder = repo();

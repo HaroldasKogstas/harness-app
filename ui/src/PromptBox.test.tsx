@@ -40,6 +40,18 @@ test('starts with the saved Draft and takes the focus', () => {
   expect(document.activeElement).toBe(box);
 });
 
+test('a Draft that loads late does not take the focus from a field that you type in', () => {
+  const { box, rerender } = renderBox({ draft: null });
+  const field = document.body.appendChild(document.createElement('input'));
+  try {
+    act(() => field.focus());
+    rerender({ draft: text('Loaded late') });
+    expect([box.textContent, document.activeElement]).toEqual(['Loaded late', field]);
+  } finally {
+    field.remove();
+  }
+});
+
 test('sends the Draft with Send, empties the box, and keeps the focus', () => {
   const { box, props } = renderBox();
 
@@ -173,10 +185,10 @@ test('a `!` in an empty box and a CRLF line end in shell mode keep the attached 
   expect(vi.mocked(props.onSave).mock.calls.at(-1)?.[0].parts).toEqual([{ kind: 'text', text: '!ls\npwd' }, image]);
 });
 
-test('right after Esc stopped a Turn, the hint "Up to edit" shows on an empty box, Up calls the edit, and the hint goes when you type', () => {
+test('right after Esc stopped a Turn, the hint about Up shows on an empty box, Up calls the edit, and the hint goes when you type', () => {
   const onUpToEdit = vi.fn();
   const { box } = renderBox({ upHint: true, onUpToEdit });
-  expect(screen.getByTestId('up-hint').textContent).toBe('Up to edit');
+  expect(screen.getByTestId('up-hint').textContent).toBe('Press Up to edit your last Prompt');
   fireEvent.keyDown(box, { key: 'ArrowUp', code: 'ArrowUp' });
   expect(onUpToEdit).toHaveBeenCalledTimes(1);
   typeInto(box, 'Something new');
@@ -252,6 +264,24 @@ test('the slash menu and the @ list close on a pointer down outside them and the
   } finally {
     outside.remove();
   }
+});
+
+test('files that arrive after the box is gone go to its Draft, an attach that fails says so, and the same file attaches one time', async () => {
+  const file = { kind: 'file' as const, text: '' as const, name: 'a.pdf', path: 'C:/work/demo/a.pdf', size: 3, mime: 'application/pdf' };
+  const settle: Array<{ done(files: (typeof file)[]): void; fail(error: Error): void }> = [];
+  const onLateFiles = vi.fn();
+  const { box } = renderBox({ onLateFiles, onAttach: () => new Promise((done, fail) => settle.push({ done, fail })) });
+  const drop = (): boolean => fireEvent.drop(box, { dataTransfer: { files: [new File(['a'], 'a.pdf')] } });
+  drop();
+  await act(async () => settle[0]?.done([file, file]));
+  expect(screen.getAllByText('a.pdf')).toHaveLength(1);
+  drop();
+  await act(async () => settle[1]?.fail(new Error('No')));
+  expect(screen.getByText('Not attached: the files cannot be read.')).toBeTruthy();
+  drop();
+  cleanup();
+  await act(async () => settle[2]?.done([{ ...file, path: 'C:/work/demo/b.pdf' }]));
+  expect(onLateFiles).toHaveBeenCalledWith([{ ...file, path: 'C:/work/demo/b.pdf' }]);
 });
 
 test('the @ list waits for its files, the history search waits for its Prompts, and an attach shows a wait until the files come', async () => {

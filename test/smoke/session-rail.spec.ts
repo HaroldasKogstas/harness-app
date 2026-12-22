@@ -132,7 +132,7 @@ test('/mcp opens the MCP servers Module, and Reconnect of a chip reaches the Eng
     await expect(module.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
     await expect(module).toContainText('1 on');
     await module.getByRole('button', { name: /^docs/ }).click();
-    await module.getByRole('menuitem', { name: 'Reconnect' }).click();
+    await page.getByRole('menuitem', { name: 'Reconnect' }).click();
     const input = path.join(instance.claudeDir, 'fake-engine-input.jsonl');
     await expect.poll(() => fs.readFileSync(input, 'utf8').includes('"subtype":"mcp_reconnect","serverName":"docs"')).toBe(true);
   } finally {

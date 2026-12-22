@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { ListSort, PageProps, SortHeaderProps, UiApi, SelectProps, SelectValue, CheckProps, DateFieldProps } from '@harness/extension-api';
+import { fullTime, stamp, type ListSort, type PageProps, type SortHeaderProps, type UiApi, type SelectProps, type SelectValue, type CheckProps, type DateFieldProps, type BusyButtonProps } from '@harness/extension-api';
 import { defaultChoices, shared, type Choices, type Stats, type Sums } from './shared.ts';
 import definition from './ui.tsx';
-import { Heatmap } from './heatmap.tsx';
+import { projectNames, whenText } from './format.ts';
+import { Heatmap, shadeLimits, shadeOf } from './heatmap.tsx';
 
 afterEach(cleanup);
 
@@ -40,7 +41,18 @@ const fakeCheck = (type: 'checkbox' | 'radio') =>
 
 const FakeDateField = ({ label, value, onChange }: DateFieldProps) => <input type="date" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />;
 
-const controls = { Select: FakeSelect, Radio: fakeCheck('radio'), DateField: FakeDateField };
+const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?: boolean; onReset?(): void; children: ReactNode }) => (
+  <div role="group" aria-label={name}>
+    {children}
+    {changed && (
+      <button type="button" aria-label={`Reset ${name}`} onClick={onReset}>
+        Reset
+      </button>
+    )}
+  </div>
+);
+
+const controls = { SettingRow: FakeRow, Select: FakeSelect, Radio: fakeCheck('radio'), DateField: FakeDateField };
 
 const hour = 3_600_000;
 const soon = Date.now() + hour;
@@ -165,7 +177,14 @@ const usage = () => within(screen.getByRole('region', { name: 'Usage and Cost' }
 const valueOf = (name: string): string => (usage().getByRole('combobox', { name }) as HTMLSelectElement).value;
 const checked = (name: string): boolean => (usage().getByRole('radio', { name }) as HTMLInputElement).checked;
 
-const waitParts = { Wait: ({ text }: { text: string }) => <p role="status">{text}</p> };
+const waitParts = {
+  Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
+  BusyButton: ({ busy, busyText, children, onClick }: BusyButtonProps) => (
+    <button type="button" disabled={busy} onClick={(event) => void onClick?.(event)}>
+      {busy ? busyText : children}
+    </button>
+  ),
+};
 
 function setup({ state = null, lastChoices = null, filling = false, limits = [fiveHour, weekly], other = stats, fee, colors, sumsOf = () => sums, sorts, summary, initial = {} }: Setup = {}) {
   const openSettings = vi.fn();
@@ -249,9 +268,9 @@ test('the page shows the Limits first, each with its percent, reset time, "as of
   const limits = screen.getByRole('region', { name: 'Limits' });
   const five = text(within(limits).getByRole('group', { name: '5-hour limit' }));
   expect(five).toContain('60%');
-  expect(five).toContain(`Resets ${new Date(fiveHour.resetsAt).toLocaleString()}`);
-  expect(five).toContain(`As of ${new Date(asOf).toLocaleString()}`);
-  expect(five).toContain(`Reaches the limit at ${new Date(soon).toLocaleString()}`);
+  expect(five).toContain(`Resets ${whenText(fiveHour.resetsAt, Date.now())}`);
+  expect(five).toContain(`As of ${stamp(asOf)}`);
+  expect(five).toContain(`Reaches the limit ${whenText(soon, Date.now())}`);
   expect(text(within(limits).getByRole('group', { name: 'Weekly limit' }))).toContain('44% at the reset');
   expect(text(within(limits).getByRole('group', { name: 'Usage credits' }))).toContain('25%');
   expect(text(screen.getByText(/come from the transcripts on this PC/))).toMatch(/claude\.ai, the phone app, and other PCs/);
@@ -285,12 +304,12 @@ test('each stack has a legend, the Cost switch shows Cost "at API prices", and t
   setup({ state: { ...defaultChoices, measure: 'cost' } });
 
   const graph = screen.getByRole('region', { name: 'Usage and Cost' });
-  await waitFor(() => expect(text(within(graph).getByRole('list', { name: 'Legend' }))).toContain('claude-haiku-5-5'));
-  expect(text(within(graph).getByRole('list', { name: 'Legend' }))).toContain('claude-opus-5-5');
+  await waitFor(() => expect(text(within(graph).getByRole('list', { name: 'Legend' }))).toContain('Haiku 5.5'));
+  expect(text(within(graph).getByRole('list', { name: 'Legend' }))).toContain('Opus 5.5');
   expect(text(graph)).toContain('at API prices');
   const bars = within(graph).getAllByTestId('bar');
   expect(bars[1]?.getAttribute('aria-label')).toMatch(/\$0\.06/);
-  expect(text(graph)).toContain(`CLI data before ${new Date(day('2026-09-29')).toLocaleDateString()} is partial`);
+  expect(text(graph)).toContain('CLI data before 29 Sep is partial');
   expect(bars.map((bar) => bar.getAttribute('data-partial'))).toEqual(['true', 'false']);
 });
 
@@ -307,12 +326,13 @@ test('a model has the color of its rank by all-time use in every range, also whe
   };
   let range = 'today';
   setup({ state: { ...defaultChoices, range: 'today' }, sumsOf: () => ({ ...sums, buckets: leaders[range] ?? [] }) });
-  const expected = { 'claude-opus-5-5': 'var(--model-1)', 'claude-sonnet-5-5': 'var(--model-2)', 'claude-haiku-5-5': 'var(--model-3)' };
+  const titles: Record<string, string> = { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
+  const expected = { 'Opus 5.5': 'var(--model-1)', 'Sonnet 5.5': 'var(--model-2)', 'Haiku 5.5': 'var(--model-3)' };
 
   for (const next of ['today', '7d', '30d', 'all']) {
     range = next;
     fireEvent.change(usage().getByRole('combobox', { name: 'Range' }), { target: { value: next } });
-    const names = leaders[next]?.map((item) => item.stack) ?? [];
+    const names = leaders[next]?.map((item) => titles[item.stack] ?? item.stack) ?? [];
     await waitFor(() => expect(Object.keys(swatches()).sort()).toEqual([...names].sort()));
     expect(swatches()).toEqual(Object.fromEntries(names.map((name) => [name, expected[name as keyof typeof expected]])));
   }
@@ -344,13 +364,13 @@ test('a Project keeps the color of its rank by all-time use, and Origin, token t
     sumsOf: ({ stackBy }) => ({ ...sums, buckets: (stackBy === 'project' ? ['C:\\work\\other'] : stackBy === 'origin' ? ['harness', 'cli'] : stackBy === 'token-type' ? ['output', 'cache-reads'] : ['subagents']).map(bucket) }),
   });
 
-  await waitFor(() => expect(swatches()).toEqual({ 'C:\\work\\other': 'var(--chart-2)' }));
+  await waitFor(() => expect(swatches()).toEqual({ other: 'var(--chart-2)' }));
   fireEvent.change(screen.getByRole('combobox', { name: 'Stack by' }), { target: { value: 'origin' } });
-  await waitFor(() => expect(swatches()).toEqual({ cli: 'var(--chart-2)', harness: 'var(--chart-4)' }));
+  await waitFor(() => expect(swatches()).toEqual({ CLI: 'var(--chart-2)', Harness: 'var(--chart-4)' }));
   fireEvent.change(screen.getByRole('combobox', { name: 'Stack by' }), { target: { value: 'token-type' } });
-  await waitFor(() => expect(swatches()).toEqual({ output: 'var(--chart-2)', 'cache-reads': 'var(--chart-3)' }));
+  await waitFor(() => expect(swatches()).toEqual({ Output: 'var(--chart-2)', 'Cache reads': 'var(--chart-3)' }));
   fireEvent.change(screen.getByRole('combobox', { name: 'Stack by' }), { target: { value: 'subagent' } });
-  await waitFor(() => expect(swatches()).toEqual({ subagents: 'var(--chart-2)' }));
+  await waitFor(() => expect(swatches()).toEqual({ Subagents: 'var(--chart-2)' }));
 });
 
 test('the totals list each Project and each Session, a Session row opens its Session, and a deleted Session shows its name with "deleted" and no link', async () => {
@@ -358,12 +378,12 @@ test('the totals list each Project and each Session, a Session row opens its Ses
 
   const totals = screen.getByRole('region', { name: 'Totals' });
   await waitFor(() => expect(within(totals).getByRole('button', { name: 'Kept Session' })).toBeTruthy());
-  expect(text(totals)).toContain('C:\\work\\demo');
+  expect(within(totals).getAllByTitle('C:\\work\\demo')[0]?.textContent).toBe('demo');
   expect(within(totals).queryByRole('button', { name: /Gone Session/ })).toBeNull();
   expect(text(within(totals).getByText('Gone Session').closest('tr'))).toContain('deleted');
 
   fireEvent.click(within(totals).getByRole('button', { name: 'Kept Session' }));
-  expect(openSession).toHaveBeenCalledWith('kept');
+  expect(openSession).toHaveBeenCalledWith('kept', { newTab: false });
 });
 
 test('while the first-start backfill runs, the page shows its progress', () => {
@@ -406,7 +426,7 @@ const tableRows = (name: string): string[] =>
     .slice(1)
     .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent).join(' '));
 
-const activitySummary = { today: { tokens: 40_000, cost: 0.4 }, week: { tokens: 1_250_000, cost: 12.5 }, heatmap: [{ day: daysAgo(1), tokens: 900, cost: 2.5 }] };
+const activitySummary = { today: { tokens: 40_000, cost: 0.4 }, week: { tokens: 1_250_000, cost: 12.5 }, month: { tokens: 3_000_000, cost: 30 }, year: { tokens: 40_000_000, cost: 400 }, total: { tokens: 2_000_000_000, cost: 12_345.5 }, heatmap: [{ day: daysAgo(1), tokens: 900, cost: 2.5 }] };
 
 test('the other stats show each stat of the range, the records, and the Limit history, and each list with more than one column is a table', async () => {
   const { calls } = setup();
@@ -416,9 +436,9 @@ test('the other stats show each stat of the range, the records, and the Limit hi
   expect(within(screen.getByRole('region', { name: 'Other stats' })).queryByRole('group', { name: 'Activity' })).toBeNull();
   expect(statText('Hours Claude worked')).toContain('8h 20m');
   expect(statText('Hours Claude worked')).toContain('Peak hour 14:00');
-  expect(tableRows('Lines per Project')).toEqual(['C:\\work\\demo +120 −7']);
-  expect(statText('Models and effort')).toContain('Favorite model claude-opus-5-5');
-  expect(tableRows('Share per model')).toEqual(['claude-opus-5-5 63%', 'claude-sonnet-5-5 38%']);
+  expect(tableRows('Lines per Project')).toEqual(['demo +120 −7']);
+  expect(statText('Models and effort')).toContain('Favorite model Opus 5.5');
+  expect(tableRows('Share per model')).toEqual(['Opus 5.5 63%', 'Sonnet 5.5 38%']);
   expect(tableRows('Share per effort')).toEqual(['max 63%', 'high 38%']);
   expect(statText('Models and effort')).toContain('Fast mode 13%');
   expect(statText('Cache and context')).toContain('75% of input tokens from the cache');
@@ -429,17 +449,17 @@ test('the other stats show each stat of the range, the records, and the Limit hi
   expect(statText('Compactions')).toContain('1 manual, 4 auto');
   expect(tableRows('API errors')).toEqual(['rate_limit 2']);
   expect(statText('API errors and Limit hits')).toContain('2 Limit hits');
-  expect(statText('Records')).toContain(new Date(day('2026-10-20')).toLocaleDateString());
-  expect(statText('Records')).toContain('Kept Session');
-  expect(statText('Records')).toContain('$12.50');
-  expect(tableRows('Limit history')).toEqual([`5-hour limit ${new Date(asOf).toLocaleString()} 40%`]);
+  expect(statText('Records of all time')).toContain('20 Oct 2026');
+  expect(statText('Records of all time')).toContain('Kept Session');
+  expect(statText('Records of all time')).toContain('$12.50');
+  expect(tableRows('Limit history')).toEqual([`5-hour limit ${stamp(asOf)} 40%`]);
 });
 
 test('the other stats show no data with an empty usage record', async () => {
   setup({ other: empty });
 
   await waitFor(() => expect(statText('Hours Claude worked')).toContain('0m'));
-  expect(statText('Records')).toContain('No data');
+  expect(statText('Records of all time')).toContain('No data');
   expect(statText('Limit history')).toContain('No data');
   expect(statText('Models and effort')).toContain('No data');
 });
@@ -448,34 +468,35 @@ test('the Activity block under the Limits shows today, this week, the heatmap of
   setup({ summary: activitySummary });
 
   const activity = screen.getByRole('region', { name: 'Activity' });
-  expect(text(within(activity).getByRole('group', { name: 'Today' }))).toBe('Today40K tokens · $0.40');
-  expect(text(within(activity).getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens · $12.50');
+  expect(text(within(activity).getByRole('group', { name: 'Today' }))).toBe('Today40K tokens · $0.40 at API prices');
+  expect(text(within(activity).getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens · $12.50 at API prices');
+  expect(['This month', 'This year', 'Total'].map((name) => text(within(activity).getByRole('group', { name })))).toEqual(['This month3M tokens · $30.00 at API prices', 'This year40M tokens · $400.00 at API prices', 'Total2B tokens · $12,345.50 at API prices']);
   await waitFor(() => expect(text(activity)).toContain('Current streak 2 days · Longest streak 5 days · 40 active days'));
   expect(within(activity).queryByRole('group', { name: '5-hour limit' })).toBeNull();
   const cells = within(activity).getAllByTestId('heat-cell').filter((cell) => cell.getAttribute('data-tokens') !== '0');
   expect(cells).toHaveLength(1);
 
   fireEvent.mouseEnter(cells[0] as HTMLElement);
-  const label = new Date(daysAgo(1)).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-  expect(text(within(activity).getByRole('tooltip'))).toBe(`${label}: 900 tokens · $2.50`);
+  expect(text(within(activity).getByRole('tooltip'))).toBe(`${fullTime(daysAgo(1)).slice(0, -9)}: 900 tokens · $2.50`);
 });
 
 test('a click on a header of the Totals sorts by that column, a second click inverts it, and Last used shows the newest use in the range; the default order stays', async () => {
   setup();
-  await waitFor(() => expect(tableRows('Projects')).toHaveLength(3));
-  const projects = (): string[] => tableRows('Projects').map((row) => row.split(' ')[0] ?? '');
-  expect(projects()).toEqual(['C:\\work\\alpha', 'C:\\work\\demo', 'C:\\work\\zeta']);
-  expect(tableRows('Projects')[1]).toBe(`C:\\work\\demo 6K $0.08 ${new Date(day('2026-10-26')).toLocaleDateString()}`);
+  await waitFor(() => expect(tableRows('Projects')).toHaveLength(4));
+  expect(tableRows('Projects').at(-1)).toBe('Total 9.9K $0.78 ');
+  const projects = (): string[] => tableRows('Projects').slice(0, -1).map((row) => row.split(' ')[0] ?? '');
+  expect(projects()).toEqual(['demo', 'zeta', 'alpha']);
+  expect(tableRows('Projects')[0]).toBe('demo 6K $0.08 26 Oct');
   const table = within(screen.getByRole('table', { name: 'Projects' }));
 
   fireEvent.click(table.getByRole('button', { name: 'Cost' }));
-  expect(projects()).toEqual(['C:\\work\\alpha', 'C:\\work\\zeta', 'C:\\work\\demo']);
+  expect(projects()).toEqual(['alpha', 'zeta', 'demo']);
   fireEvent.click(table.getByRole('button', { name: 'Cost' }));
-  expect(projects()).toEqual(['C:\\work\\demo', 'C:\\work\\zeta', 'C:\\work\\alpha']);
+  expect(projects()).toEqual(['demo', 'zeta', 'alpha']);
   fireEvent.click(table.getByRole('button', { name: 'Last used' }));
-  expect(projects()).toEqual(['C:\\work\\demo', 'C:\\work\\alpha', 'C:\\work\\zeta']);
+  expect(projects()).toEqual(['demo', 'alpha', 'zeta']);
   fireEvent.click(table.getByRole('button', { name: 'Project' }));
-  expect(projects()).toEqual(['C:\\work\\alpha', 'C:\\work\\demo', 'C:\\work\\zeta']);
+  expect(projects()).toEqual(['alpha', 'demo', 'zeta']);
   expect(within(screen.getByRole('table', { name: 'Sessions' })).getAllByRole('columnheader').map(text)).toEqual(['Session', 'Project', 'Tokens', 'Cost', 'Last used']);
 });
 
@@ -494,13 +515,13 @@ test('the chart has a slot for each day of the range, and a hover on a slot show
   expect(within(graph).getAllByTestId('slot')).toHaveLength(7);
   fireEvent.mouseEnter(within(graph).getAllByTestId('slot')[6] as HTMLElement);
   const tip = text(within(graph).getByRole('tooltip'));
-  expect(tip).toContain(new Date(today).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }));
-  expect(tip).toContain('claude-opus-5-5: 3K');
-  expect(tip).toContain('claude-haiku-5-5: 2K');
+  expect(tip).toContain(fullTime(today).slice(0, -9));
+  expect(tip).toContain('Opus 5.5: 3K');
+  expect(tip).toContain('Haiku 5.5: 2K');
   expect(tip).toContain('Total: 5K');
 });
 
-function setupHalf(fee?: number, setSetting = vi.fn(), summary: unknown = { today: { tokens: 40_000, cost: 0.4 }, week: { tokens: 1_250_000, cost: 12.5 }, heatmap: [{ day: daysAgo(1), tokens: 900, cost: 2.5 }] }, colors?: Array<string | null>) {
+function setupHalf(fee?: number, setSetting = vi.fn(), summary: unknown = { today: { tokens: 40_000, cost: 0.4 }, week: { tokens: 1_250_000, cost: 12.5 }, month: { tokens: 3_000_000, cost: 30 }, year: { tokens: 40_000_000, cost: 400 }, total: { tokens: 2_000_000_000, cost: 12_345.5 }, heatmap: [{ day: daysAgo(1), tokens: 900, cost: 2.5 }] }, colors?: Array<string | null>) {
   const openPage = vi.fn();
   const notice = vi.fn();
   const calls: Array<[string, unknown]> = [];
@@ -533,12 +554,12 @@ test('the Stats summary is a Module of the summary area of the New Session page:
 
   const five = screen.getByRole('group', { name: '5-hour limit' });
   expect(text(five)).toContain('60%');
-  expect(text(five)).toContain(`Resets ${new Date(fiveHour.resetsAt).toLocaleString()}`);
-  expect(text(five)).toContain(`Reaches the limit at ${new Date(soon).toLocaleString()}`);
-  expect(five.getAttribute('title')).toBe(`As of ${new Date(asOf).toLocaleString()}`);
+  expect(text(five)).toContain(`Resets ${whenText(fiveHour.resetsAt, Date.now())}`);
+  expect(text(five)).toContain(`Reaches the limit ${whenText(soon, Date.now())}`);
+  expect(five.getAttribute('title')).toBe(`As of ${fullTime(asOf)}`);
   expect(text(screen.getByRole('group', { name: 'Weekly limit' }))).toContain('Forecast: 44% at the reset');
-  expect(text(screen.getByRole('group', { name: 'Today' }))).toBe('Today40K tokens · $0.40');
-  expect(text(screen.getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens · $12.50');
+  expect(text(screen.getByRole('group', { name: 'Today' }))).toBe('Today40K tokens · $0.40 at API prices');
+  expect(text(screen.getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens · $12.50 at API prices');
   expect(screen.getAllByTestId('heat-cell').filter((cell) => cell.getAttribute('data-tokens') !== '0')).toHaveLength(1);
 
   fireEvent.click(screen.getByRole('button', { name: 'Open the Stats page' }));
@@ -563,8 +584,8 @@ test('/stats opens the Stats page, and /usage and /cost show a local notice with
     'Cost at API prices: $0.25',
     'Work time: 3h 5m',
     'Lines: +120 −7',
-    `5-hour limit: ██████░░░░ 60% (as of ${new Date(asOf).toLocaleTimeString()})`,
-    `Usage credits: ███░░░░░░░ 25% (as of ${new Date(asOf).toLocaleTimeString()})`,
+    `5-hour limit: ██████░░░░ 60% (as of ${stamp(asOf)})`,
+    `Usage credits: ███░░░░░░░ 25% (as of ${stamp(asOf)})`,
   ].join('\n');
   expect(notice.mock.calls).toEqual([[expected], [expected]]);
 
@@ -575,7 +596,7 @@ test('/stats opens the Stats page, and /usage and /cost show a local notice with
 test('the Stats section of the Settings page has the Monthly plan fee in USD, empty by default, and a change or a clear writes the setting', () => {
   const setSetting = vi.fn();
   const { half } = setupHalf(undefined, setSetting);
-  expect([half.settings?.title, half.settings?.names]).toEqual(['Stats', ['Monthly plan fee', 'Model colors']]);
+  expect([half.settings?.title, half.settings?.names]).toEqual(['Stats', ['Monthly plan fee', 'Model colors', ...Array.from({ length: 8 }, (_, index) => `Color of Model ${index + 1}`), 'Color of Other models']]);
   const Section = half.settings?.component as () => React.JSX.Element;
   render(<Section />);
   const box = screen.getByRole('textbox', { name: 'Monthly plan fee (USD)' }) as HTMLInputElement;
@@ -595,14 +616,15 @@ test('the Stats section has one color per model rank, with the model of that ran
   const { half } = setupHalf(undefined, setSetting, undefined, ['#123456']);
   const Section = half.settings?.component as () => React.JSX.Element;
   render(<Section />);
-  const colors = within(screen.getByRole('group', { name: 'Model colors, by all-time use' }));
-  expect(colors.getAllByLabelText(/^Color of/).map((input) => input.getAttribute('aria-label'))).toEqual([...Array.from({ length: 8 }, (_, index) => `Color of Model ${index + 1}`), 'Color of Other models']);
-  expect(text(colors.getByText('Model 2').closest('label'))).toBe('Model 2 · claude-sonnet-5-5');
-  expect((colors.getByLabelText('Color of Model 1') as HTMLInputElement).value).toBe('#123456');
-  expect(colors.getAllByRole('button', { name: /^Reset/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Reset color of Model 1']);
+  const colors = screen;
+  expect([...document.querySelectorAll('input[type=color]')].map((input) => input.getAttribute('aria-label'))).toEqual([...Array.from({ length: 8 }, (_, index) => `Color of Model ${index + 1}`), 'Color of Other models']);
+  expect(within(colors.getByRole('group', { name: 'Color of Model 2' })).getByText('Sonnet 5.5')).toBeTruthy();
+  const input = (name: string): HTMLInputElement => within(colors.getByRole('group', { name })).getAllByLabelText(name).find((element) => element instanceof HTMLInputElement) as HTMLInputElement;
+  expect(input('Color of Model 1').value).toBe('#123456');
+  expect(colors.getAllByRole('button', { name: /^Reset/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Reset Color of Model 1']);
 
-  fireEvent.change(colors.getByLabelText('Color of Model 3'), { target: { value: '#00ff00' } });
-  fireEvent.click(colors.getByRole('button', { name: 'Reset color of Model 1' }));
+  fireEvent.change(input('Color of Model 3'), { target: { value: '#00ff00' } });
+  fireEvent.click(colors.getByRole('button', { name: 'Reset Color of Model 1' }));
   expect(setSetting.mock.calls).toEqual([
     ['modelColors', ['#123456', null, '#00ff00']],
     ['modelColors', undefined],
@@ -633,7 +655,7 @@ test('each block of the Stats page shows a wait while its data loads and never "
   const waits = (region: string): string[] => within(screen.getByRole('region', { name: region })).queryAllByRole('status').map(text);
   expect(waits('Limits')).toEqual(['Reading the Limit readings…']);
   expect(text(screen.getByRole('region', { name: 'Limits' }))).not.toContain('No Limit reading yet.');
-  expect(waits('Activity')).toEqual(['Reading the activity…', 'Reading the activity…']);
+  expect(waits('Activity')).toEqual(['Reading the activity…']);
   expect(waits('Usage and Cost')).toEqual(['Reading the usage…']);
   expect(waits('Totals')).toEqual(['Reading the totals…']);
   expect(text(screen.getByRole('region', { name: 'Totals' }))).not.toContain('No data');
@@ -658,11 +680,39 @@ test('a failed read of the usage or the stats shows its error and ends the waits
   for (const region of ['Usage and Cost', 'Totals', 'Other stats', 'Words']) expect(within(screen.getByRole('region', { name: region })).queryAllByRole('status')).toEqual([]);
 });
 
-test('the heatmap labels its days with one shared date format, not a new format for each of its 371 cells, so the New Session page shows at once on a Tab switch', () => {
-  const perCell = vi.spyOn(Date.prototype, 'toLocaleDateString');
+test('the heatmap has one cell for each day of the last year, a column for each week from Monday, and a hover text with no use for an empty day', () => {
   render(<Heatmap days={[{ day: daysAgo(1), tokens: 900, cost: 2.5 }]} now={Date.now()} />);
-  expect(screen.getAllByTestId('heat-cell').length).toBeGreaterThan(364);
-  expect(screen.getAllByTestId('heat-cell').at(-2)?.getAttribute('aria-label')).toBe(`${new Date(daysAgo(1)).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}: 900 tokens · $2.50`);
-  expect(perCell).toHaveBeenCalledTimes(1);
-  perCell.mockRestore();
+  const cells = screen.getAllByTestId('heat-cell');
+  expect(cells.length).toBeGreaterThan(364);
+  expect(cells[0]?.getAttribute('aria-label')).toMatch(/^Mon .*: no use$/);
+  expect(cells.at(-2)?.getAttribute('aria-label')).toBe(`${fullTime(daysAgo(1)).slice(0, -9)}: 900 tokens · $2.50`);
+});
+
+test('the shades of the heatmap split the days with use into four equal groups, so one huge day does not make each other day pale', () => {
+  const tokens = [0, 0, 1, 2, 3, 4, 5, 6, 7, 1_000_000];
+  const limits = shadeLimits(tokens);
+  expect(tokens.map((value) => shadeOf(value, limits))).toEqual([-1, -1, 0, 0, 1, 1, 2, 2, 3, 3]);
+  expect(shadeOf(5, shadeLimits([5]))).toBe(3);
+});
+
+test('a time of a Limit names its day and how far away it is', () => {
+  const now = new Date(2026, 11, 22, 3, 0).getTime();
+  const at = (date: number, hours: number, minutes = 0, seconds = 0): number => new Date(2026, 11, date, hours, minutes, seconds).getTime();
+  expect(whenText(at(22, 3, 20), now)).toBe('today 03:20, in 20 min');
+  expect(whenText(at(22, 8), now)).toBe('today 08:00, in 5 hours');
+  expect(whenText(at(23, 2), now)).toBe('tomorrow 02:00, in 23 hours');
+  expect(whenText(at(27, 1, 59, 59), now)).toBe('Sun 27 Dec 02:00, in 4 days');
+});
+
+test('two Projects with the same folder name also show the folder above it', () => {
+  const nameOf = projectNames(['C:\\work\\demo', 'D:\\old\\demo', 'C:\\work\\notes', 'C:/work/other']);
+  expect(['C:\\work\\demo', 'D:\\old\\demo', 'C:\\work\\notes', 'C:/work/other'].map(nameOf)).toEqual(['work\\demo', 'old\\demo', 'notes', 'other']);
+});
+
+test('the page waits for the last choices and then asks one time, for their range', async () => {
+  const { calls, setData } = setup({ initial: { lastChoices: undefined } });
+  expect(calls).toEqual([]);
+  act(() => setData('lastChoices', { ...defaultChoices, range: 'all' }));
+  await waitFor(() => expect(screen.getAllByTestId('bar').length).toBeGreaterThan(0));
+  expect(calls.filter(([action]) => action === 'sums')).toEqual([['sums', expect.objectContaining({ from: 0 })]]);
 });

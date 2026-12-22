@@ -1,10 +1,12 @@
-import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { ProjectFilterProps } from '@harness/extension-api';
 import { dateRanges, type DateRange } from '@harness/protocol/search';
 import { compareTextLoose } from '@harness/protocol/list-sort';
 import { useDismiss } from './SessionMenu.tsx';
-import { useInside } from './float.ts';
-import { Checkbox, DateField, Select } from './controls.tsx';
+import { useOpenToRoom } from './float.ts';
+import { Checkbox, DateField, FindField, Marked, searchFrom, Select, useFitRight } from './controls.tsx';
+import { findOptions } from './optionSearch.ts';
+import { usePopup } from './popups.ts';
 import { Icon } from './icons.tsx';
 
 const rangeNames: Record<DateRange['range'], string> = { today: 'Today', '7d': '7 days', '30d': '30 days', month: 'This month', year: 'This year', all: 'All time', custom: 'Custom' };
@@ -33,30 +35,56 @@ export function DateFilter({ value, onChange }: { value: DateRange; onChange(val
 
 function ProjectList({ projects, off, none, onChange, opener, onClose }: ProjectFilterProps & { opener: RefObject<HTMLElement | null>; onClose(): void }) {
   const { box, ref } = useDismiss(onClose, { opener });
-  useInside(box);
+  const [text, setText] = useState('');
+  const list = useRef<HTMLDivElement>(null);
+  const searches = projects.length >= searchFrom;
+  usePopup(text === '' ? null : () => setText(''), () => [box.current]);
+  useOpenToRoom(box, 'down');
+  useFitRight(box);
+  useLayoutEffect(() => {
+    if (searches && list.current !== null) list.current.style.height = `${list.current.offsetHeight}px`;
+  }, []);
+  const sorted = [...projects].sort((a, b) => compareTextLoose(a.name, b.name));
+  const found = findOptions(sorted.map((project) => ({ label: project.name, title: project.path })), text);
+  const paths = new Set(found.map((item) => sorted[item.index]?.path));
+  const choose = (all: boolean): void => {
+    if (text.trim() === '') return onChange([], !all);
+    onChange(sorted.map((project) => project.path).filter((path) => (paths.has(path) ? !all : !on(path))), false);
+  };
   const on = (path: string): boolean => !none && !off.includes(path);
   const toggle = (path: string): void => {
     if (none) onChange(projects.map((project) => project.path).filter((item) => item !== path), false);
     else onChange(on(path) ? [...off, path] : off.filter((item) => item !== path), false);
   };
   return (
-    <div ref={ref} role="dialog" aria-label="Projects" className="absolute top-full left-0 z-50 mt-1 flex max-h-[60vh] w-[280px] flex-col gap-1 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-2 text-[12.5px] shadow-[var(--shadow-float)]">
-      <div className="flex gap-1.5">
-        <button type="button" className="btn btn-secondary" onClick={() => onChange([], false)}>
-          Select all
+    <div ref={ref} role="dialog" aria-label="Projects" className="absolute top-full left-0 z-50 mt-1 flex w-[280px] flex-col gap-1 rounded-[3px] border border-line2 bg-raised p-2 text-[12.5px] shadow-[var(--shadow-float)]">
+      {searches && (
+        <div className="option-search option-search-in">
+          <FindField label="Find a Project" text={text} onText={setText} />
+        </div>
+      )}
+      <div className="flex flex-none gap-1.5">
+        <button type="button" className="btn btn-secondary" onClick={() => choose(true)}>
+          {text.trim() === '' ? 'Select all' : 'Select these'}
         </button>
-        <button type="button" className="btn btn-secondary" onClick={() => onChange([], true)}>
-          Select none
+        <button type="button" className="btn btn-secondary" onClick={() => choose(false)}>
+          {text.trim() === '' ? 'Select none' : 'Unselect these'}
         </button>
       </div>
-      {[...projects]
-        .sort((a, b) => compareTextLoose(a.name, b.name))
-        .map((project) => (
-          <Checkbox key={project.path} title={project.path} checked={on(project.path)} onChange={() => toggle(project.path)} className="flex">
-            <span className="min-w-0 flex-1 truncate">{project.name}</span>
-            <span className="font-mono text-[11px] text-faint">{project.sessions}</span>
-          </Checkbox>
-        ))}
+      <div ref={list} className="flex max-h-[50vh] min-h-0 flex-col gap-1 overflow-y-auto">
+        {found.length === 0 && <span className="px-1 text-faint">No match</span>}
+        {found.map(({ index, label }) => {
+          const project = sorted[index] as (typeof sorted)[number];
+          return (
+            <Checkbox key={project.path} title={project.path} checked={on(project.path)} onChange={() => toggle(project.path)} className="flex flex-none">
+              <span className="min-w-0 flex-1 truncate">
+                <Marked text={project.name} spans={label} />
+              </span>
+              <span className="font-mono text-[11px] text-faint">{project.sessions}</span>
+            </Checkbox>
+          );
+        })}
+      </div>
     </div>
   );
 }

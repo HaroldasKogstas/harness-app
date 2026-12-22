@@ -1,6 +1,5 @@
 import { createContext, useContext, type CSSProperties, type ReactNode } from 'react';
-import { copyText } from '../bridge.ts';
-import { Icon } from '../icons.tsx';
+import { CopyButton } from './CopyButton.tsx';
 
 export type SnippetKey = 'snippetWrap' | 'snippetLineNumbers';
 
@@ -62,9 +61,7 @@ export function Snippet({ label, copy, lines, start = 1, className = '', childre
           <button type="button" aria-pressed={look.numbers} title="Show line numbers in every snippet" onClick={() => look.set('snippetLineNumbers', !look.numbers)} className={`${headButton} ${look.numbers ? 'text-acc2' : `text-muted ${hidden}`}`}>
             Line numbers
           </button>
-          <button type="button" aria-label="Copy code" title="Copy" onClick={() => copyText(copy)} className={`${headButton} text-muted ${hidden}`}>
-            <Icon name="copy" className="size-3" />
-          </button>
+          <CopyButton text={copy} label="Copy code" title="Copy" className={`focus:opacity-100 ${hidden}`} />
         </span>
       </div>
       <pre data-wrap={look.wrap ? '' : undefined} data-numbers={look.numbers ? '' : undefined} className={className} style={{ '--line-start': start - 1, '--gutter': `${gutter}ch` } as CSSProperties}>

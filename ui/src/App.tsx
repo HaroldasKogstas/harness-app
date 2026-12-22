@@ -1,16 +1,16 @@
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useDeferredValue, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AutostartState, ClientMessage, EngineState, FallbackState, PaneState, ProjectGroupAction, RailState, QueueRow, ServerMessage, ShellRow, ShutdownState } from '@harness/protocol';
 import type { BuildsView } from '@harness/protocol/builds';
 import { draftOwner, draftText, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { keyMap } from '@harness/protocol/keys';
 import { effortFor, effortLevels, heldDefaults, newSessionStateOf, NewSessionState, noModels, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type LaunchChange, type ModelList, type ProjectSettings, type SessionFacts, type WorktreeRow } from '@harness/protocol/launch';
-import { findMoveTarget, keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectGroup, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
+import { adminText, findMoveTarget, keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type AdminView, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectGroup, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
 import { ElsewhereBanner, programName } from './ElsewhereBanner.tsx';
 import { guardOf, setGuardState } from './session-actions.ts';
 import { trayState } from './tray.ts';
 import type { TrayState } from '@harness/protocol/tray';
 import { ShutdownBar } from './ShutdownBar.tsx';
-import { agentsVideoOn, defaultRailParts, defaultSettings, defaultStatusLine, defaultWindowZoom, defaultZoom, pageSettings, stepPanelZoom, stepPreviewHeight, stepZoom, zoomFactor, type PageSettings, type PanelZooms, type Zoom, type ZoomStep } from '@harness/protocol/settings';
+import { agentsVideoOn, defaultSettings, defaultStatusLine, defaultWindowZoom, defaultZoom, pageSettings, stepPanelZoom, stepPreviewHeight, stepZoom, zoomFactor, type PageSettings, type PanelZooms, type Zoom, type ZoomStep } from '@harness/protocol/settings';
 import { railOfPages, remoteTabOf, showsSession, tabKind, tabOwnsDraft, terminalPageOf, type Tab, type TabsState, type WindowInfo, type WindowPreset } from '@harness/protocol/tabs';
 import { windowIcon } from '@harness/protocol/app-icons';
 import { groupOf, groupsOf, layoutOf, minSize, nextGroup, splitFits, withActive } from '@harness/protocol/tab-groups';
@@ -21,28 +21,38 @@ import { CloseTerminalTab, CommandBox, TerminalTab } from './TerminalTab.tsx';
 import { AskCard } from './AskCard.tsx';
 import { bridge, copyText, fronting, mainUi, phoneApp, remote, windowId } from './bridge.ts';
 import { checkEnds, remoteSocketClose, socketUrl } from '@harness/protocol/remote-frame';
-import { frameLink } from './remote/frameLink.ts';
+import { focusHeld, frameLink } from './remote/frameLink.ts';
 import { ownView } from './remote/ownView.ts';
 import { useHostView } from './remote/useHostView.ts';
 import { pickLocalFiles } from './remote/pick.ts';
+import { hasNewPage } from './remote/newPage.ts';
 import { useFrameSide } from './remote/useFrameSide.ts';
 import { useRemoteTabs } from './remote/useRemoteTabs.tsx';
+import { useFormFrame, type AttachFile } from './remote/useFormFrame.ts';
+import { launchLists, nextDevicesOff, useAskPlaces, useDevicePlaces, type LaunchLists, type PlacesLink, type RemotePick } from './devices/launchPlaces.tsx';
+import type { RowDevice, SidebarDevices } from './devices/sidebar.ts';
+import type { FormOptions } from '@harness/protocol/remote-frame';
 import { receiveRemote, shownItems, showsKind } from './remote/access.ts';
 import { fileMenuGroups, type FileMenuTarget } from './fileMenu.ts';
 import { ChatView } from './chat/ChatView.tsx';
-import type { FileActions, SignInActions } from './chat/context.ts';
+import { usePrefetch } from './chat/prefetch.ts';
+import { noSends, promptId, sendOf, sendsIn, withoutEnded, withSends, type Send } from './chat/sends.ts';
+import { ChatContext, noChat, type FileActions, type SignInActions } from './chat/context.ts';
 import type { MenuEntry, NoticeAction, PathMenuOptions, UiApi } from '@harness/extension-api';
 import { jumpOf, type ChatTask, type OpenAt } from '@harness/protocol/chat';
 import type { ForkStart } from '@harness/protocol/launch';
 import { QueueRows } from './chat/QueueRows.tsx';
+import { previewUrl } from './chat/PathPreview.tsx';
 import { LargeViewHost } from './chat/previews.tsx';
+import { setWheelZoom } from './wheel.ts';
+import { copyPicture, pngOf, savePicture } from './chat/thumbs.ts';
 import { Shell } from './chat/rows.tsx';
 import { SnippetContext, type SnippetLook } from './chat/Snippet.tsx';
 import { LocalNotices, noticeCap, type Notice } from './chat/LocalNotices.tsx';
 import { type MenuCommand } from './SlashMenu.tsx';
 import { useCommandDefinitions } from './CommandDefinition.tsx';
 import { nextMode, PromptRow, tokens, type RowMenu, type RowValues } from './PromptRow.tsx';
-import { closeAllPopups } from './popups.ts';
+import { closeAllPopups, popupCount } from './popups.ts';
 import { commandFolder, harnessRoutes, parseSlash, type SlashCommand } from '@harness/protocol/slash';
 import { directives } from '@harness/protocol/directives';
 import { templateRows } from './promptTemplates.ts';
@@ -82,19 +92,23 @@ const turnDiff = 'diff-review.open';
 const gitOpenSession = 'git.open-session';
 const gitOpenFolder = 'git.open-folder';
 import { PromptBox, saveDrafts, type PromptBoxProps } from './PromptBox.tsx';
-import { holdKeys, releaseSoon } from './typeAhead.ts';
+import { editable, holdKeys, releaseSoon, typing } from './typeAhead.ts';
 import { DevicesPage } from './devices/DevicesPage.tsx';
 import { DeviceSettings } from './devices/DeviceSettings.tsx';
 import { DevicesProvider } from './devices/DeviceMark.tsx';
 import { PeerSidebar } from './devices/PeerSidebar.tsx';
-import { peerPart } from './devices/sidebar.ts';
-import { devicesPage, useDevices } from './devices/state.ts';
+import { homesOf, peerKey, peerPart, peerProjects, type PeerPart, type ProjectHomes } from './devices/sidebar.ts';
+import { mergeBack, peerProjectItems } from './devices/projectMenu.ts';
+import { MergeDialog } from './devices/MergeDialog.tsx';
+import { projectsOf, type ProjectJoin } from '@harness/protocol/project-join';
+import { awayFrom, devicesPage, linkStateOf, useDevices } from './devices/state.ts';
 import { useSettingsCopy } from './devices/CopySettings.tsx';
 import { PhoneFilesPlace } from './devices/files/PhoneFilesPage.tsx';
 import { usePhoneFiles } from './devices/files/state.ts';
 import { phoneFilesPage, phonePageOf } from '@harness/protocol/phone-files';
 import { isLive, StateDot, TasksIcon } from './StateDot.tsx';
 import { KeepGoingButton, KeepGoingMark } from './KeepGoingMark.tsx';
+import { AdminButton, AdminLog, AdminSessions } from './AdminMark.tsx';
 import { KeepWarmButton, KeepWarmMark, TabWarmToggle } from './KeepWarmMark.tsx';
 import { KeepWarmDialog, KeepWarmMenu, type WarmAsk } from './KeepWarmAll.tsx';
 import { CacheNotice } from './CacheNotice.tsx';
@@ -112,7 +126,11 @@ import { touchFirst } from './compact/mode.ts';
 import { LogoUpdateProvider, UpdateFailedBar } from './UpdateLogo.tsx';
 import { narrowestMain, sidebarFits, useInnerWidth } from './resize.tsx';
 import { partsIntoLayout } from './railColumns.ts';
-import { appendLeaf, leavesOf, treeOfColumns, type RailNode } from '@harness/protocol/rail-tree';
+import { appendLeaf, leavesOf, tidy, treeOfColumns, type RailNode } from '@harness/protocol/rail-tree';
+import { scrollBarOf, withScrollBar, type ScrollBars } from '@harness/protocol/scroll-bars';
+import { barMenu, BarChoicesContext, useScrollBars } from './scrollBars.tsx';
+import { firstRail, keepRail } from './railStart.ts';
+import { useStrayFiles } from './windowDrag.ts';
 import { TerminalPane } from './TerminalPane.tsx';
 import { createTerminalOutputs } from './terminalOutputs.ts';
 import { panelAt, usePanelZooms, useZoomBadge } from './zoom.tsx';
@@ -121,7 +139,7 @@ import { ModelChipsContext } from './ModelChips.tsx';
 import { AutoCompact, CompactContext } from './AutoCompact.tsx';
 import { compactFace } from './compactFace.ts';
 import { compactForm, compactLabel, parseCompactWindow, type CompactView, type CompactWindow } from '@harness/protocol/compact';
-import { Wait } from './Wait.tsx';
+import { useLate, Wait } from './Wait.tsx';
 import { LiveLooks, Spinner } from './Spinner.tsx';
 import { savedTabNames, saveTabNames } from './tabNames.ts';
 import { useColorScheme } from './colorScheme.ts';
@@ -130,16 +148,19 @@ const reconnectMs = 1000;
 
 const inputReportMs = 10_000;
 
+const newPageMs = 500;
+
 const inputKinds = ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const;
 
 const dragOutWaitMs = 350;
-const leaves: ReadonlySet<ClientMessage['type']> = new Set(['tab-page', 'open-session', 'tab-new-session', 'history', 'tab-close', 'tab-close-others', 'window-close', 'fork', 'terminal-open']);
+const leaves: ReadonlySet<ClientMessage['type']> = new Set(['tab-page', 'open-session', 'tab-new-session', 'history', 'tab-close', 'tab-close-others', 'window-close', 'fork', 'terminal-open', 'open-remote']);
 const opens = (message: ClientMessage): boolean => message.type === 'tab-new' || message.type === 'tab-page' || message.type === 'open-session' || (message.type === 'tab-new-session' && message.mode !== 'terminal');
 const idleSlots: { pasteSlot: { current: ((text: string) => void) | null }; cardHandlers: { current: CardHandlers | null }; replies: { current: string[] } } = { pasteSlot: { current: null }, cardHandlers: { current: null }, replies: { current: [] } };
 const StableTabStrip = memo(TabStrip);
 const StableStatusLine = memo(StatusLine);
 const StableChatView = memo(ChatView);
 const noNotices: Notice[] = [];
+const ownsSend = (send: Send, owner: string): boolean => owner === `tab:${send.tab}` || owner === send.sessionId;
 type ChatPartName = 'banner' | 'footer' | 'tail' | 'header' | 'cover';
 const ChatParts = createContext<Partial<Record<ChatPartName, ReactNode>>>({});
 function ChatPart({ part }: { part: ChatPartName }) {
@@ -154,10 +175,12 @@ function useHandlers<T extends Record<string, (...args: never[]) => unknown>>(ha
 }
 const offOf = (answer: GuardAnswer): { off?: string } => (answer.on ? {} : { off: answer.reason });
 
+type Attached = { part: FilePart | null; error: string | null };
+
 type Attacher = { files(owner: string, files: File[]): Promise<FilePart[]>; pick(owner: string): Promise<FilePart[]> };
 
 function OwnedPromptBox({ owner, drafts, onStashOf, attacher, ...box }: { owner: string; drafts: DraftLink; onStashOf(owner: string, parts: DraftPart[] | null): void; attacher: Attacher } & Omit<PromptBoxProps, 'draft'>) {
-  return <PromptBox {...box} draft={useDraft(drafts, owner)} stash={useStash(drafts, owner)} onStash={(parts) => onStashOf(owner, parts)} onAttach={(files) => attacher.files(owner, files)} {...(remote !== null ? { onPickFiles: () => pickLocalFiles().then((files) => attacher.files(owner, files)) } : bridge()?.pickFiles === undefined ? {} : { onPickFiles: () => attacher.pick(owner) })} />;
+  return <PromptBox key={owner} {...box} draft={useDraft(drafts, owner)} stash={useStash(drafts, owner)} onStash={(parts) => onStashOf(owner, parts)} onLateFiles={(files) => drafts.append(owner, files)} onAttach={(files) => attacher.files(owner, files)} {...(remote !== null ? { onPickFiles: () => pickLocalFiles().then((files) => attacher.files(owner, files)) } : bridge()?.pickFiles === undefined ? {} : { onPickFiles: () => attacher.pick(owner) })} />;
 }
 
 function base64Of(buffer: ArrayBuffer): string {
@@ -167,14 +190,29 @@ function base64Of(buffer: ArrayBuffer): string {
   return btoa(text);
 }
 
+const factsAheadMs = 150;
+const folderAheadMs = 600;
+
 const focusPrompt = (): void => {
-  if (!touchFirst()) document.querySelector<HTMLElement>('[data-group-focus="true"] [aria-label="Prompt"], [data-group-focus="true"] [aria-label="Command line"]')?.focus();
+  if (!touchFirst() && !focusHeld()) document.querySelector<HTMLElement>('[data-group-focus="true"] [aria-label="Prompt"], [data-group-focus="true"] [aria-label="Command line"]')?.focus();
+};
+
+const flipMs = 1000;
+
+const focusPromptBack = (): void => {
+  if (!editable(document.activeElement)) focusPrompt();
 };
 
 type FolderView = { worktrees: WorktreeRow[] | null; start: string | null; defaults: EngineDefaults };
 
-function NewSessionOptions({ tab, defaults, models, projects, git, view, round, onFolder, onChange, continueList }: { tab: Tab; defaults: EngineDefaults; models: ModelList; projects: readonly ProjectChoice[]; git(folder: string | null): boolean | null; view(folder: string | null): FolderView | null; round: string; onFolder(folder: string): void; onChange(state: NewSessionState): void; continueList(folder: string): ReactNode }) {
-  const [stored, change] = useSyncedState(newSessionStateOf(tab.page?.state), onChange);
+type SyncedState = readonly [state: NewSessionState, change: (state: NewSessionState) => void];
+
+function NewSessionTab({ tab, onChange, options, box, ...page }: { tab: Tab; onChange(state: NewSessionState): void; options(...synced: SyncedState): ReactNode; box(...synced: SyncedState): ReactNode } & Omit<Parameters<typeof NewSessionPage>[0], 'options' | 'box'>) {
+  const [state, change] = useSyncedState(newSessionStateOf(tab.page?.state), onChange);
+  return <NewSessionPage {...page} options={options(state, change)} box={box(state, change)} />;
+}
+
+function NewSessionOptions({ state: stored, change, defaults, models, projects, git, view, round, onFolder, isFolder, continueList, lists, onDevice, places, devices, onAway }: { lists: LaunchLists | undefined; onDevice(device: RowDevice, only: boolean): void; places: PlacesLink; devices: SidebarDevices | undefined; onAway(pick: RemotePick): void; state: NewSessionState; change(state: NewSessionState): void; defaults: EngineDefaults; models: ModelList; projects: readonly ProjectChoice[]; git(folder: string | null): boolean | null; view(folder: string | null): FolderView | null; round: string; onFolder(folder: string): void; isFolder(path: string): Promise<boolean>; continueList(folder: string): ReactNode }) {
   const state = stored.folder === null && projects[0] !== undefined ? { ...stored, folder: projects[0].path } : stored;
   const pick = bridge()?.pickFolder;
   useEffect(() => {
@@ -185,12 +223,12 @@ function NewSessionOptions({ tab, defaults, models, projects, git, view, round, 
     window.addEventListener('focus', again);
     return () => window.removeEventListener('focus', again);
   }, [state.folder, onFolder, round]);
+  useAskPlaces(places, state.folder, devices);
   const facts = view(state.folder);
-  return <LaunchOptions state={state} defaults={heldDefaults(state) ?? facts?.defaults ?? defaults} models={models} projects={projects} git={git(state.folder)} worktrees={facts?.worktrees ?? null} start={facts?.start ?? null} onChange={change} {...(pick === undefined ? {} : { onBrowse: pick })} {...(state.folder === null ? {} : { continueList: continueList(state.folder) })} />;
+  return <LaunchOptions lists={lists} onDevice={onDevice} away={devices === undefined ? undefined : { self: devices.self, ownOn: lists?.on.has(devices.self.id) !== false, sections: places.sections(state.folder).filter((section) => lists === undefined || lists.on.has(section.device.id)), onPick: onAway }} state={state} defaults={heldDefaults(state) ?? facts?.defaults ?? defaults} models={models} projects={projects} git={git(state.folder)} worktrees={facts?.worktrees ?? null} start={facts?.start ?? null} isFolder={isFolder} onChange={change} {...(pick === undefined ? {} : { onBrowse: pick })} {...(state.folder === null ? {} : { continueList: continueList(state.folder) })} />;
 }
 
-function NewTerminalBox({ tab, projects, shell, recent, onRecent, onChange, onRun, onRemove }: { tab: Tab; projects: readonly ProjectChoice[]; shell: ShellName; recent: Readonly<Record<string, string[]>>; onRecent(folder: string): void; onChange(state: NewSessionState): void; onRun(command: string): void; onRemove(folder: string, command: string): void }) {
-  const [state, change] = useSyncedState(newSessionStateOf(tab.page?.state), onChange);
+function NewTerminalBox({ state, change, projects, shell, recent, onRecent, onRun, onRemove }: { state: NewSessionState; change(state: NewSessionState): void; projects: readonly ProjectChoice[]; shell: ShellName; recent: Readonly<Record<string, string[]>>; onRecent(folder: string): void; onRun(command: string): void; onRemove(folder: string, command: string): void }) {
   const folder = state.folder ?? projects[0]?.path ?? null;
   useEffect(() => {
     if (folder !== null) onRecent(folder);
@@ -261,6 +299,18 @@ function useListedSessions(): [ReadonlyMap<string, ListedSession>, (message: Ser
   const receive = useCallback((message: ServerMessage) => {
     if (message.type === 'snapshot') setSessions(new Map(message.sessions.map((session) => [session.sessionId, session])));
     else if (message.type === 'session-added' || message.type === 'session-changed') setSessions((current) => new Map(current).set(message.session.sessionId, message.session));
+    else if (message.type === 'project-repos')
+      setSessions(
+        (current) =>
+          new Map(
+            [...current].map(([id, session]) => {
+              if (session.project === null || !Object.hasOwn(message.repos, session.project.path)) return [id, session];
+              const { repo: _old, ...project } = session.project;
+              const repo = message.repos[session.project.path];
+              return [id, { ...session, project: { ...project, ...(repo == null ? {} : { repo }) } }];
+            }),
+          ),
+      );
     else if (message.type === 'session-removed') setSessions((current) => new Map([...current].filter(([id]) => id !== message.sessionId)));
   }, []);
   return [sessions, receive];
@@ -311,7 +361,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [riderFound, setRiderFound] = useState<string | null>(null);
   const [autostart, setAutostart] = useState<AutostartState | null | undefined>(undefined);
   const [fallbackStates, setFallbacks] = useState<FallbackState[]>([]);
-  const [rail, setRail] = useState<RailState>({ hidden: false, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: defaultRailParts, partsInLayout: true, columns: [], overlayWidth: null, heights: {} });
+  const [rail, setRail] = useState<RailState>(firstRail);
   const [panes, setPanes] = useState<Record<string, PaneState>>({});
   const panesNow = useRef(panes);
   panesNow.current = panes;
@@ -325,6 +375,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     focusPrompt();
   }, []);
   const paneOf = useCallback((id: string): string | null => panesNow.current[id]?.pane ?? null, []);
+  const flips = useRef<Partial<Record<'hidden' | 'pageHidden' | 'sidebarHidden' | 'statusHidden', { value: boolean; at: number }>>>({});
   const railNow = useRef(rail);
   railNow.current = rail;
   const [railFocus, setRailFocus] = useState<{ id: string; at: number } | null>(null);
@@ -357,13 +408,14 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [engines, setEngines] = useState<Record<string, EngineState>>({});
   const [cuts, setCuts] = useState<Record<string, number>>({});
   const [queues, setQueues] = useState<Record<string, QueueRow[]>>({});
+  const [sends, setSends] = useState<readonly Send[]>([]);
   const [shells, setShells] = useState<Record<string, ShellRow[]>>({});
   const [engineCommands, setEngineCommands] = useState<SlashCommand[]>([]);
   const [folderCommands, setFolderCommands] = useState<Record<string, SlashCommand[]>>({});
   const [facts, setFacts] = useState<Record<string, SessionFacts>>({});
   const [promptHistory, setPromptHistory] = useState<{ key: string; entries: HistoryEntry[] } | null>(null);
   const [mentionList, setMentionList] = useState<{ key: string; items: MentionItem[] } | null>(null);
-  const [promptSearch, setPromptSearch] = useState<{ key: string; entries: SearchEntry[] } | null>(null);
+  const [promptSearch, setPromptSearch] = useState<{ key: string; entries: SearchEntry[]; more: boolean } | null>(null);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
   const noticeOwner = useRef<string | null>(null);
   const [notices, setNotices] = useState<Record<string, Notice[]>>({});
@@ -381,6 +433,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [projectViews, setProjectViews] = useState<Record<string, ProjectView>>({});
   const [marks, setMarks] = useState<MarksView>({ sessions: {}, projects: {} });
   const [keepGoing, setKeepGoing] = useState<Record<string, KeepGoingView>>({});
+  const [adminMode, setAdminMode] = useState<Record<string, AdminView>>({});
   const [keepWarm, setKeepWarm] = useState<Record<string, KeepWarmView>>({});
   const [remoteControl, setRemoteControl] = useState<Record<string, RemoteControlView>>({});
   const [compactViews, setCompactViews] = useState<Record<string, CompactView>>({});
@@ -389,9 +442,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [warmList, setWarmList] = useState<WarmCandidate[] | null>(null);
   const [projectMenu, setProjectMenu] = useState<{ project: string; at: { x: number; y: number } } | null>(null);
   const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
+  const [merging, setMerging] = useState<string | null>(null);
   const [groupMenu, setGroupMenu] = useState<{ group: string; at: { x: number; y: number } } | null>(null);
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const [sidebarFilter, setSidebarFilter] = useState('');
+  const listFilter = useDeferredValue(sidebarFilter);
   const [engineDefaults, setEngineDefaults] = useState<EngineDefaults>({ model: null, effort: null, permissionMode: null });
   const [models, setModels] = useState<ModelList>(noModels);
   const modelChips = useMemo(() => ({ models, values: { agentSearch: settings.agentSearch }, set: (key: 'agentSearch', value: unknown) => post({ type: 'settings-change', key, value }) }), [models, settings.agentSearch]);
@@ -403,6 +458,15 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [settingsRound, setSettingsRound] = useState(0);
   const [projectDialog, setProjectDialog] = useState<{ project: string; name: string } | null>(null);
   const askFolder = useCallback((folder: string) => post({ type: 'folder-facts', folder }), []);
+  const isFolder = useCallback(
+    (file: string) =>
+      new Promise<boolean>((resolve) => {
+        const call = ++calls.current;
+        pathKinds.current.set(call, resolve);
+        post({ type: 'path-kind', id: call, path: file });
+      }),
+    [],
+  );
   const [recentCommands, setRecentCommands] = useState<Record<string, string[]>>({});
   const askRecent = useCallback((folder: string) => post({ type: 'recent-commands', folder }), []);
   const [closeAsk, setCloseAsk] = useState<{ close(): void } | null>(null);
@@ -435,7 +499,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const deleteCalls = useRef(0);
   const actionResults = useRef(new Map<number, (error: string | null) => void>());
   const pathKinds = useRef(new Map<number, (folder: boolean) => void>());
-  const attachWaits = useRef(new Map<number, (part: FilePart | null) => void>());
+  const attachWaits = useRef(new Map<number, (answer: Attached) => void>());
   const calls = useRef(0);
   const [fileMenu, setFileMenu] = useState<(FileMenuTarget & { at: { x: number; y: number } }) | null>(null);
   const [pathMenu, setPathMenu] = useState<{ path: string; line: number | null; sessionId: string | null; at: { x: number; y: number }; folder: boolean; extra: MenuEntry[][] } | null>(null);
@@ -449,8 +513,17 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const now = useNow();
   const [sessions, receiveSessions] = useListedSessions();
   const devices = useDevices(post);
-  const otherSessions = useMemo(() => peerPart(devices.state, 'all').sessions.length > 0, [devices.state]);
+  const [projectJoins, setProjectJoins] = useState<ProjectJoin[]>([]);
+  const ownProjects = useMemo(() => projectsOf(sessions.values()), [sessions]);
+  const awayProjects = useMemo(() => peerProjects(devices.state), [devices.state]);
+  const homes = useRef<ProjectHomes>(new Map());
+  homes.current = useMemo(() => homesOf(awayProjects, ownProjects, projectJoins, homes.current), [awayProjects, ownProjects, projectJoins]);
+  const peers: PeerPart = useMemo(() => peerPart(devices.state, 'all', homes.current), [devices.state, homes.current]);
+  const sidebarPeers: PeerPart = useMemo(() => (settings.sessionDevices === 'all' ? peers : { ...peerPart(devices.state, 'this') }), [peers, devices.state, settings.sessionDevices]);
+  const otherSessions = peers.sessions.length > 0;
   const receiveDevices = devices.receive;
+  const devicePlaces = useDevicePlaces(post, peers.devices);
+  const receivePlaces = devicePlaces.receive;
   const settingsCopy = useSettingsCopy(post);
   const receiveSettingsCopy = settingsCopy.receive;
   const phoneFiles = usePhoneFiles(post);
@@ -464,7 +537,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       return listed === undefined ? [] : [[listed.sessionId, { project: listed.project?.name ?? null, name: listed.name ?? listed.sessionId.slice(0, 8), ...(listed.longName === undefined ? {} : { longName: listed.longName }) }]];
     })));
   }, [sessionsReady, tabs, sessions]);
-  const menuProject = projectMenu?.project ?? (menu?.sessionId == null ? null : (sessions.get(menu.sessionId)?.project?.path ?? null));
+  const menuProject = (projectMenu !== null && peers.devices?.away(projectMenu.project) === true ? null : projectMenu?.project) ?? (menu?.sessionId == null ? null : (sessions.get(menu.sessionId)?.project?.path ?? null));
   useEffect(() => {
     if (menuProject !== null) post({ type: 'project-settings-load', project: menuProject });
   }, [menuProject]);
@@ -492,7 +565,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const link = useMemo(() => createExtensionLink((message) => post(message)), []);
   const chatLink = useMemo(() => createChatLink((message) => post(message)), []);
   const cardHandlers = useRef<CardHandlers | null>(null);
-  const drafts = useMemo(() => createDraftLink((message) => post(message)), []);
+  const draftChanged = useRef<(owner: string) => void>(() => {});
+  const drafts = useMemo(() => createDraftLink((message) => post(message), (owner) => draftChanged.current(owner)), []);
   const activeTab = tabs?.tabs.find((tab) => tab.id === tabs.active);
   const layout = useMemo(() => (tabs === null ? null : withActive(layoutOf(tabs), tabs.active)), [tabs]);
   const split = layout?.kind === 'split';
@@ -565,6 +639,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           link.resync();
           chatLink.resync();
           drafts.resync();
+          if (remote !== null)
+            void hasNewPage().then((changed) => {
+              if (!changed) return;
+              saveDrafts();
+              setTimeout(() => location.reload(), newPageMs);
+            });
         }
         setReconnecting(false);
         setSessionsReady(message.sessionsReady !== false);
@@ -575,6 +655,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         setEngines(message.engines);
         setCuts(message.cuts);
         setQueues(message.queues);
+        setSends([]);
         setShells(message.shells ?? {});
         setEngineCommands(message.commands);
         setFolderCommands(message.folderCommands ?? {});
@@ -583,8 +664,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         setShutdown(message.shutdown);
         setProjectViews(message.projectViews);
         setProjectGroups(message.projectGroups ?? []);
+        setProjectJoins(message.projectJoins ?? []);
         setMarks(message.marks);
         setKeepGoing(message.keepGoing ?? {});
+        setAdminMode(message.adminMode ?? {});
         setKeepWarm(message.keepWarm ?? {});
         setRemoteControl(message.remoteControl ?? {});
         setSideChats({});
@@ -596,7 +679,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         for (const asked of shellAsks.current.splice(0)) ws.send(JSON.stringify(asked));
         if (!loaded.current) {
           loaded.current = true;
-          const report = (problem: string): void => setProblems((current) => [...current, problem]);
+          const report = (problem: string): void => setProblems((current) => (current.includes(problem) ? current : [...current, problem]));
           const openSession: UiApi['openSession'] = (id, options = {}) => {
             const to = options.at === undefined ? undefined : jumpOf(options.at);
             post({ type: 'open-session', sessionId: id, newTab: options.newTab, at: to !== undefined && 'target' in to ? to.target : undefined });
@@ -607,7 +690,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               const call = ++calls.current;
               actionResults.current.set(call, resolve);
               post({ type: 'session-send', id: call, sessionId: id, text });
-            }), openRewind: (id, prompt) => openRewind(id, prompt), openPane, closePane, paneOf, openPath: (file, options = {}) => post({ type: 'path-action', id: ++calls.current, action: options.editor === true ? 'open-in-editor' : 'open', path: file, line: options.line ?? null }), showInExplorer: (file) => post({ type: 'path-action', id: ++calls.current, action: 'show-in-explorer', path: file, line: null }), runDialog: (kind, options = {}) => post({ type: 'dialog-run', kind, sessionId: options.sessionId ?? null, ...(options.server === undefined ? {} : { server: options.server }) }), fork: (id, options = {}) => post({ type: 'fork', source: id, start: options.start ?? { kind: 'end' }, tab: options.tab ?? 'here', ...(options.title === undefined ? {} : { title: options.title }), ...(options.prompt === undefined ? {} : { prompt: options.prompt }) }), renameSession, attachMention: (id, file) => {
+            }), openRewind: (id, prompt) => openRewind(id, prompt), openPane, closePane, paneOf, openPath: (file, options = {}) => runPath(options.editor === true ? 'open-in-editor' : 'open', file, options.line ?? null), showInExplorer: (file) => runPath('show-in-explorer', file, null), runDialog: (kind, options = {}) => post({ type: 'dialog-run', kind, sessionId: options.sessionId ?? null, ...(options.server === undefined ? {} : { server: options.server }) }), fork: (id, options = {}) => post({ type: 'fork', source: id, start: options.start ?? { kind: 'end' }, tab: options.tab ?? 'here', ...(options.title === undefined ? {} : { title: options.title }), ...(options.prompt === undefined ? {} : { prompt: options.prompt }) }), renameSession, attachMention: (id, file) => {
                 saveDrafts();
                 post({ type: 'attach-mention', sessionId: id, path: file });
               }, openPathMenu: (file, options = {}) => openPathMenu(file, options), report }).then(setExtensions);
@@ -646,9 +729,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'states') setStates(message.states);
       if (message.type === 'project-views') setProjectViews(message.views);
       if (message.type === 'session-removed') setMoving((current) => (current?.sessionId === message.sessionId ? null : current));
+      if (message.type === 'session-removed') chatLink.forget(message.sessionId);
       if (message.type === 'project-groups') setProjectGroups(message.groups);
+      if (message.type === 'project-joins') setProjectJoins(message.joins);
       if (message.type === 'marks') setMarks(message.marks);
       if (message.type === 'keep-going') setKeepGoing(message.sessions);
+      if (message.type === 'admin-mode') setAdminMode(message.sessions);
       if (message.type === 'keep-warm') setKeepWarm(message.sessions);
       if (message.type === 'remote-control') setRemoteControl(message.sessions);
       if (message.type === 'compact-window') setCompactViews((current) => ({ ...current, [message.sessionId]: message.view }));
@@ -666,7 +752,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'delete-result') {
         setDeleting(null);
         const { moved, kept, size } = message.result;
-        const text = [moved.length === 0 ? '' : `Moved ${moved.length} ${moved.length === 1 ? 'Session' : 'Sessions'} (${formatSize(size)}) to the Recycle Bin.`, ...kept.map((item) => `Kept ${item.sessionId.slice(0, 8)}: ${item.reason}`)].filter(Boolean).join(' ');
+        const text = [moved.length === 0 ? '' : `Moved ${moved.length} ${moved.length === 1 ? 'Session' : 'Sessions'} (${formatSize(size)}) to the Recycle Bin.`, ...kept.map((item) => `Kept ${sessionsNow.current.get(item.sessionId)?.name ?? item.sessionId.slice(0, 8)}: ${item.reason}`)].filter(Boolean).join(' ');
         if (noticeOwner.current !== null && text !== '') notice(noticeOwner.current, text);
       }
       if (message.type === 'rewind-targets') setRewindTargets({ sessionId: message.sessionId, targets: message.targets });
@@ -701,7 +787,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         renameResults.current.delete(message.sessionId);
       }
       if (message.type === 'attached') {
-        attachWaits.current.get(message.id)?.(message.part);
+        attachWaits.current.get(message.id)?.({ part: message.part, error: message.error });
         attachWaits.current.delete(message.id);
       }
       if (message.type === 'command-definition') definitions.reply(message.id, message.file);
@@ -721,11 +807,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         if (folder !== undefined) setFolderCommands((current) => ({ ...current, [folder]: commands }));
       }
       if (message.type === 'models') setModels(message.models);
-      if (message.type === 'prompt-search') setPromptSearch({ key: `${message.sessionId ?? ''}|${message.project ?? ''}`, entries: message.entries });
+      if (message.type === 'prompt-search') setPromptSearch({ key: `${message.sessionId ?? ''}|${message.project ?? ''}`, entries: message.entries, more: message.more === true });
       if (message.type === 'prompt-history') setPromptHistory({ key: `${message.sessionId ?? ''}|${message.project ?? ''}`, entries: message.entries });
       if (message.type === 'mentions') setMentionList({ key: `${message.sessionId ?? ''}|${message.folder ?? ''}`, items: message.items });
       if (message.type === 'session-facts') setFacts((current) => ({ ...current, [message.sessionId]: { launch: message.launch, context: message.context } }));
       if (message.type === 'queue') setQueues((current) => ({ ...current, [message.sessionId]: message.rows }));
+      if (message.type === 'queue') setSends((current) => (current.some((send) => message.rows.some((row) => row.uuid === send.row.id)) ? current.filter((send) => !message.rows.some((row) => row.uuid === send.row.id)) : current));
+      if (message.type === 'draft' && message.load !== true && draftText(message.draft.parts).trim() !== '') setSends((current) => (current.some((send) => ownsSend(send, message.owner)) ? current.filter((send) => !ownsSend(send, message.owner)) : current));
       if (message.type === 'shells') setShells((current) => ({ ...current, [message.sessionId]: message.rows }));
       if (message.type === 'engine') {
         const { sessionId: id, engine } = message;
@@ -751,8 +839,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       }
       if (message.type === 'snapshot') setFallbacks(message.fallbacks);
       if (message.type === 'fallbacks') setFallbacks(message.fallbacks);
-      if (message.type === 'snapshot') setRail(message.rail);
-      if (message.type === 'rail') setRail(message.rail);
+      if (message.type === 'snapshot' || message.type === 'rail') {
+        setRail(message.rail);
+        keepRail(message.rail);
+      }
       if (message.type === 'snapshot') setPanes(message.panes ?? {});
       if (message.type === 'pane') setPanes((current) => ({ ...current, [message.sessionId]: message.state }));
       if (message.type === 'terminals') {
@@ -764,11 +854,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (message.type === 'spell-check') setSpellCheck(message.on);
       if (message.type === 'snapshot' || message.type === 'zoom') {
         bridge()?.setZoom(zoomFactor(message.zoom));
+        if (bridge() !== undefined) setWheelZoom(zoomFactor(message.zoom));
         if (message.type === 'zoom' && message.zoom !== windowZoom.current) showZoomBadge(message.zoom, null);
         windowZoom.current = message.zoom;
       }
       receiveSessions(message);
       remoteTabs.receive(message);
+      receivePlaces(message);
       receiveRemote(message, (text) => noticeOwner.current !== null && notice(noticeOwner.current, text));
       receiveDevices(message);
       receiveSettingsCopy(message);
@@ -837,7 +929,28 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     };
   }, [entries, link, chatLink, drafts, receiveSessions, receiveDevices, receiveSettingsCopy, receivePhoneFiles, connection, terminalOutputs]);
 
-  useEffect(focusPrompt, [tabs?.active, sessionId, activeTab?.page?.id]);
+  useEffect(() => {
+    focusPrompt();
+    const afterPress = setTimeout(focusPromptBack, 0);
+    return () => clearTimeout(afterPress);
+  }, [tabs?.active, sessionId, activeTab?.page?.id]);
+
+  useEffect(() => {
+    const typedNowhere = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.target !== document.body || !typing(event) || event.key === ' ' || popupCount() > 0 || document.getSelection()?.isCollapsed === false || document.querySelector('[aria-modal="true"]') !== null) return;
+      focusPrompt();
+    };
+    window.addEventListener('keydown', typedNowhere);
+    return () => window.removeEventListener('keydown', typedNowhere);
+  }, []);
+
+  const busyBefore = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const busy = Object.keys(engines).filter((id) => engines[id]?.state === 'running');
+    const ended = busyBefore.current.filter((id) => !busy.includes(id));
+    busyBefore.current = busy;
+    if (ended.length > 0) setSends((current) => withoutEnded(current, ended, (id) => tabs?.tabs.find((tab) => tab.id === id)?.sessionId ?? null));
+  }, [engines]);
 
   const turnRuns = sessionId !== null && engines[sessionId]?.state === 'running';
   const newSessionFolder = activeTab?.page?.id === 'new-session' ? (NewSessionState.safeParse(activeTab.page.state ?? {}).data?.folder ?? null) : null;
@@ -847,10 +960,20 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   useEffect(() => {
     if (newSessionTab || historyFor.sessionId !== null || historyFor.project !== null) post({ type: 'prompt-history', ...historyFor });
   }, [historyKey, newSessionTab, turnRuns, generation, queues[sessionId ?? '']?.length, settings.devices.promptsFromDevices]);
+  usePrefetch(tabs?.tabs ?? [], (id) => {
+    chatLink.prefetch(id);
+    if (facts[id] === undefined) post({ type: 'session-facts', sessionId: id });
+  });
   const factsMissing = sessionId !== null && facts[sessionId] === undefined;
   useEffect(() => {
     if (sessionId !== null && (!turnRuns || factsMissing)) post({ type: 'session-facts', sessionId });
   }, [sessionId, turnRuns, generation, factsMissing]);
+  const factsAhead = [...new Set((tabs?.tabs ?? []).flatMap((tab) => (tab.page === null && tab.sessionId !== null && facts[tab.sessionId] === undefined && sessions.has(tab.sessionId) ? [tab.sessionId] : [])))].filter((id) => id !== sessionId)[0];
+  useEffect(() => {
+    if (factsAhead === undefined || factsMissing) return;
+    const wait = setTimeout(() => post({ type: 'session-facts', sessionId: factsAhead, ahead: true }), factsAheadMs);
+    return () => clearTimeout(wait);
+  }, [factsAhead, factsMissing, generation]);
 
   useEffect(() => {
     if (jump === null || jump.sessionId !== sessionId) return;
@@ -858,7 +981,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     setJump(null);
   }, [jump, sessionId, chatLink]);
 
-  function attachOne(owner: string, message: { type: 'attach-path'; path: string } | { type: 'attach-data'; name: string; mime: string; data: string }): Promise<FilePart | null> {
+  function attachOne(owner: string, message: { type: 'attach-path'; path: string } | { type: 'attach-data'; name: string; mime: string; data: string }): Promise<Attached> {
     return new Promise((resolve) => {
       const id = ++calls.current;
       attachWaits.current.set(id, resolve);
@@ -866,22 +989,43 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     });
   }
 
+  const formBack = useRef<(tab: Tab) => boolean>(() => false);
+  const formOptions = useRef(new Map<string, FormOptions>());
+  const attachFile: AttachFile = (owner, file) => attachOne(owner, { type: 'attach-data', name: file.name, mime: file.mime, data: base64Of(file.data) });
+  const formFrame = useFormFrame(tabs, drafts, draftChanged, attachFile, post);
+
+  async function attachAll(owner: string, names: readonly string[], work: ReadonlyArray<Promise<Attached>>): Promise<FilePart[]> {
+    const answers = await Promise.all(work.map((one) => one.catch((): Attached => ({ part: null, error: 'the file cannot be read' }))));
+    const failed = answers.flatMap((answer, index) => (answer.part === null ? [`${names[index]}: ${answer.error ?? 'unknown error'}`] : []));
+    if (failed.length > 0) notice(owner, `Not attached: ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? `; and ${failed.length - 3} more` : ''}.`);
+    return answers.flatMap((answer) => (answer.part === null ? [] : [answer.part]));
+  }
+
   const attacher: Attacher = {
-    async files(owner, files) {
-      const parts = await Promise.all(
+    files: (owner, files) =>
+      attachAll(
+        owner,
+        files.map((file) => file.name),
         files.map(async (file) => {
           const at = bridge()?.pathOf?.(file) ?? null;
           if (at !== null) return attachOne(owner, { type: 'attach-path', path: at });
           return attachOne(owner, { type: 'attach-data', name: file.name === '' ? 'pasted.png' : file.name, mime: file.type === '' ? 'application/octet-stream' : file.type, data: base64Of(await file.arrayBuffer()) });
         }),
-      );
-      return parts.filter((part) => part !== null);
-    },
+      ),
     async pick(owner) {
       const paths = (await bridge()?.pickFiles?.()) ?? [];
-      return (await Promise.all(paths.map((at) => attachOne(owner, { type: 'attach-path', path: at })))).filter((part) => part !== null);
+      return attachAll(owner, paths.map((at) => at.split(/[\\/]/).at(-1) ?? at), paths.map((at) => attachOne(owner, { type: 'attach-path', path: at })));
     },
   };
+
+  function runPath(action: 'open' | 'open-in-editor' | 'show-in-explorer', file: string, line: number | null): void {
+    if (showsKind('path-action')) return post({ type: 'path-action', id: ++calls.current, action, path: file, line });
+    const event = window.event;
+    const box = document.activeElement?.getBoundingClientRect();
+    const at = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0) ? { x: event.clientX, y: event.clientY } : { x: box?.left ?? 0, y: box?.bottom ?? 0 };
+    const session = noticeOwner.current !== null && sessionsNow.current.has(noticeOwner.current) ? noticeOwner.current : null;
+    setFileMenu({ path: file, at, image: false, preview: false, sessionId: session, folder: session === null ? null : (sessionsNow.current.get(session)?.folder ?? null) });
+  }
 
   function openPathMenu(file: string, options: PathMenuOptions): void {
     const call = ++calls.current;
@@ -893,7 +1037,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   function failPending(): void {
     const error = 'The engine server is not connected. Try again.';
     for (const done of [...actionResults.current.values(), ...renameResults.current.values()]) done(error);
-    for (const done of attachWaits.current.values()) done(null);
+    for (const done of attachWaits.current.values()) done({ part: null, error: 'the engine server is not connected' });
     actionResults.current.clear();
     renameResults.current.clear();
     attachWaits.current.clear();
@@ -901,7 +1045,6 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     busyWaits.current.clear();
     link.fail(error);
     remoteTabs.fail();
-    chatLink.fail();
     setDeleting(null);
     setInfo(null);
     setProjectDialog(null);
@@ -915,8 +1058,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
 
   function postToHost(message: ClientMessage): void {
     if (frameLink?.intercept(message) === true) return;
+    if (message.type === 'history' && message.to === 'back' && message.tab === undefined && activeTab !== undefined && formBack.current(activeTab)) return;
     if (leaves.has(message.type)) saveDrafts();
-    if (opens(message) && (window.event?.type === 'keydown' || window.event?.type === 'input')) holdKeys();
+    const shown = message.type === 'open-session' ? activeTab?.page === null && activeTab.sessionId === message.sessionId : message.type === 'tab-page' && activeTab?.page?.id === message.page?.id;
+    if (opens(message) && !shown && ['keydown', 'input', 'click'].includes(window.event?.type ?? '')) holdKeys();
     const front = (message.type === 'open-session' || message.type === 'tab-page') && Date.now() < fronting.until;
     if (front) fronting.until = 0;
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(front ? { ...message, front: true } : message));
@@ -949,8 +1094,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         const next = stepPreviewHeight(previewHeight, step);
         if (next !== previewHeight) post({ type: 'settings-change', key: 'imagePreviewHeight', value: next });
       },
-      open: (file) => post({ type: 'path-action', id: ++calls.current, action: 'open', path: file, line: null }),
-      show: (file) => post({ type: 'path-action', id: ++calls.current, action: 'show-in-explorer', path: file, line: null }),
+      open: (file) => runPath('open', file, null),
+      show: (file) => runPath('show-in-explorer', file, null),
       menu: (file, at, kind) => setFileMenu({ path: file, at, ...kind, sessionId, folder: sessionId === null ? null : (sessionsNow.current.get(sessionId)?.folder ?? null) }),
     }),
     [previewHeight, settings.pathPreviews, sessionId],
@@ -968,7 +1113,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     'prompt.fast': (arg) => changeRow({ fastMode: arg === 'on' ? true : arg === 'off' ? false : !(rowValues.fastMode ?? false) }),
     'prompt.plan': (arg) => {
       changeRow({ permissionMode: 'plan' });
-      if (arg !== '' && activeTab !== undefined) post({ type: 'send-prompt', tab: activeTab.id, draft: { parts: [{ kind: 'text', text: arg }], cursor: 0 } });
+      if (arg !== '' && activeTab !== undefined) sendDraft(activeTab, { parts: [{ kind: 'text', text: arg }], cursor: 0 });
     },
     'core.copy': (arg, owner) => {
       const n = Math.max(1, Number.parseInt(arg || '1', 10) || 1);
@@ -1021,6 +1166,14 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       if (arg !== 'on' && arg !== 'off') return notice(owner, 'Use /keep-going on, /keep-going off, or /keep-going.');
       post({ type: 'keep-going', sessionId, on: arg === 'on' });
       notice(owner, arg === 'on' ? 'Keep going is on.' : 'Keep going is off.');
+    },
+    'sessions.admin-mode': (arg, owner) => {
+      if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
+      if (!showsKind('admin-mode')) return notice(owner, 'Only the Harness window on the PC itself can change Admin mode.');
+      if (arg === '') return notice(owner, adminText(adminMode[sessionId]));
+      if (arg !== 'on' && arg !== 'off') return notice(owner, 'Use /admin-mode on, /admin-mode off, or /admin-mode.');
+      post({ type: 'admin-mode', sessionId, on: arg === 'on' });
+      if (arg === 'off') notice(owner, 'Admin mode is off.');
     },
     'sessions.keep-warm': (arg, owner) => {
       if (arg.trim().toLowerCase() === 'all') return askWarm({ kind: 'dialog' });
@@ -1093,6 +1246,21 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     if (holder !== undefined) post({ type: 'tab-activate', tab: holder.id });
     else post({ type: 'open-session', sessionId: next });
   }
+  const sendDraft = (tab: Tab, draft: Draft): boolean => {
+    const owner = draftOwner(tab);
+    if (socket.current?.readyState !== WebSocket.OPEN) {
+      setTimeout(() => drafts.giveBack(owner, draft));
+      notice(owner, 'The Prompt was not sent, because the engine server is not connected. It is back in the Prompt box.');
+      return false;
+    }
+    const id = promptId();
+    const to = tabOwnsDraft(tab) ? null : tab.sessionId;
+    const waits = to !== null && (engines[to]?.state === 'running' || states[to]?.limitWait !== undefined || (queues[to]?.length ?? 0) > 0);
+    if (!waits) setSends((current) => withSends(current, sendOf(id, tab.id, to, draft.parts)));
+    if (to === null) formFrame.sent(draft);
+    post({ type: 'send-prompt', tab: tab.id, id, draft });
+    return true;
+  };
   const routed = (draft: Draft): boolean => {
     const slash = parseSlash(draftText(draft.parts));
     const route = slash === null ? undefined : harnessRoutes[slash.name];
@@ -1115,6 +1283,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     ...Object.entries(directives).map(([name, info]) => ({ name, description: info.description, argumentHint: info.argumentHint, skill: false, directive: true })),
     ...shownCommands.filter((command) => harnessRoutes[command.name] === undefined && directives[command.name] === undefined && !(command.name.startsWith('harness:') && directives[command.name.slice('harness:'.length)] !== undefined)).map((command) => ({ ...command, skill: true })),
   ];
+  const folderLate = useLate(newSessionFolder === null || folderViews[newSessionFolder] !== undefined ? null : newSessionFolder);
+  const lastFolder = useRef<string | null>(null);
+  if (newSessionFolder !== null && folderViews[newSessionFolder] !== undefined) lastFolder.current = newSessionFolder;
+  const knownFolder = (folder: string): string => (folderViews[folder] === undefined && !folderLate ? (lastFolder.current ?? folder) : folder);
   const rowOf = (tab: Tab | undefined) => {
     const tabSession = tab?.sessionId ?? null;
     const pageState = tab?.page?.id === 'new-session' ? NewSessionState.safeParse(tab.page.state ?? {}) : null;
@@ -1123,7 +1295,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         ? { ...(facts[tabSession]?.launch ?? { model: null, effort: null, permissionMode: null, fastMode: false }), permissionMode: engines[tabSession]?.mode ?? facts[tabSession]?.launch.permissionMode ?? null }
         : { model: pageState?.data?.model ?? null, effort: pageState?.data?.effort ?? null, permissionMode: pageState?.data?.permissionMode ?? null };
     const pageFolder = pageState?.data?.folder ?? null;
-    const rowDefaults = pageState === null || pageFolder === null ? engineDefaults : ((pageState.data === undefined ? null : heldDefaults(pageState.data)) ?? folderViews[pageFolder]?.defaults ?? engineDefaults);
+    const rowDefaults = pageState === null || pageFolder === null ? engineDefaults : ((pageState.data === undefined ? null : heldDefaults(pageState.data)) ?? folderViews[knownFolder(pageFolder)]?.defaults ?? engineDefaults);
     return { tabSession, pageState, rowValues, pageFolder, rowDefaults };
   };
   const { pageState, rowValues, pageFolder, rowDefaults } = rowOf(activeTab);
@@ -1131,7 +1303,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     if (sessionId !== null && pageState === null) post({ type: 'launch-change', sessionId, change });
     else if (activeTab !== undefined && pageState?.success === true) {
       const { fastMode: _fast, additionalDirectories: _dirs, ...picked } = change;
-      post({ type: 'tab-page-state', tab: activeTab.id, state: { ...pageState.data, ...picked } });
+      post({ type: 'tab-page-state', tab: activeTab.id, page: 'new-session', state: { ...pageState.data, ...picked } });
     }
   }
   const askWarm = (ask: WarmAsk): void => {
@@ -1146,12 +1318,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   };
   const compactChip = (id: string | null) => (id === null ? undefined : <AutoCompact sessionId={id} look="chip" />);
   const goingButton = (id: string | null) => (id === null ? undefined : <KeepGoingButton view={keepGoing[id]} minutes={settings.keepGoingMinutes} onToggle={(on) => post({ type: 'keep-going', sessionId: id, on })} />);
+  const adminButton = (id: string | null) => (id === null || !showsKind('admin-mode') ? undefined : <AdminButton view={adminMode[id]} onToggle={(on) => post({ type: 'admin-mode', sessionId: id, on })} />);
   const warmButton = (id: string | null) =>
     id === null ? undefined : <KeepWarmButton view={keepWarm[id]} cacheAt={cacheOf(id, engines[id]?.state === 'running')} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={(on) => post({ type: 'keep-warm', sessionId: id, on })} onMenu={(at) => askWarm({ kind: 'menu', at })} />;
-  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(pageState === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || pageState !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && pageState === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[pageFolder] === undefined} after={<>{compactChip(pageState === null ? sessionId : null)}{goingButton(pageState === null ? sessionId : null)}{warmButton(pageState === null ? sessionId : null)}{remoteChip(pageState === null ? sessionId : null)}</>} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
+  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(pageState === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || pageState !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && pageState === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[knownFolder(pageFolder)] === undefined} after={<>{compactChip(pageState === null ? sessionId : null)}{goingButton(pageState === null ? sessionId : null)}{adminButton(pageState === null ? sessionId : null)}{warmButton(pageState === null ? sessionId : null)}{remoteChip(pageState === null ? sessionId : null)}</>} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
   const idleRow = (tab: Tab | undefined) => {
     const other = rowOf(tab);
-    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.pageState === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.pageState !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} after={<>{compactChip(other.pageState === null ? other.tabSession : null)}{goingButton(other.pageState === null ? other.tabSession : null)}{warmButton(other.pageState === null ? other.tabSession : null)}{remoteChip(other.pageState === null ? other.tabSession : null)}</>} open={null} onOpen={() => {}} onChange={changeRow} />;
+    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.pageState === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.pageState !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} after={<>{compactChip(other.pageState === null ? other.tabSession : null)}{goingButton(other.pageState === null ? other.tabSession : null)}{adminButton(other.pageState === null ? other.tabSession : null)}{warmButton(other.pageState === null ? other.tabSession : null)}{remoteChip(other.pageState === null ? other.tabSession : null)}</>} open={null} onOpen={() => {}} onChange={changeRow} />;
   };
   const onRowKey = (key: 'nextMode' | RowMenu): void => {
     if (key !== 'nextMode') return setRowMenu(rowMenu === key ? null : key);
@@ -1177,6 +1350,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   });
   const box = {
     searchEntries: promptSearch?.key === historyKey ? promptSearch.entries : null,
+    searchMore: promptSearch?.key === historyKey && promptSearch.more,
     onSearch: () => post({ type: 'prompt-search', ...historyFor }),
     onStashOf: (owner: string, parts: DraftPart[] | null) => post({ type: 'stash', owner, ...historyFor, parts }),
     attacher,
@@ -1205,8 +1379,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       setUpToEdit(null);
       if (routed(draft) || activeTab === undefined) return;
       if (tabOwnsDraft(activeTab)) ringFrom(document.querySelector('[data-group-focus="true"] [data-testid="new-session-page"] [data-send]'));
-      post({ type: 'send-prompt', tab: activeTab.id, draft });
-      post({ type: 'prompt-history', ...historyFor });
+      if (sendDraft(activeTab, draft)) post({ type: 'prompt-history', ...historyFor });
     },
     onStop: () => {
       if (sessionId === null) return;
@@ -1229,7 +1402,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const unreadCount = extensions.pages.find((item) => item.id === inboxPage)?.useCount;
   const pageTitle = (id: string): string => (id === settingsPage ? 'Settings' : id === devicesPage ? 'Devices' : id === 'new-session' ? 'New Session' : (extensions.pages.find((item) => item.id === id)?.title ?? id));
   const hostView = useHostView({ on: tabs?.tabs.some((tab) => remoteTabOf(tab.page) !== null) === true, settings, rail, terminals, issues: extensions.settingIssues, link, post });
-  const remoteTabs = useRemoteTabs(post, keyRows, pageTitle, hostView);
+  const remoteTabs = useRemoteTabs(post, keyRows, pageTitle, hostView, (device, session) => devices.state.peers[device]?.sessions.find((item) => item.sessionId === session)?.name ?? null, { drafts, attach: attachFile, notice, options: (form) => formOptions.current.get(form) });
 
   const projects = useMemo(() => {
     const newest = new Map<string, ProjectChoice & { at: number }>();
@@ -1242,7 +1415,24 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     return [...newest.values()].sort((a, b) => b.at - a.at).map(({ path, name }) => ({ path, name }));
   }, [sessions]);
 
+  formBack.current = remoteTabs.back;
+  const openAway = (message: ClientMessage & { type: 'open-remote'; form: string }, { name, model, effort, permissionMode }: NewSessionState): void => {
+    formOptions.current.set(message.form, { name, model, effort, permissionMode });
+    post(message);
+  };
+  const launchDevices = remote === null ? peers.devices : undefined;
+  const folderLists = useMemo(() => launchLists(projects, ownProjects, homes.current, launchDevices, settings.newSessionDevicesOff), [projects, ownProjects, homes.current, launchDevices, settings.newSessionDevicesOff]);
+  const heldProject = sessionId === null ? null : sessions.get(sessionId)?.project;
+  const nextFolder = heldProject?.folderGone === false ? heldProject.path : projects[0]?.path;
+  const folderAhead = tabs === null || nextFolder === undefined || folderViews[nextFolder] !== undefined ? null : nextFolder;
+  useEffect(() => {
+    if (folderAhead === null) return;
+    const wait = setTimeout(() => post({ type: 'folder-facts', folder: folderAhead, ahead: true }), folderAheadMs);
+    return () => clearTimeout(wait);
+  }, [folderAhead, generation]);
+
   const projectLabel = (folder: string): string => projects.find((project) => project.path === folder)?.name ?? folder.split(/[/\\]/).filter(Boolean).at(-1) ?? folder;
+  const newLabels = useRef(new Map<string, TabLabel>());
   const labelOf = (tab: Tab): TabLabel => {
     const run = terminalPageOf(tab.page);
     if (run !== null) return { project: projectLabel(run.project ?? run.folder), name: run.command === '' ? 'Terminal' : run.command };
@@ -1256,10 +1446,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     }
     if (tab.sessionId === null || tabKind(tab) === 'new-session') {
       const folder = newSessionStateOf(tab.page?.state).folder;
-      return { project: folder === null ? null : projectLabel(folder), name: 'New Session' };
+      const label = { project: folder === null ? null : projectLabel(folder), name: 'New Session' };
+      newLabels.current.set(tab.id, label);
+      return label;
     }
     const listed = sessions.get(tab.sessionId);
     if (listed === undefined && !sessionsReady) return savedNames[tab.sessionId] ?? { project: null, name: '…' };
+    if (listed === undefined && newLabels.current.has(tab.id)) return newLabels.current.get(tab.id) as TabLabel;
     const worktree = listed?.worktree == null ? undefined : listed.worktree.split(/[/\\]/).filter(Boolean).at(-1);
     return { project: listed?.project?.name ?? null, name: listed?.name ?? tab.sessionId.slice(0, 8), ...(listed?.longName === undefined ? {} : { longName: listed.longName }), ...(worktree === undefined ? {} : { worktree }) };
   };
@@ -1315,6 +1508,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     setTabs((current) => current && { ...current, active: id });
     switching.current = { ...switching.current, count: switching.current.count + 1, active: id };
     post({ type: 'tab-activate', tab: id });
+    setTimeout(focusPromptBack, 0);
   };
 
   const groupTabs = focusGroup?.tabs ?? [];
@@ -1432,10 +1626,36 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     runGroup({ do: 'new', id, name: newGroupName, ...(project === undefined ? {} : { project }) });
     setRenamingGroup(id);
   };
-  const projectMenuGroups = (project: string): MenuItem[][] => [
+  const placeOfPeer = (device: string, path: string) => (peers.devices === undefined ? null : ([...new Set([...homes.current.values()].map((home) => home.path))].flatMap((home) => peers.devices?.places(home) ?? []).find((place) => place.device.id === device && place.path === path) ?? null));
+  const peerItemsOf = (project: string) => peerProjectItems(project, peers.devices, (places) => mergeBack(places, ownProjects, awayProjects, projectJoins, placeOfPeer), post, setMerging);
+  const projectMenuGroups = (project: string): MenuItem[][] => (peers.devices?.away(project) === true ? Object.values(peerItemsOf(project)) : ownProjectMenu(project, peerItemsOf(project)));
+  const ownProjectMenu = (project: string, onPeers: ReturnType<typeof peerProjectItems>): MenuItem[][] => [
     [
       { id: 'new-session-here', label: 'New Session here', run: () => (post({ type: 'tab-new-session', folder: project }), null) },
       { id: 'new-terminal-tab', label: 'New Terminal Tab', run: () => (newTerminalTab(project), null) },
+      startItem(project, { project }),
+      ...onPeers.start,
+    ],
+    [
+      ...markItems({ project }, ['pinned', 'unimportant']),
+      ...projectGroupItems(project, projectGroups, projectViews, new Set([...sessions.values()].flatMap((listed) => (listed.project === null ? [] : [listed.project.path]))), runGroup, newGroup),
+      ...onPeers.join,
+    ],
+    [
+      ...(extensions.commands.some((command) => command.name === gitOpenFolder) ? [{ id: 'open-in-git', label: 'Open in Git', run: () => (void extensions.runCommand(gitOpenFolder, { args: project }), null) }] : []),
+      {
+        id: 'show-project-in-explorer',
+        label: 'Show in Explorer',
+        run: () =>
+          new Promise<string | null>((resolve) => {
+            const call = actionResults.current.size + Date.now();
+            actionResults.current.set(call, resolve);
+            post({ type: 'project-action', id: call, action: 'show-in-explorer', project });
+          }),
+      },
+      { id: 'copy-project-path', label: 'Copy path', run: () => (copyText(project), null) },
+    ],
+    [
       {
         id: 'project-settings',
         label: 'Project settings...',
@@ -1444,20 +1664,6 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           post({ type: 'project-settings-load', project });
           return null;
         },
-      },
-      startItem(project, { project }),
-      ...(extensions.commands.some((command) => command.name === gitOpenFolder) ? [{ id: 'open-in-git', label: 'Open in Git', run: () => (void extensions.runCommand(gitOpenFolder, { args: project }), null) }] : []),
-      ...markItems({ project }, ['pinned', 'unimportant']),
-      ...projectGroupItems(project, projectGroups, projectViews, new Set([...sessions.values()].flatMap((listed) => (listed.project === null ? [] : [listed.project.path]))), runGroup, newGroup),
-      {
-        id: 'show-project-in-explorer',
-        label: 'Show in Explorer',
-        run: () =>
-          new Promise((resolve) => {
-            const call = actionResults.current.size + Date.now();
-            actionResults.current.set(call, resolve);
-            post({ type: 'project-action', id: call, action: 'show-in-explorer', project });
-          }),
       },
     ],
   ];
@@ -1509,6 +1715,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             ...markItems({ session: target.sessionId }, ['pinned', 'unimportant', 'archived']),
             ...seenItems(target.sessionId),
             { id: 'keep-going', label: 'Keep going', checked: keepGoing[target.sessionId] !== undefined, run: () => (post({ type: 'keep-going', sessionId: target.sessionId ?? '', on: keepGoing[target.sessionId ?? ''] === undefined }), null) },
+            { id: 'admin-mode', label: 'Admin mode', checked: adminMode[target.sessionId]?.state === 'on', run: () => (post({ type: 'admin-mode', sessionId: target.sessionId ?? '', on: adminMode[target.sessionId ?? '']?.state !== 'on' }), null) },
             { id: 'keep-warm', label: 'Keep warm', checked: keepWarm[target.sessionId] !== undefined, run: () => (post({ type: 'keep-warm', sessionId: target.sessionId ?? '', on: keepWarm[target.sessionId ?? ''] === undefined }), null) },
             { id: 'fork', label: 'Fork', run: (event) => (post({ type: 'fork', source: target.sessionId ?? '', start: { kind: 'end' }, tab: event.ctrlKey ? 'new' : 'here' }), null) },
             {
@@ -1593,24 +1800,28 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     const splitTo = (side: 'right' | 'bottom') => () => (home !== undefined && post({ type: 'tab-place', tab: tabId, group: home.id, side }), null);
     const box = home === undefined ? undefined : document.querySelector(`[data-group="${home.id}"]`)?.getBoundingClientRect();
     const splitOff = (side: 'right' | 'bottom') => (alone ? { off: 'This is the only Tab of its group' } : box !== undefined && !splitFits(side, box.width, box.height) ? { off: side === 'right' ? 'The group is too narrow to split' : 'The group is too low to split' } : {});
+    const splitItems: MenuItem[] = [
+      { id: 'tab-split-right', label: 'Split right', ...splitOff('right'), run: splitTo('right') },
+      { id: 'tab-split-down', label: 'Split down', ...splitOff('bottom'), run: splitTo('bottom') },
+      ...(next === undefined ? [] : [{ id: 'tab-next-group', label: 'Move to the next group', run: () => (post({ type: 'tab-place', tab: tabId, group: next.id }), null) }]),
+      { id: 'tab-window', label: 'Move to new window', ...(windowAlone ? { off: 'This is the only Tab of the window' } : {}), run: () => (moveToWindow(tabId, pointer()), null) },
+      { id: 'window-save', label: 'Save window as shortcut…', run: () => (setSavingWindow(true), null) },
+    ];
     return [
-      ...groups,
       [
         { id: 'tab-close', label: 'Close', run: () => (closeTab(tabId), null) },
         { id: 'tab-close-others', label: 'Close other Tabs', ...(alone ? { off: split ? 'This is the only Tab of its group' : 'This is the only Tab' } : {}), run: () => (closeAsking((home?.tabs ?? []).filter((id) => id !== tabId), () => post({ type: 'tab-close-others', tab: tabId })), null) },
-        { id: 'tab-lock', label: locked ? 'Unlock Tab' : 'Lock Tab', run: () => (lockTab(tabId, !locked), null) },
         reopen === undefined
           ? { id: 'tab-reopen', label: 'Reopen closed Tab', off: 'No Tab was closed', run: () => null }
           : { id: 'tab-reopen', label: 'Reopen closed Tab', run: () => (post({ type: 'tab-reopen-last' }), null) },
-        { id: 'tab-wrap', label: 'Wrap text', checked: settings.chatWrap, run: () => (post({ type: 'settings-change', key: 'chatWrap', value: !settings.chatWrap }), null) },
       ],
       [
-        { id: 'tab-split-right', label: 'Split right', ...splitOff('right'), run: splitTo('right') },
-        { id: 'tab-split-down', label: 'Split down', ...splitOff('bottom'), run: splitTo('bottom') },
-        ...(next === undefined ? [] : [{ id: 'tab-next-group', label: 'Move to the next group', run: () => (post({ type: 'tab-place', tab: tabId, group: next.id }), null) }]),
-        { id: 'tab-window', label: 'Move to new window', ...(windowAlone ? { off: 'This is the only Tab of the window' } : {}), run: () => (moveToWindow(tabId, pointer()), null) },
-        { id: 'window-save', label: 'Save window as shortcut…', run: () => (setSavingWindow(true), null) },
+        { id: 'tab-lock', label: locked ? 'Unlock Tab' : 'Lock Tab', run: () => (lockTab(tabId, !locked), null) },
+        { id: 'tab-split', label: 'Split and move', items: splitItems, run: () => null },
+        { id: 'tab-wrap', label: 'Wrap text', checked: settings.chatWrap, run: () => (post({ type: 'settings-change', key: 'chatWrap', value: !settings.chatWrap }), null) },
+        ...(target.sessionId === null ? [] : [barMenu(scrollBarOf(settings.scrollBars, 'chat'), (bar) => barChoices.setBars(withScrollBar(settings.scrollBars, 'chat', bar)), 'Scroll bar of the chat')]),
       ],
+      ...groups.map((group) => group.filter((item) => item.id !== 'open-new-tab')).filter((group) => group.length > 0),
     ];
   };
 
@@ -1677,16 +1888,32 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const railWidths = converted?.widths ?? rail.columns;
   const railTree = useMemo(() => settings.railTree ?? treeOfColumns(railLayout, railWidths), [settings.railTree, railLayout, railWidths]);
   railTreeNow.current = railTree;
+  const barChoices = useMemo(
+    () => ({
+      bars: settings.scrollBars,
+      rail: tidy(railTree),
+      setBars: (bars: ScrollBars) => post({ type: 'settings-change', key: 'scrollBars', value: Object.keys(bars).length === 0 ? undefined : bars }),
+      setRail: (tree: RailNode) => post({ type: 'settings-change', key: 'railTree', value: tree }),
+    }),
+    [settings.scrollBars, railTree],
+  );
+  useScrollBars();
+  useStrayFiles();
   const railColumns = railColumnCount(extensions, railTree);
   const railed = (tab: Tab | undefined): tab is Tab => tab !== undefined && terminalPageOf(tab.page) === null && (tab.page === null || tab.page.id === 'new-session');
   const onPages = railOfPages((layout === null ? [] : groupsOf(layout)).flatMap((group) => tabs?.tabs.find((tab) => tab.id === group.active) ?? []));
   const railHidden = onPages ? rail.pageHidden : rail.hidden;
-  const remoteActive = remoteTabOf(activeTab?.page ?? null) !== null;
+  const remoteState = remoteTabOf(activeTab?.page ?? null);
+  const remoteActive = remoteState !== null;
+  const remoteSession = remoteState?.sessionId === undefined ? null : peerKey(remoteState.device, remoteState.sessionId);
   const railTab = !split || railed(activeTab) ? activeTab : (layout === null ? [] : groupsOf(layout)).map((group) => tabs?.tabs.find((tab) => tab.id === group.active)).find(railed);
-  const heldSessions = JSON.stringify((layout === null ? [] : groupsOf(layout)).flatMap((group) => {
+  const heldNow = JSON.stringify((layout === null ? [] : groupsOf(layout)).flatMap((group) => {
     const tab = tabs?.tabs.find((item) => item.id === group.active);
     return railed(tab) && !tabOwnsDraft(tab) && tab.sessionId !== null ? [tab.sessionId] : [];
   }));
+  const heldBefore = useRef(heldNow);
+  const heldSessions = heldNow === '[]' ? heldBefore.current : heldNow;
+  heldBefore.current = heldSessions;
   useEffect(() => link.hold?.(JSON.parse(heldSessions) as string[]), [link, heldSessions]);
   const railPlace = (
               <RailPlace
@@ -1741,7 +1968,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const tabState = useMemo(
     () =>
       (tab: Tab): TabMarks =>
-        remoteTabs.marks(tab) ??
+        remoteTabs.marks(tab, (device, session) => linkStateOf(devices.state, device, session)) ??
         (terminalPageOf(tab.page) !== null
           ? {
               icons: (
@@ -1769,14 +1996,14 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   </>
                 ) : undefined,
               }),
-    [tabFacts, settings.keepWarmHours, settings.keepWarmMinutes, remoteTabs.key],
+    [tabFacts, settings.keepWarmHours, settings.keepWarmMinutes, remoteTabs.key, devices.state],
   );
   const tabHandlers = useHandlers({
     onActivate: activate,
     onClose: (tab: string) => closeTab(tab),
     onNew: () => post({ type: 'tab-new' }),
     onDragOut: (tab: string) => dragOut(tab),
-    onSaveWindow: () => setSavingWindow(true),
+    ...(showsKind('preset-save') ? { onSaveWindow: () => setSavingWindow(true) } : {}),
     onReopen: (tab: string) => post({ type: 'tab-reopen', tab }),
     onMenu: (tabId: string, at: { x: number; y: number }) => setMenu({ sessionId: tabs?.tabs.find((tab) => tab.id === tabId)?.sessionId ?? null, tabId, at }),
     onEdit: (tabId: string) => {
@@ -1786,9 +2013,15 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     onRename: (tabId: string, name: string | null) => finishRename(tabs?.tabs.find((tab) => tab.id === tabId)?.sessionId ?? '', name),
     onLock: lockTab,
   });
-  const toggleRail = (): void => (railRoom ? post({ type: 'rail', ...(onPages ? { pageHidden: !railHidden } : { hidden: !railHidden }) }) : setRailOverlay(!railOverlay));
-  const toggleSidebar = (): void => (sidebarRoom ? post({ type: 'rail', sidebarHidden: !rail.sidebarHidden }) : setSidebarOverlay(!sidebarOverlay));
-  const toggleStatus = (): void => post({ type: 'rail', statusHidden: !rail.statusHidden });
+  const flip = (part: 'hidden' | 'pageHidden' | 'sidebarHidden' | 'statusHidden'): void => {
+    const last = flips.current[part];
+    const value = !(last !== undefined && performance.now() - last.at < flipMs ? last.value : rail[part]);
+    flips.current[part] = { value, at: performance.now() };
+    post({ type: 'rail', [part]: value });
+  };
+  const toggleRail = (): void => (railRoom ? flip(onPages ? 'pageHidden' : 'hidden') : setRailOverlay(!railOverlay));
+  const toggleSidebar = (): void => (sidebarRoom ? flip('sidebarHidden') : setSidebarOverlay(!sidebarOverlay));
+  const toggleStatus = (): void => flip('statusHidden');
   const onStatusLayout = useHandlers({ run: (next: string[]) => post({ type: 'settings-change', key: 'statusLine', value: next }) }).run;
   const onModuleOptions = useHandlers({ run: (next: Record<string, Record<string, string>>) => post({ type: 'settings-change', key: 'moduleOptions', value: Object.keys(next).length === 0 ? undefined : next }) }).run;
   const onStatusRows = useHandlers({ run: (next: number) => post({ type: 'settings-change', key: 'statusLineRows', value: next }) }).run;
@@ -1797,6 +2030,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     notice: (owner: string, id: number) => noticeDone(owner, id),
     turnDiff: (turn: string) => sessionId !== null && void extensions.runCommand(turnDiff, { sessionId, args: turn }),
     branch: () => sessionId !== null && void extensions.runCommand(gitOpenSession, { sessionId }),
+    sent: (ids: readonly string[]) => setSends((current) => current.filter((send) => !ids.includes(send.row.id))),
     rewind: (promptId: string) => sessionId !== null && openRewind(sessionId, promptId),
     openSession: (id: string, options?: { newTab?: boolean; at?: OpenAt }) => openSession(id, options),
     sessionMenu: (id: string, at: { x: number; y: number }) => setMenu({ sessionId: id, tabId: null, at }),
@@ -1830,6 +2064,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     <ModelChipsContext value={modelChips}>
     <CompactContext value={compact}>
     <SpellCheck value={spellCheck}>
+    <BarChoicesContext value={barChoices}>
     <SnippetContext value={snippets}>
     <GlyphWaterLook value={settings.glyphWater ? settings.glyphWaterLook : null}>
     <KeyMap
@@ -1898,12 +2133,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         statusHidden={rail.statusHidden || remoteActive || remote?.view === 'page'}
         statusRows={settings.statusLineRows}
         onStatusToggle={toggleStatus}
-        {...(mutedUntil === undefined ? {} : { mute: <MuteButton until={mutedUntil} /> })}
+        {...(mutedUntil !== undefined ? { mute: <MuteButton until={mutedUntil} /> } : extensions === noExtensions || extensions.pages.some((item) => item.id === inboxPage) ? { mute: <span aria-hidden="true" className="w-[34px] flex-none" /> } : {})}
         settings={<TopSettingsButton open={openButton === settingsPage} onOpen={openPage} />}
         merged={merged}
         phone={{
           viewKey: activeTab === undefined ? null : `${activeTab.id}|${activeTab.sessionId ?? ''}|${activeTab.page?.id ?? ''}`,
-          title: activeLabel?.name ?? 'Harness',
+          title: activeLabel == null ? 'Harness' : activeTab !== undefined && tabKind(activeTab) === 'page' && activeLabel.project !== null ? `${activeLabel.project} · ${activeLabel.name}` : activeLabel.name,
           dot: activeTab === undefined ? undefined : tabState(activeTab).dot,
           onMenu: activeTab?.sessionId == null || activeTab.page !== null ? undefined : activeMenu,
           tabs: tabs !== null && <PhoneTabs state={tabs} labelOf={tabLabel} stateOf={tabState} onActivate={activate} onClose={closeTab} onNew={() => post({ type: 'tab-new' })} />,
@@ -1916,12 +2151,6 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         bars={
           <>
             {shutdown !== null && <ShutdownBar state={shutdown} sessions={sessions} onNow={() => post({ type: 'shutdown-now' })} onCancel={() => post({ type: 'shutdown-cancel' })} />}
-            {reconnecting && (
-              <p role="status" data-testid="reconnecting" className="flex items-center gap-2 rounded-[3px] border border-acc bg-tint px-4 py-2 text-acc2">
-                <Spinner />
-                Reconnecting
-              </p>
-            )}
             {remoteEnded && (
               <p role="alert" data-testid="remote-ended" className="rounded-[3px] border border-line2 px-4 py-2 text-muted">
                 This remote window ended. Open it again from the other Device.
@@ -1934,8 +2163,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             )}
             <UpdateFailedBar />
             {problems.map((problem, index) => (
-              <p key={index} role="alert" className="rounded-[3px] border border-red px-4 py-2 text-red">
-                {problem}
+              <p key={index} role="alert" className="flex items-start gap-3 rounded-[3px] border border-red px-4 py-2 text-red">
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{problem}</span>
+                <button type="button" aria-label="Close the message" title="Close the message" onClick={() => setProblems((current) => current.filter((item) => item !== problem))} className="flex-none text-muted hover:text-text">
+                  <Icon name="x" />
+                </button>
               </p>
             ))}
           </>
@@ -1963,13 +2195,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           <>
             <PeerSidebar
               devices={devices}
-              scope={settings.sessionDevices}
+              peers={sidebarPeers}
               loading={!sessionsReady}
-              filter={sidebarFilter}
+              filter={listFilter}
               sessions={[...sessions.values()]}
               states={states}
               held={held}
-              activeSessionId={sessionId}
+              activeSessionId={sessionId ?? remoteSession}
               projectViews={projectViews}
               now={now}
               onOpen={(id, newTab) => post({ type: 'open-session', sessionId: id, newTab })}
@@ -2082,15 +2314,15 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             </TerminalPlace>
           </Page>
         ) : page !== null && page.id === devicesPage ? withRail(
-          <PagePart onBack={back}>
+          <PagePart section="devices" onBack={back}>
             <DevicesPage state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} send={devices.send} request={devices.request} copy={settingsCopy} onSettings={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'devices' } } })} onFiles={(device) => post({ type: 'tab-page', page: { id: phoneFilesPage, state: { device, path: null } } })} />
           </PagePart>
         ) : phonePageOf(page) !== null && activeTab !== undefined ? withRail(
-          <PagePart onBack={back}>
+          <PagePart section="devices" onBack={back}>
             <PhoneFilesPlace state={devices.state} page={phonePageOf(page)} files={phoneFiles} onOpen={(device, path) => post({ type: 'tab-page', page: { id: phoneFilesPage, state: { device, path } } })} onReplace={(device, path) => post({ type: 'tab-page-state', tab: activeTab.id, state: { device, path } })} />
           </PagePart>
         ) : page !== null && page.id === settingsPage ? withRail(
-          <PagePart onBack={back}>
+          <PagePart section="settings" onBack={back}>
             <SettingsPage
               settings={settings}
               picked={settingsPicked}
@@ -2104,7 +2336,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               onRollBack={() => post({ type: 'build-roll-back' })}
               onUpdate={() => post({ type: 'build-update' })}
               onUpdateCheck={() => post({ type: 'build-update-check' })}
-              builtIn={entries.map((entry) => ({ name: entry.name, server: entry.server === true }))}
+              builtIn={entries.map((entry) => ({ name: entry.name, server: entry.server === true, loaded: extensions.off?.includes(entry.name) !== true, ...(entry.about === undefined ? {} : { about: entry.about }) }))}
               onRestart={(parts) => post({ type: 'restart', parts })}
               onRebuildIndex={() => post({ type: 'search-rebuild' })}
               devices={<DeviceSettings state={devices.state} shares={settings.devices.shares} ownColor={settings.devices.color} promptsFromDevices={settings.devices.promptsFromDevices} alertsFromDevices={settings.devices.alertsFromDevices} send={devices.send} request={devices.request} onPrompts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, promptsFromDevices: on } })} onAlerts={(on) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, alertsFromDevices: on } })} onOpenPage={() => openPage(devicesPage, false)} copy={settingsCopy} ownView={settings.devices.ownView} onOwnView={frameLink === null ? (ownView) => post({ type: 'settings-change', key: 'devices', value: { ...settings.devices, ownView } }) : undefined} />}
@@ -2123,13 +2355,25 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                 riderFound,
                 models,
                 commands: engineCommands,
-                onPickRider: () => void bridge()?.pickFiles(riderFound).then((files) => files[0] !== undefined && post({ type: 'settings-change', key: 'riderPath', value: files[0] })),
+                adminSessions: <AdminSessions views={adminMode} nameOf={(id) => sessions.get(id)?.name ?? id} onOpen={(id) => openSession(id)} onOff={(id) => post({ type: 'admin-mode', sessionId: id, on: false })} />,
+                adminLog: (
+                  <AdminLog
+                    onOpen={() =>
+                      new Promise((resolve) => {
+                        const call = ++calls.current;
+                        actionResults.current.set(call, resolve);
+                        post({ type: 'admin-log', id: call });
+                      })
+                    }
+                  />
+                ),
+                onPickRider: bridge() === undefined ? undefined : () => void bridge()?.pickFiles(riderFound).then((files) => files[0] !== undefined && post({ type: 'settings-change', key: 'riderPath', value: files[0] })),
               }}
             />
             {sessionTerminals.length > 0 && <TerminalPlace>{terminalPane}</TerminalPlace>}
           </PagePart>
         ) : remoteTabOf(page) !== null && activeTab !== undefined ? (
-          split ? <Page>{remoteTabs.view(activeTab, focused)}</Page> : <SessionLayout main={<Page>{remoteTabs.view(activeTab, focused)}</Page>} {...railProps} railShown={false} overlay={false} />
+          split ? <Page>{remoteTabs.view(activeTab)}</Page> : <SessionLayout main={<Page>{remoteTabs.view(activeTab)}</Page>} {...railProps} railShown={false} overlay={false} />
         ) : page !== null && page.id !== 'new-session' && activeTab !== undefined ? withRail(
           <ExtensionPage
             key={activeTab.id}
@@ -2173,33 +2417,37 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   <p className="max-w-[60ch] text-center text-muted">{`${devices.state.remote?.device.name ?? 'The other PC'} does not share Control with this Device, so a new Session cannot start here.`}</p>
                 </div>
               ) : draftTab ? (
-                <NewSessionPage
+                <NewSessionTab
                   key={activeTab.id}
-                  options={
+                  tab={activeTab}
+                  onChange={(state) => post({ type: 'tab-page-state', tab: activeTab.id, page: 'new-session', state })}
+                  options={(state, change) => (
                     <>
-                      <NewSessionOptions tab={activeTab} defaults={engineDefaults} models={models} projects={projects} git={(folder) => (folder === null ? null : (gitFolders[folder] ?? null))} view={(folder) => (folder === null ? null : (folderViews[folder] ?? null))} round={`${settingsRound} ${settings.defaultModel} ${settings.defaultEffort} ${settings.defaultPermissionMode}`} onFolder={askFolder} onChange={(state) => post({ type: 'tab-page-state', tab: activeTab.id, state })} continueList={(folder) => <ContinueList key={folder} sessions={continueSessions(sessions.values(), folder, marks)} states={states} now={now} onOpen={(id) => post({ type: 'open-session', sessionId: id, draftFrom: draftOwner(activeTab) })} />} />
+                      <NewSessionOptions state={state} change={change} defaults={engineDefaults} models={models} projects={projects} git={(folder) => (folder === null ? null : (gitFolders[knownFolder(folder)] ?? null))} view={(folder) => (folder === null ? null : (folderViews[knownFolder(folder)] ?? null))} round={`${settingsRound} ${settings.defaultModel} ${settings.defaultEffort} ${settings.defaultPermissionMode}`} onFolder={askFolder} isFolder={isFolder} continueList={(folder) => <ContinueList key={folder} sessions={continueSessions(sessions.values(), folder, marks)} states={states} now={now} onOpen={(id) => post({ type: 'open-session', sessionId: id, draftFrom: draftOwner(activeTab) })} />} lists={folderLists} onDevice={(device, only) => folderLists !== undefined && post({ type: 'settings-change', key: 'newSessionDevicesOff', value: nextDevicesOff(folderLists.devices, settings.newSessionDevicesOff, device, only) })} places={devicePlaces} devices={launchDevices} onAway={(pick) => openAway({ type: 'open-remote', device: pick.device, view: 'page', page: 'new-session', folder: pick.folder, ...(pick.place === undefined ? {} : { place: pick.place }), ...(pick.fresh === true ? { fresh: true } : {}), form: crypto.randomUUID().replaceAll('-', ''), here: activeTab.id }, state)} />
                       {asks[activeTab.id] !== undefined && <AskCard ask={asks[activeTab.id] as Ask} onAnswer={(yes, wait) => post({ type: 'ask-answer', tab: activeTab.id, yes, ...(wait === true ? { wait } : {}) })} />}
                     </>
-                  }
-                  box={
+                  )}
+                  box={(state, change) => (
                     <>
                       <LocalNotices notices={notices[draftOwner(activeTab)] ?? []} onAction={(id) => noticeDone(draftOwner(activeTab), id)} />
-                      {continuesSession(newSessionStateOf(activeTab.page?.state)) ? null : newSessionStateOf(activeTab.page?.state).mode === 'terminal' ? (
+                      {continuesSession(state) ? null : state.mode === 'terminal' ? (
                         <NewTerminalBox
-                          tab={activeTab}
+                          state={state}
+                          change={change}
                           projects={projects}
                           shell={settings.defaultShell}
                           recent={recentCommands}
                           onRecent={askRecent}
-                          onChange={(state) => post({ type: 'tab-page-state', tab: activeTab.id, state })}
                           onRun={(command) => post({ type: 'terminal-run', tab: activeTab.id, command })}
                           onRemove={(folder, command) => post({ type: 'recent-command-remove', folder, command })}
                         />
                       ) : (
-                        <OwnedPromptBox {...box} owner={draftOwner(activeTab)} readOnly={reconnecting ? 'Reconnecting' : null} sendKeepsStash pasteInto={pasteSlot} />
+                        <ChatContext value={{ ...noChat, files: fileActions }}>
+                          <OwnedPromptBox {...box} owner={draftOwner(activeTab)} readOnly={reconnecting ? 'Reconnecting' : formFrame.waiting > 0 ? 'Send is off until your files are here' : null} sendKeepsStash pasteInto={pasteSlot} />
+                        </ChatContext>
                       )}
                     </>
-                  }
+                  )}
                   summary={<ModulePlace extensions={extensions} place="new-session" sessionId={null} />}
                   actions={extensions.newSessionActions}
                   water={settings.glyphWater}
@@ -2300,6 +2548,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                     />
                   ) }}>
                 <StableChatView
+                  cut={cuts[sessionId] !== undefined}
                   key={`${activeTab.id}:${sessionId}`}
                   link={chatLink}
                   sessionId={sessionId}
@@ -2325,6 +2574,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                   footer={chatSlots.footer}
                   replies={replies}
                   tail={chatSlots.tail}
+                  sends={sends.length === 0 ? noSends : sendsIn(sends, activeTab.id, sessionId)}
+                  onSent={chatHandlers.sent}
                   notices={notices[sessionId] ?? noNotices}
                   onNotice={chatHandlers.notice}
                   onOpenSession={chatHandlers.openSession}
@@ -2349,19 +2600,31 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       </LogoUpdateProvider>
       </DevicesProvider>
       {zoomBadge}
+      {reconnecting && (
+        <p role="status" data-testid="reconnecting" className="pointer-events-none fixed top-[62px] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-[3px] border border-acc bg-raised px-4 py-2 text-acc2 shadow-(--shadow-float)">
+          <Spinner />
+          Reconnecting
+        </p>
+      )}
       {settings.screenFacts && <ScreenFacts build={String(builds.builds.find((build) => build.current)?.number ?? 'unknown')} />}
       {menu !== null && menuOf(menu).length > 0 && <SessionMenu groups={shownItems(menuOf(menu))} at={menu.at} onClose={() => setMenu(null)} />}
-      <LargeViewHost />
+      <LargeViewHost zoomSpeed={settings.pictureZoomSpeed} />
       {pathMenu !== null && <SessionMenu groups={shownItems(pathItems(pathMenu))} at={pathMenu.at} onClose={() => setPathMenu(null)} />}
       {definitions.view}
       <ExtensionMenu />
       {fileMenu !== null && (
         <SessionMenu
           groups={shownItems(fileMenuGroups(fileMenu, {
-            copyImage: async (file) => ((await bridge()?.copyImage?.(file)) === true ? null : 'The image could not be copied.'),
+            copyImage: async (file) => {
+              const shell = bridge();
+              if (shell?.copyImage === undefined) return (await copyPicture(previewUrl(file))) ? null : 'The image could not be copied.';
+              if (await shell.copyImage(file)) return null;
+              const png = await pngOf(previewUrl(file));
+              return png !== null && (await shell.copyImage(file, png)) ? null : 'The image could not be copied.';
+            },
             saveImage: async (file) => {
               const shell = bridge();
-              if (shell?.saveImage === undefined) return 'Save image needs the Harness window.';
+              if (shell?.saveImage === undefined) return savePicture(previewUrl(file), file), null;
               await shell.saveImage(file);
               return null;
             },
@@ -2371,7 +2634,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             copy: copyText,
             copyFile: (file) => bridge()?.copyFile?.(file) ?? Promise.resolve('Copy needs the Harness window.'),
             show: (file) => pathAction('show-in-explorer', file, null),
-          }))}
+          }, showsKind('path-action') ? null : (awayFrom(devices.state) ?? 'the other PC')))}
           at={fileMenu.at}
           onClose={() => setFileMenu(null)}
         />
@@ -2420,8 +2683,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       {renaming?.dialog === true && (
         <Dialog title="Rename Session" onClose={() => setRenaming(null)}>
           <div className="flex items-center gap-2">
-            <RenameField name={sessions.get(renaming.sessionId)?.name ?? renaming.sessionId.slice(0, 8)} onDone={(name) => finishRename(renaming.sessionId, name)} />
+            <RenameField name={sessions.get(renaming.sessionId)?.name ?? renaming.sessionId.slice(0, 8)} onDone={(name) => finishRename(renaming.sessionId, name)} inDialog />
           </div>
+          <p className="text-[12px] text-faint">Enter saves the name. Esc keeps the old one.</p>
         </Dialog>
       )}
       {moving !== null && sessions.get(moving.sessionId) !== undefined && (
@@ -2465,7 +2729,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           onCancel={() => setCloseAsk(null)}
         />
       )}
+      {tabs !== null && layout !== null && remoteTabs.frames(tabs.tabs, groupsOf(layout).map((group) => group.active), tabs.active)}
       {projectMenu !== null && <SessionMenu label="Project menu" groups={shownItems(projectMenuGroups(projectMenu.project))} at={projectMenu.at} onClose={() => setProjectMenu(null)} />}
+      {merging !== null && <MergeDialog places={peers.devices?.places(merging) ?? []} projects={projects} onMerge={(path) => (peers.devices?.places(merging) ?? []).forEach((place) => post({ type: 'project-join', device: place.device.id, project: place.path, to: 'with', path }))} onClose={() => setMerging(null)} />}
       {groupMenu !== null && <SessionMenu label="Group menu" groups={groupMenuGroups(groupMenu.group, projectGroups, runGroup, setRenamingGroup)} at={groupMenu.at} onClose={() => setGroupMenu(null)} />}
       {projectDialog !== null && (
         <ProjectSettingsDialog
@@ -2481,10 +2747,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           onClose={() => setProjectDialog(null)}
         />
       )}
-      {info !== null && sessions.get(info) !== undefined && <SessionInfo session={sessions.get(info) as ListedSession} now={now} words={infoWords?.sessionId === info ? infoWords.words : null} size={infoSize?.sessionId === info && infoSize.size !== null ? formatSize(infoSize.size) : null} onClose={() => setInfo(null)} />}
+      {info !== null && sessions.get(info) !== undefined && <SessionInfo session={sessions.get(info) as ListedSession} now={now} words={infoWords?.sessionId === info ? infoWords.words : null} size={infoSize?.sessionId === info && infoSize.size !== null ? formatSize(infoSize.size) : null} marks={marks.sessions[info]} onClose={() => setInfo(null)} />}
     </KeyMap>
     </GlyphWaterLook>
     </SnippetContext>
+    </BarChoicesContext>
     </SpellCheck>
     </CompactContext>
     </ModelChipsContext>

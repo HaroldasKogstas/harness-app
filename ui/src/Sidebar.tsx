@@ -1,8 +1,10 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RenameField } from './RenameField.tsx';
 import type { ProjectGroupAction } from '@harness/protocol';
-import type { Elsewhere, KeepGoingView, ListedSession, MarksView, Origin, ProjectGroup, ProjectView, SessionMarks, SessionState } from '@harness/protocol/sessions';
+import { showsRunning, type Elsewhere, type KeepGoingView, type ListedSession, type MarksView, type ProjectGroup, type ProjectView, type SessionMarks, type SessionState } from '@harness/protocol/sessions';
 import { defaultSettings, flairOn, type PageSettings } from '@harness/protocol/settings';
+import { ago, day, fullTime, stamp } from '@harness/protocol/when';
+import { programName } from './ElsewhereBanner.tsx';
 import { GroupHeader } from './GroupHeader.tsx';
 import { Icon } from './icons.tsx';
 import { KeepGoingMark } from './KeepGoingMark.tsx';
@@ -10,12 +12,11 @@ import { KeepWarmMark } from './KeepWarmMark.tsx';
 import type { KeepWarmView } from '@harness/protocol/keep-warm';
 import { useKeyPart } from './keys.tsx';
 import { isLive, StateDot } from './StateDot.tsx';
-import { compareSessions, deviceSections, dropOrder, filterByState, filterSessions, filterText, projectName, projectSections, rowName, stateKinds, type ProjectSections, type SessionKeys } from './sidebarView.ts';
+import { compareSessions, deviceSections, dropOrder, filterByState, filterSessions, filterWords, originNames, projectName, projectSections, rowName, stateKinds, twinFolders, wordRanges, type ProjectSections, type SessionKeys } from './sidebarView.ts';
 import { DeviceIcon } from './devices/icons.tsx';
-import { deviceRank, type RowDevice, type SidebarDevices } from './devices/sidebar.ts';
+import { deviceRank, offWhy, type PeerPlace, type RowDevice, type SidebarDevices } from './devices/sidebar.ts';
+import { useActiveRow } from './activeRow.ts';
 import { Wait } from './Wait.tsx';
-
-const minute = 60_000;
 
 export type SidebarView = Pick<PageSettings, 'grouping' | 'sessionSort' | 'projectSort' | 'flairs' | 'sessionsPerProject' | 'showArchived' | 'filterMode' | 'filterActive' | 'filterUnread'>;
 
@@ -31,8 +32,6 @@ const noElsewhere: Readonly<Record<string, Elsewhere>> = {};
 
 const noMark: SessionMarks = { pinned: false, unimportant: false, archived: false };
 
-const originNames: Record<Origin, string> = { app: 'App', cli: 'CLI', rider: 'Rider', harness: 'Harness' };
-
 type FlairView = { name: string; text: string; harness?: boolean };
 
 const lastPart = (folder: string): string => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
@@ -44,31 +43,28 @@ function flairsOf(session: ListedSession, view: SidebarView, flat: boolean, arch
     ...(on('origin') ? [{ name: 'origin', text: originNames[session.origin], harness: session.origin === 'harness' }] : []),
     ...((on('project') && flat) || archived ? [{ name: 'project', text: session.project?.name ?? 'No Project' }] : []),
     ...(on('device') && device !== '' && (device ?? session.device) !== null ? [{ name: 'device', text: device ?? session.device ?? '' }] : []),
-    ...(on('created') && session.created !== null ? [{ name: 'created', text: new Date(session.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }] : []),
+    ...(on('created') && session.created !== null ? [{ name: 'created', text: day(session.created) }] : []),
     ...(on('imported') && session.imported != null ? [{ name: 'imported', text: 'Imported' }] : []),
   ];
 }
 
 function marked(name: string, text: string): ReactNode {
-  const at = text === '' ? -1 : name.toLowerCase().indexOf(text);
-  if (at === -1) return name;
+  const ranges = wordRanges(name, filterWords(text));
+  if (ranges.length === 0) return name;
   return (
     <>
-      {name.slice(0, at)}
-      <mark className="match">{name.slice(at, at + text.length)}</mark>
-      {name.slice(at + text.length)}
+      {ranges.map(([from, to], index) => (
+        <Fragment key={from}>
+          {name.slice(ranges[index - 1]?.[1] ?? 0, from)}
+          <mark className="match">{name.slice(from, to)}</mark>
+        </Fragment>
+      ))}
+      {name.slice(ranges.at(-1)?.[1])}
     </>
   );
 }
 
-export function formatAgo(time: number, now: number): string {
-  const minutes = Math.floor((now - time) / minute);
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
-  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
-  return `${Math.floor(minutes / (7 * 24 * 60))}w`;
-}
+export const formatAgo = (time: number, now: number): string => ago(time, now);
 
 type Props = {
   sessions: readonly ListedSession[];
@@ -107,7 +103,7 @@ type Props = {
   devices?: SidebarDevices;
 };
 
-type Group = { path: string; name: string; sessions: ListedSession[]; newest: number; flat: boolean; device?: RowDevice };
+type Group = { path: string; name: string; near?: string; sessions: ListedSession[]; newest: number; flat: boolean; device?: RowDevice };
 
 export const nestKey = (sessionId: string): string => `nest:${sessionId}`;
 
@@ -139,6 +135,7 @@ function familiesOf(sessions: readonly ListedSession[]): Map<string, ListedSessi
 type Module = {
   key: string;
   name: string;
+  near?: string;
   path: string | null;
   count: number;
   rows: ListedSession[];
@@ -147,9 +144,12 @@ type Module = {
   less: boolean;
   dim: boolean;
   flat: boolean;
+  open?: boolean;
+  urgent?: SessionState | undefined;
   pinnedProject: boolean;
   device?: RowDevice;
-  remote?: RowDevice | null;
+  remote?: readonly PeerPlace[];
+  hover?: string;
 };
 
 function useStableKeys(sessions: readonly ListedSession[], states: Props['states']): SessionKeys {
@@ -184,8 +184,17 @@ function groupsOf(sessions: readonly ListedSession[], view: SidebarView, project
     group.newest = Math.max(group.newest, session.lastActivity ?? session.created ?? 0);
     groups.set(path, group);
   }
+  for (const [path, near] of twinFolders([...groups.values()])) {
+    const group = groups.get(path);
+    if (group !== undefined && path !== '') group.near = near;
+  }
   return projectSections([...groups.values()], view.projectSort, projectViews, projectGroups, marks.projects);
 }
+
+export const urgentOf = (sessions: readonly ListedSession[], states: Props['states']): SessionState | undefined => {
+  const live = sessions.map((session) => states[session.sessionId]).filter((state) => isLive(state));
+  return live.find((state) => state?.state === 'needs-you') ?? live.find((state) => showsRunning(state)) ?? live[0];
+};
 
 function Divider({ label, drop, over, onOver, onLeave, onDrop }: { label: string; drop: boolean; over: boolean; onOver(): void; onLeave(): void; onDrop(): void }) {
   return (
@@ -210,7 +219,7 @@ function Divider({ label, drop, over, onOver, onLeave, onDrop }: { label: string
   );
 }
 
-function Header({ name, title, count, open, dim, pinned = false, icon, note, onClick, onContextMenu, onNew, newLabel = 'New Session here', drag }: { name: ReactNode; title?: string; count: number; open: boolean; dim: boolean; pinned?: boolean; icon?: ReactNode; note?: ReactNode; onClick(): void; onContextMenu?(at: { x: number; y: number }): void; onNew?(): void; newLabel?: string; drag?: { start(): void; end(): void } }) {
+function Header({ name, near, urgent, title, hover = title, count, open, dim, pinned = false, icon, note, onClick, onContextMenu, onNew, newLabel = 'New Session here', drag }: { name: ReactNode; near?: string | undefined; urgent?: SessionState | undefined; title?: string; hover?: string; count: number; open: boolean; dim: boolean; pinned?: boolean; icon?: ReactNode; note?: ReactNode; onClick(): void; onContextMenu?(at: { x: number; y: number }): void; onNew?(): void; newLabel?: string; drag?: { start(): void; end(): void } }) {
   return (
     <div className="flex items-center">
       <button
@@ -223,6 +232,9 @@ function Header({ name, title, count, open, dim, pinned = false, icon, note, onC
           drag?.start();
         }}
         onDragEnd={() => drag?.end()}
+        onMouseDown={(event) => {
+          if (event.button === 2) event.preventDefault();
+        }}
         onClick={onClick}
         onContextMenu={(event) => {
           if (onContextMenu === undefined) return;
@@ -236,9 +248,11 @@ function Header({ name, title, count, open, dim, pinned = false, icon, note, onC
             <Icon name="folder" className="size-3" />
           </span>
         )}
-        <span title={title} className={`min-w-0 flex-1 truncate ${dim ? 'text-faint' : open ? '' : 'text-muted'}`}>
+        <span title={hover} className={`min-w-0 flex-1 truncate ${dim ? 'text-faint' : open ? '' : 'text-muted'}`}>
           {name}
+          {near !== undefined && <span className="ml-2 font-mono text-[11px] text-faint">{near}</span>}
         </span>
+        {urgent !== undefined && <StateDot state={urgent} tasks={false} />}
         {note}
         {pinned && (
           <span data-testid="project-pin" title="Pinned Project" className="flex-none text-acc">
@@ -301,7 +315,14 @@ type RowProps = {
 const SessionRow = memo(function SessionRow({ session, state, view, now, active, otherTab, selected, editing, terminal, lock, flat, archived, dim, pin, pinDrag, inNest, mark, keepGoing, keepWarm, actions, device, remote, deviceName }: RowProps) {
   const flairs = flairsOf(session, view, flat, archived, deviceName);
   const offline = remote && device !== null && !device.online;
-  const hint = `${session.longName ?? rowName(session)}${remote && device !== null ? ` · on ${device.name}${offline ? ' · offline' : ''}` : ''}`;
+  const limit = state?.limitWait === undefined ? [] : [`Waits for the ${state.limitName ?? 'Limit'}, which resets at ${stamp(state.limitWait)}`];
+  const facts = [...limit, ...flairs.filter((flair) => flair.name !== 'device' || !remote).map((flair) => flair.text)];
+  const hint = `${session.longName ?? rowName(session)}${remote && device !== null ? ` · on ${device.name}${offline ? ' · offline' : ''}` : ''}${facts.length === 0 ? '' : `\n${facts.join(' · ')}`}`;
+  const flairView = (flair: FlairView): ReactNode => (
+    <span key={flair.name} data-testid={`flair-${flair.name}`} title={flair.text} className={`flair flair-${flair.name} ${flair.harness === true ? 'flair-harness' : ''}`}>
+      <span>{flair.text}</span>
+    </span>
+  );
   return (
     <div
       role="option"
@@ -362,24 +383,26 @@ const SessionRow = memo(function SessionRow({ session, state, view, now, active,
       {editing ? (
         <RenameField name={rowName(session)} onDone={(name) => actions.rename(session.sessionId, name)} />
       ) : (
-        <span data-testid="row-name" title={hint} className="min-w-0 flex-[1_1_auto] truncate">
+        <span data-testid="row-name" title={hint} className="min-w-0 flex-[0_1_auto] truncate">
           {marked(rowName(session), mark)}
         </span>
       )}
       <KeepGoingMark view={keepGoing} />
       <KeepWarmMark view={keepWarm} />
-      {flairs.map((flair) => (
-        <span key={flair.name} data-testid={`flair-${flair.name}`} title={flair.text} className={`flair flair-${flair.name} ${flair.harness === true ? 'flair-harness' : ''}`}>
-          {flair.text}
+      {!editing && (
+        <span className="flair-room">
+          <span />
+          {flairs.filter((flair) => flair.name !== 'project').map(flairView)}
         </span>
-      ))}
+      )}
+      {flairs.filter((flair) => flair.name === 'project').map(flairView)}
       {otherTab && (
         <span data-testid="tab-icon" title="Open in another Tab" className="flex-none text-faint">
           <Icon name="tab" className="size-3" />
         </span>
       )}
       {session.lastActivity !== null && flairOn(view, 'activity') && (
-        <span data-testid="row-ago" className="w-7 flex-none text-right font-mono text-[11px] text-faint">
+        <span data-testid="row-ago" title={`Last activity: ${fullTime(session.lastActivity)}`} className="w-7 flex-none text-right font-mono text-[11px] text-faint">
           {formatAgo(session.lastActivity, now)}
         </span>
       )}
@@ -425,7 +448,7 @@ export function Sidebar({
 }: Props) {
   const stableKeys = useStableKeys(sessions, states);
   const keys: SessionKeys = { ...stableKeys, device: (session) => deviceRank(devices, session.sessionId) };
-  const wanted = filterText(filter);
+  const wanted = filter.trim();
   const stateOn = sidebarView.filterActive || sidebarView.filterUnread;
   const filtering = wanted !== '' || stateOn;
   const sessionMark = sidebarView.filterMode === 'projects' ? '' : wanted;
@@ -445,6 +468,7 @@ export function Sidebar({
   const [draggedGroup, setDraggedGroup] = useState<string | null>(null);
   const [dropOver, setDropOver] = useState<string | null>(null);
   const pressed = useRef(false);
+  const keptRow = useRef<string | null>(null);
   const latest = useRef({ onOpen, onMenu, onRename, dropPin: (_target: string): void => {} });
   const limit = sidebarView.sessionsPerProject === 'all' ? Infinity : sidebarView.sessionsPerProject;
   const compare = compareSessions(sidebarView.sessionSort, keys);
@@ -452,12 +476,19 @@ export function Sidebar({
   const always = (session: ListedSession): boolean => isLive(states[session.sessionId]) || held.has(session.sessionId);
   const nested = new Map<string, ListedSession[]>();
   const alwaysFamily = (session: ListedSession): boolean => [session, ...(nested.get(session.sessionId) ?? [])].some(always);
-  const nestOpen = (session: ListedSession): boolean => (nested.get(session.sessionId) ?? []).length > 0 && (filtering || projectViews[nestKey(session.sessionId)]?.fold === true || (nested.get(session.sessionId) ?? []).some(always));
+  const nestOpen = (session: ListedSession): boolean => filtering || projectViews[nestKey(session.sessionId)]?.fold === true;
+  const nestRows = (session: ListedSession): ListedSession[] => (nested.get(session.sessionId) ?? []).filter((member) => nestOpen(session) || always(member));
   const archived = listed.filter((session) => markOf(session).archived);
   const pinned = listed.filter((session) => markOf(session).pinned && !markOf(session).archived).sort((a, b) => (markOf(a).position ?? Infinity) - (markOf(b).position ?? Infinity) || compare(a, b));
   const rest = listed.filter((session) => !markOf(session).pinned && !markOf(session).archived);
   const sections = groupsOf(rest, sidebarView, projectViews, projectGroups, marks, devices);
   const remoteOf = (session: ListedSession): RowDevice | null => devices?.of(session.sessionId) ?? null;
+  const placeFacts = (path: string): Pick<Module, 'remote' | 'hover'> => {
+    const places = devices?.places(path) ?? [];
+    if (places.length === 0) return {};
+    const away = devices?.away(path) === true;
+    return { ...(away ? { remote: places } : {}), hover: [...(away ? [] : [path]), ...places.map((place) => `${place.path} on ${place.device.name}`)].join('\n') };
+  };
   const toModule = (group: Group): Module => {
     const view = projectViews[group.path] ?? { collapsed: false, more: false };
     const projectMarks = marks.projects[group.path];
@@ -479,6 +510,7 @@ export function Sidebar({
     return {
       key: `project:${group.path}`,
       name: group.name,
+      ...(group.near === undefined ? {} : { near: group.near }),
       path: group.flat ? null : group.path,
       count: group.sessions.length,
       rows: open ? shown : [],
@@ -487,9 +519,11 @@ export function Sidebar({
       less: open && !filtering && !group.flat && view.more && important.length > limit,
       dim: dimProject || (group.device !== undefined && !group.device.online),
       flat: group.flat,
+      open,
+      urgent: open ? undefined : urgentOf(group.sessions, states),
       pinnedProject: projectMarks?.pinned === true,
       ...(group.device === undefined ? {} : { device: group.device }),
-      remote: group.device === undefined && !group.flat && group.sessions.length > 0 && group.sessions.every((session) => remoteOf(session) !== null) ? remoteOf(group.sessions[0] as ListedSession) : null,
+      ...(group.device !== undefined || group.flat ? {} : placeFacts(group.path)),
     };
   };
   const pinnedProjects = sections.pinned.map(toModule);
@@ -497,7 +531,8 @@ export function Sidebar({
   const groupOpen = (group: ProjectGroup): boolean => filtering || !group.folded;
   const restModules = sections.rest.map(toModule).filter((module) => module.count > 0);
   const projectModules: Module[] = [...pinnedProjects, ...grouped.flatMap(({ group, modules }) => (groupOpen(group) ? modules : [])), ...restModules];
-  const foldShown = (module: Module): boolean => module.fold.length > 0 && (filtering || projectViews[module.path ?? noGroupingKey]?.fold === true || module.fold.some(alwaysFamily));
+  const foldOpen = (module: Module): boolean => filtering || projectViews[module.path ?? noGroupingKey]?.fold === true;
+  const foldRows = (module: Module): ListedSession[] => (foldOpen(module) ? module.fold : module.fold.filter(alwaysFamily));
   const pinnedModule: Module[] = pinned.length === 0 ? [] : [{ key: 'pinned', name: 'Pinned', path: null, count: pinned.length, rows: pinned, fold: [], hidden: 0, less: false, dim: false, flat: true, pinnedProject: false }];
   const archivedModule: Module[] =
     sidebarView.showArchived && archived.length > 0
@@ -554,7 +589,7 @@ export function Sidebar({
     }),
     [],
   );
-  const rowsOfModule = (module: Module): ListedSession[] => [...module.rows, ...(foldShown(module) ? module.fold : [])].flatMap((root) => [root, ...(nestOpen(root) ? (nested.get(root.sessionId) ?? []) : [])]);
+  const rowsOfModule = (module: Module): ListedSession[] => [...module.rows, ...foldRows(module)].flatMap((root) => [root, ...nestRows(root)]);
   const visible = modules.flatMap((module) => rowsOfModule(module).map((row) => row.sessionId));
   const box = useRef<HTMLDivElement | null>(null);
   const move = (by: number): void => {
@@ -576,7 +611,14 @@ export function Sidebar({
     if (sessionId !== null) box.current?.querySelector(`[data-session="${sessionId}"]`)?.scrollIntoView?.({ block: 'nearest' });
   };
   useEffect(() => showRow(selected), [selected]);
-  useEffect(() => showRow(activeSessionId), [activeSessionId]);
+  useActiveRow(box, activeSessionId);
+  const shrunk = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const path = shrunk.current;
+    if (path === null || projectViews[path]?.more === true) return;
+    shrunk.current = null;
+    [...(box.current?.querySelectorAll<HTMLElement>('section[data-path]') ?? [])].find((section) => section.dataset['path'] === path)?.scrollIntoView?.({ block: 'nearest' });
+  }, [projectViews]);
   const part = useKeyPart('Sidebar', {
     'sidebar.up': () => move(-1),
     'sidebar.down': () => move(1),
@@ -587,11 +629,16 @@ export function Sidebar({
     'sidebar.open': () => (selected === null ? false : onOpen(selected, false)),
     'sidebar.open-new-tab': () => (selected === null ? false : onOpen(selected, true)),
     'sidebar.leave': () => onLeave(),
-    'sidebar.rename': () => (selected === null ? false : onEdit(selected)),
+    'sidebar.rename': () => {
+      if (selected === null) return false;
+      keptRow.current = selected;
+      onEdit(selected);
+    },
     'session.markRead': () => (selected === null || onMarkRead === undefined ? false : onMarkRead(selected)),
     'sidebar.menu': () => {
       if (selected === null) return false;
-      const rect = document.querySelector(`[data-session="${selected}"]`)?.getBoundingClientRect();
+      const rect = box.current?.querySelector(`[data-session="${selected}"]`)?.getBoundingClientRect();
+      keptRow.current = selected;
       onMenu(selected, { x: rect?.left ?? 0, y: rect?.bottom ?? 0 });
     },
   });
@@ -614,8 +661,8 @@ export function Sidebar({
         selected={session.sessionId === selected}
         editing={editing === session.sessionId}
         terminal={inTerminal.has(session.sessionId)}
-        lock={away === undefined ? null : originNames[away.program]}
-        flat={module.flat && module.key === 'project:'}
+        lock={away === undefined ? null : `Open in ${programName(away)}`}
+        flat={module.device !== undefined || (module.flat && module.key === 'project:')}
         archived={module.key === 'archived'}
         dim={module.dim || markOf(session).unimportant || (remote !== null && !remote.online)}
         pin={pin}
@@ -641,10 +688,10 @@ export function Sidebar({
     return (
       <Fragment key={session.sessionId}>
         {row(session, module)}
-        <button type="button" tabIndex={-1} aria-expanded={open} onClick={() => onProjectView(nestKey(session.sessionId), { fold: projectViews[nestKey(session.sessionId)]?.fold !== true })} className={small}>
+        <button type="button" tabIndex={-1} aria-expanded={open} disabled={filtering} onClick={() => onProjectView(nestKey(session.sessionId), { fold: projectViews[nestKey(session.sessionId)]?.fold !== true })} className={small}>
           {open ? '▾' : '▸'} {members.length} nested
         </button>
-        {open && members.map((member) => row(member, module, true))}
+        {nestRows(session).map((member) => row(member, module, true))}
       </Fragment>
     );
   };
@@ -652,14 +699,15 @@ export function Sidebar({
   const moduleView = (module: Module) => {
     const path = module.path;
     const view = projectViews[path ?? noGroupingKey] ?? { collapsed: false, more: false };
-    const showFold = foldShown(module);
-    const remote = module.remote ?? null;
-    const local = module.device === undefined && remote === null;
+    const remote = module.remote;
+    const local = module.device === undefined && remote === undefined;
+    const newOn = remote?.find((place) => offWhy(place.device) === undefined);
     return (
       <section
         key={module.key}
         role="region"
         aria-label={module.name}
+        data-path={path ?? undefined}
         data-pinned-project={module.pinnedProject || undefined}
         onDragOver={(event) => {
           if (dragged !== null && path !== null && path !== '' && local) {
@@ -687,7 +735,7 @@ export function Sidebar({
           if (local) dropProject(path);
           endDrag();
         }}
-        className={`pane relative flex-none px-1.5 pb-1.5 ${module.flat && module.key === 'project:' ? 'pt-1.5' : 'pt-0.5'}`}
+        className={`pane relative flex-none overflow-clip px-1.5 pb-1.5 ${module.flat && module.key === 'project:' ? 'pt-1.5' : 'pt-0.5'}`}
       >
         {moveOver === path && path !== null && <div data-testid="move-drop" className="pointer-events-none absolute inset-0 z-10 rounded-[3px] border border-acc bg-acc/15" />}
         {path !== null && dropLine(path) !== null && <div data-testid="drop-line" className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-acc ${dropLine(path) === 'top' ? 'top-0' : 'bottom-0'}`} />}
@@ -698,16 +746,19 @@ export function Sidebar({
             <Header
               name={marked(module.name, projectMark)}
               title={path}
+              {...(module.hover === undefined ? {} : { hover: module.hover })}
               count={module.count}
-              open={module.rows.length > 0 || module.fold.length > 0}
+              open={module.open === true}
+              near={module.near}
+              urgent={module.urgent}
               dim={module.dim}
               pinned={module.pinnedProject}
               {...(module.device === undefined ? {} : { icon: <DeviceIcon icon={module.device.icon} color={module.device.color} kind={module.device.kind} seed={module.device.id} size={22} tile offline={!module.device.online} />, note: <DeviceNote device={module.device} /> })}
-              {...(module.remote == null ? {} : { note: <DeviceIcon icon={module.remote.icon} color={module.remote.color} kind={module.remote.kind} seed={module.remote.id} size={13} offline={!module.remote.online} label={`On ${module.remote.name}`} /> })}
-              onClick={() => onProjectView(path, module.dim && module.device === undefined ? { opened: view.opened !== true } : { collapsed: !view.collapsed })}
-              {...(onProjectMenu === undefined || path === '' || !local ? {} : { onContextMenu: (at: { x: number; y: number }) => onProjectMenu(path, at) })}
+              {...(remote === undefined ? {} : { note: [...new Set(remote.map((place) => place.device))].map((device) => <DeviceIcon key={device.id} icon={device.icon} color={device.color} kind={device.kind} seed={device.id} size={13} offline={!device.online} label={`On ${device.name}`} />) })}
+              onClick={() => !filtering && onProjectView(path, module.dim && module.device === undefined ? { opened: view.opened !== true } : { collapsed: !view.collapsed })}
+              {...(onProjectMenu === undefined || path === '' || module.device !== undefined ? {} : { onContextMenu: (at: { x: number; y: number }) => onProjectMenu(path, at) })}
               {...(onNewSessionHere === undefined || path === '' || !local ? {} : { onNew: () => onNewSessionHere(path) })}
-              {...(onNewSessionOn === undefined || path === '' || remote === null || !remote.online ? {} : { onNew: () => onNewSessionOn(remote.id, path), newLabel: `New Session on ${remote.name}` })}
+              {...(onNewSessionOn === undefined || path === '' || newOn === undefined ? {} : { onNew: () => onNewSessionOn(newOn.device.id, newOn.path), newLabel: `New Session on ${newOn.device.name}` })}
               {...(filtering || !local ? {} : { drag: { start: () => setDragged(path), end: endDrag } })}
             />
           )
@@ -719,16 +770,24 @@ export function Sidebar({
           </button>
         )}
         {module.less && path !== null && (
-          <button type="button" tabIndex={-1} onClick={() => onProjectView(path, { more: false })} className={small}>
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={() => {
+              shrunk.current = path;
+              onProjectView(path, { more: false });
+            }}
+            className={`${small} sticky bottom-0 z-[1] -mx-1.5 block w-[calc(100%+12px)] bg-glass pr-[15px] pb-1 pl-[33px] after:absolute after:inset-x-0 after:top-[calc(100%-2px)] after:h-3 after:bg-glass`}
+          >
             Show less
           </button>
         )}
         {module.fold.length > 0 && (
-          <button type="button" tabIndex={-1} aria-expanded={showFold} onClick={() => onProjectView(path ?? noGroupingKey, { fold: !(view.fold === true) })} className={small}>
-            {module.fold.length} unimportant
+          <button type="button" tabIndex={-1} aria-expanded={foldOpen(module)} disabled={filtering} onClick={() => onProjectView(path ?? noGroupingKey, { fold: !(view.fold === true) })} className={small}>
+            {foldOpen(module) ? '▾' : '▸'} {module.fold.length} unimportant
           </button>
         )}
-        {showFold && module.fold.map((session) => family(session, module))}
+        {foldRows(module).map((session) => family(session, module))}
       </section>
     );
   };
@@ -750,7 +809,9 @@ export function Sidebar({
           setTimeout(() => (back instanceof HTMLElement ? back.focus() : list.blur()));
           return;
         }
-        setSelected(activeSessionId !== null && visible.includes(activeSessionId) ? activeSessionId : (visible[0] ?? null));
+        const kept = keptRow.current;
+        keptRow.current = null;
+        setSelected(kept !== null && visible.includes(kept) ? kept : wanted === '' && activeSessionId !== null && visible.includes(activeSessionId) ? activeSessionId : (visible[0] ?? null));
       }}
       onBlur={() => setSelected(null)}
       className="flex flex-col gap-2 outline-none"
@@ -764,11 +825,12 @@ export function Sidebar({
             group={group}
             count={members.length}
             open={groupOpen(group)}
+            urgent={groupOpen(group) ? undefined : urgentOf(rest.filter((session) => projectViews[session.project?.path ?? '']?.group === group.id), states)}
             renaming={renamingGroup === group.id}
             over={dropOver === `group:${group.id}`}
             drop={!filtering && (dragged !== null || (draggedGroup !== null && draggedGroup !== group.id))}
             line={draggedGroup !== null && draggedGroup !== group.id && dropOver === `group:${group.id}` ? (projectGroups.findIndex((item) => item.id === draggedGroup) < projectGroups.findIndex((item) => item.id === group.id) ? 'bottom' : 'top') : null}
-            onFold={() => onGroup({ do: 'fold', id: group.id, folded: !group.folded })}
+            onFold={() => !filtering && onGroup({ do: 'fold', id: group.id, folded: !group.folded })}
             onMenu={(at) => onGroupMenu?.(group.id, at)}
             onRenamed={(name) => onGroupRenamed(group.id, name)}
             onOver={() => setDropOver(`group:${group.id}`)}
@@ -800,9 +862,10 @@ export function Sidebar({
       {archivedModule.map(moduleView)}
       {filtering && modules.length === 0 && !loading && (
         <p data-testid="filter-empty" className="px-2.5 py-1 text-faint">
-          {stateOn ? `No ${stateKinds(sidebarView.filterActive, sidebarView.filterUnread)} Session matches the filter.` : 'No Session or Project matches the filter.'}
+          {!stateOn ? 'No Session or Project matches the filter.' : wanted === '' ? `No Session is ${stateKinds(sidebarView.filterActive, sidebarView.filterUnread)} now. The funnel button turns this filter off.` : `No ${stateKinds(sidebarView.filterActive, sidebarView.filterUnread)} Session matches the filter.`}
         </p>
       )}
+      {!loading && !filtering && sessions.length === 0 && <p className="px-2.5 py-1 text-faint">No Sessions yet. New Session starts one.</p>}
       {loading && <Wait text="Reading the Session list…" className="px-2.5 py-1" />}
     </div>
   );

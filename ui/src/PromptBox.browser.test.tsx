@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { commands, userEvent } from 'vitest/browser';
@@ -7,6 +8,7 @@ import { directives } from '@harness/protocol/directives';
 import './index.css';
 import { KeyMap } from './keys.tsx';
 import { PromptBox, readDraft, type PromptBoxProps } from './PromptBox.tsx';
+import { PromptRow, type RowMenu } from './PromptRow.tsx';
 
 afterEach(cleanup);
 
@@ -212,7 +214,7 @@ test('/ at the start opens the slash menu, a command matches from the start of i
 test('in the middle of the text, / after a space completes skill names only, and Esc closes the menu', async () => {
   const { box, props } = renderMenuBox();
 
-  await userEvent.keyboard('Use /');
+  await userEvent.keyboard('Use /r');
   expect(options()).toEqual(['/review-code[file]Review the code']);
   await userEvent.keyboard('{Enter}');
   expect(box.textContent).toBe('Use /review-code ');
@@ -508,8 +510,8 @@ function renderSearchBox(draft: Draft, stash: PromptBoxProps['stash'] = null) {
   return { box: screen.getByRole('textbox', { name: 'Prompt' }), props, rerender };
 }
 
-const searchRows = (): string[] => screen.getAllByRole('option').map((option) => option.textContent ?? '');
-const chosen = (): string => screen.getAllByRole('option').find((option) => option.getAttribute('aria-selected') === 'true')?.textContent ?? '';
+const searchRows = (): string[] => screen.getAllByRole('option').map((option) => (option.textContent ?? '').replace(/\d+w$/, ''));
+const chosen = (): string => screen.getAllByRole('option').find((option) => option.getAttribute('aria-selected') === 'true')?.textContent?.replace(/\d+w$/, '') ?? '';
 const pressed = (): string => screen.getAllByRole('button').find((button) => button.getAttribute('aria-pressed') === 'true')?.textContent ?? '';
 
 test('Ctrl+R opens the search list at all Projects with the Draft at the bottom, typing filters, Ctrl+S cycles the scope, Up and Down move, Esc closes, and Enter puts the Prompt in the box without a send', async () => {
@@ -640,6 +642,48 @@ test('Tab in the value list takes the value and keeps the caret on the line of t
   expect(options()).toEqual([]);
   await userEvent.keyboard('{Enter}');
   expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['/harness:overseer opus medium \nFix the build']);
+});
+
+test('a menu stays with the word that opened it: it closes when the caret leaves the word, a caret move opens none, and an undo closes it', async () => {
+  const props: PromptBoxProps = { draft: { parts: [{ kind: 'text', text: 'Fix the build\n' }], cursor: 14 }, onSend: vi.fn(), onSave: vi.fn(), commands: [{ name: 'team:lead', description: '', argumentHint: '[subagent model]', skill: true }] };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  const list = (): HTMLElement | null => screen.queryByRole('listbox');
+
+  await userEvent.keyboard('/team:lead ');
+  expect(list()?.getAttribute('aria-label')).toBe('subagent model');
+  await userEvent.keyboard('{ArrowLeft}');
+  await expect.poll(list).toBeNull();
+  await userEvent.keyboard('{ArrowRight}');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(list()).toBeNull();
+
+  await userEvent.keyboard('s');
+  expect(list()).not.toBeNull();
+  document.getSelection()?.collapse(box.firstChild, 3);
+  await expect.poll(list).toBeNull();
+  await userEvent.keyboard('{Control>}{End}{/Control}{Backspace}{Backspace} ');
+  expect(list()).not.toBeNull();
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(list()).toBeNull();
+});
+
+test('Enter sends when nobody touched the open value list, and takes the value after an arrow key', async () => {
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), commands: [{ name: 'team:lead', description: '', argumentHint: '[subagent model]', skill: true }] };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} />
+    </KeyMap>,
+  );
+
+  await userEvent.keyboard('/team:lead {Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['/team:lead ']);
+  await userEvent.keyboard('/team:lead {ArrowDown}{Enter}{Enter}');
+  expect(sent(props).map((draft) => draftText(draft.parts))).toEqual(['/team:lead ', '/team:lead sonnet ']);
 });
 
 test('Down in a long slash menu or @ list keeps the selected row in sight', async () => {
@@ -991,7 +1035,7 @@ test('the Prompt box has the neutral border and no glow with no caret in it, a b
   await vi.waitFor(() => expect(look()).toEqual({ border: 'rgb(58, 58, 56)', edge: false, glow: '0', moving: [] }));
   await userEvent.keyboard('Hi');
   expect(look().moving).toContain('impulse');
-  expect(document.getAnimations().filter((animation) => animation instanceof CSSAnimation).every((animation) => (animation.effect as KeyframeEffect).getKeyframes().every((frame) => Object.keys(frame).every((key) => ['offset', 'computedOffset', 'easing', 'composite', 'opacity', '--prompt-sweep'].includes(key))))).toBe(true);
+  expect(document.getAnimations().filter((animation) => animation instanceof CSSAnimation).every((animation) => (animation.effect as KeyframeEffect).getKeyframes().every((frame) => Object.keys(frame).every((key) => ['offset', 'computedOffset', 'easing', 'composite', 'opacity', 'rotate'].includes(key))))).toBe(true);
   await vi.waitFor(() => expect(look()).toMatchObject({ border: 'rgba(0, 0, 0, 0)', edge: true, moving: ['prompt-breathe', 'prompt-sweep'] }), { timeout: 3000 });
   expect(frame.getBoundingClientRect().width).toBe(width);
 
@@ -1151,4 +1195,40 @@ test('a Draft that comes from the engine server while you browse the history, su
   await userEvent.keyboard('{Control>}{End}{/Control}{ArrowDown}!');
   expect(box.textContent).toBe('Queued one\nMy draft!');
   await vi.waitFor(() => expect(draftText(vi.mocked(props.onSave).mock.calls.at(-1)?.[0].parts ?? [])).toBe('Queued one\nMy draft!'));
+});
+
+test('a chip menu works with the arrow keys and Enter, and a typed letter closes it and goes into the box at the caret', async () => {
+  const picked = vi.fn();
+  const values = { permissionMode: 'default', model: 'opus', effort: 'high' };
+  const draft: Draft = { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 3 };
+  function Box() {
+    const [open, setOpen] = useState<RowMenu | null>(null);
+    return (
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PromptBox draft={draft} onSend={vi.fn()} onSave={vi.fn()} row={<PromptRow values={values} defaults={values} open={open} onOpen={setOpen} onChange={picked} />} />
+      </KeyMap>
+    );
+  }
+  render(<Box />);
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+  await userEvent.click(screen.getByRole('button', { name: 'Effort: high' }));
+  await userEvent.keyboard('{ArrowUp}{Enter}');
+  expect(picked).toHaveBeenCalledWith({ effort: 'medium' });
+  expect([screen.queryByRole('listbox'), document.activeElement]).toEqual([null, box]);
+  await userEvent.click(screen.getByRole('button', { name: 'Effort: high' }));
+  await userEvent.keyboard('es');
+  expect([screen.queryByRole('listbox'), box.textContent]).toEqual([null, 'Fixes the build']);
+});
+
+test('the box gets its caret back at the place where it was, after a click on another place', async () => {
+  const { box } = renderBox({ parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 13 });
+  const away = document.createElement('p');
+  away.textContent = 'A reply';
+  document.body.append(away);
+  onTestFinished(() => away.remove());
+  await userEvent.click(away);
+  expect(document.activeElement).not.toBe(box);
+  box.focus();
+  await userEvent.keyboard('!');
+  expect(box.textContent).toBe('Fix the build!');
 });

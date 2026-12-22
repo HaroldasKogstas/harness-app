@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { commitDate } from '../CommitList.tsx';
 import type { GitUi } from '../Page.tsx';
-import { ageOf } from './views.ts';
+import { ageOf, useFileViews } from './views.ts';
 
 const steps = [0, 1, 2, 3, 4, 5, 6, 7].map((step) => step / 7);
 
@@ -50,7 +50,7 @@ export function ViewHeader({ title, path, children, onClose }: { title: string; 
       <span className="flex-1" />
       {children}
       <button type="button" onClick={onClose} className="btn btn-secondary h-7 flex-none">
-        Close
+        {useFileViews().length > 1 ? 'Back' : 'Close'}
       </button>
     </div>
   );

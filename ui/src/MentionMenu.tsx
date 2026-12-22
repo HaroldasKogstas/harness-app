@@ -1,17 +1,14 @@
-import { useEffect, useRef } from 'react';
-import type { Draft, DraftPart } from '@harness/protocol/draft';
+import type { Draft } from '@harness/protocol/draft';
 import type { MentionItem } from '@harness/protocol/mentions';
-import { useRoomAbove } from './float.ts';
+import { PromptMenu } from './PromptMenu.tsx';
+import { filled, unitText } from './units.ts';
 
 export type MentionQuery = { query: string; range: string; from: number };
 
 const shownMost = 50;
-const chipUnit = '\uFFFC';
-
-const unitsOf = (parts: readonly DraftPart[]): string => parts.map((part) => (part.kind === 'text' ? part.text : chipUnit)).join('');
 
 export function mentionQuery(draft: Draft): MentionQuery | null {
-  const before = unitsOf(draft.parts).slice(0, draft.cursor);
+  const before = unitText(draft.parts).slice(0, draft.cursor);
   const found = /(?:^|\s)@(?:"([^"\n#]*)|([^\s"#]*))(#L\d+(?:-\d+)?)?$/.exec(before);
   if (found === null) return null;
   const quoted = found[1] !== undefined;
@@ -20,14 +17,21 @@ export function mentionQuery(draft: Draft): MentionQuery | null {
   return { query, range, from: before.length - query.length - range.length - (quoted ? 2 : 1) };
 }
 
-function score(query: string, label: string): number | null {
-  const text = label.toLowerCase();
-  const wanted = query.toLowerCase();
+const lowered = new WeakMap<readonly MentionItem[], string[]>();
+
+function lowerLabels(items: readonly MentionItem[]): string[] {
+  const known = lowered.get(items);
+  if (known !== undefined) return known;
+  const labels = items.map((item) => item.label.toLowerCase());
+  lowered.set(items, labels);
+  return labels;
+}
+
+function score(wanted: string, text: string): number | null {
   if (wanted === '') return 0;
-  const base = text.replace(/\/$/, '').split('/').at(-1) ?? text;
-  if (base.startsWith(wanted)) return 0;
-  if (base.includes(wanted)) return 1;
-  if (text.includes(wanted)) return 2;
+  const found = text.lastIndexOf(wanted);
+  const base = text.lastIndexOf('/', text.length - 2) + 1;
+  if (found >= 0) return text.startsWith(wanted, base) ? 0 : found >= base ? 1 : 2;
   let at = 0;
   for (const char of wanted) {
     at = text.indexOf(char, at);
@@ -39,78 +43,41 @@ function score(query: string, label: string): number | null {
 
 export function mentionRows(items: readonly MentionItem[], query: MentionQuery | null): MentionItem[] {
   if (query === null) return [];
-  return items
-    .flatMap((item) => {
-      const rank = score(query.query, item.label);
-      return rank === null ? [] : [{ item, rank }];
-    })
+  const labels = lowerLabels(items);
+  const wanted = query.query.toLowerCase();
+  const found: Array<{ item: MentionItem; rank: number }> = [];
+  for (let index = 0; index < items.length; index++) {
+    const rank = score(wanted, labels[index] ?? '');
+    if (rank !== null) found.push({ item: items[index] as MentionItem, rank });
+  }
+  return found
     .sort((a, b) => a.rank - b.rank || a.item.label.length - b.item.label.length)
     .slice(0, shownMost)
     .map(({ item }) => item);
 }
 
-function spliced(parts: readonly DraftPart[], from: number, to: number, insert: string): DraftPart[] {
-  const out: DraftPart[] = [];
-  const push = (part: DraftPart): void => {
-    const last = out.at(-1);
-    if (part.kind === 'text' && last?.kind === 'text') out[out.length - 1] = { kind: 'text', text: last.text + part.text };
-    else if (part.kind !== 'text' || part.text !== '') out.push(part);
-  };
-  let at = 0;
-  let placed = false;
-  for (const part of parts) {
-    if (part.kind === 'text') {
-      push({ kind: 'text', text: part.text.slice(0, Math.max(0, from - at)) });
-      if (!placed && from <= at + part.text.length) {
-        push({ kind: 'text', text: insert });
-        placed = true;
-      }
-      push({ kind: 'text', text: part.text.slice(Math.max(0, to - at)) });
-      at += part.text.length;
-    } else {
-      if (!placed && from <= at) {
-        push({ kind: 'text', text: insert });
-        placed = true;
-      }
-      push(part);
-      at += 1;
-    }
-  }
-  if (!placed) push({ kind: 'text', text: insert });
-  return out;
-}
-
 export function mentioned(draft: Draft, query: MentionQuery, item: MentionItem): Draft {
   const insert = query.range === '' ? item.insert : item.insert.endsWith('"') ? `${item.insert.slice(0, -1)}${query.range}"` : `${item.insert}${query.range}`;
-  return { parts: spliced(draft.parts, query.from, draft.cursor, `${insert} `), cursor: query.from + insert.length + 1 };
+  const rest = /^[^\s"#\uFFFC]+/.exec(unitText(draft.parts).slice(draft.cursor))?.[0] ?? '';
+  const whole = query.range === '' && item.label.toLowerCase().includes(`${query.query}${rest}`.toLowerCase());
+  return filled(draft.parts, query.from, draft.cursor + (whole ? rest.length : 0), insert);
 }
 
-export function MentionMenu({ rows, selected, onPick }: { rows: readonly MentionItem[]; selected: number; onPick(index: number): void }) {
-  const list = useRef<HTMLDivElement>(null);
-  const frame = useRef<HTMLDivElement>(null);
-  useRoomAbove(frame);
-  useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [selected, rows]);
+export function MentionMenu({ rows, selected, soft, onPick, onHover }: { rows: readonly MentionItem[]; selected: number; soft: boolean; onPick(index: number): void; onHover(index: number): void }) {
   return (
-    <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
-      <div ref={list} role="listbox" aria-label="Files and folders" className="min-h-0 overflow-y-auto py-1">
-        {rows.map((row, index) => (
-          <div
-            key={row.insert}
-            role="option"
-            aria-selected={index === selected}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              onPick(index);
-            }}
-            className={`flex items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
-          >
-            <span className="font-mono text-[11px] text-faint">{row.kind === 'folder' ? 'dir' : 'file'}</span>
-            <span className="min-w-0 truncate font-mono text-[12.5px]">{row.label}</span>
-          </div>
-        ))}
-      </div>
-    </div>
+    <PromptMenu
+      label="Files and folders"
+      keys={rows.map((row) => row.insert)}
+      selected={selected}
+      soft={soft}
+      onPick={onPick}
+      onHover={onHover}
+      row={(index) => (
+        <>
+          <span className="font-mono text-[11px] text-faint">{rows[index]?.kind === 'folder' ? 'dir' : 'file'}</span>
+          <span className="min-w-0 truncate font-mono text-[12.5px]">{rows[index]?.label}</span>
+        </>
+      )}
+    />
   );
 }

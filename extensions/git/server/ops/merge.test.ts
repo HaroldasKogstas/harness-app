@@ -50,8 +50,8 @@ test('Continue commits with no editor, keeps the author of a rebase, and refuses
 
 const roots: string[] = [];
 
-afterEach(() => {
-  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+afterEach(async () => {
+  for (const root of roots.splice(0)) await fs.promises.rm(root, { recursive: true, force: true });
 });
 
 function fixture() {

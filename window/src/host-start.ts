@@ -34,25 +34,34 @@ export type HostStart<S> = {
 
 export type HostHung = { hung: number };
 
+const isHung = (answer: unknown): answer is HostHung => typeof answer === 'object' && answer !== null && 'hung' in answer;
+
 export async function connectOrStart<S>(deps: HostStart<S>): Promise<S | HostHung | null> {
   const first = await deps.connect();
   if (first !== null) return first;
   const builds = deps.current();
   if (builds === null) return null;
-  const waitMs = deps.waitMs ?? 15_000;
+  const waitMs = deps.waitMs ?? 5_000;
   const hangMs = deps.hangMs ?? 60_000;
   const stepMs = deps.stepMs ?? 100;
-  const answer = async (pid: number | null): Promise<S | HostHung | null> => {
-    for (let waited = 0; waited < waitMs || (pid !== null && deps.runs(pid) && waited < hangMs); waited += stepMs) {
+  const start = async (build: number): Promise<S | HostHung | null> => {
+    const pid = await deps.start(build);
+    const runs = (): boolean => pid !== null && deps.runs(pid);
+    for (let waited = 0, ended = 0; ended < waitMs && waited < Math.max(hangMs, 3 * waitMs); waited += stepMs) {
       await new Promise((resolve) => setTimeout(resolve, stepMs));
       const socket = await deps.connect();
       if (socket !== null) return socket;
+      if (!runs()) ended += stepMs;
     }
-    return pid !== null && deps.runs(pid) ? { hung: pid } : null;
+    return pid !== null && runs() ? { hung: pid } : null;
   };
-  const started = await answer(await deps.start(builds.current));
-  if (started !== null || builds.lastGood === builds.current) return started;
-  if (deps.sessionEnds?.(builds.current) === true) return null;
-  deps.fallBack(builds.lastGood, builds.current);
-  return answer(await deps.start(builds.lastGood));
+  for (let tries = 0; tries < 2; tries++) {
+    const started = await start(builds.current);
+    if (started !== null) return started;
+    if (deps.sessionEnds?.(builds.current) === true) return null;
+  }
+  if (builds.lastGood === builds.current) return null;
+  const older = await start(builds.lastGood);
+  if (older !== null && !isHung(older)) deps.fallBack(builds.lastGood, builds.current);
+  return older;
 }

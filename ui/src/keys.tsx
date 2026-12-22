@@ -1,8 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { CommandKeys } from '@harness/extension-api';
 import { keyOf, routeInTerminal, type Key, type KeyAction, type KeyContext, type KeyRow } from '@harness/protocol/keys';
+import type { ScrollSection } from '@harness/protocol/scroll-bars';
 import { closeTopPopup } from './popups.ts';
 import { heldKey } from './typeAhead.ts';
+import { notchesOf } from './wheel.ts';
 import { Page } from './Window.tsx';
 
 export type KeyHandlers = Partial<Record<KeyAction, (event: Event) => boolean | void>>;
@@ -10,7 +12,7 @@ export type KeyHandlers = Partial<Record<KeyAction, (event: Event) => boolean | 
 type Part = { context: KeyContext; handlers: { readonly current: KeyHandlers } };
 type Dispatcher = { rows: readonly KeyRow[]; parts: WeakMap<Element, Part>; alone: KeyContext | null };
 
-const wheelStep = 100;
+const wheelStep = 0.99;
 const wheelGapMs = 50;
 
 const DispatcherContext = createContext<Dispatcher | null>(null);
@@ -73,7 +75,7 @@ export function KeyMap({
         return;
       }
       const modal = document.querySelector('[aria-modal="true"]');
-      if (modal !== null && !(event.target instanceof Node && modal.contains(event.target))) return;
+      if (modal !== null && !(event.target instanceof Element && (modal.contains(event.target) || event.target.closest('[role="menu"]') !== null))) return;
       const chain: Part[] = [];
       for (let node = event.target instanceof Element ? event.target : null; node !== null && !node.hasAttribute('data-own-keys'); node = node.parentElement) {
         const part = parts.get(node);
@@ -103,13 +105,14 @@ export function KeyMap({
     let wheelAt = -Infinity;
 
     function wheel(event: WheelEvent): void {
+      if (event.target instanceof Element && event.target.closest('[data-own-wheel]') !== null) return;
       if (!event.ctrlKey) return dispatch(event);
       if (Math.sign(event.deltaY) !== wheelWay) {
         wheelWay = Math.sign(event.deltaY);
         wheelSum = 0;
         wheelAt = -Infinity;
       }
-      wheelSum += event.deltaY;
+      wheelSum += notchesOf(event);
       const now = Date.now();
       if (Math.abs(wheelSum) < wheelStep || now - wheelAt < wheelGapMs) return event.preventDefault();
       wheelSum = 0;
@@ -188,10 +191,14 @@ export function ContextPart({ context, children }: { context: Exclude<KeyContext
   );
 }
 
-export function PagePart({ children, onBack }: { children: ReactNode; onBack?(): void }) {
+const textFields = 'textarea, input:not([type]), input:is([type="text"], [type="search"], [type="number"])';
+
+const keepsEscAsField = (target: Element): boolean => target.matches(textFields) && target.closest('[data-fields-keep-esc]') !== null;
+
+export function PagePart({ children, section, onBack }: { children: ReactNode; section?: ScrollSection | undefined; onBack?(): void }) {
   const searchBox = useRef<SearchBox | null>(null);
   const part = useKeyPart('Pages', {
-    'page.back': (event) => (onBack === undefined || (event.target instanceof Element && event.target.closest('[data-keeps-esc]') !== null) ? false : onBack()),
+    'page.back': (event) => (onBack === undefined || (event.target instanceof Element && (event.target.closest('[data-keeps-esc]') !== null || keepsEscAsField(event.target))) ? false : onBack()),
     'page.search': () => {
       if (searchBox.current === null) return false;
       searchBox.current.focus();
@@ -205,7 +212,7 @@ export function PagePart({ children, onBack }: { children: ReactNode; onBack?():
     [part],
   );
   return (
-    <Page ref={ref} tabIndex={-1}>
+    <Page ref={ref} tabIndex={-1} section={section}>
       <SearchBoxSlot value={searchBox}>{children}</SearchBoxSlot>
     </Page>
   );

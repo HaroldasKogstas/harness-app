@@ -18,8 +18,13 @@ export function rangeOf(choices: Pick<Choices, 'range' | 'from' | 'to'>, now: nu
   if (choices.range === 'month') return { from: new Date(date.getFullYear(), date.getMonth(), 1).getTime(), to: tomorrow };
   if (choices.range === 'year') return { from: new Date(date.getFullYear(), 0, 1).getTime(), to: tomorrow };
   if (choices.range === 'all') return { from: 0, to: tomorrow };
-  const last = new Date(choices.to ?? today);
-  return { from: choices.from ?? today, to: new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1).getTime() };
+  const [first, end] = [choices.from ?? 0, choices.to ?? today].sort((a, b) => a - b);
+  const last = new Date(end ?? today);
+  return { from: first ?? 0, to: new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1).getTime() };
+}
+
+export function customOf(range: { from: number; to: number }, first: number | null): { range: 'custom'; from: number | null; to: number } {
+  return { range: 'custom', from: range.from > 0 ? range.from : first, to: startOfDay(range.to - 1) };
 }
 
 export const dateValue = (time: number | null): string => {

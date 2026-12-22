@@ -1,21 +1,21 @@
 const holdMs = 2000;
 
-type Hold = { keys: KeyboardEvent[]; from: Element | null; timer: number };
+type Hold = { keys: KeyboardEvent[]; from: Element | null; boxes: ReadonlySet<EventTarget>; timer: number };
 
 let hold: Hold | null = null;
 
-const typing = (event: KeyboardEvent): boolean => event.key.length === 1 && !event.metaKey && !event.isComposing && ((!event.ctrlKey && !event.altKey) || event.getModifierState('AltGraph'));
+export const typing = (event: KeyboardEvent): boolean => event.key.length === 1 && !event.metaKey && !event.isComposing && ((!event.ctrlKey && !event.altKey) || event.getModifierState('AltGraph'));
 
-const editable = (element: Element | null): boolean => element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && element.type !== 'checkbox' && element.type !== 'radio') || (element instanceof HTMLElement && element.isContentEditable);
+export const editable = (element: Element | null): boolean => element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && element.type !== 'checkbox' && element.type !== 'radio') || (element instanceof HTMLElement && element.isContentEditable);
 
 function focused(event: FocusEvent): void {
-  if (hold !== null && event.target instanceof Element && event.target !== hold.from && editable(event.target)) releaseSoon();
+  if (hold !== null && event.target instanceof Element && event.target !== hold.from && !hold.boxes.has(event.target) && editable(event.target)) releaseSoon();
 }
 
 export function holdKeys(): void {
   if (hold !== null) clearTimeout(hold.timer);
   else window.addEventListener('focusin', focused, true);
-  hold = { keys: hold?.keys ?? [], from: hold?.from ?? document.activeElement, timer: window.setTimeout(releaseKeys, holdMs) };
+  hold = { keys: hold?.keys ?? [], from: hold?.from ?? document.activeElement, boxes: hold?.boxes ?? new Set(document.querySelectorAll('[aria-label="Prompt"]')), timer: window.setTimeout(releaseKeys, holdMs) };
 }
 
 export function heldKey(event: KeyboardEvent): boolean {

@@ -34,6 +34,7 @@ export function QueueRows({ rows, waitsFor = null, commands = [], onEdit, onSend
           </span>
           <span title={row.text} className="min-w-0 flex-1 truncate text-[13px]">
             <CommandText text={oneLine(row.text)} commands={commands} />
+            {row.files !== undefined && <span data-testid="queue-files" className={`font-mono text-[11px] text-faint ${row.text.trim() === '' ? '' : 'ml-2'}`}>{row.files}</span>}
           </span>
           {waitsFor !== null && <span className="font-mono text-[11px] text-faint">{`waits for ${resetTime(waitsFor, Date.now())}`}</span>}
           <button type="button" onClick={() => onEdit(row.uuid)} className={action}>

@@ -12,9 +12,11 @@ export async function restart(config: HarnessConfig, part: RestartPart): Promise
     socket.on(
       'data',
       createLineSplitter((line) => {
-        if (parseHostLine(line)?.__host !== 'restarting') return;
+        const message = parseHostLine(line);
+        if (message?.__host !== 'restarting') return;
         socket.destroy();
-        resolve(part === 'server' ? 'The engine server restarts. The Engines keep running.' : part === 'window' ? 'The window restarts.' : 'A Full restart waits until no Session is busy. The window shows the busy Sessions.');
+        if (message.asks !== undefined) resolve(message.asks === 'window' ? 'The engine server does not run, so nobody knows which Sessions are busy. The window asks you before it restarts.' : 'The engine server does not run, and no window is open to ask you. Nothing restarts. Run npm run quit, then npm start.');
+        else resolve(part === 'server' ? 'The engine server restarts. The Engines keep running.' : part === 'window' ? 'The window restarts.' : 'A Full restart waits until no Session is busy. The window shows the busy Sessions.');
       }),
     );
     socket.once('close', () => resolve('The Session host closed the pipe.'));

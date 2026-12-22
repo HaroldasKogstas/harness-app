@@ -31,11 +31,12 @@ test('the share bar counts the wait for the model apart from the model output', 
   ]);
 });
 
-test('a taller part stretches the rows up to three times, and a part at its content height keeps them', () => {
+test('a taller part stretches the rows up to three times, and a part at its content height keeps them, and a lower part makes them a little lower before it scrolls', () => {
   const turn = { rows, bars: [bar('a', 'files', 0, 10), bar('b', 'files', 5, 8)] } as unknown as Turn;
   const natural = layoutRows(turn);
   expect(stretchOf(natural.bottom - 20, natural.bottom - 20)).toBe(1);
-  expect(stretchOf(100, 50)).toBe(1);
+  expect(stretchOf(100, 90)).toBe(0.9);
+  expect(stretchOf(100, 50)).toBe(0.8);
   expect(stretchOf(100, 1000)).toBe(3);
   const tall = layoutRows(turn, 2);
   expect([tall.heights.get('files'), tall.heights.get('agent:k1')]).toEqual([6 + 2 * 26, 48]);

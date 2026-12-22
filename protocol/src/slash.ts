@@ -56,6 +56,7 @@ export const harnessRoutes: Readonly<Record<string, HarnessRoute>> = {
   fork: route('forks.fork', 'Make a Fork at the end of the Session', '[prompt]'),
   rename: route('sessions.rename', 'Rename the Session', '[name]'),
   move: route('sessions.move', 'Move the Session to another Project', '[Project or folder]'),
+  'admin-mode': route('sessions.admin-mode', 'Turn Admin mode on or off, or show it', '[on|off]'),
   'keep-going': route('sessions.keep-going', 'Turn Keep going on or off, or show it', '[on|off]'),
   'keep-warm': route('sessions.keep-warm', 'Keep the prompt cache of the Session warm, or turn it off', '[how long] [interval] | off | all'),
   autocompact: route('sessions.autocompact', 'Set the Auto-compact window of the Session, or show it', '[auto|<size>|default]'),

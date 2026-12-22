@@ -17,7 +17,7 @@ The Devices page is the control panel of the network of your Devices. It is a co
   - Files (phones only) opens the storage of the phone ([Files of a phone](#files-of-a-phone)).
   - Shares opens the share switches of that Device ([Shares](#shares)).
   - Remove asks in a dialog first (`device-remove`).
-- **Pair:** "Code for a PC" and "Code for a phone" make a one-time code (`device-pair-offer`). The buttons are off while the Device link is off. The page shows the code, a countdown, and Cancel (`device-pair-cancel`). For a phone, it also shows the address for the phone as text and as a QR code.
+- **Pair:** "Code for a PC" and "Code for a phone" make a one-time code (`device-pair-offer`). The buttons are off while the Device link is off. The page shows the code, a countdown, and Cancel (`device-pair-cancel`). A code that expired goes away, and "Make a new code" takes its place. For a phone, it also shows the address for the phone as text and as a QR code.
 - **Tailnet:** a list of the other machines of the tailnet, with their system and an online mark. A machine with a Harness shows a code field and Join (`device-pair-join`). A paired machine shows "Paired". "Join by address" joins a Harness that the list does not show.
 - **Busy and errors:** a button that waits for an answer (`device-result`) shows a spinner. An error shows under the button. A request with no answer in 20 seconds fails.
 
@@ -47,9 +47,9 @@ The Files button on the card of a phone opens a page with the storage of the pho
 
 The Sidebar shows the Sessions of each paired PC that shares its Sessions with you, next to your own Sessions.
 
-- **Merge:** a Session of another Device goes into the Project with the same folder path. A Project that only another Device has gets its own Project Module, with the icon of the Device in its header.
+- **Merge:** a Project of another Device joins a Project of this Device ([One Project on more than one Device](#one-project-on-more-than-one-device)). A Project that only other Devices have gets its own Project Module, with the icons of its Devices in the header. The hover text of the header names the folder on each Device.
 - **Rows:** a row of another Device shows the icon of its Device before the name. Its state dot shows only while the Device is online. While the Device is offline, the row is dim, and its hint says "offline".
-- **Open:** a click opens the Session from its Device (`open-remote` with the view `session`). The menu of the row has "Open from <Device>" and "Open the whole Harness of <Device>". Both are off while the Device is offline.
+- **Open:** a click opens the Session from its Device (`open-remote` with the view `session`). The menu of the row has "Open from <Device>" and "Open the whole Harness of <Device>". Both are off while the Device is offline. "New Session on <Device>" is off with the reason while the Device is offline or does not share Control.
 - **Limits:** a row of another Device has no drag, no Move to Project, no rename, no Mark read, and no New Session here.
 - **Grouping By Device:** one Module for each Device: this Device first, then the other Devices by name. A Device with no Sessions in the list gets no Module. The header shows the icon of the Device, "this Device" for your own Device, and "offline" for a Device that does not answer.
 - **Sort by Device:** the Sessions of this Device first, then each other Device by name. Inside one Device, the newest Session comes first.
@@ -57,6 +57,23 @@ The Sidebar shows the Sessions of each paired PC that shares its Sessions with y
 - **Device Flair:** the name of the Device of the row. It is off by default, and the By Device grouping never shows it.
 
 The rules of the Flairs and the other groupings are in [Grouping and sort](window.md#grouping-and-sort).
+
+### One Project on more than one Device
+
+User feedback, 2026-12-22: the same git repo in different folders of the two PCs showed as two Projects.
+
+- **The rule:** a Project of another Device joins a Project of this Device in this order:
+  1. You said so in the menu, or you said that it stays alone.
+  2. It has the same folder path. Upper case, lower case, and the kind of slash do not count.
+  3. It is the same git repo. When more than one Project of this Device has the repo, the one with the same folder name wins, then the newest. The pick stays while the window is open, so a Module does not jump.
+- A split or a merge by hand moves only that Project. Another clone of the same PC neither moves in nor moves out.
+- Two Projects of one Device never join by themselves: two clones on one PC stay two Projects. Two other Devices with the same folder or the same repo, and no Project here, share one Module.
+- **The repo of a Project** is the key `host/owner/repo` in lower case, with no `.git`, no user name, no token, and no port. The https form and the ssh form of a remote give the same key. It comes from the remote `origin`, else from the only remote. A Project in a folder inside a repo gets that folder in its key. A remote on a disk gives no key. The engine server reads the config file of the repo itself, with no git process. It keeps the answer until the file changes, and it looks again every 5 minutes. A slow drive holds back only its own Projects, and the Session list never waits. The side store keeps the key with each Session, so the next start knows it at once. New keys go to the UI in one message for all Sessions (`project-repos`).
+- **One function decides** (`joinProjects` in `protocol/src/project-join.ts`): for the Sidebar, the Folder list of the New Session page, the Project filter and the Project name of the Search page, and the Project name of an Alert from another PC.
+- **An old version** on the other Device sends no repo. Then only the folder path joins.
+- **The menu of a joined Project** also has "New Session on <Device>" for each other Device that has it, and "Split by Device". The "+" starts a Session here.
+- **The menu of a Project that only other Devices have** has "New Session on <Device>", "Merge with…" (a dialog with the Projects of this PC), and "Merge with <name>" when the rule would join them but you split them.
+- **Your choice** wins over the rule and stays after a restart. It belongs to this PC: the other Device does not change. The side store keeps it in `project_joins` (migration 86): the Device, the folder there, and the folder here (null: it stays alone). When you remove a Device, its rows go.
 
 ## Settings Devices
 

@@ -33,6 +33,7 @@ test('Fork from the Session menu opens the Fork in the same Tab, and Back return
 
     await row.click({ button: 'right' });
     await page.getByRole('menu', { name: 'Session menu' }).getByRole('menuitem', { name: 'Fork', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Fork in the same folder' }).click();
     await expect(tab).toContainText('Made-up source (fork)');
     await expect(page.getByRole('tab')).toHaveCount(1);
     await expect(page.getByTestId('chat-column').getByTestId('reply')).toHaveText('The made-up answer.');

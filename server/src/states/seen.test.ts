@@ -147,6 +147,16 @@ test('at the first start, each Session found is seen at that time, and a Session
   expect(unread('c')).toBe(true);
 });
 
+test('an older Session that comes to this PC after the first start is not Unread, because its turn ended before the first start', async () => {
+  await open();
+  const start = clock;
+  clock += minute;
+  setRaw('copied', { turnEnd: start - 7 * 24 * 60 * minute });
+  expect(seen.state('copied').unread).toBe(false);
+  finish('copied');
+  expect(seen.state('copied').unread).toBe(true);
+});
+
 test('a Session is seen only while the active Tab shows it, with no page in front, in a focused window', async () => {
   await open();
   show('a');
@@ -264,9 +274,10 @@ test('Mark as completed clears Needs you until the Session needs you again, and 
 });
 
 test('the seen rule keeps its marks in memory: state and all read no SQL, and a reload takes the rows that a rewind moved in the side store', async () => {
-  raw.set('a', { ...idle, turnEnd: clock - minute });
-  raw.set('b', { ...idle, turnEnd: clock - minute });
+  raw.set('a', { ...idle, turnEnd: clock + minute });
+  raw.set('b', { ...idle, turnEnd: clock + minute });
   await open();
+  clock += 2 * minute;
   seen.mark('a', 'read');
   const gets = vi.spyOn(StatementSync.prototype, 'get');
   const alls = vi.spyOn(StatementSync.prototype, 'all');

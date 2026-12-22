@@ -6,6 +6,7 @@ import { buildFolder, readBuildInfo, readCurrent } from '@harness/protocol/build
 import { loadConfig } from '@harness/protocol/config';
 import { git, stepLine, toolFiles, updateTarget, type UpdateStep } from '@harness/protocol/update';
 import { stopInsidePackage } from './app-package.ts';
+import { stalePackages } from './packages.ts';
 
 export type Run = (command: string, args: string[], cwd: string) => { ok: boolean; output: string };
 
@@ -34,7 +35,7 @@ export async function runUpdate(checkout: string, run: Run, step: (step: UpdateS
   const moved = await git(checkout, ['merge', '--ff-only', target.target]);
   if (!moved.ok) return { ok: false, text: `git could not update the files:\n${tail(moved.output)}` };
   const lockChanged = async (from: string): Promise<boolean> => (await git(checkout, ['diff', '--name-only', from, 'HEAD'])).output.split('\n').includes('package-lock.json');
-  if ((await lockChanged(before)) || (built !== null && (await lockChanged(built)))) {
+  if ((await lockChanged(before)) || (built !== null && (await lockChanged(built))) || stalePackages(checkout).length > 0) {
     step('packages');
     const installed = run('npm', ['install'], checkout);
     if (!installed.ok) return { ok: false, text: `npm install failed:\n${tail(installed.output)}` };

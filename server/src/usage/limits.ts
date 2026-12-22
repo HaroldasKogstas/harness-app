@@ -100,6 +100,38 @@ export function readingsOfUsageReport(report: unknown, asOf: number): Reading[] 
   return [...rows, ...credits];
 }
 
+const usageLine = /^Current (session|week)(?: \(([^)]+)\))?: (\d+(?:\.\d+)?)% used\b(.*)$/;
+const resetText = /\bresets (?:([A-Z][a-z]{2}) (\d{1,2})(?:,| at) )?(\d{1,2})(?::(\d{2}))? ?(am|pm)\b/i;
+const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+function resetOf(text: string, asOf: number): number | null {
+  const found = resetText.exec(text);
+  if (found === null) return null;
+  const [, monthName, date, hours, minutes = '0', half = ''] = found;
+  const now = new Date(asOf);
+  const hour = (Number(hours) % 12) + (half.toLowerCase() === 'pm' ? 12 : 0);
+  if (monthName === undefined) {
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, Number(minutes)).getTime();
+    return today > asOf ? today : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hour, Number(minutes)).getTime();
+  }
+  const month = monthNames.indexOf(monthName.toLowerCase());
+  if (month < 0) return null;
+  const year = now.getFullYear() + (month < now.getMonth() ? 1 : 0);
+  return new Date(year, month, Number(date), hour, Number(minutes)).getTime();
+}
+
+export function readingsOfUsageText(text: string | null, asOf: number): Reading[] | null {
+  const readings = (text ?? '').split('\n').flatMap((line): Reading[] => {
+    const found = usageLine.exec(line.trim());
+    if (found === null) return [];
+    const [, window, scope = 'all models', percent, rest = ''] = found;
+    const model = scope.toLowerCase().replace(/ only$/, '').replace(/[^a-z0-9]/g, '');
+    const limit = window === 'session' ? 'five_hour' : model === 'allmodels' ? 'seven_day' : `seven_day_${model}`;
+    return [{ limit, percent: Number(percent), resetsAt: resetOf(rest, asOf), asOf, source: 'usage-run' }];
+  });
+  return readings.length === 0 ? null : readings;
+}
+
 export function limitNow(reading: Reading, lastRun: number, now: number): Limit {
   const name = limitName(reading.limit);
   if (reading.limit === 'five_hour' && lastRun > reading.asOf) return { ...reading, name, percent: 0, resetsAt: null, asOf: lastRun, forecast: null, applies: false };

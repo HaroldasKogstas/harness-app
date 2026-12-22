@@ -156,13 +156,14 @@ export function openKeepWarm(options: KeepWarmOptions): KeepWarm {
           next[sessionId] = { ...next[sessionId], next: null, blocked: refused };
           continue;
         }
+        if (!rows().has(sessionId) || options.blocked(sessionId) !== null || !options.idle(sessionId)) continue;
         pings.set(sessionId, at);
         sentAt.set(sessionId, at);
         options.send(sessionId, keepWarmPing);
       }
     }
     switches = rows();
-    publish(next);
+    publish(Object.fromEntries(Object.entries(next).filter(([sessionId]) => switches.has(sessionId))));
   }
 
   function tick(): Promise<void> {

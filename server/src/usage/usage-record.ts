@@ -13,8 +13,8 @@ import { createReading, readBuffer } from '../transcript/lines.ts';
 import type { Reading } from './limits.ts';
 import { costOf } from './prices.ts';
 import { idleGapMs, readAgentType, rowsOf, textOrNull, wordsRule, type LineRows, type TurnOp } from './rows.ts';
-import { createHeatmap, createRanks, createStats } from './stats.ts';
-import { sumRows, sumWords, type SumRow, type SumsQuery, type UsageSums, type WordRow } from './sums.ts';
+import { createUsageReads } from './reads.ts';
+import type { SumsQuery, UsageSums } from './sums.ts';
 
 export type UsageRecordOptions = {
   db: DatabaseSync;
@@ -79,6 +79,7 @@ export type SessionRows = { session: RecordSession | null; replies: RecordReply[
 
 export type UsageRecord = {
   ready: Promise<void>;
+  version(): number;
   progress(): FillProgress;
   subscribe(listener: (progress: FillProgress) => void): () => void;
   onChange(listener: () => void): () => void;
@@ -145,9 +146,6 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
   const insertHit = db.prepare('INSERT INTO usage_limit_hits (session_id, limit_kind, resets_at, device, time) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
   const selectHits = db.prepare('SELECT session_id, limit_kind, resets_at, time FROM usage_limit_hits ORDER BY time, rowid');
   const insertReading = db.prepare('INSERT INTO usage_limit_readings (limit_kind, as_of, source, device, percent, resets_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
-  const selectWordRows = db.prepare(
-    "SELECT 'you' AS who, time, words, chars FROM usage_prompts WHERE time >= ? AND time < ? UNION ALL SELECT 'claude', MIN(time), SUM(words), SUM(chars) FROM usage_reply_texts WHERE time >= ? AND time < ? GROUP BY message_id",
-  );
   const upsertFill = db.prepare('INSERT INTO usage_fills (path, partial_before, words) VALUES (?, ?, ?) ON CONFLICT (path) DO UPDATE SET partial_before = excluded.partial_before, words = excluded.words');
   const markWords = db.prepare('UPDATE usage_fills SET words = ? WHERE path = ?');
   const insertWordFile = db.prepare('INSERT INTO usage_word_files (path, words_rule) VALUES (?, ?) ON CONFLICT (path) DO UPDATE SET words_rule = excluded.words_rule');
@@ -163,9 +161,6 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
   const touchTurn = db.prepare('UPDATE usage_turns SET last_line = MAX(last_line, ?) WHERE session_id = ? AND ended IS NULL AND started <= ?');
   const closeIdleTurns = db.prepare('UPDATE usage_turns SET ended = last_line WHERE session_id = ? AND ended IS NULL AND ? - last_line >= ?');
   const selectTurns = db.prepare('SELECT started, ended, last_line FROM usage_turns WHERE session_id = ?');
-  const selectSumRows = db.prepare(
-    'SELECT r.session_id, r.agent_id, r.time, r.model, r.effort, r.speed, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_5m_tokens, r.cache_write_1h_tokens, r.web_searches, s.name, s.project, s.origin FROM usage_replies r LEFT JOIN usage_sessions s ON s.session_id = r.session_id WHERE r.time >= ? AND r.time < ?',
-  );
   const selectSession = db.prepare('SELECT name, project, origin, device, started FROM usage_sessions WHERE session_id = ?');
   const selectReplies = db.prepare(
     'SELECT message_id, agent_id, agent_type, device, time, model, effort, speed, input_tokens, output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, web_searches FROM usage_replies WHERE session_id = ? ORDER BY time, rowid',
@@ -184,9 +179,7 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
   const totalChanges = db.prepare('SELECT total_changes() AS n');
   let version = 0;
   const agentTypes = new Map<string, string>();
-  const heatmapOf = createHeatmap(db, () => version);
-  const statsOf = createStats(db, heatmapOf, () => version);
-  const ranksOf = createRanks(db, () => version);
+  const reads = createUsageReads(db, () => version);
   const projects = path.join(options.claudeFolder, 'projects');
   const listeners = new Set<(progress: FillProgress) => void>();
   let current: FillProgress = { filling: false, done: 0, total: 0 };
@@ -421,6 +414,7 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
 
   return {
     ready,
+    version: () => version,
     progress: () => current,
     onChange(listener) {
       changeListeners.add(listener);
@@ -487,33 +481,11 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
       }
       return totals;
     },
-    sums(query) {
-      const rows: SumRow[] = selectSumRows.all(query.from, query.to).map((row) => ({
-        time: Number(row.time),
-        sessionId: String(row.session_id),
-        name: textOrNull(row.name),
-        project: textOrNull(row.project),
-        origin: textOrNull(row.origin),
-        subagent: row.agent_id !== null,
-        model: textOrNull(row.model),
-        effort: textOrNull(row.effort),
-        speed: textOrNull(row.speed),
-        input: Number(row.input_tokens),
-        output: Number(row.output_tokens),
-        cacheRead: Number(row.cache_read_tokens),
-        cacheWrite5m: Number(row.cache_write_5m_tokens),
-        cacheWrite1h: Number(row.cache_write_1h_tokens),
-        webSearches: Number(row.web_searches),
-      }));
-      return sumRows(rows, query);
-    },
-    wordSums(query) {
-      const rows: WordRow[] = selectWordRows.all(query.from, query.to, query.from, query.to).map((row) => ({ who: row.who === 'you' ? 'you' : 'claude', time: Number(row.time), words: Number(row.words), chars: Number(row.chars) }));
-      return sumWords(rows, query.per);
-    },
-    stats: (range) => statsOf(range, options.now?.() ?? Date.now()),
-    heatmap: () => heatmapOf(options.now?.() ?? Date.now()),
-    ranks: ranksOf,
+    sums: reads.sums,
+    wordSums: reads.wordSums,
+    stats: (range) => reads.stats(range, options.now?.() ?? Date.now()),
+    heatmap: () => reads.heatmap(options.now?.() ?? Date.now()),
+    ranks: reads.ranks,
     words,
     repliedAfter: (sessionId, time) => selectReplyAfter.get(sessionId, time) !== undefined,
     modelBefore: (sessionId, time) => textOrNull(selectModelBefore.get(sessionId, time)?.model),

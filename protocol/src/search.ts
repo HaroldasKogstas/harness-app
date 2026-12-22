@@ -94,6 +94,19 @@ export function formSpans(text: string, terms: ReadonlyArray<{ text: string; ste
   return kept.sort((a, b) => a[0] - b[0]);
 }
 
+export function markParts(text: string, marks: ReadonlyArray<readonly [number, number]>): Array<{ text: string; at: number; marked: boolean }> {
+  const parts: Array<{ text: string; at: number; marked: boolean }> = [];
+  let at = 0;
+  for (const [start, end] of marks) {
+    if (start < at || end <= start) continue;
+    if (start > at) parts.push({ text: text.slice(at, start), at, marked: false });
+    parts.push({ text: text.slice(start, end), at: start, marked: true });
+    at = end;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at), at, marked: false });
+  return parts;
+}
+
 export function withoutTerms(text: string, drop: readonly string[]): string {
   const left = [...drop];
   const kept: string[] = [];
@@ -123,13 +136,13 @@ export type SearchFilters = z.infer<typeof SearchFilters>;
 
 export const allSearchFilters: SearchFilters = { projects: null, offProjects: [], from: null, to: null, origins: ['app', 'cli', 'rider', 'harness'], archived: true, unimportant: true };
 
-export const SearchListRequest = z.object({ query: SearchQuery, filters: SearchFilters, sort: z.enum(searchSorts), reversed: z.boolean(), part: z.number().int().min(0), near: z.boolean().optional() });
+export const SearchListRequest = z.object({ query: SearchQuery, filters: SearchFilters, sort: z.enum(searchSorts), reversed: z.boolean(), part: z.number().int().min(0), near: z.boolean().optional(), lane: z.string().max(64).optional() });
 
 export type SearchListRequest = z.infer<typeof SearchListRequest>;
 
 export const searchPartSize = 50;
 
-export type Snippet = { kind: SearchKind; text: string; marks: Array<[number, number]>; sidePath: boolean };
+export type Snippet = { kind: SearchKind; text: string; marks: Array<[number, number]>; sidePath: boolean; uuid?: string };
 
 export type SearchResult = {
   sessionId: string;

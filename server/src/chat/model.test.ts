@@ -233,7 +233,7 @@ test('a user line with plain text and no origin is a Message row, and a system r
   ]);
 });
 
-test('a Prompt that Claude reads in the middle of a Turn is a Prompt row at its place in the Turn, and a hand-back read there stays hidden', async () => {
+test('a Prompt that Claude reads in the middle of a Turn is a Prompt row at its place in the Turn, and a message of a subagent read there is a report row', async () => {
   const queued = (uuid: string, parentUuid: string, second: number, prompt: string, extra: Line): Line =>
     message(uuid, parentUuid, second, { type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', ...extra } });
   const file = path.join(tmp, 'c4a7e000-0000-4000-8000-000000000001.jsonl');
@@ -260,6 +260,7 @@ test('a Prompt that Claude reads in the middle of a Turn is a Prompt row at its 
     'prompt:Fix the build.',
     'turn-p1',
     'prompt:Also run the tests.',
+    'q2',
     'prompt:Sent by the Harness.',
     'turn-q3',
   ]);
@@ -595,7 +596,7 @@ test('each tool call is one line with its label, its argument, and its result; a
 
   expect(workOfTurn(chat)).toEqual([
     { kind: 'tool', id: 't1', name: 'Read', label: 'Read', argument: 'src/app.ts', result: '2 lines', error: false, errorText: null, quiet: false, subagent: null, details: null, time: at(1), outputFile: null, tail: null },
-    { kind: 'tool', id: 't2', name: 'Bash', label: 'Bash', argument: 'npm test', result: 'exit 1', error: true, errorText: 'Exit code 1\nThe made-up test failed.', quiet: false, subagent: null, details: null, time: at(3), outputFile: null, tail: null },
+    { kind: 'tool', id: 't2', name: 'Bash', label: 'Bash', argument: 'npm test', result: 'exit 1', error: true, errorText: 'The made-up test failed.', quiet: false, subagent: null, details: null, time: at(3), outputFile: null, tail: null },
     { kind: 'tool', id: 't3', name: 'mcp__github__create_issue', label: 'github', argument: 'create_issue', result: null, error: false, errorText: null, quiet: false, subagent: null, details: null, time: at(5), outputFile: null, tail: null },
     { kind: 'tool', id: 't4', name: 'ToolSearch', label: 'ToolSearch', argument: 'select:Read', result: null, error: false, errorText: null, quiet: true, subagent: null, details: null, time: at(7), outputFile: null, tail: null },
   ]);
@@ -902,6 +903,95 @@ test('a Subagent report and a task notification are report rows, a message from 
   ]);
 });
 
+test('each agent that ends has one report row with its name, also when the Engine sends its report and then a notice', async () => {
+  const agent = 'a1b2c3d4e5f600001';
+  const launched = (uuid: string, parentUuid: string, second: number): Line => ({ ...result(uuid, parentUuid, second, 't1', 'Async agent launched.'), toolUseResult: { status: 'async_launched', agentId: agent } });
+  const report = `[Subagent hand-back] The text below is the final report of a subagent this session delegated to. The report follows:\n  All pages load.\n    - one\n`;
+  const notice = (status: string, end: string): string => `<task-notification><task-id>${agent}</task-id><tool-use-id>t1</tool-use-id><status>${status}</status><summary>Agent "Check the &amp; pages" ${end}</summary><result>Read it there.</result></task-notification>`;
+  const start = [
+    prompt('p1', null, 0, 'Check the pages.'),
+    reply('a1', 'p1', 1, 'msg_1', call('t1', 'Agent', { description: 'Check the & pages', prompt: 'x', run_in_background: true }), { stop: 'tool_use' }),
+    launched('r1', 'a1', 2),
+    reply('a2', 'r1', 3, 'msg_2', text('It runs.'), { stop: 'end_turn' }),
+  ];
+  fs.mkdirSync(path.join(tmp, 'c4a7e000-0000-4000-8000-000000000001', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'c4a7e000-0000-4000-8000-000000000001', 'subagents', `agent-${agent}.jsonl`), `${JSON.stringify({ ...prompt('s1', null, 1, 'x'), isSidechain: true, agentId: agent })}\n`);
+
+  const both = await chatOfLines([
+    ...start,
+    user('h1', 'a2', 9, `Another Claude session sent a message:\n<agent-message from="${agent}">\n${report}</agent-message>`, { origin: { kind: 'peer', handback: true } }),
+    reply('a3', 'h1', 10, 'msg_3', text('The pages load.'), { stop: 'end_turn' }),
+    user('n1', 'a3', 11, notice('completed', 'finished'), { origin: { kind: 'task-notification' } }),
+  ]);
+  const failed = await chatOfLines([...start, user('n1', 'a2', 11, notice('failed', 'failed: the API gave an error'), { origin: { kind: 'task-notification' } })]);
+  fs.rmSync(path.join(tmp, 'c4a7e000-0000-4000-8000-000000000001'), { recursive: true });
+  const lost = await chatOfLines([
+    ...start.slice(0, 2),
+    result('r1', 'a1', 2, 't1', `Async agent launched successfully.\nagentId: ${agent} (internal ID)`),
+    reply('a2', 'r1', 3, 'msg_2', text('It runs.'), { stop: 'end_turn' }),
+    user('h1', 'a2', 9, `<agent-message from="${agent}">\n${report}</agent-message>`, { origin: { kind: 'peer', handback: true } }),
+  ]);
+
+  expect(both.rows.filter((row) => row.kind === 'report')).toEqual([{ kind: 'report', id: 'h1', title: 'Check the & pages reported back', text: 'All pages load.\n  - one', time: at(9) }]);
+  expect(lost.rows.flatMap((row) => (row.kind === 'report' ? [row.title] : []))).toEqual(['Check the & pages reported back']);
+  expect(failed.rows.flatMap((row) => (row.kind === 'report' ? [row.title] : []))).toEqual(['Check the & pages failed: the API gave an error']);
+});
+
+test('a background agent that ends in the middle of a later Turn is done, not working, while the Session is live', async () => {
+  const launched: Line = { ...result('r1', 'a1', 2, 't1', 'Async agent launched.'), toolUseResult: { status: 'async_launched', agentId: 'a1b2c3d4e5f600001' } };
+  const notice = '<task-notification><task-id>a1b2c3d4e5f600001</task-id><tool-use-id>t1</tool-use-id><status>completed</status><summary>Agent "Check the pages" finished</summary></task-notification>';
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Check the pages.'),
+    reply('a1', 'p1', 1, 'msg_1', call('t1', 'Agent', { description: 'Check the pages', run_in_background: true }), { stop: 'tool_use' }),
+    launched,
+    reply('a2', 'r1', 3, 'msg_2', call('t2', 'Bash'), { stop: 'tool_use' }),
+    result('r2', 'a2', 8, 't2', 'exit 0'),
+    message('n1', 'r2', 9, { type: 'attachment', attachment: { type: 'queued_command', prompt: notice, commandMode: 'task-notification', origin: { kind: 'task-notification' } } }),
+    reply('a3', 'n1', 10, 'msg_3', text('All done.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows.flatMap((row) => (row.kind === 'turn' ? (row.agents ?? []).map((agent) => [agent.name, agent.state]) : []))).toEqual([['Check the pages', 'done']]);
+});
+
+test('a tool call names the agent or the task that it is for, and a pasted text of the Claude app is a paste of the Prompt', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Read this:\n\n<pasted_content id="1a2b">\nline one\nline two\n</pasted_content id="1a2b">\n\nThen fix it.'),
+    reply('a1', 'p1', 1, 'msg_1', call('t1', 'Bash', { command: 'npm run watch\nnpm test', description: 'Watch the build', run_in_background: true }), { stop: 'tool_use' }),
+    result('r1', 'a1', 2, 't1', 'Command running in background with ID: b7x2k9. Output is being written to: C:\\work\\out.txt'),
+    reply('a2', 'r1', 3, 'msg_2', call('t2', 'TaskStop', { task_id: 'b7x2k9' }), { stop: 'tool_use' }),
+    result('r2', 'a2', 4, 't2', 'Stopped.'),
+    reply('a3', 'r2', 5, 'msg_3', text('Done.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows[0]).toMatchObject({ text: 'Read this:\n\nline one\nline two\n\nThen fix it.', pastes: ['line one\nline two'] });
+  expect(chat.rows.flatMap((row) => (row.kind === 'turn' ? row.work.flatMap((item) => (item.kind === 'tool' ? [[item.argument, item.description]] : [])) : []))).toEqual([
+    ['npm run watch…', 'Watch the build'],
+    ['Watch the build', undefined],
+  ]);
+});
+
+test('a notice of a background command says where its output is, and never shows its IDs', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Start.'),
+    reply('a1', 'p1', 1, 'msg_1', text('Started.'), { stop: 'end_turn' }),
+    user('n1', 'a1', 4, '<task-notification>\n<task-id>b7x2k9</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>C:\\work\\out.txt</output-file>\n<status>completed</status>\n<summary>Background command "Run the tests" completed (exit code 0)</summary>\n</task-notification>', { origin: { kind: 'task-notification' } }),
+  ]);
+
+  expect(chat.rows.at(-1)).toMatchObject({ kind: 'report', title: 'Background command "Run the tests" completed (exit code 0)', text: 'The output is in `C:\\work\\out.txt`.' });
+});
+
+test('a command output shows no color codes, and the row of /compact does not repeat its divider', async () => {
+  const esc = String.fromCharCode(27);
+  const chat = await chatOfLines([
+    user('c1', null, 0, '<command-name>/compact</command-name>', {}),
+    user('o1', 'c1', 1, `<local-command-stdout>${esc}[2mCompacted (ctrl+o to see full summary)${esc}[22m</local-command-stdout>`, {}),
+    user('c2', 'o1', 2, '<command-name>/model</command-name><command-args>opus</command-args>', {}),
+    user('o2', 'c2', 3, `<local-command-stdout>Set model to ${esc}[1mOpus 5${esc}[22m</local-command-stdout>`, {}),
+  ]);
+
+  expect(chat.rows.flatMap((row) => (row.kind === 'command' ? [row.output] : []))).toEqual(['', 'Set model to Opus 5']);
+});
+
 test('a Limit hit shows its reset time, a notice of the Engine shows its text, a hook run is a hooks row, and an unknown system line with unknown fields is a plain line', async () => {
   const chat = await chatOfLines([
     prompt('p1', null, 0, 'Go.'),
@@ -918,7 +1008,7 @@ test('a Limit hit shows its reset time, a notice of the Engine shows its text, a
   ]);
 
   expect(chat.rows.slice(2)).toEqual([
-    { kind: 'notice', id: 'e1', tone: 'warn', text: 'Five hour limit reached', resetsAt: 1790000000 },
+    { kind: 'notice', id: 'e1', tone: 'warn', text: '5-hour limit reached', resetsAt: 1790000000 },
     { kind: 'hooks', id: 's1', text: '' },
     { kind: 'notice', id: 's2', tone: 'info', text: 'Made-up notice of the Engine.', resetsAt: null },
     { kind: 'line', id: 's3', line: 'system' },
@@ -1030,7 +1120,7 @@ test('the rows built as a transcript and its Subagent files grow equal a full bu
       }
     }
   }
-}, 120_000);
+});
 
 test('rows built line by line equal a full build when a finished Turn changes later: a background Subagent grows and reports back, a background call ends, and an edit gets its result', async () => {
   const sessionId = 'c4a7e000-0000-4000-8000-000000000003';

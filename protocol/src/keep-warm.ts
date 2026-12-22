@@ -1,3 +1,5 @@
+import { clock, weekday } from './when.ts';
+
 export const keepWarmPing = 'Keep warm ping from the Harness. Answer with the one word "ok" and do nothing else.';
 
 export const cacheMs = 60 * 60_000;
@@ -44,7 +46,7 @@ export function parseKeepWarm(arg: string): KeepWarmArgs | null {
 }
 
 export const clockOf = (at: number, now: number): string =>
-  new Date(at).toLocaleString([], at - now > 20 * 60 * 60_000 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+  at - now > 20 * 60 * 60_000 ? `${weekday(at)} ${clock(at)}` : clock(at);
 
 export function keepWarmText(view: KeepWarmView | undefined, now = Date.now()): string {
   if (view === undefined) return 'Keep warm is off.';

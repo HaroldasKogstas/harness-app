@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { BusyButtonProps, PageProps, UiApi, SelectProps, SelectValue, CheckProps } from '@harness/extension-api';
+import { stamp, type BusyButtonProps, type PageProps, type UiApi, type SelectProps, type SelectValue, type CheckProps } from '@harness/extension-api';
 import { defaultFilters, type DiskView, type Row, type shared } from './shared.ts';
-import definition, { shownRows } from './ui.tsx';
+import definition, { hiddenText, shownRows } from './ui.tsx';
 
 afterEach(cleanup);
 
@@ -87,6 +87,12 @@ test('the list leaves out protected Sessions, sorts largest first, and applies e
   expect(ids(shownRows(rows, { ...defaultFilters, origins: ['app'] }, now))).toEqual(['old-app']);
 });
 
+test('the page tells how many Sessions are not in the list, and why', () => {
+  expect(hiddenText(rows, defaultFilters, now)).toBe('Not in the list: 1 with activity in the last 30 days, 1 that is in a Tab, pinned, or in use.');
+  expect(hiddenText(rows, { ...defaultFilters, inactiveDays: null, origins: ['app'] }, now)).toBe('Not in the list: 3 by the other filters, 1 that is in a Tab, pinned, or in use.');
+  expect(hiddenText(rows.slice(0, 1), defaultFilters, now)).toBe('');
+});
+
 test('Select all shown and Delete run the plan and the confirm, and the page tells how much went to the bin', async () => {
   const calls: Array<[string, unknown]> = [];
   const api = {
@@ -121,7 +127,7 @@ test('Select all shown and Delete run the plan and the confirm, and the page tel
     fireEvent.click(screen.getByRole('button', { name: 'Confirm the Delete' }));
     await act(async () => {});
     expect(calls.find(([action]) => action === 'run')?.[1]).toEqual({ sessionIds: ['big', 'gone', 'old-app'] });
-    expect(screen.getByRole('status').textContent).toBe('Moved 2 Sessions (9.8 KB) to the Recycle Bin. Kept old-app-: It is pinned');
+    expect(screen.getByRole('status').textContent).toBe('Moved 2 Sessions (9.8 KB) to the Recycle Bin.\nKept old-app-: It is pinned');
     expect(screen.getAllByTestId('storage-row').map((item) => item.dataset.session)).toEqual(['old-app']);
     fireEvent.change(screen.getByRole('combobox', { name: 'Mark' }), { target: { value: 'archived' } });
     expect(within(screen.getByRole('table')).getAllByTestId('storage-row').map((item) => item.dataset.session)).toEqual(['old-app']);
@@ -178,12 +184,12 @@ test('the Disk use section shows the two sizes of each Project with totals and t
     ['▸ small', '2.0 KB', '100 B'],
   ]);
   expect(cells(screen.getByTestId('disk-total'))).toEqual(['Total', '5.0 MB', '2.1 KB']);
-  expect(screen.getByTestId('last-walk').textContent).toBe(`Last walk: ${new Date(now).toLocaleString()}`);
+  expect(screen.getByTestId('last-walk').textContent).toBe(`Last walk: ${stamp(now)}`);
 
   fireEvent.click(screen.getByRole('button', { name: '▸ repo' }));
   expect(screen.getAllByTestId('folder-row').map(cells)).toEqual([
     ['P:/repomaster · main folder', '4.0 MB', ''],
-    ['P:/repo/.claude/worktrees/fix-a1b2c3claude/fix-a1b2c3 · made by Harness', '1.0 MB', ''],
+    ['P:/repo/.claude/worktrees/fix-a1b2c3claude/fix-a1b2c3 · made by the Harness', '1.0 MB', ''],
   ]);
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));

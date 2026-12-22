@@ -92,7 +92,7 @@ test('a notice is a bar with a colored edge, and a Limit shows its reset time', 
 test('an interrupt shows "Interrupted by you" with its time', () => {
   render(<Interrupt item={{ kind: 'interrupt', id: 'i1', time: '2026-10-02T22:06:00.000Z' }} />);
 
-  expect(screen.getByText('Interrupted by you · 22:06')).toBeDefined();
+  expect(screen.getByText('Interrupted by you · 2 Oct 22:06')).toBeDefined();
 });
 
 test('a message from another Session is a quote block with its sender and its text', () => {
@@ -129,13 +129,30 @@ test('the compaction divider shows the tokens before and after, the time, and th
   expect(screen.getByText('The made-up summary.')).toBeDefined();
 });
 
-test('a slash command is a mono bubble with the first line of its output under it, and a click opens the rest', () => {
-  render(<Command row={{ kind: 'command', id: 'c1', command: '/model opus', output: 'Set model to Opus.\nSaved as the default.', time: null }} />);
+test('a change of the model or the effort is one quiet line with the name of the model', () => {
+  const { rerender } = render(<Command row={{ kind: 'command', id: 'c1', command: '/model claude-opus-5-6', output: 'Set model to `claude-opus-5-6`', time: null }} />);
+  expect(screen.getByTestId('setting-line').textContent).toBe('Model: Opus 5.6');
+  expect(screen.queryByTestId('command')).toBeNull();
+  const lines: Array<[string, string, string]> = [
+    ['/model', 'Set model to `Sonnet 5.5` and saved as your default for new sessions with `high` effort', 'Model: Sonnet 5.5 · effort high · also the default for new Sessions'],
+    ['/model opus', 'Set model to Opus.\nSaved as the default.', 'Model: Opus · also the default for new Sessions'],
+    ['/model', 'Set the model to opus.', 'Model: Opus'],
+    ['/model', 'Kept the model.', 'Model: not changed'],
+    ['/effort high', 'Set effort level to high (this session only): Comprehensive', 'Effort: high'],
+  ];
+  for (const [command, output, line] of lines) {
+    rerender(<Command row={{ kind: 'command', id: 'c1', command, output, time: null }} />);
+    expect(screen.getByTestId('setting-line').textContent).toBe(line);
+  }
+});
 
-  const name = screen.getByText('/model');
+test('a slash command is a mono bubble with the first line of its output under it, and a click opens the rest', () => {
+  render(<Command row={{ kind: 'command', id: 'c1', command: '/review opus', output: 'Set model to Opus.\nSaved as the default.', time: null }} />);
+
+  const name = screen.getByText('/review');
   expect(name.className).toContain('text-acc2');
-  expect(name.parentElement?.textContent).toBe('/model opus');
-  expect(name.parentElement?.className).toContain('font-mono');
+  expect(name.parentElement?.textContent).toBe('/review opus');
+  expect(name.parentElement?.parentElement?.className).toContain('font-mono');
   expect(screen.queryByText('Saved as the default.')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Set model to Opus.' }));
   expect(screen.getByText('Saved as the default.')).toBeDefined();
@@ -146,7 +163,7 @@ test('a ! command is a mono bubble with an orange !, and its output is a dark bl
 
   expect(screen.getByText('!').className).toContain('text-acc');
   expect(screen.getByText('4c1d2ab Made-up commit').className).toContain('bg-well');
-  expect(screen.getByText('15:01 · ran in C:\\work\\demo')).toBeDefined();
+  expect(screen.getByText('2 Oct 15:01 · ran in C:\\work\\demo')).toBeDefined();
 });
 
 test('the output of a ! command scrolls in the max height of tool output, and the outputs of a tool call, a slash command, and a ! command each have Copy', async () => {
@@ -155,7 +172,7 @@ test('the output of a ! command scrolls in the max height of tool output, and th
   withActions(
     <>
       <ToolCalls calls={[tool('t1')]} />
-      <Command row={{ kind: 'command', id: 'c1', command: '/model opus', output: 'Set model to Opus.\nSaved.', time: null }} />
+      <Command row={{ kind: 'command', id: 'c1', command: '/review opus', output: 'Set model to Opus.\nSaved.', time: null }} />
       <Shell row={{ kind: 'shell', id: 's1', command: 'git log -1', output: '4c1d2ab Made-up commit', error: false, time: null, folder: null }} />
     </>,
     { output: async () => 'one\ntwo' },
@@ -180,7 +197,7 @@ test('a tool call that is open while it runs reads its output again when its res
   const running = tool('t1', { name: 'Bash', label: 'Bash', argument: 'npm test', result: null, activity: 'npm test' });
   const view = withActions(<ToolCalls calls={[running]} />, { output });
   fireEvent.click(screen.getByRole('button', { name: /Bash/ }));
-  await waitFor(() => expect(screen.getByTestId('tool-output').textContent).toBe('The transcript has no output for this tool call.'));
+  await waitFor(() => expect(screen.getByTestId('tool-output').textContent).toBe('No output yet. The tool call still runs.'));
 
   output.mockImplementation(async () => 'all tests pass');
   const { activity: _activity, ...done } = running;
@@ -232,4 +249,10 @@ test('a sign-in that runs shows its wait next to Sign in until the sign-in ends'
   );
   expect(screen.getByRole('status').textContent).toBe('The sign-in runs in the terminal pane…');
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+});
+
+test('a web address in a notice is a link, without the punctuation after it', () => {
+  render(<Notice item={{ kind: 'notice', id: 'n1', tone: 'error', text: 'Manage it at https://example.com/usage?from=a, or look at (https://example.com/help).', resetsAt: null }} />);
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['https://example.com/usage?from=a', 'https://example.com/help']);
+  expect(screen.getByRole('note').textContent).toBe('Manage it at https://example.com/usage?from=a, or look at (https://example.com/help).');
 });

@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { ListSort, PageProps, UiApi } from '@harness/extension-api';
+import { fullTime, type ListSort, type PageProps, type UiApi } from '@harness/extension-api';
 import { defaultFilters, defaultSort, type ListAnswer, type ListRequest, type Row, type shared } from './shared.ts';
-import definition, { filterDelayMs, groupHeight, layout, pageLabel, pageSize, rowAt, rowHeight } from './ui.tsx';
+import definition, { filterDelayMs, groupHeight, layout, pageLabel, previewFrom, pageSize, rowAt, rowHeight } from './ui.tsx';
 
 afterEach(() => {
   cleanup();
@@ -104,7 +104,7 @@ test('each row shows its marks: Sent or Draft with its place, First, the Project
   expect(sent?.getByText('First').getAttribute('title')).toBe('The first Prompt of its Session');
   expect(sent?.getByTestId('prompt-project').getAttribute('title')).toBe('C:\\work\\demo');
   expect(sent?.getByTestId('prompt-session').textContent).toBe('Fix the build');
-  expect(sent?.getByTitle(new Date(rows[0]?.time ?? 0).toLocaleString()).textContent).toBe('2h');
+  expect(sent?.getByTitle(fullTime(rows[0]?.time ?? 0)).textContent).toBe('2h');
   expect(draft?.getByText('Draft')).toBeTruthy();
   expect(draft?.getByText('in an open Tab')).toBeTruthy();
   expect(draft?.getByTestId('prompt-session').textContent).toBe('New Session');
@@ -249,6 +249,29 @@ test('a later page comes when its rows scroll into view, and a new version of th
     [200, false],
   ]);
   expect(screen.getAllByTestId('prompt-row').some((element) => element.dataset['key'] === 'r210')).toBe(true);
+});
+
+test('the arrow keys move the selected row from the filter box, Enter opens it at its Prompt, and Enter on a Draft uses it', async () => {
+  const { api } = setup({ list: () => answer({ rows: [row('a'), row('b', { place: 'tab', sessionId: null, uuid: null, listed: false })], total: 2 }) });
+  await flush();
+  const box = screen.getByRole('searchbox', { name: 'Filter box' });
+  fireEvent.keyDown(box, { key: 'Enter' });
+  expect(api.openSession).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(box, { key: 'ArrowDown' });
+  expect(screen.getAllByTestId('prompt-row').map((element) => element.getAttribute('aria-current'))).toEqual([null, 'true']);
+  fireEvent.keyDown(box, { key: 'Enter' });
+  expect(api.openSession).toHaveBeenCalledTimes(1);
+  expect(api.openNewSessionPage).toHaveBeenCalledTimes(1);
+});
+
+test('a row of a long Prompt starts near the first hit of the filter, so the hit is in view', () => {
+  const long = `First line.\nSecond line.\nThird line with the build in it.`;
+  expect(long.slice(previewFrom(long, ['build']))).toBe('Third line with the build in it.');
+  expect(previewFrom('Fix the build', ['build'])).toBe(0);
+  expect(previewFrom(long, [])).toBe(0);
+  const wide = `${'word '.repeat(100)}build`;
+  expect(wide.slice(previewFrom(wide, ['build'])).length).toBeLessThan(90);
+  expect(wide.slice(previewFrom(wide, ['build'])).startsWith('word ')).toBe(true);
 });
 
 test('an empty list says No Prompts, and a failed read says why', async () => {

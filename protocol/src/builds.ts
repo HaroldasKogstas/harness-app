@@ -61,6 +61,10 @@ export function explorerHelper(buildDir: string): string {
   return path.join(buildDir, 'server', 'explorer-window.exe');
 }
 
+export function adminHelper(buildDir: string): string {
+  return path.join(buildDir, 'server', 'admin-helper.exe');
+}
+
 export function builtInSounds(buildDir: string): string {
   return path.join(buildDir, 'server', 'sounds');
 }
@@ -69,9 +73,11 @@ export function harnessPlugin(buildDir: string): string {
   return path.join(buildDir, 'plugin');
 }
 
-export function compileHelper(source: string, file: string, references: readonly string[] = []): void {
+export const adminHelperReferences = ['System.Web.Extensions.dll', 'WPF\\UIAutomationClient.dll', 'WPF\\UIAutomationTypes.dll', 'WPF\\WindowsBase.dll'];
+
+export function compileHelper(source: string, file: string, references: readonly string[] = [], target: 'exe' | 'winexe' = 'exe'): void {
   const csc = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-  const result = spawnSync(csc, ['/nologo', '/target:exe', '/optimize+', '/warnaserror+', ...references.map((name) => `/r:${name}`), `/out:${file}`, source], {
+  const result = spawnSync(csc, ['/nologo', `/target:${target}`, '/optimize+', '/warnaserror+', ...references.map((name) => `/r:${name}`), `/out:${file}`, source], {
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -172,7 +178,20 @@ export function writeRunning(dataDir: string, builds: readonly number[]): void {
   replaceFile(next, file);
 }
 
+function removeLeftTemps(dir: string): void {
+  const limit = Date.now() - 24 * 60 * 60 * 1000;
+  for (const name of children(dir)) {
+    if (!/\.json\.\d+\.tmp$/.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      if (fs.statSync(file).mtimeMs < limit) fs.rmSync(file, { force: true });
+    } catch {}
+  }
+}
+
 export function applyKeepRules(dataDir: string): void {
+  removeLeftTemps(dataDir);
+  removeLeftTemps(path.join(dataDir, 'builds'));
   removeOlderThan(path.join(dataDir, 'logs'), 14 * 24);
   removeOlderThan(path.join(dataDir, 'tmp', 'builds'), 24);
   const runtime = path.join(dataDir, 'runtime');
@@ -220,7 +239,7 @@ export const ApplyResult = z.object({
 
 export type ApplyResult = z.infer<typeof ApplyResult>;
 
-export type BuildRow = { number: number; time: string; branch: string; commit: string; uncommitted: boolean; state: 'good' | 'failed'; current: boolean; lastGood: boolean };
+export type BuildRow = { number: number; time: string; branch: string; commit: string; uncommitted: boolean; version?: string; state: 'good' | 'failed'; current: boolean; lastGood: boolean };
 
 export type BuildsList = { builds: BuildRow[]; last: ApplyResult | null; update?: UpdateState; whatsNew?: WhatsNew | null };
 
@@ -282,6 +301,16 @@ export function changedParts(dataDir: string, from: number, to: number): BuildPa
   if (va.engine !== vb.engine || va.sdk !== vb.sdk) changed.add('server');
   if (va.electron !== vb.electron || newStage(dataDir, to)) changed.add('window');
   return buildParts.filter((part) => changed.has(part));
+}
+
+export function partsToSwitch(dataDir: string, running: { server: number; ui: number }, to: number): BuildPart[] {
+  const installed = path.join(dataDir, 'window', 'resources', 'app');
+  const window = path.join(buildFolder(dataDir, to), 'window');
+  const versions = (build: number): string => readBuildInfo(buildFolder(dataDir, build)).versions.electron;
+  const parts = new Set([...changedParts(dataDir, running.server, to).filter((part) => part === 'server' || part === 'host'), ...changedParts(dataDir, running.ui, to).filter((part) => part === 'ui' || part === 'window')]);
+  if (fs.existsSync(installed) && partHash(installed) === partHash(window) && versions(running.ui) === versions(to) && !newStage(dataDir, to)) parts.delete('window');
+  else if (fs.existsSync(installed) && partHash(installed) !== partHash(window)) parts.add('window');
+  return buildParts.filter((part) => parts.has(part));
 }
 
 export function windowStage(dataDir: string, build: number): string {

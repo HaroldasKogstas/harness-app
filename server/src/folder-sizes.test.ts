@@ -17,8 +17,8 @@ beforeAll(() => {
   helper = { command: exe, args: [] };
 });
 
-afterAll(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+afterAll(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function write(file: string, bytes: number): void {

@@ -86,6 +86,13 @@ export function queuedPrompt(raw: Raw, sentPrompts: ReadonlySet<string> | undefi
   return str(obj(attachment.origin)?.kind) === 'human' || (source !== undefined && sentPrompts?.has(source) === true) ? attachment : undefined;
 }
 
+function arrivalIn(raw: Raw): TranscriptLine['arrival'] {
+  const attachment = obj(raw.attachment);
+  if (attachment?.type !== 'queued_command') return undefined;
+  const kind = str(obj(attachment.origin)?.kind) ?? str(attachment.commandMode);
+  return kind === 'peer' || kind === 'task-notification' ? { kind, text: textOf(attachment.prompt) } : undefined;
+}
+
 function kindOf(raw: Raw, type: string, content: unknown, uuid: string, sentPrompts: ReadonlySet<string> | undefined): LineKind {
   if (type === 'user') return userKind(raw, content, uuid, sentPrompts);
   if (type === 'assistant') return raw.isApiErrorMessage === true ? 'api-error' : 'reply';
@@ -145,6 +152,7 @@ function toLine(raw: Raw, uuid: string, read: Reading, sentPrompts: ReadonlySet<
     isMeta: typeof raw.isMeta === 'boolean' ? raw.isMeta : undefined,
     subtype: str(raw.subtype),
     attachmentType: str(obj(raw.attachment)?.type),
+    arrival: type === 'attachment' ? arrivalIn(raw) : undefined,
     content: typeof content === 'string' ? content : Array.isArray(content) ? blocks(content).filter(isContentBlock) : undefined,
     messageId: str(message?.id),
     model: str(message?.model),

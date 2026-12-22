@@ -40,3 +40,10 @@ test('the marks stay on the hit when lowercasing would change the length of the 
   expect(snippet.marks).toEqual([[8, 14]]);
   expect(snippet.text.slice(8, 14)).toBe('needle');
 });
+
+test('the snippet shows the place where the most terms stand together, not the first place of one term', () => {
+  const text = `alpha ${'x'.repeat(400)} the alpha and the beta ${'y'.repeat(400)}`;
+  const snippet = snippetOf(text, ['alpha', 'beta']);
+
+  expect(snippet.marks.map(([from, to]) => snippet.text.slice(from, to))).toEqual(['alpha', 'beta']);
+});

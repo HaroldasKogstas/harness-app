@@ -10,6 +10,7 @@ import { createSentPrompts } from './sent-prompts.ts';
 import { createSession, type Session } from './session.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 import { createTurnRecords, cutOffRule, maxCutAgeMs, type TurnRecords } from './turn-records.ts';
+import { endChildren } from '../../test/helpers/end-children.ts';
 import { sessionHooks } from '../../test/helpers/session-fakes.ts';
 
 const repo = path.join(import.meta.dirname, '..', '..');
@@ -37,8 +38,9 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const session of sessions) await session.close();
+  await endChildren(children);
   store.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function writeRun(extra: RunRecord[]): void {

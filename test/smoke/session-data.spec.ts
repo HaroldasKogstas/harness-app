@@ -29,7 +29,7 @@ test('a Session with no title whose first Prompt is a long skill command shows t
     const short = "The beam of the lighthouse on the start page turns far too…";
     const name = page.getByTestId('sidebar-list').locator(`[data-session="${skillId}"]`).getByTestId('row-name');
     await expect(name).toHaveText(short);
-    await expect(name).toHaveAttribute('title', `/mattpocock-skills:grill-with-docs ${ask}`);
+    await expect(name).toHaveAttribute('title', `/mattpocock-skills:grill-with-docs ${ask}\nCLI`);
     await name.click();
     const label = page.getByTestId('tab').first().getByText(short);
     await expect(label).toBeVisible();

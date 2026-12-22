@@ -76,6 +76,7 @@ export function modelName(model: string | null): string | null {
 export const PageState = z.object({ view: z.enum(['flow', 'radar']).default('flow') });
 
 export const shared = defineShared({
+  about: { title: 'Agents', adds: 'The Agents page, and Flow and Radar in the rail.' },
   data: {
     flow: { scope: 'all', schema: z.object({ sessions: z.array(FlowSession), at: z.number() }) },
     session: { scope: 'key', schema: FlowSession.nullable() },

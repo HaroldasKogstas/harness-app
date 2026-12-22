@@ -175,4 +175,7 @@ export const migrations: Migration[] = [
     ].join('; '),
   },
   { number: 84, sql: 'ALTER TABLE devices ADD COLUMN announced TEXT' },
+  { number: 85, sql: 'CREATE TABLE admin_mode (session_id TEXT PRIMARY KEY, set_at INTEGER NOT NULL, run TEXT NOT NULL)' },
+  { number: 86, sql: 'CREATE TABLE project_joins (device_id TEXT NOT NULL, project TEXT NOT NULL, joined TEXT, set_at INTEGER NOT NULL, PRIMARY KEY (device_id, project))' },
+  { number: 87, sql: 'CREATE TABLE closed_questions (session_id TEXT PRIMARY KEY, target TEXT NOT NULL)' },
 ];

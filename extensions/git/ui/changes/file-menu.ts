@@ -8,7 +8,7 @@ import { openFileHistory, openFolderHistory } from '../history/actions.tsx';
 import { lfsFileMenu, openTrackWithLfs } from '../lfs/actions.tsx';
 import { conflictNames } from '../merge/Conflicts.tsx';
 import { repoFacts } from '../merge/facts.ts';
-import { openExternalMerge, openMerger, resetConflict } from '../merger/actions.tsx';
+import { openExternalMerge, markResolved, openMerger, resetConflict, resolveUsing } from '../merger/actions.tsx';
 import { copyPatch, resetFiles, savePatch } from '../patch/actions.tsx';
 import { openSaveStash } from '../stash/actions.tsx';
 import { discardFiles, ignoreFiles, moveAll, moveFiles, openIgnore, pathsOf, type Side } from './actions.tsx';
@@ -91,22 +91,19 @@ export function localFileMenu(place: FileMenuPlace, side: Side, files: readonly 
       { id: 'copy-patch', label: 'Copy as Patch', ...(paths.length === 0 ? { off: 'No change to copy.' } : {}), run: () => copyPatch(region, { spec, paths }) },
       { id: 'open-editor', label: 'Open in Editor', ...(single === null ? oneFile : {}), run: () => single !== null && api.openPath(windowsPath(place.top, single.path), { editor: true }) },
     ],
-    [...(single === null || single.status === '!' ? [] : [{ id: 'claude', label: 'Claude', items: claudeFileEntries(region, spec, single.path) }]), ...lfsFileMenu(region, work.map((file) => file.path))],
+    [...(single === null || single.status === '!' ? [] : [{ id: 'claude', label: 'Claude', items: claudeFileEntries(region, spec, single.path, single.status === '?' ? 'git does not track this file yet. Stage it first.' : undefined) }]), ...lfsFileMenu(region, work.map((file) => file.path))],
     ...(single === null || single.status === '!' ? [] : customCommandsMenu(region, { kind: 'file', file: single.path })),
   ];
   if (side === 'conflicted') {
     const names = conflictNames(page.repo);
     const list = files.map((file) => file.path);
-    const call = (work: (repo: string) => Promise<unknown>) => async () => {
-      if (page.repo !== null) await work(page.repo);
-    };
     return [
       ...head,
       [
-        { id: 'resolve-ours', label: `Resolve Using '${names.ours}'`, run: call((repo) => api.call('resolveWith', { repo, paths: list, side: 'ours' })) },
-        { id: 'resolve-theirs', label: `Resolve Using '${names.theirs}'`, run: call((repo) => api.call('resolveWith', { repo, paths: list, side: 'theirs' })) },
+        { id: 'resolve-ours', label: `Resolve Using '${names.ours}'`, run: () => resolveUsing(region, list, 'ours') },
+        { id: 'resolve-theirs', label: `Resolve Using '${names.theirs}'`, run: () => resolveUsing(region, list, 'theirs') },
       ],
-      [{ id: 'mark-resolved', label: 'Mark as Resolved', run: call((repo) => api.call('markResolved', { repo, paths: list })) }],
+      [{ id: 'mark-resolved', label: 'Mark as Resolved', run: () => markResolved(region, list) }],
       copies(place, shown),
       [
         { id: 'merger', label: 'Open in the Conflict Resolver', ...(single === null ? oneFile : {}), run: () => single !== null && openMerger(region, single.path) },

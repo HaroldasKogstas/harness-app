@@ -5,8 +5,8 @@ export type Limits = { processes: number; memoryBytes: number };
 export const serverLimits: Limits = { processes: 200, memoryBytes: 8 * 1024 ** 3 };
 
 export type Jobs = {
-  add(child: Child, limits?: Limits): boolean;
-  stop(child: Child): void;
+  add(child: Child, limits?: Limits, whole?: boolean): boolean;
+  stop(child: Child): boolean;
   release(child: Child): void;
 };
 
@@ -78,24 +78,26 @@ export function createJobs(log: (event: string, fields: Record<string, unknown>)
       log('job-failed', { pid: child.pid, step, error: (error as Error).message });
     }
   };
-  const close = (step: string, child: Child, end: (kernel: Kernel, job: Handle, limits: Limits | undefined) => void): void => {
+  const close = (step: string, child: Child, end: (kernel: Kernel, job: Handle, limits: Limits | undefined) => number): boolean => {
     const entry = jobs.get(child);
-    if (entry === undefined) return;
+    if (entry === undefined) return false;
+    let ended = false;
     jobs.delete(child);
     attempt(step, child, (kernel) => {
-      end(kernel, entry.job, entry.limits);
+      ended = end(kernel, entry.job, entry.limits) !== 0;
       kernel.CloseHandle(entry.job);
     });
+    return ended;
   };
   return {
-    add(child, limits) {
+    add(child, limits, whole = false) {
       const pid = child.pid;
       if (pid === undefined) return false;
       attempt('assign', child, (kernel) => {
         const job = kernel.CreateJobObjectW(0n, 0n);
         if (job === 0n) return log('job-failed', { pid, step: 'create' });
         const process = kernel.OpenProcess(setQuota | terminate, 0, pid);
-        const added = kernel.SetInformationJobObject(job, extendedLimits, limitsInfo(killOnClose | breakawayAllowed, limits), limitsSize) !== 0 && process !== 0n && kernel.AssignProcessToJobObject(job, process) !== 0;
+        const added = kernel.SetInformationJobObject(job, extendedLimits, limitsInfo(whole ? killOnClose : killOnClose | breakawayAllowed, limits), limitsSize) !== 0 && process !== 0n && kernel.AssignProcessToJobObject(job, process) !== 0;
         if (process !== 0n) kernel.CloseHandle(process);
         if (!added) {
           kernel.CloseHandle(job);
@@ -106,7 +108,7 @@ export function createJobs(log: (event: string, fields: Record<string, unknown>)
       return jobs.has(child);
     },
     stop(child) {
-      close('stop', child, (kernel, job) => kernel.TerminateJobObject(job, 1));
+      return close('stop', child, (kernel, job) => kernel.TerminateJobObject(job, 1));
     },
     release(child) {
       close('release', child, (kernel, job, limits) => kernel.SetInformationJobObject(job, extendedLimits, limitsInfo(breakawayAllowed, limits), limitsSize));

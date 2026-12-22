@@ -7,7 +7,7 @@ export const noSeen: { away: Away; marks: Marks; search: Search; prompts: CoreSe
   elsewhere: { get: () => null },
   claudeFolder: '',
   builtInSounds: '',
-  repos: { read: async () => ({ ok: false, reason: 'no-git', code: null, stderr: '' }), stream: () => ({ done: Promise.resolve({ ok: false, reason: 'no-git', code: null, stderr: '' }), cancel: () => {} }), watch: () => ({ stop: () => {}, now: async () => {}, show: () => {} }), run: async () => Promise.reject(new Error('No git in this test.')), cancel: async () => {}, operations: () => [], subscribeOperations: () => () => {}, prompts: () => [], subscribePrompts: () => () => {}, answer: async () => {}, blobUrl: () => '' },
+  repos: { read: async () => ({ ok: false, reason: 'no-git', code: null, stderr: '' }), readBytes: async () => ({ ok: false, reason: 'no-git', code: null, stderr: '' }), stream: () => ({ done: Promise.resolve({ ok: false, reason: 'no-git', code: null, stderr: '' }), cancel: () => {} }), watch: () => ({ stop: () => {}, now: async () => {}, show: () => {} }), run: async () => Promise.reject(new Error('No git in this test.')), cancel: async () => {}, operations: () => [], subscribeOperations: () => () => {}, prompts: () => [], subscribePrompts: () => () => {}, answer: async () => {}, blobUrl: () => '' },
   recycleBin: { move: async (paths) => ({ moved: [], refused: paths.map((file) => ({ path: file, reason: 'No Recycle Bin in this test.' })) }) },
   repoLocks: { check: async () => null, remove: async () => ({ error: 'No git in this test.' }) },
   programs: { start: async () => ({ error: 'No programs in this test.', code: null }), read: async () => ({ ok: false, reason: 'failed', code: null, stderr: 'No programs in this test.' }) },

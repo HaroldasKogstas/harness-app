@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { sortRows, type GitOperationView, type MenuEntry, type z } from '@harness/extension-api';
+import { clock, dayWithYear, sortRows, type GitOperationView, type MenuEntry, type z } from '@harness/extension-api';
 import type { DiffSpec, FileDiff, LfsFile, LfsLock, LfsState } from '../../shared.ts';
 import { registerCommand } from '../commands.ts';
 import { confirm } from '../confirm.tsx';
@@ -7,6 +7,7 @@ import { GitDialog } from '../dialog/GitDialog.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { plans4 } from '../dialog/plans.ts';
 import { waitTexts } from '../dialog/texts.ts';
+import { readDiffsAgain } from '../FileList.tsx';
 import type { GitUi, RegionProps } from '../Page.tsx';
 import { patternOf } from './match.ts';
 
@@ -358,7 +359,7 @@ function LfsLocksDialog({ region, close }: { region: RegionProps; close(): void 
                   {lock.path}
                 </td>
                 <td className="truncate py-0.5 pr-2">{lock.owner}</td>
-                <td className="truncate py-0.5 pr-2 text-muted">{lock.time === 0 ? '' : new Date(lock.time).toLocaleString()}</td>
+                <td className="truncate py-0.5 pr-2 text-muted">{lock.time === 0 ? '' : `${dayWithYear(lock.time)} ${clock(lock.time)}`}</td>
               </tr>
             ))}
             {answer !== null && locks.length === 0 && (
@@ -484,9 +485,7 @@ const missingRev = (spec: Spec, side: 'old' | 'new'): string | undefined => {
 export function LfsDownload({ api, repo, spec, path, diff }: { api: GitUi; repo: string; spec: Spec; path: string; diff: Diff }) {
   const sides = (['old', 'new'] as const).filter((side) => diff[side]?.lfs != null && diff[side]?.lfs?.here === false);
   const state = api.useData('lfsState', repo);
-  const [done, setDone] = useState(false);
   if (sides.length === 0) return null;
-  if (done) return <span className="ml-3 text-[12px] text-muted">Downloaded. Select the file again to see it.</span>;
   const region: RegionProps = { api, page: { repo, name: null, view: 'commits', commit: null, commits: [] }, setPage: () => {} };
   return (
     <api.BusyButton
@@ -497,7 +496,7 @@ export function LfsDownload({ api, repo, spec, path, diff }: { api: GitUi; repo:
       onClick={async () => {
         let good = true;
         for (const rev of [...new Set(sides.map((side) => missingRev(spec, side)))]) good = (await run(region, { step: 'download', paths: [path], ...(rev === undefined ? {} : { ref: rev }) }))?.state === 'done' && good;
-        setDone(good);
+        if (good) readDiffsAgain();
       }}
     >
       Download

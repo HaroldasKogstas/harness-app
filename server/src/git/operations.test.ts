@@ -47,7 +47,7 @@ afterEach(async () => {
   repo = undefined;
 });
 
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+afterAll(() => fs.promises.rm(tmp, { recursive: true, force: true }));
 
 const slow = (log: string, id: string, ms: number, code = 0, pidFile = ''): string[] => ['-c', `alias.slow=!'${slash(process.execPath)}' '${slash(script)}' '${slash(log)}' ${id} ${ms} ${code} ${pidFile === '' ? '' : `'${slash(pidFile)}'`}`, 'slow'];
 
@@ -136,6 +136,7 @@ test('a held index.lock fails a stage as locked after 3 tries; a fresh lock and 
 
   expect(await operations.locks.check(repo.path)).toMatchObject({ path: lock, gitRuns: true });
   gitRuns = false;
+  fs.utimesSync(lock, new Date(), new Date());
   expect((await operations.locks.check(repo.path))?.age).toBeLessThan(10_000);
   expect((await operations.locks.remove(repo.path)).error).not.toBeNull();
   const old = new Date(Date.now() - 60_000);

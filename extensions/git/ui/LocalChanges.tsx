@@ -29,7 +29,11 @@ const ignoredNote = <p className="px-3 py-2 text-[12.5px] text-faint">git ignore
 function LineDiff({ region, side, file, diff, options, lineMenu, reload }: { region: RegionProps; side: Side; file: Changed; diff: LoadedDiff; options: DiffOptions; lineMenu?: LineMenu; reload?(): void }) {
   const target = useMemo(() => (side === 'conflicted' || diff.kind !== 'text' || diff.cut ? null : { path: file.path, oldPath: file.oldPath, side, untracked: file.status === '?', diff, file: diffFileOf(file, diff), ...(reload === undefined ? {} : { reload }) }), [side, file, diff, reload]);
   const actions = useLineActions(region, target);
-  return <DiffBody api={region.api} file={file} diff={diff} options={options} actions={actions} {...(lineMenu === undefined ? {} : { lineMenu: (line, at) => lineMenu(line, at, actions.patchMenu?.()) })} source={{ repo: region.page.repo ?? '', spec: specOf(side) }} />;
+  const menu: LineMenu = (line, at, extra = []) => {
+    const [moves = [], patch = []] = actions.patchMenu?.() ?? [];
+    lineMenu?.(line, at, [moves, [...extra.flat(), ...patch]]);
+  };
+  return <DiffBody api={region.api} file={file} diff={diff} options={options} actions={actions} {...(lineMenu === undefined ? {} : { lineMenu: menu })} source={{ repo: region.page.repo ?? '', spec: specOf(side) }} />;
 }
 
 function ChosenDiff({ region, side, file, options, version, lineMenu }: { region: RegionProps; side: Side; file: Changed; options: DiffOptions; version: number; lineMenu: LineMenu }) {
@@ -107,10 +111,16 @@ export function LocalChanges(region: RegionProps) {
     const first = side === undefined ? undefined : orderOf(lists[side], tree)[0];
     return side === undefined || first === undefined ? null : { side, focus: first, chosen: [first] };
   })();
+  const moved = selection !== null && current !== null && current.side === selection.side && !selection.paths.includes(current.focus.path) ? current.focus.path : null;
+  useEffect(() => {
+    if (moved !== null) setSelection((before) => (before === null ? before : { ...before, paths: [moved], focus: moved }));
+  }, [moved]);
+  const filtering = filter.trim() !== '';
+  const moveShown = (side: 'unstaged' | 'staged'): Promise<void> => (filtering ? moveFiles(region, side, plain(lists[side])) : moveAll(region, side));
   const version = status?.version ?? 0;
   const combined = mode === 'combined';
-  const live = useRef({ current, region });
-  live.current = { current, region };
+  const live = useRef({ current, region, moveShown });
+  live.current = { current, region, moveShown };
 
   useEffect(() => {
     const field = (): boolean => document.activeElement?.closest('input, textarea, [contenteditable="true"]') != null;
@@ -127,7 +137,7 @@ export function LocalChanges(region: RegionProps) {
       registerCommand('stage', { when: onFiles, run: move }),
       registerCommand('stage-all', {
         when: () => box.current?.contains(document.activeElement) === true && !field(),
-        run: () => moveAll(live.current.region, document.activeElement?.closest('[data-changes-side]')?.getAttribute('data-changes-side') === 'staged' ? 'staged' : 'unstaged'),
+        run: () => live.current.moveShown(document.activeElement?.closest('[data-changes-side]')?.getAttribute('data-changes-side') === 'staged' ? 'staged' : 'unstaged'),
       }),
       registerCommand('discard', {
         when: onFiles,
@@ -175,7 +185,7 @@ export function LocalChanges(region: RegionProps) {
     api.openMenu({
       label: 'Unstaged files',
       at: { x: event.clientX, y: event.clientY },
-      groups: [[{ id: 'stage-all', label: 'Stage All', hint: 'git.stage-all', run: () => void moveAll(region, 'unstaged') }], [{ id: 'discard-all', label: 'Discard All Changes…', run: () => void discardAll(region) }]],
+      groups: [[{ id: 'stage-all', label: 'Stage All', hint: 'git.stage-all', run: () => void moveShown('unstaged') }], [{ id: 'discard-all', label: 'Discard All Changes…', run: () => void discardAll(region) }]],
     });
   };
   const largeOf = (side: Side) => (file: Changed): void => {
@@ -208,7 +218,7 @@ export function LocalChanges(region: RegionProps) {
     const more = side === 'staged' ? (status?.more.staged ?? 0) : side === 'unstaged' ? (status?.more.unstaged ?? 0) : 0;
     const mine = current !== null && current.side === side;
     const chosen = new Set(mine ? current.chosen.map((file) => file.path) : []);
-    const movable = side !== 'conflicted' && all.some((file) => file.status !== '!' && file.status !== 'U');
+    const movable = side !== 'conflicted' && lists[side].some((file) => file.status !== '!' && file.status !== 'U');
     const picked = mine && selection?.side === side ? pathsOf(plain(current.chosen)) : [];
     const word = side === 'unstaged' ? 'Stage' : 'Unstage';
     return (
@@ -225,9 +235,9 @@ export function LocalChanges(region: RegionProps) {
               type="button"
               data-testid={`${side}-move`}
               disabled={picked.length > 0 ? false : mine && selection?.side === side ? true : !movable}
-              title={picked.length > 0 ? `${word} the selected files (Ctrl+Shift+S)` : `${word} all (Ctrl+Alt+Shift+S)`}
+              title={picked.length > 0 ? `${word} the selected files (Ctrl+Shift+S)` : `${word} all${filtering ? ' files that the filter shows' : ''} (Ctrl+Alt+Shift+S)`}
               busyText={side === 'unstaged' ? 'Staging…' : 'Unstaging…'}
-              onClick={() => (picked.length > 0 && current !== null ? moveFiles(region, side, plain(current.chosen)) : moveAll(region, side))}
+              onClick={() => (picked.length > 0 && current !== null ? moveFiles(region, side, plain(current.chosen)) : moveShown(side))}
               className="btn btn-secondary h-6 flex-none px-3 text-[12px]"
             >
               {picked.length > 0 ? word : `${word} all`}
@@ -281,7 +291,7 @@ export function LocalChanges(region: RegionProps) {
         <ToolIcon name="search" className="pointer-events-none absolute left-2 size-3.5 text-faint" />
         <FilterBox value={filter} onChange={setFilter} inputRef={filterBox} className="field h-6 min-w-0 flex-1 pr-2 pl-7 text-[12px]" />
       </div>
-      <IconButton icon="stage-all" label="Stage all (Ctrl+Alt+Shift+S)" disabled={!unstagedAll.some((file) => file.status !== '!')} onClick={() => void moveAll(region, 'unstaged')} />
+      <IconButton icon="stage-all" label="Stage all (Ctrl+Alt+Shift+S)" disabled={!plain(lists.unstaged).some((file) => file.status !== '!')} onClick={() => void moveShown('unstaged')} />
       <IconButton icon="eye" label="Show the diff in a large view (Space)" disabled={current === null || current.focus.status === 'U'} onClick={() => current !== null && current.focus.status !== 'U' && openLargeFile({ spec: specOf(current.side), file: current.focus })} />
       <IconButton icon="list-mode" label="File list settings" onClick={listMenu} />
     </div>
@@ -317,7 +327,7 @@ export function LocalChanges(region: RegionProps) {
                   <DiffToolbar api={api} options={options}>
                     {current !== null && <DiffTitle path={current.focus.path} note={current.chosen.length > 1 ? `${current.chosen.length} files selected` : undefined} />}
                   </DiffToolbar>
-                  <div className="min-h-0 flex-1 overflow-auto">
+                  <div key={current === null ? undefined : `${current.side}:${current.focus.path}`} className="min-h-0 flex-1 overflow-auto">
                     {current === null ? (
                       <p className="px-3 py-2 text-[12.5px] text-faint">{status == null ? '' : 'Select a file'}</p>
                     ) : current.focus.status === 'U' ? (

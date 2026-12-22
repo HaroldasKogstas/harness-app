@@ -13,7 +13,7 @@ import { fullMargin, fullText, openKeepWarm, pingCheck } from './keep-warm.ts';
 import { migrations } from './migrations.ts';
 import { createSentPrompts, type SentPrompts } from './sent-prompts.ts';
 import { createCoreServices } from './services.ts';
-import { createSession, hasTranscript, toolUseTime, type Session, type SessionLaunch, type SessionOptions } from './session.ts';
+import { createSession, hasTranscript, resultText, toolUseTime, type Session, type SessionLaunch, type SessionOptions } from './session.ts';
 import type { CompactWindow } from '@harness/protocol/compact';
 import { startedCompact } from './compact-windows.ts';
 import type { CoreSessionList } from './sessions/session-list.ts';
@@ -27,6 +27,7 @@ import { continueText, openLimitWaits } from './usage/limit-waits.ts';
 import { limitHitOf } from './usage/limits.ts';
 import type { LimitHit } from './usage/usage-record.ts';
 import { noSeen } from '../../test/helpers/no-seen.ts';
+import { endChildren } from '../../test/helpers/end-children.ts';
 import { sessionHooks } from '../../test/helpers/session-fakes.ts';
 
 const repo = path.join(import.meta.dirname, '..', '..');
@@ -71,8 +72,9 @@ beforeEach(() => {
 afterEach(async () => {
   await session?.close();
   session = undefined;
+  await endChildren(children);
   store.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 function writeRun(edit: (record: RunRecord) => RunRecord = (record) => record): void {
@@ -163,7 +165,9 @@ describe('engine driver on the fake Engine', () => {
     const onUnhandled = (reason: unknown): void => void unhandled.push(reason);
     process.on('unhandledRejection', onUnhandled);
     try {
-      const current = start(undefined, undefined, { sessionId: '5e55a0f1-0000-4000-8000-0000000000d9', allowedTools: [] });
+      const cut: string[] = [];
+      const turnRecords = createTurnRecords(store.db);
+      const current = start(undefined, undefined, { sessionId: '5e55a0f1-0000-4000-8000-0000000000d9', allowedTools: [] }, { records: turnRecords, onCut: (sessionId) => cut.push(sessionId) });
       const seen: SessionEvent[] = [];
       current.subscribe((event) => void seen.push(event));
       current.send([{ kind: 'text', text: 'Hello' }]);
@@ -173,9 +177,27 @@ describe('engine driver on the fake Engine', () => {
       expect(seen.some((event) => event.type === 'ready')).toBe(false);
       expect(current.live()).toBeNull();
       expect(unhandled).toEqual([]);
+      expect(cut).toEqual([]);
+      expect(turnRecords.open()).toEqual([]);
+      expect(current.takeUntaken()).toEqual([{ kind: 'text', text: 'Hello' }]);
+      expect(current.takeUntaken()).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  test('a Session whose folder is gone says so, starts no Engine, and gives the Prompt back', async () => {
+    writeRun();
+    fs.rmSync(cwd, { recursive: true });
+    const current = start(undefined, undefined, { sessionId: '5e55a0f1-0000-4000-8000-0000000000da', allowedTools: [] }, { goneHint: () => ' A made-up hint.' });
+
+    expect(current.send([{ kind: 'text', text: 'Hello' }])).toBe(true);
+    expect(current.view().state).toBe('running');
+    await until(current, 'stopped');
+
+    expect(current.view().stopReason).toBe(`The folder of this Session is gone, so Claude cannot start in it: ${cwd}. A made-up hint.`);
+    expect(spawned).toEqual([]);
+    expect(current.takeUntaken()).toEqual([{ kind: 'text', text: 'Hello' }]);
   });
 
   test('a resume of a Session with no transcript starts the Engine as a new Session with the same ID, so a Prompt that never reached the model can go again', async () => {
@@ -685,7 +707,36 @@ describe('engine driver on the fake Engine', () => {
     await expect.poll(input).toEqual(['Hello', '<bash-input>ls</bash-input>', '<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>']);
   });
 
-  test('a Prompt with files sends an image as an image block, an audio file as its path, and every other file as an @path mention', async () => {
+  test('two ! commands that end during a Turn both reach Claude: the second one waits while Claude answers the first one', async () => {
+    writeVariant((records) => beforeReply(records, [{ dir: 'pause', line: {}, ms: 1200 } as Record_]));
+    const left: unknown[] = [];
+    const current = start(undefined, undefined, undefined, { onShell: () => {}, onLeft: (_sessionId, messages) => void left.push(...messages) });
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'running');
+    const lines = (name: string) => [{ text: `<bash-input>${name}</bash-input>`, query: false }, { text: `<bash-stdout>${name}</bash-stdout>`, query: true }];
+    current.append(lines('one'));
+    current.append(lines('two'));
+    await until(current, 'idle');
+    await expect.poll(() => current.view().state).toBe('running');
+
+    await current.close();
+
+    expect(left).toEqual(lines('two'));
+  });
+
+  test('a queued Prompt that you take back before the Engine is ready never reaches the Engine', async () => {
+    writeRun();
+    const current = start();
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    current.queue('q-1', [{ kind: 'text', text: 'one' }], 'next');
+
+    current.cancel('q-1');
+    await until(current, 'idle');
+
+    expect(fs.readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8')).not.toContain('"one"');
+  });
+
+  test('a Prompt with files sends an image as an image block, an audio file as its path, and every other file as an @path mention, also a picture that is gone or that the model cannot take', async () => {
     writeRun();
     const files = path.join(claudeDir, 'files with space');
     fs.mkdirSync(files, { recursive: true });
@@ -697,6 +748,8 @@ describe('engine driver on the fake Engine', () => {
       { kind: 'file', text: '', name: 'shot.png', path: path.join(files, 'shot.png'), size: 9, mime: 'image/png' },
       { kind: 'file', text: '', name: 'spec.pdf', path: path.join(files, 'spec.pdf'), size: 3, mime: 'application/pdf' },
       { kind: 'file', text: '', name: 'memo.mp3', path: 'C:\\memos\\memo.mp3', size: 3, mime: 'audio/mpeg' },
+      { kind: 'file', text: '', name: 'gone.png', path: 'C:\\work\\gone.png', size: 3, mime: 'image/png' },
+      { kind: 'file', text: '', name: 'logo.svg', path: 'C:\\work\\logo.svg', size: 3, mime: 'image/svg+xml' },
     ]);
     await until(current, 'idle');
 
@@ -708,7 +761,7 @@ describe('engine driver on the fake Engine', () => {
       .find((line) => line.type === 'user');
     expect(user?.message?.content).toEqual([
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from('png-bytes').toString('base64') } },
-      { type: 'text', text: `Look at these\n\n@"${path.join(files, 'spec.pdf').replaceAll(path.sep, '/')}" C:/memos/memo.mp3` },
+      { type: 'text', text: `Look at these\n\n@"${path.join(files, 'spec.pdf').replaceAll(path.sep, '/')}" C:/memos/memo.mp3 @C:/work/gone.png @C:/work/logo.svg` },
     ]);
   });
 
@@ -910,6 +963,13 @@ describe('Live events of a Harness Session on the fake Engine', () => {
     expect(brief(events)).toEqual([{ type: 'prompt', text: 'Hello' }]);
   });
 
+  test('the text of an Error is the first line that says something, never a diagnostic line of the Engine', () => {
+    expect(resultText({ result: '\nOverloaded\nTry again.' })).toBe('Overloaded');
+    expect(resultText({ errors: ['[ede_diagnostic] result_type=user', 'The model is gone.'] })).toBe('The model is gone.');
+    expect(resultText({ errors: ['[ede_diagnostic] result_type=user'] })).toBe('The Engine stopped the turn and gave no reason.');
+    expect(resultText({ errors: [] })).toBe('');
+  });
+
   test('a stop by the login guard gives an Error with its reason', async () => {
     writeRun((record) => {
       if (record.line.subtype === 'init') record.line.apiKeySource = 'ANTHROPIC_API_KEY';
@@ -1091,6 +1151,21 @@ describe('permission prompts', () => {
 
     expect(current.view().waits).toEqual([{ kind: 'permission', id: 'toolu_1', tool: 'Bash', target: 'git push', input: pushInput, reason: 'git push changes the remote.' }]);
     expect(current.live()?.waiting).toEqual({ kind: 'permission', text: 'git push' });
+  });
+
+  test('with two permission prompts at one time, the Session still needs you after the first answer', async () => {
+    const ask = (id: string, command: string): Record_ => out({ type: 'control_request', request_id: `perm-${id}`, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: `toolu_${id}` } });
+    writeVariant((records) => beforeReply(records, [ask('a', 'git push'), ask('b', 'npm publish'), { dir: 'in', line: { type: 'control_response' } }, { dir: 'in', line: { type: 'control_response' } }]));
+    const states = statesFor();
+    const current = start(states);
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await expect.poll(() => current.view().waits.length, { timeout: 10000 }).toBe(2);
+
+    current.answer('toolu_b', 'once');
+    expect(states.state(current.id)).toMatchObject({ state: 'needs-you', needs: { kind: 'permission', detail: expect.stringContaining('git push') } });
+    current.answer('toolu_a', 'once');
+    expect(states.state(current.id)).toMatchObject({ state: 'running', needs: null });
+    await until(current, 'idle');
   });
 
   test.each([
@@ -1311,6 +1386,7 @@ describe('the Queue on its way to the Engine', () => {
     await until(current, 'running');
 
     expect(current.queue('q-1', [{ kind: 'text', text: 'one' }], 'next')).toBe(true);
+    await expect.poll(() => written.join(''), { timeout: 10000 }).toContain('"q-1"');
     current.cancel('q-1');
     expect(current.queue('q-2', [{ kind: 'text', text: 'two' }], 'now')).toBe(true);
     await until(current, 'idle');
@@ -1579,6 +1655,30 @@ describe('the sweep of an Engine that the engine server attaches to again', () =
     await exited(current);
   });
 
+  test('a Prompt that the Engine still holds at the end of a turn keeps the Session busy until its own turn starts, so a Full restart does not cut it', async () => {
+    const quiet = (records: Record_[]): Record_[] => records.filter((record) => record.line.subtype !== 'session_state_changed');
+    writeVariant((records) => [...beforeReply(quiet(records), [{ dir: 'pause', line: {}, ms: 2500 } as Record_]), { dir: 'pause', line: {}, ms: 2500 } as Record_, ...quiet(records).filter((record) => record.dir === 'out' && record.line.type !== 'control_response')]);
+    const current = start();
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await vi.waitFor(() => expect(current.untaken()).toEqual([]), { timeout: 10_000 });
+    expect(current.queue('00000000-0000-4000-8000-00000000000a', [{ kind: 'text', text: 'Then fix the build' }], 'next')).toBe(true);
+    await until(current, 'idle');
+    expect(current.hold()).toBe('turn');
+    await until(current, 'running');
+    await until(current, 'idle');
+    expect(current.hold()).toBeNull();
+  });
+
+  test('an idle report of the Engine after a turn says that it holds no Prompt', async () => {
+    writeVariant((records) => beforeReply(records, [{ dir: 'pause', line: {}, ms: 2500 } as Record_]));
+    const current = start();
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await vi.waitFor(() => expect(current.untaken()).toEqual([]), { timeout: 10_000 });
+    current.queue('00000000-0000-4000-8000-00000000000b', [{ kind: 'text', text: 'Then fix the build' }], 'next');
+    await until(current, 'idle');
+    await vi.waitFor(() => expect(current.hold()).toBeNull());
+  });
+
   test('a retired Engine that is idle at the reattach stops once the Engine tells its background tasks', async () => {
     attachRun(() => [snapshot([])]);
     const { engines, current } = attached('idle-session');
@@ -1664,6 +1764,19 @@ describe('launch changes and stops of a Session', () => {
 });
 
 describe('stops that you ask for', () => {
+  test('with tool calls side by side, a queued Prompt counts as read only when the last one of them ends, or when the next message of Claude comes', async () => {
+    const call = (id: string, message = 'msg_1'): Record_ => out({ type: 'assistant', parent_tool_use_id: null, message: { id: message, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } }] } });
+    const done = (id: string): Record_ => out({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
+    writeVariant((records) => beforeReply(records, [call('toolu_1'), call('toolu_2'), done('toolu_1'), done('toolu_2'), call('toolu_dropped', 'msg_2'), call('toolu_3', 'msg_3'), done('toolu_3')]));
+    const edges: string[] = [];
+    const current = start(undefined, undefined, undefined, { onTurnEdge: (_sessionId, edge) => void edges.push(edge) });
+
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+
+    expect(edges).toEqual(['tools', 'tools', 'tools', 'end']);
+  });
+
   test('a stop that you ask for during a turn ends its turn record, so a restart does not continue it as a cut-off, and a shutdown close keeps it', async () => {
     writeVariant((records) => beforeReply(records, permissionRequest('Bash', { command: 'npm test' })));
     const records = createTurnRecords(store.db);
@@ -1742,6 +1855,24 @@ describe('turns that the Engine starts by itself', () => {
     expect(fs.readFileSync(path.join(claudeDir, 'fake-engine-input.jsonl'), 'utf8')).toContain('"subtype":"interrupt"');
   });
 
+  test('a Stop that the Engine does not answer in time tells you one time, and a Stop that ends the turn does not', async () => {
+    writeVariant((records) => beforeReply(records, [{ dir: 'pause', line: {}, ms: 1500 } as Record_]));
+    const stuck: string[] = [];
+    const current = start(undefined, undefined, undefined, { onStuck: (sessionId) => void stuck.push(sessionId), stuckMs: 200 });
+    let ready = false;
+    current.subscribe((event) => event.type === 'ready' && (ready = true));
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await expect.poll(() => ready, { timeout: 10000 }).toBe(true);
+
+    current.interrupt();
+    await expect.poll(() => stuck).toEqual([current.id]);
+    await until(current, 'idle');
+
+    writeRun();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(stuck).toEqual([current.id]);
+  });
+
   test('a Stop before the Engine is ready keeps the Prompt from the Engine: the turn ends, its record ends, and the Prompt is untaken', async () => {
     writeVariant((records) => [records[0] as Record_, { dir: 'pause', line: {}, ms: 1500 }, ...records.slice(1)]);
     const turnRecords = createTurnRecords(store.db);
@@ -1777,6 +1908,18 @@ describe('turns that the Engine starts by itself', () => {
 });
 
 describe('Sessions whose Engine is gone', () => {
+  test('a Prompt that the side store cannot record, as on a full disk, does not leave the Session Running', () => {
+    writeRun();
+    const full = (): never => {
+      throw new Error('database or disk is full');
+    };
+    const current = start(undefined, undefined, undefined, { records: { ...sessionHooks().records, start: full } });
+
+    expect(() => current.send([{ kind: 'text', text: 'Hello' }])).toThrow('disk is full');
+    expect(current.view().state).toBe('new')
+    expect(spawned).toEqual([]);
+  });
+
   test('a closed Session takes no Prompt', async () => {
     writeRun();
     const current = start();
@@ -1818,6 +1961,21 @@ describe('Sessions whose Engine is gone', () => {
     expect(current.busy()).toBe(false);
     expect(current.hold()).toBe(null);
   });
+  test('an Engine that crashes while the Session is idle and a background task runs says so as an Error, and leaves no busy Session', async () => {
+    writeVariant((records) => [...records, out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'sh1', task_type: 'local_bash', description: 'npm run dev' }] }), { dir: 'hold', line: {} }]);
+    const states = statesFor();
+    const current = start(states);
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+    await vi.waitFor(() => expect(current.tasks()?.running).toHaveLength(1), { timeout: 10000 });
+
+    (children[0] as ChildProcess).kill();
+    await until(current, 'stopped');
+
+    expect(current.view().stopReason).toBe('The Engine ended while a background task ran, so the task stopped too. Your next Prompt starts it again.');
+    expect(states.state(current.id)).toMatchObject({ state: 'needs-you', needs: { kind: 'error' }, tasks: false, busy: false });
+  });
+
   test('a stop that you ask for during a turn ends the Running state, and after the stop the state comes from the registry again', async () => {
     writeVariant((records) => beforeReply(records, [{ dir: 'hold', line: {} }]));
     let processes: RegistryProcess[] = [];

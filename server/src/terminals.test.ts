@@ -14,9 +14,9 @@ beforeEach(() => {
   store = openSideStore(tmp, migrations);
 });
 
-afterEach(() => {
+afterEach(async () => {
   store.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 type Fake = { link: TerminalLink; spawned: TerminalRequest[]; attached: string[]; events: Map<string, ChannelEvents>; calls: string[]; running: Array<{ terminal: string; session: string; code: number | null; busy?: boolean }> };

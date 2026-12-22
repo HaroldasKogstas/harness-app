@@ -42,7 +42,7 @@ test('/storage opens the Storage page; filter, select two Sessions, Delete, and 
     const confirm = page.getByRole('dialog', { name: 'Delete' });
     await expect(confirm.getByRole('heading')).toContainText('Move 2 Sessions');
     await confirm.getByRole('button', { name: 'Delete' }).click();
-    await expect(page.getByRole('status')).toContainText('Moved 2 Sessions');
+    await expect(page.getByTestId('page').getByRole('status')).toContainText('Moved 2 Sessions');
     await expect(rows).toHaveCount(1, { timeout: 15000 });
     expect(fs.existsSync(path.join(project, `${ids[0]}.jsonl`))).toBe(true);
     expect(fs.existsSync(path.join(project, `${ids[2]}.jsonl`))).toBe(false);
@@ -70,10 +70,10 @@ test('the Disk use section shows the two sizes of a Project after Refresh, the r
     await expect(page.getByTestId('page-buttons').getByRole('button', { name: /^Storage/ })).toBeVisible();
     await page.getByRole('textbox', { name: 'Prompt' }).fill('/storage');
     await page.keyboard.press('Enter');
-    await page.getByRole('button', { name: 'Disk use' }).click();
+    await page.getByRole('button', { name: 'Disk use', exact: true }).click();
 
     await page.getByRole('button', { name: 'Refresh' }).click();
-    await expect(page.getByTestId('last-walk')).not.toContainText('never', { timeout: 15000 });
+    await expect(page.getByTestId('last-walk')).toContainText('Last walk', { timeout: 15000 });
     const row = page.getByTestId('disk-row').filter({ hasText: 'disk-project' });
     await expect(row.getByRole('cell').nth(1)).toHaveText('2.9 KB');
     await expect(row.getByRole('cell').nth(2)).not.toHaveText('0 B');

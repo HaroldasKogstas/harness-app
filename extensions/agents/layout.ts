@@ -6,11 +6,13 @@ const siblingGap = 28;
 const levelGap = 64;
 const treeGap = 80;
 const rowWidths = [1200, 1800, 2400, 3600, 4800];
-const wrap = 4;
+const leastWrap = 4;
+const wraps = [6, 8, 10, 12];
 
 export const smallBoxHeight = 124;
 export const listBoxWidth = 440;
 const indent = 28;
+export const listLeastWidth = listBoxWidth + indent;
 const spine = 14;
 const listGap = 12;
 const listTreeGap = 36;
@@ -21,9 +23,9 @@ export type Layout = { boxes: Placed[]; edges: Edge[]; width: number; height: nu
 
 type Node = { agent: Agent; children: Node[]; width: number; height: number; column: number };
 
-const rowsOf = (node: Node): Node[][] => Array.from({ length: Math.ceil(node.children.length / wrap) }, (_, index) => node.children.slice(index * wrap, index * wrap + wrap));
+const rowsOf = (node: Node, wrap: number): Node[][] => Array.from({ length: Math.ceil(node.children.length / wrap) }, (_, index) => node.children.slice(index * wrap, index * wrap + wrap));
 
-function treeOf(session: FlowSession): Node {
+function treeOf(session: FlowSession, wrap = leastWrap): Node {
   const nodes = new Map(session.agents.map((agent) => [agent.id, { agent, children: [], width: boxWidth, height: boxHeight, column: boxWidth } as Node]));
   const root = nodes.get(session.sessionId) ?? { agent: session.agents[0] as Agent, children: [], width: boxWidth, height: boxHeight, column: boxWidth };
   for (const node of nodes.values()) {
@@ -35,7 +37,7 @@ function treeOf(session: FlowSession): Node {
     seen.add(node);
     node.children = node.children.filter((child) => !seen.has(child));
     for (const child of node.children) measure(child, seen);
-    const rows = rowsOf(node);
+    const rows = rowsOf(node, wrap);
     if (rows.length === 0) return;
     node.column = Math.max(...node.children.map((child) => child.width));
     const span = (row: Node[]): number => (rows.length > 1 ? wrap * node.column : row.reduce((sum, child) => sum + child.width, 0)) + siblingGap * ((rows.length > 1 ? wrap : row.length) - 1);
@@ -49,10 +51,12 @@ function treeOf(session: FlowSession): Node {
 export function fitLayout(sessions: readonly FlowSession[], view: { width: number; height: number } | null, pad = 40): Layout {
   if (view === null) return layout(sessions);
   const score = (placed: Layout): number => Math.min(1, (view.width - pad * 2) / Math.max(1, placed.width), (view.height - pad * 2) / Math.max(1, placed.height));
-  return rowWidths.map((row) => layout(sessions, row)).reduce((best, next) => (score(next) > score(best) + 0.01 ? next : best));
+  const best = (all: Layout[], gain: number): Layout => all.reduce((kept, next) => (score(next) > score(kept) * gain ? next : kept));
+  const widest = Math.max(0, ...sessions.map((session) => session.agents.length - 1));
+  return best([leastWrap, ...wraps.filter((wrap, index) => (wraps[index - 1] ?? leastWrap) < widest)].map((wrap) => best(rowWidths.map((row) => layout(sessions, row, wrap)), 1.01)), 1.15);
 }
 
-export function layout(sessions: readonly FlowSession[], rowWidth = 2400): Layout {
+export function layout(sessions: readonly FlowSession[], rowWidth = 2400, wrap = leastWrap): Layout {
   const boxes: Placed[] = [];
   const edges: Edge[] = [];
   let x = 0;
@@ -61,7 +65,7 @@ export function layout(sessions: readonly FlowSession[], rowWidth = 2400): Layou
   let width = 0;
   for (const session of sessions) {
     if (session.agents.length === 0) continue;
-    const root = treeOf(session);
+    const root = treeOf(session, wrap);
     if (x > 0 && x + root.width > rowWidth) {
       x = 0;
       y += rowHeight + treeGap;
@@ -70,7 +74,7 @@ export function layout(sessions: readonly FlowSession[], rowWidth = 2400): Layou
     const place = (node: Node, left: number, top: number, depth: number): void => {
       const boxX = left + (node.width - boxWidth) / 2;
       boxes.push({ sessionId: session.sessionId, agent: node.agent, x: boxX, y: top, depth, width: boxWidth, height: boxHeight });
-      const rows = rowsOf(node);
+      const rows = rowsOf(node, wrap);
       const grid = rows.length > 1;
       let rowTop = top + boxHeight + levelGap;
       for (const row of rows) {

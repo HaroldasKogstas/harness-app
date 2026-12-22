@@ -45,7 +45,7 @@ test.each([
 });
 
 test('has the gradient as one named value', () => {
-  expect(getComputedStyle(document.documentElement).getPropertyValue('--grad').trim()).toBe('linear-gradient(90deg, #e6554f, #f5733b)');
+  expect(getComputedStyle(document.documentElement).getPropertyValue('--grad').trim()).toBe('linear-gradient(90deg, #e6544f, #f5733b)');
 });
 
 test('has no colors other than the H12 colors', () => {
@@ -85,7 +85,7 @@ test.each([
   expect(styleOf(className)).toMatchObject(expected);
 });
 
-const gradient = 'linear-gradient(90deg, rgb(230, 85, 79), rgb(245, 115, 59))';
+const gradient = 'linear-gradient(90deg, rgb(230, 84, 79), rgb(245, 115, 59))';
 const mono = '"Cascadia Code", "Cascadia Mono", Consolas, monospace';
 
 test.each([

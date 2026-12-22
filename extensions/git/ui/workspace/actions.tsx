@@ -186,7 +186,7 @@ function WorkspacesDialog({ region, onClose }: { region: RegionProps; onClose():
             <>
               <label className="flex flex-col gap-1">
                 <span className="text-muted">Name. A "/" puts the workspace in a group.</span>
-                <input autoFocus className="field h-7" value={shownName} onChange={(event) => setName(event.target.value)} placeholder="Work/Clients" />
+                <input key={creating ? 'new' : 'was'} autoFocus className="field h-7" value={shownName} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && changed && shownName.trim() !== '' && void save()} placeholder="Work/Clients" />
               </label>
               <span className="text-muted">{isCurrent ? 'Repos: the open Repo tabs of this workspace' : 'Repos: they open when you switch to this workspace'}</span>
               <ul aria-label="Repos of the workspace" className="min-h-0 flex-1 overflow-y-auto rounded-[3px] border border-line p-1">

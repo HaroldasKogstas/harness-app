@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createImageJobs, localImage, thumbnailMax, type ImageDeps } from './images.ts';
+import { createImageJobs, localImage, type ImageDeps } from './images.ts';
 
 let tmp: string;
 
@@ -14,12 +14,12 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-const image = (url: string) => ({ isEmpty: () => url === '', toDataURL: () => url, toPNG: () => Buffer.from(url) });
+const image = (url: string) => ({ isEmpty: () => url === '', toPNG: () => Buffer.from(url) });
 
 function jobs(extra: Partial<ImageDeps> = {}) {
   const deps: ImageDeps = {
-    thumbnail: vi.fn(async () => image('data:image/png;base64,AAAA')),
     fromPath: vi.fn(() => image('data:image/png;base64,BBBB')),
+    fromPng: vi.fn(() => image('data:image/png;base64,CCCC')),
     writeImage: vi.fn(),
     devClipboardFile: null,
     saveDialog: vi.fn(async () => path.join(tmp, 'saved.png')),
@@ -39,22 +39,6 @@ test('only a local image file of a safe type passes the path check: never a UNC 
   }
 });
 
-test('a thumbnail asks the window shell for at most 2,048 px, and a bad path or a failed call gives null', async () => {
-  const shot = path.join(tmp, 'shot.png');
-  fs.writeFileSync(shot, 'made-up');
-  const { deps, jobs: made } = jobs();
-
-  expect(await made.thumbnail(shot, 900.4)).toBe('data:image/png;base64,AAAA');
-  expect(await made.thumbnail(shot, 9000)).toBe('data:image/png;base64,AAAA');
-  expect(vi.mocked(deps.thumbnail).mock.calls).toEqual([
-    [shot, 900],
-    [shot, thumbnailMax],
-  ]);
-  expect(await made.thumbnail('\\\\server\\share\\shot.png', 400)).toBeNull();
-  expect(vi.mocked(deps.thumbnail)).toHaveBeenCalledTimes(2);
-  expect(await jobs({ thumbnail: async () => Promise.reject(new Error('made-up')) }).jobs.thumbnail(shot, 400)).toBeNull();
-});
-
 test('Copy image writes the image to the clipboard, or to the dev clipboard file of a test instance, and never for a UNC path', () => {
   const shot = path.join(tmp, 'shot.png');
   fs.writeFileSync(shot, 'made-up');
@@ -68,6 +52,18 @@ test('Copy image writes the image to the clipboard, or to the dev clipboard file
   expect(fs.readFileSync(devFile, 'utf8')).toBe(`[image] ${shot}`);
   expect(dev.deps.writeImage).not.toHaveBeenCalled();
   expect(dev.jobs.copyImage('\\\\server\\share\\shot.png')).toBe(false);
+});
+
+test('Copy image takes the PNG of the window for a file type that Windows cannot read, such as webp, and refuses another kind of data', () => {
+  const shot = path.join(tmp, 'shot.webp');
+  fs.writeFileSync(shot, 'made-up');
+  const { deps, jobs: made } = jobs({ fromPath: vi.fn(() => image('')) });
+
+  expect(made.copyImage(shot)).toBe(false);
+  expect(made.copyImage(shot, 'data:text/html;base64,AAAA')).toBe(false);
+  expect(vi.mocked(deps.fromPng)).not.toHaveBeenCalled();
+  expect(made.copyImage(shot, 'data:image/png;base64,CCCC')).toBe(true);
+  expect(vi.mocked(deps.writeImage)).toHaveBeenCalledTimes(1);
 });
 
 test('Save image copies the file to the place that the save dialog gives, and a cancel saves nothing', async () => {

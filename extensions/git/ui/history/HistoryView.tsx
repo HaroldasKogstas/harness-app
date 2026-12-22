@@ -10,7 +10,7 @@ import { openInDiffTool } from '../commands/actions.tsx';
 import { resetFiles } from '../patch/actions.tsx';
 import { Split, type Pane } from '../Split.tsx';
 import { AgeMark, ReadState, TimeLine, ViewHeader } from './parts.tsx';
-import { baseOf, closeFileView, openFileView, timeRange, useJob } from './views.ts';
+import { baseOf, closeFileView, closeFileViews, openFileView, timeRange, useJob } from './views.ts';
 
 type Row = z.infer<typeof HistoryRow>;
 
@@ -73,7 +73,7 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
     pick(Math.max(0, Math.min(rows.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))), false);
   };
   const showInList = (sha: string): void => {
-    closeFileView();
+    closeFileViews();
     closeLargeView();
     showCommit(region, sha);
   };
@@ -86,7 +86,7 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
       ? []
       : [
           { id: 'blame', label: 'Blame this version', run: () => openFileView({ repo, kind: 'blame', path: row.path, rev: row.sha }) },
-          { id: 'reset-file', label: 'Reset the file to this commit', run: () => resetFiles(region, [row.path], row.sha) },
+          { id: 'reset-file', label: 'Reset the file to this commit…', run: () => resetFiles(region, [row.path], row.sha) },
           {
             id: 'save-as',
             label: 'Save as…',
@@ -188,11 +188,11 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
               <span className="min-w-0 truncate font-mono text-[12px] text-text">{low === undefined ? `${top0.sha.slice(0, 8)} · ${top0.subject}` : `${low.sha.slice(0, 8)} → ${top0.sha.slice(0, 8)}`}</span>
             )}
           </DiffToolbar>
-          <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+          <div key={shown.join(' ')} className="flex min-h-0 flex-1 flex-col overflow-auto">
             {spec === null || file === null ? null : folder ? (
               <FolderChanges key={JSON.stringify(spec)} region={region} spec={spec} folder={path} options={options} />
             ) : (
-              <FileDiffView api={api} repo={repo} spec={spec} file={file} options={options} lineMenu={(line, at) => line !== null && api.openMenu({ label: 'Diff line', at, groups: [[{ id: 'history-line', label: 'History of this line', run: () => openFileView({ repo, kind: 'history', path: file.path, from: top0?.sha ?? from, lines: [line, line], folder: false }) }]] })} />
+              <FileDiffView api={api} repo={repo} spec={spec} file={file} options={options} lineMenu={(line, at, extra = []) => line !== null && api.openMenu({ label: 'Diff line', at, groups: [...extra, [{ id: 'history-line', label: 'History of this line', run: () => openFileView({ repo, kind: 'history', path: file.path, from: top0?.sha ?? from, lines: [line, line], folder: false }) }]] })} />
             )}
           </div>
           </>

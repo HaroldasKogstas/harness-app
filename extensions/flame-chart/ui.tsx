@@ -1,38 +1,31 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { defineUi, type ModuleProps } from '@harness/extension-api';
-import { FlameView, formatMs } from './chart.tsx';
+import { defineUi, elapsed, fullTime, onFrame, stamp, took as tookText, type ModuleProps } from '@harness/extension-api';
+import { FlameView, spanOf } from './chart.tsx';
 import { shared, turnKey, type Bar, type Flame, type Turn } from './shared.ts';
 
 const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
-function useClock(running: boolean, reduced: boolean): number {
+function useClock(running: boolean, reduced: boolean, gap: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
-    let frame = 0;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let last = 0;
-    const tick = (time: number): void => {
-      if (time - last >= 66) {
-        last = time;
-        setNow(Date.now());
-      }
-      frame = document.visibilityState === 'visible' ? requestAnimationFrame(tick) : 0;
-    };
-    const wake = (): void => {
-      if (!reduced && frame === 0 && document.visibilityState === 'visible') frame = requestAnimationFrame(tick);
-    };
     setNow(Date.now());
-    if (reduced) timer = setInterval(() => setNow(Date.now()), 1000);
-    else frame = requestAnimationFrame(tick);
-    document.addEventListener('visibilitychange', wake);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', wake);
-    };
-  }, [running, reduced]);
+    if (!reduced) return onFrame(() => setNow(Date.now()), gap);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running, reduced, gap]);
   return now;
+}
+
+function useInView(element: RefObject<HTMLElement | null>): boolean {
+  const [inView, setInView] = useState(true);
+  useEffect(() => {
+    if (element.current === null || typeof IntersectionObserver !== 'function') return;
+    const observer = new IntersectionObserver((entries) => setInView(entries.some((entry) => entry.isIntersecting)));
+    observer.observe(element.current);
+    return () => observer.disconnect();
+  }, [element]);
+  return inView;
 }
 
 export function useWidth(): [RefObject<HTMLDivElement | null>, number] {
@@ -50,14 +43,6 @@ export function useWidth(): [RefObject<HTMLDivElement | null>, number] {
   return [box, width];
 }
 
-const pad = (value: number): string => String(value).padStart(2, '0');
-
-export function startLabel(time: number, today = new Date()): string {
-  const date = new Date(time);
-  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  return date.toDateString() === today.toDateString() ? clock : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
-}
-
 const stepButton = 'grid h-5 min-w-5 place-items-center rounded-[3px] border border-line2 px-1 text-muted hover:text-text disabled:opacity-40 disabled:hover:text-muted';
 
 export default defineUi(shared, (api) => {
@@ -71,23 +56,24 @@ export default defineUi(shared, (api) => {
         <button type="button" className={stepButton} aria-label="Newer Turn" title="Newer Turn" disabled={turn.index >= count} onClick={() => onStep(turn.index + 1)}>
           ›
         </button>
-        <p className="min-w-0 truncate text-muted">
-          {`Turn ${turn.index} of ${count}`}
-          <span className="text-faint">{` · ${startLabel(turn.startedAt)}`}</span>
-        </p>
+        <div className="min-w-0 flex-1 text-muted" title={fullTime(turn.startedAt)}>
+          <api.FitText forms={[`Turn ${turn.index} of ${count} · ${stamp(turn.startedAt)}`, `Turn ${turn.index} of ${count}`, `${turn.index} of ${count}`, String(turn.index)]} />
+        </div>
         {!current && (
           <button type="button" className={`${stepButton} text-[10px]`} title="Go to the current Turn" onClick={onNow}>
             Now
           </button>
         )}
-        <p className={`ml-auto shrink-0 font-semibold ${turn.running ? 'text-text' : 'text-muted'}`}>{formatMs(took)}</p>
+        <p className={`ml-auto shrink-0 font-semibold ${turn.running ? 'text-text' : 'text-muted'}`}>{turn.running ? elapsed(took) : tookText(took)}</p>
       </div>
     );
   }
 
   function Chart({ sessionId, flame, current, onStep, onNow }: { sessionId: string; flame: Flame & { turn: Turn }; current: boolean; onStep(index: number): void; onNow(): void }) {
     const [box, width] = useWidth();
-    const now = useClock(flame.turn.running, reducedMotion());
+    const gap = Math.min(1000, Math.max(66, Math.round(spanOf(flame.turn, Date.now()) / (2 * width))));
+    const inView = useInView(box);
+    const now = useClock(flame.turn.running && inView, reducedMotion(), gap);
     const pick = useCallback((bar: Bar) => {
       if (bar.jump !== undefined) api.openSession(sessionId, { at: { kind: 'tool', toolUseId: bar.jump } });
     }, [sessionId]);
@@ -106,14 +92,14 @@ export default defineUi(shared, (api) => {
     if (data !== undefined) kept.current = data;
     const flame = data ?? kept.current;
     if (flame === undefined) return <api.Wait text="Reading the Turns…" />;
-    if (flame === null) return <p className="text-[12.5px] text-faint">This Session has no transcript yet</p>;
-    if (flame.turn === null) return <p className="text-[12.5px] text-faint">No Turn yet</p>;
+    if (flame === null) return <p className="font-sans text-[12.5px] text-faint">Nothing yet</p>;
+    if (flame.turn === null) return <p className="font-sans text-[12.5px] text-faint">No Turn yet</p>;
     const step = (next: number): void => setIndex(next >= flame.count ? null : Math.max(1, next));
     return <Chart sessionId={sessionId} flame={flame as Flame & { turn: Turn }} current={index === null} onStep={step} onNow={() => setIndex(null)} />;
   }
 
   function FlamePart({ sessionId }: ModuleProps) {
-    if (sessionId === null) return <p className="text-[12.5px] text-faint">Open a Session to see its Turns</p>;
+    if (sessionId === null) return <p className="text-[12.5px] text-faint">No Session is open</p>;
     return (
       <div className="flex min-h-0 flex-1 flex-col font-mono text-[11px] leading-[18px]">
         <SessionFlame key={sessionId} sessionId={sessionId} />

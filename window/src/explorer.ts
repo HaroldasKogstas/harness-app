@@ -85,6 +85,8 @@ export type ShowOptions = {
   log(event: string, data?: Record<string, unknown>): void;
 };
 
+const opening = new Set<string>();
+
 export function showInExplorer(options: ShowOptions): void {
   const target = explorerTarget(options.request);
   if (typeof target === 'string') {
@@ -96,11 +98,21 @@ export function showInExplorer(options: ShowOptions): void {
     spawn(options.explorer, [target.tail], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).on('error', () => {}).unref();
     return;
   }
+  const key = target.tail.toLowerCase();
+  if (opening.has(key)) {
+    options.log('explorer-repeated', { folder: target.folder });
+    return;
+  }
+  opening.add(key);
   const child = spawn(options.helper, [target.folder, target.tail, options.front ? 'front' : 'back'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const timer = setTimeout(() => child.kill(), helperMs);
-  child.on('error', (error) => options.log('explorer-failed', { error: error.message }));
+  child.on('error', (error) => {
+    opening.delete(key);
+    options.log('explorer-failed', { error: error.message });
+  });
   child.on('exit', (code, signal) => {
     clearTimeout(timer);
+    opening.delete(key);
     if (code !== 0) options.log('explorer-helper-ended', { code, signal });
   });
   child.stdin.on('error', () => {});

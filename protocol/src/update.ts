@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { systemTool } from './config.ts';
-import { replaceFile } from './files.ts';
+import { parseJson, replaceFile } from './files.ts';
 import { Settings, settingsFrom, type UpdateCheckPeriod } from './settings.ts';
 
 const Version = z.object({ commit: z.string(), date: z.string(), number: z.string().optional() });
@@ -49,7 +49,7 @@ export type UpdateRule = z.infer<typeof UpdateRule>;
 
 export function readUpdateRule(settingsFile: string): UpdateRule {
   try {
-    const { updateCheck, updateCheckAtStart } = settingsFrom(JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>).settings;
+    const { updateCheck, updateCheckAtStart } = settingsFrom(parseJson(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>).settings;
     return { updateCheck, updateCheckAtStart };
   } catch {}
   return UpdateRule.parse({});

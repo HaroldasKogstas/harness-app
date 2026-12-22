@@ -35,12 +35,19 @@ const inside = (folder: string, file: string): boolean => {
 
 export type Attachments = {
   save(owner: string, name: string, mime: string, data: Buffer): FilePart;
-  fromPath(owner: string, source: string, projectFolders: readonly string[]): FilePart;
+  fromPath(owner: string, source: string, projectFolders: readonly string[]): Promise<FilePart>;
   move(fromOwner: string, sessionId: string, parts: readonly DraftPart[]): DraftPart[];
   relocate(fromOwner: string, sessionId: string, parts: readonly DraftPart[]): DraftPart[];
   sweep(named: (file: string) => boolean): void;
   servable(file: string): boolean;
 };
+
+const attachErrors: Record<string, string> = { ENOENT: 'the file is gone', EACCES: 'Windows refused the access', EPERM: 'Windows refused the access', EBUSY: 'another program uses the file', ENOSPC: 'the disk is full', ENAMETOOLONG: 'the name is too long' };
+
+export function attachError(error: unknown): string {
+  const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+  return attachErrors[code] ?? (error instanceof Error ? error.message : String(error));
+}
 
 export function createAttachments(dataDir: string): Attachments {
   const root = path.join(dataDir, 'attachments');
@@ -61,12 +68,13 @@ export function createAttachments(dataDir: string): Attachments {
       fs.writeFileSync(file, data);
       return { kind: 'file', text: '', name: path.basename(name), path: file, size: data.length, mime };
     },
-    fromPath(owner, source, projectFolders) {
+    async fromPath(owner, source, projectFolders) {
       const mime = mimeOf(source);
-      const size = fs.statSync(source).size;
+      const { size, folder } = await fs.promises.stat(source).then((found) => ({ size: found.size, folder: found.isDirectory() }));
+      if (folder) return { kind: 'file', text: '', name: path.basename(source), path: source, size: 0, mime: 'application/octet-stream' };
       if (fileKind({ mime }) === 'other' && projectFolders.some((folder) => inside(folder, source))) return { kind: 'file', text: '', name: path.basename(source), path: source, size, mime };
       const file = place(owner, path.basename(source));
-      fs.copyFileSync(source, file);
+      await fs.promises.copyFile(source, file);
       return { kind: 'file', text: '', name: path.basename(source), path: file, size, mime };
     },
     move(fromOwner, sessionId, parts) {

@@ -16,6 +16,29 @@ export type AcceptedProcesses = {
   remove(sessionId: string, pid: number, procStart: string | null): void;
 };
 
+export const letGoMs = 2 * 60_000;
+
+export function createOwnedPids(waitMs = letGoMs): { pids: Set<number>; own(pid: number): () => void } {
+  const pids = new Set<number>();
+  const turns = new Map<number, number>();
+  let turn = 0;
+  return {
+    pids,
+    own(pid) {
+      const mine = ++turn;
+      turns.set(pid, mine);
+      pids.add(pid);
+      return () => {
+        setTimeout(() => {
+          if (turns.get(pid) !== mine) return;
+          turns.delete(pid);
+          pids.delete(pid);
+        }, waitMs).unref();
+      };
+    },
+  };
+}
+
 const active = (item: RegistryProcess): boolean => item.status === 'busy' || item.status === 'waiting';
 
 export function openAcceptedProcesses(db: DatabaseSync): AcceptedProcesses {

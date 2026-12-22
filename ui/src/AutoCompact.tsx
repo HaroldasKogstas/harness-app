@@ -2,7 +2,7 @@ import { createContext, use, useEffect, useState, type MouseEvent } from 'react'
 import type { AutoCompactProps } from '@harness/extension-api';
 import { compactChoices, compactLabel, compactSize, defaultCompactWindow, parseCompactWindow, type CompactView, type CompactWindow } from '@harness/protocol/compact';
 import { choiceName, compactFace } from './compactFace.ts';
-import { Frame } from './PromptRow.tsx';
+import { Frame, rowLook } from './PromptRow.tsx';
 import { Icon } from './icons.tsx';
 
 type Compact = { views: Readonly<Record<string, CompactView>>; global: CompactWindow; set(sessionId: string, value: CompactWindow | null): void; setDefault(value: CompactWindow): void };
@@ -11,7 +11,7 @@ export const CompactContext = createContext<Compact>({ views: {}, global: defaul
 
 const keepFocus = (event: MouseEvent): void => event.preventDefault();
 
-const plain = (on: boolean, inner = false): string => `cursor-pointer px-3 py-1 text-[12.5px] ${on ? 'bg-tint text-text' : 'text-muted hover:bg-hover'} ${inner ? 'pl-6' : ''}`;
+const plain = (on: boolean, inner = false): string => `cursor-pointer px-3 py-1 text-[12.5px] ${rowLook(on)} ${inner ? 'pl-6' : ''}`;
 
 function SizeField({ onPick }: { onPick(value: CompactWindow): void }) {
   const [text, setText] = useState('');
@@ -58,12 +58,12 @@ function Choices({ current, inner, tagged, onPick }: { current: CompactWindow; i
   return (
     <>
       {compactChoices.map((choice) => (
-        <div key={String(choice)} role="option" aria-selected={choice === current} onMouseDown={keepFocus} onClick={() => onPick(choice)} className={plain(choice === current, inner)}>
+        <div key={String(choice)} role="option" tabIndex={-1} aria-selected={choice === current} onMouseDown={keepFocus} onClick={() => onPick(choice)} className={plain(choice === current, inner)}>
           {choiceName(choice)}
           {choice === tagged && <span className="ml-1.5 text-faint">default</span>}
         </div>
       ))}
-      <div role="option" aria-selected={!listed} onMouseDown={keepFocus} onClick={() => setCustom(true)} className={plain(!listed, inner)}>
+      <div role="option" tabIndex={-1} aria-selected={!listed} onMouseDown={keepFocus} onClick={() => setCustom(true)} className={plain(!listed, inner)}>
         Custom…
         {!listed && <span className="ml-1.5 text-faint">{compactLabel(current)}</span>}
       </div>
@@ -78,13 +78,13 @@ function CompactMenu({ own, global, onPick, onDefault, onClose }: { own: Compact
     <Frame title="Auto-compact window" wide onClose={onClose}>
       <div role="listbox" aria-label="Auto-compact windows">
         {own !== null && (
-          <div role="option" aria-selected={false} onMouseDown={keepFocus} onClick={() => onPick(null)} className={plain(false)}>
+          <div role="option" tabIndex={-1} aria-selected={false} onMouseDown={keepFocus} onClick={() => onPick(null)} className={plain(false)}>
             Follow the default
             <span className="ml-1.5 text-faint">{compactLabel(global)}</span>
           </div>
         )}
         <Choices current={own ?? global} inner={false} tagged={global} onPick={onPick} />
-        <div role="option" aria-selected={false} aria-expanded={more} onMouseDown={keepFocus} onClick={() => setMore(!more)} className={`${plain(false)} flex items-center justify-between border-t border-line`}>
+        <div role="option" tabIndex={-1} aria-selected={false} aria-expanded={more} onMouseDown={keepFocus} onClick={() => setMore(!more)} className={`${plain(false)} flex items-center justify-between border-t border-line`}>
           Default for all Sessions
           <span aria-hidden="true" className="text-faint">{`${compactLabel(global)} ${more ? '▾' : '▸'}`}</span>
         </div>

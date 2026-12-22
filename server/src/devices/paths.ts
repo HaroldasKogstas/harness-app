@@ -23,7 +23,7 @@ export const messagePathFields: Partial<Record<ClientMessage['type'], readonly s
 };
 
 export const placePathFields: Partial<Record<ClientMessage['type'], readonly string[]>> = {
-  'tab-new-session': ['folder'],
+  'tab-new-session': ['folder', 'worktreeFolder'],
   'folder-facts': ['folder'],
   'tab-page': ['page.state.folder', 'page.state.worktreeFolder', 'page.state.extraFolders'],
   'tab-page-state': ['state.folder', 'state.worktreeFolder', 'state.extraFolders'],
@@ -43,6 +43,7 @@ export const placePathFields: Partial<Record<ClientMessage['type'], readonly str
   stash: ['project'],
   'project-order': ['projects'],
   'project-view': ['project'],
+  'project-join': ['path'],
 };
 
 export const extensionPathFields: Record<string, Record<string, readonly string[]>> = {
@@ -100,6 +101,7 @@ export const extensionInnerFields: Record<string, Record<string, readonly string
     fileReset: ['paths'],
     conflict: ['path'],
     conflictSides: ['path'],
+    conflictEdits: ['paths'],
     conflictSave: ['path'],
     conflictPick: ['path'],
     conflictReset: ['path'],

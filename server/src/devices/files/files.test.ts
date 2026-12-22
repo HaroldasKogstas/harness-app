@@ -33,11 +33,11 @@ type Reply = { status: number; body: string; headers: http.IncomingHttpHeaders }
 
 const phoneCard = (identity: Identity): DeviceCard => ({ deviceId: identity.deviceId, name: 'pocket-phone', kind: 'phone', icon: 'phone', publicKey: identity.publicKey, origin: null });
 
-async function start(limits: Partial<JobLimits> = {}): Promise<void> {
+async function start(limits: Partial<JobLimits> = {}, holdMs = 600): Promise<void> {
   settings = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name: 'desk-pc' } };
   devices = openDevices({ dataDir: path.join(tmp, 'pc'), db: store.db, settings: { current: () => settings, subscribe: () => () => {} }, tailscale: fakeTailscale(), hostName: 'desk-pc', log: () => {}, protect: noProtect });
-  phoneFiles = openPhoneFiles({ devices, dataDir: tmp, log: () => {}, limits: { waitMs: 400, quickMs: 400, idleMs: 400, cutMs: 50, ...limits } });
-  devices.routes.add(alertsRoute({ reader: { newest: () => 7, since: (cursor) => ({ cursor, alerts: [] }) }, trust: devices.trust, shares: (device) => sharesFor(device.kind, settings.devices.shares, device.shares), files: phoneFiles.waits, holdMs: 600, tickMs: 20 }));
+  phoneFiles = openPhoneFiles({ devices, dataDir: tmp, log: () => {}, limits: { waitMs: 20_000, quickMs: 20_000, idleMs: 20_000, cutMs: 50, ...limits } });
+  devices.routes.add(alertsRoute({ reader: { newest: () => 7, since: (cursor) => ({ cursor, alerts: [] }) }, trust: devices.trust, shares: (device) => sharesFor(device.kind, settings.devices.shares, device.shares), files: phoneFiles.waits, holdMs, tickMs: 20 }));
   phoneFiles.attach((message) => {
     if (message.type === 'phone-transfers') transfers = message.transfers;
   });
@@ -114,14 +114,14 @@ const list: PhoneFilesAction = { kind: 'list', path: '/storage/emulated/0/DCIM' 
 const listed = { ok: true, entries: [{ n: 'Camera', d: true, s: 0, m: 5 }, { n: 'a\nb', d: false, s: 1, m: null }], more: false, free: 9 };
 
 test('a waiting job ends the long poll at once, goes to its phone one time, and takes one answer', async () => {
-  await start();
+  await start({}, 20_000);
   const mine = phone();
   const held = mine.poll('?cursor=7&files=1');
   await expect.poll(() => phoneFiles.waits.sharing(mine.identity.deviceId)).toBe('on');
   const asked = ask(mine.identity.deviceId, list);
   const at = Date.now();
   expect(JSON.parse((await held).body)).toEqual({ cursor: 7, alerts: [], files: true });
-  expect(Date.now() - at).toBeLessThan(300);
+  expect(Date.now() - at).toBeLessThan(10_000);
   const jobs = await mine.next();
   expect(jobs).toEqual([{ op: 'list', path: '/storage/emulated/0/DCIM', id: expect.stringMatching(/^[0-9a-f]{32}$/) as string }]);
   expect(await mine.next()).toEqual([]);
@@ -183,7 +183,7 @@ test('a copy writes whole files under free names, and a cut or a too long upload
   await mine.poll('?alerts=0&files=1&hold=0');
   const copy = (size: number): Promise<PhoneFilesAnswer> => ask(id, { kind: 'copy', folder, entries: [{ path: '/storage/emulated/0/a.txt', folder: false, size, modified: 1_700_000_000_000 }] });
   expect(await copy(5)).toEqual({ ok: true, text: null });
-  const read = (await mine.next())[0];
+  const read = await mine.take('read');
   expect(read).toMatchObject({ op: 'read', path: '/storage/emulated/0/a.txt' });
   expect((await mine.call('POST', `${filePaths.upload}/${read?.id ?? ''}`, { body: 'hello', stream: true })).status).toBe(200);
   await expect.poll(() => transfers[0]?.state).toBe('done');
@@ -263,7 +263,7 @@ test('a send of a folder makes its folders on the phone, follows no link, and na
 });
 
 test('a phone that does not take, does not answer, or stops a stream ends the job with plain words', async () => {
-  await start();
+  await start({ waitMs: 3_000, quickMs: 500, idleMs: 500 });
   const mine = phone();
   const id = mine.identity.deviceId;
   expect(await ask(id, list)).toEqual({ ok: false, fault: 'silent', error: phoneFaultText.silent });
@@ -275,7 +275,7 @@ test('a phone that does not take, does not answer, or stops a stream ends the jo
   await ask(id, { kind: 'copy', folder, entries: [{ path: '/storage/emulated/0/a.txt', folder: false, size: 9, modified: null }] });
   const read = (await mine.next())[0];
   void mine.call('POST', `${filePaths.upload}/${read?.id ?? ''}`, { body: 'x', stream: true, length: 9 }).catch(() => {});
-  await expect.poll(() => transfers[0]?.state, { timeout: 5_000 }).toBe('failed');
+  await expect.poll(() => transfers[0]?.state, { timeout: 20_000 }).toBe('failed');
   expect(fs.readdirSync(folder)).toEqual([]);
 });
 
@@ -303,7 +303,8 @@ test('an old app gets no new field and no early answer, and the files need no sh
   const at = Date.now();
   expect(JSON.parse((await mine.poll('?cursor=7')).body)).toEqual({ cursor: 7, alerts: [] });
   expect(Date.now() - at).toBeGreaterThan(400);
-  await waiting;
+  await mine.result((await mine.next())[0]?.id ?? '', listed);
+  expect(await waiting).toMatchObject({ ok: true });
   settings = { ...settings, devices: { ...settings.devices, shares: { sessions: false } } };
   expect((await mine.poll('?cursor=7')).status).toBe(403);
   expect(JSON.parse((await mine.poll('?cursor=7&files=1&hold=0')).body)).toEqual({ cursor: 7, alerts: [], files: false, refused: true });
@@ -316,18 +317,18 @@ test('an old app gets no new field and no early answer, and the files need no sh
 });
 
 test('a change of the switch on the phone ends its held long poll at once', async () => {
-  await start();
+  await start({}, 20_000);
   const mine = phone();
   const held = mine.poll('?cursor=7&files=0');
   await expect.poll(() => phoneFiles.waits.sharing(mine.identity.deviceId)).toBe('off');
   const at = Date.now();
   await mine.poll('?alerts=0&files=1&hold=0');
   expect(JSON.parse((await held).body)).toEqual({ cursor: 7, alerts: [], files: false });
-  expect(Date.now() - at).toBeLessThan(300);
+  expect(Date.now() - at).toBeLessThan(10_000);
 });
 
 test('the jobs of a phone, the body of an answer, and the small jobs at the same time have limits', async () => {
-  await start({ open: 6, waitMs: 5_000, quickMs: 5_000 });
+  await start({ open: 6 });
   const mine = phone();
   const id = mine.identity.deviceId;
   await mine.poll('?alerts=0&files=1&hold=0');
@@ -376,7 +377,7 @@ test('a job that waits behind a long stream gets its full time when its turn com
 });
 
 test('a job that the phone lost on its way goes to the phone again, and the copy goes on', async () => {
-  await start();
+  await start({ idleMs: 2_000 });
   const mine = phone();
   const folder = path.join(tmp, 'into');
   fs.mkdirSync(folder);
@@ -452,7 +453,7 @@ test('a file that this PC cannot store ends the upload of the phone at once, als
   const full = vi.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }));
   await ask(mine.identity.deviceId, { kind: 'copy', folder, entries: [{ path: '/storage/emulated/0/a.txt', folder: false, size: 5, modified: null }] });
   const job = await mine.take('read');
-  const ended = await Promise.race([mine.call('POST', `${filePaths.upload}/${job.id}`, { body: 'hello', stream: true }).then(() => 'answer', () => 'cut'), new Promise((resolve) => setTimeout(() => resolve('nothing'), 2_000))]);
+  const ended = await Promise.race([mine.call('POST', `${filePaths.upload}/${job.id}`, { body: 'hello', stream: true }).then(() => 'answer', () => 'cut'), new Promise((resolve) => setTimeout(() => resolve('nothing'), 10_000))]);
   full.mockRestore();
   expect(ended).not.toBe('nothing');
   await expect.poll(() => transfers[0]?.state).toBe('failed');

@@ -16,6 +16,7 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Side chat** | A question to the agent while it works, answered from the Session, with no stop of the Turn. |
 | **Keep warm** | A ping keeps the prompt cache of a Session warm, with a flame toggle in the Prompt box and on each Tab. |
 | **Keep going** | A switch that sends a Prompt to an idle Session, so long work goes on with nobody at the PC, with a toggle in the Prompt box. |
+| **Admin mode** | A shield button gives the agent of one Session administrator rights after one question of Windows, so it does not stand still at an administrator step. A log shows each command. |
 | **Auto-compact window** | The size at which a Session compacts by itself, for one Session or for all, with a chip in the Prompt box. |
 | **Remote Control** | A Session goes on in the Claude app on your phone: `/rc` connects it, and a chip shows the state and the link. |
 | **Session rail** | The Map, the Timeline, and Modules for the context, the environment, MCP servers, background tasks, and outputs. |
@@ -26,9 +27,9 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them. |
 | **Git page** | A full Git client next to the Sessions. |
 | **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
-| **Devices** | Your PCs work as one: see and control the Sessions of another PC in a Tab, get its Alerts, and recall its Prompts with Arrow Up. Each Device keeps its own layout. A share switch for each kind of data. |
+| **Devices** | Your PCs work as one: see and control the Sessions of another PC in a Tab, get its Alerts, and recall its Prompts with Arrow Up. A repo that is on more than one PC is one Project, and a new Session starts on the PC that you pick. Each Device keeps its own layout. A share switch for each kind of data. |
 | **Phone** | An Android app that shows the Harness of your PC, with a layout for a narrow screen and for the inner screen of a fold phone. Your PCs open the files of the phone: copy, send, rename, and delete. |
-| **Your look** | A custom color scheme, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
+| **Your look** | A custom color scheme, a scroll bar choice for each section, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
 
 ## A closer look
 

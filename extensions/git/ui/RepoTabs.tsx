@@ -3,7 +3,8 @@ import type { MenuEntry, z } from '@harness/extension-api';
 import type { InProgressKind, RepoTab } from '../shared.ts';
 import type { RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
-import { rememberedSelection } from './CommitList.tsx';
+import { forgetSelection, rememberedSelection } from './CommitList.tsx';
+import { forgetFilter } from './sidebar/filter.ts';
 import { isUnsafe, trustFolder } from './remote/actions.tsx';
 import { openDialog } from './dialog/host.tsx';
 import { switchWorkspace, workspaceTree } from './workspace/actions.tsx';
@@ -106,6 +107,17 @@ const headText = (tab: Tab): string => (tab.branch !== null ? tab.branch : tab.c
 
 const tooltipOf = (tab: Tab): string => [tab.path, headText(tab), tab.state === null ? null : stateNames[tab.state], tab.missing ? 'The folder is gone' : null].filter(Boolean).join('\n');
 
+function TabName({ name }: { name: string }) {
+  const at = name.indexOf(': ');
+  if (at === -1) return <span className="min-w-0 flex-1 truncate text-center">{name}</span>;
+  return (
+    <span className="flex min-w-0 flex-1 justify-center">
+      <span className="min-w-0 shrink-[1000] truncate">{name.slice(0, at + 1)}</span>
+      <span className="max-w-full flex-none truncate pl-1">{name.slice(at + 2)}</span>
+    </span>
+  );
+}
+
 function StripButton({ label, onClick, children, pressed }: { label: string; onClick(event: MouseEvent<HTMLButtonElement>): void; children: ReactNode; pressed?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} aria-expanded={pressed} onClick={onClick} className="grid w-8 flex-none place-items-center text-faint hover:bg-hover hover:text-text">
@@ -139,7 +151,20 @@ function RepoList({ api, tabs, closed, current, workspace, others, onPick, onReo
     </button>
   );
   return (
-    <div ref={box} role="menu" aria-label="Repo tab list" className="absolute top-full right-0 z-50 mt-1 flex max-h-[70vh] w-[320px] flex-col gap-0.5 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-1 shadow-[var(--shadow-float)]">
+    <div
+      ref={box}
+      role="menu"
+      aria-label="Repo tab list"
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const items = [...event.currentTarget.querySelectorAll<HTMLElement>('input, [role="menuitem"]')];
+        const at = items.indexOf(document.activeElement as HTMLElement);
+        if (at < 1) return;
+        event.preventDefault();
+        items[Math.min(items.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))]?.focus();
+      }}
+      className="absolute top-full right-0 z-50 mt-1 flex max-h-[70vh] w-[320px] flex-col gap-0.5 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-1 shadow-[var(--shadow-float)]"
+    >
       <input
         autoFocus
         aria-label="Filter the Repo tabs"
@@ -148,6 +173,10 @@ function RepoList({ api, tabs, closed, current, workspace, others, onPick, onReo
         onChange={(event) => setFilter(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape') onClose();
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+          }
           if (event.key !== 'Enter') return;
           const first = shown[0];
           if (first !== undefined) {
@@ -176,6 +205,14 @@ function RepoList({ api, tabs, closed, current, workspace, others, onPick, onReo
   );
 }
 
+let restoring: string | null = null;
+
+export function showRepoTab({ api, page, setPage }: RegionProps, tab: Target): void {
+  if (tab.id !== page.repo) restoring = tab.id;
+  setPage({ repo: tab.id, name: tab.name, view: page.view === 'open' ? 'commits' : page.view, ...rememberedSelection(tab.id) });
+  void api.call('activateRepo', { repo: tab.id });
+}
+
 export function RepoTabs({ api, page, setPage }: RegionProps) {
   const data = api.useData('tabs');
   const view = api.useData('view', page.repo);
@@ -183,7 +220,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
   const workspaces = api.useData('workspaces');
   const keysOf = api.useKeys();
   const tabs = data?.tabs ?? [];
-  const restore = useRef<string | null>(null);
+  const waiting = useRef<{ repo: string; save(): void } | null>(null);
   const pageId = useRef(`git-page-${Math.random().toString(36).slice(2)}`);
   const row = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<string | null>(null);
@@ -192,11 +229,8 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
   const live = useRef({ page, tabs, show: (_tab: Target): void => {}, close: (_ids: readonly string[]): void => {}, reopen: (): void => {}, open: (): void => {} });
 
   const show = (tab: Target): void => {
-    if (tab.id === page.repo && view != null) setPage({ name: tab.name, view: view.view });
-    else {
-      restore.current = tab.id;
-      setPage({ repo: tab.id, name: tab.name, view: page.view === 'open' ? 'commits' : page.view, ...rememberedSelection(tab.id) });
-    }
+    if (tab.id !== page.repo || view == null) return showRepoTab({ api, page, setPage }, tab);
+    setPage({ name: tab.name, view: view.view });
     void api.call('activateRepo', { repo: tab.id });
   };
 
@@ -204,13 +238,17 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
     if (page.repo === null || !closing.has(page.repo)) return;
     const at = tabs.findIndex((tab) => tab.id === page.repo);
     const next = [...tabs.slice(at + 1), ...tabs.slice(0, Math.max(0, at)).reverse()].find((tab) => !closing.has(tab.id));
-    if (next === undefined) setPage({ repo: null, name: null, view: 'commits', commit: null });
+    if (next === undefined) setPage({ repo: null, name: null, view: 'commits', commit: null, commits: [] });
     else show(next);
   };
 
   const closeTabs = (ids: readonly string[]): void => {
     const closing = new Set(ids);
     leave(closing);
+    for (const id of closing) {
+      forgetSelection(id);
+      forgetFilter(id);
+    }
     void api.call('closeRepos', { repos: [...closing] });
   };
 
@@ -229,18 +267,31 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
   live.current = { page, tabs, show, close: closeTabs, reopen: () => void reopen(), open: () => setPage({ view: 'open' }) };
 
   useEffect(() => {
+    if (waiting.current?.repo === page.repo) waiting.current = null;
     if (page.repo === null || view == null) return;
-    if (restore.current === page.repo) {
-      restore.current = null;
+    if (restoring === page.repo) {
+      restoring = null;
       if (view.view !== page.view) setPage({ view: view.view });
       return;
     }
     if (page.view === 'open' || view.view === page.view) return;
     const target = page.repo;
     const patch = { view: page.view };
-    const timer = setTimeout(() => void api.call('setView', { repo: target, patch }), saveDelayMs);
+    const save = (): void => {
+      waiting.current = null;
+      void api.call('setView', { repo: target, patch });
+    };
+    const timer = setTimeout(save, saveDelayMs);
+    waiting.current = { repo: target, save };
     return () => clearTimeout(timer);
   }, [page.repo, page.view, view]);
+
+  useEffect(() => {
+    const own = page.repo;
+    return () => {
+      if (waiting.current?.repo === own) waiting.current?.save();
+    };
+  }, [page.repo]);
 
   useEffect(() => {
     if (repo?.bare === true && page.view === 'changes') setPage({ view: 'commits' });
@@ -391,6 +442,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') show(tab);
               }}
+              onClick={(event) => event.currentTarget.closest('[data-testid="git-page"]')?.querySelector<HTMLElement>('[data-git-region="Main view"]')?.focus()}
               onAuxClick={(event) => {
                 if (event.button === 1) closeTabs([tab.id]);
               }}
@@ -426,7 +478,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
               {barOf(tab.color) !== null && <span aria-hidden="true" data-testid="repo-tab-color" className={`absolute inset-x-0 top-0 h-[3px] ${barOf(tab.color)}`} />}
               {dropAt === index && dragged !== null && dragged !== tab.id && <span aria-hidden="true" className={`absolute inset-y-1 w-0.5 rounded-full bg-acc ${tabs.findIndex((other) => other.id === dragged) < index ? 'right-0' : 'left-0'}`} />}
               <span aria-label={tab.dirty ? 'Uncommitted changes' : undefined} role={tab.dirty ? 'img' : undefined} className={`size-1.5 flex-none rounded-full ${tab.dirty ? 'bg-acc' : ''}`} />
-              <span className="min-w-0 flex-1 truncate text-center">{tab.name}</span>
+              <TabName name={tab.name} />
               {tab.state !== null && (
                 <span data-testid="repo-tab-state" className="flex-none rounded-[3px] border border-acc px-1 font-mono text-[10px] leading-4 text-acc">
                   {stateNames[tab.state]}
@@ -451,7 +503,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
           );
         })}
       </div>
-      {repo?.error != null && page.view !== 'open' && (
+      {repo?.error != null && page.view !== 'open' && current?.missing !== true && (
         <div role="alert" className="flex max-w-[50%] flex-none items-center gap-2 border-l border-line px-3 text-[12px]">
           <span title={repo.error} className="truncate text-red">
             {repo.error}
@@ -459,11 +511,6 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
           {current !== undefined && isUnsafe(repo.error) && (
             <button type="button" className="flex-none text-muted hover:text-text" onClick={() => void trustFolder(api, current.path).then((trusted) => trusted && api.call('refresh', { repo: current.id }))}>
               Trust this folder
-            </button>
-          )}
-          {current?.missing === true && (
-            <button type="button" className="flex-none text-muted hover:text-text" onClick={() => closeTabs([current.id])}>
-              Close the Repo tab
             </button>
           )}
           <button type="button" className="flex-none text-muted hover:text-text" onClick={() => page.repo !== null && void api.call('refresh', { repo: page.repo })}>

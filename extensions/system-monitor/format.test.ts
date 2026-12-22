@@ -1,20 +1,22 @@
 import { expect, test } from 'vitest';
-import { gridOf } from './draw.ts';
-import { formatBytes, formatDuration, formatRate, niceTop, shortRate } from './format.ts';
+import { coreBar, evenColumns, gridOf } from './draw.ts';
+import { formatBytes, formatDuration, formatRate, formatRates, niceTop, shortRate } from './format.ts';
 import { appendSample, valueAt } from './series.ts';
 
-test('a short byte rate has four characters at most and one width, so a narrow Module shows it whole and does not shake', () => {
-  expect(['0', '999', '1000', '1234', '15000', '999600', '1840000', '45e9'].map((each) => shortRate(Number(each)))).toEqual(['  0B', '999B', '1.0k', '1.2k', ' 15k', '1.0M', '1.8M', ' 45G']);
-  expect(shortRate(undefined)).toBe('   —');
+test('a short byte rate has four characters at most, so a narrow Module shows it whole', () => {
+  expect(['0', '999', '1000', '1234', '15000', '999600', '1840000', '45e9'].map((each) => shortRate(Number(each)))).toEqual(['0B', '999B', '1.0k', '1.2k', '15k', '1.0M', '1.8M', '45G']);
+  expect(shortRate(undefined)).toBe('—');
 });
 
-test('a byte rate keeps one width for its number and its unit, so the Module does not shake', () => {
-  expect(['0', '999', '1000', '1234', '80000', '999600', '1234567', '45e9'].map((each) => formatRate(Number(each)))).toEqual(['  0  B/s', '999  B/s', '1.0 kB/s', '1.2 kB/s', ' 80 kB/s', '1.0 MB/s', '1.2 MB/s', ' 45 GB/s']);
+test('a byte rate has no hole between its number and its unit, and a pair of rates keeps one width, so the Module does not shake', () => {
+  expect(['0', '999', '1000', '1234', '80000', '999600', '1234567', '45e9'].map((each) => formatRate(Number(each)))).toEqual(['0 B/s', '999 B/s', '1.0 kB/s', '1.2 kB/s', '80 kB/s', '1.0 MB/s', '1.2 MB/s', '45 GB/s']);
   expect(formatRate(undefined)).toBe('—');
+  expect(formatRates('R', 0, 'W', 4_100_000)).toBe('   R 0 B/s  W 4.1 MB/s');
+  expect([[0, 0], [999_000, 12], [undefined, 1e6]].map(([one, two]) => formatRates('R', one, 'W', two).length)).toEqual([22, 22, 22]);
 });
 
 test('bytes, durations, and the top of a scale', () => {
-  expect(formatBytes(66_158_166_016)).toBe('61.6 GB');
+  expect(formatBytes(34_252_000_000)).toBe('31.9 GB');
   expect(formatBytes(512)).toBe('512 B');
   expect(formatDuration(3 * 86_400 + 4 * 3600 + 5 * 60 + 6)).toBe('3d 04:05:06');
   expect(formatDuration(65)).toBe('0:01:05');
@@ -46,4 +48,9 @@ test('the grid of a graph has lines down at a round step of time at least 48 px 
   expect(gridOf(240, 72, 10_000)).toEqual({ rows: 4, step: 2000 });
   expect(gridOf(300, 72, 3_600_000)).toEqual({ rows: 4, step: 600_000 });
   expect(gridOf(40, 21, 60_000)).toEqual({ rows: 2, step: 60_000 });
+});
+
+test('the bars of the logical processors stand in rows of the same length', () => {
+  expect([[338, 32], [300, 32], [240, 32], [170, 32], [338, 24], [338, 20], [338, 12], [338, 14], [0, 8]].map(([width, count]) => evenColumns(width ?? 0, count ?? 0, coreBar))).toEqual([16, 16, 8, 8, 12, 10, 12, 14, 1]);
+  expect(evenColumns(200, 26, coreBar)).toBe(9);
 });

@@ -50,15 +50,15 @@ test('the status line shows the name and the folder of the Session of the active
     await page.getByTestId('sidebar-list').locator(`[data-session="${sessionId}"]`).click();
     await expect(session).toContainText('Plan the status line.');
     await expect(session).toContainText(`Session · ${folder}`);
-    await expect(gitModule).toContainText('main +0 −0');
-    await expect(gitModule).toContainText('Git · worktree main');
+    await expect(gitModule).toContainText(/main\s*\+0 −0/);
+    await expect(gitModule.locator('[data-hover*="Git · worktree main"]')).toHaveCount(1);
     await expect(statusLine.getByRole('region', { name: 'Memory' })).toContainText(/\d+\.\dG \/ \d+\.\dG/);
     await expect(statusLine.getByRole('region', { name: 'Model' })).toContainText('Opus 5.5');
-    await expect(statusLine.getByRole('region', { name: 'Context' })).toContainText('/ 1.0M');
+    await expect(statusLine.getByRole('region', { name: 'Context' })).toContainText('/ 1M');
     await expect(statusLine.getByRole('button', { name: 'Add a module' })).toHaveCount(6);
 
     fs.writeFileSync(path.join(folder, 'a.txt'), 'ONE\ntwo\nthree\n');
-    await expect(gitModule).toContainText('main +3 −1', { timeout: 15000 });
+    await expect(gitModule).toContainText(/main\s*\+3 −1/, { timeout: 15000 });
     await page.screenshot({ path: path.join(repo, 'test-results', 'status-line.png') });
 
     await page.getByRole('button', { name: 'New Tab' }).click();

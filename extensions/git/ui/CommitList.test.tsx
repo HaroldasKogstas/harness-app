@@ -1,6 +1,8 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { CommitList, foldList, isFolded, shownColumns, subjectParts } from './CommitList.tsx';
+import { CommitList, foldList, isFolded, showCommit, shownColumns, subjectParts } from './CommitList.tsx';
+import { noteRepo } from './merge/facts.ts';
 import type { RegionProps } from './Page.tsx';
 
 afterEach(() => {
@@ -67,4 +69,67 @@ test('a narrow commit list drops the Date, then the ID, then the Author column, 
   expect(shownColumns(700, widths)).toEqual([]);
   expect(shownColumns(1000, { author: 480, sha: 72, date: 132 })).toEqual([]);
   expect(shownColumns(0, widths)).toEqual([]);
+});
+
+test('a commit that is asked for again while it is selected does not take the highlight back at the next pick', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const log = { snapshot: 's-1', count: 3, done: true, headRow: 0, more: false, error: null };
+  const rows = ['a', 'b', 'c'].map((letter) => ({ kind: 'commit', sha: letter.repeat(40), parents: [], author: 'Ada Demo', email: 'ada@example.com', time: 0, subject: `Commit ${letter}`, body: false, refs: [], node: 0, color: 0, edges: [], onHead: true, ahead: false, behind: false, folded: 0 }));
+  const api = {
+    name: 'git',
+    useData: (name: string) => (name === 'log' ? log : undefined),
+    useSetting: () => undefined,
+    call: (action: string, input: { from: number; count: number; sha: string }) => {
+      if (action === 'logRows') return Promise.resolve({ rows: rows.slice(input.from, input.from + input.count) });
+      if (action === 'logFind') return Promise.resolve({ row: rows.findIndex((row) => row.sha === input.sha) });
+      return Promise.resolve({});
+    },
+    Wait: () => null,
+    BusyButton: () => null,
+    ResizeEdge: () => null,
+  } as unknown as RegionProps['api'];
+  let region = {} as RegionProps;
+  const Host = () => {
+    const [page, setPage] = useState({ repo: 'repo-again', view: 'commits', commit: null, commits: [] } as unknown as RegionProps['page']);
+    region = { api, page, setPage: (patch) => setPage((before) => ({ ...before, ...patch })) };
+    return <CommitList {...region} />;
+  };
+  render(<Host />);
+  const row = (letter: string): HTMLElement => screen.getByText(`Commit ${letter}`).closest('[data-testid="commit-row"]') as HTMLElement;
+  const marked = (): string[] => screen.getAllByTestId('commit-row').flatMap((item) => (item.getAttribute('aria-selected') === 'true' ? [item.dataset.sha?.[0] ?? ''] : []));
+  await screen.findByText('Commit c');
+  await act(async () => void fireEvent.click(row('a')));
+  await act(async () => showCommit(region, 'a'.repeat(40)));
+  await act(async () => void fireEvent.click(row('c')));
+  expect(marked()).toEqual(['c']);
+});
+
+test('a right-click before the facts of the Repo are there waits for them, so that the menu has all its entries', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const log = { snapshot: 's-1', count: 1, done: true, headRow: 0, more: false, error: null };
+  const row = { kind: 'commit', sha: 'a'.repeat(40), parents: [], author: 'Ada Demo', email: 'ada@example.com', time: 0, subject: 'Commit a', body: false, refs: [], node: 0, color: 0, edges: [], onHead: true, ahead: false, behind: false, folded: 0 };
+  const facts = { path: 'C:/work/demo', head: { branch: 'main', sha: row.sha, detached: false, unborn: false }, versions: { status: 1, refs: 1 } };
+  let known = false;
+  const openMenu = vi.fn();
+  const data = (name: string): unknown => (name === 'log' ? log : !known ? undefined : name === 'repo' ? facts : name === 'refs' ? { branches: [], worktrees: [], stashes: [], tags: [], remotes: [] } : undefined);
+  const api = {
+    name: 'git',
+    useData: data,
+    useSetting: () => undefined,
+    openMenu,
+    call: (action: string) => Promise.resolve(action === 'logRows' ? { rows: [row] } : action === 'logFind' ? { row: 0 } : {}),
+    Wait: () => null,
+    BusyButton: () => null,
+    ResizeEdge: () => null,
+  } as unknown as RegionProps['api'];
+  const region = (): RegionProps => ({ api, page: { repo: 'repo-late', view: 'commits', commit: row.sha, commits: [] } as unknown as RegionProps['page'], setPage: () => {} });
+  const { rerender } = render(<CommitList {...region()} />);
+  const item = (await screen.findByText('Commit a')).closest('[data-testid="commit-row"]') as HTMLElement;
+  await act(async () => void fireEvent.contextMenu(item));
+  expect(openMenu).not.toHaveBeenCalled();
+  known = true;
+  noteRepo('repo-late', facts as never, null);
+  await act(async () => rerender(<CommitList {...region()} />));
+  expect(openMenu).toHaveBeenCalledTimes(1);
+  expect((openMenu.mock.calls[0]?.[0] as { groups: Array<Array<{ id: string }>> }).groups.flat().map((entry) => entry.id)).toContain('interactive-rebase');
 });

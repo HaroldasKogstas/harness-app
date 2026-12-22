@@ -1,7 +1,8 @@
-import { createContext, use, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
-import { z, type ChatHeaderItemSpec, type ChatStripItemSpec, type ChatTask, type PaneSpec, type TurnEndItemSpec, type NewSessionActionSpec, type ChatRendererSpec, type CommandInput, type CommandSpec, type MenuSpec, type MenuEntry, type ModuleOption, type MuteRequest, type ModulePlace as Place, type ModuleProps, type ModuleSize, type PageProps, type RailPartSpec, type SettingsSectionSpec, type UiApi, type UiDefinition } from '@harness/extension-api';
+import { createContext, use, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
+import { z, type ExtensionAbout, type ChatHeaderItemSpec, type ChatStripItemSpec, type ChatTask, type PaneSpec, type TurnEndItemSpec, type NewSessionActionSpec, type ChatRendererSpec, type CommandInput, type CommandSpec, type MenuSpec, type MenuEntry, type ModuleOption, type MuteRequest, type ModulePlace as Place, type ModuleProps, type ModuleSize, type PageProps, type RailPartSpec, type SettingsSectionSpec, type UiApi, type UiDefinition } from '@harness/extension-api';
 import { AudioPlayer } from './chat/AudioPlayer.tsx';
 import { openImages } from './chat/previews.tsx';
+import { GroupedThumb } from './chat/ThumbButton.tsx';
 
 const ExtensionAudio = ({ src, name }: { src: string; name: string }) => <AudioPlayer src={src} name={name} full />;
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
@@ -24,6 +25,8 @@ import type { MenuItem as SessionMenuItem } from './sessionMenu.ts';
 import { DateFilter, ProjectFilter } from './filters.tsx';
 import { Checkbox, DateField, Radio, Range, Select, Switch } from './controls.tsx';
 import { ColorPicker } from './ColorPicker.tsx';
+import { SettingRow } from './SettingRow.tsx';
+import { useLayoutMode } from './compact/mode.ts';
 import { SortHeader, SortMenu, useListSort } from './sortable.tsx';
 import { DeleteConfirm } from './DeleteConfirm.tsx';
 import { useSyncedState } from './synced.ts';
@@ -32,6 +35,8 @@ import { chatRoom, paneLimits, railColumnGap, railColumnMin, ResizeEdge, sizeIn 
 import { Boundary, DataError } from './boundary.tsx';
 import { Shift } from './shift.tsx';
 import { usePanelFactor, Zoomed } from './zoom.tsx';
+import { barMenu, pageSection, useScrollBar } from './scrollBars.tsx';
+import { lateMs, useRailHold } from './railHold.ts';
 import { usePopup } from './popups.ts';
 import { moduleSizes, railColumnLimit, statusRowBreak, statusRowLimit, type ModuleSizeName } from '@harness/protocol/settings';
 import { useDrag, useFlip } from './drag.ts';
@@ -41,9 +46,13 @@ import { devicesPage } from './devices/state.ts';
 import { DeviceBadge, usePeerPcs } from './devices/DeviceMark.tsx';
 import { isRefusal, showsExtension, showsKind } from './remote/access.ts';
 import { ownView } from './remote/ownView.ts';
-import { appendLeaf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
+import { appendLeaf, barAt, barColumns, columnOf as columnPathOf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setBar, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
 
-export type UiExtensionEntry = { name: string; server?: boolean; load(): Promise<unknown> };
+export type UiExtensionEntry = { name: string; server?: boolean; about?: ExtensionAbout; load(): Promise<unknown> };
+
+const titles = new Map<string, string>();
+
+const titleOf = (extension: string): string => titles.get(extension) ?? extension;
 
 type DataUpdate = { value?: unknown; error?: string };
 
@@ -79,6 +88,7 @@ export type Extensions = {
   windowBackgrounds: ReadonlyArray<{ extension: string; component: ComponentType }>;
   newSessionActions: ReadonlyArray<NewSessionActionSpec & { extension: string }>;
   railParts: ReadonlyArray<RailPartSpec & { extension: string }>;
+  off?: readonly string[];
   link?: ExtensionLink;
 };
 
@@ -93,12 +103,21 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 type DataEntry = { watch: number; extension: string; data: string; sessionId: string | undefined; update: DataUpdate | undefined; listeners: Set<(update: DataUpdate) => void> };
 
+class ConnectionLost extends Error {}
+
+window.addEventListener('unhandledrejection', (event) => {
+  if (event.reason instanceof ConnectionLost) event.preventDefault();
+});
+
+const seenData = 120;
+
 export function createExtensionLink(post: (message: ClientMessage) => void): ExtensionLink {
   let next = 0;
   const calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   const entries = new Map<string, DataEntry>();
   const byWatch = new Map<number, DataEntry>();
   const pairs = new Map<string, [string, string]>();
+  const seen = new Map<string, DataUpdate>();
   let held: readonly string[] = [];
   const keyOf = (extension: string, data: string, sessionId: string | undefined): string => JSON.stringify([extension, data, sessionId ?? null]);
   const wanted = (entry: DataEntry): boolean => entry.sessionId !== undefined && held.includes(entry.sessionId) && pairs.has(JSON.stringify([entry.extension, entry.data]));
@@ -114,8 +133,15 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
   };
   const closeIfUnused = (entry: DataEntry): void => {
     if (entry.listeners.size > 0 || wanted(entry) || byWatch.get(entry.watch) !== entry) return;
-    entries.delete(keyOf(entry.extension, entry.data, entry.sessionId));
+    const key = keyOf(entry.extension, entry.data, entry.sessionId);
+    entries.delete(key);
     byWatch.delete(entry.watch);
+    seen.delete(key);
+    if (entry.sessionId !== undefined && entry.update !== undefined && entry.update.error === undefined) seen.set(key, entry.update);
+    for (const old of seen.keys()) {
+      if (seen.size <= seenData) break;
+      seen.delete(old);
+    }
     post({ type: 'ext-unwatch', watch: entry.watch });
   };
   const learn = (entry: DataEntry): boolean => {
@@ -146,7 +172,8 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
       };
     },
     peek(extension, data, sessionId) {
-      return entries.get(keyOf(extension, data, sessionId))?.update;
+      const key = keyOf(extension, data, sessionId);
+      return entries.get(key)?.update ?? seen.get(key);
     },
     hold(sessionIds) {
       held = [...sessionIds];
@@ -167,7 +194,7 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
       else pending?.resolve(message.output);
     },
     fail(error) {
-      for (const pending of calls.values()) pending.reject(new Error(error));
+      for (const pending of calls.values()) pending.reject(new ConnectionLost(error));
       calls.clear();
     },
     resync() {
@@ -177,6 +204,10 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
 }
 
 export const DataUse = createContext<((extension: string, data: string, session: boolean) => void) | null>(null);
+
+function plainFailure(error: unknown): never {
+  throw new Error(messageOf(error).replace(/^The action \S+ failed: /, ''), { cause: error });
+}
 
 function useExtensionData(link: ExtensionLink, extension: string, data: string, sessionId: string | null | undefined, session: boolean): unknown {
   use(DataUse)?.(extension, data, session);
@@ -203,6 +234,7 @@ export async function loadExtensions(
   const pages: Extensions['pages'][number][] = [];
   const commands: Extensions['commands'][number][] = [];
   const runs = new Map<string, CommandSpec['run']>();
+  for (const entry of entries) if (entry.about !== undefined) titles.set(entry.name, entry.about.title);
   const schemas = new Map<string, Record<string, z.ZodType>>();
 
   async function runCommand(name: string, input: CommandInput = {}): Promise<boolean> {
@@ -225,7 +257,7 @@ export async function loadExtensions(
           if (!isDefinition(definition)) throw new Error('ui.tsx has no default export from defineUi.');
           const api: UiApi = {
             name: entry.name,
-            call: (action, input) => options.link.call(entry.name, action, input) as never,
+            call: (action, input) => options.link.call(entry.name, action, input).catch(plainFailure) as never,
             useData: (data, ...session) => useExtensionData(options.link, entry.name, data, session[0], session.length > 0) as never,
             runCommand,
             hasCommand: (name) => runs.has(name),
@@ -261,6 +293,7 @@ export async function loadExtensions(
             attachMention: options.attachMention,
             openPathMenu: options.openPathMenu,
             openImages,
+            Picture: GroupedThumb,
             AudioPlayer: ExtensionAudio,
             useGuard,
             notice: options.notice,
@@ -281,6 +314,7 @@ export async function loadExtensions(
             paneOf: options.paneOf ?? (() => null),
             openPath: options.openPath,
             showInExplorer: options.showInExplorer,
+            opensPaths: () => showsKind('path-action'),
             useSearchBox,
             useSpellCheck: () => use(SpellCheck),
             usePopup,
@@ -300,6 +334,7 @@ export async function loadExtensions(
             Select,
             Checkbox,
             ColorPicker,
+            SettingRow,
             Radio,
             Switch,
             Range,
@@ -343,7 +378,7 @@ export async function loadExtensions(
             }),
           };
         } catch (error) {
-          options.report(`The Extension ${entry.name} failed to load: ${messageOf(error)}`);
+          options.report(`The Extension ${titleOf(entry.name)} failed to load: ${messageOf(error)}`);
           return { commands: [], modules: [], pages: [], settings: [], chatRenderers: [], panes: [], chatHeaderItems: [], chatStripItems: [], turnEndItems: [], backgrounds: [], windowBackgrounds: [], newSessionActions: [], railParts: [] };
         }
       }),
@@ -382,6 +417,7 @@ export async function loadExtensions(
     windowBackgrounds: loaded.flatMap((half) => half.windowBackgrounds),
     newSessionActions: loaded.flatMap((half) => half.newSessionActions),
     railParts: loaded.flatMap((half) => half.railParts),
+    off: options.off,
     link: options.link,
   };
 }
@@ -393,27 +429,38 @@ function useShownSession(link: ExtensionLink | undefined, sessionId: string | nu
   const users = useRef(new Map<string, (extension: string, data: string, session: boolean) => void>());
   const keys = useRef(new Map<string, { shown: string | null; key: string }>());
   const [shown, setShown] = useState(sessionId);
+  const [late, setLate] = useState(false);
   const needed = shown === sessionId || sessionId === null || link?.peek === undefined ? [] : [...new Set([...bound.current.values()].flatMap((pairs) => [...pairs]))].map((pair) => JSON.parse(pair) as [string, string]);
   const ready = (): boolean => needed.every(([extension, data]) => link?.peek?.(extension, data, sessionId ?? undefined) !== undefined);
+  const unsure = (): boolean => shown === null && needed.some(([extension, data]) => link?.peek?.(extension, data, sessionId ?? undefined)?.value == null);
   const now = shown !== sessionId && ready();
-  if (now) setShown(sessionId);
+  if (now) {
+    setShown(sessionId);
+    setLate(unsure());
+  }
   const waiting = shown === sessionId || now || link === undefined || sessionId === null ? null : JSON.stringify([sessionId, needed]);
   useEffect(() => {
     if (waiting === null || link === undefined || sessionId === null) return;
     let done = false;
-    const finish = (): void => {
+    const finish = (tooLate = false): void => {
       if (done) return;
       done = true;
       setShown(sessionId);
+      setLate(tooLate || unsure());
     };
     const stops = needed.map(([extension, data]) => link.watch(extension, data, sessionId, () => ready() && finish()));
-    const timer = setTimeout(finish, shiftLimitMs);
+    const timer = setTimeout(() => finish(true), shiftLimitMs);
     return () => {
       done = true;
       clearTimeout(timer);
       for (const stop of stops) stop();
     };
   }, [waiting]);
+  useEffect(() => {
+    if (!late) return;
+    const timer = setTimeout(() => setLate(false), lateMs);
+    return () => clearTimeout(timer);
+  }, [late, shown]);
   const user = (id: string): ((extension: string, data: string, session: boolean) => void) => {
     const known = users.current.get(id);
     if (known !== undefined) return known;
@@ -433,7 +480,7 @@ function useShownSession(link: ExtensionLink | undefined, sessionId: string | nu
     keys.current.set(id, { shown, key });
     return key;
   };
-  return { shown, user, keyOf, still: (id: string): boolean => !bound.current.has(id) };
+  return { shown, late, user, keyOf, still: (id: string): boolean => !bound.current.has(id) };
 }
 
 const muteListeners = new Set<(request: MuteRequest) => void>();
@@ -463,7 +510,7 @@ export function ExtensionMenu() {
 
 function ExtensionError({ extension, error, oneLine = false, onRetry }: { extension: string; error: Error; oneLine?: boolean; onRetry?(): void }) {
   if (isRefusal(error)) return <p className={oneLine ? 'min-w-0 truncate text-muted' : 'text-muted'}>{error.message}</p>;
-  const text = `The Extension ${extension} has an error: ${error.message}`;
+  const text = `The Extension ${titleOf(extension)} has an error: ${error.message}`;
   return (
     <div className={`flex min-w-0 gap-2 ${oneLine ? 'items-center' : 'flex-col items-start'}`}>
       <p role="alert" title={oneLine ? text : undefined} className={oneLine ? 'min-w-0 truncate text-red' : 'text-red'}>
@@ -585,7 +632,7 @@ function PageButton({ page, current, onOpen }: { page: Extensions['pages'][numbe
         aria-haspopup={page.preview === undefined ? undefined : 'dialog'}
         aria-expanded={page.preview === undefined ? undefined : at !== null}
         title={page.preview === undefined ? page.title : `${page.title} · right-click for a preview`}
-        className={`btn min-w-0 flex-1 basis-[60px] gap-1 overflow-clip px-1 ${current ? 'edge' : 'btn-plain border-line'}`}
+        className={`btn gap-1 overflow-clip px-1 ${current ? 'edge' : 'btn-plain border-line'}`}
         {...pageClick(onOpen, page.id, current)}
         onContextMenu={(event) => {
           if (page.preview === undefined) return;
@@ -612,48 +659,78 @@ function PageButton({ page, current, onOpen }: { page: Extensions['pages'][numbe
   );
 }
 
+const pageButtonsKey = 'harness.pageButtons';
+
+function useButtonsHeight(ready: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  const [before] = useState(() => {
+    try {
+      return Number(localStorage.getItem(pageButtonsKey)) || undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  useEffect(() => {
+    const element = box.current;
+    if (!ready || element === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (element.offsetHeight === 0) return;
+      try {
+        localStorage.setItem(pageButtonsKey, String(element.offsetHeight));
+      } catch {}
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ready]);
+  return { box, minHeight: ready ? undefined : before };
+}
+
 export function PageButtons({ extensions, open, onOpen, onSession }: { extensions: Extensions; open: string | null; onOpen(id: string, newTab: boolean): void; onSession(): void }) {
   const pages = extensions.pages.filter((page) => page.button && page.id !== forkTreePage && showsExtension(page.id.split('.')[0] ?? '')).sort((a, b) => Number(a.id === agentsPage) - Number(b.id === agentsPage));
+  const { box, minHeight } = useButtonsHeight(extensions !== noExtensions);
+  const columns = Math.ceil((1 + pages.length + Number(showsKind('devices-refresh')) + Number(showsKind('settings-change'))) / 2);
   return (
-    <div data-testid="page-buttons" className="flex flex-wrap gap-1.5">
-      <button
-        type="button"
-        title={open === null ? 'Session' : 'Back to the Session of this Tab'}
-        aria-current={open === null ? 'page' : undefined}
-        onClick={() => {
-          if (open !== null) onSession();
-        }}
-        className={`btn min-w-0 flex-1 basis-[60px] overflow-clip px-1 ${open === null ? 'edge' : 'btn-plain border-line'}`}
-      >
-        <span className="min-w-0 truncate text-[11.5px]">Session</span>
-      </button>
-      {pages.map((page) => (
-        <PageButton key={page.id} page={page} current={page.id === open} onOpen={onOpen} />
-      ))}
-      {showsKind('devices-refresh') && (
+    <div ref={box} style={{ minHeight }} className="page-room">
+      <div data-testid="page-buttons" className="page-buttons" style={{ '--page-columns': columns } as CSSProperties}>
         <button
           type="button"
-          aria-label="Devices"
-          title="Devices"
-          aria-current={open === devicesPage ? 'page' : undefined}
-          className={`btn w-[34px] flex-none px-0 ${open === devicesPage ? 'edge' : 'btn-plain border-line'}`}
-          {...pageClick(onOpen, devicesPage, open === devicesPage)}
+          title={open === null ? 'Session' : 'Back to the Session of this Tab'}
+          aria-current={open === null ? 'page' : undefined}
+          onClick={() => {
+            if (open !== null) onSession();
+          }}
+          className={`btn overflow-clip px-1 ${open === null ? 'edge' : 'btn-plain border-line'}`}
         >
-          <DevicesGlyph />
+          <span className="min-w-0 truncate text-[11.5px]">Session</span>
         </button>
-      )}
-      {showsKind('settings-change') && (
-        <button
-          type="button"
-          aria-label="Settings"
-          title="Settings"
-          aria-current={open === settingsPage ? 'page' : undefined}
-          className={`btn w-[34px] flex-none px-0 ${open === settingsPage ? 'edge' : 'btn-plain border-line'}`}
-          {...pageClick(onOpen, settingsPage, open === settingsPage)}
-        >
-          <Icon name="gear" />
-        </button>
-      )}
+        {pages.map((page) => (
+          <PageButton key={page.id} page={page} current={page.id === open} onOpen={onOpen} />
+        ))}
+        {showsKind('devices-refresh') && (
+          <button
+            type="button"
+            aria-label="Devices"
+            title="Devices"
+            aria-current={open === devicesPage ? 'page' : undefined}
+            className={`btn page-icon px-0 ${open === devicesPage ? 'edge' : 'btn-plain border-line'}`}
+            {...pageClick(onOpen, devicesPage, open === devicesPage)}
+          >
+            <DevicesGlyph />
+          </button>
+        )}
+        {showsKind('settings-change') && (
+          <button
+            type="button"
+            aria-label="Settings"
+            title="Settings"
+            aria-current={open === settingsPage ? 'page' : undefined}
+            className={`btn page-icon px-0 ${open === settingsPage ? 'edge' : 'btn-plain border-line'}`}
+            {...pageClick(onOpen, settingsPage, open === settingsPage)}
+          >
+            <Icon name="gear" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -679,7 +756,7 @@ export function ExtensionPage({ extensions, id, state, setState, onBack, notices
   const page = extensions.pages.find((item) => item.id === id);
   if (page === undefined) return null;
   return (
-    <PagePart key={page.id} onBack={onBack}>
+    <PagePart key={page.id} section={pageSection(page.id)} onBack={onBack}>
       <Boundary fallback={(error) => <ExtensionError extension={page.extension} error={error} />}>
         {page.keyContext === undefined ? (
           <page.component state={local} setState={change} />
@@ -1101,6 +1178,7 @@ function railElements(extensions: Extensions): Map<string, RailElement> {
 }
 
 export function railColumnCount(extensions: Extensions, tree: RailNode | null): number {
+  if (extensions === noExtensions) return widthCount(tree);
   const found = railElements(extensions);
   return widthCount(tree, (id) => found.has(id));
 }
@@ -1126,7 +1204,7 @@ export function RailPlace({
   heights?: Readonly<Record<string, number>>;
   onHeights?(heights: Record<string, number>): void;
 }) {
-  const { shown: railSession, user, keyOf, still } = useShownSession(extensions.link, sessionId);
+  const { shown: railSession, late, user, keyOf, still } = useShownSession(extensions.link, sessionId);
   const [synced, setSynced] = useSyncedState<RailNode | null>(savedTree, (next) => onTree?.(next ?? emptyRail));
   const [heights, setHeights] = useSyncedState<Readonly<Record<string, number>>>(savedHeights, onHeights ?? noChange);
   const [resized, setResized] = useState<RailNode | null>(null);
@@ -1134,9 +1212,10 @@ export function RailPlace({
   const [frameWidth, setFrameWidth] = useState<number | null>(null);
   const [dragHeight, setDragHeight] = useState<{ id: string; height: number } | null>(null);
   const [, remeasure] = useReducer((count: number) => count + 1, 0);
-  const frame = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement | null>(null);
   const sections = useRef(new Map<string, HTMLElement>());
   const rows = useRef(new Map<string, HTMLElement>());
+  const hold = useRailHold(sections, railSession, late, (id) => !still(id));
   const menu = useModuleMenu();
   const factor = usePanelFactor();
   const editable = onTree !== undefined;
@@ -1205,7 +1284,20 @@ export function RailPlace({
     const into = (id: string) => () => change(appendLeaf(tree, id, path));
     menu.open({ x: event.clientX, y: event.clientY }, removedParts.map((part) => ({ id: part.id, label: part.title, run: into(part.id) })), 'Add module', [removed.map((module) => ({ id: module.id, label: module.title, run: into(module.id) }))]);
   };
-  const removeItem = (id: string) => [{ id: 'remove', label: 'Remove', run: () => change(removeLeaf(tree, id)) }];
+  const columnItems = (path: number[]): MenuItem[] => {
+    const rest = [...removed, ...removedParts];
+    return [
+      barMenu(barAt(tree, path), (bar) => tree !== null && change(setBar(tree, path, bar)), count > 1 ? 'Scroll bar of this column' : 'Scroll bar'),
+      {
+        id: 'add',
+        label: 'Add module',
+        ...(rest.length === 0 ? { off: 'Every Module is in the rail' } : {}),
+        items: rest.map((item) => ({ id: `add-${item.id}`, label: item.title, run: () => change(appendLeaf(tree, item.id, path)) })),
+        run: noChange,
+      },
+    ];
+  };
+  const itemMenu = (id: string, own: MenuItem[]) => onMenu((at) => menu.open(at, [{ id: 'remove', label: 'Remove', run: () => change(removeLeaf(tree, id)) }], 'Module menu', [own, columnItems(columnPathOf(tree, id) ?? [])]));
   const shape = JSON.stringify(tree);
   useFlip(frame, shape);
   useLayoutEffect(() => {
@@ -1238,6 +1330,7 @@ export function RailPlace({
     else rows.current.set(key, element);
   };
   const dimmed = (id: string) => (drag?.id === id ? { opacity: 0.4 } : undefined);
+  const noSession = railSession === null ? '' : undefined;
   const element = (item: RailElement) => {
     if (item.part !== undefined) {
       const part = item.part;
@@ -1252,9 +1345,10 @@ export function RailPlace({
           aria-label={part.title}
           data-rail-part={part.id}
           data-drag-item={part.id}
+          data-no-session={noSession}
           className="pane relative flex flex-none flex-col gap-2 p-3"
-          style={{ ...(chosen === undefined ? {} : { height: fit(chosen) }), ...dimmed(part.id) }}
-          onContextMenu={editable ? onMenu((at) => menu.open(at, removeItem(part.id))) : undefined}
+          style={{ ...(chosen === undefined ? { minHeight: hold(part.id) } : { height: fit(chosen) }), ...dimmed(part.id) }}
+          onContextMenu={editable ? itemMenu(part.id, room === undefined ? [] : [{ id: 'reset-height', label: 'Reset the height', ...(heights[part.id] === undefined ? { off: 'It has its standard height' } : {}), run: () => setHeights(Object.fromEntries(Object.entries(heights).filter(([other]) => other !== part.id))) }]) : undefined}
         >
           <Shift session={railSession} still={still(part.id)}>
             <h2 className="type-module-title text-muted select-none" {...(editable ? grip(part.id) : {})}>
@@ -1262,7 +1356,7 @@ export function RailPlace({
             </h2>
             <DataUse value={user(part.id)}>
               <Boundary key={keyOf(part.id)} fallback={(error, retry) => <ExtensionError extension={part.extension} error={error} onRetry={retry} />}>
-                {room === undefined ? body : <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">{body}</div>}
+                {room === undefined ? body : <div className="mr-[calc(-1*min(12px,var(--bar-room,12px)))] flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">{body}</div>}
               </Boundary>
             </DataUse>
           </Shift>
@@ -1291,17 +1385,29 @@ export function RailPlace({
         aria-label={module.title}
         data-module={module.id}
         data-drag-item={module.id}
+        data-no-session={noSession}
         className="pane relative flex flex-none flex-col gap-2 p-3"
-        style={dimmed(module.id)}
-        onContextMenu={editable ? onMenu((at) => menu.open(at, removeItem(module.id))) : undefined}
+        data-folded={open ? undefined : ''}
+        style={{ ...(open ? { minHeight: hold(module.id) } : {}), ...dimmed(module.id) }}
+        onContextMenu={
+          editable
+            ? itemMenu(module.id, [
+                { id: 'fold', label: open ? 'Fold' : 'Unfold', run: () => toggle(module.id, false) },
+                { id: 'fold-all', label: modules.every((other) => collapsed.includes(other.id)) ? 'Unfold all Modules' : 'Fold all Modules', run: () => toggle(module.id, true) },
+              ])
+            : undefined
+        }
       >
         <Shift session={railSession} still={still(module.id)}>
           <DataUse value={user(module.id)}>
             <button type="button" aria-expanded={open} onClick={(event) => toggle(module.id, event.altKey)} className="module-head flex w-full items-center gap-2 text-left select-none" {...(editable ? grip(module.id) : {})}>
-              <h2 className="type-module-title min-w-0 flex-1 truncate text-muted">{module.title}</h2>
+              <h2 className="type-module-title flex min-w-0 flex-1 items-center gap-1.5 text-muted">
+                <span className="truncate">{module.title}</span>
+                <Icon name={open ? 'down' : 'right'} className={`size-3 flex-none ${open ? 'fold-hint' : ''}`} />
+              </h2>
               {module.header !== undefined && (
                 <Boundary key={keyOf(module.id)} fallback={() => null}>
-                  <module.header sessionId={railSession} />
+                  <module.header sessionId={railSession} open={open} />
                 </Boundary>
               )}
             </button>
@@ -1315,9 +1421,25 @@ export function RailPlace({
       </section>
     );
   };
+  const railKeys = useKeyPart('Whole window', {
+    menu: (event) => {
+      const section = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drag-item]') : null;
+      if (!editable || section === null) return false;
+      const { left, top } = section.getBoundingClientRect();
+      section.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left + 12, clientY: top + 30 }));
+    },
+  });
+  const frameRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      frame.current = element;
+      return railKeys(element);
+    },
+    [railKeys],
+  );
   const adds = removed.length + removedParts.length > 0;
+  const onePane = useLayoutMode() === 'one';
   const anyShown = (node: RailNode): boolean => leavesOf(node).some(shows);
-  const stacked = frameWidth !== null && count > 1 && frameWidth < count * railColumnMin * factor + (count - 1) * railColumnGap;
+  const stacked = count > 1 && frameWidth !== null && (onePane || frameWidth < count * railColumnMin * Math.max(1, factor) + (count - 1) * railColumnGap);
   const addButton = (path: number[]) =>
     editable &&
     drag === null &&
@@ -1355,7 +1477,7 @@ export function RailPlace({
   const columnOf = (node: RailNode, path: number[], bounded: boolean): ReactNode => {
     const items = isSplit(node) ? node.items.map((item, index) => ({ item, index, size: node.sizes[index] ?? null })) : [{ item: node, index: -1, size: null }];
     return (
-      <div className={`flex min-h-0 flex-1 flex-col gap-2 ${bounded ? 'overflow-y-auto [scrollbar-gutter:stable]' : ''}`}>
+      <div data-bar={isSplit(node) ? node.bar : undefined} onContextMenu={editable ? onMenu((at) => menu.open(at, columnItems(path), 'Rail menu')) : undefined} className={`flex min-h-0 flex-1 flex-col gap-2 ${bounded ? 'overflow-y-auto [scrollbar-gutter:stable]' : ''}`}>
         {items.map(({ item, index, size }) => {
           if (!isSplit(item)) {
             const shown = found.get(item);
@@ -1400,7 +1522,7 @@ export function RailPlace({
   const zones: RailSide[] = count < railColumnLimit ? ['left', 'right', 'top', 'bottom'] : ['top', 'bottom'];
   return (
     <>
-      <div ref={frame} data-testid="rail-columns" data-stacked={stacked ? '' : undefined} className={`relative flex min-h-0 flex-1 ${stacked ? 'flex-col overflow-y-auto [scrollbar-gutter:stable]' : 'overflow-clip'}`}>
+      <div ref={frameRef} data-testid="rail-columns" data-stacked={stacked ? '' : undefined} data-bar={barAt(tree, stacked ? (barColumns(tree)[0] ?? []) : [])} className={`relative flex min-h-0 flex-1 ${stacked ? 'flex-col overflow-y-auto [scrollbar-gutter:stable]' : 'overflow-clip'}`}>
         {root !== null && isSplit(root) && root.dir === 'row' ? (
           <div className={`flex min-w-0 ${stacked ? 'flex-none flex-col gap-2' : 'min-h-0 flex-1 gap-2.5'}`}>{rowOf(root, [], true)}</div>
         ) : (
@@ -1488,6 +1610,7 @@ export function PaneFrame({
 }) {
   const frame = useRef<HTMLElement | null>(null);
   const [dragged, setDragged] = useState<number | null>(null);
+  const bar = useScrollBar('pane');
   const keys = useKeyPart('Diff pane', { 'pane.leave': (event) => (event.target instanceof Element && event.target.closest('[data-keeps-esc]') !== null ? false : onLeave()) });
   const setState = useCallback((next: unknown) => onChange({ state: next }), [onChange]);
   useEffect(() => {
@@ -1507,7 +1630,7 @@ export function PaneFrame({
       className={`pane relative flex min-h-0 flex-col outline-none ${fill ? 'flex-1' : 'flex-none'}`}
     >
       {!fill && <ResizeEdge label={`Width of the ${pane.title} pane`} side="left" size={shownWidth} limits={paneLimits} room={chatRoom} onDrag={setDragged} onSize={(next) => onChange({ width: next })} className="absolute inset-y-0 -left-2 w-1.5" />}
-      <Zoomed panel="pane" className="flex min-h-0 flex-1 flex-col">
+      <Zoomed panel="pane" bar={bar} className="flex min-h-0 flex-1 flex-col">
         <Boundary fallback={(error) => <ExtensionError extension={pane.extension} error={error} />}>
           <pane.component sessionId={sessionId} state={state} setState={setState} fill={fill} onFill={(next) => onChange({ fill: next })} onClose={() => onChange({ pane: null })} />
         </Boundary>

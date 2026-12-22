@@ -7,7 +7,7 @@ import { BusyButton, Wait } from './Wait.tsx';
 
 export function MoveDialog({ session, projects, target = null, check, onBrowse, onMove, onClose }: { session: ListedSession; projects: readonly ProjectChoice[]; target?: string | null; check(folder: string | null): Promise<string | null>; onBrowse?(start?: string | null): Promise<string | null>; onMove(folder: string): Promise<string | null>; onClose(): void }) {
   const current = session.project?.path ?? null;
-  const [folder, setFolder] = useState<string | null>(() => target ?? projects.find((project) => project.path !== current)?.path ?? null);
+  const [folder, setFolder] = useState<string | null>(target);
   const [refused, setRefused] = useState<string | null | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -24,7 +24,7 @@ export function MoveDialog({ session, projects, target = null, check, onBrowse, 
   const choices = folder === null || projects.some((project) => project.path === folder) ? projects : [{ path: folder, name: folder }, ...projects];
   const options = [
     ...(folder === null ? [{ value: '', label: 'Pick a Project' }] : []),
-    ...choices.map((project) => ({ value: project.path, label: project.name, title: project.path, ...(project.path === current ? { off: 'The Session is in this Project' } : {}) })),
+    ...choices.map((project) => ({ value: project.path, label: project.name, title: project.path, detail: project.path, ...(project.path === current ? { off: 'The Session is in this Project' } : {}) })),
   ];
 
   const move = async (): Promise<void> => {

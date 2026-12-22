@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
-import type { Draft, DraftPart } from '@harness/protocol/draft';
+import { emptyDraft, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 
 export type DraftLink = {
   watch(owner: string, listener: (draft: Draft) => void): () => void;
@@ -8,10 +8,14 @@ export type DraftLink = {
   watchStash(owner: string, listener: (parts: DraftPart[] | null) => void): () => void;
   save(owner: string, draft: Draft): void;
   known(owner: string): Draft | null;
+  append(owner: string, files: readonly FilePart[]): void;
+  put(owner: string, draft: Draft): void;
+  load(owner: string): Promise<Draft>;
+  giveBack(owner: string, draft: Draft): void;
   resync(): void;
 };
 
-export function createDraftLink(post: (message: ClientMessage) => void): DraftLink {
+export function createDraftLink(post: (message: ClientMessage) => void, changed: (owner: string) => void = () => {}): DraftLink {
   const listeners = new Map<string, Set<(draft: Draft) => void>>();
   const stashListeners = new Map<string, Set<(parts: DraftPart[] | null) => void>>();
   const unconfirmed = new Map<string, Draft>();
@@ -22,21 +26,50 @@ export function createDraftLink(post: (message: ClientMessage) => void): DraftLi
     asked.set(owner, [...(asked.get(owner) ?? []), saves.get(owner) ?? 0]);
     post({ type: 'draft-load', owner });
   };
+  const save = (owner: string, draft: Draft): void => {
+    known.set(owner, draft);
+    saves.set(owner, (saves.get(owner) ?? 0) + 1);
+    unconfirmed.set(owner, draft);
+    post({ type: 'save-draft', owner, draft });
+    changed(owner);
+  };
+  const put = (owner: string, draft: Draft): void => {
+    save(owner, draft);
+    for (const listener of listeners.get(owner) ?? []) listener(draft);
+  };
+  const watch = (owner: string, listener: (draft: Draft) => void): (() => void) => {
+    const set = listeners.get(owner) ?? new Set();
+    set.add(listener);
+    listeners.set(owner, set);
+    load(owner);
+    return () => set.delete(listener);
+  };
   return {
-    save(owner, draft) {
+    save,
+    put,
+    load(owner) {
+      const now = known.get(owner);
+      if (now !== undefined) return Promise.resolve(now);
+      return new Promise((resolve) => {
+        const stop = watch(owner, (draft) => {
+          stop();
+          resolve(draft);
+        });
+      });
+    },
+    append(owner, files) {
+      const old = known.get(owner) ?? emptyDraft;
+      put(owner, { ...old, parts: [...old.parts, ...files] });
+    },
+    known: (owner) => known.get(owner) ?? null,
+    giveBack(owner, draft) {
       known.set(owner, draft);
       saves.set(owner, (saves.get(owner) ?? 0) + 1);
       unconfirmed.set(owner, draft);
-      post({ type: 'save-draft', owner, draft });
+      for (const listener of listeners.get(owner) ?? []) listener(draft);
+      changed(owner);
     },
-    known: (owner) => known.get(owner) ?? null,
-    watch(owner, listener) {
-      const set = listeners.get(owner) ?? new Set();
-      set.add(listener);
-      listeners.set(owner, set);
-      load(owner);
-      return () => set.delete(listener);
-    },
+    watch,
     watchStash(owner, listener) {
       const set = stashListeners.get(owner) ?? new Set();
       set.add(listener);
@@ -58,6 +91,7 @@ export function createDraftLink(post: (message: ClientMessage) => void): DraftLi
       if (message.load === true && JSON.stringify(message.draft) === JSON.stringify(known.get(message.owner))) return;
       known.set(message.owner, message.draft);
       for (const listener of listeners.get(message.owner) ?? []) listener(message.draft);
+      changed(message.owner);
     },
   };
 }

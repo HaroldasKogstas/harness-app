@@ -65,7 +65,7 @@ const lastTray = (instance: TestInstance) => trayLines(instance.dataDir).findLas
 const halo = (dot: Locator): Promise<string> => dot.evaluate((element) => getComputedStyle(element, '::before').animationName);
 
 const fitsCore = (map: Locator): Promise<boolean> =>
-  map.locator('svg').evaluate((svg) =>
+  map.getByRole('img').evaluate((svg) =>
     [...svg.querySelectorAll<SVGTextElement>('[data-testid^="map-core-"]')].every((text) => {
       const box = text.getBBox();
       return [

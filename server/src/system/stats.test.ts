@@ -56,3 +56,19 @@ test('a sampler that keeps ending starts again after a pause, at most a few time
   expect(children).toHaveLength(restartLimit);
   expect(stats.state().error).toContain(`stopped ${restartLimit} times`);
 });
+
+test('the first sample of a sampler that starts again has no use and no disks yet, so the last sample stays until the next one comes', async () => {
+  const stats = createSystemStats({ helper: { command: 'system-stats.exe', args: [] }, spawn: fakeSpawn(), now: () => 5000 });
+  const full = '{"t":4000,"interval":1000,"cpu":{"logical":2,"use":12},"disks":[{"id":"0","volumes":[]}]}';
+  const leave = stats.subscribe(() => {});
+  children[0]?.stdout.write(`{"t":3000,"interval":1000,"cpu":{"logical":2}}\n`);
+  expect(stats.state().sample).toBeNull();
+  children[0]?.stdout.write(`${full}\n`);
+  leave();
+  await vi.advanceTimersByTimeAsync(idleMs);
+  stats.subscribe(() => {});
+  children[1]?.stdout.write(`{"t":9000,"interval":1000,"cpu":{"logical":2}}\n`);
+  expect(stats.state().sample).toMatchObject({ t: 4000, disks: [{ id: '0' }] });
+  children[1]?.stdout.write(`${full.replace('4000', '10000')}\n`);
+  expect(stats.state().sample).toMatchObject({ t: 10000 });
+});

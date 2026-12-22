@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { defaultClaudeFolder, defaultPipeName } from '@harness/protocol/config';
 import { Settings, settingsFrom, type RefusedSetting } from '@harness/protocol/settings';
-import { replaceFile } from '@harness/protocol/files';
+import { parseJson, replaceFile } from '@harness/protocol/files';
 import { callEach } from './listeners.ts';
 
 export type SettingsWatcher = {
@@ -40,7 +40,7 @@ function read(file: string): { settings: Settings; refused: RefusedSetting[]; pi
   }
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = parseJson(text);
   } catch (error) {
     return { notice: noticeOf(`It is not valid JSON: ${error instanceof Error ? error.message : String(error)}`) };
   }
@@ -56,7 +56,7 @@ function readObject(file: string): Record<string, unknown> | null {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null;
   }
   try {
-    const json: unknown = JSON.parse(text);
+    const json: unknown = parseJson(text);
     return typeof json === 'object' && json !== null && !Array.isArray(json) ? (json as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -127,8 +127,17 @@ export function watchSettings(file: string): SettingsWatcher {
       const reading = settingsFrom(object);
       if (reading.refused.some((item) => Object.hasOwn(values, item.key))) return false;
       const next = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(next, `${JSON.stringify(object, null, 2)}\n`);
-      replaceFile(next, file);
+      try {
+        fs.writeFileSync(next, `${JSON.stringify(object, null, 2)}\n`);
+        replaceFile(next, file);
+      } catch (error) {
+        fs.rmSync(next, { force: true });
+        notice = `The Harness cannot write settings.json, so the change is lost: ${error instanceof Error ? error.message : String(error)}`;
+        noticeAt = Date.now();
+        refusedSeen = null;
+        callEach(listeners, []);
+        return false;
+      }
       current = inEffect(reading.settings);
       picked = Object.keys(object);
       take(reading.refused);

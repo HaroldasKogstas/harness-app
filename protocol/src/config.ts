@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parseJson } from './files.ts';
 import { Settings } from './settings.ts';
 
 export type HarnessConfig = {
@@ -55,7 +56,7 @@ function readSettings(file: string): { given: Record<string, unknown>; problem: 
   }
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = parseJson(text);
   } catch {
     return { given: {}, problem: `${file} is not valid JSON.` };
   }

@@ -16,9 +16,9 @@ export type SearchIndex = {
   subscribe(listener: (progress: IndexProgress) => void): () => void;
   onChange(listener: (change: IndexChange) => void): () => void;
   search(query: SearchQuery): Promise<SessionMatch[]>;
-  rank(query: SearchQuery): Promise<Ranked>;
+  rank(query: SearchQuery, lane?: string): Promise<Ranked>;
   searchSession(session: string, query: SearchQuery): Promise<SearchHit[]>;
-  snippets(sessions: readonly string[], query: SearchQuery): Promise<Record<string, Snippet[]>>;
+  snippets(sessions: readonly string[], query: SearchQuery, lane?: string): Promise<Record<string, Snippet[]>>;
   copiedOnly(sessions: readonly string[], query: SearchQuery): Promise<string[]>;
   prompts(sessions: readonly string[] | null): Promise<PromptText[] | null>;
   rebuild(): void;
@@ -45,12 +45,12 @@ export type ToWorker =
   | { type: 'refresh'; file: TranscriptFile; sent: string[] }
   | { type: 'rebuild' }
   | { type: 'made-name'; session: string; name: string }
-  | { type: 'search'; id: number; query: SearchQuery }
-  | { type: 'rank'; id: number; query: SearchQuery }
-  | { type: 'search-session'; id: number; session: string; query: SearchQuery; read: SessionReads }
-  | { type: 'snippets'; id: number; sessions: string[]; query: SearchQuery; reads: Record<string, SessionReads> }
-  | { type: 'copied-only'; id: number; sessions: string[]; query: SearchQuery }
-  | { type: 'prompts'; id: number; sessions: string[] | null };
+  | { type: 'search'; id: number; query: SearchQuery; lane?: string | undefined }
+  | { type: 'rank'; id: number; query: SearchQuery; lane?: string | undefined }
+  | { type: 'search-session'; id: number; session: string; query: SearchQuery; read: SessionReads; lane?: undefined }
+  | { type: 'snippets'; id: number; sessions: string[]; query: SearchQuery; reads: Record<string, SessionReads>; lane?: string | undefined }
+  | { type: 'copied-only'; id: number; sessions: string[]; query: SearchQuery; lane?: undefined }
+  | { type: 'prompts'; id: number; sessions: string[] | null; query?: undefined; lane?: undefined };
 
 export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
   const readsOf = (session: string): SessionReads => options.readOptions?.(session) ?? { sentPrompts: [], olderFiles: [] };
@@ -143,15 +143,15 @@ export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
       return () => changeListeners.delete(listener);
     },
     search: async (query) => (((await ask((id) => ({ type: 'search', id, query }))) ?? []) as SessionMatch[]).filter((match) => options.hidden?.(match.session) !== true),
-    rank: async (query) => {
-      const ranked = ((await ask((id) => ({ type: 'rank', id, query }))) as Ranked | null) ?? { terms: [], phrase: null, sessions: 0, meanRows: 1, matches: [], near: [] };
+    rank: async (query, lane) => {
+      const ranked = ((await ask((id) => ({ type: 'rank', id, query, lane }))) as Ranked | null) ?? { terms: [], phrase: null, sessions: 0, meanRows: 1, matches: [], near: [] };
       const shown = (match: { session: string }): boolean => options.hidden?.(match.session) !== true;
       return { ...ranked, matches: ranked.matches.filter(shown), near: ranked.near.filter(shown) };
     },
     searchSession: async (session, query) => ((await ask((id) => ({ type: 'search-session', id, session, query, read: readsOf(session) }))) ?? []) as SearchHit[],
     copiedOnly: async (sessions, query) => (sessions.length === 0 ? [] : (((await ask((id) => ({ type: 'copied-only', id, sessions: [...sessions], query }))) ?? []) as string[])),
     prompts: async (sessions) => (await ask((id) => ({ type: 'prompts', id, sessions: sessions === null ? null : [...sessions] }))) as PromptText[] | null,
-    snippets: async (sessions, query) => ((await ask((id) => ({ type: 'snippets', id, sessions: [...sessions], query, reads: Object.fromEntries(sessions.map((session) => [session, readsOf(session)])) }))) ?? {}) as Record<string, Snippet[]>,
+    snippets: async (sessions, query, lane) => ((await ask((id) => ({ type: 'snippets', id, sessions: [...sessions], query, reads: Object.fromEntries(sessions.map((session) => [session, readsOf(session)])), lane }))) ?? {}) as Record<string, Snippet[]>,
     rebuild() {
       report({ building: true, done: 0, total: 0 });
       worker.postMessage({ type: 'rebuild' } satisfies ToWorker);

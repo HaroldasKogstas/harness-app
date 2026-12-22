@@ -43,7 +43,7 @@ export function createSearchList(options: SearchListOptions): (request: SearchLi
     const projects = [...counts.values()].sort((a, b) => byText(a.name, b.name));
     const byId = new Map(listed.map((session) => [session.sessionId, session]));
     const newestOf = new Map(listed.flatMap((session) => (options.older?.(session.sessionId) ?? []).map((older) => [older, session.sessionId] as const)));
-    const ranked = await options.index.rank(request.query);
+    const ranked = await options.index.rank(request.query, request.lane);
     const now = Date.now();
     const scored = (matches: readonly RankedMatch[]): Map<string, { hits: number; score: number; best: RankedMatch }> => {
       const found = new Map<string, { hits: number; score: number; best: RankedMatch }>();
@@ -109,7 +109,8 @@ export function createSearchList(options: SearchListOptions): (request: SearchLi
     );
     results = results.filter((result) => !folded.has(result.sessionId)).map((result) => (forksOf.has(result.sessionId) ? { ...result, forks: forksOf.get(result.sessionId) ?? [] } : result));
     const top = Math.max(0, ...results.map((result) => result.match?.score ?? 0));
-    for (const result of [...results, ...nearResults]) if (result.match !== undefined) result.match.score = top <= 0 ? 0 : Math.min(1, result.match.score / top);
+    const best = top > 0 ? top : Math.max(0, ...nearResults.map((result) => result.match?.score ?? 0));
+    for (const result of [...results, ...nearResults]) if (result.match !== undefined) result.match.score = best <= 0 ? 0 : Math.min(1, result.match.score / best);
     const compare = compareBy[request.sort];
     const sign = request.reversed ? -1 : 1;
     const order = (a: SearchResult, b: SearchResult): number => Number(a.weak === true) - Number(b.weak === true) || sign * compare(a, b) || compareBy.activity(a, b) || (a.sessionId < b.sessionId ? -1 : 1);
@@ -126,10 +127,11 @@ export function createSearchList(options: SearchListOptions): (request: SearchLi
       const snippets = await options.index.snippets(
         page.flatMap((result) => [result.sessionId, ...olderOf(result.sessionId)]),
         request.query,
+        request.lane,
       );
       for (const result of page) {
-        const fromOlder = olderOf(result.sessionId).flatMap((older) => (snippets[older] ?? []).map((snippet) => ({ ...snippet, sidePath: true })));
-        result.snippets = [...(snippets[result.sessionId] ?? []), ...fromOlder].slice(0, 2);
+        const fromOlder = olderOf(result.sessionId).flatMap((older) => (snippets[older] ?? []).map(({ uuid: _uuid, ...snippet }) => ({ ...snippet, sidePath: true })));
+        result.snippets = [...(snippets[result.sessionId] ?? []), ...fromOlder].filter((snippet) => snippet.kind !== 'name' || snippet.text !== result.name).slice(0, 2);
       }
     }
     const typos = ranked.terms.flatMap((term) => (term.typos.length === 0 ? [] : [{ term: term.text, words: term.typos }]));

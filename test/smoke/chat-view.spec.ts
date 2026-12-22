@@ -114,12 +114,12 @@ test('a Session that holds every kind of message shows one row of each kind, and
     await sendToServer(instance, { type: 'open-session', sessionId: kindsId });
 
     const chat = page.getByTestId('chat-column');
-    await expect(chat.getByTestId('command')).toContainText('/model opus');
+    await expect(chat.getByTestId('setting-line')).toContainText('Model: Opus');
     await expect(chat.getByTestId('shell')).toContainText('git log --oneline -1');
     await expect(chat.getByTestId('report').first()).toContainText('checker reported back');
     await expect(chat.getByTestId('message')).toContainText('Message from Build manager');
     await expect(chat.getByTestId('compaction')).toContainText('Conversation compacted · 349.1k → 19.3k tokens · 2m 1s · manual');
-    await expect(chat.getByRole('note').last()).toContainText('Five hour limit reached · resets');
+    await expect(chat.getByRole('note').last()).toContainText('5-hour limit reached · resets');
     await expect(chat.getByText(/^Interrupted by you/)).toBeVisible();
 
     await chat.getByRole('button', { name: /^Worked/ }).first().click();
@@ -138,7 +138,7 @@ test('a Session that holds every kind of message shows one row of each kind, and
   }
 });
 
-test('the running Turn shows Working, the output tokens, and the current tool call, shows again with the reply in progress after a reload, and Esc stops it', async () => {
+test('the running Turn shows Working and the current tool call, the Activity line shows the output tokens, and the Turn shows again with the reply in progress after a reload, and Esc stops it', async () => {
   const instance = await createTestInstance();
   let harness: HarnessWindow | undefined;
   try {
@@ -156,13 +156,14 @@ test('the running Turn shows Working, the output tokens, and the current tool ca
     await expect(chat.getByText(/has no Session with the ID/)).toHaveCount(0);
     const workLine = chat.getByRole('button', { name: /^Working/ });
     await expect(chat.getByTestId('activity-text')).toHaveText('Build the made-up app');
-    await expect(workLine).toContainText('40 tokens');
+    await expect(chat.getByTestId('activity-tokens')).toContainText('40 tokens');
+    await expect(workLine).not.toContainText('tokens');
     await expect(workLine).toHaveAttribute('aria-expanded', 'false');
     await expect(chat.getByTestId('tool-call')).toHaveCount(0);
     await workLine.click();
     await expect(chat.getByTestId('tool-call')).toContainText('running');
     await expect(chat.getByTestId('reply')).toHaveText('The made-up build passed, and I check the tests next.', { timeout: 15000 });
-    await expect(workLine).toContainText('65 tokens');
+    await expect(chat.getByTestId('activity-tokens')).toContainText('65 tokens');
 
     await page.reload();
     await expect(chat.getByTestId('reply')).toHaveText('The made-up build passed, and I check the tests next.');

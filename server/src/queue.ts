@@ -6,7 +6,7 @@ import { DraftPart } from '@harness/protocol/draft';
 export type Queued = { uuid: string; parts: DraftPart[]; held: boolean; later: boolean };
 
 export type QueueStore = {
-  add(sessionId: string, parts: readonly DraftPart[], later: boolean): Queued;
+  add(sessionId: string, parts: readonly DraftPart[], later: boolean, id?: string): Queued;
   list(sessionId: string): Queued[];
   hold(uuid: string, held: boolean): void;
   remove(uuid: string): void;
@@ -25,8 +25,8 @@ export function createQueueStore(db: DatabaseSync): QueueStore {
   const sessions = db.prepare('SELECT DISTINCT session_id FROM queued_prompts ORDER BY session_id');
   const owner = db.prepare('SELECT session_id FROM queued_prompts WHERE uuid = ?');
   return {
-    add(sessionId, parts, later) {
-      const uuid = randomUUID();
+    add(sessionId, parts, later, id) {
+      const uuid = id ?? randomUUID();
       const position = Number(last.get(sessionId)?.position ?? -1) + 1;
       insert.run(uuid, sessionId, position, JSON.stringify(parts), later ? 1 : 0);
       return { uuid, parts: [...parts], held: false, later };

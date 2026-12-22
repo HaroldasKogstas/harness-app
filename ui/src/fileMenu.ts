@@ -25,7 +25,7 @@ export function relativePath(target: string, folder: string | null): string | nu
   return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('\\') || '.';
 }
 
-export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun): MenuItem[][] {
+export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun, home: string | null = null): MenuItem[][] {
   const relative = relativePath(target.path, target.folder);
   const name = partsOf(target.path).at(-1) ?? target.path;
   const image: MenuItem[] = [
@@ -38,9 +38,9 @@ export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun): MenuIt
       id: 'file.copy',
       label: 'Copy',
       clickRuns: true,
-      run: () => run.copyFile(target.path),
+      run: () => (home === null ? run.copyFile(target.path) : (run.copy(target.path), null)),
       items: [
-        { id: 'file.copy-file', label: target.isFolder === true ? 'Folder' : 'File', run: () => run.copyFile(target.path) },
+        ...(home === null ? [{ id: 'file.copy-file', label: target.isFolder === true ? 'Folder' : 'File', run: () => run.copyFile(target.path) }] : []),
         { id: 'file.copy-path', label: 'Absolute path', run: () => (run.copy(target.path), null) },
         { id: 'file.copy-relative', label: 'Relative path', ...(relative === null ? { off: 'The file is on another drive than the Session folder' } : {}), run: () => (relative !== null && run.copy(relative), null) },
         { id: 'file.copy-name', label: 'Filename', run: () => (run.copy(name), null) },
@@ -58,6 +58,7 @@ export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun): MenuIt
       ],
     },
   ];
+  if (home !== null) return [...(target.preview ? [image] : []), context, [{ id: 'file.home', label: `Opens only on ${home}`, off: `The file is on ${home}. A remote window cannot open it in a program.`, run: () => null }]];
   const show: MenuItem[] = [{ id: 'file.explorer', label: 'Show in Explorer', run: () => run.show(target.path) }];
-  return target.preview ? [image, context, show] : [context, open, show];
+  return target.preview ? [image, context, open, show] : [context, open, show];
 }

@@ -111,14 +111,16 @@ export function createSessionCache(limits: SessionCacheLimits = { bytes: 256 * 1
     const agents = agentFilesOf(await Promise.all(folders.map(async (folder) => ({ folder, names: await fsp.readdir(folder).catch(() => []) }))));
     const mains = [file, ...(options.olderFiles ?? [])];
     const paths = [...new Set([...mains, ...agents.map((agent) => agent.file)])];
-    const stats = await Promise.all(paths.map((item) => fsp.stat(item)));
+    const stats = await Promise.all(paths.map((item) => fsp.stat(item).catch((error: unknown) => (item !== file && missingFile(error) ? null : Promise.reject(error)))));
+    const there = paths.filter((_item, index) => stats[index] !== null);
     const metaStamps = await Promise.all(agents.map((agent) => fsp.stat(agent.metaFile).then(stampOf, () => '')));
-    const stamp = JSON.stringify([paths, stats.map(stampOf), metaStamps, [...(options.sentPrompts ?? [])]]);
+    const stamp = JSON.stringify([paths, stats.map((stat) => (stat === null ? '' : stampOf(stat))), metaStamps, [...(options.sentPrompts ?? [])]]);
     if (entry.model !== undefined && entry.stamp === stamp) return entry.model;
     const files = new Map<string, FileState>();
     await Promise.all(
       paths.map(async (item, index) => {
-        files.set(item, await load(entry.files.get(item), item, stats[index]?.size ?? 0, mains.includes(item) ? options.sentPrompts : undefined));
+        const stat = stats[index];
+        if (stat != null) files.set(item, await load(entry.files.get(item), item, stat.size, mains.includes(item) ? options.sentPrompts : undefined));
       }),
     );
     const metas = new Map<string, Meta>();
@@ -131,8 +133,8 @@ export function createSessionCache(limits: SessionCacheLimits = { bytes: 256 * 1
     const model = sessionOf(
       file,
       readOf(file),
-      (options.olderFiles ?? []).map(readOf),
-      agents.map((agent) => ({ agentId: agent.agentId, file: agent.file, meta: metas.get(agent.metaFile)?.meta ?? {}, read: readOf(agent.file) })),
+      (options.olderFiles ?? []).filter((item) => there.includes(item)).map(readOf),
+      agents.filter((agent) => there.includes(agent.file)).map((agent) => ({ agentId: agent.agentId, file: agent.file, meta: metas.get(agent.metaFile)?.meta ?? {}, read: readOf(agent.file) })),
       options.rewindPoint,
     );
     Object.assign(entry, { stamp, model, files, metas, bytes: [...files.values()].reduce((sum, state) => sum + state.readPoint, 0) });
@@ -185,6 +187,10 @@ export function createSessionCache(limits: SessionCacheLimits = { bytes: 256 * 1
     },
   };
 }
+
+export const missingFile = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(String((error as NodeJS.ErrnoException | undefined)?.code));
+
+export const emptySession = (file: string): SessionModel => sessionOf(file, fileReadOf(createReading()), [], [], undefined);
 
 const shared = createSessionCache();
 

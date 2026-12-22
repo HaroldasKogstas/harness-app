@@ -51,8 +51,7 @@ test('a Claude app Turn with two sent images shows both previews after its reply
     const previews = chat.getByTestId('image-preview');
     await expect(previews).toHaveCount(2);
     await expect(previews.locator('figcaption')).toHaveText(['The wide one.', 'The tall one.']);
-    await expect.poll(() => previews.locator('img').evaluateAll((images) => images.map((image) => (image as HTMLImageElement).src.slice(0, 15)))).toEqual(['data:image/png;', 'data:image/png;']);
-    await expect.poll(() => previews.locator('img').evaluateAll((images) => images.every((image) => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    await expect.poll(() => previews.getByRole('img').evaluateAll((images) => images.map((image) => Math.abs((image as HTMLCanvasElement).width - image.clientWidth * window.devicePixelRatio) < 2))).toEqual([true, true]);
     const notes = chat.getByTestId('reply').getByRole('link', { name: 'notes' });
     await expect(notes).toHaveAttribute('title', path.join(folder, 'notes.md'));
     await page.screenshot({ path: path.join(repo, 'test-results', 'turn-files.png') });
@@ -61,11 +60,11 @@ test('a Claude app Turn with two sent images shows both previews after its reply
     await expect(page.getByRole('menuitem')).toHaveText(['Attach as context', 'Copy▸', 'Open in▸', 'Show in Explorer']);
     await page.keyboard.press('Escape');
     await previews.nth(0).getByRole('button').click({ button: 'right' });
-    await expect(page.getByRole('menuitem')).toHaveText(['Copy image', 'Save image', 'Attach as context', 'Copy▸', 'Show in Explorer']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Copy image', 'Save image', 'Attach as context', 'Copy▸', 'Open in▸', 'Show in Explorer']);
     await page.getByRole('menuitem', { name: 'Copy image' }).click();
     await expect.poll(() => fs.readFileSync(path.join(instance.dataDir, 'dev-clipboard.txt'), 'utf8')).toBe(`[image] ${path.join(folder, 'first.png')}`);
 
-    const second = previews.nth(1).locator('img');
+    const second = previews.nth(1).getByRole('img');
     await expect(second).toHaveCSS('max-height', '400px');
     const zoom = await page.evaluate(() => window.devicePixelRatio);
     await second.hover();
@@ -79,7 +78,7 @@ test('a Claude app Turn with two sent images shows both previews after its reply
 
     await page.reload();
     await sendToServer(instance, { type: 'open-session', sessionId });
-    await expect(chat.getByTestId('image-preview').nth(1).locator('img')).toHaveCSS('max-height', '500px');
+    await expect(chat.getByTestId('image-preview').nth(1).getByRole('img')).toHaveCSS('max-height', '500px');
 
     await chat.getByRole('button', { name: 'Show second.png at full size' }).click();
     const view = page.getByRole('dialog', { name: 'Large view' });

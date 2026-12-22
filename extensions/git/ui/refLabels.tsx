@@ -179,7 +179,7 @@ export function RefChip({ chip, color, shrink = false, found = null, onMenu, onO
       className={`inline-flex h-[18px] max-w-full items-stretch overflow-hidden rounded-[3px] border text-[12px] leading-none font-normal ${border} ${shrink ? 'min-w-[44px] shrink' : 'flex-none'}`}
     >
       {chip.marks.map((mark) => (
-        <span key={mark} aria-label={markNames[mark]} className={`flex w-[18px] flex-none items-center justify-center text-muted ${chip.text === '' ? '' : `border-r ${border}`}`}>
+        <span key={mark} aria-label={markNames[mark]} className={`flex w-[18px] flex-none items-center justify-center ${chip.text === '' && hasFound(chip, found) ? 'text-acc2' : 'text-muted'} ${chip.text === '' ? '' : `border-r ${border}`}`}>
           <SidebarIcon name={markIcon(mark)} className="size-3" />
         </span>
       ))}
@@ -192,6 +192,8 @@ export function RefChip({ chip, color, shrink = false, found = null, onMenu, onO
     </span>
   );
 }
+
+export const hasFound = (chip: Chip, found: string | null): boolean => found !== null && found !== '' && chip.label.name.toLowerCase().includes(found);
 
 export function foundParts(text: string, found: string | null): string[] {
   const at = found === null || found === '' ? -1 : text.toLowerCase().indexOf(found);

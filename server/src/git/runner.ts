@@ -207,7 +207,7 @@ export function createLane(limits: LaneLimits = { all: 6, perFolder: 3, queue: 6
 
 export const readLane = createLane();
 
-export type OperationStep = { args: string[]; input?: string; program?: string };
+export type OperationStep = { args: string[]; input?: string; program?: string; stash?: 'save' | 'restore' };
 
 export type OperationHandlers = { output(text: string): void; exit(code: number | null, lost: boolean): void };
 
@@ -227,23 +227,49 @@ export const operationSession = 'git-operation';
 export const stepScript = [
   "const fs = require('node:fs');",
   "const path = require('node:path');",
-  "const { spawn } = require('node:child_process');",
+  "const { spawn, spawnSync } = require('node:child_process');",
   'const dir = process.argv[1];',
   "const steps = JSON.parse(fs.readFileSync(path.join(dir, 'steps.json'), 'utf8'));",
+  'let failed = 0;',
+  'let saved = null;',
   'const end = (code) => {',
   '  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}',
   '  process.exit(code);',
   '};',
+  "const stashes = () => (spawnSync('git', ['stash', 'list', '--format=%H'], { encoding: 'utf8', windowsHide: true }).stdout || '').split('\\n').filter((line) => line !== '');",
+  'const placed = (args) => {',
+  "  if (!args.some((arg) => arg.startsWith('{stash:') || arg.startsWith('{old-stash:'))) return args;",
+  '  const list = stashes();',
+  '  return args.map((arg) => {',
+  '    const found = /^\\{(old-)?stash:([0-9a-f]+)\\}$/.exec(arg);',
+  '    if (found === null) return arg;',
+  '    const at = found[1] ? list.lastIndexOf(found[2]) : list.indexOf(found[2]);',
+  "    if (at < 0 || (found[1] && at === list.indexOf(found[2]))) throw new Error('The stash is not in the stash list. Refresh and try again.');",
+  "    return (found[1] ? 'refs/stash@{' : 'stash@{') + at + '}';",
+  '  });',
+  '};',
   'const run = (index) => {',
-  '  if (index >= steps.length) return end(0);',
+  '  if (index >= steps.length) return end(failed);',
   '  const step = steps[index];',
-  "  const child = spawn(step.program || 'git', step.args, { stdio: [step.input === null ? 'ignore' : 'pipe', 'inherit', 'inherit'], windowsHide: !step.program });",
+  "  const next = (code) => { failed = failed || code; run(index + 1); };",
+  "  if (step.stash === 'restore' ? saved === null : failed !== 0) return run(index + 1);",
+  "  const before = step.stash === 'save' ? stashes()[0] : undefined;",
+  '  let args;',
+  "  try { args = placed(step.stash === 'restore' ? [...step.args, '{stash:' + saved + '}'] : step.args); } catch (error) { console.error(error.message); return next(1); }",
+  "  const child = spawn(step.program || 'git', args, { stdio: [step.input === null ? 'ignore' : 'pipe', 'inherit', 'inherit'], windowsHide: !step.program });",
   '  if (step.input !== null) {',
   "    child.stdin.on('error', () => {});",
   '    fs.createReadStream(step.input).pipe(child.stdin);',
   '  }',
-  "  child.on('error', (error) => { console.error(error.message); end(127); });",
-  "  child.on('close', (code) => (code === 0 ? run(index + 1) : end(code === null ? 1 : code)));",
+  '  let done = false;',
+  '  const close = (code) => {',
+  '    if (done) return;',
+  '    done = true;',
+  "    if (code === 0 && step.stash === 'save') { const top = stashes()[0]; if (top !== undefined && top !== before) saved = top; }",
+  '    next(code === null ? 1 : code);',
+  '  };',
+  "  child.on('error', (error) => { console.error(error.message); close(127); });",
+  "  child.on('close', close);",
   '};',
   'run(0);',
 ].join('\n');
@@ -254,7 +280,7 @@ export function writeSteps(dir: string, steps: readonly OperationStep[]): void {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const written = steps.map((step, index) => {
-    const program = step.program === undefined ? {} : { program: step.program };
+    const program = { ...(step.program === undefined ? {} : { program: step.program }), ...(step.stash === undefined ? {} : { stash: step.stash }) };
     const args = step.program === undefined ? [...operationConfig, ...step.args] : step.args;
     if (step.input === undefined) return { args, input: null, ...program };
     const file = path.join(dir, `input-${index}.txt`);

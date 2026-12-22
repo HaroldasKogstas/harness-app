@@ -34,7 +34,7 @@ type Row = { action: string; title: string; keys: readonly Key[]; windowShell?: 
 
 export type KeyRow = (Row & { context: 'Whole window'; terminal: TerminalRule }) | (Row & { context: Exclude<KeyContext, 'Whole window'>; terminal?: undefined });
 
-const typingKeys = ['', 'Shift+'].flatMap((held) => [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789`-=[]\\;\',./', 'Space'].map((name) => `${held}${name}` as Key));
+const typingKeys = ['', 'Shift+'].flatMap((held) => [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789`-=[]\\;\',./'].map((name) => `${held}${name}` as Key));
 
 const coreRows = [
   {
@@ -48,8 +48,16 @@ const coreRows = [
   { action: 'zoom.out', title: 'Zoom out', keys: ['Ctrl+Shift+,', 'Ctrl+WheelDown'], context: 'Whole window', terminal: 'kept' },
   { action: 'preview.bigger', title: 'Make the image previews bigger', keys: ['Ctrl+WheelUp'], context: 'Image preview' },
   { action: 'preview.smaller', title: 'Make the image previews smaller', keys: ['Ctrl+WheelDown'], context: 'Image preview' },
-  { action: 'picture.zoomIn', title: 'Zoom in on the picture at the mouse pointer', keys: ['Ctrl+WheelUp'], context: 'Large view' },
-  { action: 'picture.zoomOut', title: 'Zoom out of the picture at the mouse pointer', keys: ['Ctrl+WheelDown'], context: 'Large view' },
+  { action: 'picture.zoomIn', title: 'Zoom in on the picture; the mouse wheel does it at the mouse pointer', keys: ['=', 'Shift+=', 'Ctrl+WheelUp'], context: 'Large view' },
+  { action: 'picture.zoomOut', title: 'Zoom out of the picture; the mouse wheel does it at the mouse pointer', keys: ['-', 'Shift+-', 'Ctrl+WheelDown'], context: 'Large view' },
+  { action: 'picture.fit', title: 'Fit the picture to the window', keys: ['0'], context: 'Large view' },
+  { action: 'picture.actual', title: 'Show the picture at 100%: one picture pixel on one screen pixel', keys: ['1'], context: 'Large view' },
+  { action: 'picture.previous', title: 'Previous picture', keys: ['Left'], context: 'Large view' },
+  { action: 'picture.next', title: 'Next picture', keys: ['Right'], context: 'Large view' },
+  { action: 'picture.up', title: 'Move up on a large picture', keys: ['Up', 'WheelUp'], context: 'Large view' },
+  { action: 'picture.down', title: 'Move down on a large picture', keys: ['Down', 'WheelDown'], context: 'Large view' },
+  { action: 'picture.left', title: 'Move left on a large picture', keys: ['Shift+Left', 'Shift+WheelUp'], context: 'Large view' },
+  { action: 'picture.right', title: 'Move right on a large picture', keys: ['Shift+Right', 'Shift+WheelDown'], context: 'Large view' },
   { action: 'zoom.reset', title: 'Zoom reset', keys: ['Alt+Shift+0'], context: 'Whole window', terminal: 'kept' },
   { action: 'devtools', title: 'DevTools', keys: ['Ctrl+Alt+I'], context: 'Whole window', terminal: 'kept', windowShell: true },
   { action: 'window.hide', title: 'Hide the main window in the tray, or close an extra window', keys: ['Alt+F4'], context: 'Whole window', terminal: 'kept', windowShell: true },
@@ -132,8 +140,8 @@ const coreRows = [
   { action: 'chat.previousFinalReply', title: 'Go to the previous Final reply', keys: ['Alt+PageUp'], context: 'Session view' },
   { action: 'chat.lineUp', title: 'Scroll the chat view up', keys: ['Up'], context: 'Chat view' },
   { action: 'chat.lineDown', title: 'Scroll the chat view down', keys: ['Down'], context: 'Chat view' },
-  { action: 'chat.pageUp', title: 'Scroll the chat view up one page', keys: ['PageUp'], context: 'Chat view' },
-  { action: 'chat.pageDown', title: 'Scroll the chat view down one page', keys: ['PageDown'], context: 'Chat view' },
+  { action: 'chat.pageUp', title: 'Scroll the chat view up one page', keys: ['PageUp', 'Shift+Space'], context: 'Chat view' },
+  { action: 'chat.pageDown', title: 'Scroll the chat view down one page', keys: ['PageDown', 'Space'], context: 'Chat view' },
   { action: 'chat.stop', title: 'Ask to stop the running Turn, as Esc in the Prompt box does', keys: ['Esc'], context: 'Chat view' },
   { action: 'chat.selectAll', title: 'Select the text of the chat view', keys: ['Ctrl+A'], context: 'Chat view' },
   { action: 'chat.toBox', title: 'Typing goes to the Prompt box, and Ctrl+V pastes into it', keys: [...typingKeys, 'Ctrl+V'], context: 'Chat view' },
@@ -161,6 +169,8 @@ const coreRows = [
   { action: 'comment.close', title: 'Close the field', keys: ['Esc'], context: 'Diff comment' },
   { action: 'sidebar.rename', title: 'Rename the selected Session in place', keys: ['F2'], context: 'Sidebar' },
   { action: 'filter.clear', title: 'Clear the filter', keys: ['Esc'], context: 'Sidebar filter' },
+  { action: 'filter.list', title: 'Move the focus to the first row that the filter shows', keys: ['Down'], context: 'Sidebar filter' },
+  { action: 'filter.open', title: 'Open the first Session that the filter shows', keys: ['Enter'], context: 'Sidebar filter' },
   { action: 'continue.up', title: 'Select the Session above', keys: ['Up'], context: 'Continue list' },
   { action: 'continue.down', title: 'Select the Session below', keys: ['Down'], context: 'Continue list' },
   { action: 'continue.open', title: 'Continue the selected Session in this Tab', keys: ['Enter'], context: 'Continue list' },

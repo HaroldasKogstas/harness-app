@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { allTime, defineUi, z, type PageProps } from '@harness/extension-api';
+import { allTime, day, defineUi, fullTime, z, type PageProps } from '@harness/extension-api';
 import { shared, type Filters, type Row } from './shared.ts';
 import { forkTree, type Node } from './tree.ts';
 
@@ -11,6 +11,7 @@ const missingText = { deleted: 'from a deleted Session', 'not-here': 'from a Ses
 
 export default defineUi(shared, (api) => {
   let pendingFocus: string | null = null;
+  let lastRows: Row[] | undefined;
 
   function TreeRow({ node, focus, kind }: { node: Node; focus: string | null; kind: 'fork' | 'child' | null }) {
     const { row } = node;
@@ -45,9 +46,11 @@ export default defineUi(shared, (api) => {
           className={`flex w-full min-w-0 items-baseline gap-2 rounded-[3px] px-2 py-1 text-left hover:bg-glass ${row.sessionId === focus ? 'edge' : ''}`}
         >
           {link !== null && <span className="font-mono text-[11px] text-faint">{link.kind === 'fork' ? 'Fork' : 'Child'}</span>}
-          <span className="truncate">{row.name ?? row.sessionId.slice(0, 8)}</span>
-          {note !== null && <span className="min-w-0 truncate text-[12px] text-muted">{note}</span>}
-          <span className="ml-auto flex-none font-mono text-[11px] text-faint">{row.lastActivity === null ? '' : new Date(row.lastActivity).toLocaleDateString()}</span>
+          <span className="max-w-[70%] flex-none truncate" title={row.name ?? undefined}>{row.name ?? row.sessionId.slice(0, 8)}</span>
+          {note !== null && <span className="min-w-0 truncate text-[12px] text-muted" title={note}>{note}</span>}
+          <span className="ml-auto flex-none text-[12px] text-faint tabular-nums" title={row.lastActivity === null ? undefined : fullTime(row.lastActivity)}>
+            {row.lastActivity === null ? '' : day(row.lastActivity)}
+          </span>
         </button>
         {node.children.length > 0 && (
           <ul>
@@ -61,7 +64,8 @@ export default defineUi(shared, (api) => {
   }
 
   function ForkTreePage({ state, setState }: PageProps) {
-    const rows = api.useData('rows');
+    lastRows = api.useData('rows') ?? lastRows;
+    const rows = lastRows;
     const last = api.useData('last');
     const [filters, setFilters] = useState<Filters | null>(null);
     const [now] = useState(Date.now);

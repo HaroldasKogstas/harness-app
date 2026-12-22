@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
-import { sortRows, type GitOperationView } from '@harness/extension-api';
+import { fullTime, sortRows, stamp, type GitOperationView } from '@harness/extension-api';
 import { confirm, plans } from './confirm.tsx';
 import type { GitUi, RegionProps } from './Page.tsx';
+import { zoomOf } from './place.ts';
 import { usePaneValue } from './Split.tsx';
 import { dialogOpen, openDialog } from './dialog/host.tsx';
 import { CommandLine, failureShown, OutputText } from './dialog/parts.tsx';
+import { failureHint } from './dialog/texts.ts';
 import { repoFacts } from './merge/facts.ts';
 
 type Shown = { open: boolean; focus: string | null };
@@ -36,16 +38,6 @@ const nameOf = (folder: string): string => folder.split(/[\\/]/).filter((part) =
 
 const failureNames: Record<NonNullable<GitOperationView['failure']>, string> = { locked: 'Locked', conflict: 'Conflict', auth: 'Sign-in needed', rejected: 'Rejected', moved: 'Repo changed', timeout: 'Out of time', other: 'Failed' };
 
-const failureHints: Record<NonNullable<GitOperationView['failure']>, string> = {
-  locked: 'Another git process works in this Repo. Try again.',
-  conflict: 'Git stopped on a conflict. Resolve the conflicts, then continue or abort.',
-  auth: 'Git could not sign in to the remote. Sign in with Git Credential Manager or load your ssh key, then try again.',
-  rejected: 'The remote refused the push. Pull first, then push again.',
-  moved: '',
-  timeout: 'Git ran longer than its time limit, and the Harness stopped it.',
-  other: '',
-};
-
 const serverOnly = 'This operation runs in the engine server. A restart of the engine server stops it. After the next Full restart, operations run in the Session host and continue over a restart.';
 
 export function lineText(operation: GitOperationView): string {
@@ -68,11 +60,6 @@ function duration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min ${Math.floor(seconds % 60)} s`;
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-}
-
-function startText(time: number): string {
-  const date = new Date(time);
-  return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString() : date.toLocaleString();
 }
 
 async function removeLock(api: GitUi, repo: string): Promise<void> {
@@ -110,7 +97,7 @@ export function FailureDialog({ api, operation, onClose }: { api: GitUi; operati
       live = false;
     };
   }, [api, repo, operation.failure]);
-  const hint = failureHints[operation.failure ?? 'other'];
+  const hint = failureHint(operation);
   return (
     <api.Dialog
       title={`${operation.title} failed`}
@@ -228,6 +215,7 @@ function useNow(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!ticking) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [ticking]);
@@ -245,7 +233,8 @@ function usePageRect(anchor: { current: HTMLElement | null }, open: boolean): Re
     const measure = (): void => {
       const box = page.getBoundingClientRect();
       const toolbar = page.querySelector('[role="toolbar"]')?.getBoundingClientRect();
-      setRect({ top: toolbar?.bottom ?? box.top, right: window.innerWidth - box.right, bottom: window.innerHeight - box.bottom, width: box.width });
+      const zoom = zoomOf(page);
+      setRect({ top: (toolbar?.bottom ?? box.top) / zoom, right: (window.innerWidth - box.right) / zoom, bottom: (window.innerHeight - box.bottom) / zoom, width: box.width / zoom });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -270,7 +259,7 @@ function OperationRow({ api, operation, now, open, focus, onToggle }: { api: Git
   }, [focus]);
   const live = operation.endedAt === null;
   const failed = operation.state === 'failed' || operation.state === 'unknown';
-  const hint = operation.state === 'failed' ? failureHints[operation.failure ?? 'other'] : '';
+  const hint = operation.state === 'failed' ? failureHint(operation) : '';
   const output = operation.output.length > shownOutput ? operation.output.slice(-shownOutput) : operation.output;
   return (
     <>
@@ -287,7 +276,7 @@ function OperationRow({ api, operation, now, open, focus, onToggle }: { api: Git
         <td className="truncate py-1 pr-2 text-muted" title={operation.folder}>
           {nameOf(operation.folder)}
         </td>
-        <td className="py-1 pr-2 whitespace-nowrap text-muted">{startText(operation.startedAt)}</td>
+        <td className="py-1 pr-2 whitespace-nowrap text-muted" title={fullTime(operation.startedAt)}>{stamp(operation.startedAt)}</td>
         <td className="py-1 pr-2 whitespace-nowrap text-muted tabular-nums">{duration((operation.endedAt ?? now) - operation.startedAt)}</td>
         <td className={`py-1 pr-3 whitespace-nowrap ${failed ? 'text-red' : operation.state === 'done' ? 'text-green' : 'text-muted'}`}>{resultText(operation)}</td>
       </tr>

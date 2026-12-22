@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { defineUi, formSpans, parseQuery, type ListSort, type PageProps } from '@harness/extension-api';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { ago, defineUi, formSpans, fullTime, markParts, parseQuery, type ListSort, type PageProps } from '@harness/extension-api';
 import { defaultFilters, defaultSort, PageState, sessionLabel, shared, shows, type Filters, type Group, type ListAnswer, type Row } from './shared.ts';
 
 export const pageSize = 100;
@@ -37,30 +37,23 @@ const whereNames: Record<Exclude<Row['place'], 'sent'>, { text: string; hint: st
 
 const minute = 60_000;
 
-function ago(time: number, now: number): string {
-  const minutes = Math.floor((now - time) / minute);
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
-  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
-  return `${Math.floor(minutes / (7 * 24 * 60))}w`;
-}
+const marked = (text: string, terms: readonly string[]): ReactNode[] =>
+  markParts(text, formSpans(text, terms.map((term) => ({ text: term, stem: null })))).map((part) =>
+    part.marked ? (
+      <mark key={part.at} className="bg-tint text-text">
+        {part.text}
+      </mark>
+    ) : (
+      part.text
+    ),
+  );
 
-function marked(text: string, terms: readonly string[]): ReactNode[] {
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const [start, end] of formSpans(text, terms.map((term) => ({ text: term, stem: null })))) {
-    if (start < at) continue;
-    if (start > at) parts.push(text.slice(at, start));
-    parts.push(
-      <mark key={start} className="bg-tint text-text">
-        {text.slice(start, end)}
-      </mark>,
-    );
-    at = end;
-  }
-  if (at < text.length) parts.push(text.slice(at));
-  return parts;
+export function previewFrom(text: string, terms: readonly string[]): number {
+  const hit = formSpans(text, terms.map((term) => ({ text: term, stem: null })))[0]?.[0];
+  if (hit === undefined || (hit < 120 && text.slice(0, hit).split('\n').length <= 2)) return 0;
+  const line = text.lastIndexOf('\n', hit) + 1;
+  const word = text.indexOf(' ', hit - 80);
+  return Math.max(line, word < 0 || word >= hit ? line : word + 1);
 }
 
 export const isLong = (text: string): boolean => text.length > 200 || text.split('\n').length > 2;
@@ -114,6 +107,12 @@ type Meta = Omit<ListAnswer, 'rows' | 'from'>;
 export default defineUi(shared, (api) => {
   const openers = new Set<() => void>();
 
+  const openRow = (row: Row, newTab: boolean): void => {
+    if (row.sessionId !== null) api.openSession(row.sessionId, { newTab, ...(row.uuid === null ? {} : { at: { kind: 'prompt' as const, uuid: row.uuid } }) });
+  };
+
+  const useRow = (row: Row): void => api.openNewSessionPage({ ...(row.project === null ? {} : { folder: row.project.path }), text: row.text, newTab: true });
+
   function Actions({ row }: { row: Row }) {
     const [copied, setCopied] = useState(false);
     useEffect(() => {
@@ -123,14 +122,14 @@ export default defineUi(shared, (api) => {
     }, [copied]);
     const open = (event: MouseEvent, newTab: boolean): void => {
       event.stopPropagation();
-      if (row.sessionId !== null) api.openSession(row.sessionId, { newTab, ...(row.uuid === null ? {} : { at: { kind: 'prompt' as const, uuid: row.uuid } }) });
+      openRow(row, newTab);
     };
     return (
       <span className="flex flex-none items-center gap-0.5">
         <button
           type="button"
           title="Copy the text"
-          className="btn btn-plain h-6 px-1.5 text-[11.5px]"
+          className="btn btn-plain h-6 w-[52px] px-1.5 text-[11.5px]"
           onClick={(event) => {
             event.stopPropagation();
             api.copy(row.text);
@@ -145,7 +144,7 @@ export default defineUi(shared, (api) => {
           className="btn btn-plain h-6 px-1.5 text-[11.5px]"
           onClick={(event) => {
             event.stopPropagation();
-            api.openNewSessionPage({ ...(row.project === null ? {} : { folder: row.project.path }), text: row.text, newTab: true });
+            useRow(row);
           }}
         >
           Use
@@ -173,7 +172,7 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function PromptRow({ row, index, total, top, group, open, terms, now, onToggle, onMeasure }: { row: Row; index: number; total: number; top: number; group: Group | undefined; open: boolean; terms: readonly string[]; now: number; onToggle(): void; onMeasure(key: string, height: number | null): void }) {
+  function PromptRow({ row, index, total, top, group, open, active, terms, now, onPick, onToggle, onMeasure }: { row: Row; index: number; total: number; top: number; group: Group | undefined; open: boolean; active: boolean; terms: readonly string[]; now: number; onPick(): void; onToggle(): void; onMeasure(key: string, height: number | null): void }) {
     const sent = row.place === 'sent';
     const where = row.place === 'sent' ? null : whereNames[row.place];
     const measure = useCallback(
@@ -190,20 +189,21 @@ export default defineUi(shared, (api) => {
     );
     useEffect(() => () => onMeasure(row.key, null), [row.key]);
     const [cut, setCut] = useState(false);
+    const from = open ? 0 : previewFrom(row.text, terms);
     const textBox = useRef<HTMLParagraphElement>(null);
     useLayoutEffect(() => {
       const element = textBox.current;
       if (element === null || open) return;
-      const check = (): void => setCut(element.scrollHeight > element.clientHeight);
+      const check = (): void => setCut(element.clientHeight === 0 ? isLong(row.text) : element.scrollHeight > element.clientHeight + 1);
       check();
       if (typeof ResizeObserver === 'undefined') return;
       const observer = new ResizeObserver(check);
       observer.observe(element);
       return () => observer.disconnect();
     }, [open, row.text]);
-    const long = isLong(row.text) || cut;
+    const long = open || cut || from > 0;
     return (
-      <div role="listitem" aria-posinset={index + 1} aria-setsize={total} data-testid="prompt-row" data-key={row.key} data-place={row.place} style={{ top }} className="absolute inset-x-0">
+      <div role="listitem" aria-posinset={index + 1} aria-setsize={total} aria-current={active || undefined} data-testid="prompt-row" data-key={row.key} data-place={row.place} style={{ top }} className="absolute inset-x-0">
         {group !== undefined && (
           <div data-testid="prompt-group" style={{ height: groupHeight }} className="flex items-end gap-2 px-2 pb-1 font-mono text-[11px] text-faint">
             <span className="truncate text-muted">{group.label}</span>
@@ -213,12 +213,16 @@ export default defineUi(shared, (api) => {
         <div
           ref={measure}
           style={open ? undefined : { height: rowHeight }}
+          onClick={() => {
+            onPick();
+            if (long && !open && window.getSelection()?.isCollapsed !== false) onToggle();
+          }}
           onContextMenu={(event) => {
             if (row.sessionId === null || !row.listed) return;
             event.preventDefault();
             api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY });
           }}
-          className={`flex flex-col gap-1 border-b border-line px-2 py-2 hover:bg-hover ${open ? '' : 'overflow-hidden'}`}
+          className={`flex cursor-default flex-col gap-1 border-b border-line px-2 py-2 ${active ? 'bg-hover shadow-[inset_2px_0_0_var(--acc)]' : 'hover:bg-hover'} ${open ? '' : 'overflow-hidden'}`}
         >
           <div className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px]">
             <span className={`flair ${sent ? '' : 'flair-harness'}`}>{sent ? 'Sent' : 'Draft'}</span>
@@ -239,18 +243,29 @@ export default defineUi(shared, (api) => {
             <span data-testid="prompt-session" className="min-w-0 truncate" title={row.listed || row.sessionId === null ? undefined : 'The Session list does not hold this Session'}>
               {sessionLabel(row)}
             </span>
-            <span className="ml-auto flex-none font-mono text-[11px] text-faint" title={row.time === null ? 'No time is known' : new Date(row.time).toLocaleString()}>
+            <span className="ml-auto flex-none font-mono text-[11px] text-faint" title={row.time === null ? 'No time is known' : fullTime(row.time)}>
               {row.time === null ? '–' : ago(row.time, now)}
             </span>
-            {long && (
-              <button type="button" aria-expanded={open} onClick={onToggle} className="btn btn-plain h-6 px-1.5 text-[11.5px]">
+            {long ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggle();
+                }}
+                className="btn btn-plain h-6 w-[44px] px-1.5 text-[11.5px]"
+              >
                 {open ? 'Less' : 'More'}
               </button>
+            ) : (
+              <span aria-hidden="true" className="w-[44px] flex-none" />
             )}
             <Actions row={row} />
           </div>
-          <p ref={textBox} data-testid="prompt-text" className={`text-[12.5px] leading-[18px] break-words whitespace-pre-wrap ${open ? '' : 'line-clamp-2'}`}>
-            {marked(row.text, terms)}
+          <p ref={textBox} data-testid="prompt-text" className={`cursor-text text-[12.5px] leading-[18px] break-words whitespace-pre-wrap ${open ? '' : 'line-clamp-2'}`}>
+            {from > 0 && '… '}
+            {marked(row.text.slice(from), terms)}
           </p>
         </div>
       </div>
@@ -281,6 +296,7 @@ export default defineUi(shared, (api) => {
     const [stale, setStale] = useState(false);
     const [refresh, setRefresh] = useState(0);
     const [view, setView] = useState({ top: page.scroll, height: 0 });
+    const [active, setActive] = useState(0);
     const [measured, setMeasured] = useState<ReadonlyMap<string, number>>(new Map());
     const scroller = useRef<HTMLDivElement>(null);
     const restored = useRef(false);
@@ -298,6 +314,7 @@ export default defineUi(shared, (api) => {
     useEffect(() => {
       const opener = (): void => filterBox.current?.focus();
       openers.add(opener);
+      if (document.activeElement?.closest('input, textarea, [contenteditable="true"]') == null) filterBox.current?.focus({ preventScroll: true });
       return () => void openers.delete(opener);
     }, []);
 
@@ -351,10 +368,18 @@ export default defineUi(shared, (api) => {
       loading.current = new Set();
       setProblem(null);
       setStale(false);
-      if (viewKey.current !== key && scroller.current !== null) scroller.current.scrollTop = 0;
+      if (viewKey.current !== key) {
+        setActive(0);
+        if (scroller.current !== null) scroller.current.scrollTop = 0;
+      }
       viewKey.current = key;
       fetchPage(0, mine, true);
     }, [key, refresh]);
+
+    useEffect(() => {
+      const timer = setInterval(() => setNow(Date.now()), minute);
+      return () => clearInterval(timer);
+    }, []);
 
     const changes = useThrottled(api.useData('changes'), throttleMs);
     const seenChanges = useRef(changes);
@@ -422,6 +447,32 @@ export default defineUi(shared, (api) => {
       change({ open: now.includes(rowKey) ? now.filter((item) => item !== rowKey) : [...now, rowKey] });
     };
 
+    const move = (to: number): void => {
+      const element = scroller.current;
+      const index = Math.min(Math.max(to, 0), total - 1);
+      if (element === null || index < 0) return;
+      setActive(index);
+      const top = tops[index] ?? 0;
+      const bottom = tops[index + 1] ?? top;
+      if (top < element.scrollTop) element.scrollTop = top;
+      else if (bottom > element.scrollTop + element.clientHeight) element.scrollTop = Math.min(top, bottom - element.clientHeight);
+    };
+
+    const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+      const target = event.target as HTMLElement;
+      if (event.altKey || event.shiftKey || event.metaKey || (target !== filterBox.current && target.closest('button, input, [role="menu"], [role="listbox"]') !== null)) return;
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !event.ctrlKey) {
+        event.preventDefault();
+        move(active + (event.key === 'ArrowDown' ? 1 : -1));
+      } else if (event.key === 'Enter') {
+        const row = pages.current.get(Math.floor(active / pageSize))?.[active % pageSize];
+        if (row === undefined || text !== page.text) return;
+        event.preventDefault();
+        if (row.sessionId !== null && row.listed) openRow(row, event.ctrlKey);
+        else useRow(row);
+      }
+    };
+
     const pick = (next: Partial<PageState>): void => change({ ...next, scroll: 0 });
 
     const filterChip = (label: string, title: string, on: boolean, set: (on: boolean) => void) => (
@@ -430,17 +481,18 @@ export default defineUi(shared, (api) => {
       </api.Checkbox>
     );
 
+    const narrowed = page.show !== 'all' || page.first || page.noProjects || page.offProjects.length > 0 || page.text.trim() !== '';
     const shown: ReactNode[] = [];
     for (let index = first; index <= last; index++) {
       const row = pages.current.get(Math.floor(index / pageSize))?.[index % pageSize];
       const top = tops[index] ?? 0;
       const group = groups.get(index);
       if (row === undefined) shown.push(<Placeholder key={`wait ${index}`} top={top} group={group} />);
-      else shown.push(<PromptRow key={row.key} row={row} index={index} total={total} top={top} group={group} open={open.has(row.key)} terms={terms} now={now} onToggle={() => toggle(row.key)} onMeasure={onMeasure} />);
+      else shown.push(<PromptRow key={row.key} row={row} index={index} total={total} top={top} group={group} open={open.has(row.key)} active={index === active} terms={terms} now={now} onPick={() => setActive(index)} onToggle={() => toggle(row.key)} onMeasure={onMeasure} />);
     }
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
+      <div onKeyDown={onKeyDown} className="flex min-h-0 flex-1 flex-col gap-3 p-6">
         <h1 className="text-xl">Prompts</h1>
         <input
           ref={(element) => {
@@ -449,7 +501,7 @@ export default defineUi(shared, (api) => {
           }}
           type="search"
           aria-label="Filter box"
-          placeholder={'"exact phrase" -without'}
+          placeholder={'Filter: word "exact phrase" -without'}
           value={text}
           onChange={(event) => setText(event.target.value)}
           className="field"
@@ -467,13 +519,15 @@ export default defineUi(shared, (api) => {
           <api.ProjectFilter projects={meta?.projects ?? []} off={page.offProjects} none={page.noProjects} onChange={(off, none) => pick({ offProjects: off, noProjects: none })} />
           <api.SortMenu list={listId} own={defaultSort} columns={sortColumns} />
         </div>
-        {stale && (
-          <button type="button" data-testid="changed-bar" onClick={() => setRefresh((count) => count + 1)} className="btn btn-secondary self-start">
-            The list changed · refresh
-          </button>
-        )}
-        <div data-testid="count-line" className="min-h-4 font-mono text-[11px] text-faint">
-          {meta === null ? '' : `${meta.sent} ${meta.sent === 1 ? 'Prompt' : 'Prompts'} · ${meta.drafts} ${meta.drafts === 1 ? 'Draft' : 'Drafts'}`}
+        <div className="flex items-start gap-3">
+          <div data-testid="count-line" className="min-h-5 min-w-0 flex-1 font-mono text-[11px] leading-5 text-faint">
+            {meta === null ? '' : `${meta.sent.toLocaleString('en-US')} ${meta.sent === 1 ? 'Prompt' : 'Prompts'} · ${meta.drafts.toLocaleString('en-US')} ${meta.drafts === 1 ? 'Draft' : 'Drafts'}`}
+          </div>
+          {stale && (
+            <button type="button" data-testid="changed-bar" onClick={() => setRefresh((count) => count + 1)} className="btn btn-secondary -my-1 h-7 flex-none">
+              The list changed · refresh
+            </button>
+          )}
         </div>
         {problem !== null && (
           <p role="alert" className="text-red">
@@ -485,18 +539,34 @@ export default defineUi(shared, (api) => {
         ) : total === 0 ? (
           <div data-testid="no-prompts" className="relative grid min-h-40 flex-1 place-items-center overflow-hidden">
             <api.GlyphWater still ring className="opacity-50" />
-            <p className="water-veil relative px-4 py-1 text-muted">No Prompts</p>
+            <div className="water-veil relative flex flex-col items-center gap-3 px-4 py-1 text-muted">
+              <p>{narrowed ? 'No Prompts match' : 'No Prompts'}</p>
+              {narrowed && (
+                <button
+                  type="button"
+                  className="btn btn-secondary h-7"
+                  onClick={() => {
+                    setText('');
+                    pick(defaultFilters);
+                    filterBox.current?.focus();
+                  }}
+                >
+                  Turn all filters off
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div
             ref={scroller}
+            tabIndex={-1}
             data-testid="prompt-list"
             onScroll={(event) => {
               const element = event.currentTarget;
               setView({ top: element.scrollTop, height: element.clientHeight });
               change({ scroll: element.scrollTop });
             }}
-            className="min-h-0 flex-1 overflow-y-auto"
+            className="min-h-0 flex-1 overflow-y-auto outline-none"
           >
             <div role="list" aria-label="Prompts" style={{ height: tops[total] ?? 0 }} className="relative">
               {shown}

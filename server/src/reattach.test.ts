@@ -45,7 +45,7 @@ afterEach(async () => {
   await host?.close();
   host = undefined;
   store.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const out = (line: Record<string, unknown>): RunRecord => ({ dir: 'out', line });

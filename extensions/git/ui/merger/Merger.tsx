@@ -4,44 +4,28 @@ import type { Conflict } from '../../shared.ts';
 import type { GitUi, RegionProps } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
 import { confirm } from '../confirm.tsx';
+import { plans4 } from '../dialog/plans.ts';
 import { errorText, sizeText } from '../FileList.tsx';
 import { OperationFailure } from '../dialog/parts.tsx';
+import { usePagePlace } from '../place.ts';
 import { Split, type Pane } from '../Split.tsx';
 import { ExternalMerge } from './External.tsx';
 import { buildResult, choiceOf, joinLines, keepEnds, linesOf, parseConflicts, type Choice, type ConflictChunk, type Order, type Parsed } from './parse.ts';
 
 export type Loaded = z.output<typeof Conflict>;
 type Column = 'ours' | 'result' | 'theirs';
-type Place = { top: number; left: number; width: number; height: number };
 
 const sideLooks = { ours: 'bg-acc/10', theirs: 'bg-acc2/10' } as const;
 const markLooks = { ours: 'bg-acc', theirs: 'bg-acc2' } as const;
 const sidesPane: Pane = { key: 'merger.sides', label: 'Height of the two sides', sized: 'first', unit: 'share', initial: 0.5, least: 120, restLeast: 120 };
 
-export function usePagePlace(anchor: { current: HTMLElement | null }): Place | null {
-  const [place, setPlace] = useState<Place | null>(null);
-  useLayoutEffect(() => {
-    const gitPage = anchor.current?.closest<HTMLElement>('[data-testid="git-page"]');
-    if (gitPage == null) return;
-    const measure = (): void => {
-      const rect = gitPage.getBoundingClientRect();
-      setPlace({ top: rect.top, left: rect.left, width: rect.width, height: rect.height });
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', measure);
-    const observer = new ResizeObserver(measure);
-    observer.observe(gitPage);
-    return () => {
-      window.removeEventListener('resize', measure);
-      observer.disconnect();
-    };
-  }, [anchor]);
-  return place;
-}
-
 export function reportOperation(answer: { operation: GitOperationView }): boolean {
   return answer.operation.state === 'done';
+}
+
+export async function keepsEdits(region: RegionProps, paths: readonly string[], action: string): Promise<boolean> {
+  const { edited } = await region.api.call('conflictEdits', { repo: region.page.repo ?? '', paths: [...paths] });
+  return edited.length > 0 && !(await confirm(plans4.overwriteEdits(edited, action)));
 }
 
 const wrapped = 'whitespace-pre-wrap [overflow-wrap:anywhere]';
@@ -284,6 +268,7 @@ export function TextMerger({ region, path, data, onClose, onReload }: { region: 
   const eol = data.crlf ? '\r\n' : '\n';
   const [choices, setChoices] = useState<Choice[]>(() => parsed.conflicts.map(() => null));
   const [whole, setWhole] = useState<string | null>(null);
+  const [past, setPast] = useState<ReadonlyArray<{ choices: readonly Choice[]; whole: string | null; typing: string | null }>>([]);
   const [current, setCurrent] = useState(0);
   const [failed, setFailed] = useState<GitOperationView | null>(null);
   const [external, setExternal] = useState(false);
@@ -311,11 +296,33 @@ export function TextMerger({ region, path, data, onClose, onReload }: { region: 
       for (const off of offs) off();
     };
   }, [whole === null]);
+  useEffect(() => root.current?.focus(), []);
   useEffect(() => {
     if (total > 0) scrollToConflict(root.current, 0);
   }, [total]);
-  const setChoice = (index: number, choice: Choice): void => setChoices((all) => all.map((item, at) => (at === index ? choice : item)));
+  const keep = (typing: string | null): void => setPast((all) => (typing !== null && all.at(-1)?.typing === typing ? all : [...all, { choices, whole, typing }]));
+  const undo = (): void => {
+    const last = past.at(-1);
+    if (last === undefined) return;
+    setPast(past.slice(0, -1));
+    setChoices([...last.choices]);
+    setWhole(last.whole);
+  };
+  const setChoice = (index: number, choice: Choice): void => {
+    const before = choices[index] ?? null;
+    keep(choice !== null && 'typed' in choice && before !== null && 'typed' in before ? `conflict-${index}` : null);
+    setChoices((all) => all.map((item, at) => (at === index ? choice : item)));
+  };
+  const typeWhole = (text: string): void => {
+    keep('whole');
+    setWhole(text);
+  };
+  const toggleWhole = (): void => {
+    keep(null);
+    setWhole(whole === null ? result.replace(/\r\n/g, '\n') : null);
+  };
   const takeAll = (side: 'ours' | 'theirs'): void => {
+    keep(null);
     setWhole(null);
     setChoices(parsed.conflicts.map((conflict) => choiceOf(conflict, side)));
   };
@@ -326,7 +333,13 @@ export function TextMerger({ region, path, data, onClose, onReload }: { region: 
   const resolve = async (): Promise<void> => {
     setFailed(null);
     try {
-      const answer = await api.call('conflictSave', { repo, path, text: whole === null ? result : keepEnds(data.result ?? '', whole, eol) });
+      const text = whole === null ? result : keepEnds(data.result ?? '', whole, eol);
+      let answer = await api.call('conflictSave', { repo, path, text, was: data.result });
+      if ('changed' in answer) {
+        if (!(await confirm(plans4.changedOnDisk(path)))) return;
+        answer = await api.call('conflictSave', { repo, path, text });
+        if ('changed' in answer) return;
+      }
       if (answer.operation.state === 'done') onClose();
       else setFailed(answer.operation);
     } catch (error) {
@@ -341,7 +354,7 @@ export function TextMerger({ region, path, data, onClose, onReload }: { region: 
       ) : (
         <div className="flex min-h-0 flex-1">
           <Grid api={api} parsed={parsed} choices={choices} columns={['ours']} names={data.names} eol={eol} current={current} locked onCurrent={setCurrent} onGo={go} onChoice={setChoice} />
-          <WholeEditor text={whole} onChange={setWhole} />
+          <WholeEditor text={whole} onChange={typeWhole} />
           <Grid api={api} parsed={parsed} choices={choices} columns={['theirs']} names={data.names} eol={eol} current={current} locked onCurrent={setCurrent} onGo={go} onChoice={setChoice} />
         </div>
       )
@@ -352,15 +365,17 @@ export function TextMerger({ region, path, data, onClose, onReload }: { region: 
         row={false}
         className="flex-1"
         first={<Grid api={api} parsed={parsed} choices={choices} columns={sides} names={data.names} eol={eol} current={current} locked={whole !== null} onCurrent={setCurrent} onGo={go} onChoice={setChoice} />}
-        second={whole === null ? <Grid api={api} parsed={parsed} choices={choices} columns={['result']} names={data.names} eol={eol} current={current} locked={false} onCurrent={setCurrent} onGo={go} onChoice={setChoice} /> : <WholeEditor text={whole} onChange={setWhole} />}
+        second={whole === null ? <Grid api={api} parsed={parsed} choices={choices} columns={['result']} names={data.names} eol={eol} current={current} locked={false} onCurrent={setCurrent} onGo={go} onChoice={setChoice} /> : <WholeEditor text={whole} onChange={typeWhole} />}
       />
     );
   return (
-    <div ref={root} className="flex min-h-0 flex-1 flex-col" onKeyDown={(event) => {
-      if (event.key !== 'Escape') return;
+    <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none" onKeyDown={(event) => {
+      const back = event.key.toLowerCase() === 'z' && event.ctrlKey && !event.shiftKey && !event.altKey && !(event.target instanceof HTMLTextAreaElement);
+      if (event.key !== 'Escape' && !back) return;
       event.preventDefault();
       event.stopPropagation();
-      void close();
+      if (back) undo();
+      else void close();
     }}>
       <div className="flex h-9 flex-none items-center gap-2 border-b border-line px-3">
         <span className="flex-none text-[12.5px] font-semibold text-text">Conflict resolver</span>
@@ -383,13 +398,16 @@ export function TextMerger({ region, path, data, onClose, onReload }: { region: 
         <button type="button" disabled={whole !== null || total === 0} onClick={() => go(current + 1)} className="btn btn-secondary h-7" title="Next conflict">
           Next
         </button>
+        <button type="button" disabled={past.length === 0} onClick={undo} className="btn btn-secondary h-7" title="Undo the last pick or edit (Ctrl+Z)">
+          Undo
+        </button>
         <button type="button" disabled={total === 0} onClick={() => takeAll('ours')} className="btn btn-secondary h-7 max-w-56 truncate">
           Take all of {data.names.ours}
         </button>
         <button type="button" disabled={total === 0} onClick={() => takeAll('theirs')} className="btn btn-secondary h-7 max-w-56 truncate">
           Take all of {data.names.theirs}
         </button>
-        <button type="button" aria-pressed={whole !== null} onClick={() => setWhole(whole === null ? result.replace(/\r\n/g, '\n') : null)} className="btn btn-secondary h-7" title={whole === null ? 'Type in the whole result' : 'Drop the typed text and go back to the picks'}>
+        <button type="button" aria-pressed={whole !== null} onClick={toggleWhole} className="btn btn-secondary h-7" title={whole === null ? 'Type in the whole result' : 'Go back to the picks. Undo brings the typed text back.'}>
           {whole === null ? 'Edit the result' : 'Back to the picks'}
         </button>
         <button type="button" onClick={() => api.setSetting('mergerLayout', layout === 'three-columns' ? 'two-over-one' : 'three-columns')} className="btn btn-secondary h-7" title="Layout of the conflict resolver">
@@ -405,7 +423,7 @@ export function TextMerger({ region, path, data, onClose, onReload }: { region: 
         </div>
       )}
       {body}
-      {external && <ExternalMerge region={region} path={path} onClose={() => setExternal(false)} onEnd={(resolved) => (resolved ? onClose() : onReload())} />}
+      {external && <ExternalMerge region={region} path={path} onClose={() => setExternal(false)} onEnd={(resolved) => (resolved ? onClose() : dirty ? undefined : onReload())} />}
     </div>
   );
 }
@@ -452,8 +470,11 @@ export function PickMerger({ region, path, data, onClose }: { region: RegionProp
   const { api } = region;
   const repo = region.page.repo ?? '';
   const [external, setExternal] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => root.current?.focus(), []);
   const pick = async (side: 'ours' | 'theirs'): Promise<void> => {
     try {
+      if (await keepsEdits(region, [path], data[side] === null ? 'Delete the file' : `Take ${data.names[side]}`)) return;
       if (reportOperation(await api.call('conflictPick', { repo, path, side }))) onClose();
     } catch (error) {
       api.notice(errorText(error));
@@ -462,7 +483,9 @@ export function PickMerger({ region, path, data, onClose }: { region: RegionProp
   const what = data.ours === null || data.theirs === null ? 'One side deleted the file. Keep it or delete it.' : data.kind === 'submodule' ? 'Both sides moved the submodule. Take one commit.' : 'git cannot merge this file. Take one side.';
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col"
+      ref={root}
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none"
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
         event.preventDefault();

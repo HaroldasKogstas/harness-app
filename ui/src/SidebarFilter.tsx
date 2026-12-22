@@ -14,7 +14,11 @@ type Props = { text: string; mode: FilterMode; active: boolean; unread: boolean;
 
 export function SidebarFilter({ text, mode, active, unread, onText, onMode, onActive, onUnread }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const part = useKeyPart('Sidebar filter', { 'filter.clear': () => (text === '' ? false : onText('')) });
+  const part = useKeyPart('Sidebar filter', {
+    'filter.clear': () => (text === '' ? false : onText('')),
+    'filter.list': () => document.querySelector<HTMLElement>('[data-testid="sidebar-list"]')?.focus(),
+    'filter.open': () => (text.trim() === '' ? false : document.querySelector<HTMLElement>('[data-testid="sidebar-list"] [data-session]')?.click()),
+  });
   const modeName = filterModes.find(([value]) => value === mode)?.[1] ?? '';
   const states = [active ? 'only active Sessions' : null, unread ? 'only unread Sessions' : null].filter((item) => item !== null);
   return (

@@ -18,6 +18,12 @@ const saving = new Map<string, Draft>();
 const lastSent = new Map<string, Draft>();
 let focusOnMount = false;
 
+type Amending = { sha: string; filled: Draft; before: Draft };
+const amending = new Map<string, Amending>();
+const replaced = new Map<string, Draft>();
+
+const written = (draft: Draft): boolean => draft.subject.trim() !== '' || draft.description.trim() !== '';
+
 export function focusCommitSubject(): void {
   if (active === null) focusOnMount = true;
   else active.focus();
@@ -125,7 +131,6 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const pending = useRef(false);
   const peeked = useRef(box);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const beforeAmend = useRef<Draft | null>(null);
   const subjectField = useRef<HTMLInputElement>(null);
   const descriptionField = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -168,6 +173,12 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
     timer.current = setTimeout(() => save(latestDraft.current), saveDelay);
   };
 
+  const replaceMessage = (subject: string, description: string): void => {
+    const now = latestDraft.current;
+    if (written(now) && (now.subject !== subject || now.description !== description)) replaced.set(repo, now);
+    change({ subject, description });
+  };
+
   useLayoutEffect(() => {
     const field = descriptionField.current;
     if (field === null) return;
@@ -180,6 +191,22 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const working = busy || running !== null;
   const last = freshLast(box?.last ?? null, committed);
   const merging = repoData?.state?.kind === 'merge';
+
+  useEffect(() => {
+    const started = amending.get(repo);
+    if (working || started === undefined || last === null || last.sha === '' || last.sha === started.sha) return;
+    const now = latestDraft.current;
+    if (!now.amend) return void amending.delete(repo);
+    if (now.subject === started.filled.subject && now.description === started.filled.description) {
+      const filled = { subject: last.subject, description: last.description, amend: true };
+      amending.set(repo, { ...started, sha: last.sha, filled });
+      change(filled);
+    } else {
+      amending.delete(repo);
+      change({ amend: false });
+      api.notice('HEAD moved to another commit, so Amend is off. Your text stays in the box.');
+    }
+  }, [last?.sha, working]);
   const blocked =
     repoData == null
       ? 'Reading the Repo…'
@@ -215,11 +242,17 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
         setFailure(operation);
         return;
       }
-      beforeAmend.current = null;
-      const cleared = { subject: '', description: '', amend: false };
-      lastSent.set(repo, cleared);
-      latestDraft.current = cleared;
-      setDraft(cleared);
+      amending.delete(repo);
+      const typed = latestDraft.current;
+      const next = same(typed, sent) ? { subject: '', description: '', amend: false } : { ...typed, amend: false };
+      latestDraft.current = next;
+      setDraft(next);
+      if (written(next)) save(next);
+      else {
+        replaced.delete(repo);
+        pending.current = false;
+        lastSent.set(repo, next);
+      }
       setCommitted({ was: last?.sha ?? null, last: { sha: '', subject: sent.subject, description: sent.description, pushed: push || pushOnCommit } });
       if (push || pushOnCommit) await pushAfterCommit(region);
     } catch (error) {
@@ -236,7 +269,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
     const inBox = (): boolean => root.current !== null && root.current.isConnected && root.current.offsetParent !== null;
     const self: Active = {
       focus: () => subjectField.current?.focus(),
-      setMessage: (subject, description) => change({ subject, description }),
+      setMessage: (subject, description) => replaceMessage(subject, description),
     };
     active = self;
     if (focusOnMount) {
@@ -256,11 +289,12 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
 
   const setAmend = (on: boolean): void => {
     if (on) {
-      beforeAmend.current = latestDraft.current;
-      change({ amend: true, ...(last === null ? {} : { subject: last.subject, description: last.description }) });
+      const filled = { amend: true, subject: last?.subject ?? draft.subject, description: last?.description ?? draft.description };
+      amending.set(repo, { sha: last?.sha ?? '', filled, before: latestDraft.current });
+      change(filled);
     } else {
-      const before = beforeAmend.current;
-      beforeAmend.current = null;
+      const before = amending.get(repo)?.before;
+      amending.delete(repo);
       change({ amend: false, subject: before?.subject ?? '', description: before?.description ?? '' });
     }
   };
@@ -274,10 +308,12 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
         : recent.map((message, index) => ({
             id: `message-${index}`,
             label: message.subject.length > 80 ? `${message.subject.slice(0, 79)}…` : message.subject,
-            run: () => change({ subject: message.subject, description: message.description }),
+            run: () => replaceMessage(message.subject, message.description),
           }));
     const claude: MenuEntry = { id: 'claude', label: 'Generate Commit Message with Claude', ...(fromClaude === null ? { off: 'Open a Repo first.' } : { run: fromClaude }) };
-    api.openMenu({ groups: [[claude], [{ id: 'recent', label: 'Recent Messages', heading: true }, ...items]], at: { x: rect.left, y: rect.bottom }, label: 'Commit messages' });
+    const old = replaced.get(repo);
+    const back: MenuEntry[] = old === undefined || same({ ...old, amend: draft.amend }, draft) ? [] : [{ id: 'back', label: `Back to Your Text: ${old.subject.trim() === '' ? old.description.trim().slice(0, 60) : old.subject.slice(0, 60)}`, run: () => replaceMessage(old.subject, old.description) }];
+    api.openMenu({ groups: [[claude, ...back], [{ id: 'recent', label: 'Recent Messages', heading: true }, ...items]], at: { x: rect.left, y: rect.bottom }, label: 'Commit messages' });
   };
 
   const openOptions = (event: MouseEvent<HTMLButtonElement>): void => {
@@ -373,7 +409,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
             {length}
           </span>
         </div>
-        <ClaudeMessageButton {...region} onMessage={({ subject, description }) => change({ subject, description })}>
+        <ClaudeMessageButton {...region} onMessage={({ subject, description }) => replaceMessage(subject, description)}>
           {(fromClaude) => (
             <button type="button" aria-label="Commit messages" title="Generate a commit message with Claude (it uses tokens of your plan), or pick a recent message" onClick={(event) => openMessages(event, fromClaude)} className="flex h-7 w-8 flex-none items-center justify-center gap-0.5 rounded-[3px] text-muted hover:bg-hover hover:text-text">
               <MessagesIcon />

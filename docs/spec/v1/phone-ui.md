@@ -22,7 +22,7 @@ The width of the window (`innerWidth`) sets the layout mode. The kind of device 
 The window shows one of two screens:
 
 - **The Session list:** the Sidebar on the full width, with the Tabs of the window as a list on top. The phone bar shows the logo, "Sessions", Mute, and Settings.
-- **The view:** the active Tab (a Session, the New Session page, or a page) on the full width. The phone bar shows Back, the state dot, the name of the Tab, the rail button, and the Session menu.
+- **The view:** the active Tab (a Session, the New Session page, or a page) on the full width. The phone bar shows Back, the state dot, the name of the Tab (a page with a filter shows both, such as "Inbox · All"), the rail button, and the Session menu. The rail shows its columns one under the other.
 
 A tap on a Session row, a page button, New Session, or a Tab row shows the view. A search that you type in the Search box of the Session list shows the Search page. The Session list is an overlay on the view, so the view stays: its Draft, scroll place, and dialogs stay when you go to the list and back.
 
@@ -51,6 +51,7 @@ A size change keeps all state: the Draft, the scroll place of the chat, an open 
 ## Phone keyboard
 
 - The window gets shorter when the phone keyboard opens. The Prompt box stays above the keyboard, and the chat keeps its end in view.
+- In a window that is less than 560 px high, such as with the open keyboard or a phone on its side, the status line hides, and the whole Sidebar scrolls as one list.
 - On a touch screen, Enter adds a new line. Send sends the Prompt.
 - On a touch screen, a Tab change does not put the focus in the Prompt box, so the keyboard opens only when you tap the box.
 

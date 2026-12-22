@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { effortLevels, modelName, noModels, permissionModes, plainModel, type LaunchChange, type ModelList, type ModelRow } from '@harness/protocol/launch';
+import { touchFirst } from './compact/mode.ts';
 import { useOpenToRoom } from './float.ts';
+import { useKeys } from './keys.tsx';
 import { usePopup } from './popups.ts';
 import { Wait } from './Wait.tsx';
-import { Checkbox } from './controls.tsx';
+import { Checkbox, useFitRight } from './controls.tsx';
 
 export type RowMenu = 'mode' | 'model' | 'effort';
 
@@ -15,12 +17,37 @@ export const nextMode = (mode: string | null): (typeof permissionModes)[number] 
 
 export const tokens = (size: number): string => (size >= 1000 ? `${Math.round(size / 1000)}k` : String(size));
 
+export const rowLook = (on: boolean): string => `outline-none ${on ? 'bg-tint text-text focus:shadow-[inset_2px_0_0_var(--acc)]' : 'text-muted hover:bg-hover focus:bg-hover focus:text-text focus:shadow-[inset_2px_0_0_var(--acc)]'}`;
+
 export function Frame({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose(): void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [before] = useState(() => document.activeElement);
   useOpenToRoom(ref);
+  useFitRight(ref);
   usePopup(onClose, () => [ref.current?.parentElement]);
+  const options = (): HTMLElement[] => [...(ref.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
+  useEffect(() => {
+    if (!touchFirst()) (options().find((option) => option.getAttribute('aria-selected') === 'true') ?? options()[0])?.focus({ preventScroll: true });
+    return () => {
+      if ((document.activeElement === null || document.activeElement === document.body) && before instanceof HTMLElement) before.focus();
+    };
+  }, [before]);
+  const key = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const all = options();
+    const at = all.indexOf(event.target as HTMLElement);
+    if (at < 0 || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key.length === 1 && event.key !== ' ' && before instanceof HTMLElement && (before.isContentEditable || before instanceof HTMLInputElement)) {
+      before.focus();
+      return onClose();
+    }
+    const to = { ArrowDown: all[at + 1] ?? all[0], ArrowUp: all[at - 1] ?? all.at(-1), Home: all[0], End: all.at(-1) }[event.key];
+    if (to !== undefined) to.focus();
+    else if (event.key === 'Enter' || event.key === ' ') all[at]?.click();
+    else return;
+    event.preventDefault();
+  };
   return (
-    <div ref={ref} className={`absolute bottom-full left-0 z-20 mb-1.5 flex flex-col overflow-y-auto rounded-[3px] border border-line2 bg-raised py-1 shadow-(--shadow-float) ${wide ? 'w-64' : 'min-w-56'}`}>
+    <div ref={ref} data-own-keys onKeyDown={key} className={`absolute bottom-full left-0 z-20 mb-1.5 flex flex-col overflow-y-auto rounded-[3px] border border-line2 bg-raised py-1 shadow-(--shadow-float) ${wide ? 'w-64' : 'min-w-56'}`}>
       <div className="flex-none px-3 pt-0.5 pb-1 text-[12px] text-faint">{title}</div>
       {children}
     </div>
@@ -35,10 +62,11 @@ export function Menu({ title, label, options, current, onPick, onClose }: { titl
           <div
             key={option}
             role="option"
+            tabIndex={-1}
             aria-selected={option === current}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onPick(option)}
-            className={`cursor-pointer px-3 py-1 font-mono text-[12px] ${option === current ? 'bg-tint text-text' : 'text-muted hover:bg-hover'}`}
+            className={`cursor-pointer px-3 py-1 font-mono text-[12px] ${rowLook(option === current)}`}
           >
             {option}
           </div>
@@ -81,11 +109,12 @@ export function ModelMenu({ models, current, onPick, onClose, children }: { mode
   useLayoutEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, []);
-  const plain = (on: boolean): string => `cursor-pointer px-3 py-1 text-[12.5px] ${on ? 'bg-tint text-text' : 'text-muted hover:bg-hover'}`;
+  const plain = (on: boolean): string => `cursor-pointer px-3 py-1 text-[12.5px] ${rowLook(on)}`;
   const row = (model: ModelRow, inner: boolean): ReactNode => (
     <div
       key={model.id}
       role="option"
+      tabIndex={-1}
       aria-label={model.name}
       aria-selected={model.id === id}
       title={model.id}
@@ -102,7 +131,7 @@ export function ModelMenu({ models, current, onPick, onClose, children }: { mode
       <div ref={list} role="listbox" aria-label="Models">
         {models.top.map((model) => row(model, false))}
         {models.more.length > 0 && (
-          <div role="option" aria-selected={false} aria-expanded={more} onMouseDown={(event) => event.preventDefault()} onClick={() => setMore(!more)} className={`${plain(false)} flex items-center justify-between`}>
+          <div role="option" tabIndex={-1} aria-selected={false} aria-expanded={more} onMouseDown={(event) => event.preventDefault()} onClick={() => setMore(!more)} className={`${plain(false)} flex items-center justify-between`}>
             More models
             <span aria-hidden="true" className="text-faint">
               {more ? '▾' : '▸'}
@@ -110,7 +139,7 @@ export function ModelMenu({ models, current, onPick, onClose, children }: { mode
           </div>
         )}
         {more && models.more.map((model) => row(model, true))}
-        <div role="option" aria-selected={false} onMouseDown={(event) => event.preventDefault()} onClick={() => setOther(true)} className={plain(false)}>
+        <div role="option" tabIndex={-1} aria-selected={false} onMouseDown={(event) => event.preventDefault()} onClick={() => setOther(true)} className={plain(false)}>
           Other…
         </div>
       </div>
@@ -143,10 +172,13 @@ export function PromptRow({
 }) {
   const shown = (key: 'permissionMode' | 'model' | 'effort'): string => values[key] ?? defaults[key] ?? 'default';
   const close = (): void => onOpen(null);
+  const keys = useKeys();
+  const hover = (label: string, value: string, action: string): string => `${label}: ${value}${keys(action)[0] === undefined ? '' : `  ${keys(action)[0]}`}`;
   const chip = (menu: RowMenu, label: string, value: string): ReactNode => (
     <button
       type="button"
       aria-label={`${label}: ${value}`}
+      title={hover(label, value, `prompt.${menu}Menu`)}
       aria-expanded={open === menu}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onOpen(open === menu ? null : menu)}
@@ -162,7 +194,7 @@ export function PromptRow({
   };
   const place = waiting ? 'invisible relative min-w-0' : 'relative min-w-0';
   return (
-    <div data-testid="prompt-row" className="relative flex min-w-0 items-center gap-1.5">
+    <div data-testid="prompt-row" className="relative flex min-w-0 items-center gap-1.5 @max-[21rem]/prompt:flex-[1_1_min(13rem,calc(100%-2.25rem))]">
       {waiting && <Wait text="Reading the model and the mode…" className="absolute inset-y-0 left-0 font-mono text-[11px]" />}
       <span className={place} aria-hidden={waiting || undefined}>
         {chip('mode', 'Permission mode', shown('permissionMode'))}

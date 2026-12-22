@@ -8,7 +8,7 @@ import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const sessionId = '5e55a0f1-0000-4000-8000-0000000000b2';
 
-test('at each Sidebar width and zoom, a row with a long name and a long worktree label shows the name, the Worktree Flair, the whole Origin Flair, and the age, the Worktree Flair gives up its width before the name, the page buttons fit, and the View menu shows whole', async () => {
+test('at each Sidebar width and zoom, a row with a long name and a long worktree label shows the name and the age, no Flair shows next to a cut name, the page buttons fit, and the View menu shows whole', async () => {
   const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
@@ -48,21 +48,20 @@ test('at each Sidebar width and zoom, a row with a long name and a long worktree
         const flair = part('flair-worktree');
         const origin = part('flair-origin');
         const ago = part('row-ago');
+        const room = (flair.parentElement as HTMLElement).getBoundingClientRect();
+        const shown = [flair, origin].filter((item) => item.getBoundingClientRect().top < room.bottom);
         return {
-          order: [name, flair, origin, ago].map((item) => Math.round(item.getBoundingClientRect().left)),
-          originWhole: origin.scrollWidth <= origin.clientWidth + 1,
+          order: [name, ...shown, ago].map((item) => Math.round(item.getBoundingClientRect().left)),
+          shown: shown.map((item) => item.dataset['testid']),
           agoWhole: ago.scrollWidth <= ago.clientWidth + 1,
           nameCut: name.scrollWidth > name.clientWidth + 1,
-          flairWidth: flair.getBoundingClientRect().width,
-          flairMin: parseFloat(getComputedStyle(flair).minWidth) * (flair.currentCSSZoom ?? 1),
           inside: element.getBoundingClientRect().right <= (element.closest('[data-testid="sidebar"]')?.getBoundingClientRect().right ?? 0),
         };
       });
       expect(facts.order, `order at ${at}`).toEqual([...facts.order].sort((a, b) => a - b));
-      expect(facts.originWhole, `Origin Flair at ${at}`).toBe(true);
       expect(facts.agoWhole, `age at ${at}`).toBe(true);
       expect(facts.inside, `row inside the Sidebar at ${at}`).toBe(true);
-      if (facts.nameCut) expect(facts.flairWidth, `Worktree Flair at ${at}`).toBeLessThanOrEqual(facts.flairMin + 1);
+      if (facts.nameCut) expect(facts.shown, `Flairs next to a cut name at ${at}`).toEqual([]);
 
       const buttons = await page.getByTestId('page-buttons').evaluate((element) => {
         const right = element.getBoundingClientRect().right;

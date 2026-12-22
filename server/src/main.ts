@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyKeepRules, buildFolder, builtInSounds, engineCopy, harnessPlugin, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
+import { adminHelper, applyKeepRules, buildFolder, builtInSounds, engineCopy, harnessPlugin, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
 import { clearWhatsNewRecord } from '@harness/protocol/changelog';
 import { childEnvironment } from '@harness/protocol/environment';
 import { isShell } from '@harness/protocol/draft';
@@ -16,12 +16,13 @@ import { openAppRecords } from './app-data/app-records.ts';
 import { appDataFolder } from './app-data/place.ts';
 import { followAppRewinds } from './app-data/rewinds.ts';
 import { startEngineServer } from './app.ts';
+import { adminStarter, adminTickMs, openAdminMode } from './admin.ts';
 import { findSessions, harnessServer, openToolSessions, quietTools, type AgentToolDeps } from './agent-tools.ts';
 import { readBuilds, recordOlderUpdate, watchBuilds } from './builds.ts';
 import { chatRuns, openChats } from './chat/chats.ts';
 import { openContext } from './context.ts';
 import { openCompactWindows, startedCompact } from './compact-windows.ts';
-import { createChatScrolls, createChatViews } from './chat/scrolls.ts';
+import { createChatAsks, createChatScrolls, createChatViews } from './chat/scrolls.ts';
 import { createDrafts } from './drafts.ts';
 import { createEngines } from './engines.ts';
 import { startExtensions } from './extensions.ts';
@@ -39,6 +40,7 @@ import { readAccount } from './account.ts';
 import { createFallbacks, type Fallbacks } from './fallbacks.ts';
 import { openRailState } from './rail.ts';
 import { openPanes } from './panes.ts';
+import { withNote } from '@harness/protocol/directives';
 import { fileLinkPrompt, permissionModes } from '@harness/protocol/launch';
 import { frontMatter } from '@harness/protocol/slash';
 import { createEngineFacts } from './engine-facts.ts';
@@ -52,14 +54,14 @@ import { openRegistry } from './registry/registry.ts';
 import { readProcesses } from './registry/processes.ts';
 import { createGitHelper } from './git/helper.ts';
 import { createOperations } from './git/operations.ts';
-import { openAcceptedProcesses, openElsewhere } from './elsewhere.ts';
+import { createOwnedPids, openAcceptedProcesses, openElsewhere } from './elsewhere.ts';
 import { openSearchIndex } from './search/search-index.ts';
 import { createCuts } from './cuts.ts';
 import { createCommandList } from './commands.ts';
 import { createCommandFiles } from './command-files.ts';
 import { askEngineCommands, createCommandAsk } from './command-ask.ts';
 import { createHistory } from './history/history.ts';
-import { openPeerLink } from './devices/link/link.ts';
+import { openPeerLink, type PeerLink } from './devices/link/link.ts';
 import { createStashes } from './stashes.ts';
 import { createPromptRecords } from './prompts/prompt-records.ts';
 import { promptTabs } from './prompts/prompt-tabs.ts';
@@ -72,14 +74,14 @@ import { findRider } from './rider.ts';
 import { emptyDiffTemp, openRiderDiff } from './diffs/rider-diff.ts';
 import { createAttachments } from './attachments.ts';
 import { openLaunchStore, sessionLaunch, type LaunchStore } from './launch-store.ts';
-import { openModelList } from './models.ts';
+import { announceMs, announcedModels, newModelsMs, openModelList, saveNewest, servedModels } from './models.ts';
 import { createForks, forkLinkReader } from './fork.ts';
 import { createRenames } from './rename.ts';
 import { createImports, listedSoon } from './imports/imports.ts';
 import { claudeConfigFile, openFolderTrust } from './trust.ts';
 import { openSessionFolders, openWorktreeRecord, worktreeFolders } from './worktrees.ts';
 import { createNewSessions } from './new-sessions.ts';
-import { createSentPrompts } from './sent-prompts.ts';
+import { createSentPrompts, reachedEngine } from './sent-prompts.ts';
 import { createCoreServices, recycleBinOf } from './services.ts';
 import { createPrograms } from './programs.ts';
 import { createClaudeAsk } from './claude-ask.ts';
@@ -94,6 +96,11 @@ import { openPhoneFiles } from './devices/files/files.ts';
 import { createSettingsCopy } from './settings-copy.ts';
 import { createTailscale, fakeTailscale } from './devices/tailscale.ts';
 import { openDeviceSearch } from './devices/search.ts';
+import { openDevicePlaces } from './devices/places.ts';
+import { gitWorktrees } from './git/git-facts.ts';
+import { createProjectRepos } from './git/project-repos.ts';
+import { createProjectHomes, openProjectJoins } from './project-joins.ts';
+import { folderKey } from '@harness/protocol/project-join';
 import { copySideStore, openSideStore } from './side-store.ts';
 import { openExtensionStores } from './extension-stores.ts';
 import { harnessDataSizes } from './harness-data.ts';
@@ -122,8 +129,10 @@ import { openSideChat } from './side-chat.ts';
 import { createSideRun } from './side-run.ts';
 import { contextOf, type ContextSize } from './context-size.ts';
 import { fileMemo } from './file-memo.ts';
+import { readLastWords } from './last-words.ts';
 import { limitHitOf, openLimitReadings, readingsOfRateLimit } from './usage/limits.ts';
 import { budgetTickMs, openBudgets } from './budgets.ts';
+import { openUsageReader } from './usage/usage-reader.ts';
 import { openUsageRecord } from './usage/usage-record.ts';
 import { openProjectSettings } from './project-settings.ts';
 import { openLastUsed } from './last-used.ts';
@@ -173,7 +182,8 @@ const imports = createImports({
   skip: (file, size) => usageRecord.skip(file, size),
   listed: (sessionId) => listedSoon(sessionList, sessionId),
 });
-const sessionList = openSessionList({ claudeFolder: config.claudeFolder, db: sideStore.db, transcripts, device: os.hostname(), sentPrompts, appRecords, forkLinks: forkLinkReader(sideStore.db), imports, moved: (sessionId, folder) => followFolder(sideStore.db, sessionId, folder), log });
+const projectRepos = createProjectRepos();
+const sessionList = openSessionList({ repos: projectRepos, claudeFolder: config.claudeFolder, db: sideStore.db, transcripts, device: os.hostname(), sentPrompts, appRecords, forkLinks: forkLinkReader(sideStore.db), imports, moved: (sessionId, folder) => followFolder(sideStore.db, sessionId, folder), log });
 const renames = createRenames({ claudeFolder: config.claudeFolder, sessions: sessionList });
 const usageRecord = openUsageRecord({
   db: sideStore.db,
@@ -187,6 +197,7 @@ const usageRecord = openUsageRecord({
   running: (sessionId) => states.state(sessionId).state !== 'idle',
   log,
 });
+const usageReads = openUsageReader({ file: path.join(config.dataDir, 'side-store.db'), version: usageRecord.version, log });
 void usageRecord.ready.then(() => log('usage-record-ready', { ...usageRecord.progress(), ms: Date.now() - started }));
 void transcripts.ready.then(() => log('transcripts-ready', { folder: path.join(config.claudeFolder, 'projects'), ms: Date.now() - started }));
 void appRecords.ready.then(() => log('app-records-ready', { ms: Date.now() - started }));
@@ -201,16 +212,22 @@ const registry = openRegistry({
   log,
 });
 void registry.ready.then(() => log('registry-ready', { processes: registry.processes().length, ms: Date.now() - started }));
-const states = openSessionStates({ transcripts, sessions: sessionList, registry, appRecords });
+const states = openSessionStates({ transcripts, sessions: sessionList, registry, appRecords, endedAt: (sessionId) => records.endedAt(sessionId) });
 const rewindPoints = openRewindPoints({ db: sideStore.db, transcripts });
 const grants = createGrants(sideStore.db);
-const owned = new Set<number>();
+const ownedPids = createOwnedPids();
+const owned = ownedPids.pids;
+const enginePids = new Map<string, number>();
+const refusedEngines = new Map<string, string>();
 const elsewhere = openElsewhere({ registry, owned: () => owned, accepted: openAcceptedProcesses(sideStore.db) });
 const records = createTurnRecords(sideStore.db);
 const cuts = createCuts(records);
 const queueStore = createQueueStore(sideStore.db);
 const commandList = createCommandList(config.dataDir);
-const modelList = openModelList(sideStore.db);
+const claudeConfig = claudeConfigFile(config.claudeFolder, defaultClaudeFolder());
+const newestFile = path.join(config.dataDir, 'newest-models.json');
+const modelList = openModelList(sideStore.db, () => announcedModels(claudeConfig), () => servedModels(config.claudeFolder, build.versions.engine), (newest) => saveNewest(newestFile, newest));
+setInterval(() => modelList.refresh(), newModelsMs).unref();
 const shells = createShells({
   link: hostCommands(config.pipeName, token),
   shell: (command) => shellOf(readEngineSettings(config.claudeFolder).defaultShell)(command),
@@ -218,7 +235,7 @@ const shells = createShells({
 });
 const gitHelperRoute = createGitHelper({ exe: gitHelper(buildDir), port: () => config.port });
 const gitOperations = createOperations({ db: sideStore.db, host: hostOperations(config.pipeName, token), helper: gitHelperRoute, processes: () => readProcesses({ command: processHelper(buildDir), args: [] }) });
-const engineFacts = createEngineFacts({ claudeFolder: config.claudeFolder, configFile: claudeConfigFile(config.claudeFolder, defaultClaudeFolder()), version: build.versions.engine });
+const engineFacts = createEngineFacts({ claudeFolder: config.claudeFolder, configFile: claudeConfig, version: build.versions.engine });
 const mcpListeners = new Set<(sessionId: string) => void>();
 const mcpOff = sideStore.db.prepare('SELECT server FROM session_mcp_off WHERE session_id = ?');
 const setMcpOff = sideStore.db.prepare('INSERT INTO session_mcp_off (session_id, server) VALUES (?, ?) ON CONFLICT DO NOTHING');
@@ -256,6 +273,7 @@ const agentToolDeps: AgentToolDeps = {
     return refused === null ? found : { error: refused };
   },
   budget: (input) => budgets.request(input),
+  admin: { run: (sessionId, input, signal) => adminMode.run(sessionId, input, signal), ask: (sessionId, request) => adminMode.ask(sessionId, request), folderOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId).cwd },
 };
 const engines = createEngines(({ launch, attach, resume }) =>
   createSession({
@@ -277,7 +295,8 @@ const engines = createEngines(({ launch, attach, resume }) =>
       try {
         transcript = fs.readFileSync(file, 'utf8');
       } catch {}
-      if (transcript.includes(`"uuid":"${last.uuid}"`)) return null;
+      const text = last.parts.find((part) => part.kind === 'text' && part.text.trim() !== '');
+      if (reachedEngine(transcript, { uuid: last.uuid, at: last.at, text: text?.kind === 'text' ? (text.text.trim().split('\n')[0] ?? '') : '' })) return null;
       log('prompt-lost', { session: attach.sessionId });
       return { parts: last.parts };
     },
@@ -304,7 +323,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
     allowedTools: resume?.allowedTools,
     appendSystemPrompt: settings.current().fileLinkPrompt ? fileLinkPrompt : undefined,
     subagentLimit: settings.current().subagentLimit,
-    ...(settings.current().harnessCommands ? { plugin: pluginFolder, tools: { server: (sessionId: string) => harnessServer(agentToolDeps, sessionId), quiet: quietTools } } : {}),
+    ...(settings.current().harnessCommands ? { plugin: pluginFolder, newestFile, tools: { server: (sessionId: string) => harnessServer(agentToolDeps, sessionId), quiet: quietTools } } : {}),
     cut: resume?.cut,
     records,
     onTurnEdge: (sessionId, edge) => {
@@ -315,22 +334,51 @@ const engines = createEngines(({ launch, attach, resume }) =>
     },
     onLaunchChange: (sessionId, change) => launches.save(sessionId, { ...sessionLaunch(launches, newSessions, sessionId), ...change }),
     onCommands: (commands, cwd) => commandList.set(cwd, commands),
-    onModels: (models) => modelList.set(models),
+    onModels: (models) => {
+      modelList.set(models);
+      setTimeout(() => modelList.refresh(), announceMs).unref();
+    },
     onModel: (sessionId, model) => limitWaits?.model(sessionId, model),
     onAccount: (account) => engineFacts.seen(account),
     onShell: (sessionId, command, cwd) => shells.start(sessionId, command, cwd),
-    promptNote: (sessionId, text) => budgets.prompt(sessionId, text),
+    promptNote: (sessionId, text) => [budgets.prompt(sessionId, text), adminMode.note(sessionId, text)].filter((note) => note !== null).join('\n') || null,
     onContextUsage: (sessionId, usage) => context.record(sessionId, usage),
     compactWindow: (sessionId) => compactWindows.of(sessionId),
     onCut: (sessionId) => {
       log('cut-off', { session: sessionId });
       cuts.add(sessionId, Date.now());
     },
-    onGone: (sessionId) => void engines.stop(sessionId, false),
+    onGone: (sessionId) => void engines.stop(sessionId, false).then(() => limitWaits?.resume()),
+    onLeft: (sessionId, messages) => shells.keep(sessionId, messages),
+    goneHint: (sessionId) => {
+      const listed = sessionList.get(sessionId);
+      if (listed === undefined) return '';
+      if (listed.origin !== 'app') return ' "Move to Project" in the Session menu gives the Session another folder.';
+      return listed.project !== null && fs.existsSync(listed.project.path) ? ` A Fork of the Session runs in ${listed.project.path}.` : '';
+    },
+    onStuck: (sessionId) => server.notice(sessionId, 'Claude did not stop yet. If it does not stop soon, /stop ends the Engine and the Turn. The Session stays.'),
     sentPrompts,
     grants,
     states: states.harness,
-    spawn: hostSpawner(config.pipeName, token, record, (pid) => owned.add(pid)),
+    spawn: (options, sessionId, attach, cut) => {
+      let letGo = (): void => {};
+      const spawned = hostSpawner(
+        config.pipeName,
+        token,
+        record,
+        (pid) => {
+          letGo = ownedPids.own(pid);
+          enginePids.set(sessionId, pid);
+          refusedEngines.delete(sessionId);
+        },
+        (reason) => refusedEngines.set(sessionId, reason),
+      )(options, sessionId, attach, cut);
+      const known = attach === true ? enginePids.get(sessionId) : undefined;
+      if (known !== undefined) letGo = ownedPids.own(known);
+      spawned.once('exit', () => letGo());
+      return spawned;
+    },
+    lastWords: async (sessionId) => refusedEngines.get(sessionId) ?? readLastWords(path.join(config.logsDir, `engine-${sessionId}-${enginePids.get(sessionId)}.log`)),
     onStart: (sessionId) => sessionList.recordOrigin(sessionId, 'harness'),
     onMessage: (sessionId, message) => {
       output.message(sessionId, message);
@@ -451,14 +499,18 @@ transcripts.subscribe((event) => {
   if (event.type === 'lines' && event.file.agentId === undefined) context.lines(event.file.sessionId, event.lines);
 });
 const worktreeRecord = openWorktreeRecord(sideStore.db);
+const sessionFolders = openSessionFolders(sideStore.db);
 emptyDiffTemp(config.dataDir);
 const binHelper =
   process.env.HARNESS_RECYCLE_BIN_HELPER === undefined
     ? { command: recycleBinHelper(buildDir), args: [] }
     : { command: process.execPath, args: [process.env.HARNESS_RECYCLE_BIN_HELPER, path.join(config.dataDir, 'fake-recycle-bin')] };
 const phoneFiles = openPhoneFiles({ devices, dataDir: config.dataDir, log });
-const peers = openPeerLink({ devices, files: phoneFiles.waits, db: sideStore.db, settings, sessions: sessionList, states: seen, marks, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
-const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
+const projectJoins = openProjectJoins(sideStore.db);
+const projectHomes = createProjectHomes({ sessions: () => sessionList.list(), peers: () => peers.projects(), joins: projectJoins.all });
+devices.subscribe(() => projectJoins.forget((deviceId) => devices.trust.get(deviceId)?.state === 'removed'));
+const peers: PeerLink = openPeerLink({ onRepos: sessionList.onRepos, projectName: (deviceId, project) => projectHomes.of(deviceId, project)?.name ?? null, devices, files: phoneFiles.waits, db: sideStore.db, settings, sessions: sessionList, states: seen, marks, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
+const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, reads: usageReads, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
   away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused, lastInput: seen.lastInput },
   elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
   claudeFolder: config.claudeFolder,
@@ -542,7 +594,18 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
   },
   prompts: promptRecords,
 });
-const deviceSearch = openDeviceSearch({ routes: devices.routes, trust: devices.trust, signer: devices.signer, settings: () => settings.current().devices, on: () => devices.link().state === 'on', list: (request) => core.search.list(request), log });
+const devicePlaces = openDevicePlaces({
+  routes: devices.routes,
+  trust: devices.trust,
+  signer: devices.signer,
+  settings: () => settings.current().devices,
+  on: () => devices.link().state === 'on',
+  projects: () => [...new Set(sessionList.list().flatMap((session) => (session.project === null || session.project.folderGone ? [] : [session.project.path])))],
+  worktrees: gitWorktrees,
+  knows: (deviceId, folder) => peers.projects().some((project) => project.device === deviceId && folderKey(project.path) === folderKey(folder)),
+  log,
+});
+const deviceSearch = openDeviceSearch({ homes: projectHomes, routes: devices.routes, trust: devices.trust, signer: devices.signer, settings: () => settings.current().devices, on: () => devices.link().state === 'on', list: (request) => core.search.list(request), log });
 const launchStore = openLaunchStore(sideStore.db);
 const launches: LaunchStore = {
   get: launchStore.get,
@@ -554,7 +617,7 @@ const launches: LaunchStore = {
 };
 const history = createHistory({ db: sideStore.db, claudeFolder: config.claudeFolder, sessions: sessionList, devices: () => peers.prompts() });
 const newSessions = createNewSessions({ claudeFolder: config.claudeFolder, scratchFolder: config.scratchFolder, sessions: sessionList, models: modelList.get });
-const folderTrust = openFolderTrust({ db: sideStore.db, configFile: claudeConfigFile(config.claudeFolder, defaultClaudeFolder()) });
+const folderTrust = openFolderTrust({ db: sideStore.db, configFile: claudeConfig });
 const commandAsk = createCommandAsk(
   commandList,
   async (folder) => {
@@ -684,7 +747,10 @@ const keepGoing = openKeepGoing({
   readings: () => limits.latest(),
   idle: idleNow,
   blocked: blockedNow,
-  send: (sessionId, text) => server.resume(sessionId, text, 'harness'),
+  send: (sessionId, text) => {
+    const note = adminMode.note(sessionId, text);
+    server.resume(sessionId, note === null ? text : withNote(text, note), 'harness');
+  },
   onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-going', sessionId, detail: stoppedText }),
   known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
   nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
@@ -694,6 +760,23 @@ const keepGoing = openKeepGoing({
   },
 });
 engines.subscribe((sessionId) => keepGoing.touch(sessionId));
+const adminMode = openAdminMode({
+  db: sideStore.db,
+  dataDir: config.dataDir,
+  logsDir: config.logsDir,
+  host: process.ppid,
+  start: adminStarter(adminHelper(buildDir)),
+  needsRights: process.env.HARNESS_DATA_DIR === undefined,
+  notice: (sessionId, text) => server.notice(sessionId, text),
+  tell: (sessionId, text) => {
+    const engine = engines.get(sessionId);
+    return engine?.view().state === 'running' && engine.send([{ kind: 'text', text }], 'steer');
+  },
+  toolsOn: () => settings.current().harnessCommands,
+  nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
+  deleted: deletes.deleted,
+  event: log,
+});
 const skillText = (name: string): string => {
   try {
     return frontMatter(fs.readFileSync(path.join(pluginFolder ?? '', 'skills', name, 'SKILL.md'), 'utf8')).body.trim();
@@ -739,10 +822,13 @@ const keepWarm = openKeepWarm({
   onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-warm', sessionId, detail: keepWarmStoppedText }),
   known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
   nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
-  recent: () => {
+  recent: async () => {
     const at = Date.now();
     const live = engines.states();
-    const listed = sessionList.list().filter((session) => live[session.sessionId] !== undefined || (session.lastActivity !== null && at - session.lastActivity < cacheMs));
+    const written = (file: string): Promise<boolean> => fs.promises.stat(file).then(({ mtimeMs }) => at - mtimeMs < cacheMs, () => false);
+    const all = sessionList.list();
+    const warm = await Promise.all(all.map(async (session) => live[session.sessionId] !== undefined || (await written(session.file))));
+    const listed = all.filter((_, index) => warm[index] === true);
     return Promise.all(
       listed.map(async (session) => {
         const facts = await cacheMemo(session.file, () => contextOf(session.file));
@@ -800,6 +886,9 @@ const server = await startEngineServer({
   presets: openWindowPresets(sideStore.db),
   projectViews,
   projectGroups: openProjectGroups(sideStore.db, projectViews),
+  projectJoins,
+  onRepos: sessionList.onRepos,
+  devicePlaces,
   newSessions,
   launches,
   records,
@@ -815,7 +904,7 @@ const server = await startEngineServer({
   stashes: createStashes(sideStore.db, history),
   onCutOff: (sessionId) => states.harness(sessionId).stopped('cut-off'),
   grants,
-  forks: createForks({ claudeFolder: config.claudeFolder, db: sideStore.db, sessions: sessionList, readSession: core.transcripts.readSession, launches, grants, newSessions, sentPrompts, compactWindows }),
+  forks: createForks({ claudeFolder: config.claudeFolder, db: sideStore.db, sessions: sessionList, readSession: core.transcripts.readSession, launches, grants, newSessions, sentPrompts, compactWindows, sessionFolders }),
   renames,
   imports: {
     record: imports.record,
@@ -827,7 +916,7 @@ const server = await startEngineServer({
   },
   folderTrust,
   worktrees: worktreeRecord,
-  sessionFolders: openSessionFolders(sideStore.db),
+  sessionFolders,
   elsewhere,
   sessionActions: createSessionActions({
     claude: enginePath.endsWith('.ts') ? { command: process.execPath, args: [enginePath] } : { command: enginePath, args: [] },
@@ -852,6 +941,7 @@ const server = await startEngineServer({
   words: (sessionId) => usageRecord.words(sessionId),
   sentPrompts,
   deletes,
+  deleted: deletes.deleted,
   moves,
   rewinds: {
     async targets(sessionId) {
@@ -863,6 +953,7 @@ const server = await startEngineServer({
   limits,
   limitHits,
   keepGoing,
+  adminMode,
   keepWarm,
   remoteControl,
   compactWindows,
@@ -892,6 +983,7 @@ const server = await startEngineServer({
     transcripts: core.transcripts,
     scrolls: createChatScrolls(sideStore.db),
     views: createChatViews(sideStore.db),
+    asks: createChatAsks(sideStore.db),
     prompts: sentPrompts,
     settings,
     live: engines.live,
@@ -914,6 +1006,10 @@ const server = await startEngineServer({
     extraFolders: (sessionId) => sessionLaunch(launches, newSessions, sessionId).additionalDirectories,
     warm: keepWarm,
     side: sideChat,
+    sending: (sessionId) => {
+      const queued = new Set(queueStore.list(sessionId).map((item) => item.uuid));
+      return engines.get(sessionId)?.sending().filter((prompt) => !queued.has(prompt.id)) ?? [];
+    },
   }), madeNames),
 });
 link = await connectControl(
@@ -936,6 +1032,7 @@ for (const running of (await listEngines(config.pipeName, token)).filter((engine
   log('engine-reattach', { session: running.session, pid: running.pid });
   attached.add(running.session);
   owned.add(running.pid);
+  enginePids.set(running.session, running.pid);
   engines.attach(running.session, running.cwd, !records.open().some((turn) => turn.sessionId === running.session), startedCompact(running.command));
   if (!running.command.some((part) => path.resolve(part).toLowerCase() === path.resolve(enginePath).toLowerCase())) engines.retire(running.session);
 }
@@ -953,7 +1050,7 @@ limitWaits = openLimitWaits({
   states,
   flush: (sessionId) => queues.flush(sessionId),
   onReset: (sessionId) => callEach(hitListeners, [{ type: 'limit-reset', sessionId }]),
-  ours: (sessionId) => originOf.get(sessionId)?.origin === 'harness',
+  ours: (sessionId) => originOf.get(sessionId)?.origin === 'harness' && !deletes.deleted(sessionId),
   resolve: () => modelList.get().resolve,
   resume: (sessionId) => server.resume(sessionId, continueText),
 });
@@ -961,6 +1058,7 @@ server.continueCuts(attached);
 void sessionList.ready.then(() => tabs.dropGone());
 setInterval(() => keepGoing.tick(), tickMs).unref();
 setInterval(() => budgets.check(), budgetTickMs).unref();
+setInterval(() => adminMode.tick(), adminTickMs).unref();
 setInterval(() => void keepWarm.tick(), tickMs).unref();
 await shells.reattach();
 setInterval(() => {

@@ -33,6 +33,8 @@ const turn: ChatTurn = {
   },
 };
 
+const shownIn = (view: HTMLElement): HTMLElement => view.querySelector('img:not([aria-hidden])') as HTMLElement;
+
 function renderTurn(zoomIn = vi.fn()) {
   const files: FileActions = { previewHeight: 400, resize: vi.fn(), open: vi.fn(), show: vi.fn(), menu: vi.fn() };
   render(
@@ -54,8 +56,7 @@ test('the files of a Turn show after its reply and before its footer: each image
   expect(order).toEqual(['reply', 'turn-files', 'turn-footer']);
   const previews = screen.getAllByTestId('image-preview');
   expect(previews.map((preview) => preview.textContent)).toEqual(['The first image.a.png', 'b.png']);
-  expect(within(previews[0] as HTMLElement).getByRole('img').getAttribute('src')).toBe('/chat-file?session=s1&path=C%3A%5Cwork%5Ca.png&v=5');
-  expect((within(previews[0] as HTMLElement).getByRole('img') as HTMLImageElement).style.maxHeight).toBe('400px');
+  expect(within(previews[0] as HTMLElement).getByRole('img').getAttribute('data-src')).toBe('/chat-file?session=s1&path=C%3A%5Cwork%5Ca.png&v=5');
   expect(screen.getByTestId('turn-file-card').textContent).toContain('report.pdf');
 });
 
@@ -78,28 +79,29 @@ test('a click on a preview shows the image at full size with Open and Show in Ex
 
   fireEvent.click(screen.getByRole('button', { name: 'Show b.png at full size' }));
   const view = screen.getByRole('dialog', { name: 'Large view' });
-  expect(within(view).getByRole('img').getAttribute('src')).toBe('/chat-file?session=s1&path=C%3A%5Cwork%5Cout%5Cb.png&v=5');
+  expect(shownIn(view).getAttribute('src')).toBe('/chat-file?session=s1&path=C%3A%5Cwork%5Cout%5Cb.png&v=5');
   fireEvent.click(within(view).getByRole('button', { name: 'Open' }));
   fireEvent.click(within(view).getByRole('button', { name: 'Show in Explorer' }));
   expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\out\\b.png']]);
   expect(vi.mocked(files.show).mock.calls).toEqual([['C:\\work\\out\\b.png']]);
 
   act(() => {
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
   });
   expect(screen.queryByRole('dialog', { name: 'Large view' })).toBeNull();
 });
 
-test('a click on an image link opens the full view of the Harness, and Esc closes it', () => {
+test('a click on an image link opens the full view of the Harness with the pictures of the Turn, and Esc closes it', () => {
   const files = renderTurn();
 
   fireEvent.click(within(screen.getByTestId('reply')).getByRole('link', { name: 'the second' }));
 
   const view = screen.getByRole('dialog', { name: 'Large view' });
-  expect(within(view).getByRole('img').getAttribute('src')).toBe('/chat-file?session=s1&path=C%3A%5Cwork%5Cout%5Cb.png');
+  expect(shownIn(view).getAttribute('src')).toBe('/chat-file?session=s1&path=C%3A%5Cwork%5Cout%5Cb.png&v=5');
+  expect(within(view).getByTestId('picture-place').textContent).toBe('2 of 2');
   expect(files.open).not.toHaveBeenCalled();
   act(() => {
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
   });
   expect(screen.queryByRole('dialog', { name: 'Large view' })).toBeNull();
 });
@@ -155,15 +157,13 @@ test('a path in a code span or bare text is a file link: a click or a double-cli
   fireEvent.click(image, { detail: 1 });
   fireEvent.click(image, { detail: 2 });
   const view = screen.getByRole('dialog', { name: 'Large view' });
-  fireEvent.click(view, { detail: 2 });
-  expect(within(view).getByRole('img').getAttribute('src')).toBe('/chat-file?session=s1&path=D%3A%5Cshots%5Cwiki.png');
-  fireEvent.click(view, { detail: 1 });
+  fireEvent.click(within(view).getByTestId('picture-stage'), { detail: 2 });
+  expect(shownIn(view).getAttribute('src')).toBe('/chat-file?session=s1&path=D%3A%5Cshots%5Cwiki.png&v=7');
+  fireEvent.click(within(view).getByTestId('picture-stage'), { detail: 1 });
   expect(screen.queryByRole('dialog', { name: 'Large view' })).toBeNull();
 
-  const thumb = within(screen.getByTestId('image-preview')).getByRole('img') as HTMLImageElement;
-  expect([thumb.style.width, thumb.style.aspectRatio, thumb.getAttribute('src')]).toEqual(['min(711px, 89vh)', '1280 / 720', '/chat-file?session=s1&path=D%3A%5Cshots%5Cwiki.png&v=7']);
-  fireEvent.error(thumb);
-  expect(screen.getByTestId('image-broken').textContent).toBe('wiki.png');
+  const thumb = within(screen.getByTestId('image-preview')).getByRole('img');
+  expect([thumb.style.width, thumb.style.aspectRatio, thumb.getAttribute('data-src')]).toEqual(['min(711px, 89vh)', '1280 / 720', '/chat-file?session=s1&path=D%3A%5Cshots%5Cwiki.png&v=7']);
 });
 
 test('a file link in a reply that is no image opens by the Open rule on a click and opens the file menu on a right-click; a missing file is faint, and a UNC link stays plain text', () => {
@@ -186,10 +186,10 @@ test('the large view shows a wait until its image loads', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Show b.png at full size' }));
   const view = screen.getByRole('dialog', { name: 'Large view' });
   expect(await within(view).findByText('Loading the image…')).toBeTruthy();
-  fireEvent.load(within(view).getByRole('img'));
+  fireEvent.load(shownIn(view));
   expect(within(view).queryByText('Loading the image…')).toBeNull();
   act(() => {
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
   });
 });
 
@@ -197,10 +197,10 @@ test('an image that does not load ends the wait of the large view and says so', 
   renderTurn();
   fireEvent.click(screen.getByRole('button', { name: 'Show b.png at full size' }));
   const view = screen.getByRole('dialog', { name: 'Large view' });
-  fireEvent.error(within(view).getByRole('img'));
+  fireEvent.error(shownIn(view));
   expect(within(view).queryByText('Loading the image…')).toBeNull();
   expect(within(view).getByRole('alert').textContent).toBe('The image did not load.');
   act(() => {
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
   });
 });

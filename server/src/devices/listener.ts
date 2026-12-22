@@ -215,9 +215,12 @@ export async function startDeviceListener(options: { port: number; routes: Devic
       else res.destroy();
     });
   });
+  const upgraded = new Set<Duplex>();
   server.headersTimeout = 10_000;
   server.requestTimeout = 0;
   server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    upgraded.add(socket);
+    socket.once('close', () => upgraded.delete(socket));
     const pathname = pathnameOf(req.url);
     const wrong = !hostOk(req) ? 'The host is wrong.' : !originOk(req) ? 'The origin is wrong.' : !ownerOk(req) ? 'The Tailscale user is not the owner of this PC.' : null;
     if (wrong !== null) {
@@ -250,6 +253,7 @@ export async function startDeviceListener(options: { port: number; routes: Devic
     port,
     async close() {
       server.closeAllConnections();
+      for (const socket of upgraded) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };

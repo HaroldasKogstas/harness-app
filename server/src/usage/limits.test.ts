@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { migrations } from '../migrations.ts';
 import { openSideStore, type SideStore } from '../side-store.ts';
-import { forecastOf, limitHitOf, limitName, limitNow, openLimitReadings, readingsOfRateLimit, readingsOfUsageReport, type LimitReadings, type Reading } from './limits.ts';
+import { forecastOf, limitHitOf, limitName, limitNow, openLimitReadings, readingsOfRateLimit, readingsOfUsageReport, readingsOfUsageText, type LimitReadings, type Reading } from './limits.ts';
 import { openUsageRecord, type UsageRecord } from './usage-record.ts';
 
 const minute = 60_000;
@@ -349,4 +349,27 @@ test('failed /usage runs in a row double the wait up to 1 hour, log the result o
   expect([await runsAfter(4), await runsAfter(1)]).toEqual([7, 8]);
   expect(changes).toHaveLength(7);
   expect(changes.at(-1)).toBeNull();
+});
+
+test('the text of a /usage run gives the readings when the run has no report', () => {
+  const asOf = new Date(2026, 10, 3, 3, 0).getTime();
+  const text = [
+    'You are currently using your subscription to power your Claude Code usage',
+    '',
+    'Current session: 12.5% used · resets 2am (Europe/Berlin)',
+    'Current week (all models): 18% used · day 3 of 7 · resets Nov 7, 2:10pm (Europe/Berlin)',
+    'Current week (Fable): 9% used · resets Jan 2, 12am (Europe/Berlin)',
+    'Current week (Sonnet only): 0% used',
+    '',
+    'Last 24h · 120 requests · 4 sessions',
+    '  80%  Long sessions',
+  ].join('\n');
+
+  expect(readingsOfUsageText(text, asOf)?.map((reading) => [reading.limit, reading.percent, reading.resetsAt])).toEqual([
+    ['five_hour', 12.5, new Date(2026, 10, 4, 2, 0).getTime()],
+    ['seven_day', 18, new Date(2026, 10, 7, 14, 10).getTime()],
+    ['seven_day_fable', 9, new Date(2027, 0, 2, 0, 0).getTime()],
+    ['seven_day_sonnet', 0, null],
+  ]);
+  expect(readingsOfUsageText('Last 24h · 120 requests', asOf)).toBeNull();
 });

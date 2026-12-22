@@ -12,6 +12,7 @@ export type Refresh = GitPart<never, 'refresh' | 'showRepo'> & {
 
 const leaseMs = 45_000;
 const forced: RepoChange = { tree: true, index: true, head: true, refs: true, state: true, forced: true };
+const refsOnly: RepoChange = { tree: false, index: false, head: false, refs: true, state: false, forced: false };
 const statusOnly: RepoChange = { tree: true, index: true, head: true, refs: false, state: true, forced: false };
 
 type Waiting = { change: RepoChange; promise: Promise<boolean> };
@@ -121,6 +122,7 @@ export function createRefresh(git: GitServer): Refresh {
         if (repo === null) leases.delete(page);
         else leases.set(page, { repo, at: Date.now() });
         update();
+        if (repo !== null && git.state.setupMoved(repo)) void request(repo, refsOnly);
         return null;
       },
     },

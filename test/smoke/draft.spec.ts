@@ -81,10 +81,11 @@ test('a Draft with a paste chip survives a window reload and a new start of the 
     await expect(prompt).toContainText('made-up line 42 and fixXYZ it.');
 
     fs.writeFileSync(settingsFile, '{ "port": ');
-    await expect(harness.page.getByRole('status')).toContainText('settings.json has an error, so the Harness keeps the last good settings.');
+    const notice = harness.page.getByRole('status').filter({ hasText: 'settings.json has an error, so the Harness keeps the last good settings.' });
+    await expect(notice).toBeVisible();
     await harness.page.screenshot({ path: path.join(repo, 'test-results', 'draft-notice.png') });
     fs.writeFileSync(settingsFile, goodSettings);
-    await expect(harness.page.getByRole('status')).toHaveCount(0);
+    await expect(notice).toHaveCount(0);
   } finally {
     fs.writeFileSync(settingsFile, goodSettings);
     await harness.close();

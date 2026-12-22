@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
 import { ChangesView, closeLargeView, largeViewOpen, openLargeView, targetOf, useLargeFile, useLargeViewOpen, type LargeFile } from './Details.tsx';
 import { DiffTitle, DiffToolbar, FileDiffView, useDiffOptions } from './FileList.tsx';
 import { fileViewOpen } from './history/views.ts';
+import { usePagePlace } from './place.ts';
 
 function LargeFileView({ region, large }: { region: RegionProps; large: LargeFile }) {
   const { api, page } = region;
@@ -46,24 +47,7 @@ export function LargeView(region: RegionProps) {
     [target === null],
   );
   const anchor = useRef<HTMLSpanElement>(null);
-  const [place, setPlace] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
-  useLayoutEffect(() => {
-    const gitPage = anchor.current?.closest<HTMLElement>('[data-testid="git-page"]');
-    if (!shown || gitPage == null) return;
-    const measure = (): void => {
-      const rect = gitPage.getBoundingClientRect();
-      setPlace({ top: rect.top, left: rect.left, width: rect.width, height: rect.height });
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', measure);
-    const observer = new ResizeObserver(measure);
-    observer.observe(gitPage);
-    return () => {
-      window.removeEventListener('resize', measure);
-      observer.disconnect();
-    };
-  }, [shown]);
+  const place = usePagePlace(anchor, shown);
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (shown) {

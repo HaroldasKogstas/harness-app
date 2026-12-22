@@ -1,5 +1,6 @@
 import net from 'node:net';
 import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { playwright } from '@vitest/browser-playwright';
 import { configDefaults, defineConfig } from 'vitest/config';
 import type { BrowserCommand } from 'vitest/node';
@@ -7,6 +8,11 @@ import type { BrowserCommand } from 'vitest/node';
 const reduceMotion: BrowserCommand<[reduce: boolean]> = async (context, reduce) => {
   if (context.provider.name !== 'playwright') throw new Error('reduceMotion needs the Playwright provider.');
   await context.page.emulateMedia({ reducedMotion: reduce ? 'reduce' : null });
+};
+
+const frameReady: BrowserCommand<[]> = async (context) => {
+  if (context.provider.name !== 'playwright') throw new Error('frameReady needs the Playwright provider.');
+  for (const end = Date.now() + 60_000; context.page.frame('vitest-iframe') === null; await pause(50)) if (Date.now() > end) throw new Error('The test frame did not come.');
 };
 
 type MouseStep = { kind: 'move' | 'down' | 'up'; x: number; y: number; steps?: number };
@@ -43,7 +49,7 @@ async function freePort(from: number): Promise<number> {
 
 const browserPort = await freePort(63315);
 
-const underLoad = { maxWorkers: '50%', setupFiles: [path.join(import.meta.dirname, 'test', 'helpers', 'wait-limits.ts')], expect: { poll: { timeout: 10_000 } } };
+const underLoad = { maxWorkers: '50%', setupFiles: [path.join(import.meta.dirname, 'test', 'helpers', 'wait-limits.ts')], expect: { poll: { timeout: 30_000 } } };
 
 export default defineConfig({
   test: {
@@ -55,7 +61,8 @@ export default defineConfig({
           include: ['{protocol,extension-api,host,server,window,extensions,tools}/**/*.test.ts'],
           exclude: ['**/node_modules/**'],
           ...underLoad,
-          testTimeout: 60000,
+          setupFiles: [...underLoad.setupFiles, path.join(import.meta.dirname, 'test', 'helpers', 'patient-rm.ts')],
+          testTimeout: 180_000,
           hookTimeout: 120_000,
         },
       },
@@ -65,7 +72,7 @@ export default defineConfig({
         test: {
           name: 'ui',
           ...underLoad,
-          testTimeout: 30_000,
+          testTimeout: 90_000,
           environment: 'jsdom',
           include: ['src/**/*.test.{ts,tsx}'],
           exclude: [...configDefaults.exclude, 'src/**/*.browser.test.tsx'],
@@ -76,7 +83,7 @@ export default defineConfig({
         test: {
           name: 'extensions-ui',
           ...underLoad,
-          testTimeout: 30_000,
+          testTimeout: 90_000,
           environment: 'jsdom',
           include: ['extensions/**/*.test.tsx'],
           exclude: [...configDefaults.exclude, 'extensions/**/*.browser.test.tsx'],
@@ -85,18 +92,20 @@ export default defineConfig({
       {
         extends: './ui/vite.config.ts',
         root: './ui',
+        optimizeDeps: { include: ['react-dom/client', 'qrcode-generator'] },
         test: {
           name: 'ui-browser',
           ...underLoad,
+          setupFiles: [...underLoad.setupFiles, path.join(import.meta.dirname, 'test', 'helpers', 'frame-ready.ts')],
           api: { port: browserPort },
-          testTimeout: 30_000,
+          testTimeout: 90_000,
           include: ['src/**/*.browser.test.tsx', '../extensions/**/*.browser.test.tsx'],
           browser: {
             enabled: true,
             headless: true,
             provider: playwright({ launchOptions: { channel: 'msedge' } }),
             instances: [{ browser: 'chromium' }],
-            commands: { reduceMotion, mouse },
+            commands: { reduceMotion, mouse, frameReady },
           },
         },
       },

@@ -15,7 +15,7 @@ export const PageState = Choices.extend({ main: z.string(), name: z.string(), sc
 
 export type PageState = z.infer<typeof PageState>;
 
-const Snippet = z.object({ kind: z.enum(searchKinds), text: z.string(), marks: z.array(z.tuple([z.number(), z.number()])), sidePath: z.boolean() });
+const Snippet = z.object({ kind: z.enum(searchKinds), text: z.string(), marks: z.array(z.tuple([z.number(), z.number()])), sidePath: z.boolean(), uuid: z.string().optional() });
 
 const BaseResult = z.object({
   sessionId: z.string(),
@@ -47,6 +47,7 @@ export const DeviceAnswer = z.union([
 export type DeviceAnswer = z.infer<typeof DeviceAnswer>;
 
 export const shared = defineShared({
+  about: { title: 'Search', adds: 'The Search page. The Sidebar filter and Find in a chat stay.' },
   data: {
     progress: { scope: 'all', schema: z.object({ building: z.boolean(), done: z.number(), total: z.number(), down: z.boolean().optional() }) },
     last: { scope: 'all', schema: Choices.nullable() },

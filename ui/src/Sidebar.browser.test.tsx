@@ -27,8 +27,8 @@ const session = (sessionId: string, name: string, extra: Partial<ListedSession> 
   ...extra,
 });
 
-test.each([260, 292, 320, 480])('a nested row in a %i px Sidebar shows its name, then the Worktree Flair, then the whole Origin Flair, and the Worktree Flair gives up its width before the name does', (width) => {
-  const worktree = 'C:\\work\\Harness\\.claude\\worktrees\\confident-lamarr-35c52c-with-a-long-made-up-tail';
+test.each([260, 292, 320, 480, 640])('in a row of a %i px Sidebar, a Flair shows only while the whole name fits: the Origin Flair goes first, and no Flair is cut to a stub', (width) => {
+  const worktree = 'C:\\work\\Harness\\.claude\\worktrees\\quiet-otter-1a2b3c-with-a-long-made-up-tail';
   const sessions = [session('p1', 'Build manager: Example v1'), session('c1', 'Worker A of the made-up build with a long made-up name', { worktree, link: { kind: 'child', parent: 'p1' } })];
   render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
@@ -42,13 +42,18 @@ test.each([260, 292, 320, 480])('a nested row in a %i px Sidebar shows its name,
   const name = within(row).getByTestId('row-name');
   const flair = within(row).getByTestId('flair-worktree');
   const origin = within(row).getByTestId('flair-origin');
+  const room = (flair.parentElement as HTMLElement).getBoundingClientRect();
+  const shown = (item: HTMLElement): boolean => item.getBoundingClientRect().top < room.bottom && item.getBoundingClientRect().right <= room.right + 1;
 
-  expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(flair.getBoundingClientRect().left);
-  expect(flair.getBoundingClientRect().right).toBeLessThanOrEqual(origin.getBoundingClientRect().left);
-  expect(origin.scrollWidth).toBeLessThanOrEqual(origin.clientWidth + 1);
-  expect(flair.scrollWidth).toBeGreaterThan(flair.clientWidth);
-  if (name.scrollWidth > name.clientWidth + 1) expect(flair.getBoundingClientRect().width).toBeLessThanOrEqual(parseFloat(getComputedStyle(flair).minWidth) + 1);
-  expect(flair.getAttribute('title')).toBe('confident-lamarr-35c52c-with-a-long-made-up-tail');
+  if (name.scrollWidth > name.clientWidth + 1) expect([shown(flair), shown(origin)]).toEqual([false, false]);
+  if (shown(flair)) {
+    expect(flair.getBoundingClientRect().width).toBeGreaterThanOrEqual(35);
+    expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(flair.getBoundingClientRect().left);
+  }
+  if (shown(origin)) expect(shown(flair)).toBe(true);
+  if (width === 260) expect(shown(flair)).toBe(false);
+  if (width === 640) expect([shown(flair), shown(origin), origin.scrollWidth <= origin.clientWidth + 1]).toEqual([true, true, true]);
+  expect(name.getAttribute('title')).toBe('Worker A of the made-up build with a long made-up name\nquiet-otter-1a2b3c-with-a-long-made-up-tail · App');
   expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(width + 1);
 });
 
@@ -75,6 +80,38 @@ test('Page Down and Page Up move the selection by one screen of the list, also w
   expect(down).toBeLessThanOrEqual(300 - 30);
   fireEvent.keyDown(list, { code: 'PageUp' });
   expect(top(selected())).toBe(first);
+});
+
+test('the row of the active Session comes into view with room around it when the list grows after it, stays while the pointer is over the list, and a scroll of the user holds', async () => {
+  const sessions = Array.from({ length: 60 }, (_, row) => session(`s${row}`, `Fix the build ${row}`, { lastActivity: now - row * 60_000 }));
+  const tree = (active: string, list: readonly ListedSession[]) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <div data-testid="sidebar-modules" style={{ width: 292, height: 300, marginTop: 100, overflowY: 'auto' }}>
+        <Sidebar sessions={list} states={{}} held={new Map()} activeSessionId={active} projectViews={{ 'C:/work/Harness': { collapsed: false, more: true } }} now={now} onOpen={() => {}} onProjectView={() => {}} onLeave={() => {}} onMenu={() => {}} />
+      </div>
+    </KeyMap>
+  );
+  const { rerender } = render(tree('s55', sessions.slice(50)));
+  const frame = screen.getByTestId('sidebar-modules');
+  const place = (id: string): [number, number] => {
+    const row = frame.querySelector(`[data-session="${id}"]`)?.getBoundingClientRect() as DOMRect;
+    const box = frame.getBoundingClientRect();
+    return [row.top - box.top, box.bottom - row.bottom];
+  };
+  rerender(tree('s55', sessions));
+  await expect.poll(() => Math.min(...place('s55'))).toBeGreaterThan(40);
+  await userEvent.hover(frame);
+  const held = frame.scrollTop;
+  rerender(tree('s2', sessions));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(frame.scrollTop).toBe(held);
+  await userEvent.unhover(frame);
+  await expect.poll(() => Math.min(...place('s2'))).toBeGreaterThan(20);
+  fireEvent.wheel(frame);
+  frame.scrollTop = 900;
+  rerender(tree('s2', sessions.slice(0, 58)));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(place('s2')[0]).toBeLessThan(0);
 });
 
 test('a middle-click on a row opens its Session in a new Tab also while the list scrolls, where a middle press starts the autoscroll of the browser', async () => {

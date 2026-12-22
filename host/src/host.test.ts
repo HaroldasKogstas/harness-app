@@ -12,7 +12,7 @@ import { createLineSplitter } from '@harness/protocol/lines';
 import { hostLine, parseHostLine, usageRunPrefix, type PipeMessage } from '@harness/protocol/pipe';
 import { pipeAnswers as pipeAnswersOf } from '@harness/protocol/pipe-client';
 import { startHost, type Host } from './host.ts';
-import { createJobs, serverLimits, type Kernel } from './jobs.ts';
+import { createJobs, serverLimits, type Jobs, type Kernel } from './jobs.ts';
 import type { UpdateState } from '@harness/protocol/update';
 
 const fixtures = path.join(import.meta.dirname, 'fixtures');
@@ -35,7 +35,7 @@ beforeEach(() => {
 afterEach(async () => {
   await host?.close();
   host = undefined;
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 let quits = 0;
@@ -127,7 +127,7 @@ function spawnEcho(client: Client, session: string): void {
   );
 }
 
-const noJobs = { add: () => false, stop: () => {}, release: () => {} };
+const noJobs = { add: () => false, stop: () => false, release: () => {} };
 
 function alive(pid: number): boolean {
   try {
@@ -391,6 +391,19 @@ describe('Session host across an engine server restart', () => {
     expect((JSON.parse(fs.readFileSync(path.join(config.dataDir, 'child-list.json'), 'utf8')) as Array<{ pid: number }>).map((item) => item.pid)).not.toContain(pid);
   });
 
+  test('Kill ends a git operation through its Job in one step, so it cannot start its next hook between the end of a child and its own end', async () => {
+    const real = createJobs(() => {});
+    const steps: string[] = [];
+    const jobs: Jobs = { add: real.add, release: real.release, stop: (child) => (steps.push(alive(child.pid ?? 0) ? 'alive' : 'gone'), real.stop(child)) };
+    host = (await startHost({ config, server: null, processEnv: process.env, jobs })) as Host;
+    const client = await connect(token());
+    client.send(hostLine({ __host: 'spawn-command', id: 'g1', session: 's1', label: 'git', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: tmp, env: {} }));
+    await client.next(isHost('command-started'));
+    client.send(hostLine({ __host: 'kill' }));
+    await client.next(isHost('command-exit'));
+    expect(steps).toEqual(['alive']);
+  });
+
   test('a character that two output chunks of a command split comes through whole', async () => {
     await started(false);
     const client = await connect(token());
@@ -476,7 +489,7 @@ describe('Session host across an engine server restart', () => {
       await until(() => !programs.some(alive));
       await new Promise((r) => setTimeout(r, 500));
     }
-  }, 30_000);
+  });
 
   test('the Engine of a /usage run ends when its engine server goes, so no new engine server finds it', async () => {
     await started(false);
@@ -667,7 +680,7 @@ describe('Session host across an engine server restart', () => {
 
   test('the Job of the engine server gets the process and memory limits and logs them, and the Job of an Engine gets none', async () => {
     const added: Array<{ pid: number | undefined; limits: unknown }> = [];
-    await started(true, {}, undefined, { jobs: { add: (child, limits) => (added.push({ pid: child.pid, limits }), true), stop: () => {}, release: () => {} } });
+    await started(true, {}, undefined, { jobs: { add: (child, limits) => (added.push({ pid: child.pid, limits }), true), stop: () => false, release: () => {} } });
     const watcher = await connect(token());
     watcher.send(hostLine({ __host: 'watch' }));
     await watcher.next(isHost('server-ready'));
@@ -686,7 +699,7 @@ describe('Session host across an engine server restart', () => {
     const file = path.join(config.dataDir, 'child-list.json');
     const listed = (pid: number | undefined): boolean => fs.existsSync(file) && (JSON.parse(fs.readFileSync(file, 'utf8')) as Array<{ pid: number }>).some((item) => item.pid === pid);
     const before: boolean[] = [];
-    await started(true, {}, undefined, { jobs: { add: (child) => (before.push(listed(child.pid)), true), stop: () => {}, release: () => {} } });
+    await started(true, {}, undefined, { jobs: { add: (child) => (before.push(listed(child.pid)), true), stop: () => false, release: () => {} } });
     const watcher = await connect(token());
     watcher.send(hostLine({ __host: 'watch' }));
     await watcher.next(isHost('server-ready'));
@@ -752,7 +765,7 @@ describe('Session host across an engine server restart', () => {
     await started(false);
     const lone = await connect(token());
     lone.send(hostLine({ __host: 'shutdown-wait', kind: 'quit', quiet: false }));
-    expect(parseHostLine(await lone.next(isHost('no-server')))).toEqual({ __host: 'no-server' });
+    expect(parseHostLine(await lone.next(isHost('no-server')))).toEqual({ __host: 'no-server', kind: 'quit' });
   });
 
   test('after 3 crashes in 5 minutes the engine server is not started again, the window gets the error and the log, and a Restart starts it again', async () => {
@@ -941,6 +954,57 @@ describe('Apply and Roll back', () => {
     expect(readRunning(config.dataDir)).toEqual([2]);
   });
 
+  test('an apply switches each part that differs from the part that runs, also when npm run build made another build current before it', async () => {
+    await prepare();
+    writeBuild(2, { 'server/main.js': serverJs('// build 2') });
+    writeBuild(3, { 'server/main.js': serverJs('// build 2') });
+    fs.writeFileSync(path.join(config.dataDir, 'builds', 'current.json'), JSON.stringify({ current: 2, lastGood: 1 }));
+    const tool = await connect(token());
+    tool.send(hostLine({ __host: 'apply', build: 3 }));
+
+    expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: true, build: 3, parts: ['server'] });
+    expect(serverStarts().map((entry) => entry.build)).toEqual([1, 3]);
+  });
+
+  test('an apply of the build that runs keeps the last good build, so Roll back still has a build to go to', async () => {
+    await prepare();
+    writeBuild(2, { 'server/main.js': serverJs('// build 2') });
+    const tool = await connect(token());
+    for (const _ of [1, 2]) {
+      tool.send(hostLine({ __host: 'apply', build: 2 }));
+      expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: true, build: 2 });
+    }
+    expect(current()).toEqual({ current: 2, lastGood: 1 });
+  });
+
+  test('a window shell that does not close in time fails the apply, so a Quit does not wait for it, and a new window starts when it closes', async () => {
+    let starts = 0;
+    const watcher = await prepare({ goodWaitMs: 1500, startWindow: () => void starts++ });
+    fs.mkdirSync(path.join(config.dataDir, 'window', 'resources', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(config.dataDir, 'window', 'resources', 'app', 'main.js'), '');
+    writeBuild(2, { 'window/main.js': '// window 2' });
+    const tool = await connect(token());
+    tool.send(hostLine({ __host: 'apply', build: 2 }));
+
+    expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: false, build: 2, running: 1, error: 'The window did not close in time.' });
+    expect(fs.readFileSync(path.join(config.dataDir, 'window', 'resources', 'app', 'main.js'), 'utf8')).toBe('');
+    expect(starts).toBe(0);
+    watcher.socket.destroy();
+    await until(() => starts === 1);
+    expect(starts).toBe(1);
+  });
+
+  test('an engine server that cannot start, such as a node.exe that is gone, gives its error to the window, and Retry starts it', async () => {
+    let command = path.join(config.dataDir, 'gone', 'node.exe');
+    const watcher = await prepare({ server: (build) => ({ ...startCommand(config.dataDir, 'server', build), command }) }, false);
+    watcher.send(hostLine({ __host: 'watch' }));
+    expect(parseHostLine(await watcher.next(isHost('part-failed')))).toMatchObject({ part: 'server', error: expect.stringContaining('ENOENT') });
+
+    command = process.execPath;
+    watcher.send(hostLine({ __host: 'restart', part: 'server' }));
+    await watcher.next(isHost('server-ready'));
+  });
+
   test('a build whose engine server fails starts the last good build again and gives the error and the log tail', async () => {
     await prepare();
     writeBuild(2, { 'server/main.js': "console.log('The made-up server fails.');\nprocess.exit(1);" });
@@ -964,7 +1028,7 @@ describe('Apply and Roll back', () => {
     tool.send(hostLine({ __host: 'apply', build: 2 }));
 
     expect(parseHostLine(await server.next(isHost('ui-build')))).toEqual({ __host: 'ui-build', build: 2 });
-    expect(readRunning(config.dataDir)).toEqual([2]);
+    expect(readRunning(config.dataDir)).toEqual([1, 2]);
     await watcher.next(isHost('reload-window'));
     watcher.send(hostLine({ __host: 'ui-ready' }));
     expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: true, build: 2, parts: ['ui'] });
@@ -996,7 +1060,7 @@ describe('Apply and Roll back', () => {
     }
   });
 
-  test('a UI that fails rolls back, and Roll back switches to the last good build', async () => {
+  test('a UI that fails rolls back, and a Roll back after it has nothing to switch', async () => {
     const watcher = await prepare();
     writeBuild(2, { 'ui/index.html': 'ui 2' });
     const tool = await connect(token());
@@ -1007,11 +1071,8 @@ describe('Apply and Roll back', () => {
     watcher.send(hostLine({ __host: 'ui-ready' }));
     expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: false, running: 1, error: 'The UI shell did not show.' });
 
-    fs.writeFileSync(path.join(config.dataDir, 'builds', 'current.json'), JSON.stringify({ current: 2, lastGood: 1 }));
     tool.send(hostLine({ __host: 'roll-back' }));
-    await watcher.next(isHost('reload-window'));
-    watcher.send(hostLine({ __host: 'ui-ready' }));
-    expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: true, build: 1, running: 1, parts: ['ui'] });
+    expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: true, build: 1, running: 1, parts: [] });
   });
 
   test('after a good apply, Roll back switches to the build that ran before it, which stays the last good build', async () => {
@@ -1031,7 +1092,7 @@ describe('Apply and Roll back', () => {
     expect(current()).toEqual({ current: 1, lastGood: 1 });
   });
 
-  test('while an apply waits, current.json names the build that ran before it as the last good build', async () => {
+  test('while an apply waits, current.json names the build that ran before it as the last good build, not a build that only npm run build made current', async () => {
     const watcher = await prepare();
     writeBuild(2, { 'ui/index.html': 'ui 2' });
     writeBuild(3, { 'ui/index.html': 'ui 3' });
@@ -1040,7 +1101,7 @@ describe('Apply and Roll back', () => {
     tool.send(hostLine({ __host: 'apply', build: 3 }));
     await watcher.next(isHost('reload-window'));
 
-    expect(current()).toEqual({ current: 3, lastGood: 2 });
+    expect(current()).toEqual({ current: 3, lastGood: 1 });
     watcher.send(hostLine({ __host: 'ui-ready' }));
     expect(parseHostLine(await tool.next(isHost('applied')))).toMatchObject({ ok: true, build: 3 });
   });

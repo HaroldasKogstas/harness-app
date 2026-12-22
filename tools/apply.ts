@@ -4,7 +4,7 @@ import { loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import { awaitApplied, connectHost, type Applied } from '@harness/protocol/pipe-client';
 import { keepPhoneApp } from './android.ts';
 import { stopInsidePackage } from './app-package.ts';
-import { makeBuild, realSource } from './build.ts';
+import { failedBuild, makeBuild, realSource } from './build.ts';
 
 export type { Applied };
 
@@ -37,7 +37,7 @@ if (import.meta.main) {
     process.stdout.write('npm run check failed, so nothing changed.\n');
     process.exit(1);
   }
-  const { number } = await makeBuild(config.dataDir, realSource(), { publish: false });
+  const { number } = await Promise.resolve().then(() => makeBuild(config.dataDir, realSource(), { publish: false })).catch(failedBuild);
   const { ok, text } = await applyOrMakeCurrent(config, number).catch((error: unknown) => ({ ok: false, text: error instanceof Error ? error.message : String(error) }));
   process.stdout.write(`${text}\n`);
   const phone = ok ? keepPhoneApp(config.dataDir, process.env) : null;

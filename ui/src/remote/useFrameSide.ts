@@ -8,15 +8,17 @@ import { frameLink } from './frameLink.ts';
 
 const faceOf = (state: SessionState | undefined): FrameState | null => (state === undefined ? null : { state: state.state, needs: state.needs?.kind ?? null, unread: state.unread === true, busy: state.busy });
 
+const mostOpens = 5;
+
 export function useFrameSide(tabs: TabsState | null, title: string, state: SessionState | undefined, post: (message: ClientMessage) => void, focus: () => void): void {
-  const opened = useRef(false);
+  const opens = useRef(0);
   const armed = useRef(false);
   const latest = useRef({ post, focus });
   latest.current = { post, focus };
   useEffect(() => {
-    if (remote === null || tabs === null || opened.current) return;
-    opened.current = true;
+    if (remote === null || tabs === null || opens.current >= mostOpens) return;
     const message = firstOpenOf(remote, tabs.tabs.find((tab) => tab.id === tabs.active));
+    opens.current = message === null || remote.view !== 'session' ? mostOpens : opens.current + 1;
     if (message !== null) latest.current.post(message);
   }, [tabs]);
   useEffect(() => {

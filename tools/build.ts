@@ -11,6 +11,8 @@ import {
   buildNumbers,
   builtInSounds,
   harnessPlugin,
+  adminHelper,
+  adminHelperReferences,
   compileHelper,
   engineCopy,
   explorerHelper,
@@ -31,6 +33,7 @@ import { changelogFile } from '@harness/protocol/changelog';
 import { loadConfig } from '@harness/protocol/config';
 import { keepPhoneApp } from './android.ts';
 import { stopInsidePackage } from './app-package.ts';
+import { packagesHint } from './packages.ts';
 import { harnessIco, harnessInfo, stampHarnessExe, writeAppIcons } from './harness-icon.ts';
 
 export type BuildSource = {
@@ -233,6 +236,7 @@ const extensionListId = 'virtual:harness-extensions';
 export function extensionList(folders: readonly string[], half: 'ui.tsx' | 'server.ts'): Plugin {
   const names = new Set<string>();
   const entries: string[] = [];
+  const imports: string[] = [];
   for (const folder of folders) {
     if (!fs.existsSync(folder)) continue;
     for (const entry of fs.readdirSync(folder, { withFileTypes: true }).filter((item) => item.isDirectory())) {
@@ -240,11 +244,15 @@ export function extensionList(folders: readonly string[], half: 'ui.tsx' | 'serv
       if (names.has(entry.name)) throw new Error(`${path.join(folder, entry.name)}: another folder of this build has the Extension ${entry.name}.`);
       names.add(entry.name);
       const file = path.join(folder, entry.name, half);
+      if (!fs.existsSync(file)) continue;
       const server = half === 'ui.tsx' ? `, server: ${fs.existsSync(path.join(folder, entry.name, 'server.ts'))}` : '';
-      if (fs.existsSync(file)) entries.push(`{ name: ${JSON.stringify(entry.name)}${server}, load: () => import(${JSON.stringify(file.split(path.sep).join('/'))}) }`);
+      const shared = path.join(folder, entry.name, 'shared.ts');
+      const about = half === 'ui.tsx' && fs.existsSync(shared) ? `, about: shared${entries.length}['shared']?.about` : '';
+      if (about !== '') imports.push(`import * as shared${entries.length} from ${JSON.stringify(shared.split(path.sep).join('/'))};\n`);
+      entries.push(`{ name: ${JSON.stringify(entry.name)}${server}${about}, load: () => import(${JSON.stringify(file.split(path.sep).join('/'))}) }`);
     }
   }
-  const code = `export default [${entries.join(', ')}];\n`;
+  const code = `${imports.join('')}export default [${entries.join(', ')}];\n`;
   return {
     name: 'harness-extensions',
     resolveId: (source) => (source === extensionListId ? `\0${extensionListId}` : null),
@@ -350,6 +358,7 @@ export async function writeParts(dir: string): Promise<void> {
   compileHelper(path.join(repo, 'server', 'src', 'git', 'git-helper.cs'), gitHelper(dir));
   compileHelper(path.join(repo, 'server', 'src', 'system-stats.cs'), systemStatsHelper(dir), ['System.Management.dll']);
   compileHelper(path.join(repo, 'window', 'src', 'explorer-window.cs'), explorerHelper(dir), ['System.Windows.Forms.dll']);
+  compileHelper(path.join(repo, 'server', 'src', 'admin-helper.cs'), adminHelper(dir), adminHelperReferences, 'winexe');
 }
 
 function electronDist(): string {
@@ -378,10 +387,16 @@ export function realSource(): BuildSource {
   };
 }
 
+export function failedBuild(error: unknown): never {
+  const hint = packagesHint(repo);
+  if (hint !== null) process.stderr.write(`${hint}\n`);
+  throw error;
+}
+
 if (import.meta.main) {
   stopInsidePackage('build');
   const config = loadConfig(process.env);
-  const { number, installed } = await makeBuild(config.dataDir, realSource());
+  const { number, installed } = await Promise.resolve().then(() => makeBuild(config.dataDir, realSource())).catch(failedBuild);
   const dir = buildFolder(config.dataDir, number);
   const current = readCurrent(config.dataDir)?.current;
   if (current === number) {

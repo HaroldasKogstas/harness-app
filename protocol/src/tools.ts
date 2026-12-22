@@ -43,6 +43,10 @@ function argumentOf(name: string, input: Input, cwd: string | undefined): string
 export function toolLine(name: string, input: unknown, cwd?: string): ToolLine {
   const values: Input = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Input) : {};
   const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (mcp?.[1] === 'harness') {
+    const step = mcp[2] === 'run_as_admin' ? firstLine(str(values.command)) : mcp[2] === 'screen_prompts' ? 'read the open dialogs' : mcp[2] === 'press_prompt' ? `press "${str(values.button)}"` : null;
+    if (step !== null) return { label: 'Admin', argument: step, quiet: false };
+  }
   if (mcp !== null) return { label: mcp[1] ?? name, argument: mcp[2] ?? '', quiet: false };
   return { label: name, argument: argumentOf(name, values, cwd), quiet: quietTools.has(name) };
 }
@@ -55,6 +59,7 @@ export function toolSummary(name: string, input: unknown, cwd?: string): string 
 export function toolResult(name: string, input: unknown, output: string, isError: boolean): string | null {
   const values: Input = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Input) : {};
   if (shellTools.has(name)) return isError ? `exit ${/exit code (\d+)/i.exec(output)?.[1] ?? '1'}` : 'exit 0';
+  if (name === 'mcp__harness__run_as_admin') return /^Exit code -?\d+/.exec(output)?.[0].toLowerCase().replace('exit code', 'exit') ?? (/^Stopped at the time limit/.test(output) ? 'time limit' : /^Stopped after/.test(output) ? 'stopped' : /^The Admin mode of this Session/.test(output) ? 'no rights' : 'error');
   if (isError) return 'error';
   if (name === 'Read') return count(lineCount(output), 'line');
   if (name === 'Write') return count(lineCount(str(values.content)), 'line');

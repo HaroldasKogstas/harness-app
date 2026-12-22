@@ -47,7 +47,8 @@ export const sidebarFits = (windowWidth: number, mainLeast: number): boolean => 
 
 export function railFit(columns: number, kept: number | null, space: number | null): { width: number; limits: Limits } {
   const limits = upTo(railLimitsOf(columns), space);
-  return { limits, width: Math.max(railLimits.min, Math.min(sizeIn(limits, kept), space ?? Infinity)) };
+  const calm = kept === null && space !== null ? Math.max(limits.min, space - (narrowestChat - narrowestMain)) : Infinity;
+  return { limits, width: Math.max(railLimits.min, Math.min(sizeIn(limits, kept), space ?? Infinity, calm)) };
 }
 
 export function useInnerWidth(): number {

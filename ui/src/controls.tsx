@@ -1,7 +1,10 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { CheckProps, DateFieldProps, RangeProps, SelectProps, SelectValue } from '@harness/extension-api';
 import { Icon } from './icons.tsx';
-import { useOpenToRoom } from './float.ts';
+import { useOpenToRoom, zoomOf } from './float.ts';
+import { findOptions, type Span } from './optionSearch.ts';
+import { touchFirst } from './compact/mode.ts';
+import { dayWithYear, weekday } from '@harness/protocol/when';
 import { usePopup } from './popups.ts';
 
 const typeAheadMs = 1000;
@@ -21,6 +24,41 @@ export function typeAheadIndex(labels: readonly string[], typed: string, from: n
 }
 
 const edgeGap = 4;
+
+export const searchFrom = 11;
+
+const pageRows = 10;
+
+export function Marked({ text, spans }: { text: string; spans: readonly Span[] }) {
+  if (spans.length === 0) return text;
+  return (
+    <>
+      {spans.map(([from, to], index) => (
+        <Fragment key={from}>
+          {text.slice(spans[index - 1]?.[1] ?? 0, from)}
+          <mark className="match">{text.slice(from, to)}</mark>
+        </Fragment>
+      ))}
+      {text.slice(spans.at(-1)?.[1] ?? 0)}
+    </>
+  );
+}
+
+export function FindField({ label, text, onText, controls, active, onKeyDown, field }: { label: string; text: string; onText(text: string): void; controls?: string; active?: string | undefined; onKeyDown?(event: KeyboardEvent<HTMLInputElement>): void; field?: RefObject<HTMLInputElement | null> }) {
+  const own = useRef<HTMLInputElement>(null);
+  const input = field ?? own;
+  useLayoutEffect(() => {
+    if (touchFirst()) return;
+    input.current?.focus({ preventScroll: true });
+    input.current?.setSelectionRange(text.length, text.length);
+  }, []);
+  return (
+    <>
+      <Icon name="search" className="size-3 flex-none text-faint" />
+      <input ref={input} type="text" role="searchbox" aria-label={label} aria-controls={controls} aria-activedescendant={active} placeholder="Find" spellCheck={false} autoComplete="off" value={text} onChange={(event) => onText(event.target.value)} onKeyDown={onKeyDown} />
+    </>
+  );
+}
 
 export function Mark({ kind, on, className = '' }: { kind: 'radio' | 'check' | 'switch'; on: boolean; className?: string }) {
   return (
@@ -49,7 +87,47 @@ export const Radio = (props: CheckProps) => <Toggle {...props} type="radio" mark
 
 export const Switch = (props: CheckProps) => <Toggle {...props} type="checkbox" role="switch" mark="switch" />;
 
-export function Range({ label, value, min, max, step = 1, onChange, disabled, className = '' }: RangeProps) {
+const slowSendMs = 80;
+const slowEchoMs = 800;
+
+function useSlowValue(value: number, onChange: (value: number) => void): [number, (value: number) => void] {
+  const [draft, setDraft] = useState<number | null>(null);
+  const send = useRef(onChange);
+  send.current = onChange;
+  const waiting = useRef<{ value: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const sentAt = useRef(0);
+  const flush = (): void => {
+    if (waiting.current === null) return;
+    clearTimeout(waiting.current.timer);
+    const next = waiting.current.value;
+    waiting.current = null;
+    sentAt.current = Date.now();
+    send.current(next);
+  };
+  useEffect(() => flush, []);
+  useEffect(() => {
+    if (draft === null) return;
+    const timer = setTimeout(() => setDraft(null), slowEchoMs);
+    return () => clearTimeout(timer);
+  }, [draft]);
+  const change = (next: number): void => {
+    setDraft(next);
+    if (waiting.current !== null) clearTimeout(waiting.current.timer);
+    waiting.current = { value: next, timer: setTimeout(flush, Math.max(0, sentAt.current + slowSendMs - Date.now())) };
+  };
+  return [draft ?? value, change];
+}
+
+function SlowRange({ value: stored, onChange: save, ...props }: Omit<RangeProps, 'slow'>) {
+  const [value, onChange] = useSlowValue(stored, save);
+  return <PlainRange {...props} value={value} onChange={onChange} />;
+}
+
+export function Range({ slow = false, ...props }: RangeProps) {
+  return slow ? <SlowRange {...props} /> : <PlainRange {...props} />;
+}
+
+function PlainRange({ label, value, min, max, step = 1, onChange, disabled, className = '' }: Omit<RangeProps, 'slow'>) {
   const fill = max === min ? 0 : ((value - min) / (max - min)) * 100;
   return (
     <input
@@ -70,19 +148,28 @@ export function Range({ label, value, min, max, step = 1, onChange, disabled, cl
 export function Select<V extends SelectValue>({ label, value, options, onChange, disabled = false, title, shown, listLabel, id, className = '' }: SelectProps<V>) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [text, setText] = useState('');
   const box = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const drop = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const typed = useRef({ text: '', at: 0 });
   const listId = useId();
+  const searches = options.length >= searchFrom;
+  const found = findOptions(options, text);
+  const order = found.map((item) => item.index);
   const chosen = options.findIndex((option) => option.value === value);
   const current = options[chosen];
   const usable = (index: number): boolean => {
     const option = options[index];
     return option !== undefined && (option.off ?? null) === null;
   };
-  const close = (): void => setOpen(false);
-  usePopup(open ? close : null, () => [box.current]);
+  const close = (): void => {
+    setOpen(false);
+    setText('');
+  };
+  usePopup(open ? close : null, () => [box.current], open ? () => escape() : null);
   useLayoutEffect(() => {
     const box = list.current;
     const item = box?.querySelector<HTMLElement>('[data-active]');
@@ -90,20 +177,38 @@ export function Select<V extends SelectValue>({ label, value, options, onChange,
     const top = item.offsetTop - box.offsetTop;
     if (top < box.scrollTop) box.scrollTop = top;
     else if (top + item.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top + item.offsetHeight - box.clientHeight;
-  }, [open, active]);
-  const step = (from: number, by: 1 | -1): number => {
-    for (let index = from + by; index >= 0 && index < options.length; index += by) if (usable(index)) return index;
-    return from;
+  }, [open, active, text]);
+  const step = (from: number, by: 1 | -1, rows = 1): number => {
+    let at = from;
+    let left = rows;
+    for (let place = order.indexOf(from) + by; place >= 0 && place < order.length && left > 0; place += by) {
+      const index = order[place] as number;
+      if (!usable(index)) continue;
+      at = index;
+      left -= 1;
+    }
+    return at;
   };
-  const edge = (by: 1 | -1): number => step(by === 1 ? -1 : options.length, by);
-  const show = (at: number): void => {
-    setActive(at);
+  const edge = (by: 1 | -1): number => (by === 1 ? order : order.toReversed()).find(usable) ?? -1;
+  const show = (at: number, query = ''): void => {
+    setActive(query === '' ? at : (findOptions(options, query).find((item) => usable(item.index))?.index ?? -1));
+    setText(query);
     setOpen(true);
+  };
+  const search = (query: string): void => show(chosen >= 0 ? chosen : edge(1), query);
+  const back = (): void => {
+    if (field.current !== null && document.activeElement === field.current) button.current?.focus();
+  };
+  const escape = (): void => {
+    if (text !== '') return search('');
+    back();
+    close();
   };
   const pick = (index: number): void => {
     const option = options[index];
     if (option !== undefined && usable(index) && option.value !== value) onChange(option.value);
-    setOpen(false);
+    back();
+    close();
   };
   const find = (char: string): number => {
     const now = Date.now();
@@ -111,12 +216,30 @@ export function Select<V extends SelectValue>({ label, value, options, onChange,
     typed.current = { text, at: now };
     return typeAheadIndex(options.map((option) => option.label), text, open ? active : chosen, usable);
   };
+  const listKey = (event: KeyboardEvent<HTMLElement>): boolean => {
+    const name = event.key;
+    if (name === 'ArrowDown' || name === 'ArrowUp') setActive(active < 0 ? edge(1) : step(active, name === 'ArrowDown' ? 1 : -1));
+    else if (name === 'PageDown' || name === 'PageUp') setActive(active < 0 ? edge(1) : step(active, name === 'PageDown' ? 1 : -1, pageRows));
+    else if (name === 'Enter') pick(active);
+    else return false;
+    event.preventDefault();
+    return true;
+  };
+  const fieldKey = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent.isComposing || listKey(event)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      escape();
+    } else if (event.key === 'Tab') pick(active);
+  };
   const key = (event: KeyboardEvent<HTMLButtonElement>): void => {
     const name = event.key;
     if (modifierKeys.has(name)) return;
-    const typing = name.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && (name !== ' ' || (typed.current.text !== '' && Date.now() - typed.current.at < typeAheadMs));
+    const typing = name.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && (name !== ' ' || (!searches && typed.current.text !== '' && Date.now() - typed.current.at < typeAheadMs));
     if (typing) {
       event.preventDefault();
+      if (searches) return search(open ? text + name : name);
       const at = find(name.toLowerCase());
       if (at >= 0) show(at);
       return;
@@ -133,13 +256,11 @@ export function Select<V extends SelectValue>({ label, value, options, onChange,
       }
       return;
     }
-    if (name === 'ArrowDown' || name === 'ArrowUp') {
-      event.preventDefault();
-      setActive(step(active, way));
-    } else if (name === 'Home' || name === 'End') {
+    if (listKey(event)) return;
+    if (name === 'Home' || name === 'End') {
       event.preventDefault();
       setActive(edge(way));
-    } else if (name === 'Enter' || name === ' ') {
+    } else if (name === ' ') {
       event.preventDefault();
       pick(active);
     } else if (name === 'Escape') {
@@ -150,9 +271,12 @@ export function Select<V extends SelectValue>({ label, value, options, onChange,
       pick(active);
     }
   };
+  const detailed = shown === undefined && current?.detail !== undefined;
+  const activeId = open && active >= 0 ? `${listId}-${active}` : undefined;
   return (
     <span ref={box} data-own-keys className={`select-box ${className}`}>
       <button
+        ref={button}
         id={id}
         type="button"
         role="combobox"
@@ -160,7 +284,7 @@ export function Select<V extends SelectValue>({ label, value, options, onChange,
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
+        aria-activedescendant={activeId}
         data-value={String(value)}
         disabled={disabled}
         title={title}
@@ -169,34 +293,61 @@ export function Select<V extends SelectValue>({ label, value, options, onChange,
         onKeyUp={(event) => event.key === ' ' && event.preventDefault()}
         className="select"
       >
-        <span className="min-w-0 flex-1 truncate">{shown ?? current?.label ?? ''}</span>
-        {shown === undefined && current?.detail !== undefined && <span className="option-detail">{current.detail}</span>}
+        {shown === undefined && (current?.pickedIcon ?? current?.icon)}
+        <span className={`truncate ${detailed ? 'max-w-[70%] flex-none' : 'min-w-0 flex-1'}`}>{shown ?? current?.label ?? ''}</span>
+        {detailed && <span className="flex-1" />}
+        {detailed && <span className="option-detail">{current?.detail}</span>}
         <Icon name="down" className="size-3 flex-none text-faint" />
       </button>
       {open && (
-        <Drop drop={drop}>
-          <div ref={list} id={listId} role="listbox" aria-label={listLabel ?? label} className="flex max-h-72 min-h-0 flex-col overflow-y-auto">
-            {options.map((option, index) => (
-              <Fragment key={index}>
-                {option.line === true && <div aria-hidden="true" className="my-1 h-px flex-none bg-line" />}
-                <div
-                  id={`${listId}-${index}`}
-                  role="option"
-                  aria-selected={index === chosen}
-                  aria-disabled={usable(index) ? undefined : true}
-                  data-value={String(option.value)}
-                  data-active={index === active || undefined}
-                  title={option.off ?? option.title}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseMove={() => usable(index) && index !== active && setActive(index)}
-                  onClick={() => usable(index) && pick(index)}
-                  className="option"
-                >
-                  <span className="min-w-0 truncate">{option.label}</span>
-                  {(option.off ?? option.detail) !== undefined && (option.off ?? option.detail) !== null && <span className="option-detail">{option.off ?? option.detail}</span>}
-                </div>
-              </Fragment>
-            ))}
+        <Drop drop={drop} list={searches ? list : null}>
+          {searches && (
+            <div className="option-search">
+              <FindField label={`Find in ${listLabel ?? label}`} text={text} onText={search} controls={listId} active={activeId} onKeyDown={fieldKey} field={field} />
+            </div>
+          )}
+          <div ref={list} id={listId} role="listbox" aria-label={listLabel ?? label} onMouseDown={(event) => event.preventDefault()} className="flex max-h-72 min-h-0 flex-col overflow-y-auto">
+            {found.length === 0 && <div className="option option-none">No match</div>}
+            {found.map(({ index, label: labelSpans, detail: detailSpans }, place) => {
+              const option = options[index] as (typeof options)[number];
+              const detail = option.off || option.detail;
+              const { section } = option;
+              const heads = text === '' && section !== undefined && section.id !== (options[found[place - 1]?.index ?? -1]?.section?.id ?? null);
+              return (
+                <Fragment key={index}>
+                  {heads && (
+                    <div data-testid="option-heading" className={`option-heading ${place === 0 ? '' : 'mt-1 border-t border-line'}`}>
+                      {section.icon}
+                      <span className="truncate">{section.name}</span>
+                      {section.note !== undefined && <span className="option-detail">{section.note}</span>}
+                    </div>
+                  )}
+                  {option.line === true && text === '' && <div aria-hidden="true" className="my-1 h-px flex-none bg-line" />}
+                  <div
+                    id={`${listId}-${index}`}
+                    role="option"
+                    aria-selected={index === chosen}
+                    aria-disabled={usable(index) ? undefined : true}
+                    data-value={String(option.value)}
+                    data-active={index === active || undefined}
+                    title={option.off || option.title}
+                    onMouseMove={() => usable(index) && index !== active && setActive(index)}
+                    onClick={() => usable(index) && pick(index)}
+                    className="option"
+                  >
+                    {option.icon ?? (text === '' ? null : section?.icon)}
+                    <span className={`truncate ${detail === undefined || detail === null ? 'min-w-0' : 'max-w-[70%] flex-none'}`}>
+                      <Marked text={option.label} spans={labelSpans} />
+                    </span>
+                    {detail !== undefined && detail !== null && (
+                      <span className="option-detail">
+                        <Marked text={detail} spans={option.off ? [] : detailSpans} />
+                      </span>
+                    )}
+                  </div>
+                </Fragment>
+              );
+            })}
           </div>
         </Drop>
       )}
@@ -204,24 +355,41 @@ export function Select<V extends SelectValue>({ label, value, options, onChange,
   );
 }
 
-function useFitRight(ref: RefObject<HTMLElement | null>): void {
+export function useFitRight(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const element = ref.current;
-    if (element === null) return;
-    Object.assign(element.style, { left: '', right: '' });
+    const opener = element?.parentElement?.getBoundingClientRect();
+    if (element === null || opener === undefined) return;
+    Object.assign(element.style, { left: '', right: '', maxWidth: '' });
+    let left = edgeGap;
     let right = window.innerWidth - edgeGap;
     for (let node = element.parentElement?.parentElement ?? null; node !== null; node = node.parentElement) {
       const style = getComputedStyle(node);
-      if (style.overflowX !== 'visible') right = Math.min(right, node.getBoundingClientRect().right - edgeGap);
+      if (style.overflowX !== 'visible') {
+        const clip = node.getBoundingClientRect();
+        left = Math.max(left, clip.left + edgeGap);
+        right = Math.min(right, clip.right - edgeGap);
+      }
       if (style.position === 'fixed') break;
     }
-    if (element.getBoundingClientRect().right > right) Object.assign(element.style, { left: 'auto', right: '0px' });
+    const width = element.getBoundingClientRect().width;
+    if (opener.left + width <= right) return;
+    if (opener.right - width >= left) Object.assign(element.style, { left: 'auto', right: '0px' });
+    else Object.assign(element.style, { left: `${(Math.max(left, right - width) - opener.left) / zoomOf(element)}px`, maxWidth: `${(right - left) / zoomOf(element)}px` });
   });
 }
 
-function Drop({ drop, children }: { drop: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+function Drop({ drop, list, children }: { drop: RefObject<HTMLDivElement | null>; list: RefObject<HTMLDivElement | null> | null; children: ReactNode }) {
+  useLayoutEffect(() => {
+    if (list === null || drop.current === null || list.current === null) return;
+    drop.current.style.width = `${drop.current.offsetWidth}px`;
+    list.current.style.height = `${list.current.offsetHeight}px`;
+  }, []);
   useOpenToRoom(drop, 'down');
   useFitRight(drop);
+  useLayoutEffect(() => {
+    drop.current?.toggleAttribute('data-up', drop.current.style.bottom === '100%');
+  });
   return (
     <div ref={drop} onClick={(event) => event.preventDefault()} className="drop">
       {children}
@@ -252,7 +420,10 @@ const today = (): Date => {
 
 const weekdays = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
-const shownDay = (value: string): string => dayOf(value)?.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) ?? 'Pick a day';
+const shownDay = (value: string): string => {
+  const day = dayOf(value);
+  return day === null ? 'Pick a day' : dayWithYear(day);
+};
 
 function Calendar({ label, value, back, onPick }: { label: string; value: string; back: RefObject<HTMLButtonElement | null>; onPick(value: string): void }) {
   const drop = useRef<HTMLDivElement>(null);
@@ -301,7 +472,7 @@ function Calendar({ label, value, back, onPick }: { label: string; value: string
           <Icon name="right" className="size-3.5 rotate-180" />
         </button>
         <span aria-live="polite" className="text-[12.5px] text-text">
-          {focus.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+          {dayWithYear(focus).replace(/^\d+ /, '')}
         </span>
         <button type="button" aria-label="Next month" onClick={() => setFocus(plusMonths(focus, 1))} className="calendar-step">
           <Icon name="right" className="size-3.5" />
@@ -324,7 +495,7 @@ function Calendar({ label, value, back, onPick }: { label: string; value: string
                   key={text}
                   type="button"
                   role="gridcell"
-                  aria-label={day.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                  aria-label={`${weekday(day)} ${dayWithYear(day)}`}
                   aria-selected={text === value}
                   aria-current={text === now ? 'date' : undefined}
                   data-day={text}

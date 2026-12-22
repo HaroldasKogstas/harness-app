@@ -27,7 +27,7 @@ import {
   type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk/core';
 import { applySessionEvent, emptySession, type SessionEvent, type SessionView } from '@harness/protocol';
-import type { ChatLive } from '@harness/protocol/chat';
+import type { ChatLive, SendingPrompt } from '@harness/protocol/chat';
 import { liveOf, nextLive, startLive, type LiveState } from './chat/live-turn.ts';
 import { draftText, fileKind, isShell, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { mentionText } from '@harness/protocol/mentions';
@@ -39,9 +39,11 @@ import type { CompactWindow } from '@harness/protocol/compact';
 import { compactFlag } from './compact-windows.ts';
 import type { Grants } from './grants.ts';
 import type { SentPrompts } from './sent-prompts.ts';
+import { joined } from './queues.ts';
+import type { ShellMessage } from './shells.ts';
 import type { TurnRecords } from './turn-records.ts';
 import type { SlashCommand } from '@harness/protocol/slash';
-import { toolWaitKind, type HarnessStateInput } from './states/session-states.ts';
+import { toolWaitKind, type HarnessStateInput, type WaitKind } from './states/session-states.ts';
 import { callEach } from './listeners.ts';
 import { targetOf, waitText } from './wait-text.ts';
 import { harnessServerName } from './agent-tools.ts';
@@ -53,18 +55,23 @@ export type DialogChange = { kind: 'reload' } | { kind: 'mcp'; server: string } 
 
 export type SessionLaunch = Partial<Omit<LaunchOptions, 'cwd'>>;
 
+const pictureTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
 function contentOf(text: string, parts: readonly DraftPart[]): string | Array<Record<string, unknown>> {
   const files = parts.filter((part): part is FilePart => part.kind === 'file');
   if (files.length === 0) return text;
   const slash = (file: string): string => file.replaceAll('\\', '/');
-  const named = files.filter((file) => fileKind(file) !== 'image').map((file) => (fileKind(file) === 'audio' ? slash(file.path) : mentionText(slash(file.path))));
-  const images = files.filter((file) => fileKind(file) === 'image').flatMap((file) => {
+  const shown = new Set<FilePart>();
+  const images = files.filter((file) => pictureTypes.has(file.mime)).flatMap((file) => {
     try {
-      return [{ type: 'image', source: { type: 'base64', media_type: file.mime, data: fs.readFileSync(file.path).toString('base64') } }];
+      const data = fs.readFileSync(file.path).toString('base64');
+      shown.add(file);
+      return [{ type: 'image', source: { type: 'base64', media_type: file.mime, data } }];
     } catch {
       return [];
     }
   });
+  const named = files.filter((file) => !shown.has(file)).map((file) => (fileKind(file) === 'audio' ? slash(file.path) : mentionText(slash(file.path))));
   const body = [text, named.join(' ')].filter((item) => item !== '').join('\n\n');
   return images.length === 0 ? body : [...images, ...(body === '' ? [] : [{ type: 'text', text: body }])];
 }
@@ -92,10 +99,16 @@ export type SessionOptions = {
   appendSystemPrompt?: string;
   subagentLimit?: number;
   plugin?: string;
+  newestFile?: string;
   tools?: { server: (sessionId: string) => McpSdkServerConfigWithInstance; quiet: readonly string[] };
   records: Pick<TurnRecords, 'start' | 'tool' | 'end'>;
   onCut: (sessionId: string) => void;
   onGone?: (sessionId: string) => void;
+  lastWords?: (sessionId: string) => Promise<string | null>;
+  onStuck?: (sessionId: string) => void;
+  goneHint?: (sessionId: string) => string;
+  stuckMs?: number;
+  onLeft?: (sessionId: string, messages: readonly ShellMessage[]) => void;
   onTurnEdge: (sessionId: string, edge: 'tools' | 'end') => void;
   onCommands?: (commands: readonly SlashCommand[], cwd: string) => void;
   onAccount?: (account: AccountInfo) => void;
@@ -115,9 +128,10 @@ export type SessionOptions = {
 export type Session = {
   id: string;
   view(): SessionView;
-  send(parts: readonly DraftPart[], from?: 'harness' | 'steer'): boolean;
+  send(parts: readonly DraftPart[], from?: 'harness' | 'steer', id?: string): boolean;
+  sending(): SendingPrompt[];
   queue(uuid: string, parts: readonly DraftPart[], priority: 'next' | 'now'): boolean;
-  append(messages: ReadonlyArray<{ text: string; query: boolean }>): void;
+  append(messages: readonly ShellMessage[]): void;
   cancel(uuid: string): void;
   interrupt(): void;
   answer(id: string, answer: WaitAnswer): boolean;
@@ -129,6 +143,7 @@ export type Session = {
   asking(): boolean;
   hold(): 'turn' | 'task' | null;
   untaken(): DraftPart[];
+  takeUntaken(): DraftPart[];
   generateTitle(description: string): void;
   rewindFiles(promptUuid: string): Promise<string | null>;
   askSide(question: string, history: readonly SidePair[], signal: AbortSignal): Promise<SideAnswer>;
@@ -152,9 +167,12 @@ export const engineSources = (plugin: string | undefined): Pick<Options, 'plugin
   settingSources: ['user', 'project', 'local'],
 });
 
+export const stuckMs = 10_000;
+
 const signIn = 'Sign in with `claude auth login`.';
 
 export const judgeMs = 30_000;
+const sentMs = 1500;
 
 export const wakeMs = 60_000;
 
@@ -172,11 +190,12 @@ function outcomeOf(wait: PendingWait, answer: WaitAnswer): string {
   return wait.kind === 'permission' ? 'Allowed' : 'Answered';
 }
 
-function resultText(message: { result?: string; errors?: string[] }): string {
-  return firstLine(message.errors?.[0] ?? message.result ?? '');
+export function resultText(message: { result?: string; errors?: string[] }): string {
+  const lines = message.errors === undefined ? [message.result ?? ''] : message.errors;
+  return lines.map(firstLine).find((line) => line !== '' && !line.startsWith('[ede_diagnostic]')) ?? (lines.some((line) => line.trim() !== '') ? 'The Engine stopped the turn and gave no reason.' : '');
 }
 
-type Pending = { wait: PendingWait; answer(answer: WaitAnswer): void };
+type Pending = { wait: PendingWait; card: { kind: WaitKind; detail: string }; answer(answer: WaitAnswer): void };
 
 const record = (value: unknown): Record<string, unknown> => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -251,7 +270,11 @@ export function hasTranscript(claudeFolder: string, sessionId: string): boolean 
 
 export function createSession(options: SessionOptions): Session {
   const sessionId = options.attach ?? options.resume ?? randomUUID();
-  const untaken = new Map<string, readonly DraftPart[]>();
+  const untaken = new Map<string, { parts: readonly DraftPart[]; back: boolean }>();
+  const appended = new Map<string, ShellMessage>();
+  const openCalls = new Set<string>();
+  const sending = new Map<string, SendingPrompt>();
+  let lastMessage: string | undefined;
   let directories = options.launch?.additionalDirectories ?? [];
   const quiet = (call: Promise<unknown> | undefined): void => void call?.catch(() => {});
   const storeLaunch = (change: LaunchChange): void => options.onLaunchChange?.(sessionId, change);
@@ -259,15 +282,17 @@ export function createSession(options: SessionOptions): Session {
   const state = options.states(sessionId);
   let limitHit = false;
   let interrupted = false;
+  let turn = 0;
   const listeners = new Set<(event: SessionEvent) => void>();
   const liveListeners = new Set<() => void>();
   let live: LiveState | null = null;
   const prompts: SDKUserMessage[] = [];
   let view = emptySession;
-  const held: Array<{ text: string; query: boolean }> = [];
+  const held: ShellMessage[] = [];
   let open = false;
   let opened: () => void = () => {};
   const ready = new Promise<void>((resolve) => (opened = resolve));
+  const readyMs = 30_000;
   let ended = false;
   let wake: (() => void) | undefined;
   let engine: Query | undefined;
@@ -277,6 +302,7 @@ export function createSession(options: SessionOptions): Session {
   const attachedAt = Date.now();
   let engineRunning = false;
   let wakeUntil = 0;
+  let steeredUntil = 0;
   const taskFacts = new Map<string, { kind: TaskKind; name: string; lastTool: string | null; summary: string | null; toolUseId?: string }>();
   let runningTasks: string[] = [];
   let finishedTasks: FinishedTask[] = [];
@@ -308,9 +334,15 @@ export function createSession(options: SessionOptions): Session {
     ended = true;
     cut = busy();
     setLive(null);
+    const left = [...appended.values(), ...held.splice(0)];
+    appended.clear();
+    if (left.length > 0) options.onLeft?.(sessionId, left);
     wake?.();
+    opened();
     engine?.close();
   }
+
+  const untakenParts = (): DraftPart[] => joined([...untaken.values()].flatMap((item) => (item.back ? [item.parts] : [])), '\n');
 
   function stop(reason: string): void {
     if (view.state !== 'stopped') {
@@ -318,6 +350,7 @@ export function createSession(options: SessionOptions): Session {
       state.stopped('error', reason);
     }
     options.records.end(sessionId);
+    settle(undefined, 0);
     end();
   }
 
@@ -326,11 +359,22 @@ export function createSession(options: SessionOptions): Session {
       const prompt = open ? prompts.shift() : undefined;
       if (prompt !== undefined) {
         untaken.delete(prompt.uuid ?? '');
+        appended.delete(prompt.uuid ?? '');
         yield prompt;
       }
       else if (ended) return;
       else await new Promise<void>((resolve) => (wake = resolve));
     }
+  }
+
+  function settle(ids: readonly string[] = [...sending.keys()], ms = sentMs): void {
+    if (ids.length === 0) return;
+    const drop = (): void => {
+      for (const id of ids) sending.delete(id);
+      callEach(liveListeners, []);
+    };
+    if (ms === 0) drop();
+    else setTimeout(drop, ms).unref();
   }
 
   function setLive(next: LiveState | null): void {
@@ -347,15 +391,15 @@ export function createSession(options: SessionOptions): Session {
     if (live !== null) setLive({ ...live, waiting });
   }
 
-  function hold<T>(wait: PendingWait, signal: AbortSignal, stopped: T, answer: (answer: WaitAnswer) => T): Promise<T> {
+  function hold<T>(wait: PendingWait, card: Pending['card'], signal: AbortSignal, stopped: T, answer: (answer: WaitAnswer) => T): Promise<T> {
     return new Promise((resolve) => {
       const done = (result: T, outcome: string | null): void => {
         if (!pending.delete(wait.id)) return;
-        state.answered(outcome);
+        state.answered(outcome, [...pending.values()][0]?.card, wait.id);
         waitsChanged();
         resolve(result);
       };
-      pending.set(wait.id, { wait, answer: (given) => done(answer(given), outcomeOf(wait, given)) });
+      pending.set(wait.id, { wait, card, answer: (given) => done(answer(given), outcomeOf(wait, given)) });
       waitsChanged();
       signal.addEventListener('abort', () => done(stopped, null), { once: true });
     });
@@ -404,22 +448,28 @@ export function createSession(options: SessionOptions): Session {
   function dialog(request: UserDialogRequest, requestId: string, signal: AbortSignal): Promise<UserDialogResult> {
     if (request.dialogKind !== 'goal_proposal') return Promise.resolve({ behavior: 'cancelled' });
     const goal = text(request.payload.condition);
-    state.waiting('plan', `Goal: ${goal}`);
-    return hold<UserDialogResult>({ kind: 'goal', id: requestId, goal }, signal, { behavior: 'cancelled' }, (answer) => ({ behavior: 'completed', result: { approved: answer === 'approve', explicit: true } }));
+    const card = { kind: 'plan' as const, detail: `Goal: ${goal}` };
+    state.waiting(card.kind, card.detail);
+    return hold<UserDialogResult>({ kind: 'goal', id: requestId, goal }, card, signal, { behavior: 'cancelled' }, (answer) => ({ behavior: 'completed', result: { approved: answer === 'approve', explicit: true } }));
   }
 
   function elicitation(request: ElicitationRequest, requestId: string, signal: AbortSignal): Promise<ElicitationResult> {
-    state.waiting('question', `${request.serverName}: ${request.message}`);
+    const card = { kind: 'question' as const, detail: `${request.serverName}: ${request.message}` };
+    state.waiting(card.kind, card.detail);
     const wait: PendingWait = { kind: 'form', id: requestId, server: request.serverName, message: request.message, fields: fieldsOf(request.requestedSchema), url: request.mode === 'url' ? (request.url ?? null) : null };
-    return hold<ElicitationResult>(wait, signal, { action: 'cancel' }, (answer) => (typeof answer === 'object' && 'content' in answer ? { action: 'accept', content: answer.content } : { action: 'decline' }));
+    return hold<ElicitationResult>(wait, card, signal, { action: 'cancel' }, (answer) => (typeof answer === 'object' && 'content' in answer ? { action: 'accept', content: answer.content } : { action: 'decline' }));
   }
 
   function begin(text: string): void {
+    options.records.start(sessionId);
     emit({ type: 'prompt', text });
     state.prompt(isKeepWarmPing(text));
     setLive(startLive(Date.now()));
-    options.records.start(sessionId);
     wakeUntil = 0;
+    steeredUntil = 0;
+    interrupted = false;
+    turn++;
+    openCalls.clear();
   }
 
   function finish(outcome: 'done' | 'error' | 'limit' | 'stopped', text: string): void {
@@ -428,9 +478,25 @@ export function createSession(options: SessionOptions): Session {
     limitHit = false;
     interrupted = false;
     setLive(null);
+    settle();
+    if (steeredUntil > 0) steeredUntil = Date.now() + wakeMs;
     emit({ type: 'reply-end' });
-    for (const message of held.splice(0)) push(randomUUID(), [{ kind: 'text', text: message.text }], null, message.query);
+    for (const message of held.splice(0)) give(message);
     options.onTurnEdge(sessionId, 'end');
+  }
+
+  function toolsEnded(): void {
+    steeredUntil = 0;
+    options.onTurnEdge(sessionId, 'tools');
+  }
+
+  function give(message: ShellMessage): void {
+    const uuid = randomUUID();
+    appended.set(uuid, message);
+    if (push(uuid, [{ kind: 'text', text: message.text }], null, message.query, false, false)) return;
+    appended.delete(uuid);
+    if (view.state === 'running') held.push(message);
+    else options.onLeft?.(sessionId, [message]);
   }
 
   function handle(message: SDKMessage): void {
@@ -438,9 +504,11 @@ export function createSession(options: SessionOptions): Session {
     options.onMessage?.(sessionId, message);
     if ((message.type === 'stream_event' || message.type === 'assistant') && message.parent_tool_use_id === null && view.state !== 'running') begin('');
     setLive(nextLive(live, message, options.cwd));
+    if (message.type === 'assistant' || (message.type === 'stream_event' && message.event.type === 'message_start')) if (message.parent_tool_use_id === null) settle([...sending.values()].flatMap((prompt) => (prompt.steer === true ? [] : [prompt.id])));
     if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') && message.permissionMode !== undefined) reported(message.permissionMode);
     if (message.type === 'result' || (message.type === 'system' && (message.subtype === 'background_tasks_changed' || message.subtype === 'session_state_changed'))) judged = true;
     if (message.type === 'system' && message.subtype === 'session_state_changed') engineRunning = message.state === 'running';
+    if (message.type === 'system' && message.subtype === 'session_state_changed' && message.state === 'idle' && view.state !== 'running') steeredUntil = 0;
     if (message.type === 'result') engineRunning = false;
     if (message.type === 'system' && (message.subtype === 'task_notification' || (message.subtype === 'background_tasks_changed' && message.tasks.length < tasks)) && view.state !== 'running') wakeUntil = Date.now() + wakeMs;
     if (message.type === 'system' && message.subtype === 'init' && message.apiKeySource !== 'none') {
@@ -471,11 +539,24 @@ export function createSession(options: SessionOptions): Session {
       finishedTasks = [{ id: message.task_id, name: taskFacts.get(message.task_id)?.name ?? message.task_id, status: message.status, summary: message.summary, durationMs: message.usage?.duration_ms ?? null, outputFile: message.output_file }, ...finishedTasks.filter((task) => task.id !== message.task_id)];
       options.onTasks?.(sessionId);
     } else if (message.type === 'assistant' && message.parent_tool_use_id === null) {
-      for (const block of message.message.content) if (block.type === 'tool_use') options.records.tool(sessionId, block.id, 'runs');
+      if (message.message.id !== lastMessage && openCalls.size > 0) {
+        openCalls.clear();
+        toolsEnded();
+      }
+      lastMessage = message.message.id;
+      for (const block of message.message.content) {
+        if (block.type !== 'tool_use') continue;
+        openCalls.add(block.id);
+        options.records.tool(sessionId, block.id, 'runs');
+      }
     } else if (message.type === 'user' && Array.isArray(message.message.content)) {
       const results = message.message.content.filter((block) => typeof block === 'object' && block.type === 'tool_result');
-      for (const block of results) if (block.type === 'tool_result') options.records.tool(sessionId, block.tool_use_id, null);
-      if (results.length > 0 && message.parent_tool_use_id === null) options.onTurnEdge(sessionId, 'tools');
+      for (const block of results) {
+        if (block.type !== 'tool_result') continue;
+        openCalls.delete(block.tool_use_id);
+        options.records.tool(sessionId, block.tool_use_id, null);
+      }
+      if (results.length > 0 && message.parent_tool_use_id === null && openCalls.size === 0) toolsEnded();
     } else if (message.type === 'result') {
       const failed = message.is_error || message.subtype !== 'success';
       finish(interrupted ? 'stopped' : failed ? (limitHit ? 'limit' : 'error') : 'done', resultText(message));
@@ -506,6 +587,11 @@ export function createSession(options: SessionOptions): Session {
   }
 
   async function run(): Promise<void> {
+    if (options.attach === undefined && !fs.existsSync(options.cwd)) {
+      await new Promise((resolve) => setImmediate(resolve));
+      if (!ended) stop(`The folder of this Session is gone, so Claude cannot start in it: ${options.cwd}.${options.goneHint?.(sessionId) ?? ''}`);
+      return;
+    }
     const resume = options.resume !== undefined && options.hasTranscript?.(sessionId) !== false ? options.resume : undefined;
     const compact = options.attach === undefined ? options.compactWindow?.(sessionId) : undefined;
     started = options.attach === undefined ? (compact ?? null) : (options.attachCompact ?? null);
@@ -520,7 +606,7 @@ export function createSession(options: SessionOptions): Session {
         ...engineSources(options.plugin),
         ...(options.tools === undefined ? {} : { mcpServers: { [harnessServerName]: options.tools.server(sessionId) } }),
         ...(options.appendSystemPrompt === undefined ? {} : { extraArgs: { 'append-system-prompt': options.appendSystemPrompt } }),
-        env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }), ...(options.subagentLimit === undefined ? {} : { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(options.subagentLimit) }) },
+        env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }), ...(options.subagentLimit === undefined ? {} : { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(options.subagentLimit) }), ...(options.newestFile === undefined ? {} : { HARNESS_NEWEST_MODELS: options.newestFile }) },
         includePartialMessages: true,
         enableFileCheckpointing: true,
         ...(startMode === undefined ? {} : { permissionMode: startMode }),
@@ -532,7 +618,8 @@ export function createSession(options: SessionOptions): Session {
         askWhenAutoModeCannotCheck: true,
         canUseTool: (tool, input, { signal, suggestions, decisionReason, toolUseID, autoModeUnchecked }) => {
           if (options.tools?.quiet.includes(tool) === true) return Promise.resolve({ behavior: 'allow', updatedInput: input });
-          state.waiting(toolWaitKind(tool) ?? 'permission', toolWaitKind(tool) === 'plan' ? firstLine(planOf(input, view.turns.at(-1)?.reply ?? '')) || tool : waitText(tool, input), toolUseID);
+          const card: Pending['card'] = { kind: toolWaitKind(tool) ?? 'permission', detail: toolWaitKind(tool) === 'plan' ? firstLine(planOf(input, view.turns.at(-1)?.reply ?? '')) || tool : waitText(tool, input) };
+          state.waiting(card.kind, card.detail, toolUseID);
           const stopped: PermissionResult = { behavior: 'deny', message: 'The request stopped.' };
           const reason = autoModeUnchecked === true ? [uncheckedReason, decisionReason].filter((part) => part !== undefined && part !== '').join(' ') : decisionReason;
           const answer = (given: WaitAnswer): PermissionResult => {
@@ -541,9 +628,9 @@ export function createSession(options: SessionOptions): Session {
             return result;
           };
           options.records.tool(sessionId, toolUseID, 'waits');
-          if (toolWaitKind(tool) === null) return hold({ kind: 'permission', id: toolUseID, tool, target: targetOf(input), input, reason: reason ?? null }, signal, stopped, answer);
-          if (toolWaitKind(tool) === 'plan') return hold({ kind: 'plan', id: toolUseID, plan: planOf(input, view.turns.at(-1)?.reply ?? ''), file: text(input.planFilePath) || null }, signal, stopped, answer);
-          if (toolWaitKind(tool) === 'question') return hold({ kind: 'question', id: toolUseID, questions: questionsOf(input), at: options.askedAt?.(sessionId, toolUseID) ?? new Date().toISOString() }, signal, stopped, answer);
+          if (toolWaitKind(tool) === null) return hold({ kind: 'permission', id: toolUseID, tool, target: targetOf(input), input, reason: reason ?? null }, card, signal, stopped, answer);
+          if (toolWaitKind(tool) === 'plan') return hold({ kind: 'plan', id: toolUseID, plan: planOf(input, view.turns.at(-1)?.reply ?? ''), file: text(input.planFilePath) || null }, card, signal, stopped, answer);
+          if (toolWaitKind(tool) === 'question') return hold({ kind: 'question', id: toolUseID, questions: questionsOf(input), at: options.askedAt?.(sessionId, toolUseID) ?? new Date().toISOString() }, card, signal, stopped, answer);
           return new Promise((resolve) =>
             signal.addEventListener(
               'abort',
@@ -589,18 +676,31 @@ export function createSession(options: SessionOptions): Session {
       await reading;
       lost(view.state === 'running' ? 'The Engine ended during the turn.' : 'The Engine ended.');
     } catch (error) {
-      lost(`The Engine stopped: ${error instanceof Error ? error.message : String(error)}`);
+      const words = ended ? null : ((await options.lastWords?.(sessionId)) ?? null);
+      lost(`The Engine stopped: ${words ?? (error instanceof Error ? error.message : String(error))}`);
     }
   }
 
   function lost(reason: string): void {
     if (ended) return;
-    if (view.state === 'running') cutOff(reason);
+    if (view.state === 'running' && (open || options.attach !== undefined || options.cut !== undefined)) cutOff(reason);
     else if (!open) stop(reason);
-    else {
+    else if (tasks > 0) {
+      const ran = tasks === 1 ? 'a background task ran, so the task stopped too' : `${tasks} background tasks ran, so they stopped too`;
+      tasks = 0;
+      state.tasks(0);
+      stop(`The Engine ended while ${ran}. Your next Prompt starts it again.`);
+    } else {
       end();
       options.onGone?.(sessionId);
     }
+  }
+
+  async function engineReady(): Promise<Query | null> {
+    if (running === undefined && !ended) running = run();
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, readyMs).unref());
+    await Promise.race([ready, timeout]);
+    return open && !ended && engine !== undefined ? engine : null;
   }
 
   function sent(pushed: boolean, text: string, uuid: string): boolean {
@@ -608,7 +708,7 @@ export function createSession(options: SessionOptions): Session {
     return pushed;
   }
 
-  function push(uuid: string, parts: readonly DraftPart[], priority: 'next' | 'now' | null, query = true, harness = false): boolean {
+  function push(uuid: string, parts: readonly DraftPart[], priority: 'next' | 'now' | null, query = true, harness = false, back = !harness && priority !== 'next'): boolean {
     const text = draftText(parts);
     if (ended || view.state === 'stopped' || (view.state === 'running' && priority === null)) return false;
     const idle = view.state !== 'running';
@@ -619,16 +719,19 @@ export function createSession(options: SessionOptions): Session {
       return true;
     }
     if (idle && startMode !== undefined && view.mode !== undefined && view.mode !== startMode && view.mode !== 'plan') quiet(engine?.setPermissionMode(startMode));
+    if (!harness) options.sentPrompts.record(sessionId, uuid, parts);
     if (idle) begin(text);
+    else steeredUntil = Infinity;
     const typedModel = /^\/model\s+(\S+)$/.exec(text.trim())?.[1];
     if (typedModel !== undefined) options.onModel?.(sessionId, typedModel);
-    if (!harness) options.sentPrompts.record(sessionId, uuid, parts);
-    untaken.set(uuid, parts);
+    untaken.set(uuid, { parts, back });
+    if (!harness && !appended.has(uuid)) sending.set(uuid, { id: uuid, parts, at: Date.now(), ...(priority === null ? {} : { steer: true as const }) });
     const pastes = parts.flatMap((part) => (part.kind === 'paste' ? [part.text] : []));
     const steer = priority === 'now' ? { priority, origin: { kind: 'human' } } : priority === 'next' ? { priority } : {};
     const note = harness ? null : (options.promptNote?.(sessionId, text) ?? null);
     prompts.push({ type: 'user', uuid, session_id: '', parent_tool_use_id: null, message: { role: 'user', content: contentOf(note === null ? text : withNote(text, note), parts) }, inline_pastes: pastes, ...steer } as SDKUserMessage);
     wake?.();
+    callEach(liveListeners, []);
     if (running === undefined) {
       options.onStart(sessionId);
       running = run();
@@ -650,7 +753,7 @@ export function createSession(options: SessionOptions): Session {
   return {
     id: sessionId,
     view: () => view,
-    send(parts, from) {
+    send(parts, from, id) {
       const text = draftText(parts);
       if (from === 'harness') return push(randomUUID(), parts, null, true, true);
       if (from === 'steer') return push(randomUUID(), parts, view.state === 'running' ? 'next' : null, true, true);
@@ -659,17 +762,24 @@ export function createSession(options: SessionOptions): Session {
         options.onShell(sessionId, text.slice(1).trim(), options.cwd);
         return true;
       }
-      const uuid = randomUUID();
+      const uuid = id ?? randomUUID();
       return sent(push(uuid, parts, null), text, uuid);
     },
     append(messages) {
       if (view.state === 'running') held.push(...messages);
-      else for (const message of messages) push(randomUUID(), [{ kind: 'text', text: message.text }], null, message.query);
+      else for (const message of messages) give(message);
     },
     queue(uuid, parts, priority) {
       return sent(push(uuid, parts, priority), draftText(parts), uuid);
     },
     cancel(uuid) {
+      const waiting = prompts.findIndex((prompt) => prompt.uuid === uuid);
+      if (waiting >= 0) {
+        prompts.splice(waiting, 1);
+        untaken.delete(uuid);
+        settle([uuid], 0);
+        return;
+      }
       spawned?.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } })}\n`);
     },
     answer(id, answer) {
@@ -701,37 +811,40 @@ export function createSession(options: SessionOptions): Session {
     },
     compactStart: () => (ended || engine === undefined ? null : started),
     async usage() {
-      if (view.state === 'stopped') return null;
-      if (running === undefined) running = run();
-      const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
-      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) return null;
+      if (view.state === 'stopped' || (await engineReady()) === null) return null;
       return readUsage();
     },
-    untaken: () => [...untaken.values()].flat(),
+    untaken: untakenParts,
+    takeUntaken() {
+      const parts = untakenParts();
+      const back = new Set([...untaken].flatMap(([uuid, item]) => (item.back ? [uuid] : [])));
+      prompts.splice(0, prompts.length, ...prompts.filter((prompt) => !back.has(prompt.uuid ?? '')));
+      for (const uuid of back) untaken.delete(uuid);
+      settle([...back], 0);
+      return parts;
+    },
+    sending: () => [...sending.values()],
     busy,
     asking: () => asking > 0,
-    hold: () => (view.state === 'running' && pending.size === 0 ? 'turn' : tasks > 0 ? 'task' : pending.size > 0 ? null : engineRunning || Date.now() < wakeUntil ? 'turn' : !judged && Date.now() - attachedAt < judgeMs ? 'task' : null),
+    hold: () => (view.state === 'running' && pending.size === 0 ? 'turn' : tasks > 0 ? 'task' : pending.size > 0 ? null : engineRunning || Date.now() < Math.max(wakeUntil, steeredUntil) ? 'turn' : !judged && Date.now() - attachedAt < judgeMs ? 'task' : null),
     generateTitle(description) {
       void ready.then(() => (engine as unknown as { generateSessionTitle(description: string, options: { persist: boolean }): Promise<string> }).generateSessionTitle(description, { persist: true })).catch(() => {});
     },
     async rewindFiles(promptUuid) {
-      if (running === undefined) running = run();
-      const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
-      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) return 'The Engine did not start, so the code stays as it is.';
+      const current = await engineReady();
+      if (current === null) return 'The Engine did not start, so the code stays as it is.';
       try {
-        const result = await engine.rewindFiles(promptUuid);
+        const result = await current.rewindFiles(promptUuid);
         return result.canRewind ? null : (result.error ?? 'The Engine cannot restore the code of this Prompt.');
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
     },
     async askSide(question, history, signal) {
-      if (running === undefined) running = run();
       asking++;
       try {
-        const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
-        if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) throw new SideRefused('The Engine did not start, so it cannot answer.');
-        const asker = engine as unknown as SideAsker;
+        const asker = (await engineReady()) as unknown as SideAsker | null;
+        if (asker === null) throw new SideRefused(view.stopReason ?? 'The Engine did not start, so it cannot answer.');
         if (typeof asker.askSideQuestion !== 'function') throw new SideRefused(noSideQuestions);
         return await asker.askSideQuestion(question, { history: [...history], signal });
       } finally {
@@ -741,10 +854,8 @@ export function createSession(options: SessionOptions): Session {
     async remoteControl(enabled, name) {
       if (!enabled && (engine === undefined || !open)) return null;
       if (view.state === 'stopped') throw new Error(view.stopReason ?? 'The Engine stopped.');
-      if (running === undefined) running = run();
-      const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 30_000).unref());
-      if ((await Promise.race([ready, timeout])) === 'late' || engine === undefined) throw new Error('The Engine did not start.');
-      const requester = engine as unknown as ControlRequester;
+      const requester = (await engineReady()) as unknown as ControlRequester | null;
+      if (requester === null) throw new Error(view.stopReason ?? 'The Engine did not start.');
       if (typeof requester.request !== 'function') throw new Error('This Engine has no Remote Control call.');
       const reply = await requester.request({ subtype: 'remote_control', enabled, ...(name === undefined ? {} : { name }) });
       return enabled ? text(record(reply.response).session_url) || null : null;
@@ -754,13 +865,18 @@ export function createSession(options: SessionOptions): Session {
       const waiting = prompts.filter((prompt) => untaken.has(prompt.uuid ?? ''));
       if (!open && waiting.length > 0) {
         prompts.splice(0, prompts.length, ...prompts.filter((prompt) => !waiting.includes(prompt)));
-        for (const prompt of waiting) if (prompt.priority !== undefined) untaken.delete(prompt.uuid ?? '');
+        settle(waiting.map((prompt) => prompt.uuid ?? ''), 0);
         finish('stopped', '');
         for (const prompt of waiting) untaken.delete(prompt.uuid ?? '');
         return;
       }
       interrupted = true;
+      steeredUntil = 0;
       quiet(engine?.interrupt());
+      const stopped = turn;
+      setTimeout(() => {
+        if (!ended && view.state === 'running' && turn === stopped) options.onStuck?.(sessionId);
+      }, options.stuckMs ?? stuckMs).unref();
     },
     tasks() {
       if (engine === undefined) return null;
@@ -840,7 +956,7 @@ export function createSession(options: SessionOptions): Session {
       }
       end();
       await running;
-      state.detach();
+      if (requested === true || !cut) state.detach();
     },
   };
 }

@@ -1,11 +1,12 @@
 import type { AccountStatus, EngineFacts } from '@harness/protocol/launch';
 import type { AutostartState } from '@harness/protocol';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ApplyResult, BuildRow, BuildsView } from '@harness/protocol/builds';
 import { keyMap, type KeyRow } from '@harness/protocol/keys';
 import { defaultSettings, pageSettings, type PageSettings } from '@harness/protocol/settings';
+import { stamp } from '@harness/protocol/when';
 import { KeyMap, PagePart } from './keys.tsx';
 import { SettingsPage } from './SettingsPage.tsx';
 
@@ -17,8 +18,8 @@ const extensionRow: KeyRow = { action: 'sample.open', title: 'Open the sample pa
 const feeSection = { id: 'fees', extension: 'fees', title: 'Fees', names: ['Monthly fee'], component: () => <p>The fee section</p> };
 
 const builtIn = [
-  { name: 'session-rail', server: true },
-  { name: 'status-line', server: false },
+  { name: 'session-rail', server: true, loaded: true, about: { title: 'Session details', adds: 'The details in the rail.' } },
+  { name: 'status-line', server: false, loaded: false },
 ];
 
 const noBuilds: BuildsView = { builds: [], last: null, running: null };
@@ -53,6 +54,7 @@ function setup(settings: Partial<PageSettings> = {}, section: string | null = nu
 }
 
 const sections = (): string[] => within(screen.getByRole('navigation', { name: 'Sections' })).getAllByRole('button').map((button) => button.textContent ?? '');
+const rowNames = (): Array<string | null> => [...document.querySelectorAll('.settings-body [data-changed]')].map((group) => group.getAttribute('aria-label'));
 const value = (name: string): string | null => screen.getByRole('combobox', { name }).getAttribute('data-value');
 const on = (name: string): boolean => (screen.getByRole('switch', { name }) as HTMLInputElement).checked;
 const choose = (name: string, choice: string): void => {
@@ -69,7 +71,7 @@ const optionsOf = (name: string): string[] => {
 test('the sections are in the order of the Sections table, and the Sidebar section shows each Sidebar setting with its default and no changed mark', () => {
   setup({}, 'sidebar');
 
-  expect(sections()).toEqual(['General', 'Sidebar', 'Chat', 'Visuals', 'Colors', 'New Session', 'Prompt templates', 'Subagents', 'Keep going', 'Keep warm', 'Session names', 'Terminal', 'Status line and rail', 'Search', 'Fees', 'Devices', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
+  expect(sections()).toEqual(['General', 'Visuals', 'Colors', 'Chat', 'New Session', 'Prompt templates', 'Subagents', 'Keep going', 'Admin mode', 'Keep warm', 'Session names', 'Terminal', 'Sidebar', 'Status line and rail', 'Search', 'Fees', 'Devices', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Sidebar');
   expect([value('Grouping'), value('Session sort'), value('Session sort direction'), value('Project sort'), value('Sessions per Project')]).toEqual(['project', 'activity', 'desc', 'name', '5']);
   expect(optionsOf('Session sort direction')).toEqual(['Newest first', 'Oldest first']);
@@ -125,12 +127,11 @@ test('each changed value has a mark and a Reset, and a Reset sends the key with 
   ]);
 });
 
-test('the Chat section shows the Activity phrases one per line; an edit sends the trimmed lines, an empty area sends no phrases, and Reset to default removes the key', () => {
+test('the Chat section shows the Activity phrases one per line; an edit sends the trimmed lines, an empty area sends no phrases, and Reset removes the key, with Undo', () => {
   const { onChange } = setup({}, 'chat');
   const area = screen.getByRole('textbox', { name: 'Activity phrases' }) as HTMLTextAreaElement;
-  const reset = screen.getByRole('button', { name: 'Reset to default' }) as HTMLButtonElement;
   expect(area.value.split('\n')).toEqual(defaultSettings.activityPhrases);
-  expect(reset.disabled).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Reset Activity phrases' })).toBeNull();
 
   fireEvent.change(area, { target: { value: ' Baking \n\nBrewing\n' } });
   fireEvent.change(area, { target: { value: '' } });
@@ -143,7 +144,7 @@ test('the Chat section shows the Activity phrases one per line; an edit sends th
   const changed = setup({ activityPhrases: ['Baking'] }, 'chat');
   expect((screen.getByRole('textbox', { name: 'Activity phrases' }) as HTMLTextAreaElement).value).toBe('Baking');
   expect(screen.getByRole('group', { name: 'Activity phrases' }).getAttribute('data-changed')).toBe('true');
-  fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reset Activity phrases' }));
   expect(changed.onChange).toHaveBeenCalledWith('activityPhrases', undefined);
 });
 
@@ -224,11 +225,16 @@ test('the filter box finds a setting by its name in all sections, and Ctrl+F on 
 
   fireEvent.change(filter, { target: { value: 'SORT' } });
   expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['General', 'Sidebar']);
-  expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['List sorts', 'Session sort', 'Project sort']);
+  expect(rowNames()).toEqual(['List sorts', 'Session sort', 'Project sort']);
 
   fireEvent.change(filter, { target: { value: 'spell' } });
   expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Chat']);
-  expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Spell check']);
+  expect(rowNames()).toEqual(['Spell check']);
+
+  for (const [query, section] of [['builds', 'Builds'], ['roll back', 'Builds'], ['windows', 'Windows'], ['hue', 'Colors'], ['sign out', 'Engine'], ['session details', 'Extensions'], ['last closed tab', 'Keys'], ['scrollbars', 'Visuals'], ['image zoom', 'Chat']] as const) {
+    fireEvent.change(filter, { target: { value: query } });
+    expect([query, screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)]).toEqual([query, [section]]);
+  }
 
   fireEvent.change(filter, { target: { value: 'no such setting' } });
   expect(screen.getByText('No setting matches the filter.')).toBeTruthy();
@@ -244,10 +250,10 @@ test('the Keys section shows the key map, read-only, by context, with the "In a 
       .getAllByRole('row')
       .filter((row) => row.querySelector('td')?.textContent === key)
       .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent).join(' | '));
-  expect(rowText(whole, 'Ctrl+Alt+S')).toEqual(['Ctrl+Alt+S | The Settings page | Kept']);
-  expect(rowText(whole, 'Ctrl+W')).toEqual(['Ctrl+W | Close the Tab | To the program']);
+  expect(rowText(whole, 'Ctrl+Alt+S')).toEqual(['Ctrl+Alt+S | The Settings page | The same']);
+  expect(rowText(whole, 'Ctrl+W')).toEqual(['Ctrl+W | Close the Tab | Goes to the program']);
   expect(rowText(whole, 'Ctrl+F4')).toEqual(['Ctrl+F4 | Close the Tab | Close that Terminal']);
-  expect(rowText(whole, 'Ctrl+Alt+K')).toEqual(['Ctrl+Alt+K | Open the sample page | To the program']);
+  expect(rowText(whole, 'Ctrl+Alt+K')).toEqual(['Ctrl+Alt+K | Open the sample page | Goes to the program']);
   const prompt = screen.getByRole('table', { name: 'Prompt box' });
   expect(within(prompt).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Key', 'Action']);
   expect(rowText(screen.getByRole('table', { name: 'Pages' }), 'Ctrl+F')).toEqual(['Ctrl+F | Focus the search or filter box of the page']);
@@ -265,7 +271,7 @@ test('the Builds section lists each build with its branch, commit, time, and sta
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Builds');
   const rows = within(screen.getByRole('table', { name: 'Builds' })).getAllByRole('row').slice(1);
   const cells = (row: HTMLElement): string[] => [...row.querySelectorAll('td')].map((cell) => cell.textContent ?? '');
-  const time = new Date('2026-11-01T10:00:00.000Z').toLocaleString();
+  const time = stamp('2026-11-01T10:00:00.000Z');
   expect(rows.map(cells)).toEqual([
     ['4', 'master', 'c0ffee4', time, 'Failed', '', 'Apply'],
     ['3', 'claude/build-94', 'c0ffee3 + changes', time, 'Good', 'Current', ''],
@@ -281,7 +287,7 @@ test('the Updates section shows the version, where updates come from, the last c
   const update = { available: true, running: false, checkedAt: '2026-11-09T10:00:00.000Z', last: { ok: true, text: 'Updated to build 3.', time: '2026-11-09T09:00:00.000Z' }, channel: { branch: 'release', remote: 'https://example.com/harness-app' }, newer: { commit: 'c0ffee4aaaa', date: '2026-11-09T08:00:00.000Z', count: 2 } };
   const { onUpdate, onUpdateCheck } = setup({}, 'updates', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update });
   expect(screen.getByText('Updates come from the release branch of https://example.com/harness-app.')).toBeTruthy();
-  expect(screen.getByText(`Last check: ${new Date(update.checkedAt).toLocaleString()}.`)).toBeTruthy();
+  expect(screen.getByText(`Last check: ${stamp(update.checkedAt)}.`)).toBeTruthy();
   expect(screen.getByText('Updated to build 3.')).toBeTruthy();
   expect(screen.getByText('A new version is ready', { exact: false }).textContent).toContain('c0ffee4 from');
   fireEvent.click(screen.getByRole('button', { name: 'Update now' }));
@@ -303,11 +309,11 @@ test('the Updates section shows the version, where updates come from, the last c
 });
 
 test('while a request runs, the section says so and sends no other request; then it shows the result of the last apply', () => {
-  setup({}, 'builds', { builds: [build(4, { state: 'failed' }), build(2, { current: true, lastGood: true })], last: failed, running: 4 });
+  setup({}, 'builds', { builds: [build(4, { state: 'failed' }), build(2, { current: true }), build(1, { lastGood: true })], last: failed, running: 4 });
 
   expect(screen.getByRole('status').textContent).toBe('Build 4 is being applied.');
   expect((screen.getByRole('button', { name: 'Apply build 4' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: 'Roll back to build 2' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Roll back to build 1' }) as HTMLButtonElement).disabled).toBe(true);
   const result = screen.getByRole('region', { name: 'Last apply' });
   expect(within(result).getByText('Build 4 failed: The engine server did not answer in time. Build 2 runs again.')).toBeTruthy();
   expect(within(result).getByText('The made-up server fails.').tagName).toBe('PRE');
@@ -422,18 +428,25 @@ test('a picked Rider path shows with its changed mark and Reset; with no pick, t
 test('the Extensions section has a switch for each built-in Extension; a switch writes the off key and offers the reload, and the restart when the Extension has a server half', () => {
   const { onChange, onRestart } = setup({ extensions: { 'status-line': false } }, 'extensions');
 
-  expect([on('session-rail'), on('status-line')]).toEqual([true, false]);
+  expect([on('Session details'), on('status-line')]).toEqual([true, false]);
+  expect(screen.queryByRole('status')).toBeNull();
   fireEvent.click(screen.getByRole('switch', { name: 'status-line' }));
   expect(onChange).toHaveBeenLastCalledWith('extensions', undefined);
+  fireEvent.click(screen.getByRole('switch', { name: 'Session details' }));
+  expect(onChange).toHaveBeenLastCalledWith('extensions', { 'status-line': false, 'session-rail': false });
+  expect(onRestart).not.toHaveBeenCalled();
+  cleanup();
+
+  const reload = setup({}, 'extensions');
   expect(screen.getByRole('status').textContent).toContain('Reload the window');
   fireEvent.click(screen.getByRole('button', { name: 'Reload window' }));
-  expect(onRestart).toHaveBeenLastCalledWith(['window']);
+  expect(reload.onRestart).toHaveBeenLastCalledWith(['window']);
+  cleanup();
 
-  fireEvent.click(screen.getByRole('switch', { name: 'session-rail' }));
-  expect(onChange).toHaveBeenLastCalledWith('extensions', { 'status-line': false, 'session-rail': false });
+  const restart = setup({ extensions: { 'session-rail': false } }, 'extensions');
   expect(screen.getByRole('status').textContent).toContain('engine server');
   fireEvent.click(screen.getByRole('button', { name: 'Restart now' }));
-  expect(onRestart).toHaveBeenLastCalledWith(['window', 'server']);
+  expect(restart.onRestart).toHaveBeenLastCalledWith(['window', 'server']);
 });
 
 test('the Status line and rail section has a Reset for each changed layout and for the Module options, and the Search section rebuilds the index', () => {
@@ -468,4 +481,44 @@ test('a running apply, Roll back, or update shows the spinner in its button, the
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild index' }));
   expect(onRebuildIndex).toHaveBeenCalled();
   expect(screen.getByText('The index rebuilds. The Search page shows its progress.')).toBeTruthy();
+});
+
+test('a slider keeps each step while the stored value has not come back yet, and sends the last one', () => {
+  vi.useFakeTimers();
+  try {
+    const { onChange } = setup({ colorScheme: { on: true, hue: 0, colors: {} } }, 'colors');
+    const slider = screen.getByRole('slider', { name: 'Hue' }) as HTMLInputElement;
+    for (let step = 0; step < 5; step++) fireEvent.change(slider, { target: { value: String(Number(slider.value) + 1) } });
+    expect(slider.value).toBe('5');
+    act(() => void vi.advanceTimersByTime(200));
+    expect(onChange).toHaveBeenLastCalledWith('colorScheme', { on: true, hue: 5, colors: {} });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('Undo brings back the value from before a Reset, and Esc in a text field leaves the field and not the page', () => {
+  const onBack = vi.fn();
+  function Host() {
+    const [keepGoingPrompt, setPrompt] = useState('Finish the made-up work.');
+    return (
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PagePart onBack={onBack}>
+          <SettingsPage settings={{ ...defaults, keepGoingPrompt }} rows={keyMap} builds={noBuilds} extensionSections={[]} section="keep-going" onSection={() => {}} onChange={(_key, value) => setPrompt((value as string | undefined) ?? defaults.keepGoingPrompt)} onApply={() => {}} onRollBack={() => {}} />
+        </PagePart>
+      </KeyMap>
+    );
+  }
+  render(<Host />);
+  const field = screen.getByRole('textbox', { name: 'Keep-going Prompt' }) as HTMLTextAreaElement;
+  fireEvent.click(screen.getByRole('button', { name: 'Reset Keep-going Prompt' }));
+  expect(field.value).toBe(defaults.keepGoingPrompt);
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the reset of Keep-going Prompt' }));
+  expect(field.value).toBe('Finish the made-up work.');
+
+  field.focus();
+  fireEvent.keyDown(field, { code: 'Escape', key: 'Escape' });
+  expect([document.activeElement === field, onBack.mock.calls.length]).toEqual([false, 0]);
+  fireEvent.keyDown(screen.getByTestId('page'), { code: 'Escape', key: 'Escape' });
+  expect(onBack).toHaveBeenCalledTimes(1);
 });

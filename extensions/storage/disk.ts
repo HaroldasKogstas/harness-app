@@ -93,6 +93,7 @@ function drop(tree: Tree, dir: string): void {
 }
 
 const defaultWatch: Watch = (folder, onChange) => {
+  if (!fs.existsSync(folder)) return () => {};
   const watcher = fs.watch(folder, { recursive: true }, (_event, file) => onChange(file === null ? null : path.join(folder, file.toString())));
   watcher.on('error', () => onChange(null));
   return () => watcher.close();
@@ -118,10 +119,11 @@ export function createDiskUse(options: DiskOptions): DiskUse {
   let walking = 0;
   let sessionsRead: Promise<void> | null = null;
 
-  const later = (work: () => Promise<void>): Promise<void> => {
-    walking += 1;
+  const later = (work: () => Promise<void>, quiet = false): Promise<void> => {
+    const count = quiet ? 0 : 1;
+    walking += count;
     const next = queue.then(work).finally(() => {
-      walking -= 1;
+      walking -= count;
       options.changed();
     });
     queue = next.catch(() => {});
@@ -262,13 +264,13 @@ export function createDiskUse(options: DiskOptions): DiskUse {
   async function lastWalk(): Promise<number | null> {
     const rows = await options.store.all<{ path: string; walked_at: number }>('SELECT path, walked_at FROM ext_storage_projects');
     const walked = new Map(rows.map((row) => [key(row.path), row.walked_at]));
-    const times = options.projects().filter((project) => fs.existsSync(project.path)).map((project) => walked.get(key(project.path)) ?? null);
-    return times.length === 0 || times.includes(null) ? null : Math.min(...(times as number[]));
+    const times = options.projects().filter((project) => fs.existsSync(project.path)).flatMap((project) => walked.get(key(project.path)) ?? []);
+    return times.length === 0 ? null : Math.min(...times);
   }
 
   const refresh = (): Promise<void> =>
     later(async () => {
-      for (const project of options.projects()) await walkProject(project.path, false);
+      for (const project of options.projects()) await walkProject(project.path, false).catch(() => {});
     });
 
   return {
@@ -377,7 +379,7 @@ export function createDiskUse(options: DiskOptions): DiskUse {
       current.close();
       watchers.delete(key(project));
       if (current.overflow) void walkAgain(project);
-      else if (current.dirs.size > 0) void later(() => measure(project, current.dirs));
+      else if (current.dirs.size > 0) void later(() => measure(project, current.dirs), true).catch(() => {});
     },
     async turnEnded(project) {
       const current = watchers.get(key(project));
@@ -388,7 +390,7 @@ export function createDiskUse(options: DiskOptions): DiskUse {
       if (current === undefined || current.dirs.size === 0) return;
       const dirs = [...current.dirs];
       current.dirs.clear();
-      await later(() => measure(project, dirs));
+      await later(() => measure(project, dirs), true);
     },
     idle: async () => {
       await lane;

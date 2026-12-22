@@ -37,6 +37,12 @@ function read(request: GitRead): Promise<GitReadResult> {
   });
 }
 
+function readBytes(request: GitRead): Promise<{ ok: true; bytes: Buffer } | { ok: false }> {
+  return new Promise((resolve) => {
+    execFile('git', [...quiet, ...request.args], { cwd: request.folder, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => resolve(error === null ? { ok: true, bytes: stdout } : { ok: false }));
+  });
+}
+
 beforeAll(() => {
   root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-commit-')));
   repo = path.join(root, 'repo');
@@ -65,13 +71,13 @@ beforeAll(() => {
   expect(fs.existsSync(marker)).toBe(true);
   fs.rmSync(marker);
   fs.writeFileSync(path.join(repo, 'art.png'), 'changed real bytes\0');
-  const repos = { read, blobUrl: (blob: object) => `/git-blob?${new URLSearchParams(blob as Record<string, string>).toString()}` };
+  const repos = { read, readBytes, blobUrl: (blob: object) => `/git-blob?${new URLSearchParams(blob as Record<string, string>).toString()}` };
   commit = createCommit({ api: { core: { repos } }, repos: { pathOf: () => repo } } as unknown as GitServer);
 });
 
-afterAll(() => {
+afterAll(async () => {
   process.env.PATH = savedPath;
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await fs.promises.rm(root, { recursive: true, force: true });
 });
 
 test('each read of an LFS file reads the pointer and the LFS store, and no git-lfs process starts', async () => {
@@ -94,6 +100,34 @@ test('each read of an LFS file reads the pointer and the LFS store, and no git-l
   expect(fs.existsSync(marker)).toBe(false);
 });
 
+test('a diff shows a last line with no line end, line ends, text that is not UTF-8, and no whole file for a change of white space; a saved version keeps its bytes', async () => {
+  const work = path.join(root, 'ends');
+  fs.mkdirSync(work);
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig'), GIT_TERMINAL_PROMPT: '0' };
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: work, env, encoding: 'utf8', windowsHide: true });
+  const ansi = Buffer.from('caf\xe9 one\n', 'latin1');
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(work, 'end.txt'), 'one\ntwo');
+  fs.writeFileSync(path.join(work, 'crlf.txt'), 'one\r\ntwo\r\n');
+  fs.writeFileSync(path.join(work, 'ansi.txt'), ansi);
+  fs.writeFileSync(path.join(work, 'space.txt'), 'a b\nc\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'Base');
+  fs.writeFileSync(path.join(work, 'end.txt'), 'one\ntwo\n');
+  fs.writeFileSync(path.join(work, 'crlf.txt'), 'one\ntwo\r\n');
+  fs.writeFileSync(path.join(work, 'ansi.txt'), Buffer.from('caf\xe9 two\n', 'latin1'));
+  fs.writeFileSync(path.join(work, 'space.txt'), 'a  b\nc\n');
+  const { actions } = createCommit({ api: { core: { repos: { read, readBytes, blobUrl: () => '' } } }, repos: { pathOf: () => work } } as unknown as GitServer);
+  const diff = async (file: string, ignoreWhitespace = false) => (await actions.fileDiff({ repo: work, spec: { kind: 'worktree' }, path: file, context: 3, ignoreWhitespace, entire: false })).hunks.flatMap((hunk) => hunk.lines);
+  expect(await diff('end.txt')).toEqual([' one', '-two', '\\ No newline at end of file', '+two']);
+  expect(await diff('crlf.txt')).toEqual(['-one\r', '+one', ' two\r']);
+  expect(await diff('ansi.txt')).toEqual(['-caf\u00e9 one', '+caf\u00e9 two']);
+  expect(await diff('space.txt', true)).toEqual([]);
+  const target = path.join(root, 'ansi-saved.txt');
+  await actions.saveFile({ repo: work, rev: 'HEAD', path: 'ansi.txt', to: target });
+  expect(fs.readFileSync(target)).toEqual(ansi);
+});
+
 test('a saved version of a text file larger than the default output limit of a git read is whole', async () => {
   const big = path.join(root, 'big');
   fs.mkdirSync(big);
@@ -110,7 +144,7 @@ test('a saved version of a text file larger than the default output limit of a g
     const at = request.cutAt ?? blobLimit;
     return result.ok && result.stdout.length > at ? { ok: true, stdout: result.stdout.slice(0, at), cut: true } : result;
   };
-  const saver = createCommit({ api: { core: { repos: { read: cutRead } } }, repos: { pathOf: () => big } } as unknown as GitServer);
+  const saver = createCommit({ api: { core: { repos: { read: cutRead, readBytes } } }, repos: { pathOf: () => big } } as unknown as GitServer);
   const target = path.join(root, 'scene.unity');
   expect(await saver.actions.saveFile({ repo: big, rev: 'HEAD', path: 'scene.unity', to: target })).toEqual({ path: target, error: null });
   expect(fs.statSync(target).size).toBe(text.length);

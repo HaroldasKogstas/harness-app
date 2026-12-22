@@ -24,7 +24,7 @@ beforeAll(() => {
   compileHelper(path.join(import.meta.dirname, '..', '..', 'server', 'src', 'registry', 'processes.cs'), helper);
 });
 
-afterAll(() => fs.rmSync(helperDir, { recursive: true, force: true }));
+afterAll(() => fs.promises.rm(helperDir, { recursive: true, force: true }));
 
 beforeEach(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-terminals-'));
@@ -40,8 +40,17 @@ beforeEach(async () => {
 afterEach(async () => {
   await host?.close();
   host = undefined;
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 type Client = { send(message: PipeMessage): void; next(kind: PipeMessage['__host']): Promise<PipeMessage>; output(): string; untilOutput(text: string): Promise<void>; close(): Promise<void> };
 
@@ -67,7 +76,7 @@ function connect(): Promise<Client> {
       socket.write(hostLine({ __host: 'hello', token: fs.readFileSync(config.tokenFile, 'utf8').trim() }));
       const when = <T,>(check: () => T | undefined): Promise<T> =>
         new Promise((done, fail) => {
-          const timer = setTimeout(() => fail(new Error(`timed out; output so far:\n${output}`)), 10_000);
+          const timer = setTimeout(() => fail(new Error(`timed out; output so far:\n${output}`)), 30_000);
           const listener = (): void => {
             const found = check();
             if (found === undefined) return;
@@ -232,6 +241,21 @@ describe('Terminals of the Session host', () => {
     });
   }
 
+  test('no console host of Windows stays after its shell ends by itself or after a stop', async () => {
+    const consoles = (): number => parseProcesses(execFileSync(helper, { encoding: 'utf8', windowsHide: true })).filter((fact) => fact.parent === process.pid && fact.name.toLowerCase() === 'conhost.exe').length;
+    const before = consoles();
+    for (const id of ['t1', 't2', 't3', 't4']) {
+      const client = await connect();
+      startShell(client, id);
+      await client.next('terminal-started');
+      await client.untilOutput('PS ');
+      client.send(id < 't3' ? { __host: 'terminal-input', data: 'exit\r' } : { __host: 'kill' });
+      await client.next('terminal-exit');
+    }
+
+    await expect.poll(consoles, { timeout: 8000 }).toBe(before);
+  });
+
   test('a spawn with a command line passes it to the shell as it is', async () => {
     const client = await connect();
     client.send({ __host: 'spawn-terminal', terminal: 't1', session: 's1', command: systemTool('cmd.exe'), args: [], commandLine: '/s /k "echo made-up "line" & exit 4"', cwd: tmp, cols: 100, rows: 30, env: {} });
@@ -260,6 +284,46 @@ describe('Terminals of the Session host', () => {
     running.send({ __host: 'kill' });
     await running.next('terminal-exit');
     expect(await list()).toEqual([]);
+  });
+
+  test('a program that ignores the close of its Terminal ends soon after it, the shell of another Terminal goes on, and a Quit waits for each of them', async () => {
+    const stubborn = async (id: string): Promise<{ client: Client; pid: number }> => {
+      const client = await connect();
+      startShell(client, id, process.execPath, ['-e', "process.on('SIGHUP', () => {}); console.log('re' + 'ady'); setInterval(() => {}, 1000)"]);
+      const started = await client.next('terminal-started');
+      await client.untilOutput('ready');
+      return { client, pid: started.__host === 'terminal-started' ? started.pid : 0 };
+    };
+    const [first, second, third] = [await stubborn('t1'), await stubborn('t2'), await connect()];
+    startShell(third, 't3');
+    const shell = await third.next('terminal-started');
+    first.client.send({ __host: 'kill' });
+    await expect.poll(() => alive(first.pid), { timeout: 30_000 }).toBe(false);
+    const others = [second.pid, shell.__host === 'terminal-started' ? shell.pid : 0];
+    expect(others.map(alive)).toEqual([true, true]);
+    await host?.close();
+    expect(others.map(alive)).toEqual([false, false]);
+  });
+
+  test('a Quit while a second Git Bash starts in each Terminal leaves no shell and no console host, because a program that joins the console after its close never hears of the close', async () => {
+    const consoles = (): number => parseProcesses(execFileSync(helper, { encoding: 'utf8', windowsHide: true })).filter((fact) => fact.parent === process.pid && fact.name.toLowerCase() === 'conhost.exe').length;
+    const before = consoles();
+    const bash = path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe');
+    await Promise.all(
+      Array.from({ length: 8 }, async (_, index) => {
+        const client = await connect();
+        startShell(client, `t${index}`, bash, ['--login', '-i', '-c', 'echo first-$((1+1)); exec bash --login -i']);
+        await client.untilOutput('first-2');
+      }),
+    );
+    await host?.close();
+    expect(consoles()).toBe(before);
+  });
+
+  test('a Terminal whose folder is gone gives the reason, not only an exit code of Windows', async () => {
+    const client = await connect();
+    client.send({ __host: 'spawn-terminal', terminal: 't1', session: 's1', command: systemTool('cmd.exe'), args: [], cwd: path.join(tmp, 'gone'), env: {}, cols: 80, rows: 24 });
+    expect(await client.next('terminal-refused')).toMatchObject({ reason: expect.stringContaining('is not there') });
   });
 
   test('refuses a second Terminal with the same ID and an attach to a Terminal that does not exist', async () => {

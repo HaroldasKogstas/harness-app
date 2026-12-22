@@ -8,8 +8,8 @@ const folded = new Map<string, boolean>();
 
 const tightHeight = 360;
 
-function StateIcon({ status }: { status: string }) {
-  if (status === 'in_progress') return <Spinner />;
+function StateIcon({ status, running }: { status: string; running: boolean }) {
+  if (status === 'in_progress') return running ? <Spinner /> : <span aria-hidden="true" data-testid="task-still" className="grid size-3.5 flex-none place-items-center"><i className="size-2 rounded-full bg-acc" /></span>;
   if (status === 'completed')
     return (
       <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5 flex-none text-faint">
@@ -83,7 +83,7 @@ export function TaskList({ sessionId, tasks, running, docked = false }: { sessio
               title={`${states[task.status] ?? 'Pending'}: ${task.subject}`}
               className={`flex h-6 min-w-0 items-center gap-2.5 px-3 text-[12.5px] ${task === now ? 'bg-tint text-text' : task.status === 'completed' ? 'text-faint' : 'text-muted'}`}
             >
-              <StateIcon status={task.status} />
+              <StateIcon status={task.status} running={running} />
               <span className="min-w-0 flex-1 truncate">{oneLine(task.subject)}</span>
             </li>
           ))}

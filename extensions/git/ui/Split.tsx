@@ -71,7 +71,7 @@ export function Split({
   const restStyle: CSSProperties = shown === null && pane.initial === null ? { flex: '1 1 0', [least]: pane.restLeast } : { flex: '1 1 0' };
   const size = shown ?? natural ?? 0;
   const place: CSSProperties = { [row ? (firstSized ? 'left' : 'right') : firstSized ? 'top' : 'bottom']: size };
-  const paneClass = 'flex min-h-0 min-w-0 flex-col overflow-hidden';
+  const paneClass = 'flex min-h-0 min-w-0 flex-col overflow-clip';
   const line = divider ? (row ? 'border-r border-line' : 'border-b border-line') : '';
   return (
     <div ref={box} className={`relative flex min-h-0 min-w-0 ${row ? 'flex-row' : 'flex-col'} ${className}`}>

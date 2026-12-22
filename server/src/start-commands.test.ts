@@ -49,8 +49,8 @@ beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-start-'));
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 test('the Start command runs through the Default shell of the Terminals, as one command line', () => {
@@ -67,7 +67,7 @@ test('the example Start command of a Unity worktree runs its script in the Sessi
   const code = await new Promise<number | null>((resolve) => spawn(line.command, line.args, { cwd: tmp, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).once('exit', resolve));
   expect(code).toBe(0);
   expect(fs.readFileSync(path.join(tmp, 'ran.txt'), 'utf8').trim()).toBe(`${fs.realpathSync(tmp)}|True`);
-}, 30_000);
+});
 
 test('exit code 0 starts the Session; the page shows the running state with the tail of the output first', async () => {
   const fake = fakeRunner();

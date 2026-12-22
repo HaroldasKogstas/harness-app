@@ -198,14 +198,13 @@ test('the focus starts at the row of the active Tab\'s Session; Up and Down move
   expect(onLeave).toHaveBeenCalled();
 });
 
-test('Home, End, Page Up, and Page Down move the selection; the selected row and the row of the active Tab scroll into view; a cut name shows its full text on hover', () => {
+test('Home, End, Page Up, and Page Down move the selection; the selected row scrolls into view; a cut name shows its full text on hover', () => {
   const shown = vi.fn();
   Element.prototype.scrollIntoView = shown;
   try {
     renderSidebar();
     const list = screen.getByTestId('sidebar-list');
     const scrolledTo = (): string | null | undefined => (shown.mock.contexts.at(-1) as Element | undefined)?.getAttribute('data-session');
-    expect(scrolledTo()).toBe('a2');
     fireEvent.focus(list);
     const selected = () => screen.getAllByRole('option').find((row) => row.getAttribute('aria-selected') === 'true')?.getAttribute('data-session');
     const [first, second] = screen.getAllByRole('option').map((row) => row.getAttribute('data-session'));
@@ -219,7 +218,7 @@ test('Home, End, Page Up, and Page Down move the selection; the selected row and
     expect(selected()).toBe(second);
     fireEvent.keyDown(list, { code: 'PageUp' });
     expect(selected()).toBe(first);
-    expect(screen.getByText('Chat view mockups').getAttribute('title')).toBe('Chat view mockups');
+    expect(screen.getByText('Chat view mockups').getAttribute('title')).toBe('Chat view mockups\nCLI');
   } finally {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   }
@@ -303,6 +302,11 @@ test('None is one flat list with all rows and the Project Flair, sorted by the S
   expect(within(rows[0] as HTMLElement).getByTestId('flair-project').textContent).toBe('Harness');
 });
 
+test('the By Device grouping shows the Project Flair, as None does', () => {
+  renderSidebar({ sessions: [session('a1', 'Harness', 'Fix the build', 5)], view: view({ grouping: 'device' }) });
+  expect(screen.getByTestId('flair-project').textContent).toBe('Harness');
+});
+
 test('Sessions per Project sets the count of rows, and All shows every row', () => {
   renderSidebar({ view: view({ sessionsPerProject: 2 }), states: {}, held: new Map() });
   expect(rowNames('motor')).toEqual(['Motor task 0', 'Motor task 1']);
@@ -370,9 +374,9 @@ test('the Pinned Module shows only while a Session is pinned, and pinned and uni
   expect(regionNames()).not.toContain('Pinned');
 });
 
-test('unimportant Sessions sink into a dimmed fold at the end of their Project, which opens by itself while one of them is live, and a click opens it', () => {
+test('unimportant Sessions sink into a dimmed fold at the end of their Project, a closed fold still shows a live one, and a click opens it', () => {
   const { onProjectView } = renderSidebar({ states: {}, held: new Map(), marks: marked({ m11: { pinned: false, unimportant: true, archived: false }, m10: { pinned: false, unimportant: true, archived: false } }) });
-  const fold = within(project('motor')).getByRole('button', { name: '2 unimportant' });
+  const fold = within(project('motor')).getByRole('button', { name: '▸ 2 unimportant' });
   expect(fold.getAttribute('aria-expanded')).toBe('false');
   expect(rowNames('motor')).not.toContain('Motor task 11');
   fireEvent.click(fold);
@@ -416,13 +420,13 @@ test('an archived Session leaves the Sidebar, and Show archived lists it in the 
 
 test('in the None grouping, the unimportant rows sink to the end of the list in one fold', () => {
   renderSidebar({ states: {}, held: new Map(), view: view({ grouping: 'none' }), marks: marked({ a1: { pinned: false, unimportant: true, archived: false } }) });
-  expect(within(project('All Sessions')).getByRole('button', { name: '1 unimportant' })).toBeTruthy();
+  expect(within(project('All Sessions')).getByRole('button', { name: '▸ 1 unimportant' })).toBeTruthy();
   expect(rowNames('All Sessions')).not.toContain('Chat view mockups');
 });
 
 test('the fold of the None grouping keeps its own state, apart from the No Project Module', () => {
   const { onProjectView } = renderSidebar({ states: {}, held: new Map(), view: view({ grouping: 'none' }), projectViews: { '': { collapsed: false, more: false, fold: true } }, marks: marked({ a1: { pinned: false, unimportant: true, archived: false } }) });
-  const fold = within(project('All Sessions')).getByRole('button', { name: '1 unimportant' });
+  const fold = within(project('All Sessions')).getByRole('button', { name: '▸ 1 unimportant' });
   expect(fold.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(fold);
   expect(onProjectView).toHaveBeenCalledTimes(1);
@@ -453,8 +457,8 @@ test('Forks, Forks of Forks, and child Sessions fold under their source one leve
   expect(within(project('Harness')).getAllByTestId('nest-arrow')).toHaveLength(3);
 });
 
-test('the nested fold opens by itself while a nested Session is Unread or in a Tab', () => {
-  const sessions = [session('a1', 'Harness', 'Source', 50), fork('f1', 'a1', 'Harness', 'Unread fork', 40)];
+test('a closed nested fold shows only its Sessions that are Unread or in a Tab', () => {
+  const sessions = [session('a1', 'Harness', 'Source', 50), fork('f1', 'a1', 'Harness', 'Unread fork', 40), fork('f2', 'a1', 'Harness', 'Idle fork', 45)];
   renderSidebar({ sessions, states: { f1: { ...idle, turnEnd: 1, unread: true } }, held: new Map() });
   expect(rowNames('Harness')).toEqual(['Source', 'Unread fork']);
   cleanup();
@@ -504,7 +508,7 @@ test('a change of one Session or of its state renders only its row, also when th
 test('the hover of a row name shows the longer text of a short name, else the name', () => {
   renderSidebar({ sessions: [{ ...session('a1', 'Harness', 'Make the beam…', 5), longName: '/grill-with-docs Make the beam brighter and wider' }, session('a2', 'Harness', 'Fix the build', 120)] });
   const names = within(project('Harness')).getAllByTestId('row-name');
-  expect(names.map((name) => name.getAttribute('title'))).toEqual(['/grill-with-docs Make the beam brighter and wider', 'Fix the build']);
+  expect(names.map((name) => name.getAttribute('title')?.split('\n')[0])).toEqual(['/grill-with-docs Make the beam brighter and wider', 'Fix the build']);
 });
 
 test('while the Session list fills, the Sidebar shows a wait above the Sessions that it already has', async () => {
@@ -531,15 +535,15 @@ test('the state filter lists only active or unread Sessions, keeps the open Sess
   rerender(tree('m0', { ...props.states, m0: idle }, { filterUnread: true }));
   expect(shown()).toEqual(['Motor task 0']);
   rerender(tree('m1', { ...props.states, m0: idle }, { filterUnread: true }));
-  expect(screen.getByTestId('filter-empty').textContent).toBe('No unread Session matches the filter.');
+  expect(screen.getByTestId('filter-empty').textContent).toBe('No Session is unread now. The funnel button turns this filter off.');
   rerender(tree('m1', { ...props.states, m0: idle }, { filterActive: true, filterUnread: true }));
   expect(shown()).toEqual(['Chat view mockups', 'Fix the build', 'Motor task 3']);
 });
 
-test('a row of a Session that is open elsewhere shows a lock, and its hover says App or CLI', () => {
+test('a row of a Session that is open elsewhere shows a lock, and its hover says where it is open', () => {
   renderSidebar({ elsewhere: { a1: { program: 'cli', status: 'idle', waitingFor: null }, a2: { program: 'app', status: 'busy', waitingFor: null } } });
   const lockOf = (name: string) => within(screen.getByRole('option', { name: new RegExp(name) })).queryByTestId('lock-icon');
-  expect(lockOf('Chat view mockups')?.getAttribute('title')).toBe('CLI');
-  expect(lockOf('Fix the build')?.getAttribute('title')).toBe('App');
+  expect(lockOf('Chat view mockups')?.getAttribute('title')).toBe('Open in a CLI');
+  expect(lockOf('Fix the build')?.getAttribute('title')).toBe('Open in the Claude app');
   expect(lockOf('Old work')).toBeNull();
 });

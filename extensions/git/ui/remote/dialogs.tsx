@@ -64,7 +64,7 @@ export function FetchDialog({ api, repo, remote: asked, onClose }: { api: GitUi;
   );
 }
 
-export function PullDialog({ api, repo, branch: asked, onClose }: { api: GitUi; repo: string; branch: string | null; onClose(): void }) {
+export function PullDialog({ api, repo, branch: asked, onDone, onClose }: { api: GitUi; repo: string; branch: string | null; onDone(): void; onClose(): void }) {
   const facts = useRemoteFacts(api, repo);
   const options = remoteOptions(facts);
   const current = currentBranchOf(facts);
@@ -99,6 +99,7 @@ export function PullDialog({ api, repo, branch: asked, onClose }: { api: GitUi; 
         const answer = await api.call('pull', { repo, remote, branch, rebase: into === null && rebase, stash: into === null && stash, into });
         return answer.operation.failure === 'conflict' ? null : answer;
       }}
+      onDone={(operation) => into === null && operation !== null && onDone()}
       onClose={onClose}
     >
       <Field label="Remote branch">
@@ -296,7 +297,7 @@ export function PushDialog({ api, repo, branches: asked, upTo, onClose }: { api:
         <ul className="flex flex-col gap-0.5 text-[12px] text-muted">
           {plan.rows.map((row) => (
             <li key={`${row.local}:${row.remote}/${row.name}`} className="truncate font-mono">
-              {row.local} → {row.remote}/{row.name}: {row.exists ? (row.ahead === 0 && row.behind === 0 ? 'up to date' : [row.ahead > 0 && `${plural(row.ahead, 'commit')} to push`, row.behind > 0 && `${plural(row.behind, 'commit')} only on the remote`].filter(Boolean).join(', ')) : `a new branch, ${plural(row.ahead, 'commit')} not on a remote`}
+              {row.local} → {row.remote}/{row.name}: {row.exists ? (row.ahead === 0 && row.behind === 0 ? 'up to date' : [row.ahead > 0 && `${plural(row.ahead, 'commit')} to push`, row.behind > 0 && `${plural(row.behind, 'commit')} only on the remote`].filter(Boolean).join(', ')) : row.ahead === 0 ? 'a new branch' : `a new branch, ${plural(row.ahead, 'commit')} not on a remote`}
             </li>
           ))}
         </ul>

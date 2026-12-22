@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inflateSync } from 'node:zlib';
 import { compareTextLoose, parseGitDiff, type GitBlob, type GitReadKind, type z } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import { repoPathProblem, saveTargetProblem, type BlobRef, type ChangedFile, type CommitDetails, type DiffSpec, type FileDiff, type GitPart, type RefLabel, type TreeEntry } from '../shared.ts';
@@ -66,43 +65,6 @@ export function parseRaw(output: string, untracked = ''): Changed[] {
   return files;
 }
 
-const base85 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~';
-const base85Value = new Map([...base85].map((char, index) => [char, index]));
-
-function decodeBase85Line(line: string): Buffer {
-  const first = line.charCodeAt(0);
-  const length = first <= 90 ? first - 64 : first - 96 + 26;
-  const out = Buffer.alloc(Math.ceil(length / 4) * 4);
-  for (let at = 1, to = 0; at < line.length; at += 5, to += 4) {
-    let value = 0;
-    for (let index = 0; index < 5; index++) value = value * 85 + (base85Value.get(line[at + index] ?? '0') ?? 0);
-    out.writeUInt32BE(value >>> 0, to);
-  }
-  return out.subarray(0, length);
-}
-
-export function patchBytes(output: string): Buffer | null {
-  const lines = output.split('\n');
-  const binary = lines.indexOf('GIT binary patch');
-  if (binary !== -1) {
-    const literal = /^literal (\d+)$/.exec(lines[binary + 1] ?? '');
-    if (literal === null) return null;
-    const chunks: Buffer[] = [];
-    for (let at = binary + 2; at < lines.length && lines[at] !== ''; at++) chunks.push(decodeBase85Line(lines[at] as string));
-    const bytes = inflateSync(Buffer.concat(chunks));
-    return bytes.length === Number(literal[1]) ? bytes : null;
-  }
-  if (!lines.some((line) => line.startsWith('diff --git '))) return null;
-  const hunk = lines.findIndex((line) => line.startsWith('@@ '));
-  if (hunk === -1) return Buffer.alloc(0);
-  let text = '';
-  for (const line of lines.slice(hunk + 1)) {
-    if (line.startsWith('+')) text += `${line.slice(1)}\n`;
-    else if (line.startsWith('\\')) text = text.slice(0, -1);
-  }
-  return Buffer.from(text, 'utf8');
-}
-
 function zone(stamp: string): string {
   const raw = stamp.trim().split(' ').at(-1) ?? '';
   return /^[+-]\d{4}$/.test(raw) ? `${raw.slice(0, 3)}:${raw.slice(3)}` : raw;
@@ -121,7 +83,28 @@ export function parseDecorations(text: string): Label[] {
   return labels;
 }
 
-const textOf = (bytes: Buffer): { text: string | null; binary: boolean } => (bytes.subarray(0, 8000).includes(0) ? { text: null, binary: true } : { text: bytes.toString('utf8'), binary: false });
+const notText = '\ufffd';
+const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const western = new TextDecoder('windows-1252');
+
+export function decodeText(bytes: Buffer): string {
+  const text = bytes.toString('utf8');
+  if (!text.includes(notText)) return text;
+  const parts: string[] = [];
+  for (let at = 0; at < bytes.length; ) {
+    const end = bytes.indexOf(10, at);
+    const line = bytes.subarray(at, end === -1 ? bytes.length : end + 1);
+    try {
+      parts.push(strict.decode(line));
+    } catch {
+      parts.push(western.decode(line));
+    }
+    at += line.length;
+  }
+  return parts.join('');
+}
+
+const textOf = (bytes: Buffer): { text: string | null; binary: boolean } => (bytes.subarray(0, 8000).includes(0) ? { text: null, binary: true } : { text: decodeText(bytes), binary: false });
 
 function revArg(rev: string): string {
   if (rev.startsWith('-') || rev.trim() === '') throw new Error(`"${rev}" is not a commit.`);
@@ -158,6 +141,18 @@ export function createCommit(git: GitServer): CommitPart {
     const result = await git.api.core.repos.read({ folder: folderOf(repo), args, kind, wait: 'user', ...extra });
     if (!result.ok) throw new Error(result.stderr.trim() === '' ? `git ${args[0]} failed: ${result.reason}.` : result.stderr.trim());
     return result;
+  }
+
+  async function readBytes(repo: string, args: string[], kind: GitReadKind): Promise<Buffer | null> {
+    const result = await git.api.core.repos.readBytes({ folder: folderOf(repo), args, kind, wait: 'user' });
+    return result.ok ? result.bytes : null;
+  }
+
+  async function readText(repo: string, args: string[], kind: GitReadKind, extra: { cutAt?: number } = {}) {
+    const result = await read(repo, args, kind, extra);
+    if (result.cut || !result.stdout.includes(notText)) return result;
+    const bytes = await readBytes(repo, args, kind);
+    return bytes === null ? result : { ...result, stdout: decodeText(bytes) };
   }
 
   async function tryRead(repo: string, args: string[], kind: GitReadKind, extra: { input?: string; cutAt?: number } = {}): Promise<string | null> {
@@ -244,6 +239,7 @@ export function createCommit(git: GitServer): CommitPart {
   async function untrackedDiff(repo: string, file: string): Promise<Diff> {
     const full = path.join(folderOf(repo), ...repoPath(file).split('/'));
     const stat = await fs.promises.stat(full);
+    if (stat.isDirectory()) throw new Error('This folder is a repository of its own. Open it as a Repo to see its changes.');
     const blob: Blob = { url: blobUrl(repo, { file }), size: stat.size, lfs: null };
     const base = { added: 0, removed: 0, cut: false, old: null, new: blob, mode: null, language: languageOf(file), stamp: `untracked:${stat.mtimeMs}:${stat.size}` };
     if (isImage(file)) return { ...base, kind: 'image', hunks: [] };
@@ -252,10 +248,12 @@ export function createCommit(git: GitServer): CommitPart {
     await handle.read(bytes, 0, bytes.length, 0).finally(() => handle.close());
     const { text } = textOf(bytes);
     if (text === null) return { ...base, kind: 'binary', hunks: [] };
+    const cut = stat.size > diffCut;
     const lines = text.split('\n');
-    if (lines.at(-1) === '') lines.pop();
-    const hunks = lines.length === 0 ? [] : [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length, lines: lines.map((line) => `+${line.replace(/\r$/, '')}`) }];
-    return { ...base, kind: 'text', hunks, added: lines.length, cut: stat.size > diffCut };
+    const ended = lines.at(-1) === '';
+    if (ended) lines.pop();
+    const hunks = lines.length === 0 ? [] : [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length, lines: [...lines.map((line) => `+${line}`), ...(ended || cut ? [] : ['\\ No newline at end of file'])] }];
+    return { ...base, kind: 'text', hunks, added: lines.length, cut };
   }
 
   async function fileDiff(input: { repo: string; spec: Spec; path: string; oldPath?: string | undefined; context: number; ignoreWhitespace: boolean; entire: boolean }): Promise<Diff> {
@@ -272,7 +270,7 @@ export function createCommit(git: GitServer): CommitPart {
             : spec.kind === 'worktree'
               ? ['diff']
               : ['diff', revArg(spec.sha)];
-    let result = await read(repo, [...command, ...options, ...pathspecs], 'diff', { cutAt: diffCut });
+    let result = await readText(repo, [...command, ...options, ...pathspecs], 'diff', { cutAt: diffCut });
     let side = sides(spec);
     if (result.stdout === '' && spec.kind === 'stash') {
       const untracked = await tryRead(repo, ['diff', emptyTree, `${revArg(spec.sha)}^3`, ...options, ...pathspecs], 'diff', { cutAt: diffCut });
@@ -281,9 +279,9 @@ export function createCommit(git: GitServer): CommitPart {
         side = { old: null, now: `${spec.sha}^3` };
       }
     }
-    if (result.stdout === '' && (spec.kind === 'worktree' || spec.kind === 'commit-to-worktree')) return untrackedDiff(repo, file);
+    if (result.stdout === '' && (spec.kind === 'worktree' || spec.kind === 'commit-to-worktree') && (await tryRead(repo, ['ls-files', '-z', '--', literal(file)], 'status')) === '') return untrackedDiff(repo, file);
     const section = sectionOf(result.stdout, file);
-    const parsed = section === null ? undefined : parseGitDiff(section.body, '')[0];
+    const parsed = section === null ? undefined : parseGitDiff(section.body, '', true)[0];
     const header = section?.header ?? [];
     const index = header.map((line) => /^index ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(line)).find((match) => match !== null);
     const [oldId, newId] = [index?.[1] ?? '', index?.[2] ?? ''];
@@ -400,7 +398,7 @@ export function createCommit(git: GitServer): CommitPart {
       return { ...textOf(bytes), size: pointer.size, large: false, blob, language };
     }
     if (size > largeText && !force) return { text: null, size, binary: false, large: true, blob: plain, language };
-    const text = small ?? (await read(repo, ['cat-file', 'blob', name], 'blob', { cutAt: 64 * 1024 * 1024 })).stdout;
+    const text = small !== null && !small.includes(notText) ? small : (await readText(repo, ['cat-file', 'blob', name], 'blob', { cutAt: 64 * 1024 * 1024 })).stdout;
     const binary = text.slice(0, 8000).includes('\0');
     return { text: binary ? null : text, size, binary, large: false, blob: plain, language };
   }
@@ -414,10 +412,7 @@ export function createCommit(git: GitServer): CommitPart {
       if (!fs.existsSync(object)) throw new Error('The Git LFS object of this file is not on this PC.');
       return fs.promises.readFile(object);
     }
-    const args = rev === ':' ? ['diff', '--cached', emptyTree] : ['diff', emptyTree, revArg(rev)];
-    const out = await read(repo, [...args, '--binary', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--', literal(file)], 'blob', { cutAt: 2 * size + 64 * 1024 });
-    if (out.cut) throw new Error(`${file} is too large to save.`);
-    const bytes = patchBytes(out.stdout);
+    const bytes = await readBytes(repo, ['cat-file', 'blob', name], 'blob');
     if (bytes === null) throw new Error(`git gave no content for ${file}.`);
     return bytes;
   }

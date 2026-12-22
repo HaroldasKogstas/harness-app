@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { scrollBars, type ScrollBar } from './scroll-bars.ts';
 
 export type RailDir = 'row' | 'column';
 
-export type RailSplit = { dir: RailDir; items: RailNode[]; sizes: Array<number | null> };
+export type RailSplit = { dir: RailDir; items: RailNode[]; sizes: Array<number | null>; bar?: ScrollBar | undefined };
 
 export type RailNode = string | RailSplit;
 
@@ -11,7 +12,7 @@ export type RailSide = 'left' | 'right' | 'top' | 'bottom';
 export type RailDrop = { id: string; side: RailSide } | { edge: RailSide };
 
 export const RailTree: z.ZodType<RailNode> = z.lazy(() =>
-  z.union([z.string().min(1), z.object({ dir: z.enum(['row', 'column']), items: z.array(RailTree), sizes: z.array(z.number().positive().nullable()) })]),
+  z.union([z.string().min(1), z.object({ dir: z.enum(['row', 'column']), items: z.array(RailTree), sizes: z.array(z.number().positive().nullable()), bar: z.enum(scrollBars).optional() })]),
 );
 
 export const isSplit = (node: RailNode): node is RailSplit => typeof node !== 'string';
@@ -27,6 +28,16 @@ export function leavesOf(node: RailNode | null): string[] {
   return isSplit(node) ? node.items.flatMap(leavesOf) : [node];
 }
 
+const holds = (node: RailNode, id: string): boolean => node === id || (isSplit(node) && node.dir === 'column' && node.items.length === 1 && node.items[0] === id);
+
+const barred = (node: RailSplit, bar: ScrollBar | undefined): RailSplit => ({ dir: node.dir, items: node.items, sizes: node.sizes, ...(bar === undefined ? {} : { bar }) });
+
+function withBar(node: RailNode, bar: ScrollBar | undefined): RailNode {
+  if (bar === undefined) return node;
+  if (!isSplit(node)) return { dir: 'column', items: [node], sizes: [null], bar };
+  return node.dir === 'row' ? { ...node, items: node.items.map((item) => withBar(item, bar)) } : barred(node, node.bar ?? bar);
+}
+
 function tidyIn(node: RailNode, seen: Set<string>): RailNode | null {
   if (!isSplit(node)) {
     if (seen.has(node)) return null;
@@ -34,18 +45,20 @@ function tidyIn(node: RailNode, seen: Set<string>): RailNode | null {
     return node;
   }
   const kids: Array<{ node: RailNode; size: number | null }> = [];
+  let bar = node.dir === 'column' ? node.bar : undefined;
   node.items.forEach((item, index) => {
     const kid = tidyIn(item, seen);
     const size = node.sizes[index] ?? null;
     if (kid === null) return;
     if (isSplit(kid) && kid.dir === node.dir) {
+      bar ??= kid.bar;
       const total = kid.items.reduce((sum, _, at) => sum + weight(kid.sizes[at]), 0);
       kid.items.forEach((inner, at) => kids.push({ node: inner, size: node.dir === 'row' ? (weight(kid.sizes[at]) * weight(size)) / total : (kid.sizes[at] ?? null) }));
     } else kids.push({ node: kid, size });
   });
   if (kids.length === 0) return null;
-  if (kids.length === 1) return kids[0]?.node ?? null;
-  return { dir: node.dir, items: kids.map((kid) => kid.node), sizes: kids.map((kid) => (node.dir === 'column' && !isSplit(kid.node) ? null : kid.size)) };
+  if (kids.length === 1) return withBar(kids[0]?.node ?? '', bar);
+  return barred({ dir: node.dir, items: kids.map((kid) => kid.node), sizes: kids.map((kid) => (node.dir === 'column' && !isSplit(kid.node) ? null : kid.size)) }, bar);
 }
 
 export const tidy = (node: RailNode | null): RailNode | null => (node === null ? null : tidyIn(node, new Set()));
@@ -73,7 +86,8 @@ function beside(node: RailNode, target: string, id: string, side: RailSide): Rai
   const dir = dirOf(side);
   const pair = (other: RailNode): RailSplit => ({ dir, items: leading(side) ? [id, other] : [other, id], sizes: dir === 'row' ? [1, 1] : [null, null] });
   if (!isSplit(node)) return node === target ? pair(node) : node;
-  const at = node.items.indexOf(target);
+  if (dir === 'row' && holds(node, target)) return pair(node);
+  const at = node.items.findIndex((item) => (node.dir === 'row' ? holds(item, target) : item === target));
   if (at < 0) return { ...node, items: node.items.map((item) => beside(item, target, id, side)) };
   if (node.dir !== dir) return { ...node, items: node.items.map((item, index) => (index === at ? pair(item) : item)) };
   const into = leading(side) ? at : at + 1;
@@ -93,7 +107,7 @@ function atEdge(node: RailNode, id: string, side: RailSide): RailNode {
 export function placeLeaf(tree: RailNode | null, id: string, drop: RailDrop): RailNode | null {
   if ('id' in drop && drop.id === id) return tidy(tree);
   const rest = removeLeaf(tree, id);
-  if (rest === null) return id;
+  if (rest === null) return tidy(tree) ?? id;
   if ('edge' in drop) return tidy(atEdge(rest, id, drop.edge));
   if (!leavesOf(rest).includes(drop.id)) return tidy(tree);
   return tidy(beside(rest, drop.id, id, drop.side));
@@ -142,3 +156,31 @@ export function setSize(tree: RailNode, path: readonly number[], index: number, 
 }
 
 export const sideOf = (x: number, y: number): RailSide => (x < 0.25 ? 'left' : x > 0.75 ? 'right' : y < 0.5 ? 'top' : 'bottom');
+
+export const barColumns = (tree: RailNode | null): number[][] => (tree === null ? [] : isSplit(tree) && tree.dir === 'row' ? tree.items.map((_, index) => [index]) : [[]]);
+
+export function columnOf(tree: RailNode | null, id: string): number[] | null {
+  const inside = (node: RailNode, path: number[], column: number[]): number[] | null => {
+    if (!isSplit(node)) return node === id ? column : null;
+    for (const [index, item] of node.items.entries()) {
+      const at = [...path, index];
+      const found = inside(item, at, node.dir === 'row' ? at : column);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  return tree === null ? null : inside(tree, [], []);
+}
+
+export function barAt(tree: RailNode | null, path: readonly number[]): ScrollBar {
+  for (let depth = path.length; depth >= 0; depth--) {
+    const node = nodeAt(tree, path.slice(0, depth));
+    if (node !== null && isSplit(node) && node.bar !== undefined) return node.bar;
+  }
+  return 'shown';
+}
+
+export function setBar(tree: RailNode, path: readonly number[], bar: ScrollBar): RailNode | null {
+  const cleared = update(tree, path, (node) => (isSplit(node) && node.dir === 'column' ? barred(node, undefined) : node));
+  return tidy(barAt(cleared, path) === bar ? cleared : update(cleared, path, (node) => withBar(node, bar)));
+}

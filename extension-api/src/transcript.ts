@@ -46,6 +46,7 @@ export type TranscriptLine = {
   isMeta?: boolean;
   subtype?: string;
   attachmentType?: string;
+  arrival?: Readonly<{ kind: 'peer' | 'task-notification'; text: string }>;
   content?: string | readonly ContentBlock[];
   messageId?: string;
   model?: string;

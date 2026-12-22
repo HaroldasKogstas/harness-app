@@ -3,11 +3,12 @@ import type { MenuEntry, z } from '@harness/extension-api';
 import type { Refs } from '../../shared.ts';
 import type { RegionProps } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
-import { confirm, type ConfirmPlan } from '../confirm.tsx';
+import { confirmLoaded, type ConfirmPlan } from '../confirm.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { GitDialog } from '../dialog/GitDialog.tsx';
 import { BranchPicker } from '../dialog/parts.tsx';
 import { plans3 } from '../dialog/plans.ts';
+import { useNameCheck } from '../branch/actions.tsx';
 
 type RefsData = z.infer<typeof Refs>;
 type Worktree = RefsData['worktrees'][number];
@@ -37,7 +38,7 @@ function NewWorktreeDialog({ region, repo, initial, onClose }: { region: RegionP
   const refs = api.useData('refs', repo);
   const info = api.useData('repo', repo);
   const space = api.useSetting('branchSpaceCharacter');
-  const local =(name: string): boolean => refs?.branches.some((branch) => branch.name === name) === true;
+  const local = (name: string): boolean => refs?.branches.some((branch) => branch.name === name) === true;
   const [kind, setKind] = useState<'new' | 'existing'>(initial === null ? 'new' : 'existing');
   const [name, setName] = useState('');
   const [from, setFrom] = useState<string | null>(null);
@@ -53,7 +54,8 @@ function NewWorktreeDialog({ region, repo, initial, onClose }: { region: RegionP
   const main = refs?.worktrees.find((item) => item.main)?.path ?? info?.path ?? repo;
   const shown = folder ?? (branch === '' ? '' : defaultFolder(main, branch));
   const command = create ? `git worktree add -b ${branch || '<branch>'} ${quote(shown || '<folder>')} ${start ?? 'HEAD'}` : `git worktree add ${quote(shown || '<folder>')} ${branch || '<branch>'}`;
-  const off = branch === '' ? (kind === 'new' ? 'Type a name for the branch' : 'Pick a branch') : shown.trim() === '' ? 'Type a folder' : !create && busy.has(branch) ? `The branch ${branch} is checked out in another worktree` : null;
+  const nameError = useNameCheck(api, repo, name.trim(), 'branch', kind !== 'new' || name.trim() === '');
+  const off = nameError !== null ? nameError : branch === '' ? (kind === 'new' ? 'Type a name for the branch' : 'Pick a branch') : shown.trim() === '' ? 'Type a folder' : !create && busy.has(branch) ? `The branch ${branch} is checked out in another worktree` : null;
   return (
     <GitDialog
       api={api}
@@ -82,6 +84,11 @@ function NewWorktreeDialog({ region, repo, initial, onClose }: { region: RegionP
           <label className="flex flex-col gap-1">
             <span className="text-muted">Branch name</span>
             <input ref={field} className="field h-7 font-mono" spellCheck={false} value={name} onChange={(event) => setName(event.target.value.replace(/\s/g, space))} />
+            {nameError !== null && (
+              <span role="alert" className="text-[12px] text-red">
+                {nameError}
+              </span>
+            )}
           </label>
           <BranchPicker api={api} repo={repo} label={`Start at: ${start ?? 'HEAD'}`} value={from} onChange={setFrom} kinds={['local', 'remote', 'tag']} />
         </>
@@ -141,10 +148,16 @@ export async function removeWorktree(region: RegionProps, folder: string, branch
   const { api, page } = region;
   const repo = page.repo;
   if (repo === null) return;
-  const plan = await api.call('worktreePlan', { repo, path: folder });
-  if (!(await confirm(removePlan(folder, branch, plan)))) return;
-  const { operation } = await api.call('worktreeRemove', { repo, path: folder, force: plan.changed > 0 || plan.locked !== null });
-  if (operation.state === 'done' && idOf(folder) === idOf(repo) && main !== null) await showRepo(region, main);
+  let force = false;
+  const yes = await confirmLoaded({ title: 'Remove the worktree?', wait: `Reading the changes of ${baseName(folder)}…`, confirm: 'Remove' }, async () => {
+    const plan = await api.call('worktreePlan', { repo, path: folder });
+    force = plan.changed > 0 || plan.locked !== null;
+    return removePlan(folder, branch, plan);
+  });
+  if (!yes) return;
+  const { operation } = await api.call('worktreeRemove', { repo, path: folder, force });
+  if (operation.state !== 'done') return;
+  if (idOf(folder) === idOf(repo) && main !== null) await showRepo(region, main);
 }
 
 function LockDialog({ region, repo, folder, onClose }: { region: RegionProps; repo: string; folder: string; onClose(): void }) {

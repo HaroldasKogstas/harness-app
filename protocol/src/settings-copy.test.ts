@@ -15,7 +15,7 @@ test('each key of the settings schema has a class, and the keys of one PC and th
     .filter(([, group]) => group === 'never')
     .map(([key]) => key)
     .sort();
-  expect(never).toEqual(['claudeFolder', 'defaultPermissionMode', 'defaultShell', 'devicePort', 'devices', 'extensionSettings', 'harnessCommands', 'keepGoingPrompt', 'pipeName', 'port', 'riderPath', 'screenFacts', 'updateCheck', 'updateCheckAtStart']);
+  expect(never).toEqual(['claudeFolder', 'defaultPermissionMode', 'defaultShell', 'devicePort', 'devices', 'extensionSettings', 'harnessCommands', 'keepGoingPrompt', 'newSessionDevicesOff', 'pipeName', 'port', 'riderPath', 'screenFacts', 'updateCheck', 'updateCheckAtStart']);
   expect(copyItems.map((item) => item.id)).not.toContain('extensionSettings');
 });
 

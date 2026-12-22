@@ -52,3 +52,18 @@ test('a wide dialog is wider, and the Project settings dialog uses the one dialo
   expect(within(dialog).getByRole('heading', { name: 'Project settings: motor' })).toBeTruthy();
   expect(dialog.className).toContain('w-[640px]');
 });
+
+test('a click outside closes a dialog, but not after the user typed in it', () => {
+  const onClose = vi.fn();
+  const { container } = render(
+    <Dialog title="New branch" onClose={onClose}>
+      <input aria-label="Name" />
+    </Dialog>,
+  );
+  const outside = container.firstElementChild as Element;
+  fireEvent.mouseDown(outside);
+  expect(onClose).toHaveBeenCalledTimes(1);
+  fireEvent.input(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'fix-the-build' } });
+  fireEvent.mouseDown(outside);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { migrations } from '../migrations.ts';
 import { openSideStore, type SideStore } from '../side-store.ts';
+import { createUsageReads } from './reads.ts';
 import { createHeatmap, createRanks, createStats } from './stats.ts';
 
 const day = 24 * 60 * 60 * 1000;
@@ -135,4 +136,34 @@ test('one data version computes the all-time records and the heatmap once for al
   expect(allTime()).toEqual([2, 2]);
   expect(heat()).toBe(2);
   expect(latest.records.longestSession).toMatchObject({ name: 'Session 0', workMs: 5 * 60_000 });
+});
+
+test('the limit history has one row for each Limit window, newest first, also when a reading of 0% comes between two readings of the window', () => {
+  const reading = store.db.prepare("INSERT INTO usage_limit_readings (limit_kind, as_of, source, device, percent, resets_at) VALUES ('five_hour', ?, 'usage-run', 'PC-1', ?, ?)");
+  const end = now - 2 * day;
+  const minute = 60_000;
+  reading.run(end - 60 * minute, 35, end - 1000);
+  reading.run(end - 50 * minute, 0, null);
+  reading.run(end - 40 * minute, 34, end);
+  reading.run(end + 10 * minute, 0, null);
+  reading.run(end + 20 * minute, 3, end + 300 * minute);
+  const stats = createStats(store.db, createHeatmap(store.db, () => 1), () => 1)({ from: 0, to: now }, now);
+
+  expect(stats.limitHistory.map((row) => [row.end, row.percent])).toEqual([
+    [end + 300 * minute, 3],
+    [end, 35],
+  ]);
+});
+
+test('the Cost of the heatmap keeps the price of short prompts, also when their sum is longer than a long prompt', () => {
+  const reply = store.db.prepare(
+    "INSERT INTO usage_replies (message_id, session_id, device, time, model, input_tokens, output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, web_searches) VALUES (?, 's-a', 'PC-1', ?, 'claude-haiku-5-5', ?, 0, 0, 0, 0, 0)",
+  );
+  for (let index = 0; index < 10; index++) reply.run(`short-${index}`, now, 50_000);
+  reply.run('long', now, 200_000);
+  const [today] = createHeatmap(store.db, () => 1)(now);
+  const { buckets } = createUsageReads(store.db, () => 1).sums({ from: 0, to: now + day, per: 'day', stackBy: 'model' });
+
+  expect(today?.cost).toBeCloseTo((500_000 * 0.1 + 200_000 * 0.5) / 1_000_000, 10);
+  expect(buckets.map((bucket) => bucket.cost)).toEqual([today?.cost]);
 });

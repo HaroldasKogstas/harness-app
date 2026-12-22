@@ -1,6 +1,6 @@
 import { createContext, use, useEffect, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
-import { defineUi, resetTime, type MenuEntry, type ModuleProps } from '@harness/extension-api';
-import { countNames, countOption, countsOf, countWords, formatCost, formatDuration, formatPercent, formatTokens, formatWindow, formatWords, shortCountNames } from './format.ts';
+import { defineUi, resetTime, stamp, type MenuEntry, type ModuleProps } from '@harness/extension-api';
+import { countNames, countOption, countsOf, countWords, formatClock, formatCost, formatDuration, formatPercent, formatTokens, formatWindow, formatWords, shortCountNames, shortDuration } from './format.ts';
 import { shared, usageViews, type LimitReading, type UsageView } from './shared.ts';
 
 const dash = '—';
@@ -21,16 +21,6 @@ const Tall = createContext(false);
 const fit = (tall: boolean): string => (tall ? 'line-clamp-2 break-words' : 'truncate');
 
 const bigValue = (tall: boolean): string => (tall ? 'text-[16px]' : '');
-
-function Text({ label, value, title, valueClass = 'type-status-value' }: { label: string; value: ReactNode; title?: string; valueClass?: string }) {
-  const tall = use(Tall);
-  return (
-    <span className="flex min-w-0 flex-1 flex-col" data-hover={title}>
-      <span className={`type-status-label ${fit(tall)}`}>{label}</span>
-      <span className={`${valueClass} ${fit(tall)} ${bigValue(tall)}`}>{value}</span>
-    </span>
-  );
-}
 
 const sized = (Module: ComponentType<ModuleProps>) =>
   function Sized(props: ModuleProps) {
@@ -64,11 +54,11 @@ function forecastOf(reading: LimitReading, now: number): string | null {
   if (reading.percent >= 100) return 'Limit reached';
   if (reading.forecast === null) return null;
   if (reading.forecast.reachesAt === null) return `Forecast ${formatPercent(reading.forecast.percentAtReset)} at the reset`;
-  return reading.forecast.reachesAt > now ? `Reaches the limit at ${new Date(reading.forecast.reachesAt).toLocaleString()}` : null;
+  return reading.forecast.reachesAt > now ? `Reaches the limit at ${stamp(reading.forecast.reachesAt, now)}` : null;
 }
 
 const limitTitle = (reading: LimitReading, now: number): string =>
-  [`As of ${new Date(reading.asOf).toLocaleString()}`, reading.resetsAt === null ? null : `Resets ${new Date(reading.resetsAt).toLocaleString()}`, forecastOf(reading, now)].filter((line) => line !== null).join('\n');
+  [`As of ${stamp(reading.asOf, now)}`, reading.resetsAt === null ? null : `Resets ${stamp(reading.resetsAt, now)}`, forecastOf(reading, now)].filter((line) => line !== null).join('\n');
 
 function useNow(everyMs: number, on = true): number {
   const [now, setNow] = useState(Date.now());
@@ -82,6 +72,40 @@ function useNow(everyMs: number, on = true): number {
 
 export default defineUi(shared, (api) => {
   const waiting = <api.Wait text="Reading…" className="min-h-0 text-inherit" />;
+
+  function Label({ forms }: { forms: readonly string[] }) {
+    const tall = use(Tall);
+    return tall ? <span className="type-status-label line-clamp-2 break-words">{forms[0]}</span> : <api.FitText forms={forms} className="type-status-label" />;
+  }
+
+  function Text({ label, value, title }: { label: string | readonly string[]; value: ReactNode | readonly string[]; title?: string }) {
+    const tall = use(Tall);
+    const forms = Array.isArray(value) ? (value as readonly string[]) : null;
+    return (
+      <span className="flex min-w-0 flex-1 flex-col" data-hover={title}>
+        <Label forms={typeof label === 'string' ? [label] : label} />
+        {forms === null || tall ? <span className={`type-status-value ${fit(tall)} ${bigValue(tall)}`}>{forms === null ? value : forms[0]}</span> : <api.FitText forms={forms} className="type-status-value" />}
+      </span>
+    );
+  }
+
+  function MeterRow({ name, percent, forms }: { name: string; percent: number; forms: readonly string[] }) {
+    const tall = use(Tall);
+    return (
+      <api.FitRow
+        label={
+          <span role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="meter min-w-0 shrink self-center">
+            <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
+          </span>
+        }
+        labelClassName="flex min-w-0 items-center"
+        labelLeast={24}
+        start
+        forms={forms}
+        valueClassName={`type-status-value ${bigValue(tall)}`}
+      />
+    );
+  }
 
   function SessionModule({ sessionId }: ModuleProps) {
     const session = api.useData('session', sessionId);
@@ -137,8 +161,11 @@ export default defineUi(shared, (api) => {
 
   function GitModule({ sessionId }: ModuleProps) {
     const git = api.useData('git', sessionId);
+    const tall = use(Tall);
     if (git === undefined || git === null || sessionId === null) return <><Icon path={branchPath} /><Text label="Git" value={git === undefined && sessionId !== null ? waiting : dash} /></>;
-    const value = `${git.branch ?? git.commit ?? dash} +${git.added} −${git.removed}`;
+    const place = git.branch ?? git.commit ?? dash;
+    const lines = `+${git.added} −${git.removed}`;
+    const value = `${place} ${lines}`;
     const label = `Git · worktree ${git.worktree ?? 'main'}`;
     async function open(): Promise<void> {
       if (sessionId === null || (await api.runCommand('git.local-changes', { sessionId }))) return;
@@ -147,29 +174,35 @@ export default defineUi(shared, (api) => {
     return (
       <button type="button" aria-label={`Git ${value}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`${label}\n${value}`} onClick={() => void open()}>
         <Icon path={branchPath} />
-        <Text label={label} value={value} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <Label forms={[label, 'Git']} />
+          <api.FitRow start label={place} labelClassName={`type-status-value min-w-0 truncate ${bigValue(tall)}`} labelLeast={44} forms={[lines]} valueClassName={`type-status-value ${bigValue(tall)}`} />
+        </span>
       </button>
     );
   }
 
   function MemoryModule() {
     const memory = api.useData('memory');
-    const value = memory === undefined ? dash : `${(memory.used / gib).toFixed(1)}G / ${(memory.total / gib).toFixed(1)}G`;
+    const used = memory === undefined ? '' : (memory.used / gib).toFixed(1);
+    const total = memory === undefined ? '' : (memory.total / gib).toFixed(1);
+    const forms = memory === undefined ? [dash] : [`${used}G / ${total}G`, `${used}/${total}G`, formatPercent((memory.used / memory.total) * 100)];
     return (
       <>
         <Icon path={memoryPath} />
-        <Text label="Memory" value={memory === undefined ? waiting : value} title={`Memory ${value}`} />
+        <Text label="Memory" value={memory === undefined ? waiting : forms} title={`Memory ${forms[0]}`} />
       </>
     );
   }
 
   function CostModule({ sessionId }: ModuleProps) {
     const totals = api.useData('totals', sessionId);
-    const value = totals === undefined || totals === null || sessionId === null ? dash : formatCost(totals.cost);
+    const shown = totals !== undefined && totals !== null && sessionId !== null;
+    const value = shown ? formatCost(totals.cost) : dash;
     return (
       <>
         <Icon path={costPath} />
-        <Text label="Cost" value={totals === undefined && sessionId !== null ? waiting : value} title={`Cost ${value} at API prices`} />
+        <Text label="Cost" value={totals === undefined && sessionId !== null ? waiting : shown ? [value, `$${Math.round(totals.cost)}`] : value} title={`Cost ${value} at API prices`} />
       </>
     );
   }
@@ -178,11 +211,13 @@ export default defineUi(shared, (api) => {
     const totals = api.useData('totals', sessionId);
     const shown = totals !== undefined && totals !== null && sessionId !== null;
     const label = shown ? `Tokens · in ${formatTokens(totals.input)} · out ${formatTokens(totals.output)} · cached ${formatTokens(totals.cached)}` : 'Tokens';
-    const value = shown ? `${formatTokens(totals.total)} total` : dash;
+    const labels = shown ? [label, `Tokens · in ${formatTokens(totals.input)} · out ${formatTokens(totals.output)}`, 'Tokens'] : [label];
+    const total = shown ? formatTokens(totals.total) : dash;
+    const value = shown ? `${total} total` : dash;
     return (
       <>
         <Icon path={tokensPath} />
-        <Text label={label} value={totals === undefined && sessionId !== null ? waiting : value} title={`${label}\n${value}`} />
+        <Text label={labels} value={totals === undefined && sessionId !== null ? waiting : [value, total]} title={`${label}\n${value}`} />
       </>
     );
   }
@@ -195,11 +230,11 @@ export default defineUi(shared, (api) => {
     const label = one === undefined ? `${unit === 'words' ? name : 'Chars'} · ${on.map((count) => shortCountNames[count]).join('/')}` : one === 'all' ? name : `${name} · ${countNames[one]}`;
     const shown = totals !== undefined && totals !== null && sessionId !== null;
     const amount = (count: (typeof on)[number]): string => (shown ? formatTokens(countWords(totals.words, count)[unit]) : dash);
-    const value = !shown ? dash : one === undefined ? on.map(amount).join(' · ') : `${amount(one)} ${unit === 'words' ? 'words' : 'characters'}`;
+    const forms = !shown ? [dash] : one === undefined ? [on.map(amount).join(' · '), on.map(amount).join('·'), amount(on.at(-1) ?? 'all')] : [`${amount(one)} ${unit === 'words' ? 'words' : 'characters'}`, amount(one)];
     return (
       <>
         <Icon path={icon} />
-        <Text label={label} value={totals === undefined && sessionId !== null ? waiting : value} title={shown ? `${label}\n${formatWords(totals.words)}` : label} />
+        <Text label={[label, unit === 'words' ? name : 'Chars']} value={totals === undefined && sessionId !== null ? waiting : forms} title={shown ? `${label}\n${formatWords(totals.words)}` : label} />
       </>
     );
   }
@@ -208,11 +243,11 @@ export default defineUi(shared, (api) => {
     const totals = api.useData('totals', sessionId);
     const running = totals !== undefined && totals !== null && totals.running;
     const now = useNow(1000, running);
-    const value = totals === undefined || totals === null || sessionId === null ? dash : formatDuration(totals.workMs + (running ? Math.max(0, now - totals.at) : 0));
+    const value = totals === undefined || totals === null || sessionId === null ? dash : formatClock(totals.workMs + (running ? Math.max(0, now - totals.at) : 0));
     return (
       <>
         <Icon path={clockPath} />
-        <Text label="Session clock" value={totals === undefined && sessionId !== null ? waiting : value} title={`Session clock ${value}`} />
+        <Text label={['Session clock', 'Clock']} value={totals === undefined && sessionId !== null ? waiting : [value, shortDuration(value)]} title={`Session clock ${value}`} />
       </>
     );
   }
@@ -223,14 +258,13 @@ export default defineUi(shared, (api) => {
     return (
       <>
         <Icon path={modelPath} />
-        <Text label="Model" value={context === undefined && sessionId !== null ? waiting : value} title={`Model\n${value}`} />
+        <Text label="Model" value={context === undefined && sessionId !== null ? waiting : [value, context?.modelName ?? value]} title={`Model\n${value}`} />
       </>
     );
   }
 
   function ContextModule({ sessionId }: ModuleProps) {
     const context = api.useData('context', sessionId);
-    const tall = use(Tall);
     if (context === undefined || context === null || context.length === null || context.percent === null || sessionId === null) {
       return (
         <>
@@ -243,27 +277,18 @@ export default defineUi(shared, (api) => {
     const percent = `${context.percent.toFixed(1)}%`.padStart(6, ' ');
     const value = `${context.percent.toFixed(1)}% ${formatWindow(context.length)} / ${windowText}`.padStart(14 + windowText.length, ' ');
     const shownValue = value.trim().replace(/\s+/g, ' ');
-    const label = `Context · usable ${context.usable === null ? dash : `${context.usable.toFixed(1)}%`} · len ${formatTokens(context.length)} · win ${formatTokens(context.window)}`;
+    const usable = context.usable === null || context.point === null ? null : `${context.usable.toFixed(1)}% of ${formatWindow(context.point)} usable`;
+    const labels = usable === null ? ['Context'] : [`Context · ${usable}`, `Context · ${context.usable?.toFixed(1)}% usable`, 'Context'];
+    const hover = [`Context: ${formatTokens(context.length)} of ${formatWindow(context.window)} tokens (${context.percent.toFixed(1)}%)`, usable === null ? null : `${usable}: the Session compacts at ${formatWindow(context.point ?? 0)}`].filter((line) => line !== null).join('\n');
     async function open(): Promise<void> {
       if (sessionId !== null && (await api.runCommand('session-rail.context', { sessionId }))) api.openSession(sessionId);
     }
     return (
-      <button type="button" aria-label={`Context ${shownValue}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`${label}\n${shownValue}`} onClick={() => void open()}>
+      <button type="button" aria-label={`Context ${shownValue}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={hover} onClick={() => void open()}>
         <Icon path={contextPath} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={`type-status-label ${fit(tall)}`}>{label}</span>
-          <api.FitRow
-            label={
-              <span role="meter" aria-label="Context" aria-valuemin={0} aria-valuemax={100} aria-valuenow={context.percent} className="meter min-w-0 shrink self-center">
-                <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, context.percent))}%` }} />
-              </span>
-            }
-            labelClassName="flex min-w-0 items-center"
-            labelLeast={56}
-            start
-            forms={[value, percent]}
-            valueClassName={`type-status-value ${bigValue(tall)}`}
-          />
+          <Label forms={labels} />
+          <MeterRow name="Context" percent={context.percent} forms={[value, percent]} />
         </span>
       </button>
     );
@@ -274,37 +299,31 @@ export default defineUi(shared, (api) => {
     const reading = limits?.find((item) => item.limit === limit);
     const failedAt = api.useData('usageRun')?.failedAt ?? null;
     const now = useNow(60_000);
-    const tall = use(Tall);
     if (reading === undefined) {
       return (
         <>
           <Icon path={gaugePath} />
-          <Text label={short} value={limits === undefined ? waiting : dash} title={failedAt === null ? `${short}\nNo reading yet` : `${short}\nThe last try failed at ${new Date(failedAt).toLocaleString()}`} />
+          <Text label={short} value={limits === undefined ? waiting : dash} title={failedAt === null ? `${short}\nNo reading yet` : `${short}\nThe last try failed at ${stamp(failedAt)}`} />
         </>
       );
     }
     if (reading.applies === false) {
       return (
-        <button type="button" aria-label={`${short} no limit`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`No ${short} limit applies now.\nThe usage check of ${new Date(reading.asOf).toLocaleString()} gave no ${short} limit.`} onClick={() => void api.runCommand('stats.open')}>
+        <button type="button" aria-label={`${short} no limit`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`No ${short} limit applies now.\nThe usage check of ${stamp(reading.asOf)} gave no ${short} limit.`} onClick={() => void api.runCommand('stats.open')}>
           <Icon path={gaugePath} />
           <Text label={short} value="No limit" />
         </button>
       );
     }
     const percent = formatPercent(reading.percent);
-    const label = reading.resetsAt === null ? short : `${short} · resets ${leftOf(reading.resetsAt, now)}`;
+    const labels = reading.resetsAt === null ? [short] : reading.resetsAt <= now ? [`${short} · reset ${stamp(reading.resetsAt, now)}`, short] : [`${short} · resets in ${leftOf(reading.resetsAt, now)}`, `${short} · ${leftOf(reading.resetsAt, now)}`, short];
     const title = limitTitle(reading, now);
     return (
       <button type="button" aria-label={`${short} ${percent}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={title} onClick={() => void api.runCommand('stats.open')}>
         <Icon path={gaugePath} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={`type-status-label ${fit(tall)}`}>{label}</span>
-          <span className="flex min-w-0 items-center gap-2">
-            <span role="meter" aria-label={short} aria-valuemin={0} aria-valuemax={100} aria-valuenow={reading.percent} className="meter shrink">
-              <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, reading.percent))}%` }} />
-            </span>
-            <span className={`type-status-value flex-none ${bigValue(tall)}`}>{percent}</span>
-          </span>
+          <Label forms={labels} />
+          <MeterRow name={short} percent={reading.percent} forms={[percent]} />
         </span>
       </button>
     );
@@ -312,7 +331,7 @@ export default defineUi(shared, (api) => {
 
   function UsageRow({ name, value, failedAt, loading, now }: { name: string; value: LimitReading | undefined; failedAt: number | null; loading: boolean; now: number }) {
     if (value === undefined || value.applies === false) {
-      const hover = value === undefined ? (failedAt === null ? `${name}\nNo reading yet` : `${name}\nThe last try failed at ${new Date(failedAt).toLocaleString()}`) : `No ${name} limit applies now.\nThe usage check of ${new Date(value.asOf).toLocaleString()} gave no ${name} limit.`;
+      const hover = value === undefined ? (failedAt === null ? `${name}\nNo reading yet` : `${name}\nThe last try failed at ${stamp(failedAt)}`) : `No ${name} limit applies now.\nThe usage check of ${stamp(value.asOf)} gave no ${name} limit.`;
       return (
         <div className="flex min-w-0 items-baseline gap-2" data-hover={hover}>
           <span className="min-w-0 flex-1 truncate text-[12.5px] text-text">{name}</span>
@@ -333,8 +352,8 @@ export default defineUi(shared, (api) => {
         </span>
         {value.resetsAt !== null && (
           <span className="flex min-w-0 flex-wrap gap-x-2 text-[11.5px] text-muted">
-            <span>{`Resets ${resetTime(value.resetsAt, now)}`}</span>
-            <span>{`in ${leftOf(value.resetsAt, now)}`}</span>
+            <span>{value.resetsAt <= now ? `Reset ${stamp(value.resetsAt, now)}` : `Resets ${resetTime(value.resetsAt, now)}`}</span>
+            {value.resetsAt > now && <span>{`in ${leftOf(value.resetsAt, now)}`}</span>}
           </span>
         )}
         {forecast !== null && <span className={`text-[11.5px] ${value.percent >= 100 ? 'text-red' : 'text-muted'}`}>{forecast}</span>}
@@ -354,8 +373,7 @@ export default defineUi(shared, (api) => {
     const off = api.useSetting('usageOff') ?? [];
     const last = usageViews.filter((view) => !off.includes(view.id)).length === 1;
     return (
-      <div className="flex flex-wrap items-center gap-3 py-1.5">
-        <span className="min-w-48">Usage views</span>
+      <api.SettingRow name="Usage views" changed={off.length > 0} onReset={() => api.setSetting('usageOff', undefined)}>
         {usageViews.map((view) => {
           const on = !off.includes(view.id);
           return (
@@ -364,7 +382,7 @@ export default defineUi(shared, (api) => {
             </api.Checkbox>
           );
         })}
-      </div>
+      </api.SettingRow>
     );
   }
 
@@ -394,7 +412,7 @@ export default defineUi(shared, (api) => {
 
   return {
     railParts: [{ id: 'usage', title: 'Usage', component: UsagePart, height: { min: 80, max: 800 } }],
-    settings: { title: 'Usage', names: ['Usage views'], component: UsageSettings },
+    settings: { title: 'Usage', group: 'panels', names: ['Usage views'], component: UsageSettings },
     modules: [
       { id: 'session', place: 'status-line', title: 'Session', component: sized(SessionModule) },
       { id: 'git', place: 'status-line', title: 'Git', component: sized(GitModule) },

@@ -4,17 +4,21 @@ import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { copiedLines, createModelCache, takeNext } from './worker-parts.ts';
 
-test('the worker drops a search or snippets request when a newer one of the same kind waits, and runs every other request', () => {
-  const queue = [
-    { type: 'search', id: 1, query: 'alp' },
-    { type: 'refresh', id: 2 },
-    { type: 'search', id: 3, query: 'alpha' },
-    { type: 'snippets', id: 4 },
-  ];
-  const replaced = (kind: string): boolean => kind === 'search' || kind === 'snippets';
+const taken = (queue: Array<{ type: string; id: number; lane?: string; query?: string; sessions?: string[] }>) => {
   const steps = [];
-  while (queue.length > 0) steps.push(takeNext(queue, replaced));
-  expect(steps.map((step) => [step.next?.id ?? null, step.dropped.map((item) => item.id)])).toEqual([
+  while (queue.length > 0) steps.push(takeNext(queue));
+  return steps.map((step) => [step.next?.id ?? null, step.dropped.map((item) => item.id)]);
+};
+
+test('the worker drops a request when the same page waits for the same kind of answer to a newer query, and runs every other request', () => {
+  expect(
+    taken([
+      { type: 'rank', id: 1, lane: 'page', query: 'alp' },
+      { type: 'refresh', id: 2 },
+      { type: 'rank', id: 3, lane: 'page', query: 'alpha' },
+      { type: 'snippets', id: 4, lane: 'page', query: 'alpha' },
+    ]),
+  ).toEqual([
     [null, [1]],
     [2, []],
     [3, []],
@@ -22,18 +26,17 @@ test('the worker drops a search or snippets request when a newer one of the same
   ]);
 });
 
-test('the worker runs a search request when the newer one of the same kind that waits asks the same query, so the older caller does not get an empty answer', () => {
-  const query = { main: 'alpha', name: '', scope: ['reply'] };
-  const queue = [
-    { type: 'search', id: 1, query },
-    { type: 'search', id: 2, query: { ...query } },
-  ];
-  const steps = [];
-  while (queue.length > 0) steps.push(takeNext(queue, (kind) => kind === 'search'));
-  expect(steps.map((step) => [step.next?.id ?? null, step.dropped.map((item) => item.id)])).toEqual([
-    [1, []],
-    [2, []],
-  ]);
+test('the worker never gives an empty answer to another page, to an agent, or to two parts of one query', () => {
+  expect(
+    taken([
+      { type: 'rank', id: 1, lane: 'page 1', query: 'alpha' },
+      { type: 'rank', id: 2, lane: 'page 2', query: 'beta' },
+      { type: 'rank', id: 3, query: 'gamma' },
+      { type: 'rank', id: 4, query: 'delta' },
+      { type: 'snippets', id: 5, lane: 'page 1', query: 'alpha', sessions: ['s1'] },
+      { type: 'snippets', id: 6, lane: 'page 1', query: 'alpha', sessions: ['s2'] },
+    ]).map(([next]) => next),
+  ).toEqual([1, 2, 3, 4, 5, 6]);
 });
 
 test('the copied lines of a Fork come from reads of whole lines in chunks, never from a read of the whole file, also past a line longer than one chunk', () => {

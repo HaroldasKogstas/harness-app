@@ -86,6 +86,9 @@ test('a move is refused with its reason while the Session is busy, for a Claude 
   await expect(movesWith({ busy: () => true }).run(sessionId, target)).rejects.toThrow('The Session is busy');
   expect(movesWith({ sessions: { ...list, get: (id) => ({ ...(list.get(id) as NonNullable<ReturnType<typeof list.get>>), origin: 'app' }) } }).check(sessionId, target)).toMatch(/Claude app/);
   expect(movesWith().check(sessionId, path.join(tmp, 'nowhere'))).toMatch(/not on this PC/);
+  const inWorktree = (folder: string) => movesWith({ sessions: { ...list, get: (id) => ({ ...(list.get(id) as NonNullable<ReturnType<typeof list.get>>), folder, worktree: folder }) } });
+  expect(inWorktree(tmp).check(sessionId, target)).toMatch(/runs in a git worktree/);
+  expect(inWorktree(path.join(tmp, 'deleted-worktree')).check(sessionId, target)).toBeNull();
   const taken = path.join(claude, 'projects', target.replace(/[^a-zA-Z0-9]/g, '-'), sessionId);
   fs.mkdirSync(taken, { recursive: true });
   expect(movesWith().check(sessionId, target)).toBe(`A file of this Session is already in the target project folder: ${taken}`);

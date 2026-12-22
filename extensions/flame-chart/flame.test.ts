@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { TranscriptLine } from '@harness/extension-api';
-import { applyEvent, buildFlame, turnView } from './flame.ts';
+import { applyEvent, buildFlame, linkAgent, nextDoing, turnView } from './flame.ts';
 
 type Line = Omit<TranscriptLine, 'sidePath'>;
 
@@ -144,9 +144,55 @@ test('a model step splits into the wait before its first token and the output af
   ]);
   expect(model(turnView(state, 1, false, [t(2)]))?.map((bar) => bar[0])).toEqual(['wait', 'model', 'model']);
   expect(model(turnView(state, 2, true, [t(2), t(9)], true))).toEqual([['wait', 'waiting', 20000, null, 'run']]);
-  expect(model(turnView(state, 2, true, [t(2), t(9)], false))).toEqual([['model', 'step', 20000, null, 'run']]);
+  expect(model(turnView(state, 2, true, [t(2), t(9)], false))).toEqual([['model', 'working', 20000, null, 'run']]);
   expect(model(turnView(state, 2, true, [t(23)], true))).toEqual([
     ['wait', 'waiting', 20000, 23000, 'ok'],
-    ['model', 'step', 23000, null, 'run'],
+    ['model', 'working', 23000, null, 'run'],
+  ]);
+});
+
+test('Subagents that start at once and whose files come in another order take their names from their own Agent calls', () => {
+  const state = buildFlame({ lines: [{ ...prompt('q1', 0), sidePath: false }], subagents: [] });
+  const file = (agentId: string) => ({ path: 'x', kind: 'subagent' as const, projectFolder: 'p', sessionId: 's1', agentId });
+  const first = (agentId: string) => applyEvent(state, { file: file(agentId), lines: [line(`${agentId}0`, 3, { content: 'Go.' })] });
+  first('late');
+  linkAgent(state, 'late', 'c2');
+  applyEvent(state, { file: { path: 'x', kind: 'transcript', projectFolder: 'p', sessionId: 's1' }, lines: [reply('q2', 2, 'n1', [use('c1', 'Agent', { description: 'One' }), use('c2', 'Agent', { description: 'Two' }), use('c3', 'Agent', { description: 'Three' })])] });
+  first('third');
+  first('one');
+  linkAgent(state, 'third', 'c3');
+  linkAgent(state, 'one', 'c1');
+
+  const titles = turnView(state, null, true)?.rows.filter((row) => row.depth === 1).map((row) => [row.id, row.title]);
+  expect(Object.fromEntries(titles ?? [])).toEqual({ 'agent:late': 'Two', 'agent:third': 'Three', 'agent:one': 'One' });
+});
+
+test('the running model bar says what the model does now', () => {
+  const state = buildFlame({ lines: [{ ...prompt('q1', 0), sidePath: false }], subagents: [] });
+  const events = [{ kind: 'message' }, { kind: 'thinking', open: true }, { kind: 'estimate', tokens: 50 }, { kind: 'thinking', open: false }, { kind: 'chars', chars: 9 }, { kind: 'end' }] as const;
+  let doing: ReturnType<typeof nextDoing> = { thinking: false, label: null };
+  const labels = events.map((event) => {
+    doing = nextDoing(doing, { ...event, sessionId: 's1', at: t(1) });
+    return turnView(state, null, true, [t(1)], true, doing.label)?.bars.at(-1)?.label;
+  });
+  expect(labels).toEqual(['working', 'working', 'thinking', 'thinking', 'writing', 'working']);
+});
+
+test('a compaction in a Turn has its own block, and an interrupt just after a tool result leaves no sliver of a step', () => {
+  const lines = [
+    prompt('q1', 0),
+    reply('q2', 2, 'n1', [use('c1', 'Bash', { command: 'npm test' })]),
+    result('q3', 4, 'c1'),
+    line('q4', 14, { type: 'system', kind: 'compaction', compactMetadata: { durationMs: 9000 } }),
+    reply('q5', 16, 'n2', [use('c2', 'Bash', { command: 'npm test' })]),
+    result('q6', 20, 'c2', {}, true),
+    line('q7', 20, { kind: 'interrupt' }),
+  ];
+  const turn = turnView(buildFlame({ lines: lines.map((item) => ({ ...item, sidePath: false })), subagents: [] }), 1, false);
+  expect(turn?.bars.filter((bar) => bar.row === 'model').map((bar) => [bar.label, bar.startedAt - t(0), (bar.endedAt ?? 0) - t(0)])).toEqual([
+    ['step 1', 0, 2000],
+    ['waiting', 4000, 5000],
+    ['compacting', 5000, 14000],
+    ['step 2', 14000, 16000],
   ]);
 });

@@ -40,6 +40,7 @@ export function createSystemStats(options: SystemStatsOptions): SystemStats & { 
     }
     let stderr = '';
     let done = false;
+    let warm = false;
     const own = start(options.helper.command, [...options.helper.args, '--interval', String(sampleMs)], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     child = own;
     own.stdin?.on('error', () => {});
@@ -49,6 +50,9 @@ export function createSystemStats(options: SystemStatsOptions): SystemStats & { 
       createLineSplitter((line) => {
         const next = parseSample(line);
         if (next === null) return;
+        const first = !warm;
+        warm = true;
+        if (first && next.cpu !== undefined && next.cpu.use === undefined) return;
         sample = next;
         error = null;
         history.add(next.t, seriesOf(next));

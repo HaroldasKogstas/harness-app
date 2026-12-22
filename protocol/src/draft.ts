@@ -9,7 +9,9 @@ export const DraftPart = z.discriminatedUnion('kind', [
 
 export type FilePart = Extract<DraftPart, { kind: 'file' }>;
 
-export const fileKind = (file: Pick<FilePart, 'mime'>): 'image' | 'audio' | 'other' => (file.mime.startsWith('image/') ? 'image' : file.mime.startsWith('audio/') ? 'audio' : 'other');
+const sentImages: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+export const fileKind = (file: Pick<FilePart, 'mime'>): 'image' | 'audio' | 'other' => (sentImages.has(file.mime) ? 'image' : file.mime.startsWith('audio/') ? 'audio' : 'other');
 
 export type DraftPart = z.infer<typeof DraftPart>;
 
@@ -21,7 +23,7 @@ export const emptyDraft: Draft = { parts: [], cursor: 0 };
 
 export const draftOwner = (tab: { id: string; sessionId: string | null; page: { id: string } | null }): string => (tab.sessionId === null || tabOwnsDraft(tab) ? `tab:${tab.id}` : tab.sessionId);
 
-const hidden = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+const hidden = /(?!(?<=[\p{Extended_Pictographic}\u{FE0F}\u{1F3FB}-\u{1F3FF}])\u200D(?=\p{Extended_Pictographic}))[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu;
 
 export const lineCount = (text: string): number => text.split(/\r?\n/).length;
 
@@ -31,6 +33,11 @@ export const pasteLabel = (id: number, text: string): string => `Pasted text #${
 
 export function draftText(parts: readonly DraftPart[]): string {
   return parts.map((part) => part.text).join('');
+}
+
+export function fileNames(parts: readonly DraftPart[]): string {
+  const names = parts.flatMap((part) => (part.kind === 'file' ? [part.name] : []));
+  return names.length > 2 ? `${names.length} files` : names.join(', ');
 }
 
 function leadingText(parts: readonly DraftPart[]): string {

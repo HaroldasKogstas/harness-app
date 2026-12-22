@@ -51,7 +51,7 @@ test('the rail is a tree of rows and columns: a drag puts a Module under another
     harness = await launchWindow(instance);
     const { app, page } = harness;
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 900));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1900, 900));
     await sendToServer(instance, { type: 'open-session', sessionId });
     const rail = page.getByTestId('rail');
     const map = rail.getByRole('region', { name: 'Map' });

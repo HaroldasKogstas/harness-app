@@ -1,4 +1,4 @@
-import type { ColorScheme, PageSettings } from '@harness/protocol/settings';
+import { isDefault, type ColorScheme, type PageSettings } from '@harness/protocol/settings';
 import { Range, Switch } from './controls.tsx';
 import { accentOf, colorTokens, hexOf, readableName, schemeColor, schemeColors, themeVariables, type SchemeColor } from './colorScheme.ts';
 import type { Change, Row } from './SettingsPage.tsx';
@@ -21,8 +21,8 @@ function SingleColors({ scheme, onChange }: { scheme: ColorScheme; onChange(colo
             return (
               <span key={color.key} title={color.uses.join(', ')} className="flex items-center gap-1.5">
                 <input type="color" aria-label={`Color of ${color.name}`} className="h-6 w-10 cursor-pointer bg-transparent" value={shown} onChange={(event) => onChange({ ...scheme.colors, [color.key]: event.target.value })} />
-                {color.name}
-                <span className="text-faint">· {color.uses.length === 1 ? '1 use' : `${color.uses.length} uses`}</span>
+                {color.name !== readableName(group) && color.name}
+                <span className="text-faint">{color.name === readableName(group) ? '' : '· '} {color.uses.length === 1 ? '1 use' : `${color.uses.length} uses`}</span>
                 {scheme.colors[color.key] !== undefined && (
                   <button type="button" aria-label={`Reset ${color.name}`} className="btn btn-plain h-6 text-muted" onClick={() => onChange(without(color.key))}>
                     Reset
@@ -39,17 +39,21 @@ function SingleColors({ scheme, onChange }: { scheme: ColorScheme; onChange(colo
 
 export function colorRows(settings: PageSettings, change: Change): Row[] {
   const scheme = settings.colorScheme;
-  const set = (next: Partial<ColorScheme>): void => change('colorScheme', { ...scheme, ...next });
+  const set = (next: Partial<ColorScheme>): void => {
+    const merged = { ...scheme, ...next };
+    change('colorScheme', isDefault('colorScheme', merged) ? undefined : merged);
+  };
   const custom = Object.keys(scheme.colors).length > 0;
   const rows: Row[] = [
     {
       name: 'Custom color scheme',
+      words: 'Hue, Single colors, Reset all, theme, accent',
+      note: hint,
       changed: scheme.on,
       reset: () => set({ on: false }),
       control: (
         <>
           <Switch label="Custom color scheme" checked={scheme.on} onChange={(on) => set({ on })} />
-          <span className="text-muted">{hint}</span>
         </>
       ),
     },
@@ -63,17 +67,16 @@ export function colorRows(settings: PageSettings, change: Change): Row[] {
       reset: () => set({ hue: 0 }),
       control: (
         <>
-          <Range label="Hue" min={0} max={359} value={scheme.hue} onChange={(hue) => set({ hue })} className="w-[240px]" />
+          <Range slow label="Hue" min={0} max={359} value={scheme.hue} onChange={(hue) => set({ hue })} className="w-[240px]" />
           <span className="font-mono text-[11.5px] text-muted">{scheme.hue}°</span>
-          <span className="text-muted">Turns the orange and red colors of the theme. Grays and the colors of states, diffs, and charts stay.</span>
         </>
       ),
+      note: 'Turns the orange and red colors of the theme. Grays and the colors of states, diffs, and charts stay.',
     },
     { name: 'Single colors', changed: custom, reset: () => set({ colors: {} }), control: <SingleColors scheme={scheme} onChange={(colors) => set({ colors })} /> },
     {
       name: 'Reset all',
       changed: false,
-      reset: () => {},
       control: (
         <button type="button" className="btn btn-secondary" disabled={scheme.hue === 0 && !custom} onClick={() => set({ hue: 0, colors: {} })}>
           Reset all

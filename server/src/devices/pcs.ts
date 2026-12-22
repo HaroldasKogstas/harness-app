@@ -15,7 +15,7 @@ export function pcsRoute(options: { trust: Pick<TrustStore, 'list'>; settings: (
     methods: ['GET'],
     proof: 'signed',
     handle(req, res, { device }) {
-      if (device?.kind !== 'phone' || !sharesFor(device.kind, options.settings().shares, device.shares).sessions) return sendJson(res, 403, { error: 'This PC does not share its Sessions with this device.' });
+      if (device?.kind !== 'phone' || !sharesFor(device.kind, options.settings().shares, device.shares).sessions) return sendJson(res, 403, { error: 'This PC does not share its Sessions with this Device.' });
       const pcs: KnownPc[] = options.trust.list().flatMap((item) => (item.state === 'trusted' && item.kind === 'pc' && item.origin !== null ? [{ deviceId: item.deviceId, name: item.name, kind: item.kind, publicKey: item.publicKey, origin: item.origin }] : []));
       sendSigned(req, res, { deviceId: device.deviceId, sign: (text) => options.identity().sign(text) }, { pcs });
     },

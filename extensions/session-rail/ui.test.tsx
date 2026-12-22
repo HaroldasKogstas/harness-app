@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { useState, type ReactNode } from 'react';
-import type { BusyButtonProps, ModuleProps, UiApi } from '@harness/extension-api';
+import type { BusyButtonProps, MenuSpec, ModuleProps, UiApi } from '@harness/extension-api';
 import type { shared } from './shared.ts';
 import definition from './ui.tsx';
 
@@ -40,12 +40,12 @@ function setup(data: Record<string, unknown>) {
   const call = vi.fn(async () => ({}));
   const runDialog = vi.fn();
   const read = vi.fn((name: string) => data[name]);
-  const popup: { close: (() => void) | null; inside?: (() => ReadonlyArray<Node | null | undefined>) | undefined } = { close: null };
-  const usePopup = (close: (() => void) | null, inside?: () => ReadonlyArray<Node | null | undefined>): void => void Object.assign(popup, { close, inside });
-  const api = { ...parts, name: 'session-rail', useData: read, openPathMenu, openPath, showRail, call, runDialog, usePopup } as unknown as UiApi<typeof shared>;
+  const openMenu = vi.fn<(menu: MenuSpec) => void>();
+  const pick = (label: string): unknown => openMenu.mock.lastCall?.[0].groups.flat().find((entry) => entry.label === label)?.run?.();
+  const api = { ...parts, name: 'session-rail', useData: read, openPathMenu, openPath, showRail, call, runDialog, openMenu } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
   const part = (id: string, kind: 'component' | 'header') => half.modules?.find((module) => module.id === id)?.[kind] as (props: ModuleProps) => React.JSX.Element;
-  return { half, read, openPathMenu, openPath, showRail, call, runDialog, popup, show: (id: string, kind: 'component' | 'header' = 'component') => render(((Part) => <Part sessionId="s1" />)(part(id, kind))) };
+  return { half, read, openPathMenu, openPath, showRail, call, runDialog, pick, show: (id: string, kind: 'component' | 'header' = 'component') => render(((Part) => <Part sessionId="s1" />)(part(id, kind))) };
 }
 
 test('the Extension gives the Context, Environment, and Outputs Modules of the rail', () => {
@@ -58,15 +58,15 @@ test('the Extension gives the Context, Environment, and Outputs Modules of the r
   ]);
 });
 
-test('Environment shows This PC with its name on hover, the Project folder, the extra folders, the branch with the worktree, and the Engine version; a path opens the Path menu', () => {
+test('Environment shows This PC with its name, the Project folder, the extra folders, the branch with the worktree, and the Engine version; a path opens the Path menu', () => {
   const { show, openPathMenu } = setup({ environment });
   show('environment');
 
-  expect(screen.getByText('This PC').getAttribute('title')).toBe('MADE-UP-PC');
+  expect(screen.getByText('MADE-UP-PC')).toBeTruthy();
   expect(screen.getByRole('button', { name: /demo/ }).textContent).toContain('C:\\work\\demo');
   expect(screen.getByRole('button', { name: /docs/ })).toBeTruthy();
   expect(screen.getByText('feature/rail')).toBeTruthy();
-  expect(screen.getByText('rail-wt')).toBeTruthy();
+  expect(screen.getByText('worktree rail-wt')).toBeTruthy();
   expect(screen.getByText(/2\.1\.316/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /demo/ }));
   expect(openPathMenu).toHaveBeenCalledWith('C:\\work\\demo', expect.objectContaining({ sessionId: 's1' }));
@@ -99,7 +99,7 @@ test('an executable file in Outputs says that a click shows it in Explorer', () 
   expect(note?.textContent).not.toContain('shows in Explorer');
 });
 
-const summary = { length: 93000, window: 1000000, percent: 9.3, usable: 41.833333333333336 };
+const summary = { length: 93000, window: 1000000, percent: 9.3, usable: 41.833333333333336, point: 222000 };
 const detail = {
   categories: [
     { id: 'system_prompt', name: 'System prompt', tokens: 3000, kind: 'used' as const },
@@ -124,7 +124,7 @@ test('Context shows the bar with the free space, the percent of usable, and the 
 
   expect(screen.getByRole('img', { name: '9% used' })).toBeTruthy();
   expect(screen.getByText('874k free')).toBeTruthy();
-  expect(screen.getByText('41.8% of usable')).toBeTruthy();
+  expect(screen.getByText('41.8% of 222k usable')).toBeTruthy();
   expect(screen.getByText('33k compact buffer')).toBeTruthy();
   const rows = [...(screen.getAllByRole('table')[0]?.querySelectorAll('tbody tr') ?? [])].map((row) => row.textContent);
   expect(rows).toEqual(['System prompt3k0.3%', 'MCP tools12k1.2%', 'Messages78k7.8%', 'MCP tools (deferred)9k0.9%']);
@@ -170,7 +170,7 @@ test('with no Engine, Context shows the bar and the header from the context data
   show('context');
 
   expect(screen.getByRole('img', { name: '9% used' })).toBeTruthy();
-  expect(screen.getByText('Shows when the Session runs here')).toBeTruthy();
+  expect(screen.getByText('The breakdown shows while the Session runs here')).toBeTruthy();
   expect(screen.queryAllByRole('row')).toHaveLength(0);
   cleanup();
 
@@ -198,11 +198,11 @@ test('MCP servers shows a chip with a dot, the name, and the tool count for each
   const { show } = setup({ mcp: servers });
   show('mcp');
 
-  expect(screen.getAllByRole('button').map((chip) => [chip.textContent, chip.getAttribute('data-status')])).toEqual([
+  expect(screen.getAllByRole('button').filter((button) => button.hasAttribute('data-status')).map((chip) => [chip.textContent, chip.getAttribute('data-status')])).toEqual([
     ['docs2', 'connected'],
-    ['tickets0', 'needs-auth'],
-    ['broken0', 'failed'],
-    ['quiet0', 'disabled'],
+    ['tickets', 'needs-auth'],
+    ['broken', 'failed'],
+    ['quiet', 'disabled'],
   ]);
   cleanup();
   show('mcp', 'header');
@@ -212,58 +212,39 @@ test('MCP servers shows a chip with a dot, the name, and the tool count for each
   expect(screen.getByText('1 on')).toBeTruthy();
 });
 
-test('a chip menu reconnects, turns off or on, signs in through a Terminal, and shows the error', async () => {
-  const { show, call, runDialog } = setup({ mcp: servers });
+test('a chip menu reconnects, turns off or on, and signs in through a Terminal, and a failed server shows its reason with a Reconnect button', async () => {
+  const { show, call, runDialog, pick } = setup({ mcp: servers });
   show('mcp');
 
   fireEvent.click(screen.getByRole('button', { name: /^docs/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Reconnect' }));
-  fireEvent.click(screen.getByRole('button', { name: /^docs/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Turn off' }));
+  await act(async () => void pick('Reconnect'));
+  await act(async () => void pick('Turn off'));
   fireEvent.click(screen.getByRole('button', { name: /^quiet/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Turn on' }));
+  await act(async () => void pick('Turn on'));
   fireEvent.click(screen.getByRole('button', { name: /^tickets/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Sign in' }));
-  fireEvent.click(screen.getByRole('button', { name: /^broken/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Show error' }));
+  await act(async () => void pick('Sign in'));
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Reconnect broken' })));
 
   expect(call.mock.calls).toEqual([
     ['reconnect', { sessionId: 's1', name: 'docs' }],
     ['toggle', { sessionId: 's1', name: 'docs', enabled: false }],
     ['toggle', { sessionId: 's1', name: 'quiet', enabled: true }],
+    ['reconnect', { sessionId: 's1', name: 'broken' }],
   ]);
   expect(runDialog).toHaveBeenCalledWith('mcp-login', { sessionId: 's1', server: 'tickets' });
   expect(screen.getByText('The made-up server ended.')).toBeTruthy();
 });
 
-test('an open chip menu is a popup that Esc closes, a pointer down outside its chip and itself closes it, and a closed one is not', () => {
-  const { show, popup } = setup({ mcp: servers });
-  show('mcp');
-  expect(popup.close).toBeNull();
-
-  fireEvent.click(screen.getByRole('button', { name: /^docs/ }));
-  expect(screen.getByRole('menu', { name: 'docs menu' })).toBeTruthy();
-  const inside = (element: Element): boolean => popup.inside?.().some((part) => part?.contains(element) === true) === true;
-  expect(inside(screen.getByRole('button', { name: /^docs/ }))).toBe(true);
-  expect(inside(screen.getByRole('menuitem', { name: 'Reconnect' }))).toBe(true);
-  expect(inside(screen.getByRole('button', { name: /^quiet/ }))).toBe(false);
-  act(() => popup.close?.());
-
-  expect(screen.queryByRole('menu')).toBeNull();
-  expect(popup.close).toBeNull();
-});
-
 test('with no Engine, MCP servers waits for the Session to run here', () => {
   setup({ mcp: null }).show('mcp');
-  expect(screen.getByText('Shows when the Session runs here')).toBeTruthy();
+  expect(screen.getByText('Shows while the Session runs here')).toBeTruthy();
 });
 
-test('with no data, both Modules shrink to their title line', () => {
+test('with no data, each Module says so in one line', () => {
   const { show } = setup({ environment: null, outputs: [] });
-  const { container } = show('environment');
-  expect(container.textContent).toBe('');
+  expect(show('environment').container.textContent).toBe('Nothing yet');
   cleanup();
-  expect(show('outputs').container.textContent).toBe('');
+  expect(show('outputs').container.textContent).toBe('No files yet');
 });
 
 const now = Date.parse('2026-11-08T10:00:00.000Z');
@@ -300,7 +281,7 @@ test('"N finished" opens out to the finished tasks with their result and run tim
   expect(screen.queryByText('All tests pass')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '1 finished' }));
   expect(screen.getByText('All tests pass')).toBeTruthy();
-  expect(screen.getByText('4s')).toBeTruthy();
+  expect(screen.getByText('4.0s')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Check the tests' }));
   fireEvent.click(screen.getByRole('button', { name: 'Open output file' }));
   expect(openPathMenu).toHaveBeenCalledWith('C:\\out\\ag2.txt', expect.objectContaining({ sessionId: 's1' }));
@@ -319,11 +300,11 @@ test('a shell opens in place with its last output, and a Subagent with its last 
   expect(screen.getByText('Reading the files')).toBeTruthy();
 });
 
-test('with no Engine, Background tasks waits for the Session to run here, and with no tasks it shrinks', () => {
+test('with no Engine, Background tasks waits for the Session to run here, and with no tasks it says so', () => {
   setup({ tasks: null }).show('tasks');
-  expect(screen.getByText('Shows when the Session runs here')).toBeTruthy();
+  expect(screen.getByText('Shows while the Session runs here')).toBeTruthy();
   cleanup();
-  expect(setup({ tasks: { running: [], finished: [] } }).show('tasks').container.textContent).toBe('');
+  expect(setup({ tasks: { running: [], finished: [] } }).show('tasks').container.textContent).toBe('No tasks yet');
 });
 
 test('each Module of the rail shows a wait while its data loads, and the Session rail with no Session shows none', () => {
@@ -346,11 +327,11 @@ test('each Module of the rail shows a wait while its data loads, and the Session
 
 test('Reconnect shows the spinner in the chip while it runs, Stop is busy while the task stops, and an opened shell waits for its first output', async () => {
   let reconnected: () => void = () => {};
-  const { show, call } = setup({ mcp: servers, tasks });
+  const { show, call, pick } = setup({ mcp: servers, tasks });
   call.mockImplementation(((action: string) => (action === 'reconnect' ? new Promise<void>((resolve) => (reconnected = resolve)) : new Promise(() => {}))) as never);
   show('mcp');
   fireEvent.click(screen.getByRole('button', { name: /^docs/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Reconnect' }));
+  await act(async () => void pick('Reconnect'));
   expect(screen.getByRole('button', { name: /^docs/ }).querySelector('[data-testid="spinner"]')).not.toBeNull();
   await act(async () => reconnected());
   expect(screen.getByRole('button', { name: /^docs/ }).querySelector('[data-testid="spinner"]')).toBeNull();
@@ -363,11 +344,11 @@ test('Reconnect shows the spinner in the chip while it runs, Stop is busy while 
 });
 
 test('a failed Reconnect ends the spinner of its chip and shows the error', async () => {
-  const { show, call } = setup({ mcp: servers });
+  const { show, call, pick } = setup({ mcp: servers });
   call.mockImplementation((() => Promise.reject(new Error('made-up reconnect error'))) as never);
   show('mcp');
   fireEvent.click(screen.getByRole('button', { name: /^docs/ }));
-  await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Reconnect' })));
+  await act(async () => void pick('Reconnect'));
   expect(screen.getByRole('button', { name: /^docs/ }).querySelector('[data-testid="spinner"]')).toBeNull();
   expect(screen.getByText('docs: made-up reconnect error')).toBeTruthy();
 });

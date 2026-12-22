@@ -62,6 +62,7 @@ function addRows(sessionId: string, origin: string): void {
   run('INSERT INTO usage_reply_texts (message_id, text_key, session_id, words, chars) VALUES (?, ?, ?, 1, 1)', `msg-${sessionId}`, 'k', sessionId);
   run('INSERT INTO chat_scroll (session_id, row, offset) VALUES (?, ?, 0)', sessionId, `row-${sessionId}`);
   run("INSERT INTO chat_views (session_id, view) VALUES (?, 'verbose')", sessionId);
+  run("INSERT INTO closed_questions (session_id, target) VALUES (?, 'reply:turn-1')", sessionId);
   run('INSERT INTO session_panes (session_id) VALUES (?)', sessionId);
   run('INSERT INTO context_windows (session_id, window) VALUES (?, 1000000)', sessionId);
   run('INSERT INTO session_grants (session_id, rule) VALUES (?, ?)', sessionId, '{}');
@@ -90,6 +91,7 @@ function addRows(sessionId: string, origin: string): void {
   run("INSERT INTO remote_control (session_id, name, url, set_at) VALUES (?, 'Fix the build', 'https://claude.ai/code/session_demo', 1)", sessionId);
   run("INSERT INTO compact_windows (session_id, value) VALUES (?, '400000')", sessionId);
   run("INSERT INTO budgets (session_id, data, set_at) VALUES (?, '{}', 1)", sessionId);
+  run("INSERT INTO admin_mode (session_id, set_at, run) VALUES (?, 1, 'demo-run')", sessionId);
 }
 
 test('the list of per-Session tables holds every table with a session_id or an owner column, except the list record of each transcript file', () => {

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { TranscriptView } from '@harness/protocol/settings';
-import type { ChatScrolls, ChatViews } from './chats.ts';
+import type { ChatAsks, ChatScrolls, ChatViews } from './chats.ts';
 
 export function createChatScrolls(db: DatabaseSync): ChatScrolls {
   const select = db.prepare('SELECT row, offset FROM chat_scroll WHERE session_id = ?');
@@ -14,6 +14,20 @@ export function createChatScrolls(db: DatabaseSync): ChatScrolls {
     set(sessionId, scroll) {
       if (scroll === null) remove.run(sessionId);
       else upsert.run(sessionId, scroll.row, Math.round(scroll.offset));
+    },
+  };
+}
+
+export function createChatAsks(db: DatabaseSync): ChatAsks {
+  const select = db.prepare('SELECT target FROM closed_questions WHERE session_id = ?');
+  const upsert = db.prepare('INSERT INTO closed_questions (session_id, target) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET target = excluded.target');
+  return {
+    closed(sessionId) {
+      const row = select.get(sessionId);
+      return row === undefined ? null : String(row.target);
+    },
+    close(sessionId, target) {
+      upsert.run(sessionId, target);
     },
   };
 }

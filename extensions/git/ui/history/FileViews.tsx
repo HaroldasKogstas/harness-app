@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RegionProps } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
 import { BlameView } from '../blame/BlameView.tsx';
+import { usePagePlace } from '../place.ts';
 import { HistoryView } from './HistoryView.tsx';
-import { closeFileView, openFileView, useFileView } from './views.ts';
+import { closeFileView, closeFileViews, openFileView, useFileViews } from './views.ts';
 
 function selectedFile(): string | null {
   const page = document.querySelector('[data-testid="git-page"]');
@@ -14,11 +15,12 @@ function selectedFile(): string | null {
 
 export function FileViews(region: RegionProps) {
   const { page } = region;
-  const view = useFileView();
+  const views = useFileViews();
+  const view = views.at(-1) ?? null;
   const shown = view !== null && view.repo === page.repo;
   const anchor = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  const place = usePagePlace(anchor, shown);
   const latest = useRef(region);
   latest.current = region;
 
@@ -38,38 +40,21 @@ export function FileViews(region: RegionProps) {
   }, []);
 
   useEffect(() => {
-    if (view !== null && !shown) closeFileView();
+    if (view !== null && !shown) closeFileViews();
   }, [page.repo]);
 
-  useLayoutEffect(() => {
-    const gitPage = anchor.current?.closest<HTMLElement>('[data-testid="git-page"]');
-    if (!shown || gitPage == null) return;
-    const measure = (): void => {
-      const rect = gitPage.getBoundingClientRect();
-      setPlace({ top: rect.top, left: rect.left, width: rect.width, height: rect.height });
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', measure);
-    const observer = new ResizeObserver(measure);
-    observer.observe(gitPage);
-    return () => {
-      window.removeEventListener('resize', measure);
-      observer.disconnect();
-    };
-  }, [shown]);
 
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (shown) {
       const active = document.activeElement;
-      if (active instanceof HTMLElement && box.current?.contains(active) !== true) before.current = active;
+      if (active instanceof HTMLElement && active !== document.body && box.current?.contains(active) !== true) before.current ??= active;
       box.current?.focus();
     } else if (before.current !== null) {
       if (before.current.isConnected) before.current.focus();
       before.current = null;
     }
-  }, [shown, place !== null]);
+  }, [shown, place !== null, view?.id]);
 
   if (!shown || place === null) return <span ref={anchor} hidden />;
   return (
@@ -91,7 +76,11 @@ export function FileViews(region: RegionProps) {
         style={place}
         className="fixed z-40 flex min-h-0 flex-col bg-raised outline-none"
       >
-        {view.kind === 'blame' ? <BlameView key={view.id} region={region} path={view.path} rev={view.rev} /> : <HistoryView key={view.id} region={region} path={view.path} from={view.from} lines={view.lines} folder={view.folder} />}
+        {views.map((item) => (
+          <div key={item.id} className={`absolute inset-0 flex flex-col bg-raised ${item === view ? '' : 'invisible'}`}>
+            {item.kind === 'blame' ? <BlameView region={region} path={item.path} rev={item.rev} /> : <HistoryView region={region} path={item.path} from={item.from} lines={item.lines} folder={item.folder} />}
+          </div>
+        ))}
       </div>
     </>
   );

@@ -24,16 +24,19 @@ function snapshotSize(file: string): number {
   }
 }
 
+let out: number | null = null;
+
 try {
   const sizes = entries.map((entry) => ('file' in entry ? (entry.snapshot === true ? snapshotSize(entry.file) : fs.statSync(entry.file).size) : 0));
   const total = sizes.reduce((sum, size) => sum + size, 0);
   let done = 0;
   let last = 0;
-  const out = fs.openSync(temp, 'w');
+  const sink = fs.openSync(temp, 'w');
+  out = sink;
   let failure: Error | null = null;
   const zip = new Zip((error, data) => {
     if (error !== null) failure = error;
-    else fs.writeSync(out, data);
+    else fs.writeSync(sink, data);
   });
   for (const [index, entry] of entries.entries()) {
     const file = new ZipDeflate(entry.name, { level: 6 });
@@ -63,12 +66,14 @@ try {
     }
   }
   zip.end();
-  fs.closeSync(out);
+  fs.closeSync(sink);
+  out = null;
   if (failure !== null) throw failure;
   fs.renameSync(temp, target);
   parentPort?.postMessage({ type: 'progress', done: total, total });
   parentPort?.postMessage({ type: 'done' });
 } catch (error) {
+  if (out !== null) fs.closeSync(out);
   fs.rmSync(temp, { force: true });
   parentPort?.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) });
 }

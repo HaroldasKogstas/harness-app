@@ -72,6 +72,7 @@ const free: Record<string, string> = {
   'worktreeLock.reason': message,
   'rebaseRun.rows[].message': message,
   'conflictSave.text': message,
+  'conflictSave.was': 'the text of the file at the open of the resolver, only compared with the file',
   'flow.tagMessage': message,
   'applyLines.lines[].text': message,
   'linesPatch.lines[].text': message,

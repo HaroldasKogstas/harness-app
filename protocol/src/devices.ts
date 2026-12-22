@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import type { PhoneSharing } from './phone-files.ts';
+import type { WorktreeRow } from './launch.ts';
+import { RepoKey } from './project-join.ts';
 import type { SessionState } from './sessions.ts';
 
 export const deviceProtocol = 1;
@@ -146,12 +148,18 @@ export const RemotePage = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
 export const RemoteFolder = z.string().min(1).max(1000);
 
+export const RemoteForm = z.string().regex(/^[A-Za-z0-9]{8,32}$/);
+
+const remoteForm = { folder: RemoteFolder.optional(), place: RemoteFolder.optional(), fresh: z.boolean().optional(), form: RemoteForm.optional() };
+
+export type DevicePlaces = { state: 'ok' | 'refused' | 'silent' | 'off'; git: boolean; places: WorktreeRow[] };
+
 export const PeerSessionId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 
 export const PeerSession = z.object({
   sessionId: PeerSessionId,
   name: z.string().max(500).nullable(),
-  project: z.object({ path: z.string().max(1000), name: z.string().max(300) }),
+  project: z.object({ path: z.string().max(1000), name: z.string().max(300), repo: RepoKey.optional().catch(undefined), gone: z.boolean().optional().catch(undefined) }),
   folder: z.string().max(1000),
   created: z.number().nullable(),
   lastActivity: z.number().nullable(),
@@ -177,6 +185,7 @@ export type DeviceView = DeviceSummary & {
   custom: Shares;
   sessions: number;
   trustsThis: boolean;
+  controls?: boolean;
   files?: PhoneSharing;
 };
 
@@ -202,6 +211,7 @@ export type DeviceServerMessage =
   | { type: 'peer-states'; device: string; online: boolean; states: Record<string, SessionState>; activity: Record<string, number> }
   | { type: 'device-result'; id: number; error: string | null }
   | { type: 'device-ticket-result'; id: number; url: string | null; error: string | null }
+  | ({ type: 'device-places-result'; id: number } & DevicePlaces)
   | { type: 'remote-refused'; kind: string; share: ShareClass | 'never'; text: string; id?: number };
 
 const requestId = z.number().int();
@@ -216,8 +226,9 @@ export const deviceClientMessages = [
   z.object({ type: z.literal('device-remove'), id: requestId, deviceId: DeviceId }),
   z.object({ type: z.literal('device-update'), id: requestId, deviceId: z.union([DeviceId, z.literal('self')]), name: DeviceName.optional(), icon: DeviceIcon.optional(), color: DeviceColor.nullable().optional(), shares: Shares.nullable().optional() }),
   z.object({ type: z.literal('devices-shares'), shares: Shares }),
-  z.object({ type: z.literal('device-ticket'), id: requestId, device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), page: RemotePage.optional(), folder: RemoteFolder.optional() }),
-  z.object({ type: z.literal('open-remote'), device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), page: RemotePage.optional(), folder: RemoteFolder.optional() }),
+  z.object({ type: z.literal('device-ticket'), id: requestId, device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), page: RemotePage.optional(), ...remoteForm }),
+  z.object({ type: z.literal('open-remote'), device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), page: RemotePage.optional(), ...remoteForm, here: z.string().min(1).max(100).optional() }),
+  z.object({ type: z.literal('device-places'), id: requestId, device: DeviceId, folder: RemoteFolder }),
 ] as const;
 
 export type DeviceClientMessage = z.infer<(typeof deviceClientMessages)[number]>;

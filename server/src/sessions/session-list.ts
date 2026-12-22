@@ -7,6 +7,7 @@ import type { Log } from '@harness/protocol/log';
 import { originOfEntrypoint, origins, type ImportedRecord } from '@harness/protocol/sessions';
 import type { AppRecords } from '../app-data/app-records.ts';
 import { callEach } from '../listeners.ts';
+import type { ProjectRepos } from '../git/project-repos.ts';
 import type { SentPrompts } from '../sent-prompts.ts';
 import { createTree, emptyFacts, fold, longNameOf, nameOf, namelessOf, type Facts, type Tree } from './facts.ts';
 import { placeOf, type Place } from './places.ts';
@@ -21,6 +22,7 @@ export type SessionListOptions = {
   appRecordsWaitMs?: number;
   forkLinks?: (sessionId: string) => { source: string; forkPoint: string | null } | null;
   imports?: { record(sessionId: string): ImportedRecord | null; link(sessionId: string): SessionLink | null };
+  repos?: Pick<ProjectRepos, 'of' | 'seed' | 'subscribe'>;
   moved?: (sessionId: string, folder: string) => void;
   goneMs?: number;
   log?: Log;
@@ -34,6 +36,7 @@ export type CoreSessionList = SessionList & {
   relist(sessionId: string): void;
   removing(files: readonly string[]): () => void;
   nameless(sessionId: string): boolean;
+  onRepos(listener: (repos: Record<string, string | null>) => void): () => void;
   close(): Promise<void>;
 };
 
@@ -44,6 +47,7 @@ export type FromWorker = { type: 'session'; file: string; facts: Facts; to: numb
 const flushMs = 1000;
 const appRecordsWaitMs = 3000;
 const goneMs = 2000;
+const repoWaitMs = 200;
 const originNames = new Set<string>(origins);
 
 
@@ -151,6 +155,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     const folder = recorded === undefined ? (entry.facts.relocatedCwd ?? entry.facts.startCwd) : String(recorded);
     entry.place = folder === null ? null : placeFor(folder, entry.place);
     const project = entry.place?.project;
+    const repo = project === undefined ? null : (options.repos?.of(project) ?? null);
     const made = selectMadeName.get(entry.sessionId)?.name;
     const madeName = typeof made === 'string' ? made : null;
     const longName = longNameOf(entry.facts, madeName);
@@ -159,7 +164,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       file: entry.file,
       name: nameOf(entry.facts, madeName),
       ...(longName === null ? {} : { longName }),
-      project: project === undefined ? null : { path: project, name: path.basename(project) || project, folderGone: folderGone(project) },
+      project: project === undefined ? null : { path: project, name: path.basename(project) || project, folderGone: folderGone(project), ...(repo === null ? {} : { repo }) },
       folder,
       worktree: entry.place?.worktree ?? null,
       origin,
@@ -185,7 +190,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       for (const file of dirty) {
         const entry = entries.get(file);
         if (entry === undefined) deleteRow.run(file);
-        else upsertRow.run(file, entry.sessionId, entry.to, JSON.stringify({ facts: entry.facts, place: entry.place }));
+        else upsertRow.run(file, entry.sessionId, entry.to, JSON.stringify({ facts: entry.facts, place: entry.place, repo: entry.listed?.project?.repo }));
       }
       db.exec('COMMIT');
     } catch (error) {
@@ -390,9 +395,9 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       .prepare('SELECT file, session_id, read_to, data FROM session_list')
       .all()
       .filter((row) => String(row.file).startsWith(prefix))
-      .map((row) => ({ row, ...(JSON.parse(String(row.data)) as { facts: Facts; place?: Place | null }) }));
+      .map((row) => ({ row, ...(JSON.parse(String(row.data)) as { facts: Facts; place?: Place | null; repo?: string }) }));
     if (rows.some(({ facts }) => keys.some((key) => !(key in facts)))) return false;
-    for (const { row, facts, place } of rows) {
+    for (const { row, facts, place, repo } of rows) {
       const file = String(row.file);
       if (!fs.existsSync(file)) {
         deleteRow.run(file);
@@ -400,6 +405,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       }
       const entry: Entry = { sessionId: String(row.session_id), file, facts: { ...emptyFacts(), ...facts }, to: Number(row.read_to), tree: null, waiting: null, place: place ?? null, listed: null };
       keep(entry);
+      if (place != null) options.repos?.seed(place.project, repo ?? null);
       entry.listed = listedOf(entry);
     }
     return true;
@@ -430,6 +436,28 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       const link = entry.listed?.link;
       if (sessionIds.has(entry.sessionId) || (link?.kind === 'fork' && sessionIds.has(link.source))) relist(entry);
     }
+  });
+  const repoListeners = new Set<(repos: Record<string, string | null>) => void>();
+  let foundRepos: Record<string, string | null> = {};
+  let repoTimer: NodeJS.Timeout | undefined;
+  const unsubscribeRepos = options.repos?.subscribe((project) => {
+    if (closed) return;
+    const repo = options.repos?.of(project) ?? null;
+    for (const entry of entries.values()) {
+      if (entry.place?.project !== project) continue;
+      save(entry.file);
+      if (entry.listed?.project == null) continue;
+      const { repo: _old, ...rest } = entry.listed.project;
+      entry.listed = { ...entry.listed, project: { ...rest, ...(repo === null ? {} : { repo }) } };
+    }
+    foundRepos = { ...foundRepos, [project]: repo };
+    repoTimer ??= setTimeout(() => {
+      repoTimer = undefined;
+      const repos = foundRepos;
+      foundRepos = {};
+      callEach(repoListeners, [repos]);
+    }, repoWaitMs);
+    repoTimer.unref();
   });
   const appWait = new Promise<void>((resolve) => {
     const known = (): void => {
@@ -497,6 +525,10 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
         }
       };
     },
+    onRepos(listener) {
+      repoListeners.add(listener);
+      return () => repoListeners.delete(listener);
+    },
     nameless(sessionId) {
       const entry = bySession.get(sessionId)?.[0];
       return entry !== undefined && namelessOf(entry.facts);
@@ -510,6 +542,8 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       for (const item of held.values()) clearTimeout(item.timer);
       unsubscribe();
       unsubscribeApp?.();
+      unsubscribeRepos?.();
+      clearTimeout(repoTimer);
       await worker?.terminate();
       await jobs;
       flush();

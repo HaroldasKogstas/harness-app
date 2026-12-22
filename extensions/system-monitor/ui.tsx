@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { colorEntry, cssColor, defineUi, seriesOf, shownNetworks, type MenuEntry, type ModuleProps, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample } from '@harness/extension-api';
-import { coreCell, coreColumns, drawCores, drawGraph, drawGrid, drawScale, type Graph, type GraphLine, type Scale } from './draw.ts';
-import { formatBytes, formatCount, formatDuration, formatGiB, formatPercent, formatRate, formatSpeed, niceTop, rateText, shortRate } from './format.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { colorEntry, cssColor, defineUi, onFrame, seriesOf, shownNetworks, type MenuEntry, type ModuleProps, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample } from '@harness/extension-api';
+import { coreBar, coreCell, evenColumns, drawCores, drawGraph, drawGrid, drawScale, type Graph, type GraphLine, type Scale } from './draw.ts';
+import { formatBytes, formatCount, formatDuration, formatGiB, formatPercent, formatRate, formatRates, formatSpeed, niceTop, shortRate, shortRates } from './format.ts';
 import { appendSample, highest, lastOf } from './series.ts';
+import { createSteady } from './steady.ts';
 import { defaultRange, parts, ranges, shared, type Part, type View } from './shared.ts';
 
 type Place = 'bottom' | 'rail';
@@ -62,6 +63,21 @@ function useInView(element: RefObject<HTMLElement | null>): boolean {
   return inView;
 }
 
+function useWidth(element: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const target = element.current;
+    if (target === null) return;
+    const measure = (): void => setWidth(target.clientWidth);
+    measure();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element]);
+  return width;
+}
+
 function useLoop(canvas: RefObject<HTMLCanvasElement | null>, draw: (element: HTMLCanvasElement, time: number) => void, series: SystemHistory | null, range: number, steps = Infinity): void {
   const reduced = useReducedMotion();
   const visible = useVisible();
@@ -71,27 +87,13 @@ function useLoop(canvas: RefObject<HTMLCanvasElement | null>, draw: (element: HT
     if (element === null || !visible || !inView || series === null) return;
     const lag = series.step * 1.5;
     const still = Date.now() - lag;
-    let frame = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const every = range / Math.max(1, Math.min(steps, element.clientWidth));
-    const gap = every < 40 ? Math.max(every, 1000 / 30) - 4 : 0;
-    let drawn = -Infinity;
-    const tick = (): void => {
-      const now = performance.now();
-      if (now - drawn >= gap) {
-        drawn = now;
-        draw(element, reduced ? still : Date.now() - lag);
-      }
-      if (reduced) return;
-      if (every < 40) frame = requestAnimationFrame(tick);
-      else timer = setTimeout(tick, every);
-    };
-    tick();
-    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => draw(element, reduced ? still : Date.now() - lag)) : null;
+    const paint = (): void => draw(element, reduced ? still : Date.now() - lag);
+    paint();
+    const stop = reduced ? undefined : onFrame(paint, range / Math.max(1, Math.min(steps, element.clientWidth)));
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(paint) : null;
     resize?.observe(element);
     return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
+      stop?.();
       resize?.disconnect();
     };
   }, [canvas, draw, series, range, steps, reduced, visible, inView]);
@@ -141,7 +143,7 @@ function Plot({ graph, scale, label, className, steps, labels = true }: { graph:
 
 type Unit = 'percent' | 'bytes' | 'rate';
 
-const scaleText = (unit: Unit, top: number): string => (unit === 'percent' ? `${top}%` : unit === 'bytes' ? `${formatGiB(top)} GB` : rateText(top));
+const scaleText = (unit: Unit, top: number): string => (unit === 'percent' ? `${top}%` : unit === 'bytes' ? `${formatGiB(top)} GB` : formatRate(top));
 
 
 const valueFont = 'font-mono text-[11px] leading-[12px] font-medium';
@@ -180,9 +182,9 @@ function Top({ title, items, format }: { title: string; items: ReadonlyArray<{ n
       <ol className="flex flex-col gap-0.5 font-mono text-[11.5px]">
         {items.map((item) => (
           <li key={item.name} className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 flex-1 truncate text-muted" title={item.name}>
-              {item.name}
-              {item.count > 1 && <span className="text-faint"> ×{item.count}</span>}
+            <span className="flex min-w-0 flex-1 gap-1.5 text-muted" title={item.count > 1 ? `${item.name} · ${item.count} processes` : item.name}>
+              <span className="truncate">{item.name}</span>
+              {item.count > 1 && <span className="flex-none text-faint">×{item.count}</span>}
             </span>
             <span className="flex-none whitespace-pre text-text">{format(item.value)}</span>
           </li>
@@ -216,33 +218,39 @@ const diskOf = (sample: SystemSample | null | undefined, device: string | undefi
 
 const diskName = (disk: SystemDisk): string => `Disk ${disk.id}${disk.volumes.length === 0 ? '' : ` (${disk.volumes.map((volume) => volume.letter).join(' ')})`}`;
 
-const kindOf = (disk: SystemDisk): string | null => (disk.kind === undefined && disk.bus === undefined ? null : [disk.kind?.toUpperCase(), disk.bus === undefined ? undefined : `(${disk.bus})`].filter((part) => part !== undefined).join(' '));
+const kindOf = (disk: SystemDisk): string | null => (disk.kind === undefined && disk.bus === undefined ? null : [disk.kind?.toUpperCase(), disk.bus === undefined ? undefined : disk.kind === undefined ? disk.bus : `(${disk.bus})`].filter((part) => part !== undefined).join(' '));
 
 export default defineUi(shared, (api) => {
   let latest: SystemSample | null = null;
+  const steady = createSteady();
 
   function useSystem() {
     const visible = useVisible();
     const state = api.useData('state', visible ? 'live' : null);
-    if (state?.sample != null) latest = state.sample;
-    return state;
+    const sample = state?.sample == null ? null : steady(state.sample);
+    if (sample !== null) latest = sample;
+    return state === undefined ? undefined : { ...state, sample };
   }
 
   function useSeries(keys: readonly string[], range: number, sample: SystemSample | null | undefined, on: boolean): SystemHistory | null {
     const [series, setSeries] = useState<SystemHistory | null>(null);
     const keyText = keys.join('\n');
     const seen = useRef(0);
+    const asked = useRef('');
+    const visible = useVisible();
     useEffect(() => {
-      if (!on || keyText === '') return;
+      if (!on || keyText === '' || !visible) return;
       let live = true;
-      setSeries(null);
+      const ask = `${range}\n${keyText}`;
+      if (asked.current !== ask) setSeries(null);
+      asked.current = ask;
       void api.call('history', { keys: keyText.split('\n'), range: range * 1000, points: graphPoints }).then((value) => {
         if (live) setSeries(value);
       });
       return () => {
         live = false;
       };
-    }, [keyText, range, on]);
+    }, [keyText, range, on, visible]);
     useEffect(() => {
       if (sample == null || sample.t <= seen.current) return;
       seen.current = sample.t;
@@ -359,7 +367,7 @@ export default defineUi(shared, (api) => {
       return {
         label: 'GPU',
         wide: ['GPU', gpu?.name ?? null, celsius(gpu?.temp)].filter((item) => item !== null).join(' · '),
-        value: `${formatPercent(gpu?.use)} · ${formatGiB(gpu?.dedicated).padStart(4, ' ')} GB`,
+        value: `${formatPercent(gpu?.use)}  ${formatGiB(gpu?.dedicated).padStart(4, ' ')} GB`,
         short: [formatPercent(gpu?.use)],
         hover:
           gpu === undefined
@@ -379,9 +387,9 @@ export default defineUi(shared, (api) => {
       return {
         label: one === undefined ? 'Network' : `Network · ${one.name}`,
         wide: `Network · ${summed.map((network) => network.name).join(', ')}`,
-        value: `↓ ${formatRate(received)} ↑ ${formatRate(sent)}`,
-        short: [`↓${shortRate(received)} ↑${shortRate(sent)}`, (sent ?? 0) > (received ?? 0) ? `↑${shortRate(sent)}` : `↓${shortRate(received)}`],
-        hover: [`Network · ${summed.map((network) => network.name).join(', ')}`, `Received ${rateText(received)} · Sent ${rateText(sent)}`, `Since the start: ${formatBytes(summed.reduce((sum, network) => sum + (network.receivedTotal ?? 0), 0))} received, ${formatBytes(summed.reduce((sum, network) => sum + (network.sentTotal ?? 0), 0))} sent`].join('\n'),
+        value: formatRates('↓', received, '↑', sent),
+        short: [shortRates('↓', received, '↑', sent), (sent ?? 0) > (received ?? 0) ? `↑${shortRate(sent)}` : `↓${shortRate(received)}`],
+        hover: [`Network · ${summed.map((network) => network.name).join(', ')}`, `Received ${formatRate(received)} · Sent ${formatRate(sent)}`, `Since the start: ${formatBytes(summed.reduce((sum, network) => sum + (network.receivedTotal ?? 0), 0))} received, ${formatBytes(summed.reduce((sum, network) => sum + (network.sentTotal ?? 0), 0))} sent`].join('\n'),
         lines: [
           { key: `${prefix}.received`, color: colors.network },
           { key: `${prefix}.sent`, color: sentColor },
@@ -398,9 +406,9 @@ export default defineUi(shared, (api) => {
     return {
       label: one === undefined ? 'Disk' : `Disk · ${diskName(one)}`,
       wide: one === undefined ? `Disk · ${(sample.disks ?? []).length} disks` : `Disk · ${diskName(one)}${one.name === undefined ? '' : ` · ${one.name}`}`,
-      value: `${formatPercent(active)} · R ${formatRate(read)} W ${formatRate(write)}`,
-      short: [`${formatPercent(active)} R${shortRate(read)} W${shortRate(write)}`, formatPercent(active)],
-      hover: [one === undefined ? 'All disks: the busiest disk, and the sum of the rates' : `${diskName(one)}${one.name === undefined ? '' : ` · ${one.name}`}`, `Active time ${formatPercent(active, 0)}`, `Read ${rateText(read)} · Write ${rateText(write)}`, ...(one === undefined ? (sample.disks ?? []).map((disk) => `${diskName(disk)}: ${formatPercent(disk.active, 0)}`) : [])].join('\n'),
+      value: `${formatPercent(active)}  ${formatRates('R', read, 'W', write)}`,
+      short: [`${formatPercent(active)} ${shortRates('R', read, 'W', write)}`, formatPercent(active)],
+      hover: [one === undefined ? 'All disks: the busiest disk, and the sum of the rates' : `${diskName(one)}${one.name === undefined ? '' : ` · ${one.name}`}`, `Active time ${formatPercent(active, 0)}`, `Read ${formatRate(read)} · Write ${formatRate(write)}`, ...(one === undefined ? (sample.disks ?? []).map((disk) => `${diskName(disk)}: ${formatPercent(disk.active, 0)}`) : [])].join('\n'),
       lines: [{ key: one === undefined ? 'disk' : `disk.${one.id}`, color: colors.disk }],
       top: 100,
       unit: 'percent',
@@ -439,7 +447,7 @@ export default defineUi(shared, (api) => {
                 <span className={valueLine}>{value}</span>
               </span>
             ) : (
-              <api.FitRow label={label} forms={[shown.value, ...shown.short]} valueClassName={valueFont} labelLeast={titles[part].length <= 3 ? 20 : 26} />
+              <api.FitRow label={label} forms={[shown.value, ...shown.short]} valueClassName={valueFont} labelLeast={Math.ceil(titles[part].length * 6.7)} />
             )}
             <Plot graph={graph} scale={scale} label={`${titles[part]} history`} steps={bottomSteps} labels={view.scale === true} className="mt-[3px] min-h-0 flex-1" />
           </span>
@@ -473,8 +481,8 @@ export default defineUi(shared, (api) => {
     return (
       <div className="@container flex min-w-0 items-start gap-2" title={title}>
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-          <span className="flex-none font-mono text-[20px] leading-[24px] font-semibold whitespace-pre text-text @max-[13rem]:text-[15px]">{big}</span>
-          <span className="min-w-0 truncate text-[12px] text-muted">{sub}</span>
+          <span className="min-w-[3ch] flex-none font-mono text-[20px] leading-[24px] font-semibold whitespace-pre text-text @max-[13rem]:text-[15px]">{big}</span>
+          <span className={`min-w-0 text-[12px] text-muted ${typeof sub === 'string' ? 'truncate' : 'flex flex-wrap gap-x-3'}`}>{sub}</span>
         </div>
         <OptionsButton part={part} />
       </div>
@@ -512,15 +520,16 @@ export default defineUi(shared, (api) => {
     return { folded, toggle };
   }
 
-  function Block({ id, name, value, folded, onToggle, children }: { id: string; name: string; value: ReactNode; folded: boolean; onToggle(id: string): void; children: ReactNode }) {
+  function Block({ id, name, forms, shows = false, folded, onToggle, children }: { id: string; name: string; forms: readonly string[]; shows?: boolean; folded: boolean; onToggle(id: string): void; children: ReactNode }) {
     return (
       <section className="flex flex-col gap-2 border-t border-line pt-2 first:border-t-0 first:pt-0" aria-label={name}>
         <button type="button" aria-expanded={!folded} onClick={() => onToggle(id)} className="flex min-w-0 items-center gap-2 text-left" title={folded ? `Show ${name}` : `Fold ${name}`}>
           <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true" className={`flex-none text-faint ${folded ? '-rotate-90' : ''}`}>
             <path d="m6 9 6 6 6-6" />
           </svg>
-          <span className="min-w-0 flex-1 truncate text-[12.5px] text-text">{name}</span>
-          <span className="flex-none font-mono text-[12px] whitespace-pre text-muted">{value}</span>
+          <span className="min-w-0 flex-1">
+            <api.FitRow label={name} labelClassName="min-w-0 flex-1 truncate text-[12.5px] text-text" labelLeast={64} forms={folded || shows ? forms : ['']} valueClassName="font-mono text-[12px] text-muted" />
+          </span>
         </button>
         {!folded && children}
       </section>
@@ -528,8 +537,10 @@ export default defineUi(shared, (api) => {
   }
 
   function CoreBars({ each, color }: { each: readonly number[]; color: string }) {
+    const box = useRef<HTMLDivElement | null>(null);
+    const width = useWidth(box);
     return (
-      <div role="group" aria-label="Logical processors" className="grid grid-cols-[repeat(auto-fill,minmax(14px,1fr))] gap-1">
+      <div ref={box} role="group" aria-label="Logical processors" className="grid gap-1" style={{ gridTemplateColumns: `repeat(${evenColumns(width, each.length, coreBar)}, minmax(0, 1fr))` }}>
         {each.map((use, index) => (
           <span key={index} data-hover={`CPU ${index}: ${Math.round(use)}%`} className="relative block h-7 overflow-hidden rounded-[2px] bg-meter">
             <span className="absolute inset-x-0 bottom-0 block" style={{ height: `${Math.min(100, Math.max(0, use))}%`, background: css(color) }} />
@@ -541,19 +552,11 @@ export default defineUi(shared, (api) => {
 
   function CoreGraphs({ series, count, range, each, color }: { series: SystemHistory | null; count: number; range: number; each: readonly number[]; color: string }) {
     const canvas = useRef<HTMLCanvasElement | null>(null);
-    const [width, setWidth] = useState(0);
+    const width = useWidth(canvas);
     const [hover, setHover] = useState<number | null>(null);
     const draw = useMemo(() => (element: HTMLCanvasElement, time: number) => drawCores(element, series, count, range * 1000, color, time), [series, count, range, color]);
     useLoop(canvas, draw, series, range * 1000);
-    useEffect(() => {
-      const element = canvas.current;
-      if (element === null || typeof ResizeObserver !== 'function') return;
-      const observer = new ResizeObserver(() => setWidth(element.clientWidth));
-      observer.observe(element);
-      setWidth(element.clientWidth);
-      return () => observer.disconnect();
-    }, []);
-    const columns = coreColumns(width, count);
+    const columns = evenColumns(width, count, coreCell);
     const rows = Math.ceil(count / columns);
     const move = (event: MouseEvent<HTMLCanvasElement>): void => {
       const box = event.currentTarget.getBoundingClientRect();
@@ -642,7 +645,6 @@ export default defineUi(shared, (api) => {
         </div>
         <Facts
           items={[
-            ['In use', formatBytes(memory.used)],
             ['Available', formatBytes(memory.available)],
             ['Committed', memory.committed === undefined ? null : `${formatBytes(memory.committed)} / ${formatBytes(memory.commitLimit)}`],
             ['Cached', memory.cached === undefined ? null : formatBytes(memory.cached)],
@@ -667,12 +669,12 @@ export default defineUi(shared, (api) => {
     const strong = gpus[0];
     return (
       <div className="flex flex-col gap-3" data-testid="system-gpu-panel">
-        <Head big={formatPercent(strong?.use, 0)} sub={strong?.name ?? 'GPU'} part="gpu" />
+        <Head big={formatPercent(strong?.use, 0)} sub={gpus.length === 1 ? (celsius(strong?.temp) ?? '') : (strong?.name ?? 'GPU')} part="gpu" />
         {gpus.map((gpu) => {
           const id = `gpu:${gpu.id}`;
-          const engines = (gpu.engines ?? []).filter((engine) => ['3D', 'Copy', 'Video Decode', 'Video Encode'].includes(engine.name) || engine.use >= 0.5);
+          const engines = gpu.engines ?? [];
           return (
-            <Block key={gpu.id} id={id} name={gpu.name} value={`${formatPercent(gpu.use)}${gpu.temp === undefined ? '' : ` · ${celsius(gpu.temp)}`}`} folded={folded.includes(id)} onToggle={toggle}>
+            <Block key={gpu.id} id={id} name={gpu.name} forms={[`${formatPercent(gpu.use)}${gpu.temp === undefined ? '' : ` · ${celsius(gpu.temp)}`}`, formatPercent(gpu.use)]} shows={gpus.length > 1} folded={folded.includes(id)} onToggle={toggle}>
               {on && <PanelGraph series={series} lines={[{ key: `gpu.${gpu.id}`, color: colors.gpu }]} range={range} top={100} name={`${gpu.name} history`} unit="percent" />}
               {engines.length > 0 && (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-x-3 gap-y-1">
@@ -693,8 +695,8 @@ export default defineUi(shared, (api) => {
               ].map((bar) =>
                 bar.total === undefined ? null : (
                   <div key={bar.name} className="flex flex-col gap-1">
-                    <div className="flex min-w-0 items-baseline gap-2 text-[11.5px]">
-                      <span className="type-status-label min-w-0 flex-1 truncate">{bar.name}</span>
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[11.5px]">
+                      <span className="type-status-label min-w-0 flex-auto truncate">{bar.name}</span>
                       <span className="flex-none font-mono text-text">{`${formatGiB(bar.used)} / ${formatGiB(bar.total)} GB`}</span>
                     </div>
                     <Meter value={bar.used} total={bar.total} color={colors.gpu} label={bar.name} />
@@ -728,7 +730,7 @@ export default defineUi(shared, (api) => {
     const values = sample === null ? {} : seriesOf(sample);
     return (
       <div className="flex flex-col gap-3" data-testid="system-network-panel">
-        <Head big={`↓ ${rateText(values['net.received'])}`} sub={`↑ ${rateText(values['net.sent'])}`} part="network" title="The sum of the hardware adapters" />
+        <Head big={`↓ ${formatRate(values['net.received'])}`.padEnd(10, ' ')} sub={`↑ ${formatRate(values['net.sent'])}`} part="network" title="The sum of the hardware adapters" />
         {networks.map((network) => {
           const id = `network:${network.id}`;
           const lines = [
@@ -737,11 +739,11 @@ export default defineUi(shared, (api) => {
           ];
           const top = niceTop(series === null ? 0 : highest(series, lines.map((line) => line.key)), 1000);
           return (
-            <Block key={network.id} id={id} name={network.name} value={`↓ ${formatRate(network.received)} ↑ ${formatRate(network.sent)}`} folded={folded.includes(id) === network.hardware} onToggle={toggle}>
+            <Block key={network.id} id={id} name={network.name} forms={[formatRates('↓', network.received, '↑', network.sent), shortRates('↓', network.received, '↑', network.sent), `↓${shortRate(network.received)}`]} folded={folded.includes(id) === network.hardware} onToggle={toggle}>
               <Legend
                 items={[
-                  { color: colors.network, name: 'Received', value: rateText(network.received) },
-                  { color: sentColor, name: 'Sent', value: rateText(network.sent) },
+                  { color: colors.network, name: 'Received', value: formatRate(network.received) },
+                  { color: sentColor, name: 'Sent', value: formatRate(network.sent) },
                 ]}
               />
               {on && <PanelGraph series={series} lines={lines} range={range} top={top} name={`${network.name} history`} unit="rate" />}
@@ -773,17 +775,17 @@ export default defineUi(shared, (api) => {
     const values = sample === null ? {} : seriesOf(sample);
     return (
       <div className="flex flex-col gap-3" data-testid="system-disk-panel">
-        <Head big={formatPercent(values.disk, 0)} sub={`R ${rateText(values['disk.read'])} · W ${rateText(values['disk.write'])}`} part="disk" title="The busiest disk, and the sum of the rates" />
+        <Head big={formatPercent(values.disk, 0)} sub={<><span className="inline-block min-w-[6.5em]">{`R ${formatRate(values['disk.read'])}`}</span><span>{`W ${formatRate(values['disk.write'])}`}</span></>} part="disk" title="The busiest disk, and the sum of the rates" />
         {disks.map((disk) => {
           const id = `disk:${disk.id}`;
           return (
-            <Block key={disk.id} id={id} name={`${diskName(disk)}${disk.name === undefined ? '' : ` · ${disk.name}`}`} value={formatPercent(disk.active)} folded={folded.includes(id)} onToggle={toggle}>
+            <Block key={disk.id} id={id} name={`${diskName(disk)}${disk.name === undefined ? '' : ` · ${disk.name}`}`} forms={[formatPercent(disk.active)]} folded={folded.includes(id)} onToggle={toggle}>
               {on && <PanelGraph series={series} lines={[{ key: `disk.${disk.id}`, color: colors.disk }]} range={range} top={100} name={`${diskName(disk)} history`} unit="percent" />}
               <Facts
                 items={[
                   ['Active time', formatPercent(disk.active, 0)],
-                  ['Read', rateText(disk.read)],
-                  ['Write', rateText(disk.write)],
+                  ['Read', formatRate(disk.read)],
+                  ['Write', formatRate(disk.write)],
                   ['Response time', disk.response === undefined ? null : `${disk.response.toFixed(1)} ms`],
                   ['Kind', kindOf(disk)],
                 ]}
@@ -792,9 +794,9 @@ export default defineUi(shared, (api) => {
                 const used = volume.total === undefined || volume.free === undefined ? undefined : volume.total - volume.free;
                 return (
                   <div key={volume.letter} className="flex flex-col gap-1">
-                    <div className="flex min-w-0 items-baseline gap-2 text-[11.5px]">
-                      <span className="min-w-0 flex-1 truncate text-muted">{`${volume.letter}${volume.label === undefined ? '' : ` ${volume.label}`}`}</span>
-                      <span className="flex-none font-mono text-text">{volume.total === undefined ? dash : `${formatBytes(volume.free)} free of ${formatBytes(volume.total)}`}</span>
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[11.5px]">
+                      <span className="min-w-0 flex-auto truncate text-muted">{`${volume.letter}${volume.label === undefined ? '' : ` ${volume.label}`}`}</span>
+                      <span className="font-mono text-text">{volume.total === undefined ? dash : `${formatBytes(volume.free)} free of ${formatBytes(volume.total)}`}</span>
                     </div>
                     <Meter value={used} total={volume.total} color={colors.disk} label={`Used space of ${volume.letter}`} />
                   </div>
@@ -808,11 +810,10 @@ export default defineUi(shared, (api) => {
   }
 
   function HeaderValue({ part }: { part: Part }) {
-    const state = useSystem();
-    const sample = state?.sample;
+    const sample = useSystem()?.sample;
     if (sample == null) return null;
     const values = seriesOf(sample);
-    const text = part === 'cpu' ? formatPercent(sample.cpu?.use, 0) : part === 'memory' ? (sample.memory === undefined ? dash : formatPercent((sample.memory.used / sample.memory.total) * 100, 0)) : part === 'gpu' ? formatPercent(sample.gpus?.[0]?.use, 0) : part === 'network' ? `↓ ${rateText(values['net.received'])}` : formatPercent(values.disk, 0);
+    const text = part === 'cpu' ? formatPercent(sample.cpu?.use, 0) : part === 'memory' ? (sample.memory === undefined ? dash : formatPercent((sample.memory.used / sample.memory.total) * 100, 0)) : part === 'gpu' ? formatPercent(sample.gpus?.[0]?.use, 0) : part === 'network' ? `↓ ${formatRate(values['net.received'])}` : formatPercent(values.disk, 0);
     return <span className="flex-none font-mono text-[11px] text-muted">{text}</span>;
   }
 
@@ -822,8 +823,8 @@ export default defineUi(shared, (api) => {
     };
 
   const header = (part: Part) =>
-    function SystemHeader() {
-      return <HeaderValue part={part} />;
+    function SystemHeader({ open }: ModuleProps) {
+      return open === true ? null : <HeaderValue part={part} />;
     };
 
   const panels: Record<Part, () => ReactNode> = { cpu: CpuPanel, memory: MemoryPanel, gpu: GpuPanel, network: NetworkPanel, disk: DiskPanel };
@@ -846,6 +847,6 @@ export default defineUi(shared, (api) => {
       ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: part, place: 'status-line' as const, title: titles[part], component: bottom(part), menu: () => viewEntries('bottom', part) })),
       ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: `${part}-panel`, place: 'rail' as const, title: titles[part], component: panels[part], header: header(part) })),
     ],
-    settings: { title: 'System monitor', names: parts.map(colorTitle), component: SystemSettings },
+    settings: { title: 'System monitor', group: 'panels', names: parts.map(colorTitle), component: SystemSettings },
   };
 });

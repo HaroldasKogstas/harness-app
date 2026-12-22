@@ -6,6 +6,7 @@ import { registerCommand } from '../commands.ts';
 import { confirm, plans } from '../confirm.tsx';
 import { GitDialog } from '../dialog/GitDialog.tsx';
 import { openDialog } from '../dialog/host.tsx';
+import { plans4 } from '../dialog/plans.ts';
 import { waitTexts } from '../dialog/texts.ts';
 import { errorText } from '../FileList.tsx';
 import { changeOf, fullMessage, moveRows, planRows, problemOf, setAction, stepsOf, type PlanRow } from './plan.ts';
@@ -79,6 +80,8 @@ export async function quickRebase(region: RegionProps, kind: QuickRebase, shas: 
   }
   const plan = await planOf(region, shas, kind === 'drop' || kind === 'edit' ? '^' : '~2');
   const labels = { edit: 'Edit', squash: 'Squash', fixup: 'Fixup', drop: 'Drop' } as const;
+  const dropped = plan.rows.filter((row) => shas.includes(row.sha));
+  if (kind === 'drop' && !dropped.some((row) => row.pushed) && !(await confirm(plans4.dropCommits(dropped)))) return;
   await runPlan(region, plan, setAction(plan.rows, new Set(shas), kind), labels[kind]);
 }
 

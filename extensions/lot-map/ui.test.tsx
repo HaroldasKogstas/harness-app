@@ -7,6 +7,7 @@ import definition from './ui.tsx';
 const frames = vi.fn((_: FrameRequestCallback) => 7);
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   frames.mockClear();
   vi.stubGlobal('requestAnimationFrame', frames);
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
@@ -14,6 +15,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -31,10 +33,10 @@ const entry = (id: string, fields: Partial<Entry>): Entry => ({ id, station: 'fi
 test('the Extension gives one rail tab, Map, and with no Session it shows a quiet hint', () => {
   const { half } = show(undefined, null);
   expect(half.railParts?.map((tab) => [tab.id, tab.title])).toEqual([['map', 'Map']]);
-  expect(screen.getByText('Open a Session to see its map')).toBeTruthy();
+  expect(screen.getByText('No Session is open')).toBeTruthy();
 });
 
-test('the map draws each station, the calls at once, the fault badge, the core, and the feed rows', () => {
+test('the map draws each station, the calls at once, the fault badge, the core, and the feed rows', async () => {
   const board: Board = {
     entries: [
       entry('p1', { station: 'you', label: 'new message', from: 'inbound' }),
@@ -63,8 +65,8 @@ test('the map draws each station, the calls at once, the fault badge, the core, 
   expect(screen.getByRole('img').textContent).toContain('74%');
   expect(screen.getByText('Files: auth/session.ts and 1 more · context 74%')).toBeTruthy();
   const rows = within(screen.getByRole('list', { name: 'Feed' })).getAllByRole('listitem').map((row) => row.textContent);
-  expect(rows).toEqual(['●Filesauth/session.tsrunning', '●Filesauth/tokens.tsrunning', '✕ShellRun the tests300 ms', '·FilesGlob  +1400 ms', '·Younew message300 ms']);
-  expect(frames).toHaveBeenCalled();
+  expect(rows).toEqual(['●Filesauth/session.ts2s', '●Filesauth/tokens.ts2s', '✕ShellRun the tests300ms', '·FilesGlob  +1400ms', '·Younew message300ms']);
+  await vi.waitFor(() => expect(frames).toHaveBeenCalled());
 });
 
 test('the core shows the model name of the Model Module on its main line and the effort with a capital letter under it, and Claude when the model is not known', () => {
@@ -80,9 +82,10 @@ test('the core shows the model name of the Model Module on its main line and the
   expect(screen.getByTestId('map-core-name').textContent).toBe('Claude');
 });
 
-test('an idle map requests no animation frame', () => {
+test('an idle map requests no animation frame', async () => {
   show({ entries: [entry('t1', {})], counts: { files: 1 }, faults: {}, agents: [] });
-  expect(screen.getByText('Nothing is running.')).toBeTruthy();
+  expect(screen.getByText('Nothing runs now')).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 60));
   expect(frames).not.toHaveBeenCalled();
 });
 

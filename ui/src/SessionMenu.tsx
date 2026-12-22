@@ -1,12 +1,13 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent as PointerMove, type ReactNode, type RefObject } from 'react';
 import type { MenuEntry } from '@harness/extension-api';
-import type { ListedSession } from '@harness/protocol/sessions';
+import type { ListedSession, SessionMarks } from '@harness/protocol/sessions';
 import type { WordCounts } from '@harness/protocol/usage';
 import type { MenuItem } from './sessionMenu.ts';
 import { KeyHint, useKeyPart, type KeyHandlers } from './keys.tsx';
-import { formatAgo } from './Sidebar.tsx';
-import { useCloseOnLeave, useInside, zoomOf } from './float.ts';
-import { usePopup } from './popups.ts';
+import { ago, fullTime, stamp } from '@harness/protocol/when';
+import { originNames, rowName } from './sidebarView.ts';
+import { focusBack, focusBefore, focusComesFrom, useCloseOnLeave, useInside, zoomOf } from './float.ts';
+import { usePopup, watchPopups } from './popups.ts';
 import { Spinner } from './Spinner.tsx';
 import { Wait } from './Wait.tsx';
 
@@ -40,22 +41,37 @@ export function typeAhead(event: KeyboardEvent<HTMLElement>): void {
 
 export function useDismiss(onClose: () => void, { opener, keys: more = {}, modal = false }: { opener?: RefObject<HTMLElement | null>; keys?: KeyHandlers; modal?: boolean } = {}) {
   const box = useRef<HTMLDivElement | null>(null);
-  const [before] = useState(() => document.activeElement);
+  const [before] = useState(focusBefore);
   const keys = useKeyPart('Menu', { 'menu.close': onClose, ...more });
   usePopup(onClose);
+  const typed = useRef(false);
+  useEffect(() => {
+    const element = box.current;
+    const mark = (): void => {
+      typed.current = true;
+    };
+    element?.addEventListener('input', mark);
+    return () => element?.removeEventListener('input', mark);
+  }, []);
   useEffect(() => {
     const away = (event: MouseEvent): void => {
+      if (modal && typed.current) return;
       if (!box.current?.contains(event.target as Node) && !opener?.current?.contains(event.target as Node)) onClose();
     };
     window.addEventListener('mousedown', away);
     return () => window.removeEventListener('mousedown', away);
-  }, [onClose, opener]);
+  }, [onClose, opener, modal]);
   useEffect(() => {
     const element = box.current;
-    if (element !== null && !element.contains(document.activeElement)) element.querySelector<HTMLElement>(focusable)?.focus();
-    return () => {
-      if ((document.activeElement === null || document.activeElement === document.body) && before instanceof HTMLElement) before.focus();
-    };
+    if (element !== null && !element.contains(document.activeElement)) {
+      const first = element.querySelector<HTMLElement>(focusable);
+      if (first === null) {
+        element.tabIndex = -1;
+        element.style.outline = 'none';
+      }
+      (first ?? element).focus();
+    }
+    return () => focusBack(before);
   }, [before]);
   useEffect(() => {
     const element = box.current;
@@ -74,9 +90,10 @@ export function useDismiss(onClose: () => void, { opener, keys: more = {}, modal
   const ref = useCallback(
     (element: HTMLDivElement | null) => {
       box.current = element;
+      if (element !== null) focusComesFrom(element, before);
       return keys(element);
     },
-    [keys],
+    [keys, before],
   );
   return { box, ref };
 }
@@ -170,6 +187,7 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
   const [open, setOpen] = useState<{ id: string; focus: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const list = useRef<HTMLDivElement | null>(null);
+  const under = useRef<string | null>(null);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const stay = useCallback(() => window.clearTimeout(timer.current), []);
   const shut = useCallback(() => setOpen(null), []);
@@ -180,6 +198,10 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
   const shown = open === null ? undefined : groups.flat().find((item) => item.id === open.id);
   const openId = shown === undefined ? null : shown.id;
   const opener = useCallback(() => [...(list.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].find((item) => item.dataset['item'] === openId) ?? null, [openId]);
+  const towardSub = (event: PointerMove<HTMLElement>): boolean => {
+    const sub = list.current?.nextElementSibling?.getBoundingClientRect();
+    return sub !== undefined && (sub.left > event.clientX ? event.movementX > 0 : event.movementX < 0);
+  };
   const button = (item: ShownItem, className = ''): ReactNode => {
     const key = `${path}/${item.id}`;
     const sub = subOf(item);
@@ -195,7 +217,14 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
         aria-busy={picker.busy === key || undefined}
         aria-label={item.icon === undefined ? undefined : item.label}
         title={item.off ?? (item.icon === undefined ? undefined : item.label)}
-        onMouseEnter={() => {
+        onMouseLeave={() => {
+          under.current = null;
+        }}
+        onMouseMove={(event) => {
+          const heads = item.id !== openId && towardSub(event);
+          if (!heads && !(document.activeElement instanceof HTMLInputElement)) event.currentTarget.focus({ preventScroll: true });
+          if (under.current === item.id && !heads) return;
+          under.current = item.id;
           if (sub !== undefined && item.off === undefined) later(item.id, openId === null ? 0 : 200);
           else if (openId !== null) later(null, 250);
         }}
@@ -205,7 +234,7 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
           window.clearTimeout(timer.current);
           setOpen({ id: item.id, focus: event.detail === 0 });
         }}
-        className={`${className} ${item.off !== undefined ? 'text-muted opacity-45' : item.icon === undefined ? 'text-text hover:bg-hover focus:bg-hover' : `${item.checked === true ? 'text-acc2' : 'text-muted hover:text-text'} hover:bg-hover focus:bg-hover`} outline-none`}
+        className={`${className} ${item.off !== undefined ? 'text-muted opacity-45' : item.icon === undefined ? 'text-text focus:bg-hover aria-expanded:bg-hover' : `${item.checked === true ? 'text-acc2' : 'text-muted hover:text-text'} focus:bg-hover`} outline-none`}
       >
         {item.icon ?? <span className="min-w-0 truncate">{item.label}</span>}
         {item.hint !== undefined && <KeyHint action={item.hint} />}
@@ -234,7 +263,7 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
                     ))}
                   </div>
                 ) : (
-                  button(item, 'flex flex-none items-center justify-between gap-6 rounded-[3px] py-1.5 pr-2.5 pl-2.5 text-left whitespace-nowrap [@media(max-height:720px)]:py-1')
+                  button(item, 'flex flex-none items-center justify-between gap-6 rounded-[3px] py-1.5 pr-2.5 pl-2.5 text-left whitespace-nowrap [@media(min-height:681px)_and_(max-height:720px)]:py-1 [@media(max-height:680px)]:py-[3px]')
                 )}
                 {picker.problem?.id === `${path}/${item.id}` && (
                   <p role="alert" className="px-2.5 pb-1.5 text-[12px] whitespace-normal text-red">
@@ -251,11 +280,26 @@ function MenuItems({ groups, path, picker }: { groups: ShownItem[][]; path: stri
   );
 }
 
+const modalCount = (): number => document.querySelectorAll('[aria-modal="true"]').length;
+
 export function SessionMenu({ groups, at, onClose, label = 'Session menu' }: { groups: Array<Array<MenuItem & { hint?: string; row?: ReactNode }>>; at: { x: number; y: number }; onClose(): void; label?: string }) {
   const { box, ref } = useDismiss(onClose, { keys: menuTreeKeys });
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => setBusy(null), [at]);
+  const [modals] = useState(modalCount);
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    setBusy(null);
+    setCovered(false);
+  }, [at]);
+  useEffect(() => {
+    if (busy === null) return;
+    const look = (): void => {
+      if (modalCount() > modals) setCovered(true);
+    };
+    look();
+    return watchPopups(look);
+  }, [busy, modals]);
   useInside(box, at);
   useCloseOnLeave(box, onClose);
   useEffect(() => itemsOf(box.current)[0]?.focus(), [box]);
@@ -276,7 +320,7 @@ export function SessionMenu({ groups, at, onClose, label = 'Session menu' }: { g
       role="menu"
       aria-label={label}
       onKeyDown={typeAhead}
-      style={{ left: at.x, top: at.y }}
+      style={{ left: at.x, top: at.y, ...(covered && problem === null ? { visibility: 'hidden' } : {}) }}
       className="unzoom fixed z-50 flex max-h-[80vh] max-w-[480px] min-w-[260px] flex-col rounded-[3px] border border-line2 bg-raised p-1 text-[13px] shadow-[var(--shadow-float)]"
     >
       <MenuItems groups={groups} path="" picker={{ pick: (item, key, ctrlKey) => void pick(item, key, ctrlKey), busy, problem }} />
@@ -284,7 +328,7 @@ export function SessionMenu({ groups, at, onClose, label = 'Session menu' }: { g
   );
 }
 
-const timeOf = (time: number | null): string => (time === null ? 'unknown' : new Date(time).toLocaleString());
+const timeOf = (time: number | null, now?: number): ReactNode => (time === null ? 'unknown' : <span title={fullTime(time)}>{`${stamp(time)}${now === undefined ? '' : now - time < 60_000 ? ' (now)' : ` (${ago(time, now)} ago)`}`}</span>);
 
 const whole = (count: number): string => count.toLocaleString('en-US');
 
@@ -293,25 +337,28 @@ export function wordsText(words: WordCounts): string {
   return [row('You', words.you), row('Claude', words.claude), row('Total', { words: words.you.words + words.claude.words, chars: words.you.chars + words.claude.chars })].join('\n');
 }
 
-export function SessionInfo({ session, now, words, size = null, onClose }: { session: ListedSession; now: number; words: WordCounts | null; size?: string | null; onClose(): void }) {
+export function SessionInfo({ session, now, words, size = null, marks, onClose }: { session: ListedSession; now: number; words: WordCounts | null; size?: string | null; marks?: SessionMarks | undefined; onClose(): void }) {
   const { ref } = useDismiss(onClose, { modal: true });
+  const marked = [...(marks?.pinned === true ? ['Pinned'] : []), ...(marks?.unimportant === true ? ['Unimportant'] : []), ...(marks?.archived === true ? ['Archived'] : [])];
   const facts: Array<[string, ReactNode]> = [
     ['Session ID', session.sessionId],
-    ['Origin', session.origin],
+    ['Origin', originNames[session.origin]],
     ['Device', session.device ?? 'This PC'],
     ['Project', session.project?.name ?? 'No Project'],
     ['Folder', session.folder ?? 'unknown'],
     ['Transcript', session.file],
     ['Created', timeOf(session.created)],
-    ['Last activity', session.lastActivity === null ? 'unknown' : `${timeOf(session.lastActivity)} (${formatAgo(session.lastActivity, now)})`],
-    ['Messages', String(session.length)],
+    ['Last activity', timeOf(session.lastActivity, now)],
+    ...(session.imported == null ? [] : [['Imported', <Fragment key="imported">{timeOf(session.imported.at)} from {session.imported.file}</Fragment>] satisfies [string, ReactNode]]),
+    ...(marked.length === 0 ? [] : [['Marks', marked.join(', ')] satisfies [string, ReactNode]]),
+    ['Messages', whole(session.length)],
     ['Words', words === null ? <Wait text="Counting the words…" className="font-sans" /> : wordsText(words)],
     ['Size', size ?? <Wait text="Reading the size…" className="font-sans" />],
   ];
   return (
     <div className="no-drag fixed inset-0 z-50 grid place-items-center bg-field">
       <div ref={ref} role="dialog" aria-modal="true" aria-label="Session info" className="pane flex w-[560px] flex-col gap-3 p-4">
-        <h2 className="text-[14px] font-semibold">{session.name ?? session.sessionId}</h2>
+        <h2 className="text-[14px] font-semibold">{rowName(session)}</h2>
         <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-[12.5px]">
           {facts.map(([label, value]) => (
             <Fragment key={label}>

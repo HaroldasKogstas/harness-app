@@ -40,8 +40,8 @@ beforeEach(() => {
   fs.writeFileSync(path.join(tmp, 'claude.exe'), 'engine 2.1.316');
 });
 
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+afterEach(async () => {
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const parts = { 'host/main.js': 'host code', 'window/main.js': 'window shell' };
@@ -424,7 +424,7 @@ test('the build compiles the Recycle Bin helper, the process helper, the folder 
   const ended = new Promise<number | null>((resolve) => sampler.once('exit', resolve));
   sampler.stdin.end();
   expect(await ended).toBe(0);
-}, 60_000);
+});
 
 function otherBuild(number: number): string {
   const info = JSON.stringify({ number, time: '2026-10-31T20:00:00.000Z', branch: 'other', commit: 'abc123', uncommitted: false, versions });

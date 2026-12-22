@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { parseGitDiff, type GitOperationStart, type GitRead, type GitReadResult } from '@harness/extension-api';
+import { linesOfHunks, parseGitDiff, type GitOperationStart, type GitRead, type GitReadResult } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
 import { createLines } from './lines.ts';
 
@@ -118,17 +118,7 @@ function shownLines(item: Case, at: number) {
   const cached = item.op === 'unstage';
   const output = run(repo, ['-c', 'core.quotepath=off', 'diff', ...(cached ? ['--cached'] : []), '--no-color', '-M', '--', ...(item.old === undefined ? [] : [item.old]), file]);
   const hunks = parseGitDiff(output, '').find((change) => change.path === file)?.hunks ?? [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 0, lines: (workText(repo, file) ?? '').replace(/\n$/, '').split('\n').map((text) => `+${text.replace(/\r$/, '')}`) }];
-  return hunks.flatMap((hunk) => {
-    let old = hunk.oldStart;
-    let now = hunk.newStart;
-    return hunk.lines.map((text) => {
-      const kind = text[0] as ' ' | '+' | '-';
-      const line = { kind, text: text.slice(1), old: kind === '+' ? null : old, now: kind === '-' ? null : now };
-      if (kind !== '+') old++;
-      if (kind !== '-') now++;
-      return line;
-    });
-  });
+  return linesOfHunks(hunks).map(({ kind, text, old, now }) => ({ kind, text, old, now }));
 }
 
 beforeAll(() => {
@@ -176,8 +166,8 @@ beforeAll(() => {
   } as unknown as GitServer);
 });
 
-afterAll(() => {
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+afterAll(async () => {
+  await fs.promises.rm(root, { recursive: true, force: true });
 });
 
 const moves = { stage: { from: 'worktree', to: 'index', reverse: false }, unstage: { from: 'index', to: 'index', reverse: true }, discard: { from: 'worktree', to: 'worktree', reverse: true } } as const;

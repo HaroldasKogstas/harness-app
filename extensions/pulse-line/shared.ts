@@ -13,6 +13,7 @@ const Overlap = z.enum(['both', 'session', 'all']);
 const Legend = z.enum(['line', 'wrap', 'lines']);
 
 export const shared = defineShared({
+  about: { title: 'Pulse', adds: 'Pulse in the rail, and the Pulse lines in the status line.' },
   data: {
     pulse: { scope: 'session', schema: Series.nullable() },
     all: { scope: 'all', schema: Series },

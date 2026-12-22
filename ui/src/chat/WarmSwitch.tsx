@@ -1,7 +1,7 @@
 import type { ChatWarmSwitch } from '@harness/protocol/chat';
 import type { WarmCause } from '@harness/protocol/keep-warm';
 import { Icon } from '../icons.tsx';
-import { formatTime } from './format.ts';
+import { clock, stamp, weekday } from '@harness/protocol/when';
 
 const causes: Record<WarmCause, string> = {
   you: 'by you',
@@ -11,18 +11,15 @@ const causes: Record<WarmCause, string> = {
   cold: 'two pings found the cache cold',
 };
 
-const clock = (at: number, from: number): string => {
-  const time = formatTime(new Date(at).toISOString());
-  return at - from > 20 * 60 * 60_000 ? `${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(at)} ${time}` : time;
-};
+const endOf = (at: number, from: number): string => (at - from > 20 * 60 * 60_000 ? `${weekday(at)} ${clock(at)}` : clock(at));
 
 function warmSwitchText(row: ChatWarmSwitch): string {
   const by = row.cause === null ? [] : [causes[row.cause]];
-  if (!row.on) return ['Keep warm off', formatTime(new Date(row.at).toISOString()), ...by].join(' · ');
+  if (!row.on) return ['Keep warm off', stamp(row.at), ...by].join(' · ');
   return [
     'Keep warm on',
-    formatTime(new Date(row.at).toISOString()),
-    ...(row.until === null ? [] : [`until ${clock(row.until, row.at)}`]),
+    stamp(row.at),
+    ...(row.until === null ? [] : [`until ${endOf(row.until, row.at)}`]),
     ...(row.minutes === null ? [] : [`a ping each ${row.minutes} min`]),
     ...(row.cause === 'agent' ? by : []),
   ].join(' · ');

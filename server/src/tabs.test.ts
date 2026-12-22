@@ -631,6 +631,22 @@ test('a remote window keeps its own Tabs: no local window lists it, finds its Se
   expect(tabs.state(remote).tabs).toEqual([]);
 });
 
+test('the window of a sent form goes after an hour, and a form with no Session stays as each remote window does', () => {
+  let time = 1000;
+  const tabs = openTabs(store.db, () => time);
+  const sent = 'remote:travel-laptop:p-new-session-a1b2c3d4e5';
+  const open = 'remote:travel-laptop:p-new-session-f6a7b8c9d0';
+  for (const window of [sent, open]) tabs.touch(window);
+  tabs.window(sent).openSession('session-a');
+  const windows = (): boolean[] => [sent, open].map((window) => tabs.window(window).state().tabs.length > 0);
+  time += 30 * 60 * 1000;
+  tabs.touch('remote:travel-laptop:s-session-a');
+  expect(windows()).toEqual([true, true]);
+  time += 60 * 60 * 1000;
+  tabs.touch('remote:travel-laptop:s-session-a');
+  expect(windows()).toEqual([false, true]);
+});
+
 test('a remote window stays through a restart and goes after 30 days with no client', () => {
   const day = 24 * 60 * 60 * 1000;
   let at = 5 * day;
@@ -674,6 +690,26 @@ test('a second New Session open of the same Device with another folder activates
   expect(folders()).toEqual(['C:\\work\\demo-game']);
 });
 
+test('a pick of another PC turns the New Session Tab into its remote page in place, Back shows the form again, and a locked Tab stays', () => {
+  const tabs = openTabs(store.db, clock);
+  const form = { id: 'new-session', state: { folder: 'C:\\work\\demo' } };
+  tabs.newTab(form);
+  const id = tabs.state().active;
+  const state = { device: '6f1c2a90-3b4d-4e5f-8a7b-1c2d3e4f5a6b', view: 'page' as const, page: 'new-session', folder: 'D:\\code\\demo', form: 'a1b2c3d4e5' };
+  expect(tabs.openRemote(state, id)).toBeNull();
+  expect(tabs.state().active).toBe(id);
+  expect(tabs.state().tabs.find((tab) => tab.id === id)?.page).toEqual({ id: 'remote', state });
+  tabs.newTab();
+  tabs.back(id);
+  expect(tabs.state().tabs.find((tab) => tab.id === id)?.page).toEqual(form);
+  tabs.lock(id, true);
+  const moved = tabs.openRemote(state, id);
+  expect(moved).toBe(tabs.state().active);
+  expect(tabs.state().tabs.find((tab) => tab.id === id)?.page).toEqual(form);
+  tabs.back(moved ?? '');
+  expect(tabs.state().tabs.find((tab) => tab.id === moved)?.page).toEqual(form);
+});
+
 test('a message of a remote window that names a Tab or a Tab Draft of another window is foreign', () => {
   const tabs = openTabs(store.db, clock);
   const local = tabs.state().active;
@@ -687,4 +723,49 @@ test('a message of a remote window that names a Tab or a Tab Draft of another wi
   expect(foreignTab(tabs, { type: 'send-prompt', tab: own, draft }, remote)).toBe(false);
   expect(foreignTab(tabs, { type: 'fork', source: 'session-a', start: { kind: 'end' }, tab: 'new' }, remote)).toBe(false);
   expect(foreignTab(tabs, { type: 'tab-close', tab: local }, 'extra-window')).toBe(false);
+});
+
+test('a new Tab that closes before you go to another Tab takes you back to the Tab that you came from, and after a switch the neighbor becomes active', () => {
+  const tabs = openTabs(store.db, clock);
+  for (const id of ['session-a', 'session-b', 'session-c']) tabs.openSession(id, { newTab: true });
+  const [, a, b, c] = tabs.state().tabs.map((tab) => tab.id);
+  tabs.activate(a ?? '');
+  tabs.newTab();
+  const first = tabs.state().active;
+  tabs.newTab();
+  tabs.close(tabs.state().active);
+  expect(tabs.state().active).toBe(first);
+  tabs.close(first);
+  expect(tabs.state().active).toBe(a);
+
+  tabs.newTab();
+  const later = tabs.state().active;
+  tabs.activate(b ?? '');
+  tabs.activate(later);
+  tabs.close(later);
+  expect(tabs.state().active).toBe(c);
+});
+
+test('a page that opens from a locked Tab goes to the Tab that shows the page, with its new state, and Ctrl+click and New Session still make one more Tab', () => {
+  const tabs = openTabs(store.db, clock);
+  tabs.openSession('session-a');
+  const locked = tabs.state().active;
+  tabs.lock(locked, true);
+  const pages = (): Array<unknown> => tabs.state().tabs.map((tab) => tab.page);
+  tabs.openPage({ id: 'settings', state: { section: 'keys' } });
+  const settings = tabs.state().active;
+  tabs.activate(locked);
+  tabs.openPage({ id: 'settings' });
+  expect([tabs.state().active, pages()]).toEqual([settings, [null, { id: 'settings', state: { section: 'keys' } }]]);
+  tabs.activate(locked);
+  tabs.openPage({ id: 'settings', state: { section: 'updates' } });
+  expect([tabs.state().active, pages()]).toEqual([settings, [null, { id: 'settings', state: { section: 'updates' } }]]);
+  tabs.activate(locked);
+  tabs.openPage({ id: 'settings' }, { newTab: true });
+  expect(pages()).toHaveLength(3);
+  for (let count = 0; count < 2; count++) {
+    tabs.activate(locked);
+    tabs.openPage({ id: 'new-session' });
+  }
+  expect(pages()).toHaveLength(5);
 });

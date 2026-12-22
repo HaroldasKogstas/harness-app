@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { AppIcon } from './app-icons.ts';
 import { Shell } from './settings.ts';
 import { SplitNode } from './tab-groups.ts';
-import { DeviceId, isRemoteWindow, PeerSessionId, RemoteFolder, RemotePage, RemoteView } from './devices.ts';
+import { DeviceId, isRemoteWindow, PeerSessionId, RemoteFolder, RemoteForm, RemotePage, RemoteView } from './devices.ts';
 
 export const TabPage = z.object({ id: z.string().min(1), state: z.unknown().optional() });
 
@@ -61,6 +61,9 @@ export const RemoteTabState = z.object({
   sessionId: PeerSessionId.optional(),
   page: RemotePage.optional(),
   folder: RemoteFolder.optional(),
+  place: RemoteFolder.optional(),
+  fresh: z.boolean().optional(),
+  form: RemoteForm.optional(),
   title: z.string().max(300).optional(),
 });
 
@@ -72,7 +75,7 @@ export function remoteTabOf(page: TabPage | null | undefined): RemoteTabState | 
   return parsed.success ? parsed.data : null;
 }
 
-export const sameRemoteTab = (a: RemoteTabState, b: RemoteTabState): boolean => a.device === b.device && a.view === b.view && (a.sessionId ?? null) === (b.sessionId ?? null) && (a.page ?? null) === (b.page ?? null);
+export const sameRemoteTab = (a: RemoteTabState, b: RemoteTabState): boolean => a.device === b.device && a.view === b.view && (a.sessionId ?? null) === (b.sessionId ?? null) && (a.page ?? null) === (b.page ?? null) && (a.form ?? null) === (b.form ?? null);
 
 const closedWindow = (tab: ClosedTab): string => tab.window ?? mainWindow;
 

@@ -85,7 +85,7 @@ async function linkOn(page: Page): Promise<string> {
   return (await origin.textContent()) ?? '';
 }
 
-const frameIn = (page: Page, index = 0): FrameLocator => page.getByTestId('remote-frame').nth(index).contentFrame();
+const frameIn = (page: Page, index = 0): FrameLocator => page.locator('[data-testid="page"] [data-testid="remote-frame"]').nth(index).contentFrame();
 
 const ownRow = (page: Page, sessionId: string): Locator => page.getByTestId('sidebar-list').locator(`[data-session="${sessionId}"]`);
 
@@ -119,7 +119,7 @@ function watch(instance: TestInstance): { messages: ServerMessage[]; close(): vo
 
 const narrowFrame = (page: Page, width: string): Promise<void> =>
   page
-    .getByTestId('remote-frame')
+    .locator('[data-testid="page"] [data-testid="remote-frame"]')
     .first()
     .evaluate((frame, value) => {
       (frame as HTMLElement).style.width = value;
@@ -549,12 +549,12 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       expect(refused).toBe('desk-pc does not share Terminal with this Device.');
       await shot(windowB, '8-terminal-off-b');
       await shareSwitch(pageA, 'Sessions');
-      await expect(pageB.getByTestId('remote-error')).toContainText('ended', { timeout: 15000 });
+      await expect(pageB.getByTestId('page').getByTestId('remote-error')).toContainText('ended', { timeout: 15000 });
       await expect(peerRow(pageB, idA, buildA)).toHaveCount(0, { timeout: 15000 });
       await shot(windowB, '8-sessions-off-b');
       await shareSwitch(pageA, 'Sessions');
       await expect(peerRow(pageB, idA, buildA)).toBeVisible({ timeout: 20000 });
-      await pageB.getByTestId('remote-error').getByRole('button', { name: 'Retry' }).click();
+      await pageB.getByTestId('page').getByTestId('remote-error').getByRole('button', { name: 'Retry' }).click();
       await expect(frameIn(pageB).getByText('Fix the build').first()).toBeVisible({ timeout: 20000 });
     });
 
@@ -563,7 +563,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       const snapshot = await snapshotOf(b);
       await sendToServer(b, { type: 'tab-place', tab: snapshot.tabs.active, group: snapshot.tabs.layout?.id ?? '', side: 'right' });
       await peerRow(pageB, idA, buildA).click();
-      await expect(pageB.getByTestId('remote-frame')).toHaveCount(2, { timeout: 15000 });
+      await expect(pageB.locator('[data-testid="page"] [data-testid="remote-frame"]')).toHaveCount(2, { timeout: 15000 });
       await expect(frameIn(pageB, 0).getByText('Fix the build').first()).toBeVisible({ timeout: 20000 });
       await expect(frameIn(pageB, 1).getByText('Add the save menu').first()).toBeVisible({ timeout: 20000 });
       await restart(loadConfig({ HARNESS_DATA_DIR: a.dataDir }), 'server');
@@ -596,14 +596,14 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await pageA.getByTestId('device-card').filter({ hasText: 'travel-laptop' }).getByRole('button', { name: 'Remove' }).click();
       await pageA.getByRole('dialog', { name: 'Remove travel-laptop?' }).getByRole('button', { name: 'Remove' }).click();
       await expect(pageA.getByTestId('device-card').filter({ hasText: 'travel-laptop' })).toHaveCount(0, { timeout: 15000 });
-      const errors = pageB.getByTestId('remote-error');
+      const errors = pageB.getByTestId('page').getByTestId('remote-error');
       await expect(errors).toHaveCount(2, { timeout: 20000 });
       await expect(errors.nth(0)).toContainText('ended');
       await expect(errors.nth(1)).toContainText('ended');
       await expect(peerRow(pageB, idA, buildA)).toHaveCount(0, { timeout: 15000 });
-      await pageB.getByTestId('remote-error').first().getByRole('button', { name: 'Retry' }).click();
+      await pageB.getByTestId('page').getByTestId('remote-error').first().getByRole('button', { name: 'Retry' }).click();
       const distrust = 'desk-pc does not trust this PC now. Pair the two again.';
-      await expect(pageB.getByTestId('remote-error').first()).toContainText(distrust, { timeout: 15000 });
+      await expect(pageB.getByTestId('page').getByTestId('remote-error').first()).toContainText(distrust, { timeout: 15000 });
       await shot(windowB, '9-removed-b');
       await openDevices(pageB);
       await expect(pageB.getByTestId('device-card').filter({ hasText: 'desk-pc' })).toContainText(distrust, { timeout: 30000 });

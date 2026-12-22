@@ -1,4 +1,4 @@
-import { showsRunning, type ListedSession, type ProjectGroup, type ProjectMarks, type ProjectView, type SessionState } from '@harness/protocol/sessions';
+import { showsRunning, type ListedSession, type Origin, type ProjectGroup, type ProjectMarks, type ProjectView, type SessionState } from '@harness/protocol/sessions';
 import type { FilterMode, SessionSort } from '@harness/protocol/settings';
 import { compareTextLoose } from '@harness/protocol/list-sort';
 
@@ -9,18 +9,42 @@ export type SessionKeys = {
   device?(session: ListedSession): number;
 };
 
+export const originNames: Record<Origin, string> = { app: 'App', cli: 'CLI', rider: 'Rider', harness: 'Harness' };
+
 export const rowName = (session: ListedSession): string => session.name ?? session.sessionId.slice(0, 8);
 
 export const projectName = (session: ListedSession): string => session.project?.name ?? 'No Project';
 
-export const filterText = (text: string): string => text.trim().toLowerCase();
+const foldChar = (char: string): string => {
+  const plain = char.normalize('NFD').charAt(0).toLowerCase();
+  return plain.length === 1 ? plain : char;
+};
 
-export const nameHas = (name: string, text: string): boolean => text !== '' && name.toLowerCase().includes(text);
+const foldText = (text: string): string => Array.from({ length: text.length }, (_, index) => foldChar(text.charAt(index))).join('');
+
+export const filterWords = (text: string): string[] => foldText(text).split(/\s+/).filter((word) => word !== '');
+
+export function wordRanges(name: string, words: readonly string[]): Array<[number, number]> {
+  const folded = foldText(name);
+  const found: Array<[number, number]> = [];
+  for (const word of words) for (let at = folded.indexOf(word); at !== -1; at = folded.indexOf(word, at + word.length)) found.push([at, at + word.length]);
+  const ranges: Array<[number, number]> = [];
+  for (const [from, to] of found.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    const last = ranges.at(-1);
+    if (last !== undefined && from <= last[1]) last[1] = Math.max(last[1], to);
+    else ranges.push([from, to]);
+  }
+  return ranges;
+}
 
 export function filterSessions(sessions: readonly ListedSession[], text: string, mode: FilterMode): readonly ListedSession[] {
-  const wanted = filterText(text);
-  if (wanted === '') return sessions;
-  return sessions.filter((session) => (mode !== 'sessions' && nameHas(projectName(session), wanted)) || (mode !== 'projects' && nameHas(rowName(session), wanted)));
+  const words = filterWords(text);
+  if (words.length === 0) return sessions;
+  return sessions.filter((session) => {
+    const project = mode === 'sessions' ? '' : foldText(projectName(session));
+    const name = mode === 'projects' ? '' : foldText(rowName(session));
+    return words.every((word) => project.includes(word) || name.includes(word));
+  });
 }
 
 export const stateKinds = (active: boolean, unread: boolean): string => (active && unread ? 'active or unread' : active ? 'active' : 'unread');
@@ -73,6 +97,12 @@ export function deviceSections<D extends { id: string; name: string }>(sessions:
   }
   const rest = [...known.values()].filter((device) => byDevice.has(device.id)).sort((a, b) => byText(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return [...(mine.length === 0 ? [] : [{ device: own, sessions: mine }]), ...rest.map((device) => ({ device, sessions: byDevice.get(device.id) ?? [] }))];
+}
+
+export function twinFolders(projects: ReadonlyArray<{ path: string; name: string }>): Map<string, string> {
+  const byName = new Map<string, string[]>();
+  for (const { path, name } of projects) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), path]);
+  return new Map([...byName.values()].flatMap((paths) => (paths.length < 2 ? [] : paths.map((path): [string, string] => [path, path.split(/[\\/]/).filter(Boolean).at(-2) ?? path]))));
 }
 
 export function sortProjects<G extends { path: string; name: string; newest: number }>(groups: readonly G[], sort: 'name' | 'activity' | 'drag', positions: Readonly<Record<string, number>>): G[] {

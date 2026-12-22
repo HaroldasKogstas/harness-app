@@ -7,10 +7,10 @@ const labels = (groups: ReturnType<typeof fileMenuGroups>): string[][] => groups
 
 const copy = 'Copy ▸ File, Absolute path, Relative path, Filename';
 
-test('an image preview has Copy image and Save image, then Attach as context and Copy, then Show in Explorer', () => {
+test('an image preview has Copy image and Save image, then Attach as context and Copy, then Open in, then Show in Explorer', () => {
   const groups = fileMenuGroups({ path: 'C:\\work\\out\\a.png', image: true, preview: true, sessionId: 's1', folder: 'C:\\work' }, run());
 
-  expect(labels(groups)).toEqual([['Copy image', 'Save image'], ['Attach as context', copy], ['Show in Explorer']]);
+  expect(labels(groups)).toEqual([['Copy image', 'Save image'], ['Attach as context', copy], ['Open in ▸ Default app, Rider'], ['Show in Explorer']]);
 });
 
 test('a file link, also a link to an image, has Attach as context and Copy, then Open in, then Show in Explorer', () => {
@@ -50,4 +50,14 @@ test('a relative path needs the same drive', () => {
   expect(relativePath('c:/WORK/a.png', 'C:\\work')).toBe('a.png');
   expect(relativePath('D:\\a.png', 'C:\\work')).toBeNull();
   expect(relativePath('C:\\a.png', null)).toBeNull();
+});
+
+test('in a remote window, Copy copies the path, and one line names the PC that can open the file', () => {
+  const calls = run();
+  const groups = fileMenuGroups({ path: 'C:\\work\\a.png', image: true, preview: true, sessionId: 's1', folder: 'C:\\work' }, calls, 'desk-pc');
+  void groups.flat().find((item) => item.id === 'file.copy')?.run({ ctrlKey: false });
+
+  expect(labels(groups)).toEqual([['Copy image', 'Save image'], ['Attach as context', 'Copy ▸ Absolute path, Relative path, Filename'], ['Opens only on desk-pc']]);
+  expect(vi.mocked(calls.copy).mock.calls).toEqual([['C:\\work\\a.png']]);
+  expect(vi.mocked(calls.copyFile)).not.toHaveBeenCalled();
 });

@@ -37,6 +37,7 @@ test('the Harness - Git shortcut opens a window with only the Git page, Move to 
     await page.getByRole('button', { name: 'New Tab' }).click();
     await expect(tabsOf(page)).toHaveCount(3);
     await tabsOf(page).nth(1).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Split and move' }).click();
     await page.getByRole('menuitem', { name: 'Move to new window' }).click();
     await expect.poll(async () => (await extraWindows(app)).length).toBe(1);
     await expect(tabsOf(page)).toHaveCount(2);
@@ -44,7 +45,9 @@ test('the Harness - Git shortcut opens a window with only the Git page, Move to 
     await expect(tabsOf(second)).toHaveCount(1);
     await expect(second.getByTestId('sidebar-list')).toHaveCount(0);
     await tabsOf(second).first().click({ button: 'right' });
+    await second.getByRole('menuitem', { name: 'Split and move' }).click();
     await expect(second.getByRole('menuitem', { name: 'Move to new window' })).toHaveAttribute('aria-disabled', 'true');
+    await second.keyboard.press('Escape');
     await second.keyboard.press('Escape');
 
     await second.getByRole('button', { name: 'Tab list' }).click();

@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,7 +50,7 @@ export function newFilePatch(file: string, bytes: Buffer): string {
   const id = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   const head = `diff --git a/${file} b/${file}\nnew file mode 100644\nindex ${'0'.repeat(40)}..${id}\n`;
   if (bytes.length === 0) return head;
-  if (bytes.subarray(0, 8000).includes(0)) {
+  if (bytes.subarray(0, 8000).includes(0) || !isUtf8(bytes)) {
     const packed = deflateSync(bytes);
     const lines: string[] = [];
     for (let at = 0; at < packed.length; at += 52) lines.push(base85Line(packed.subarray(at, at + 52)));

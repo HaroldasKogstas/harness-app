@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { colorsVersion, onColors, type z } from '@harness/extension-api';
 import type { BlobRef } from '../shared.ts';
 import type { GitUi } from './Page.tsx';
+import { zoomOf } from './place.ts';
+import { useLength } from './Split.tsx';
 
 type Blob = z.infer<typeof BlobRef>;
 
@@ -110,7 +112,80 @@ function Canvas({ image, className = '', style }: { image: Loaded; className?: s
     target.height = image.height;
     target.getContext('2d')?.drawImage(image.canvas, 0, 0);
   }, [image]);
-  return <canvas ref={box} style={style} className={`block max-h-full max-w-full object-contain ${className}`} />;
+  return <canvas ref={box} style={style} className={`absolute inset-0 block size-full object-contain ${className}`} />;
+}
+
+const stageHeight = 420;
+const wheelNotch = 100;
+const zoomSpeed = (): number => Number(getComputedStyle(document.documentElement).getPropertyValue('--picture-zoom-speed')) || 25;
+const mostScale = 32;
+
+type Zoom = { zoom: number; setZoom(zoom: number): void; stages: Set<HTMLElement> };
+
+function useZoom(place: string): Zoom {
+  const [state, setState] = useState({ place, zoom: 1 });
+  const stages = useRef(new Set<HTMLElement>());
+  return { zoom: state.place === place ? state.zoom : 1, setZoom: (zoom) => setState({ place, zoom }), stages: stages.current };
+}
+
+function Stage({ width, height, view, children, ...handlers }: { width: number; height: number; view: Zoom; children: ReactNode; className?: string; onPointerDown?: ((event: ReactPointerEvent<HTMLDivElement>) => void) | undefined; onPointerMove?: ((event: ReactPointerEvent<HTMLDivElement>) => void) | undefined }) {
+  const room = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const space = useLength(room, true) ?? width;
+  const fit = Math.min(1, space / width, stageHeight / height);
+  const scale = Math.min(mostScale, fit * view.zoom);
+  const live = useRef({ view, fit, scale });
+  const point = useRef<{ x: number; y: number; scale: number } | null>(null);
+  live.current = { view, fit, scale };
+  useEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    const wheel = (event: WheelEvent): void => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const now = live.current;
+      const rect = element.getBoundingClientRect();
+      const zoom = zoomOf(element);
+      point.current = { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom, scale: now.scale };
+      now.view.setZoom(Math.min(mostScale / now.fit, Math.max(1, now.view.zoom * (1 + zoomSpeed() / 100) ** (-event.deltaY / wheelNotch))));
+    };
+    const { stages } = live.current.view;
+    const scroll = (): void => {
+      for (const other of stages) {
+        if (other === element) continue;
+        const [left, top] = [element.scrollLeft, element.scrollTop];
+        if (Math.abs(other.scrollLeft - left) > 1) other.scrollLeft = left;
+        if (Math.abs(other.scrollTop - top) > 1) other.scrollTop = top;
+      }
+    };
+    stages.add(element);
+    element.addEventListener('wheel', wheel, { passive: false });
+    element.addEventListener('scroll', scroll, { passive: true });
+    return () => {
+      stages.delete(element);
+      element.removeEventListener('wheel', wheel);
+      element.removeEventListener('scroll', scroll);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const element = box.current;
+    const at = point.current;
+    point.current = null;
+    if (element === null || at === null) return;
+    const ratio = scale / at.scale;
+    element.scrollLeft = (element.scrollLeft + at.x) * ratio - at.x;
+    element.scrollTop = (element.scrollTop + at.y) * ratio - at.y;
+  }, [scale]);
+  return (
+    <div ref={room} className="flex w-full min-w-0 justify-center">
+      <div ref={box} data-own-wheel="" className="max-w-full overflow-auto" style={{ maxHeight: stageHeight }}>
+        <div {...handlers} style={{ width: width * scale, height: height * scale }} className={`relative overflow-hidden ${scale > 2 ? '[&_canvas]:[image-rendering:pixelated]' : ''} ${checker} ${handlers.className ?? ''}`}>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function Caption({ label, image, blob }: { label: string; image: Loaded | null; blob: Blob | null }) {
@@ -118,10 +193,10 @@ function Caption({ label, image, blob }: { label: string; image: Loaded | null; 
   return <p className="mt-1 text-center font-mono text-[11px] text-faint">{[label, image === null ? null : `${image.width} × ${image.height} px`, size].filter((part) => part !== null && part !== '').join(' · ')}</p>;
 }
 
-function Side({ label, blob, state }: { label: string; blob: Blob | null; state: { image: Loaded | null; error: string | null } }) {
+function Side({ label, blob, state, view }: { label: string; blob: Blob | null; state: { image: Loaded | null; error: string | null }; view: Zoom }) {
   return (
     <figure className="flex min-w-0 flex-1 flex-col items-center">
-      <div className={`flex min-h-[80px] max-w-full items-center justify-center ${checker}`}>
+      <div className="flex min-h-[80px] w-full items-center justify-center">
         {blob === null ? (
           <p className="px-3 py-6 text-[12px] text-faint">None</p>
         ) : blob.lfs !== null && !blob.lfs.here ? (
@@ -131,7 +206,9 @@ function Side({ label, blob, state }: { label: string; blob: Blob | null; state:
         ) : state.image === null ? (
           <p className="px-3 py-6 text-[12px] text-faint">…</p>
         ) : (
-          <Canvas image={state.image} className="max-h-[420px]" />
+          <Stage width={state.image.width} height={state.image.height} view={view}>
+            <Canvas image={state.image} />
+          </Stage>
         )}
       </div>
       <Caption label={label} image={state.image} blob={blob} />
@@ -183,39 +260,49 @@ export function ImageDiff({ api, path, old, now }: { api: GitUi; path: string; o
     setAmount(Math.round(Math.min(100, Math.max(0, ((event.clientX - box.left) / box.width) * 100))));
   };
   const twoSides = old !== null && now !== null;
+  const view = useZoom(`${path}|${old?.url}|${now?.url}`);
+  const zoomed = view.zoom > 1.001;
   return (
     <div data-testid="image-diff" className="flex min-w-0 flex-col gap-2 px-3 py-2">
-      {twoSides && (
+      {(twoSides || zoomed) && (
         <div className="flex flex-wrap items-center gap-1">
-          {(Object.keys(modeNames) as ImageMode[]).map((item) => (
+          {twoSides && (Object.keys(modeNames) as ImageMode[]).map((item) => (
             <button key={item} type="button" aria-pressed={mode === item} onClick={() => setMode(item)} className={`h-6 rounded-[3px] border px-2 text-[11.5px] ${mode === item ? 'border-line2 bg-active text-text' : 'border-transparent text-muted hover:bg-hover hover:text-text'}`}>
               {modeNames[item]}
             </button>
           ))}
           {(mode === 'swipe' || mode === 'onion') && both && <api.Range label={mode === 'swipe' ? 'Swipe position' : 'Opacity of the new image'} value={amount} min={0} max={100} onChange={setAmount} className="ml-2 w-40" />}
+          {zoomed && (
+            <button type="button" title="Back to the whole picture" onClick={() => view.setZoom(1)} className="h-6 rounded-[3px] px-2 text-[11.5px] text-muted hover:bg-hover hover:text-text">
+              Fit
+            </button>
+          )}
         </div>
       )}
       {!twoSides || mode === 'side' || !both ? (
         <div className="flex min-w-0 gap-3">
-          {old !== null && <Side label={twoSides ? 'Before' : 'Deleted'} blob={old} state={before} />}
-          {now !== null && <Side label={twoSides ? 'After' : old === null ? 'Added' : 'After'} blob={now} state={after} />}
+          {old !== null && <Side label={twoSides ? 'Before' : 'Deleted'} blob={old} state={before} view={view} />}
+          {now !== null && <Side label={twoSides ? 'After' : old === null ? 'Added' : 'After'} blob={now} state={after} view={view} />}
         </div>
       ) : mode === 'difference' ? (
         <figure className="flex flex-col items-center">
-          <div className={checker}>{difference !== null && <Canvas image={difference} className="max-h-[420px]" />}</div>
+          {difference !== null && (
+            <Stage width={difference.width} height={difference.height} view={view}>
+              <Canvas image={difference} />
+            </Stage>
+          )}
           <Caption label="Changed pixels" image={difference} blob={null} />
         </figure>
       ) : (
         <figure className="flex flex-col items-center">
-          <div onPointerDown={mode === 'swipe' ? swipe : undefined} onPointerMove={mode === 'swipe' ? swipe : undefined} className={`relative max-w-full touch-none select-none ${checker} ${mode === 'swipe' ? 'cursor-ew-resize' : ''}`}>
-            <Canvas image={before.image as Loaded} className="max-h-[420px]" />
+          <Stage width={(before.image as Loaded).width} height={(before.image as Loaded).height} view={view} onPointerDown={mode === 'swipe' ? swipe : undefined} onPointerMove={mode === 'swipe' ? swipe : undefined} className={`touch-none select-none ${mode === 'swipe' ? 'cursor-ew-resize' : ''}`}>
+            <Canvas image={before.image as Loaded} />
             <Canvas
               image={after.image as Loaded}
-              className="absolute inset-0 h-full w-full"
               style={mode === 'swipe' ? { clipPath: `inset(0 0 0 ${amount}%)` } : { opacity: amount / 100 }}
             />
             {mode === 'swipe' && <span aria-hidden="true" style={{ left: `${amount}%` }} className="absolute inset-y-0 w-px bg-acc" />}
-          </div>
+          </Stage>
           <div className="flex gap-6">
             <Caption label="Before" image={before.image} blob={old} />
             <Caption label="After" image={after.image} blob={now} />

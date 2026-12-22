@@ -21,7 +21,7 @@ export function sumWords(rows: readonly WordRow[], per: Per): WordSums {
 }
 
 
-export type SumRow = PricedReply & { time: number; sessionId: string; name: string | null; project: string | null; origin: string | null; subagent: boolean; effort: string | null };
+export type SumRow = PricedReply & { time: number; last: number; sessionId: string; name: string | null; project: string | null; origin: string | null; subagent: boolean; effort: string | null };
 export function bucketStart(time: number, per: Per): number {
   const date = new Date(time);
   if (per === 'year') return new Date(date.getFullYear(), 0, 1).getTime();
@@ -70,9 +70,9 @@ export function sumRows(rows: readonly SumRow[], query: SumsQuery): UsageSums {
       buckets.set(key, { ...known, tokens: known.tokens + part.tokens, cost: known.cost + part.cost });
     }
     const [whole] = partsOf(row, 'subagent');
-    add(projects, row.project, whole?.tokens ?? 0, whole?.cost ?? 0, row.time);
-    const session = sessions.get(row.sessionId) ?? { name: row.name, project: row.project, tokens: 0, cost: 0, last: row.time };
-    sessions.set(row.sessionId, { ...session, tokens: session.tokens + (whole?.tokens ?? 0), cost: session.cost + (whole?.cost ?? 0), last: Math.max(session.last, row.time) });
+    add(projects, row.project, whole?.tokens ?? 0, whole?.cost ?? 0, row.last);
+    const session = sessions.get(row.sessionId) ?? { name: row.name, project: row.project, tokens: 0, cost: 0, last: row.last };
+    sessions.set(row.sessionId, { ...session, tokens: session.tokens + (whole?.tokens ?? 0), cost: session.cost + (whole?.cost ?? 0), last: Math.max(session.last, row.last) });
   }
   return {
     buckets: [...buckets.values()].sort((a, b) => a.start - b.start || compareText(a.stack, b.stack)),

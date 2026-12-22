@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RegionProps } from './Page.tsx';
+import { keepLast } from './kept.ts';
 import { BisectBar } from './bisect/BisectBar.tsx';
 import { registerCommand } from './commands.ts';
 import { showCommit } from './CommitList.tsx';
+import { useFocusBack } from './dialog/focus-back.ts';
 import { stepState } from './merge/actions.tsx';
 import { noteRepo, repoFacts } from './merge/facts.ts';
 
@@ -17,11 +19,12 @@ function Name({ children }: { children: ReactNode }) {
 export function Banner(region: RegionProps) {
   const { api, page, setPage } = region;
   const repo = page.repo;
-  const data = api.useData('repo', repo);
+  const data = keepLast('repo', repo, api.useData('repo', repo));
   const refs = api.useData('refs', repo);
   noteRepo(repo, data, refs);
   const state = data?.state ?? null;
   const [names, setNames] = useState<Names | null>(null);
+  useFocusBack(state !== null);
   const stamp = state === null ? null : `${state.kind}:${state.step ?? ''}:${state.commit ?? ''}:${data?.head.sha ?? ''}`;
   useEffect(() => {
     setNames(null);

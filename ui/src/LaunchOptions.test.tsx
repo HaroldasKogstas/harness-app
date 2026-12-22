@@ -15,13 +15,13 @@ test('the folder list shows the Projects in their order, and a pick, a name, and
   const onChange = vi.fn();
   render(<LaunchOptions state={{ ...emptyNewSession, folder: 'C:/work/demo' }} defaults={defaults} projects={projects} onChange={onChange} />);
   const folder = screen.getByRole('combobox', { name: 'Folder' });
-  expect([folder.textContent, folder.getAttribute('data-value')]).toEqual(['demo', 'C:/work/demo']);
+  expect([folder.textContent, folder.getAttribute('data-value')]).toEqual(['demoC:/work/demo', 'C:/work/demo']);
   fireEvent.click(folder);
   expect(screen.getAllByRole('option').map((option) => [option.textContent, option.title])).toEqual([
-    ['motor', 'C:/work/motor'],
-    ['demo', 'C:/work/demo'],
+    ['motorC:/work/motor', 'C:/work/motor'],
+    ['demoC:/work/demo', 'C:/work/demo'],
   ]);
-  fireEvent.click(screen.getByRole('option', { name: 'motor' }));
+  fireEvent.click(screen.getByRole('option', { name: /motor/ }));
   expect(onChange).toHaveBeenLastCalledWith({ ...emptyNewSession, folder: 'C:/work/motor' });
   fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Fix the motor' } });
   expect(onChange).toHaveBeenLastCalledWith({ ...emptyNewSession, folder: 'C:/work/demo', name: 'Fix the motor' });
@@ -95,7 +95,7 @@ test('a Folder that is itself a linked worktree shows that worktree as the pick,
   render(<LaunchOptions state={{ ...emptyNewSession, folder: 'c:/work/motor-worktree-02/', worktreeFolder: null }} defaults={defaults} projects={projects} onChange={onChange} git worktrees={worktrees} />);
   expect(screen.getByRole('combobox', { name: 'Worktree' }).textContent).toBe('motor-worktree-02detached at a1b2c3d');
   fireEvent.click(screen.getByRole('combobox', { name: 'Folder' }));
-  fireEvent.click(screen.getByRole('option', { name: 'demo' }));
+  fireEvent.click(screen.getByRole('option', { name: /demo/ }));
   expect(onChange).toHaveBeenLastCalledWith({ ...emptyNewSession, folder: 'C:/work/demo', worktreeFolder: null });
 });
 

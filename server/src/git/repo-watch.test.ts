@@ -69,7 +69,7 @@ for (const place of ['main', 'linked'] as const) {
       expect(await after(() => git('stash', 'push', '-q'))).toMatchObject({ tree: true, index: true, refs: true });
       expect(await after(() => git('checkout', '-q', '--detach', 'HEAD~2'))).toMatchObject({ tree: true, index: true, head: true, state: false });
     });
-  }, 60_000);
+  });
 }
 
 function makeOld(folder: string, when: Date): void {
@@ -118,4 +118,4 @@ test('no read of the page gives a flag while the watch runs, in a Repo with a ch
     expect(results.filter((result) => !result.ok)).toEqual([]);
     expect(flags).toEqual(none());
   });
-}, 60_000);
+});

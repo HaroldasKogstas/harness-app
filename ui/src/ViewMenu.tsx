@@ -3,6 +3,7 @@ import type { PageSettings } from '@harness/protocol/settings';
 import { Icon } from './icons.tsx';
 import { useDismiss } from './SessionMenu.tsx';
 import { useInside, zoomOf } from './float.ts';
+import { SectionBar } from './scrollBars.tsx';
 import { sidebarRows, type Change } from './SettingsPage.tsx';
 
 function ViewMenuPanel({ settings, change, devices, opener, onClose, onNewGroup }: { settings: PageSettings; change: Change; devices: boolean; opener: RefObject<HTMLElement | null>; onClose(): void; onNewGroup?(): void }) {
@@ -11,13 +12,17 @@ function ViewMenuPanel({ settings, change, devices, opener, onClose, onNewGroup 
   const at = opener.current?.getBoundingClientRect();
   const zoom = opener.current === null ? 1 : zoomOf(opener.current);
   return (
-    <div ref={ref} role="dialog" aria-label="View menu" style={{ top: ((at?.bottom ?? 0) + 4) / zoom, left: (at?.right ?? 0) / zoom - 300 }} className="fixed z-50 flex w-[300px] flex-col gap-1 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-2 text-[12.5px] shadow-[var(--shadow-float)]">
+    <div ref={ref} role="dialog" aria-label="View menu" style={{ top: ((at?.bottom ?? 0) + 4) / zoom, left: (at?.right ?? 0) / zoom - 330 }} className="fixed z-50 flex w-[330px] flex-col gap-1 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-2 text-[12.5px] shadow-[var(--shadow-float)]">
       {sidebarRows(settings, change, devices).map((row) => (
         <div key={row.name} className="flex items-center justify-between gap-2">
-          <span className="text-muted">{row.name}</span>
+          <span className="whitespace-nowrap text-muted">{row.name}</span>
           <span className="flex gap-1">{row.control}</span>
         </div>
       ))}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted">Scroll bar</span>
+        <SectionBar section="sidebar" />
+      </div>
       {onNewGroup !== undefined && (
         <div className="flex items-center justify-between gap-2">
           <span className="text-muted">Project groups</span>

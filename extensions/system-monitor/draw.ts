@@ -151,15 +151,19 @@ export function drawScale(canvas: HTMLCanvasElement, scale: Scale): void {
 
 export const coreCell = { width: 36, height: 26, gap: 4 };
 
-export function coreColumns(width: number, count: number): number {
-  return Math.max(1, Math.min(count, Math.floor((width + coreCell.gap) / (coreCell.width + coreCell.gap))));
+export const coreBar = { width: 14, gap: 4 };
+
+export function evenColumns(width: number, count: number, cell: { width: number; gap: number }): number {
+  const most = Math.max(1, Math.min(count, Math.floor((width + cell.gap) / (cell.width + cell.gap))));
+  for (let columns = most; columns * 2 > most; columns--) if (count % columns === 0) return columns;
+  return Math.ceil(count / Math.ceil(count / most));
 }
 
 export function drawCores(canvas: HTMLCanvasElement, series: SystemHistory | null, count: number, range: number, colorName: string, time: number): void {
   const ready = prepare(canvas);
   if (ready === null) return;
   const { context, width, color } = ready;
-  const columns = coreColumns(width, count);
+  const columns = evenColumns(width, count, coreCell);
   const cell = (width - (columns - 1) * coreCell.gap) / columns;
   for (let index = 0; index < count; index++) {
     context.lineWidth = 1;

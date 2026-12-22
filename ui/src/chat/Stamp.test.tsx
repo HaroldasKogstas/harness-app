@@ -14,5 +14,5 @@ test('a time label of today changes to the day form at midnight, with no new ren
 
   act(() => vi.advanceTimersByTime(2 * 60 * 1000));
 
-  expect(screen.getByTestId('stamp').textContent).toBe('Nov 7 14:05');
+  expect(screen.getByTestId('stamp').textContent).toBe('7 Nov 14:05');
 });

@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { elapsed, took as tookText } from '@harness/extension-api';
 import { laneIds, type Bar, type LaneId, type Row, type Turn } from './shared.ts';
 
 export const laneColors: Record<LaneId, string> = {
@@ -22,14 +23,6 @@ const maxBarH = 28;
 const charW = 0.6;
 const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map((s) => s * 1000);
 const spans = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 450, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 10800, 14400, 21600, 28800, 43200, 86400].map((s) => s * 1000);
-
-export function formatMs(ms: number): string {
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 60) return `${minutes} min ${Math.round((ms % 60_000) / 1000)} s`;
-  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-}
 
 export function tickLabel(ms: number): string {
   const s = Math.round(ms / 1000);
@@ -70,9 +63,11 @@ export function shares(turn: Turn, now: number): Array<{ lane: LaneId; ms: numbe
 export type Layout = { tops: Map<string, number>; heights: Map<string, number>; tracks: Map<string, { track: number; of: number }>; bottom: number; row: number; track: number };
 
 const maxStretch = 3;
+const leastStretch = 0.8;
+const leastLabelH = 10;
 
 export function stretchOf(natural: number, room: number): number {
-  return natural <= 0 ? 1 : Math.min(maxStretch, Math.max(1, room / natural));
+  return natural <= 0 ? 1 : Math.min(maxStretch, Math.max(leastStretch, room / natural));
 }
 
 export function layoutRows(turn: Pick<Turn, 'rows' | 'bars'>, stretch = 1): Layout {
@@ -130,8 +125,8 @@ function BarMark({ bar, layout, scale, now, onHover, onPick }: { bar: Bar; layou
   const color = laneColors[bar.lane];
   const edge = bar.status === 'err' ? 'var(--red)' : color;
   const fill = bar.span === true ? (live ? 0.22 : 0.12) : live ? 0.55 : 0.3;
-  const label = inner ? '' : fit(bar.label, width - 10, 9);
-  const textY = bar.span === true ? top + 10 : y + h / 2 + 0.5;
+  const label = inner || (h < leastLabelH && bar.span !== true) ? '' : fit(bar.label, width - 10, 9);
+  const textY = bar.span === true ? top + Math.min(10, layout.row - 12.5) : y + h / 2 + 0.5;
   const hit = { onPointerEnter: () => onHover({ bar, x: x + width / 2, y: top, h: rowHeight }), onPointerLeave: () => onHover(null), onClick: () => onPick(bar) };
   return (
     <g data-bar={bar.id} data-status={bar.status} style={{ cursor: bar.jump === undefined ? 'default' : 'pointer' }} {...hit}>
@@ -180,13 +175,14 @@ export function FlameView({ turn, now, width, onPick }: { turn: Turn; now: numbe
   }, []);
   const gutter = Math.round(Math.min(96, Math.max(58, width * 0.26)));
   const span = spanOf(turn, now);
-  const scale = useMemo<Scale>(() => ({ x0: gutter, x1: Math.max(gutter + 20, width - 10), start: turn.startedAt, span }), [gutter, width, turn.startedAt, span]);
+  const scale = useMemo<Scale>(() => ({ x0: gutter, x1: Math.max(gutter + 20, width - 4), start: turn.startedAt, span }), [gutter, width, turn.startedAt, span]);
   const natural = useMemo(() => layoutRows(turn), [turn]);
   const stretch = stretchOf(natural.bottom - axisH, room.area - room.legend - axisH - shareH);
+  const least = useMemo(() => layoutRows(turn, leastStretch), [turn]);
   const layout = useMemo(() => (stretch === 1 ? natural : layoutRows(turn, stretch)), [natural, turn, stretch]);
   const done = useMemo(() => turn.bars.filter((bar) => bar.status !== 'run'), [turn.bars]);
   const live = turn.bars.filter((bar) => bar.status === 'run');
-  const { bottom } = layout;
+  const bottom = Math.max(layout.bottom, room.area - room.legend - shareH);
   const height = bottom + shareH;
   const step = tickStep(span, scale.x1 - scale.x0);
   const ticks = Array.from({ length: Math.floor(span / step) + 1 }, (_, k) => k * step);
@@ -194,7 +190,7 @@ export function FlameView({ turn, now, width, onPick }: { turn: Turn; now: numbe
   const tip = hover === null ? null : tipOf(hover.bar, now);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col" onPointerLeave={() => setHover(null)}>
-      <div ref={area} className="flex-1 overflow-hidden" style={{ minHeight: natural.bottom + shareH + room.legend }}>
+      <div ref={area} className="overflow-hidden" style={{ flex: `1 1 ${natural.bottom + shareH + room.legend}px`, minHeight: Math.ceil(least.bottom) + shareH + room.legend }}>
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Turn ${turn.index}: ${turn.bars.length} bars`} className="block font-mono">
         {ticks.map((at) => {
           const x = xOf(scale, turn.startedAt + at);
@@ -231,9 +227,9 @@ export function FlameView({ turn, now, width, onPick }: { turn: Turn; now: numbe
           { x: scale.x0, marks: [] },
         ).marks}
       </svg>
-      <ul ref={legend} aria-label="Share of the Turn" className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted" style={{ paddingLeft: gutter }}>
+      <ul ref={legend} aria-label="Share of the Turn" className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted" style={{ paddingLeft: width < 220 ? 4 : gutter }}>
         {split.map((item) => (
-          <li key={item.lane} className="flex items-center gap-1.5">
+          <li key={item.lane} className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="inline-block size-2 rounded-[1px]" style={{ background: laneColors[item.lane], opacity: 0.8 }} />
             {`${laneNames[item.lane]} ${Math.round(item.part * 100)}%`}
           </li>
@@ -256,7 +252,7 @@ export function FlameView({ turn, now, width, onPick }: { turn: Turn; now: numbe
 
 export function tipOf(bar: Bar, now: number): { title: string; time: string } {
   const took = (bar.endedAt ?? now) - bar.startedAt;
-  const time = bar.status === 'run' ? `running ${formatMs(took)}` : `${formatMs(took)}${bar.status === 'err' ? ' · failed' : ''}`;
+  const time = bar.status === 'run' ? `running ${elapsed(took)}` : `${tookText(took)}${bar.status === 'err' ? ' · failed' : ''}`;
   const title = bar.span === true ? `Subagent · ${bar.label}` : bar.tool === 'Model' ? `Model · ${bar.label}` : bar.lane === 'wait' ? 'Waiting for the model' : bar.label === bar.tool ? bar.tool : `${bar.tool} · ${bar.label}`;
   return { title, time };
 }

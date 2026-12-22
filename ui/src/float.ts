@@ -17,6 +17,22 @@ export function fitInside(box: Box, view: { width: number; height: number }, bac
   return { x: place(box.left, box.width, view.width, back?.x), y: place(box.top, Math.min(box.height, maxHeight), view.height, back?.y), maxHeight };
 }
 
+const comesFrom = new WeakMap<Element, Element | null>();
+
+export function focusBefore(): Element | null {
+  const active = document.activeElement;
+  for (let node = active; node !== null; node = node.parentElement) if (comesFrom.has(node)) return comesFrom.get(node) ?? null;
+  return active;
+}
+
+export function focusComesFrom(box: Element, before: Element | null): void {
+  comesFrom.set(box, before);
+}
+
+export function focusBack(before: Element | null): void {
+  if ((document.activeElement === null || document.activeElement === document.body) && before instanceof HTMLElement && before.isConnected) before.focus();
+}
+
 export const zoomOf = (element: Element): number => (element.currentCSSZoom ?? 1) / (document.documentElement.currentCSSZoom ?? 1);
 
 export function useInside(ref: RefObject<HTMLElement | null>, at?: Point): void {

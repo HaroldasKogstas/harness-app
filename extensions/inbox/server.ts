@@ -1,4 +1,4 @@
-import { compareText, countsOf, defineServer, limitName, resetTime, sortRows, type DiffCounts, type ListSort, type SortValue, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
+import { compareText, countsOf, day, defineServer, limitName, plainMarkdown, resetTime, sameDay, sortRows, type DiffCounts, type ListSort, type SortValue, type HarnessEvent, type LimitHitView, type LimitView, type LiveEvent, type SessionState, type TurnStart } from '@harness/extension-api';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +27,7 @@ const minute = 60 * 1000;
 export const lateMs = 2 * minute;
 export const lookMs = minute;
 const sameTurnMs = 1000;
+const longestTimerMs = 2 ** 31 - 1;
 export const bumpMs = 150;
 export const aliveMs = 5000;
 export const keepMs = 30 * 24 * 60 * minute;
@@ -102,6 +103,20 @@ export function soundsFor(root: string, kind: SoundKind, pick: string | null, bu
   return { files: top.length > 0 ? top : builtIn.map((sound) => sound.file), missing: pick !== null };
 }
 
+const windowOf = (resetsAt: number | null): string => (resetsAt === null ? 'none' : String(Math.round(resetsAt / minute) * minute));
+
+const plainKinds: readonly Kind[] = ['finished', 'prompt', 'question', 'plan'];
+
+const noText = /^Finished(?= · |$)/;
+
+export function rowText(kind: Kind, text: string, at: number, prompt: string | undefined, now: number): string {
+  if (kind === 'limit' || kind === 'forecast') return sameDay(at, now) ? text : text.replace(/\b(today|tomorrow) (?=\d\d:\d\d)/, (_whole, word: string) => (word === 'today' ? '' : `${day(at + 24 * 60 * minute, now)} `));
+  if (kind === 'error' && text.startsWith('[ede_diagnostic]')) return 'The Engine stopped the turn and gave no reason.';
+  if (!plainKinds.includes(kind)) return text;
+  const plain = plainMarkdown(text).trim() || (kind === 'finished' ? 'Finished' : text);
+  return kind === 'finished' && prompt !== undefined && prompt !== '' ? plain.replace(noText, () => `Finished: ${plainMarkdown(prompt)}`) : plain;
+}
+
 const taskText = (tasks: number): string => (tasks === 1 ? '1 task runs' : `${tasks} tasks run`);
 
 type Added = { open?: boolean; key?: string | undefined; start?: TurnStart; read?: boolean; target?: string | null | undefined; sessions?: readonly string[] };
@@ -118,7 +133,9 @@ export default defineServer(
     let muteTimer: NodeJS.Timeout | undefined;
     const muteEndsAt = (until: number): void => {
       clearTimeout(muteTimer);
-      muteTimer = setTimeout(() => api.changed('muted'), Math.min(until - Date.now() + 1000, 2 ** 31 - 1));
+      if (until >= muteForever) return;
+      const wait = until - Date.now() + 1000;
+      muteTimer = setTimeout(() => (wait > longestTimerMs ? muteEndsAt(until) : api.changed('muted')), Math.min(wait, longestTimerMs));
       muteTimer.unref?.();
     };
     const alerts: Alert[] = [];
@@ -154,10 +171,11 @@ export default defineServer(
 
     const closeWaits = (sessionId: string): Promise<void> => store.run(`UPDATE ext_inbox_events SET open = 0 WHERE session_id = ? AND open = 1 AND kind IN ${waits}`, [sessionId]);
     const closeErrors = (sessionId: string): Promise<void> => store.run("UPDATE ext_inbox_events SET open = 0 WHERE session_id = ? AND open = 1 AND kind = 'error'", [sessionId]);
-    function pushAlert(id: number, kind: SoundKind, sessionId: string | null, at: number, text: string, start: TurnStart | undefined, reminder: boolean, open: boolean, target: string | null): void {
+    async function pushAlert(id: number, kind: SoundKind, sessionId: string | null, at: number, text: string, start: TurnStart | undefined, reminder: boolean, open: boolean, target: string | null): Promise<void> {
       const listed = sessionId === null ? undefined : core.sessions.get(sessionId);
       const project = listed?.project ?? null;
       const marks = core.marks.all();
+      const [prompt] = kind === 'finished' && noText.test(text) ? await store.all<{ text: string }>("SELECT text FROM ext_inbox_events WHERE session_id = ? AND kind = 'prompt' AND at <= ? ORDER BY at DESC, id DESC LIMIT 1", [sessionId, at]) : [];
       alerts.push({
         run,
         seq: ++seq,
@@ -166,7 +184,7 @@ export default defineServer(
         sessionId,
         project: project?.name ?? null,
         name: listed?.name ?? (sessionId === null ? 'Limits' : sessionId.slice(0, 8)),
-        text,
+        text: rowText(kind, text, at, prompt?.text, Date.now()),
         at,
         seen: sessionId !== null && core.states.state(sessionId).viewing === true && Date.now() - (core.away.lastInput?.() ?? Date.now()) < lookMs,
         elsewhere: sessionId !== null && core.elsewhere.get(sessionId) !== null,
@@ -191,7 +209,7 @@ export default defineServer(
       const [row] = await store.all<Stored & { reminded: number }>(`SELECT ${columns}, reminded FROM ext_inbox_events WHERE id = ?`, [id]);
       if (row === undefined || row.open !== 1 || row.reminded === 1 || !unreadOf(row, core.states.state(sessionId))) return;
       await store.run('UPDATE ext_inbox_events SET reminded = 1 WHERE id = ?', [id]);
-      pushAlert(id, kind, sessionId, Date.now(), text, undefined, true, true, row.target ?? row.event_key);
+      await pushAlert(id, kind, sessionId, Date.now(), text, undefined, true, true, row.target ?? row.event_key);
     }
 
     async function add(kind: Kind, sessionId: string | null, at: number, text: string, added: Added): Promise<number | null> {
@@ -209,7 +227,7 @@ export default defineServer(
         added.sessions === undefined ? null : JSON.stringify(added.sessions),
       ]);
       const sound = soundKinds.find((item) => item === kind);
-      if (sound !== undefined && added.read !== true && inserted !== undefined) pushAlert(Number(inserted.id), sound, sessionId, at, text, added.start, false, added.open === true, added.target ?? added.key ?? null);
+      if (sound !== undefined && added.read !== true && inserted !== undefined) await pushAlert(Number(inserted.id), sound, sessionId, at, text, added.start, false, added.open === true, added.target ?? added.key ?? null);
       return inserted === undefined ? null : Number(inserted.id);
     }
 
@@ -276,7 +294,7 @@ export default defineServer(
       } else if (event.type === 'wait') {
         await wait(sessionId, event.kind, at, event.text, event.target);
       } else if (event.type === 'wait-end') {
-        const [oldest] = await store.all<{ id: number }>(`SELECT id FROM ext_inbox_events WHERE session_id = ? AND open = 1 AND kind IN ${waits} ORDER BY id LIMIT 1`, [sessionId]);
+        const [oldest] = await store.all<{ id: number }>(`SELECT id FROM ext_inbox_events WHERE session_id = ? AND open = 1 AND kind IN ${waits} ORDER BY target IS NOT ?, id LIMIT 1`, [sessionId, event.target ?? null]);
         if (oldest !== undefined) await store.run('UPDATE ext_inbox_events SET open = 0, outcome = ? WHERE id = ?', [event.outcome, oldest.id]);
       } else if (event.type === 'error') {
         await closeWaits(sessionId);
@@ -297,7 +315,7 @@ export default defineServer(
     }
 
     async function limitHit(hit: LimitHitView, read = false): Promise<void> {
-      const key = `limit:${hit.limit}:${hit.resetsAt ?? 'none'}`;
+      const key = `limit:${hit.limit}:${windowOf(hit.resetsAt)}`;
       const [found] = await store.all<Stored>(`SELECT ${columns} FROM ext_inbox_events WHERE event_key = ?`, [key]);
       if (found !== undefined) {
         const sessions = new Set<string>(JSON.parse(found.sessions ?? '[]') as string[]);
@@ -311,7 +329,7 @@ export default defineServer(
 
     async function forecast(limit: LimitView): Promise<void> {
       if (limit.forecast === null || limit.forecast.percentAtReset <= 100 || limit.forecast.reachesAt === null) return;
-      await add('forecast', null, Date.now(), `${limit.name}: at this pace you reach it ${resetTime(limit.forecast.reachesAt, Date.now())}`, { key: `forecast:${limit.limit}:${limit.resetsAt ?? 'none'}` });
+      await add('forecast', null, Date.now(), `${limit.name}: at this pace you reach it ${resetTime(limit.forecast.reachesAt, Date.now())}`, { key: `forecast:${limit.limit}:${windowOf(limit.resetsAt)}` });
     }
 
     async function harness(event: HarnessEvent): Promise<void> {
@@ -328,8 +346,23 @@ export default defineServer(
 
     const prune = (): Promise<void> => store.run('DELETE FROM ext_inbox_events WHERE at < ?', [Date.now() - keepMs]);
 
+    async function onePerWindow(): Promise<void> {
+      const first = new Map<string, number>();
+      const extra: number[] = [];
+      for (const { id, event_key } of await store.all<{ id: number; event_key: string }>("SELECT id, event_key FROM ext_inbox_events WHERE kind = 'forecast' AND event_key IS NOT NULL ORDER BY id")) {
+        const found = /^(.*:)(\d+)$/.exec(event_key);
+        const key = found === null ? event_key : `${found[1]}${windowOf(Number(found[2]))}`;
+        if (first.has(key)) extra.push(id);
+        else first.set(key, id);
+      }
+      if (extra.length === 0) return;
+      await store.run('DELETE FROM ext_inbox_events WHERE id IN (SELECT value FROM json_each(?))', [JSON.stringify(extra)]);
+      for (const [key, id] of first) await store.run('UPDATE ext_inbox_events SET event_key = ? WHERE id = ?', [key, id]);
+    }
+
     async function missed(): Promise<void> {
       await prune();
+      await onePerWindow();
       await core.states.ready?.catch((error: unknown) => console.error('The Session states did not start:', error));
       const [mark] = await store.all<{ value: number }>("SELECT value FROM ext_inbox_marks WHERE name = 'alive'");
       const first = mark === undefined;
@@ -406,7 +439,8 @@ export default defineServer(
       })
       .catch((error: unknown) => console.error('The Inbox could not read the Mute:', error));
 
-    function rowOf(stored: Stored): Row | null {
+    function rowOf(stored: Stored, prompts?: ReadonlyMap<string, string>): Row | null {
+      const text = rowText(stored.kind, stored.text, stored.at, stored.session_id === null ? undefined : prompts?.get(stored.session_id), Date.now());
       if (stored.session_id === null) {
         const sessions = (JSON.parse(stored.sessions ?? '[]') as string[]).map((sessionId) => core.sessions.get(sessionId)?.name ?? sessionId.slice(0, 8));
         return {
@@ -414,7 +448,7 @@ export default defineServer(
           kind: stored.kind,
           sessionId: null,
           at: stored.at,
-          text: stored.text,
+          text,
           open: false,
           outcome: null,
           unread: unreadOf(stored, null),
@@ -436,7 +470,7 @@ export default defineServer(
         kind: stored.kind,
         sessionId: stored.session_id,
         at: stored.at,
-        text: stored.text,
+        text,
         open: stored.open === 1,
         outcome: stored.outcome,
         unread: unreadOf(stored, state),
@@ -454,7 +488,15 @@ export default defineServer(
     async function rows(uncounted?: Set<number>): Promise<Row[]> {
       const stored = await store.all<Stored>(`SELECT ${columns} FROM ext_inbox_events WHERE at >= ? ORDER BY at DESC, id DESC`, [Date.now() - keepMs]);
       for (const item of stored) if (item.kind === 'finished' && item.counts === null && item.target !== null && item.session_id !== null) uncounted?.add(item.id);
-      const all = stored.flatMap((item) => rowOf(item) ?? []);
+      const prompts = new Map<string, string>();
+      const all = stored
+        .reverse()
+        .flatMap((item) => {
+          const row = rowOf(item, prompts);
+          if (item.kind === 'prompt' && item.session_id !== null) prompts.set(item.session_id, item.text);
+          return row ?? [];
+        })
+        .reverse();
       const marked = new Set(all.flatMap((row) => (row.state?.unread === true && row.sessionId !== null ? [row.sessionId] : [])));
       for (const row of all) if (row.unread && row.sessionId !== null) marked.delete(row.sessionId);
       for (const row of all) {
@@ -566,8 +608,16 @@ export default defineServer(
           return {};
         },
         markAll: async () => {
-          for (const sessionId of new Set((await rows()).flatMap((row) => (row.unread && row.sessionId !== null ? [row.sessionId] : [])))) core.marks.seen(sessionId, 'read');
+          const unreadRows = (await rows()).filter((row) => row.unread);
+          const sessions = [...new Set(unreadRows.flatMap((row) => (row.sessionId === null ? [] : [row.sessionId])))];
+          for (const sessionId of sessions) core.marks.seen(sessionId, 'read');
           await store.run(`UPDATE ext_inbox_events SET start_read = 1 WHERE session_id IS NULL AND kind IN (${otherKinds.map((kind) => `'${kind}'`).join(', ')})`);
+          bump();
+          return { sessions, events: unreadRows.flatMap((row) => (row.sessionId === null ? [row.id] : [])) };
+        },
+        undoMarkAll: async ({ sessions, events }) => {
+          for (const sessionId of sessions) core.marks.seen(sessionId, 'unread');
+          await store.run('UPDATE ext_inbox_events SET start_read = 0 WHERE session_id IS NULL AND id IN (SELECT value FROM json_each(?))', [JSON.stringify(events)]);
           bump();
           return {};
         },

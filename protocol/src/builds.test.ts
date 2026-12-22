@@ -12,8 +12,8 @@ beforeEach(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-builds-'));
 });
 
-afterEach(() => {
-  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+afterEach(async () => {
+  await fs.promises.rm(dataDir, { recursive: true, force: true });
 });
 
 function writeBuild(number: number, versions: { node?: string; engine?: string; electron?: string } = {}): string {
@@ -164,6 +164,18 @@ test('the keep rules remove build leftovers in tmp that are older than a day', (
   applyKeepRules(dataDir);
 
   expect(folders(path.join(dataDir, 'tmp', 'builds'))).toEqual(['a-build-that-runs-now']);
+});
+
+test('the keep rules remove the temp file of a write that a crash cut, and no other file of the data folder', () => {
+  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  const names = ['child-list.json.123.tmp', 'settings.before-copy.json', 'notes.tmp'];
+  for (const name of names) {
+    fs.writeFileSync(path.join(dataDir, name), '');
+    fs.utimesSync(path.join(dataDir, name), old, old);
+  }
+  fs.writeFileSync(path.join(dataDir, 'child-list.json.456.tmp'), '');
+  applyKeepRules(dataDir);
+  expect([...names, 'child-list.json.456.tmp'].filter((name) => fs.existsSync(path.join(dataDir, name)))).toEqual(['settings.before-copy.json', 'notes.tmp', 'child-list.json.456.tmp']);
 });
 
 test('the keep rules keep the current build and the last good build', () => {

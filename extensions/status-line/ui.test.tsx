@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { ModuleProps, UiApi } from '@harness/extension-api';
+import { stamp, type ModuleProps, type UiApi } from '@harness/extension-api';
 import type { shared } from './shared.ts';
 import definition from './ui.tsx';
 
@@ -21,6 +21,7 @@ function setup(data: Record<string, unknown>, commandFound: boolean | ((name: st
         <span>{forms[0]?.trim()}</span>
       </span>
     ),
+    FitText: ({ forms }: { forms: readonly string[] }) => <span>{forms[0]?.trim()}</span>,
     name: 'status-line',
     useData: (name: string, sessionId?: string | null) => (sessionId === null ? undefined : data[name]),
     call: vi.fn(),
@@ -131,7 +132,7 @@ test('a Session with no reply shows zero, and a Tab that holds no Session shows 
   show('session-clock');
   expect(screen.getByText('$0.00')).toBeTruthy();
   expect(screen.getByText('0 total')).toBeTruthy();
-  expect(screen.getByText('0m')).toBeTruthy();
+  expect(screen.getByText('0s')).toBeTruthy();
   cleanup();
 
   const empty = setup({ totals });
@@ -158,16 +159,16 @@ test('5-hour and Weekly show a meter and the whole percent of the newest reading
   });
 
   expect(screen.getByText('30%')).toBeTruthy();
-  expect(screen.getByText('5-hour · resets 2h 56m')).toBeTruthy();
+  expect(screen.getByText('5-hour · resets in 2h 56m')).toBeTruthy();
   expect(screen.getByText('55%')).toBeTruthy();
-  expect(screen.getByText('Weekly · resets 2d 6h')).toBeTruthy();
+  expect(screen.getByText('Weekly · resets in 2d 6h')).toBeTruthy();
   expect(screen.queryByText(/Session/)).toBeNull();
   const meters = screen.getAllByRole('meter');
   expect(meters.map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['29.6', '55.4']);
   const hover = screen.getByText('30%').closest('[data-hover]')?.getAttribute('data-hover') ?? '';
-  expect(hover).toContain(`As of ${new Date(now - 4 * minute).toLocaleString()}`);
-  expect(hover).toContain(`Resets ${new Date(limits[0]?.resetsAt ?? 0).toLocaleString()}`);
-  expect(hover).toContain(`Reaches the limit at ${new Date(now + hour).toLocaleString()}`);
+  expect(hover).toContain(`As of ${stamp(now - 4 * minute, now)}`);
+  expect(hover).toContain(`Resets ${stamp(limits[0]?.resetsAt ?? 0, now)}`);
+  expect(hover).toContain(`Reaches the limit at ${stamp(now + hour, now)}`);
 });
 
 test('5-hour and Weekly show in a Tab that holds no Session, show a dash with no reading, and a click opens the Stats page through the command of stats', async () => {
@@ -188,7 +189,7 @@ test('with no reading, the hover of 5-hour and Weekly tells that no reading came
   setup({ limits: [], usageRun: { failedAt } }).show('weekly', null);
 
   expect(screen.getByText('5-hour').closest('[data-hover]')?.getAttribute('data-hover')).toBe('5-hour\nNo reading yet');
-  expect(screen.getByText('Weekly').closest('[data-hover]')?.getAttribute('data-hover')).toBe(`Weekly\nThe last try failed at ${new Date(failedAt).toLocaleString()}`);
+  expect(screen.getByText('Weekly').closest('[data-hover]')?.getAttribute('data-hover')).toBe(`Weekly\nThe last try failed at ${stamp(failedAt)}`);
 });
 
 test('the Session Module shows the name, the rename pen, and the label with the folder, the hover shows the full name and path, and a long name stays on one line', () => {
@@ -225,12 +226,13 @@ test('the Session Modules show a dash in a Tab that holds no Session, and for a 
 test('the Git Module shows the branch or the short commit with the line counts, and the label shows main or the worktree name', () => {
   const first = setup({ git: { branch: 'feature/start-screen', commit: null, worktree: null, added: 146, removed: 18 } });
   first.show('git');
-  expect(screen.getByText('feature/start-screen +146 −18')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Git feature/start-screen +146 −18' })).toBeTruthy();
+  expect(screen.getByText('+146 −18')).toBeTruthy();
   expect(screen.getByText('Git · worktree main')).toBeTruthy();
   cleanup();
 
   setup({ git: { branch: null, commit: 'abc1234', worktree: 'wt-feature', added: 0, removed: 0 } }).show('git');
-  expect(screen.getByText('abc1234 +0 −0')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Git abc1234 +0 −0' })).toBeTruthy();
   expect(screen.getByText('Git · worktree wt-feature')).toBeTruthy();
 });
 
@@ -259,10 +261,10 @@ test('a click on the Git Module opens the Git page in the Local Changes view; wi
 });
 
 test('the Memory Module shows used of total memory in G with one decimal, also in a Tab that holds no Session', () => {
-  const { show } = setup({ memory: { used: 58.14 * gib, total: 61.6 * gib } });
+  const { show } = setup({ memory: { used: 27.34 * gib, total: 31.9 * gib } });
   show('memory', null);
 
-  expect(screen.getByText('58.1G / 61.6G')).toBeTruthy();
+  expect(screen.getByText('27.3G / 31.9G')).toBeTruthy();
   expect(screen.getByText('Memory')).toBeTruthy();
 });
 
@@ -312,17 +314,17 @@ test('the Model Module shows the display name of the model and the effort, with 
   expect(screen.getAllByText('—')).toHaveLength(1);
 });
 
-test('the Context Module shows a meter and the percent with one decimal, the length and the window with no decimal on k, and the label shows usable, length, and window', () => {
+test('the Context Module shows a meter and the percent with one decimal, the length and the window with no decimal on k, and the label shows the usable part', () => {
   setup({ context: contextOf() }).show('context');
-  expect(screen.getByText('9.3% 93k / 1.0M')).toBeTruthy();
-  expect(screen.getByText('Context · usable 11.6% · len 92.9k · win 1.0M')).toBeTruthy();
+  expect(screen.getByText('9.3% 93k / 1M')).toBeTruthy();
+  expect(screen.getByText('Context · 11.6% of 800k usable')).toBeTruthy();
   expect(screen.getByRole('meter', { name: 'Context' }).getAttribute('aria-valuenow')).toBe('9.294');
-  expect(screen.getByRole('button', { name: /Context/ }).getAttribute('data-hover')).toBe('Context · usable 11.6% · len 92.9k · win 1.0M\n9.3% 93k / 1.0M');
+  expect(screen.getByRole('button', { name: /Context/ }).getAttribute('data-hover')).toBe('Context: 92.9k of 1M tokens (9.3%)\n11.6% of 800k usable: the Session compacts at 800k');
   cleanup();
 
   setup({ context: contextOf({ point: null, usable: null, length: 150_400, window: 200_000, percent: 75.2 }) }).show('context');
   expect(screen.getByText('75.2% 150k / 200k')).toBeTruthy();
-  expect(screen.getByText('Context · usable — · len 150.4k · win 200.0k')).toBeTruthy();
+  expect(screen.getByText('Context')).toBeTruthy();
   cleanup();
 
   setup({ context: contextOf({ length: null, percent: null, usable: null }) }).show('context');

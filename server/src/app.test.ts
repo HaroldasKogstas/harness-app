@@ -54,6 +54,7 @@ import { openTabs } from './tabs.ts';
 import { readSession } from './transcript/reader.ts';
 import { noSeen } from '../../test/helpers/no-seen.ts';
 import { chatFakes } from '../../test/helpers/chat-fakes.ts';
+import { endChildren } from '../../test/helpers/end-children.ts';
 import { sessionHooks } from '../../test/helpers/session-fakes.ts';
 import { createCuts } from './cuts.ts';
 import { createTurnRecords } from './turn-records.ts';
@@ -158,7 +159,8 @@ async function stop(): Promise<void> {
 
 afterEach(async () => {
   await stop();
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  await endChildren(spawnedChildren);
+  await fs.promises.rm(tmp, { recursive: true, force: true });
 });
 
 const limitView: LimitView = { limit: 'five_hour', name: '5-hour limit', percent: 31, resetsAt: 1793487000000, asOf: 1793480000000, source: 'usage-run', forecast: null };
@@ -260,7 +262,7 @@ async function start(): Promise<EngineServer> {
   search = openSearchIndex({ dataDir: path.join(tmp, 'data'), claudeFolder: path.join(tmp, 'claude'), log: () => {}, transcripts: { subscribe: () => () => {} } });
   chats = openChats({ ...chatFakes(), sessions, transcripts: { readSession, subscribe: () => () => {} }, search });
   const turnRecords = createTurnRecords(store.db);
-  server = await startEngineServer({ port: 0, seen: seenFake, marks: marksFake, token, uiDir: path.join(tmp, 'ui'), engines, tabs: openTabs(store.db), projectViews: openProjectViews(store.db), sessionActions, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }), launches: openLaunchStore(store.db), grants, forks: createForks({ claudeFolder: path.join(tmp, 'claude'), db: store.db, sessions, readSession, launches: openLaunchStore(store.db), grants, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }) }), renames: createRenames({ claudeFolder: path.join(tmp, 'claude'), sessions }), folderTrust: openFolderTrust({ db: store.db, configFile: path.join(tmp, 'claude', '.claude.json') }), worktrees: openWorktreeRecord(store.db), sessionFolders: openSessionFolders(store.db), elsewhere: openElsewhere({ registry, owned: () => new Set([4242]), accepted: openAcceptedProcesses(store.db) }), queues: queues ?? createQueues({ store: createQueueStore(store.db), sessions: engines }), drafts: createDrafts(store.db), stashes: createStashes(store.db, { unsent: () => {} }), attachments: createAttachments(path.join(tmp, 'data')), settings, extensions, sessions, registry, states, chats, limits: fakeLimits, limitHits: fakeHits, builds: fakeBuilds, shutdown, records: turnRecords, cuts: createCuts(turnRecords), onCutOff: () => {}, toolSessions: openToolSessions(store.db), ...extra } as EngineServerOptions);
+  server = await startEngineServer({ port: 0, seen: seenFake, marks: marksFake, token, uiDir: path.join(tmp, 'ui'), engines, tabs: openTabs(store.db), projectViews: openProjectViews(store.db), sessionActions, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }), launches: openLaunchStore(store.db), grants, forks: createForks({ claudeFolder: path.join(tmp, 'claude'), db: store.db, sessions, readSession, launches: openLaunchStore(store.db), grants, newSessions: createNewSessions({ claudeFolder: path.join(tmp, 'claude'), scratchFolder: path.join(tmp, 'project'), sessions }) }), renames: createRenames({ claudeFolder: path.join(tmp, 'claude'), sessions }), folderTrust: openFolderTrust({ db: store.db, configFile: path.join(tmp, 'claude', '.claude.json') }), worktrees: openWorktreeRecord(store.db), sessionFolders: openSessionFolders(store.db), elsewhere: openElsewhere({ registry, owned: () => new Set([4242]), accepted: openAcceptedProcesses(store.db) }), queues: queues ?? createQueues({ store: createQueueStore(store.db), sessions: engines, paused: () => shutdown?.holds() === true }), drafts: createDrafts(store.db), stashes: createStashes(store.db, { unsent: () => {} }), attachments: createAttachments(path.join(tmp, 'data')), settings, extensions, sessions, registry, states, chats, limits: fakeLimits, limitHits: fakeHits, builds: fakeBuilds, shutdown, records: turnRecords, cuts: createCuts(turnRecords), onCutOff: () => {}, toolSessions: openToolSessions(store.db), ...extra } as EngineServerOptions);
   return server;
 }
 
@@ -507,7 +509,7 @@ describe('engine server', () => {
     extra = {
       fallbacks: { all: () => fallbackIds, states: () => [], offReason: () => null, move: async () => null, back: () => null, busy: () => null, moved: () => {}, subscribe: () => () => {} },
       rewinds: { targets: async () => [{ uuid: 'p2', text: 'Again.', time: null, point: 'r1', files: [] }], set: () => {} },
-      shells: { start: () => {}, stop: () => {}, running: () => false, all: () => ({}), reattach: async () => {}, subscribe: () => () => {}, onDone: (listener: typeof done & {}) => ((done = listener), () => {}) } as unknown as EngineServerOptions['shells'],
+      shells: { start: () => {}, stop: () => {}, running: () => false, all: () => ({}), reattach: async () => {}, subscribe: () => () => {}, onDone: (listener: typeof done & {}) => ((done = listener), () => {}), keep: () => {}, takeKept: () => [] } as unknown as EngineServerOptions['shells'],
     };
     const { port } = await start();
     spawnedArgs.length = 0;
@@ -575,6 +577,7 @@ describe('engine server', () => {
       spellCheck: true,
       projectViews: {},
       projectGroups: [],
+      projectJoins: [],
       marks: { sessions: {}, projects: {} },
       settingsNotice: null,
       extensionsOff: [],
@@ -594,6 +597,7 @@ describe('engine server', () => {
       rail: { hidden: false, collapsed: [], width: null, sidebarWidth: null, sidebarHidden: false, statusHidden: false, pageHidden: true, parts: ['info'], partsInLayout: true, columns: [], overlayWidth: null, heights: {} },
       panes: {},
       keepGoing: {},
+      adminMode: {},
       keepWarm: {},
       remoteControl: {},
       windows: [],
@@ -713,10 +717,13 @@ describe('engine server', () => {
     openLastUsed(store?.db as never).record(motor, { model: 'claude-haiku-5-5', effort: 'medium', permissionMode: 'auto' }, Date.now());
     client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, state: { folder: null, name: 'Demo', extraFolders: [], model: null, effort: null, permissionMode: null } }));
     await expect.poll(pageOf).toMatchObject({ name: 'Demo' });
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, page: 'remote', state: { device: 'travel-laptop', view: 'page', page: 'new-session', folder: 'D:\\code\\demo' } }));
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, page: 'new-session', state: { folder: null, name: 'Demo 2', extraFolders: [], model: null, effort: null, permissionMode: null } }));
+    await expect.poll(pageOf).toMatchObject({ folder: demo, name: 'Demo 2' });
     client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 13 } }));
     await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.find((item) => item.id === tab)?.sessionId ?? null).not.toBeNull();
     const sessionId = (await snapshotOf(port)).tabs.tabs.find((item) => item.id === tab)?.sessionId ?? '';
-    expect(openLaunchStore(store?.db as never).get(sessionId)).toMatchObject({ cwd: demo, model: 'opus', effort: 'xhigh', permissionMode: 'plan', title: 'Demo' });
+    expect(openLaunchStore(store?.db as never).get(sessionId)).toMatchObject({ cwd: demo, model: 'opus', effort: 'xhigh', permissionMode: 'plan', title: 'Demo 2' });
     await engineState(client, sessionId, 'idle');
   });
 
@@ -896,6 +903,42 @@ describe('engine server', () => {
     client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Go on.' }], cursor: 6 } }));
     await engineState(client, id, 'idle');
     expect(spawnedArgs).toHaveLength(2);
+  });
+
+  test('a double Enter on the New Session page starts one Session, and a second Prompt with another text goes to that Session', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    const send = (text: string) => client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text }], cursor: 0 } }));
+    spawnedArgs.length = 0;
+
+    send('Hello');
+    send('Hello');
+    send('Then run the tests.');
+
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? null).not.toBeNull();
+    const id = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    await expect.poll(() => client.messages.some((m) => m.type === 'queue' && m.sessionId === id && m.rows.map((row) => row.text).join() === 'Then run the tests.')).toBe(true);
+    expect(spawnedArgs).toHaveLength(1);
+    expect(Object.keys((await snapshotOf(port)).engines)).toEqual([id]);
+  });
+
+  test('a queued Prompt whose Engine fails at its start goes into the Draft of its Session, and is not lost', async () => {
+    const id = '5e55a0f1-0000-4000-8000-0000000000e4';
+    const folder = path.join(tmp, 'project');
+    sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 1, link: null }]);
+    fs.writeFileSync(path.join(tmp, 'claude', 'fake-resume-fails'), '');
+    const { port } = await start();
+    openLaunchStore(store?.db as never).save(id, { cwd: folder, model: null, effort: null, permissionMode: null, additionalDirectories: [], title: null });
+    createQueueStore(store?.db as never).add(id, [{ kind: 'text', text: 'Fix the build.' }], false);
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+
+    client.socket.send(JSON.stringify({ type: 'session-send', id: 1, sessionId: id, text: 'Then run the tests.' }));
+
+    await expect.poll(() => client.messages.findLast((m) => m.type === 'draft' && m.owner === id), { timeout: 15000 }).toMatchObject({ draft: { parts: [{ kind: 'text', text: 'Fix the build.' }, { kind: 'text', text: '\n\n' }, { kind: 'text', text: 'Then run the tests.' }] } });
+    expect((await snapshotOf(port)).cuts).toEqual({});
+    expect((await snapshotOf(port)).queues[id] ?? []).toEqual([]);
   });
 
   test('the @ list holds the files of the folder of the Session and of its extra folders, and Attach adds an @path to the Draft of the Session for each open window', async () => {
@@ -1303,7 +1346,7 @@ describe('engine server', () => {
     const id = '5e55a0f1-0000-4000-8000-0000000000f8';
     const folder = path.join(tmp, 'project');
     sessions = memoryList([{ sessionId: id, file: path.join(tmp, 'claude', `${id}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null }]);
-    let last: { uuid: string; parts: Array<{ kind: 'text'; text: string }> } | null = null;
+    let last: { uuid: string; parts: Array<{ kind: 'text'; text: string }>; at: number } | null = null;
     extra = { sentPrompts: { parts: () => null, last: () => last } };
     const { port } = await start();
     const client = openSocket(port, good(port));
@@ -1312,7 +1355,7 @@ describe('engine server', () => {
     client.socket.send(JSON.stringify({ type: 'session-resend', id: 10, sessionId: id }));
     await expect.poll(() => client.messages.filter((m) => m.type === 'session-action-result')).toEqual([{ type: 'session-action-result', id: 10, error: 'The Harness has no Prompt of this Session to send again.' }]);
 
-    last = { uuid: 'p-1', parts: [{ kind: 'text', text: 'The Prompt that failed.' }] };
+    last = { uuid: 'p-1', parts: [{ kind: 'text', text: 'The Prompt that failed.' }], at: 0 };
     shutdown?.start('quit', false);
     client.socket.send(JSON.stringify({ type: 'session-resend', id: 11, sessionId: id }));
 
@@ -1345,10 +1388,13 @@ describe('engine server', () => {
     const folder = path.join(tmp, 'project');
     const listed = (sessionId: string): ListedSession => ({ sessionId, file: path.join(tmp, 'claude', `${sessionId}.jsonl`), name: 'Made up', project: { path: folder, name: 'project', folderGone: false }, folder, worktree: null, origin: 'harness', device: null, created: null, lastActivity: null, length: 1, link: null });
     sessions = memoryList([listed(queued), listed(cut)]);
+    const gone = '5e55a0f1-0000-4000-8000-0000000000fa';
+    extra = { deleted: (sessionId) => sessionId === gone };
     let ready: () => void = () => {};
     Object.assign(registry, { ready: new Promise<void>((resolve) => (ready = resolve)) });
     const current = await start();
     createQueueStore(store?.db as never).add(queued, [{ kind: 'text', text: 'Sent after the start.' }], false);
+    createQueueStore(store?.db as never).add(gone, [{ kind: 'text', text: 'Of a deleted Session.' }], false);
     createTurnRecords(store?.db as never).start(cut);
     const client = openSocket(current.port, good(current.port));
     await client.next('snapshot');
@@ -1362,6 +1408,7 @@ describe('engine server', () => {
 
     await engineState(client, queued, 'idle');
     expect(fs.readFileSync(path.join(tmp, 'claude', 'fake-engine-input.jsonl'), 'utf8')).toContain('Sent after the start.');
+    expect(spawnedArgs.flat().join(' ')).not.toContain(gone);
     expect((await snapshotOf(current.port)).cuts[cut]).toBeDefined();
     expect(spawnedArgs.map((args) => args.find((arg) => arg.startsWith('--resume=')))).toEqual([`--resume=${queued}`]);
   });
@@ -1382,6 +1429,21 @@ describe('engine server', () => {
     const answer = await client.next('session-action-result');
     expect(answer).toMatchObject({ type: 'session-action-result', id: 9 });
     expect((answer as { error: string | null }).error).toEqual(expect.any(String));
+    expect(spawnedArgs).toEqual([]);
+  });
+
+  test('a first send in a Folder that is gone starts no Session: the Draft stays, and a notice says why', async () => {
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    await client.next('snapshot');
+    const folder = path.join(tmp, 'gone');
+    client.socket.send(JSON.stringify({ type: 'tab-new-session', newTab: true, folder }));
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    const tab = (await snapshotOf(port)).tabs.active;
+    client.socket.send(JSON.stringify({ type: 'tab-page-state', tab, state: { folder, name: '', extraFolders: [], model: null, effort: null, permissionMode: null, worktree: false } }));
+    client.socket.send(JSON.stringify({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 13 } }));
+    expect(await client.next('notice')).toMatchObject({ sessionId: `tab:${tab}`, text: expect.stringContaining('does not exist') });
+    expect((await snapshotOf(port)).tabs.tabs[1]?.sessionId ?? null).toBeNull();
     expect(spawnedArgs).toEqual([]);
   });
 
@@ -1612,7 +1674,7 @@ describe('engine server', () => {
     ];
     fs.writeFileSync(run, [...records.slice(0, at), ...wait, ...records.slice(at)].map((record) => JSON.stringify(record)).join('\n') + '\n');
     const taken: string[] = [];
-    queues = { takeBack: (sessionId: string) => (taken.push(sessionId), [{ kind: 'text' as const, text: 'Queued follow-up' }]), all: () => ({}), subscribe: () => () => {} } as unknown as Queues;
+    queues = { takeBack: (sessionId: string) => (taken.push(sessionId), [{ kind: 'text' as const, text: 'Queued follow-up' }]), all: () => ({}), ended: () => {}, subscribe: () => () => {} } as unknown as Queues;
     const { port } = await start();
     const client = openSocket(port, good(port));
     const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
@@ -3084,6 +3146,27 @@ describe('attacks on the device door', () => {
     expect(local.messages.filter((message) => message.type === 'window-front')).toEqual([]);
     expect(remote.client.messages).toContainEqual({ type: 'open-at', sessionId: 's1', at: 'prompt-1' });
     expect(local.messages.filter((message) => message.type === 'open-at')).toEqual([]);
+  });
+
+  test('a file that a saved Draft names is readable for its way to another PC, another file is not, and a remote window reads neither', async () => {
+    const remote = await remoteWindow();
+    const local = openSocket(remote.engine.port, good(remote.engine.port));
+    opened.unshift(async () => void local.socket.terminate());
+    await local.next('snapshot');
+    const named = path.join(tmp, 'notes.txt');
+    const other = path.join(tmp, 'other.txt');
+    fs.writeFileSync(named, 'made-up notes');
+    fs.writeFileSync(other, 'made-up other');
+    local.socket.send(JSON.stringify({ type: 'save-draft', owner: 'tab:form', draft: { parts: [{ kind: 'file', text: '', name: 'notes.txt', path: named, size: 13, mime: 'text/plain' }], cursor: 0 } }));
+    local.socket.send(JSON.stringify({ type: 'draft-load', owner: 'tab:form' }));
+    await local.next('draft');
+    const read = async (port: number, headers: Record<string, string>, file: string): Promise<[number, string]> => {
+      const answer = await fetch(`http://127.0.0.1:${port}/attachment?${new URLSearchParams({ path: file, owner: 'tab:form' }).toString()}`, { headers });
+      return [answer.status, answer.status === 200 ? await answer.text() : ''];
+    };
+    expect(await read(remote.engine.port, good(remote.engine.port), named)).toEqual([200, 'made-up notes']);
+    expect((await read(remote.engine.port, good(remote.engine.port), other))[0]).toBe(404);
+    expect((await read(remote.port, { cookie: remote.cookie }, named))[1]).toBe('');
   });
 
   test('a remote window cannot read the device key of the PC through an attachment', async () => {
