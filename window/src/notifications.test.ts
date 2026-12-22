@@ -48,6 +48,25 @@ test('one silent Windows notification for each Session: a new one replaces the o
   expect(clicked).toEqual(['s1']);
 });
 
+test('a notification of a Session on another PC gets a short id, because Windows takes at most 64 characters, and its click still names the Device and the Session', () => {
+  const { log, clicks, make } = fakes();
+  const made: NotificationOptions[] = [];
+  const clicked: string[] = [];
+  const notes = createNotifications({ make: (options) => (made.push(options), make(options)), onClick: (id) => clicked.push(id), devFile: null });
+  const session = '0a1b2c3d-0000-4000-8000-00000000d35c:0a1b2c3d-0000-4000-8000-00000000f0f1';
+  const other = '0a1b2c3d-0000-4000-8000-00000000d35c:0a1b2c3d-0000-4000-8000-00000000f0f2';
+
+  notes.show({ id: session, title: 'Fix the parser · motor', body: 'Done.' });
+  notes.show({ id: other, title: 'Other', body: 'Done.' });
+  const [first = '', second = ''] = made.map((options) => options.id);
+  expect([first.length <= 64, second.length <= 64, first !== second]).toEqual([true, true, true]);
+  expect(made[0]?.toastXml).toContain(`launch="${session}"`);
+  clicks.get(`${first}#1`)?.();
+  notes.close(other);
+  expect(clicked).toEqual([session]);
+  expect(log.at(-1)).toBe(`close ${second}#2`);
+});
+
 test('with the dev-only notification file, a test writes each show and close there and makes no real notification', () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-notify-'));
   const devFile = path.join(tmp, 'dev-notifications.txt');

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 
 export type ShownNotification = { show(): void; close(): void; on(event: 'click', listener: () => void): unknown };
@@ -9,6 +10,10 @@ export type NotificationsOptions = { make(options: NotificationOptions): ShownNo
 export type Notice = { id: string; title: string; body: string };
 
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+
+const idLimit = 64;
+
+const shortId = (id: string): string => (id.length <= idLimit ? id : createHash('sha256').update(id).digest('base64url'));
 
 const escapeXml = (text: string): string => text.replace(/[&<>"']/g, (char) => entities[char] ?? char);
 
@@ -30,7 +35,7 @@ export function createNotifications(options: NotificationsOptions): { show(notic
     show(notice) {
       if (options.devFile !== null) return dev({ action: 'show', ...notice });
       shown.get(notice.id)?.close();
-      const made = options.make({ title: notice.title, body: notice.body, silent: true, id: notice.id, groupId: 'harness', toastXml: toastXml(notice) });
+      const made = options.make({ title: notice.title, body: notice.body, silent: true, id: shortId(notice.id), groupId: 'harness', toastXml: toastXml(notice) });
       made.on('click', () => {
         if (shown.get(notice.id) === made) shown.delete(notice.id);
         options.onClick(notice.id);

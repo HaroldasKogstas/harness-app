@@ -2,6 +2,12 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.7.1 - 2026-12-22
+
+### Fixed
+
+- An Alert of a Session on another PC now also shows its Windows notification. Before, only its sound played.
+
 ## 0.7.0 - 2026-12-22
 
 ### New
