@@ -615,6 +615,7 @@ export function createSession(options: SessionOptions): Session {
     const resume = options.resume !== undefined && options.hasTranscript?.(sessionId) !== false ? options.resume : undefined;
     const compact = options.attach === undefined ? options.compactWindow?.(sessionId) : undefined;
     started = options.attach === undefined ? (compact ?? null) : (options.attachCompact ?? null);
+    const tools = options.tools?.server(sessionId);
     const current = query({
       prompt: input(),
       options: {
@@ -624,7 +625,7 @@ export function createSession(options: SessionOptions): Session {
         ...(resume === undefined ? { sessionId } : { resume, ...(options.resumeAt === undefined ? {} : { resumeSessionAt: options.resumeAt }) }),
         ...(options.allowedTools === undefined || options.allowedTools.length === 0 ? {} : { allowedTools: options.allowedTools }),
         ...engineSources(options.plugin),
-        ...(options.tools === undefined ? {} : { mcpServers: { [harnessServerName]: options.tools.server(sessionId) } }),
+        ...(tools === undefined ? {} : { mcpServers: { [harnessServerName]: tools } }),
         ...(options.appendSystemPrompt === undefined ? {} : { extraArgs: { 'append-system-prompt': options.appendSystemPrompt } }),
         env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }), ...(options.subagentLimit === undefined ? {} : { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(options.subagentLimit) }), ...(options.newestFile === undefined ? {} : { HARNESS_NEWEST_MODELS: options.newestFile }) },
         includePartialMessages: true,
@@ -680,6 +681,7 @@ export function createSession(options: SessionOptions): Session {
         open = true;
         emit({ type: 'ready' });
         opened();
+        if (options.attach !== undefined) tools?.instance.sendToolListChanged();
         wake?.();
         const lost = options.attach !== undefined && options.attachIdle !== true && view.state === 'running' && view.turns.every((turn) => turn.prompt === '') ? (options.lostPrompt?.() ?? null) : null;
         if (lost !== null) {

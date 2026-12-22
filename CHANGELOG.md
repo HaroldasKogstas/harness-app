@@ -32,6 +32,7 @@ Your PCs work as one PC. Update each PC and the phone app to this version to get
 - The number on the Inbox button also counts a question on another PC.
 - The block Waiting for you on the Inbox page was a thin strip when the list was long.
 - A jump to a tool call could stop at the top of its Turn while the PC was busy.
+- After an update, a Session that already runs gets the new Harness tools at once. Before, it got them only at the next start of its Claude Code.
 
 ## 0.8.1 - 2026-12-22
 

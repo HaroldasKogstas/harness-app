@@ -2,10 +2,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { LiveEvent, RegistryProcess, SessionList, SessionRegistry } from '@harness/extension-api';
 import type { SessionEvent } from '@harness/protocol';
+import { harnessServerName } from './agent-tools.ts';
 import { openContext } from './context.ts';
 import { createEngines } from './engines.ts';
 import { createGrants, type Grants } from './grants.ts';
@@ -1619,6 +1620,22 @@ describe('the Auto-compact window', () => {
     expect(spawned.at(-1)?.args.join(' ')).not.toContain('autoCompactWindow');
     expect(controlRequests().filter((request) => request.subtype === 'apply_flag_settings')).toEqual([]);
   });
+});
+
+test('an Engine that the engine server attaches to again learns that its tools changed, and a new Engine needs no such message', async () => {
+  writeRun();
+  const server = (): McpSdkServerConfigWithInstance => createSdkMcpServer({ name: harnessServerName, version: '1.0.0', tools: [tool('made_up', 'A made-up tool.', {}, async () => ({ content: [] }))] });
+  const told = (): number => written.filter((line) => line.includes(`"server_name":"${harnessServerName}"`) && line.includes('notifications/tools/list_changed')).length;
+
+  start(undefined, undefined, undefined, { attach: 'kept-session', attachIdle: true, tools: { server, quiet: [] } });
+  await vi.waitFor(() => expect(told()).toBe(1));
+  await session?.close();
+  written = [];
+
+  const fresh = start(undefined, undefined, undefined, { tools: { server, quiet: [] } });
+  fresh.send([{ kind: 'text', text: 'Hello' }]);
+  await until(fresh, 'idle');
+  expect(told()).toBe(0);
 });
 
 describe('the sweep of an Engine that the engine server attaches to again', () => {
