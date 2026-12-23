@@ -308,7 +308,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('window-view'), focused: z.boolean(), away: z.boolean(), input: z.number().optional() }),
   z.object({ type: z.literal('session-seen'), sessionId: z.string().min(1), action: z.enum(['read', 'unread', 'completed']) }),
   z.object({ type: z.literal('keep-going'), sessionId: z.string().min(1), on: z.boolean() }),
-  z.object({ type: z.literal('admin-mode'), sessionId: z.string().min(1).nullable(), on: z.boolean() }),
+  z.object({ type: z.literal('admin-mode'), sessionId: z.string().min(1).nullable(), tab: z.string().min(1).optional(), on: z.boolean() }),
   z.object({ type: z.literal('admin-log'), id: z.number().int() }),
   z.object({ type: z.literal('keep-warm'), sessionId: z.string().min(1), on: z.boolean(), hours: z.number().min(1 / 60).max(168).optional(), minutes: z.number().int().min(1).max(59).optional(), all: z.literal(true).optional() }),
   z.object({ type: z.literal('remote-control'), sessionId: z.string().min(1), on: z.boolean(), name: z.string().trim().min(1).max(200).optional() }),

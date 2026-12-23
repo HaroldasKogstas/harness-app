@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ClientMessage } from './index.ts';
 import { keyOf, type Key, type KeyRow } from './keys.ts';
 import { isRemoteWindow, PeerSessionId, RemoteAt, RemoteFolder, RemoteForm, RemotePage, terminalWindow, type RemoteView } from './devices.ts';
-import { newSessionStateOf } from './launch.ts';
+import { newSessionStateOf, StartChoices } from './launch.ts';
 import { mainWindow, tabKind, terminalPageOf, type RemoteTabState, type Tab } from './tabs.ts';
 
 const KeyName = z.string().min(1).max(40);
@@ -47,7 +47,7 @@ export const FrameDraft = z.object({
 
 export type FrameDraft = z.infer<typeof FrameDraft>;
 
-const FormOptions = z.object({ name: z.string().max(500), model: z.string().max(200).nullable(), effort: z.string().max(40).nullable(), permissionMode: z.string().max(40).nullable() });
+const FormOptions = z.object({ name: z.string().max(500), model: z.string().max(200).nullable(), effort: z.string().max(40).nullable(), permissionMode: z.string().max(40).nullable(), ...StartChoices.shape });
 
 export type FormOptions = z.infer<typeof FormOptions>;
 

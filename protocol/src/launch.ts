@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CompactWindow } from './compact.ts';
 
 export const effortLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -54,6 +55,18 @@ export function effortFor(model: string | null, defaults: EngineDefaults, models
   return modelEffort(model, claude.models, models) ?? claude.global;
 }
 
+export const StartChoices = z.object({
+  keepGoing: z.boolean().optional().catch(undefined),
+  keepWarm: z
+    .object({ hours: z.number().min(1 / 60).max(168).optional(), minutes: z.number().int().min(1).max(59).optional() })
+    .optional()
+    .catch(undefined),
+  remoteControl: z.object({ name: z.string().trim().min(1).max(200).optional() }).optional().catch(undefined),
+  compactWindow: CompactWindow.optional().catch(undefined),
+});
+
+export type StartChoices = z.infer<typeof StartChoices>;
+
 export const NewSessionState = z.object({
   folder: z.string().nullable().catch(null),
   name: z.string().catch(''),
@@ -67,6 +80,7 @@ export const NewSessionState = z.object({
   mode: z.enum(['claude', 'terminal']).catch('claude'),
   command: z.string().catch(''),
   continue: z.boolean().optional().catch(undefined),
+  ...StartChoices.shape,
   held: z
     .object({
       folder: z.string(),

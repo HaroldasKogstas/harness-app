@@ -5,6 +5,10 @@ const hourMs = 60 * 60_000;
 
 export const keepWarmOffText = (hours: number, minutes: number): string => `Keep warm: a ping each ${minutes} minutes for ${hours} ${hours === 1 ? 'hour' : 'hours'} keeps the cache of this Session.`;
 
+const lasting = (hours: number): string => (hours < 1 ? `${Math.round(hours * 60)} minutes` : `${Number(hours.toFixed(1))} ${hours === 1 ? 'hour' : 'hours'}`);
+
+export const keepWarmPlan = (hours: number, minutes: number): string => `Keep warm starts with this Session: a ping each ${minutes} minutes for ${lasting(hours)}.`;
+
 export function cacheClock(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;

@@ -11,7 +11,7 @@ const faces = {
   ended: { line: 'border-red', icon: 'text-red', lead: 'ended' },
 } as const;
 
-export function AdminButton({ view, onToggle }: { view: AdminView | undefined; onToggle(on: boolean): void }) {
+export function AdminButton({ view, planned = false, onToggle }: { view: AdminView | undefined; planned?: boolean; onToggle(on: boolean): void }) {
   const state = view?.state ?? 'off';
   const face = faces[state];
   return (
@@ -22,7 +22,7 @@ export function AdminButton({ view, onToggle }: { view: AdminView | undefined; o
       data-testid="admin-toggle"
       data-state={state}
       data-on={state === 'on' || undefined}
-      title={adminText(view)}
+      title={adminText(view, planned)}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => {
         play(event.currentTarget);
@@ -46,7 +46,7 @@ export function AdminSessions({ views, nameOf, onOpen, onOff }: { views: Readonl
       {rows.map(([sessionId, view]) => (
         <div key={sessionId} role="group" aria-label={nameOf(sessionId)} className="flex max-w-full items-center gap-2.5">
           <Icon name="shield" className={`size-3.5 flex-none ${faces[view.state].icon}`} />
-          <button type="button" className="min-w-0 truncate text-left hover:underline" title="Open the Session" onClick={() => onOpen(sessionId)}>
+          <button type="button" className="min-w-0 truncate text-left hover:underline" title={sessionId.startsWith('tab:') ? 'Open the New Session form' : 'Open the Session'} onClick={() => onOpen(sessionId)}>
             {nameOf(sessionId)}
           </button>
           <span className="flex-none text-muted">{`${stateNames[view.state]} · since ${stamp(view.since)}`}</span>

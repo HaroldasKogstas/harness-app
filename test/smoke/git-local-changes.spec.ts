@@ -82,7 +82,7 @@ test('Local Changes stages a file and some lines, commits, amends a pushed commi
     await dialog.getByRole('textbox').first().fill('Stashed line');
     await dialog.getByRole('button', { name: 'Save stash' }).click();
     await expect.poll(() => git('stash', 'list')).toContain('Stashed line');
-    expect(read('long.txt')).not.toContain('line 25 changed');
+    await expect.poll(() => read('long.txt')).not.toContain('line 25 changed');
     await sidebar.getByText('Stashed line').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Apply and delete the stash' }).click();
     await expect.poll(() => git('for-each-ref', 'refs/stash')).toBe('');
@@ -97,8 +97,7 @@ test('Local Changes stages a file and some lines, commits, amends a pushed commi
     await row('long.txt').click();
     await page.keyboard.press('Backspace');
     await dialog.getByRole('button', { name: 'Discard' }).click();
-    await expect.poll(() => read('long.txt')).not.toContain('line 25 changed');
-    expect(read('long.txt')).toContain('line 3 changed');
+    await expect.poll(() => read('long.txt')).toMatch(/^line 3 changed$[^]*^line 25$/m);
     expect(git('status', '--porcelain')).toBe('');
   } finally {
     await harness?.close();

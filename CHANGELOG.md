@@ -2,6 +2,18 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.10.0 - 2026-12-23
+
+### New
+
+- The New Session form has the mode buttons of an open Session: the Auto-compact window, Keep going, Admin mode, and Keep warm. The Session starts with what you pick there. The commands `/keep-going`, `/admin-mode`, `/keep-warm`, `/autocompact`, and `/remote-control` work there too. Admin mode holds only for the Session that this form starts, and Windows asks you as before.
+- An agent with Admin mode can send a Prompt to another Session with Admin mode, also on another PC. Before, the Harness refused each Prompt to such a Session. An agent with no Admin mode is still refused.
+
+### Fixed
+
+- Admin mode: the agent gets the whole output of a PowerShell command. Before, a command that prints a table could give no output.
+- Letters that you type in a new Tab right before you go to another Tab stay in the new Tab. Before, on a busy PC, they could go into the Prompt box of the other Session.
+
 ## 0.9.0 - 2026-12-22
 
 Your PCs work as one PC. Update each PC and the phone app to this version to get all of it. This release also has the fixes of 0.8.1.

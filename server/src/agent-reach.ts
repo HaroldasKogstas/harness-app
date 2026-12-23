@@ -27,7 +27,7 @@ const keptHits = 2_000;
 
 export type PeerPc = { deviceId: string; name: string; version: string | null; online: boolean; agents: boolean | undefined; sessions: readonly PeerSession[]; states: Readonly<Record<string, SessionState>> };
 
-export type OwnFacts = { name: string | null; mode: string; fromTool: boolean; parent: string | null; project: ListedSession['project'] };
+export type OwnFacts = { name: string | null; mode: string; admin: boolean; fromTool: boolean; parent: string | null; project: ListedSession['project'] };
 
 export type RemoteHit = { device: string; session: PeerSession; message: { role: 'user' | 'assistant'; time: string; text: string } | null };
 
@@ -146,7 +146,7 @@ export function createAgentCalls(channels: Pick<Channels, 'open'>, limitMs = cal
         const stopStates = channel.onState((state, error) => {
           if (state === 'failed') end(no(error ?? 'The connection to the other PC failed.'));
         });
-        const message: ClientMessage = { type: 'agent-call', id, tool, input, caller: { sessionId: caller.sessionId, name: caller.name?.slice(0, 500) ?? null, device: caller.deviceName, mode: caller.mode, fromTool: caller.fromTool } };
+        const message: ClientMessage = { type: 'agent-call', id, tool, input, caller: { sessionId: caller.sessionId, name: caller.name?.slice(0, 500) ?? null, device: caller.deviceName, mode: caller.mode, admin: caller.admin, fromTool: caller.fromTool } };
         channel.send(message);
       });
     },
@@ -174,7 +174,7 @@ export function createAgentReach(options: ReachOptions): AgentReach {
   const callerOf = (sessionId: string): Caller => {
     const own = options.own();
     const facts = options.factsOf(sessionId);
-    return { sessionId, name: facts.name, device: own.deviceId, deviceName: own.name, mode: facts.mode, fromTool: facts.fromTool };
+    return { sessionId, name: facts.name, device: own.deviceId, deviceName: own.name, mode: facts.mode, admin: facts.admin, fromTool: facts.fromTool };
   };
 
   const peerWith = (sessionId: string): PeerPc | undefined => options.peers().find((pc) => pc.sessions.some((session) => session.sessionId === sessionId));

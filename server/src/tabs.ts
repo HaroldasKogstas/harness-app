@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { ClientMessage } from '@harness/protocol';
 import { isRemoteWindow } from '@harness/protocol/devices';
-import { gitPreset, lastClosed, closedOf, withClosed, historySteps, mainWindow, realmOf, remotePage, placedAgain, remoteTabOf, remoteWindowKeptMs, runOwnerPrefix, sameRealm, sameRemoteTab, showsSession, TabPage, terminalPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type RemoteTabState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
+import { gitPreset, lastClosed, closedOf, withClosed, historySteps, mainWindow, realmOf, remotePage, placedAgain, remoteTabOf, remoteWindowKeptMs, runOwnerPrefix, sameRealm, sameRemoteTab, showsSession, tabKind, TabPage, terminalPage, terminalPageOf, type ClosedTab, type Panels, type PresetState, type RemoteTabState, type Tab, type TabsState, type WindowInfo, type WindowPlace, type WindowPreset } from '@harness/protocol/tabs';
 import { groupOf, groupsOf, insert, normalize, place, removeTab, renamed, resize, SplitNode, tabOrder, type GroupTarget } from '@harness/protocol/tab-groups';
 import { phoneFilesPage } from '@harness/protocol/phone-files';
 import { callEach } from './listeners.ts';
@@ -47,6 +47,7 @@ export type TabStore = Tabs & {
   window(id: string): Tabs;
   all(): Tab[];
   windowOf(tabId: string): string | undefined;
+  formOf(tabId: string): object | null;
   windows(): WindowInfo[];
   panels(window: string): Panels;
   setPanels(window: string, change: Partial<Panels>): void;
@@ -69,6 +70,10 @@ export function foreignTab(store: Pick<TabStore, 'windowOf'>, message: ClientMes
 const Step = z.object({ sessionId: z.string().nullable(), page: TabPage.nullable() });
 
 type Step = z.infer<typeof Step>;
+
+const blankForm = {};
+
+const covers = ({ page }: Step): boolean => page !== null && !['new-session', terminalPage, remotePage].includes(page.id);
 
 const History = z.object({ back: z.array(Step), forward: z.array(Step) });
 
@@ -180,6 +185,8 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
   }
 
   const cameFrom = new Map<string, string>();
+  const forms = new WeakMap<TabPage, object>();
+  const formIn = (page: TabPage | null): object => (page === null ? blankForm : (forms.get(page) ?? page));
 
   const mainPart = (): Part => parts.find((part) => part.id === mainWindow) ?? (parts[0] as Part);
   const partOf = (window: string): Part | undefined => parts.find((part) => part.id === window);
@@ -346,8 +353,10 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     },
     setPageState(tabId: string, pageState: unknown) {
       withTab(tabId, (part, tab) => {
-        if (tab.page != null) change(part, replaced(part, tabId, { sessionId: tab.sessionId, page: { ...tab.page, state: pageState } }), part.active);
-        else if (tab.sessionId === null) change(part, replaced(part, tabId, { sessionId: null, page: { id: 'new-session', state: pageState } }), part.active);
+        if (tab.page == null && tab.sessionId !== null) return;
+        const page: TabPage = { ...(tab.page ?? { id: 'new-session' }), state: pageState };
+        forms.set(page, formIn(tab.page));
+        change(part, replaced(part, tabId, { sessionId: tab.sessionId, page }), part.active);
       });
     },
     follow(tabId: string, sessionId: string) {
@@ -562,6 +571,11 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     window: scoped,
     all: allTabs,
     windowOf: (tabId) => holderPart(tabId)?.id,
+    formOf(tabId) {
+      const tab = allTabs().find((item) => item.id === tabId);
+      const step = tab !== undefined && covers(tab) ? histories.get(tabId)?.back.findLast((item) => !covers(item)) : tab;
+      return step !== undefined && tabKind(step) === 'new-session' ? formIn(step.page) : null;
+    },
     windows: () => parts.filter((part) => part.id !== mainWindow && !isRemoteWindow(part.id)).map((part) => ({ id: part.id, preset: part.preset, ...(places.has(part.id) ? { place: places.get(part.id) as WindowPlace } : {}) })),
     panels: (window) => partOf(window)?.panels ?? shownPanels,
     setPanels(window, next) {

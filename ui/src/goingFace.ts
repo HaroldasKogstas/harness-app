@@ -5,9 +5,9 @@ export type GoingFace = { lead: string; tone: 'off' | 'on' | 'blocked'; hover: s
 
 const idle = (minutes: number): string => `${minutes} idle ${minutes === 1 ? 'minute' : 'minutes'}`;
 
-export function goingFace(on: boolean, view: KeepGoingView | undefined, now: number, minutes: number): GoingFace {
+export function goingFace(on: boolean, view: KeepGoingView | undefined, now: number, minutes: number, planned = false): GoingFace {
   if (!on) return { lead: '', tone: 'off', hover: `Keep going: the Harness sends a Prompt after ${idle(minutes)}. Click to turn it on.`, wait: null };
-  if (view === undefined) return { lead: '', tone: 'on', hover: `Keep going is on: the Harness sends a Prompt after ${idle(minutes)}.`, wait: null };
+  if (view === undefined) return { lead: '', tone: 'on', hover: `Keep going ${planned ? 'starts with this Session' : 'is on'}: the Harness sends a Prompt after ${idle(minutes)}.`, wait: null };
   const hover = keepGoingText(view);
   if (view.blocked !== null) return { lead: '', tone: 'blocked', hover, wait: null };
   if (view.next === null) return { lead: '', tone: 'on', hover, wait: null };

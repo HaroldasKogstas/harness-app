@@ -62,6 +62,7 @@ export type RunInput = { command: string; shell: 'powershell' | 'cmd'; cwd: stri
 export type AdminMode = {
   views(): { [sessionId: string]: AdminView };
   set(sessionId: string, on: boolean): void;
+  move(from: string, to: string): void;
   offAll(): void;
   note(sessionId: string, prompt: string): string | null;
   run(sessionId: string, input: RunInput, signal?: AbortSignal): Promise<HelperAnswer | string>;
@@ -123,6 +124,8 @@ export function adminLog(logsDir: string, now: () => number = Date.now): { write
   };
 }
 
+const isForm = (id: string): boolean => id.startsWith('tab:');
+
 export const secondsText = (ms: number): string => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 
 export function openAdminMode(options: AdminOptions): AdminMode {
@@ -134,6 +137,7 @@ export function openAdminMode(options: AdminOptions): AdminMode {
   const select = db.prepare('SELECT session_id, set_at, run FROM admin_mode');
   const insert = db.prepare('INSERT INTO admin_mode (session_id, set_at, run) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET set_at = excluded.set_at, run = excluded.run');
   const remove = db.prepare('DELETE FROM admin_mode WHERE session_id = ?');
+  const forms = new Map<string, { since: number; run: string }>();
   const asking = new Map<string, number>();
   const notes = new Set<string>();
   const queues = new Map<string, Promise<unknown>>();
@@ -146,7 +150,16 @@ export function openAdminMode(options: AdminOptions): AdminMode {
   let lost: NodeJS.Timeout | null = null;
   let opening: Promise<void> = Promise.resolve();
 
-  const rows = (): Array<{ sessionId: string; since: number; run: string }> => select.all().map((row) => ({ sessionId: String(row.session_id), since: Number(row.set_at), run: String(row.run) }));
+  const rows = (): Array<{ sessionId: string; since: number; run: string }> => [...select.all().map((row) => ({ sessionId: String(row.session_id), since: Number(row.set_at), run: String(row.run) })), ...[...forms].map(([sessionId, held]) => ({ sessionId, ...held }))];
+
+  function hold(sessionId: string, since: number, helper: string): void {
+    if (isForm(sessionId)) forms.set(sessionId, { since, run: helper });
+    else insert.run(sessionId, since, helper);
+  }
+
+  function drop(sessionId: string): void {
+    if (!forms.delete(sessionId)) remove.run(sessionId);
+  }
 
   function views(): { [sessionId: string]: AdminView } {
     const found: { [sessionId: string]: AdminView } = {};
@@ -164,7 +177,7 @@ export function openAdminMode(options: AdminOptions): AdminMode {
   }
 
   const nameOf = (sessionId: string): string => {
-    const name = options.nameOf?.(sessionId) ?? null;
+    const name = isForm(sessionId) ? 'New Session form' : (options.nameOf?.(sessionId) ?? null);
     return name === null ? sessionId : `${name} (${sessionId})`;
   };
 
@@ -206,14 +219,14 @@ export function openAdminMode(options: AdminOptions): AdminMode {
   function endUnused(): void {
     if (run === null || starting || asking.size > 0) return;
     const { id } = run;
-    if (!rows().some((row) => row.run === id)) forget('no Session has Admin mode on');
+    if (!rows().some((row) => row.run === id)) forget('no Session and no New Session form has Admin mode on');
   }
 
   const open = (next: AdminRun): Promise<AdminLink> => openAdminLink({ pipe: next.pipe, key: next.key, onChange: changed, onRefused: (reason) => options.event?.('admin-link-refused', { reason }) });
 
   function turnOn(sessionId: string): void {
     if (run === null) return;
-    insert.run(sessionId, now(), run.id);
+    hold(sessionId, now(), run.id);
     log.write(`Admin mode on: ${nameOf(sessionId)}`);
     if (!options.tell(sessionId, agentNote)) notes.add(sessionId);
   }
@@ -228,7 +241,7 @@ export function openAdminMode(options: AdminOptions): AdminMode {
     const waited = [...asking.keys()];
     asking.clear();
     for (const sessionId of waited) {
-      remove.run(sessionId);
+      drop(sessionId);
       options.notice(sessionId, reason);
     }
     options.event?.('admin-start-failed', { reason });
@@ -276,11 +289,28 @@ export function openAdminMode(options: AdminOptions): AdminMode {
     asking.delete(sessionId);
     notes.delete(sessionId);
     if (rows().some((row) => row.sessionId === sessionId)) {
-      remove.run(sessionId);
+      drop(sessionId);
       log.write(`Admin mode off: ${nameOf(sessionId)}`);
       link?.send({ op: 'stop', session: sessionId });
     }
     endUnused();
+    publish();
+  }
+
+  function move(from: string, to: string): void {
+    const row = rows().find((item) => item.sessionId === from);
+    const asked = asking.get(from);
+    if (row === undefined && asked === undefined) return;
+    if (row !== undefined) {
+      drop(from);
+      hold(to, row.since, row.run);
+      log.write(`Admin mode goes from ${nameOf(from)} to ${nameOf(to)}`);
+    }
+    if (asked !== undefined) {
+      asking.delete(from);
+      asking.set(to, asked);
+    }
+    if (notes.delete(from)) notes.add(to);
     publish();
   }
 
@@ -349,6 +379,7 @@ export function openAdminMode(options: AdminOptions): AdminMode {
   return {
     views,
     set,
+    move,
     offAll() {
       for (const sessionId of Object.keys(views())) set(sessionId, false);
     },

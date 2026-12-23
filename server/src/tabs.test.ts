@@ -710,6 +710,40 @@ test('a pick of another PC turns the New Session Tab into its remote page in pla
   expect(tabs.state().tabs.find((tab) => tab.id === moved)?.page).toEqual(form);
 });
 
+test('the form of a Tab stays the same through a change of its state and under a page that covers it, and another form, a Session, a remote page, a Terminal, and a closed Tab are not that form', () => {
+  const tabs = openTabs(store.db, clock);
+  const id = tabs.state().active;
+  const form = tabs.formOf(id);
+  expect(form).not.toBeNull();
+  tabs.setPageState(id, { name: 'Fix the build' });
+  expect(tabs.formOf(id)).toBe(form);
+  tabs.openPage({ id: 'settings' });
+  tabs.openPage({ id: 'git.main' });
+  expect(tabs.formOf(id)).toBe(form);
+  tabs.back(id);
+  tabs.back(id);
+  expect(tabs.formOf(id)).toBe(form);
+
+  tabs.openPage({ id: 'new-session', state: { folder: 'C:\\work\\demo' } });
+  const other = tabs.formOf(id);
+  expect(other).not.toBeNull();
+  expect(other).not.toBe(form);
+  tabs.openSession('session-a');
+  expect(tabs.formOf(id)).toBeNull();
+  tabs.openPage({ id: 'settings' });
+  expect(tabs.formOf(id)).toBeNull();
+  tabs.back(id);
+  tabs.back(id);
+  expect(tabs.formOf(id)).toBe(other);
+  tabs.openRemote({ device: '6f1c2a90-3b4d-4e5f-8a7b-1c2d3e4f5a6b', view: 'page', page: 'new-session', form: 'a1b2c3d4e5' }, id);
+  expect(tabs.formOf(id)).toBeNull();
+  tabs.back(id);
+  tabs.runPage(id, { id: 'terminal', state: { owner: 'run:1', folder: 'C:\\work\\demo', project: null, command: '', shell: 'cmd' } });
+  expect(tabs.formOf(id)).toBeNull();
+  tabs.close(id);
+  expect(tabs.formOf(id)).toBeNull();
+});
+
 test('a message of a remote window that names a Tab or a Tab Draft of another window is foreign', () => {
   const tabs = openTabs(store.db, clock);
   const local = tabs.state().active;
@@ -720,6 +754,7 @@ test('a message of a remote window that names a Tab or a Tab Draft of another wi
   expect(foreignTab(tabs, { type: 'send-prompt', tab: local, draft }, remote)).toBe(true);
   expect(foreignTab(tabs, { type: 'draft-load', owner: `tab:${local}` }, remote)).toBe(true);
   expect(foreignTab(tabs, { type: 'tab-close', tab: own }, mainWindow)).toBe(true);
+  expect(foreignTab(tabs, { type: 'admin-mode', sessionId: null, tab: own, on: true }, mainWindow)).toBe(true);
   expect(foreignTab(tabs, { type: 'send-prompt', tab: own, draft }, remote)).toBe(false);
   expect(foreignTab(tabs, { type: 'fork', source: 'session-a', start: { kind: 'end' }, tab: 'new' }, remote)).toBe(false);
   expect(foreignTab(tabs, { type: 'tab-close', tab: local }, 'extra-window')).toBe(false);

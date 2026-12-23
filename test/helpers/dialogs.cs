@@ -52,9 +52,16 @@ static class Dialogs
 
     static void Run(ThreadStart show)
     {
-        var thread = new Thread(show) { IsBackground = true };
+        var started = new ManualResetEvent(false);
+        var thread = new Thread(delegate()
+        {
+            Application.OleRequired();
+            started.Set();
+            show();
+        }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+        started.WaitOne();
     }
 
     static void Write(string line)

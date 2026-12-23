@@ -1475,6 +1475,37 @@ test('the New Session page shows the defaults that the engine server resolves fo
   expect(screen.getByRole('button', { name: /^Model:/ }).textContent).toBe('Sonnet 5.5');
 });
 
+test('the Prompt row of a New Session form has the buttons of an open Session, a click or a slash command sets the choice of the form, a change of its Name keeps the choices, and Admin mode stays out of the page state', async () => {
+  const engine = startApp([], [], { tabs: [{ id: 't1', sessionId: null, page: { id: 'new-session', state: { folder: 'C:/work/demo', held: { folder: 'C:/work/demo', model: null, effort: null, permissionMode: null } } } }], active: 't1', closed: [] });
+  const state = () => engine.tabs.tabs[0]?.page?.state;
+  await boxOf();
+  expect([...screen.getByTestId('prompt-row').querySelectorAll('button[data-testid]')].map((button) => button.getAttribute('data-testid'))).toEqual(['compact-chip', 'keep-going-toggle', 'admin-toggle', 'keep-warm-toggle']);
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Keep going' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Admin mode' }));
+  expect(engine.sent).toContainEqual({ type: 'admin-mode', sessionId: null, tab: 't1', on: true });
+  engine.deliver({ type: 'admin-mode', sessions: { 'tab:t1': { state: 'asking', since: 1 } } });
+  expect(screen.getByRole('button', { name: 'Admin mode' }).textContent).toBe('Windows asks');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Fix the build' } });
+  expect(screen.getByRole('button', { name: 'Keep going' }).getAttribute('title')).toBe('Keep going starts with this Session: the Harness sends a Prompt after 10 idle minutes.');
+
+  const box = await boxOf();
+  for (const text of ['/keep-warm 5h 30m', '/remote-control Night run', '/autocompact 400k', '/admin-mode off']) {
+    typeInto(box, text);
+    press(box, 'Enter');
+  }
+  expect(state()).toMatchObject({ name: 'Fix the build', keepGoing: true, keepWarm: { hours: 5, minutes: 30 }, remoteControl: { name: 'Night run' }, compactWindow: 400_000 });
+  expect(JSON.stringify(state())).not.toMatch(/admin/i);
+  expect(engine.sent).toContainEqual({ type: 'admin-mode', sessionId: null, tab: 't1', on: false });
+  expect(screen.getByRole('button', { name: 'Keep warm' }).getAttribute('title')).toBe('Keep warm starts with this Session: a ping each 30 minutes for 5 hours.');
+  fireEvent.click(screen.getByRole('button', { name: 'Remote Control' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Turn off' }));
+  expect(screen.queryByRole('button', { name: 'Remote Control' })).toBeNull();
+  expect(engine.sent.filter((message) => ['send-prompt', 'keep-going', 'keep-warm', 'remote-control', 'compact-window'].includes(message.type))).toEqual([]);
+});
+
 test('Rename in the Session menu and /rename with no name open the name edit; /rename with a name renames through session-rename and shows its error; Rename is off with the reason of the guard', async () => {
   const engine = startApp([]);
   const box = await boxOf();

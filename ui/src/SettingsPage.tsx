@@ -833,14 +833,14 @@ const sections: Section[] = [
       adminRow(
         'What Admin mode does',
         <span className="text-muted">
-          The shield button in the Prompt row turns it on for one Session. Windows then asks you one time, and a small helper of the Harness runs with administrator rights. The agent of that Session can then run a command as administrator. It can also read the dialogs on the screen and press their buttons, and the Harness tells it to press only a dialog of its own work. So it does not stand still while you are away.
+          The shield button in the Prompt row turns it on for one Session. In a New Session form, it turns it on for the Session that this form starts. Windows then asks you one time, and a small helper of the Harness runs with administrator rights. The agent of that Session can then run a command as administrator. It can also read the dialogs on the screen and press their buttons, and the Harness tells it to press only a dialog of its own work. So it does not stand still while you are away.
           {!settings.harnessCommands && ' It needs Chat > Harness commands for Claude, which is off now.'}
         </span>,
       ),
       adminRow(
         'What it does not do',
         <span className="text-muted">
-          It cannot answer the question of Windows itself, a password, a sign-in, or a payment. It does not change the settings of Windows. Another Device and the phone cannot turn it on, but a Prompt that they send to this Session can use it. A Fork or a new Session does not get it. The rights end when no Session has the mode on, when the Harness quits, and when the PC restarts. A restart that an update needs waits until the mode is off. A program that a command left running keeps its rights until it ends. While the mode is on, treat the Session as an administrator: each program that runs as you can try to use the same way in.
+          It cannot answer the question of Windows itself, a password, a sign-in, or a payment. It does not change the settings of Windows. Another Device and the phone cannot turn it on, but a Prompt that they send to this Session can use it. The agent of another Session can send it a Prompt only when that Session has Admin mode on too. A Fork does not get it, and a new Session gets it only from the shield of its own form. The rights end when no Session and no form has the mode on, when the Harness quits, and when the PC restarts. A restart that an update needs waits until the mode is off. A program that a command left running keeps its rights until it ends. While the mode is on, treat the Session as an administrator: each program that runs as you can try to use the same way in.
         </span>,
       ),
       adminRow('Sessions with Admin mode', general.adminSessions),

@@ -3,7 +3,7 @@ import { keepWarmText, type KeepWarmView } from '@harness/protocol/keep-warm';
 import { formTemplate } from './FitValue.tsx';
 import { Icon } from './icons.tsx';
 import { play } from './impulse.ts';
-import { fitWidth, keepWarmOffText, pendingView, warmFace } from './warmFace.ts';
+import { fitWidth, keepWarmOffText, keepWarmPlan, pendingView, warmFace, type WarmFace } from './warmFace.ts';
 
 export function KeepWarmMark({ view }: { view: KeepWarmView | undefined }) {
   if (view === undefined) return null;
@@ -18,7 +18,7 @@ const growMs = 200;
 
 const toneClass = { faint: 'text-faint', urgent: 'text-red', on: 'text-muted', blocked: 'text-faint' } as const;
 
-export function KeepWarmButton({ view, cacheAt, hours, minutes, onToggle, onMenu }: { view: KeepWarmView | undefined; cacheAt: number | null; hours: number; minutes: number; onToggle(on: boolean): void; onMenu(at: { x: number; y: number }): void }) {
+export function KeepWarmButton({ view, planned, cacheAt = null, hours, minutes, onToggle, onMenu }: { view?: KeepWarmView | undefined; planned?: boolean; cacheAt?: number | null; hours: number; minutes: number; onToggle(on: boolean): void; onMenu(at: { x: number; y: number }): void }) {
   const button = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLSpanElement>(null);
   const text = useRef<HTMLSpanElement>(null);
@@ -29,12 +29,13 @@ export function KeepWarmButton({ view, cacheAt, hours, minutes, onToggle, onMenu
   const growth = useRef<Animation | null>(null);
   const shown = useRef<number | null>(null);
   const now = Date.now();
-  const on = want ?? view !== undefined;
-  const face = warmFace(on ? (view ?? pendingView(cacheAt, now, hours, minutes)) : undefined, cacheAt, now, hours, minutes);
+  const held = planned ?? view !== undefined;
+  const on = want ?? held;
+  const face: WarmFace = planned !== undefined && on ? { on, lead: '', end: '', tone: 'on', hover: keepWarmPlan(hours, minutes), wait: null } : warmFace(on ? (view ?? pendingView(cacheAt, now, hours, minutes)) : undefined, cacheAt, now, hours, minutes);
   const key = `${face.on}-${face.lead === ''}`;
   const born = useRef<string | null>(key);
   if (born.current !== key) born.current = null;
-  useEffect(() => setWant(null), [view !== undefined]);
+  useEffect(() => setWant(null), [held]);
   useEffect(() => {
     if (want === null) return;
     const timer = setTimeout(() => setWant(null), 2000);

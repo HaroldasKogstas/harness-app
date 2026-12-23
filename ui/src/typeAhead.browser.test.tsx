@@ -38,3 +38,16 @@ test('the focus that goes back to the Prompt box of the old Session keeps the he
   await tick();
   expect([old.value, next.value]).toEqual(['', 'demo']);
 });
+
+test('the held keys go into the box of the new Tab before a key that goes to another Tab runs', async () => {
+  const [next, other] = [document.createElement('input'), document.createElement('input')];
+  document.body.append(next, other);
+  window.addEventListener('keydown', route, true);
+  holdKeys();
+  for (const key of 'demo') document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  next.focus();
+  next.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true }));
+  other.focus();
+  await tick();
+  expect([next.value, other.value]).toEqual(['demo', '']);
+});

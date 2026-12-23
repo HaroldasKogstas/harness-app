@@ -617,8 +617,8 @@ static class AdminHelper
     {
         string system = Environment.SystemDirectory;
         if (shell == "cmd") return Quoted(Path.Combine(system, "cmd.exe")) + " /d /v:on /s /c \"chcp 65001>nul & " + Quoted(Path.Combine(system, "cmd.exe")) + " /d /s /c \"!" + CommandVariable + "!\"\"";
-        string script = command + "\n$harnessOk = $?\nif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\nif (-not $harnessOk) { exit 1 }\nexit 0\n";
-        return Quoted(Path.Combine(system, "WindowsPowerShell\\v1.0\\powershell.exe")) + " -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; $global:LASTEXITCODE = 0; Invoke-Expression ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) + "')))\"";
+        string script = command + "\n$global:harnessOk = $?\n";
+        return Quoted(Path.Combine(system, "WindowsPowerShell\\v1.0\\powershell.exe")) + " -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; $global:LASTEXITCODE = 0; Invoke-Expression ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) + "'))) | Out-Default; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if (-not $harnessOk) { exit 1 }; exit 0\"";
     }
 
     static string OneLine(string command)

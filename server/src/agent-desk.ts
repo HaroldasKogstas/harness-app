@@ -66,7 +66,7 @@ export const bars = ['admin', 'class', 'wider'] as const;
 export type Bar = (typeof bars)[number];
 
 export function barText(bar: Bar, name: string, mode: string, callerMode: string): string {
-  if (bar === 'admin') return `Admin mode is on for the Session ${name}, and an agent must not get administrator rights through another Session. The user can send the text himself, or turn Admin mode off there.`;
+  if (bar === 'admin') return `Admin mode is on for the Session ${name} and not for this Session, and an agent must not get administrator rights through another Session. The user can turn Admin mode on for this Session too, send the text himself, or turn Admin mode off there.`;
   if (bar === 'class') return `this Session runs in the permission mode ${callerMode}, and the Session ${name} runs in ${mode}. Claude Code keeps a message between two such Sessions for the approval of the user. The user can send the text himself, or set both Sessions to the same mode. Tell him, and do not try it again before that.`;
   return `the Session ${name} runs in the permission mode ${mode}, which is wider than the mode of this Session (${callerMode}). An agent must not get more rights through another Session. The user can send the text himself, or change one of the two modes.`;
 }
@@ -214,11 +214,11 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
     const { permissionMode, cwd } = options.launch(sessionId);
     return permissionMode ?? readFolderMode(cwd) ?? 'default';
   };
-  const barOf = (sessionId: string, callerMode: string): Bar | null => {
-    if (options.adminOn(sessionId)) return 'admin';
+  const barOf = (sessionId: string, caller: Pick<AgentSender, 'mode' | 'admin'>): Bar | null => {
+    if (options.adminOn(sessionId) && caller.admin !== true) return 'admin';
     const mode = modeOf(sessionId);
-    if (modeClass(mode) !== modeClass(callerMode)) return 'class';
-    return isWider(mode, callerMode) ? 'wider' : null;
+    if (modeClass(mode) !== modeClass(caller.mode)) return 'class';
+    return isWider(mode, caller.mode) ? 'wider' : null;
   };
   const waitOf = (sessionId: string): string | null => waitText(options.engine(sessionId)?.view().waits ?? [], options.state(sessionId));
   const works = (sessionId: string): boolean => {
@@ -266,7 +266,7 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
   }
 
   function starts(sessionId: string, message: AgentMessage): boolean {
-    const bar = barOf(sessionId, message.mode);
+    const bar = barOf(sessionId, message);
     if (bar === null) return true;
     turnedAway.delete(message.id);
     turnedAway.set(message.id, { bar, mode: modeOf(sessionId) });
@@ -276,7 +276,7 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
 
   function refusal(sessionId: string, caller: Caller): string | null {
     const name = `"${nameOf(sessionId) ?? sessionId}" on ${options.own().name}`;
-    const bar = barOf(sessionId, caller.mode);
+    const bar = barOf(sessionId, caller);
     if (bar !== null) return barText(bar, name, modeOf(sessionId), caller.mode);
     const wait = waitOf(sessionId);
     return wait === null ? null : `the Session ${name} waits for the user: ${sentence(wait)} Only the user can answer it. Tell the user, and send the Prompt after that.`;
@@ -368,6 +368,6 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
     send,
     turn,
     serve: ({ tool, input, caller, deviceId }) =>
-      run(tool, input, { sessionId: caller.sessionId, name: caller.name, device: deviceId, deviceName: caller.device, mode: caller.mode, fromTool: caller.fromTool }).catch((error: unknown) => no(error instanceof Error ? error.message : String(error))),
+      run(tool, input, { sessionId: caller.sessionId, name: caller.name, device: deviceId, deviceName: caller.device, mode: caller.mode, admin: caller.admin, fromTool: caller.fromTool }).catch((error: unknown) => no(error instanceof Error ? error.message : String(error))),
   };
 }

@@ -17,7 +17,7 @@ function writeSession(instance: TestInstance, sessionId: string, folder: string,
 
 const options = (page: Page) => page.getByRole('region', { name: 'Launch options' });
 
-test('pick a folder, a name, and an extra folder, keep them over a restart, send, see the Tab hold the new Session, and go Back to the page before', async () => {
+test('pick a folder, a name, and an extra folder, keep them over a restart with Keep going but with no Admin mode, send, see the Tab hold the new Session with both modes on, and go Back to the page before', async () => {
   const instance = await createTestInstance();
   const root = path.dirname(instance.dataDir);
   const alpha = path.join(root, 'alpha-project');
@@ -29,7 +29,7 @@ test('pick a folder, a name, and an extra folder, keep them over a restart, send
   writeSession(instance, oldId, alpha, 'The alpha work.', '2026-10-01T10:00:00.000Z');
   writeSession(instance, newId, beta, 'The beta work.', '2026-10-02T10:00:00.000Z');
   instance.build();
-  const env = { HARNESS_ENGINE: path.join(repo, 'tools', 'fake-engine.ts') };
+  const env = { HARNESS_ENGINE: path.join(repo, 'tools', 'fake-engine.ts'), HARNESS_TEST_ADMIN: 'serve' };
   const origin = `http://127.0.0.1:${instance.port}/`;
   let harness: HarnessWindow = await launchWindow(instance, env);
   try {
@@ -48,6 +48,9 @@ test('pick a folder, a name, and an extra folder, keep them over a restart, send
     await options(page).getByRole('button', { name: 'Add' }).click();
     await expect(options(page)).toContainText(shared);
     await expect(page.getByRole('tab').first()).toHaveText('beta-projectNew Session');
+    await page.getByTestId('keep-going-toggle').click();
+    await page.getByTestId('admin-toggle').click();
+    await expect(page.getByTestId('admin-toggle')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
 
     await harness.close();
     harness = await launchWindow(instance, env);
@@ -56,6 +59,10 @@ test('pick a folder, a name, and an extra folder, keep them over a restart, send
     await expect(options(page).getByRole('combobox', { name: 'Folder' })).toHaveAttribute('data-value', beta);
     await expect(options(page).getByRole('textbox', { name: 'Name' })).toHaveValue('Made-up beta task');
     await expect(options(page)).toContainText(shared);
+    await expect(page.getByTestId('keep-going-toggle')).toHaveAttribute('data-on', 'true');
+    await expect(page.getByTestId('admin-toggle')).toHaveAttribute('data-state', 'off');
+    await page.getByTestId('admin-toggle').click();
+    await expect(page.getByTestId('admin-toggle')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
 
     await page.getByRole('textbox', { name: 'Prompt' }).fill('Hello');
     await page.getByRole('button', { name: 'Send' }).click();
@@ -63,6 +70,8 @@ test('pick a folder, a name, and an extra folder, keep them over a restart, send
     await expect(chat.getByTestId('reply')).toHaveText('mpor', { timeout: 15000 });
     await expect(chat.getByTestId('chat-header')).toContainText('beta-project');
     await expect(page.getByRole('tab').first()).toContainText('beta-project');
+    await expect(page.getByTestId('keep-going-toggle')).toHaveAttribute('data-on', 'true');
+    await expect(page.getByTestId('admin-toggle')).toHaveAttribute('data-state', 'on');
     expect(fs.readdirSync(path.join(instance.claudeDir, 'projects')).filter((name) => name.includes('beta-project'))).toHaveLength(1);
 
     await page.keyboard.press('Alt+Shift+ArrowLeft');

@@ -1,6 +1,6 @@
 const holdMs = 2000;
 
-type Hold = { keys: KeyboardEvent[]; from: Element | null; boxes: ReadonlySet<EventTarget>; timer: number };
+type Hold = { keys: KeyboardEvent[]; from: Element | null; boxes: ReadonlySet<EventTarget>; timer: number; ready: boolean };
 
 let hold: Hold | null = null;
 
@@ -9,17 +9,24 @@ export const typing = (event: KeyboardEvent): boolean => event.key.length === 1 
 export const editable = (element: Element | null): boolean => element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && element.type !== 'checkbox' && element.type !== 'radio') || (element instanceof HTMLElement && element.isContentEditable);
 
 function focused(event: FocusEvent): void {
-  if (hold !== null && event.target instanceof Element && event.target !== hold.from && !hold.boxes.has(event.target) && editable(event.target)) releaseSoon();
+  if (hold === null || !(event.target instanceof Element) || event.target === hold.from || hold.boxes.has(event.target) || !editable(event.target)) return;
+  hold.ready = true;
+  releaseSoon();
 }
 
 export function holdKeys(): void {
   if (hold !== null) clearTimeout(hold.timer);
   else window.addEventListener('focusin', focused, true);
-  hold = { keys: hold?.keys ?? [], from: hold?.from ?? document.activeElement, boxes: hold?.boxes ?? new Set(document.querySelectorAll('[aria-label="Prompt"]')), timer: window.setTimeout(releaseKeys, holdMs) };
+  hold = { keys: hold?.keys ?? [], from: hold?.from ?? document.activeElement, boxes: hold?.boxes ?? new Set(document.querySelectorAll('[aria-label="Prompt"]')), timer: window.setTimeout(releaseKeys, holdMs), ready: false };
 }
 
 export function heldKey(event: KeyboardEvent): boolean {
-  if (hold === null || event.type !== 'keydown' || !typing(event)) return false;
+  if (hold === null || event.type !== 'keydown') return false;
+  if (hold.ready) {
+    releaseKeys();
+    return false;
+  }
+  if (!typing(event)) return false;
   hold.keys.push(event);
   event.preventDefault();
   event.stopPropagation();

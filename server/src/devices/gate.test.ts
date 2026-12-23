@@ -7,6 +7,9 @@ test('Admin mode never reaches another Device, also with each share on', () => {
   const sessions = { s1: { state: 'on' as const, since: 1 } };
   expect(outgoing({ type: 'admin-mode', sessions }, remote, () => true, () => true)).toBeNull();
   expect(outgoing({ type: 'snapshot', asks: {}, adminMode: sessions } as never, remote, () => true, () => true)).toHaveProperty('adminMode', {});
+  const notice = { type: 'notice' as const, sessionId: 'tab:t1', text: 'Admin mode did not start.' };
+  expect(outgoing(notice, remote, (tab) => tab !== 't1', () => true)).toBeNull();
+  expect(outgoing(notice, remote, (tab) => tab === 't1', () => true)).toEqual(notice);
 });
 
 test('a remote window gets no result of Ask an agent on a PC that does not let the viewer see its Sessions', () => {

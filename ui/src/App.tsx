@@ -3,7 +3,7 @@ import type { AutostartState, ClientMessage, EngineState, FallbackState, PaneSta
 import type { BuildsView } from '@harness/protocol/builds';
 import { draftOwner, draftText, fileNames, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { keyMap } from '@harness/protocol/keys';
-import { effortFor, effortLevels, heldDefaults, newSessionStateOf, NewSessionState, noModels, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type LaunchChange, type ModelList, type ProjectSettings, type SessionFacts, type WorktreeRow } from '@harness/protocol/launch';
+import { effortFor, effortLevels, heldDefaults, newSessionStateOf, NewSessionState, noModels, StartChoices, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type LaunchChange, type ModelList, type ProjectSettings, type SessionFacts, type WorktreeRow } from '@harness/protocol/launch';
 import { canStillRun } from '@harness/protocol/peer-channel';
 import { adminText, findMoveTarget, keepGoingText, type DeletePlan, type Elsewhere, type GuardAnswer, type AdminView, type KeepGoingView, type ListedSession, type MarkName, type MarksView, type MarkTarget, type ProjectGroup, type ProjectView, type RewindTarget, type SeenAction, type SessionState } from '@harness/protocol/sessions';
 import { ElsewhereBanner, programName } from './ElsewhereBanner.tsx';
@@ -111,7 +111,7 @@ import { usePeerChannel } from './devices/channel.ts';
 import { UnityForkDialog } from './devices/UnityForkDialog.tsx';
 import { usePeerNotices } from './devices/PeerNotices.tsx';
 import { Sidebar } from './Sidebar.tsx';
-import { pendingView } from './warmFace.ts';
+import { keepWarmPlan, pendingView } from './warmFace.ts';
 import { pageCommandOf } from '@harness/protocol/remote-frame';
 import { MergeDialog } from './devices/MergeDialog.tsx';
 import { projectsOf, type ProjectJoin } from '@harness/protocol/project-join';
@@ -122,6 +122,7 @@ import { usePhoneFiles } from './devices/files/state.ts';
 import { phoneFilesPage, phonePageOf } from '@harness/protocol/phone-files';
 import { isLive, StateDot, TasksIcon } from './StateDot.tsx';
 import { KeepGoingButton, KeepGoingMark } from './KeepGoingMark.tsx';
+import { goingFace } from './goingFace.ts';
 import { AdminButton, AdminLog, AdminSessions } from './AdminMark.tsx';
 import { KeepWarmButton, KeepWarmMark, TabWarmToggle } from './KeepWarmMark.tsx';
 import { KeepWarmDialog, KeepWarmMenu, type WarmAsk } from './KeepWarmAll.tsx';
@@ -246,7 +247,8 @@ type FolderView = { worktrees: WorktreeRow[] | null; start: string | null; defau
 type SyncedState = readonly [state: NewSessionState, change: (state: NewSessionState) => void];
 
 function NewSessionTab({ tab, onChange, options, box, ...page }: { tab: Tab; onChange(state: NewSessionState): void; options(...synced: SyncedState): ReactNode; box(...synced: SyncedState): ReactNode } & Omit<Parameters<typeof NewSessionPage>[0], 'options' | 'box'>) {
-  const [state, change] = useSyncedState(newSessionStateOf(tab.page?.state), onChange);
+  const [state, setState] = useSyncedState(newSessionStateOf(tab.page?.state), onChange);
+  const change = (next: NewSessionState): void => setState(newSessionStateOf(next));
   return <NewSessionPage {...page} options={options(state, change)} box={box(state, change)} />;
 }
 
@@ -1315,11 +1317,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       notice(owner, arg === 'on' ? 'Keep going is on.' : 'Keep going is off.');
     },
     'sessions.admin-mode': (arg, owner) => {
-      if (sessionId === null) return notice(owner, 'This Tab holds no Session yet.');
       if (!showsKind('admin-mode')) return notice(owner, 'Only the Harness window on the PC itself can change Admin mode.');
-      if (arg === '') return notice(owner, adminText(adminMode[sessionId]));
+      if (arg === '') return notice(owner, adminText(adminMode[owner], form !== null));
       if (arg !== 'on' && arg !== 'off') return notice(owner, 'Use /admin-mode on, /admin-mode off, or /admin-mode.');
-      post({ type: 'admin-mode', sessionId, on: arg === 'on' });
+      setAdmin(owner, arg === 'on');
       if (arg === 'off') notice(owner, 'Admin mode is off.');
     },
     'sessions.keep-warm': (arg, owner) => {
@@ -1373,6 +1374,38 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       void moveRequest(sessionId, target.folder, true).then((error) => notice(owner, error ?? `The Session moved to ${target.name === target.folder ? target.folder : `${target.name} (${target.folder})`}.`));
     },
   };
+  const formTargets = (tab: Tab, form: NewSessionState): typeof targets => ({
+    'sessions.keep-going': (arg, owner) => {
+      if (arg === '') return notice(owner, form.keepGoing === true ? goingFace(true, undefined, 0, settings.keepGoingMinutes, true).hover : 'Keep going is off.');
+      if (arg !== 'on' && arg !== 'off') return notice(owner, 'Use /keep-going on, /keep-going off, or /keep-going.');
+      changeForm(tab, { keepGoing: arg === 'on' });
+      notice(owner, arg === 'on' ? 'Keep going starts with this Session.' : 'Keep going is off.');
+    },
+    'sessions.keep-warm': (arg, owner) => {
+      if (arg.trim().toLowerCase() === 'all') return askWarm({ kind: 'dialog' });
+      const args = parseKeepWarm(arg);
+      if (args === null) return notice(owner, keepWarmForm);
+      if (args.action === 'off') {
+        changeForm(tab, { keepWarm: undefined });
+        return notice(owner, 'Keep warm is off.');
+      }
+      const picked = arg === '' && form.keepWarm !== undefined ? form.keepWarm : { ...(args.ms === undefined ? {} : { hours: args.ms / 3_600_000 }), ...(args.minutes === undefined ? {} : { minutes: args.minutes }) };
+      changeForm(tab, { keepWarm: picked });
+      notice(owner, keepWarmPlan(picked.hours ?? settings.keepWarmHours, picked.minutes ?? settings.keepWarmMinutes));
+    },
+    'sessions.remote-control': (arg, owner) => {
+      const name = arg.trim().slice(0, 200);
+      changeForm(tab, { remoteControl: form.remoteControl === undefined ? (name === '' ? {} : { name }) : undefined });
+      notice(owner, form.remoteControl === undefined ? 'Remote Control starts with this Session.' : 'Remote Control is off.');
+    },
+    'sessions.autocompact': (arg, owner) => {
+      if (arg === '') return notice(owner, compactFace(compactPlan(form.compactWindow), settings.autoCompactWindow).title);
+      const value = arg.toLowerCase() === 'default' ? undefined : parseCompactWindow(arg);
+      if (value === null) return notice(owner, compactForm);
+      changeForm(tab, { compactWindow: value });
+      notice(owner, value === undefined ? `The Session follows the default Auto-compact window: ${compactLabel(settings.autoCompactWindow)}.` : `The Auto-compact window of this Session is ${compactLabel(value)}.`);
+    },
+  });
   function startRename(id: string, tabId: string | null): void {
     if (!guardOf(id)('rename').on) return;
     const row = tabId === null && document.querySelector(`[data-testid="sidebar-list"] [data-session="${id}"]`) !== null;
@@ -1417,7 +1450,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     const route = slash === null ? undefined : harnessRoutes[slash.name];
     if (slash === null || route === undefined || activeTab === undefined) return false;
     const owner = draftOwner(activeTab);
-    const run = targets[route.target];
+    const run = (form === null ? undefined : formTargets(activeTab, form)[route.target]) ?? targets[route.target];
     if (run !== undefined) run(slash.arg, owner);
     else if (extensions.commands.some((command) => command.name === route.target)) void extensions.runCommand(route.target, { ...(sessionId === null ? {} : { sessionId }), args: slash.arg });
     else notice(owner, `Not in this build yet: /${slash.name}`);
@@ -1440,42 +1473,71 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const knownFolder = (folder: string): string => (folderViews[folder] === undefined && !folderLate ? (lastFolder.current ?? folder) : folder);
   const rowOf = (tab: Tab | undefined) => {
     const tabSession = tab?.sessionId ?? null;
-    const pageState = tab?.page?.id === 'new-session' ? NewSessionState.safeParse(tab.page.state ?? {}) : null;
+    const form = tab !== undefined && tabKind(tab) === 'new-session' ? newSessionStateOf(tab.page?.state) : null;
     const rowValues: RowValues =
-      tabSession !== null && pageState === null
+      tabSession !== null && form === null
         ? { ...(facts[tabSession]?.launch ?? { model: null, effort: null, permissionMode: null, fastMode: false }), permissionMode: engines[tabSession]?.mode ?? facts[tabSession]?.launch.permissionMode ?? null }
-        : { model: pageState?.data?.model ?? null, effort: pageState?.data?.effort ?? null, permissionMode: pageState?.data?.permissionMode ?? null };
-    const pageFolder = pageState?.data?.folder ?? null;
-    const rowDefaults = pageState === null || pageFolder === null ? engineDefaults : ((pageState.data === undefined ? null : heldDefaults(pageState.data)) ?? folderViews[knownFolder(pageFolder)]?.defaults ?? engineDefaults);
-    return { tabSession, pageState, rowValues, pageFolder, rowDefaults };
+        : { model: form?.model ?? null, effort: form?.effort ?? null, permissionMode: form?.permissionMode ?? null };
+    const pageFolder = form?.folder ?? null;
+    const rowDefaults = form === null || pageFolder === null ? engineDefaults : (heldDefaults(form) ?? folderViews[knownFolder(pageFolder)]?.defaults ?? engineDefaults);
+    return { tabSession, form, rowValues, pageFolder, rowDefaults };
   };
-  const { pageState, rowValues, pageFolder, rowDefaults } = rowOf(activeTab);
+  const { form, rowValues, pageFolder, rowDefaults } = rowOf(activeTab);
+  const changeForm = (tab: Tab, change: Partial<NewSessionState>): void => post({ type: 'tab-page-state', tab: tab.id, page: 'new-session', state: { ...newSessionStateOf(tab.page?.state), ...change } });
   function changeRow(change: LaunchChange): void {
-    if (sessionId !== null && pageState === null) post({ type: 'launch-change', sessionId, change });
-    else if (activeTab !== undefined && pageState?.success === true) {
+    if (sessionId !== null && form === null) post({ type: 'launch-change', sessionId, change });
+    else if (activeTab !== undefined && form !== null) {
       const { fastMode: _fast, additionalDirectories: _dirs, ...picked } = change;
-      post({ type: 'tab-page-state', tab: activeTab.id, page: 'new-session', state: { ...pageState.data, ...picked } });
+      changeForm(activeTab, picked);
     }
   }
+  const formTab = (id: string): string | undefined => (id.startsWith('tab:') ? id.slice('tab:'.length) : undefined);
+  const openAdmin = (id: string): void => {
+    const tab = formTab(id);
+    if (tab === undefined) openSession(id);
+    else post(tab === activeTab?.id ? { type: 'history', to: sessionId === null ? 'session' : 'back' } : { type: 'tab-activate', tab });
+  };
+  const setAdmin = (id: string, on: boolean): void => post(formTab(id) === undefined ? { type: 'admin-mode', sessionId: id, on } : { type: 'admin-mode', sessionId: null, tab: formTab(id), on });
   const askWarm = (ask: WarmAsk): void => {
     setWarmList(null);
     setWarmAsk(ask);
     post({ type: 'keep-warm-list' });
   };
-  const remoteChip = (id: string | null) => {
+  const compactPlan = (value: CompactWindow | undefined): CompactView => ({ own: value ?? null, point: null, window: null, engine: null, held: false });
+  const modeButtons = (tab: Tab | undefined, form: NewSessionState | null) => {
+    if (tab === undefined) return undefined;
+    const id = form === null ? tab.sessionId : draftOwner(tab);
     if (id === null) return undefined;
+    const adminButton = showsKind('admin-mode') && <AdminButton view={adminMode[id]} planned={form !== null} onToggle={(on) => setAdmin(id, on)} />;
+    const warmMenu = (at: { x: number; y: number }): void => askWarm({ kind: 'menu', at });
+    if (form !== null) {
+      return (
+        <>
+          <CompactContext value={{ ...compact, views: { [id]: compactPlan(form.compactWindow) }, set: (_id, value) => changeForm(tab, { compactWindow: value ?? undefined }) }}>
+            <AutoCompact sessionId={id} look="chip" />
+          </CompactContext>
+          <KeepGoingButton planned={form.keepGoing === true} minutes={settings.keepGoingMinutes} onToggle={(on) => changeForm(tab, { keepGoing: on })} />
+          {adminButton}
+          <KeepWarmButton planned={form.keepWarm !== undefined} hours={form.keepWarm?.hours ?? settings.keepWarmHours} minutes={form.keepWarm?.minutes ?? settings.keepWarmMinutes} onToggle={(on) => changeForm(tab, { keepWarm: on ? {} : undefined })} onMenu={warmMenu} />
+          {form.remoteControl !== undefined && <RemoteControlChip planned view={{ state: 'connected', url: null, name: form.remoteControl.name ?? null, detail: null }} onDisconnect={() => changeForm(tab, { remoteControl: undefined })} />}
+        </>
+      );
+    }
     const view = remoteControl[id];
-    return <RemoteControlChip view={view} onConnect={() => post({ type: 'remote-control', sessionId: id, on: true, ...(view?.name == null ? {} : { name: view.name }) })} onDisconnect={() => post({ type: 'remote-control', sessionId: id, on: false })} />;
+    return (
+      <>
+        <AutoCompact sessionId={id} look="chip" />
+        <KeepGoingButton view={keepGoing[id]} minutes={settings.keepGoingMinutes} onToggle={(on) => post({ type: 'keep-going', sessionId: id, on })} />
+        {adminButton}
+        <KeepWarmButton view={keepWarm[id]} cacheAt={cacheOf(id, engines[id]?.state === 'running')} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={(on) => post({ type: 'keep-warm', sessionId: id, on })} onMenu={warmMenu} />
+        <RemoteControlChip view={view} onConnect={() => post({ type: 'remote-control', sessionId: id, on: true, ...(view?.name == null ? {} : { name: view.name }) })} onDisconnect={() => post({ type: 'remote-control', sessionId: id, on: false })} />
+      </>
+    );
   };
-  const compactChip = (id: string | null) => (id === null ? undefined : <AutoCompact sessionId={id} look="chip" />);
-  const goingButton = (id: string | null) => (id === null ? undefined : <KeepGoingButton view={keepGoing[id]} minutes={settings.keepGoingMinutes} onToggle={(on) => post({ type: 'keep-going', sessionId: id, on })} />);
-  const adminButton = (id: string | null) => (id === null || !showsKind('admin-mode') ? undefined : <AdminButton view={adminMode[id]} onToggle={(on) => post({ type: 'admin-mode', sessionId: id, on })} />);
-  const warmButton = (id: string | null) =>
-    id === null ? undefined : <KeepWarmButton view={keepWarm[id]} cacheAt={cacheOf(id, engines[id]?.state === 'running')} hours={settings.keepWarmHours} minutes={settings.keepWarmMinutes} onToggle={(on) => post({ type: 'keep-warm', sessionId: id, on })} onMenu={(at) => askWarm({ kind: 'menu', at })} />;
-  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(pageState === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || pageState !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && pageState === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[knownFolder(pageFolder)] === undefined} after={<>{compactChip(pageState === null ? sessionId : null)}{goingButton(pageState === null ? sessionId : null)}{adminButton(pageState === null ? sessionId : null)}{warmButton(pageState === null ? sessionId : null)}{remoteChip(pageState === null ? sessionId : null)}</>} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
+  const row = <PromptRow values={rowValues} defaults={{ ...rowDefaults, ...(form === null ? {} : { effort: effortFor(rowValues.model, rowDefaults, models) }) }} models={models} context={sessionId === null || form !== null ? null : (facts[sessionId]?.context?.size ?? null)} waiting={sessionId !== null && form === null ? facts[sessionId] === undefined : pageFolder !== null && folderViews[knownFolder(pageFolder)] === undefined} after={modeButtons(activeTab, form)} open={rowMenu} onOpen={setRowMenu} onChange={changeRow} />;
   const idleRow = (tab: Tab | undefined) => {
     const other = rowOf(tab);
-    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.pageState === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.pageState !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} after={<>{compactChip(other.pageState === null ? other.tabSession : null)}{goingButton(other.pageState === null ? other.tabSession : null)}{adminButton(other.pageState === null ? other.tabSession : null)}{warmButton(other.pageState === null ? other.tabSession : null)}{remoteChip(other.pageState === null ? other.tabSession : null)}</>} open={null} onOpen={() => {}} onChange={changeRow} />;
+    return <PromptRow values={other.rowValues} defaults={{ ...other.rowDefaults, ...(other.form === null ? {} : { effort: effortFor(other.rowValues.model, other.rowDefaults, models) }) }} models={models} context={other.tabSession === null || other.form !== null ? null : (facts[other.tabSession]?.context?.size ?? null)} waiting={false} after={modeButtons(tab, other.form)} open={null} onOpen={() => {}} onChange={changeRow} />;
   };
   const onRowKey = (key: 'nextMode' | RowMenu): void => {
     if (key !== 'nextMode') return setRowMenu(rowMenu === key ? null : key);
@@ -1567,8 +1629,9 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   }, [sessions]);
 
   formBack.current = remoteTabs.back;
-  const openAway = (message: ClientMessage & { type: 'open-remote'; form: string }, { name, model, effort, permissionMode }: NewSessionState): void => {
-    formOptions.current.set(message.form, { name, model, effort, permissionMode });
+  const openAway = (message: ClientMessage & { type: 'open-remote'; form: string }, state: NewSessionState): void => {
+    const { name, model, effort, permissionMode } = state;
+    formOptions.current.set(message.form, { name, model, effort, permissionMode, ...StartChoices.parse(state) });
     post(message);
   };
   const launchDevices = remote === null ? peers.devices : undefined;
@@ -2662,7 +2725,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                 riderFound,
                 models,
                 commands: engineCommands,
-                adminSessions: <AdminSessions views={adminMode} nameOf={(id) => sessions.get(id)?.name ?? id} onOpen={(id) => openSession(id)} onOff={(id) => post({ type: 'admin-mode', sessionId: id, on: false })} />,
+                adminSessions: <AdminSessions views={adminMode} nameOf={(id) => (formTab(id) === undefined ? (sessions.get(id)?.name ?? id) : 'New Session')} onOpen={openAdmin} onOff={(id) => (id === null ? post({ type: 'admin-mode', sessionId: null, on: false }) : setAdmin(id, false))} />,
                 adminLog: (
                   <AdminLog
                     onOpen={() =>

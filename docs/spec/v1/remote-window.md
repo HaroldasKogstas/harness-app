@@ -129,6 +129,7 @@ A form is a remote New Session page that took the place of a New Session page of
 6. A frame that loads again compares three texts: the Draft of this PC, its own Draft, and the last Draft that this PC confirmed. The side that changed since then wins.
 7. While the page loads, this PC takes what you type, also Backspace and a paste, and hands it to the frame with its first report. Enter does not send in that time. Back puts the text into the form of this PC.
 8. A PC with an old version does not say `draft: true`. With an empty Draft, nothing changes. Else this Tab goes back to the form of this PC with its Draft, the page of the other PC opens in a new Tab, and one line in each Tab says why.
+9. The Name, the model, the effort, the permission mode, and the choices of the mode buttons ([Modes of the new Session](window.md#modes-of-the-new-session)) go along one time, when the page of the other PC opens. Admin mode never goes along: it ends on this PC. A PC with an old version ignores the choices that it does not know, and its page has no button for them.
 
 ## Window shell
 

@@ -130,6 +130,8 @@ test('a command gives its exit code and its output as UTF-8, in both shells', as
   expect(await runs(link, "Write-Output 'say \"hi\" & 50% | $x'\nWrite-Output two # the end")).toMatchObject({ code: 0, out: 'say "hi" & 50% | $x\r\ntwo\r\n' });
   expect(await runs(link, 'cmd /c exit 7')).toMatchObject({ code: 7 });
   expect(await runs(link, 'exit 5')).toMatchObject({ code: 5 });
+  const objects = await runs(link, "'first'\n[pscustomobject]@{ Name = 'demo'; Size = 3 }\n'last'\ncmd /c exit 7");
+  expect(objects).toMatchObject({ code: 7, out: expect.stringMatching(/^first\r\n[^]*Name[^]*demo[^]*last\r\n/) });
   const failed = await runs(link, 'Get-Item C:\\work\\missing-demo');
   expect(failed).toMatchObject({ code: 1, err: expect.stringContaining('missing-demo') });
   expect(failed.err).not.toContain('CLIXML');
@@ -187,6 +189,39 @@ test('a click starts the helper one time, a second Session asks nothing, and the
   expect(log).toContain('Reason: A test');
   expect(log).toContain('powershell> Write-Output ok');
   expect(log).toMatch(/#1 {2}exit code 0, \d/);
+});
+
+test('a New Session form holds the mode only in memory, gives it with the note to its Session, and the helper ends after the last form', async () => {
+  const { mode, told, starts } = open();
+  const stored = () => stores[0]?.prepare('SELECT session_id FROM admin_mode').all().map((row) => row.session_id);
+  mode.set('tab:t1', true);
+  await vi.waitFor(() => expect(stateOf(mode, 'tab:t1')).toBe('on'), 15_000);
+  expect(stored()).toEqual([]);
+  mode.set('tab:t2', true);
+  mode.move('tab:t1', 'demo');
+  expect(Object.keys(mode.views())).toEqual(['demo', 'tab:t2']);
+  expect(stored()).toEqual(['demo']);
+  expect(told).toEqual([`tab:t1: ${agentNote}`, `tab:t2: ${agentNote}`]);
+  expect(mode.note('demo', 'Fix the build')).toContain(agentNote);
+  expect(await mode.run('demo', command('Write-Output ok'))).toMatchObject({ code: 0, out: 'ok\r\n' });
+  expect(await mode.run('tab:t1', command('Write-Output ok'))).toBe(offText);
+  mode.set('demo', false);
+  mode.tick();
+  expect(starts[0]?.exitCode).toBeNull();
+  mode.set('tab:t2', false);
+  expect(await ended(starts[0]!)).toBe(0);
+  expect(starts).toHaveLength(1);
+});
+
+test('a New Session form that starts its Session while Windows asks gives the question to that Session', async () => {
+  const answer = Promise.withResolvers<{ ok: false; reason: string }>();
+  const { mode, notices } = open({ start: () => answer.promise });
+  mode.set('tab:t1', true);
+  mode.move('tab:t1', 'demo');
+  expect(mode.views()).toEqual({ demo: { state: 'asking', since: expect.any(Number) } });
+  answer.resolve({ ok: false, reason: refusedText });
+  await vi.waitFor(() => expect(mode.views()).toEqual({}));
+  expect(notices).toEqual([refusedText]);
 });
 
 test('a deleted Session loses the mode at the next check, so its helper ends', async () => {

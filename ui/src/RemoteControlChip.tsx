@@ -6,7 +6,7 @@ import { SessionMenu } from './SessionMenu.tsx';
 
 const iconTone = { connected: 'text-acc2', connecting: 'text-faint animate-pulse', reconnecting: 'text-faint animate-pulse', failed: 'text-red' } as const;
 
-export function RemoteControlChip({ view, onConnect, onDisconnect }: { view: RemoteControlView | undefined; onConnect(): void; onDisconnect(): void }) {
+export function RemoteControlChip({ view, planned = false, onConnect = () => {}, onDisconnect }: { view: RemoteControlView | undefined; planned?: boolean; onConnect?(): void; onDisconnect(): void }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   if (view === undefined) return null;
   const url = view.url;
@@ -19,7 +19,7 @@ export function RemoteControlChip({ view, onConnect, onDisconnect }: { view: Rem
         aria-expanded={menu !== null}
         data-testid="remote-control-chip"
         data-state={view.state}
-        title={remoteControlText(view)}
+        title={planned ? 'Remote Control starts with this Session.' : remoteControlText(view)}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => setMenu({ x: event.clientX, y: event.clientY })}
         onContextMenu={(event) => {
@@ -36,13 +36,17 @@ export function RemoteControlChip({ view, onConnect, onDisconnect }: { view: Rem
           label="Remote Control menu"
           at={menu}
           onClose={() => setMenu(null)}
-          groups={[
-            [
-              { id: 'open', label: 'Open on claude.ai', ...noLink, run: () => (url !== null && window.open(url, '_blank'), null) },
-              { id: 'copy', label: 'Copy link', ...noLink, run: () => (url !== null && copyText(url), null) },
-            ],
-            [...(view.state === 'failed' ? [{ id: 'connect', label: 'Connect again', run: () => (onConnect(), null) }] : []), { id: 'disconnect', label: 'Disconnect', run: () => (onDisconnect(), null) }],
-          ]}
+          groups={
+            planned
+              ? [[{ id: 'off', label: 'Turn off', run: () => (onDisconnect(), null) }]]
+              : [
+                  [
+                    { id: 'open', label: 'Open on claude.ai', ...noLink, run: () => (url !== null && window.open(url, '_blank'), null) },
+                    { id: 'copy', label: 'Copy link', ...noLink, run: () => (url !== null && copyText(url), null) },
+                  ],
+                  [...(view.state === 'failed' ? [{ id: 'connect', label: 'Connect again', run: () => (onConnect(), null) }] : []), { id: 'disconnect', label: 'Disconnect', run: () => (onDisconnect(), null) }],
+                ]
+          }
         />
       )}
     </>

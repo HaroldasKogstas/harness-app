@@ -13,12 +13,13 @@ export function KeepGoingMark({ view }: { view: KeepGoingView | undefined }) {
   );
 }
 
-export function KeepGoingButton({ view, minutes, onToggle }: { view: KeepGoingView | undefined; minutes: number; onToggle(on: boolean): void }) {
+export function KeepGoingButton({ view, planned, minutes, onToggle }: { view?: KeepGoingView | undefined; planned?: boolean; minutes: number; onToggle(on: boolean): void }) {
   const [want, setWant] = useState<boolean | null>(null);
   const [tick, setTick] = useState(0);
-  const on = want ?? view !== undefined;
-  const face = goingFace(on, view, Date.now(), minutes);
-  useEffect(() => setWant(null), [view !== undefined]);
+  const held = planned ?? view !== undefined;
+  const on = want ?? held;
+  const face = goingFace(on, view, Date.now(), minutes, planned !== undefined);
+  useEffect(() => setWant(null), [held]);
   useEffect(() => {
     if (want === null) return;
     const timer = setTimeout(() => setWant(null), 2000);

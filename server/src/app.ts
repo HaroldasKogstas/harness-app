@@ -172,7 +172,7 @@ export type EngineServerOptions = {
   limits: Pick<LimitReadings, 'latest' | 'subscribe' | 'windowShown'>;
   limitHits: { subscribe(listener: (event: LimitHitEvent) => void): () => void };
   keepGoing?: Pick<KeepGoing, 'set' | 'views' | 'subscribe' | 'request'>;
-  adminMode?: Pick<AdminMode, 'set' | 'offAll' | 'views' | 'subscribe' | 'logFile'>;
+  adminMode?: Pick<AdminMode, 'set' | 'move' | 'offAll' | 'views' | 'subscribe' | 'logFile'>;
   keepWarm?: Pick<KeepWarm, 'set' | 'views' | 'subscribe' | 'candidates'>;
   remoteControl?: Pick<RemoteControl, 'views' | 'subscribe' | 'on' | 'off'>;
   compactWindows?: Pick<CompactWindows, 'of' | 'view' | 'set' | 'subscribe'>;
@@ -366,6 +366,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const next = formsNow();
     for (const [tabId, page] of forms) if (open.has(tabId) && !next.has(tabId)) keepFormDraft(tabId, page);
     forms = next;
+  });
+
+  const adminForms = new Map<string, object>();
+  function setFormAdmin(tabId: string, on: boolean): void {
+    const form = tabs.formOf(tabId);
+    if (!on) adminForms.delete(tabId);
+    else if (form === null) return;
+    else adminForms.set(tabId, form);
+    options.adminMode?.set(`tab:${tabId}`, on);
+  }
+  const stopAdminForms = tabs.subscribe(() => {
+    for (const [tabId, form] of adminForms) if (tabs.formOf(tabId) !== form) setFormAdmin(tabId, false);
   });
 
   function moveDraft(from: string, to: string): void {
@@ -590,6 +602,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       reply({ type: 'draft', owner, draft });
     };
     const fresh = tabOwnsDraft(tab);
+    const form = tabKind(tab) === 'new-session' ? tabs.formOf(tabId) : null;
     const state = newSessionStateOf(tab.page?.id === 'new-session' ? tab.page.state : undefined);
     let usedProject: string | undefined;
     let launch = fresh ? newSessions.launchOf(tab.page?.id === 'new-session' ? tab.page.state : undefined) : tab.sessionId === null ? undefined : engines.get(tab.sessionId) === undefined ? launchOf(tab.sessionId) : undefined;
@@ -664,10 +677,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return;
     }
     if (fresh && session !== undefined && options.attachments !== undefined) draft = { ...draft, parts: options.attachments.move(owner, session.id, draft.parts) };
+    const page = tabs.all().find((item) => item.id === tabId)?.page;
+    const choices = page?.id === 'new-session' && tabs.formOf(tabId) === form ? newSessionStateOf(page.state) : state;
+    if (fresh && session !== undefined && choices.compactWindow !== undefined) options.compactWindows?.set(session.id, choices.compactWindow);
+    const admin = form !== null && session !== undefined && adminForms.get(tabId) === form;
+    if (admin) {
+      adminForms.delete(tabId);
+      options.adminMode?.move(owner, session.id);
+    }
     if (session?.send(draft.parts, undefined, id) === true) {
       if (fresh && launch !== undefined) {
         launches.save(session.id, launch);
         recordUsed(launch, defaultKeys, usedProject);
+        if (choices.keepGoing === true) options.keepGoing?.set(session.id, true);
+        if (choices.keepWarm !== undefined) options.keepWarm?.set(session.id, true, choices.keepWarm.hours, choices.keepWarm.minutes);
+        if (choices.remoteControl !== undefined) options.remoteControl?.on(session.id, session, choices.remoteControl.name ?? launch.title?.slice(0, 200) ?? null);
       }
       const described = withoutCommand(draftText(draft.parts));
       if (fresh && launch?.title == null && described !== '') session.generateTitle(described);
@@ -682,6 +706,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (fresh) tabs.hold(tab.id, session.id);
     } else {
       keep();
+      if (admin) {
+        options.adminMode?.move(session.id, owner);
+        adminForms.set(tabId, form);
+      }
       if (session !== undefined && !fresh) notice(session.id, 'The Prompt was not sent, because the Engine did not take it. It is back in the Prompt box.');
     }
   }
@@ -1805,8 +1833,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'keep-going') {
         options.keepGoing?.set(message.sessionId, message.on);
       } else if (message.type === 'admin-mode') {
-        if (message.sessionId !== null) options.adminMode?.set(message.sessionId, message.on);
-        else if (!message.on) options.adminMode?.offAll();
+        if (message.tab !== undefined) {
+          setFormAdmin(message.tab, message.on);
+          void holdNewSession(message.tab);
+        } else if (message.sessionId === null) {
+          if (!message.on) options.adminMode?.offAll();
+        } else if (!message.sessionId.startsWith('tab:')) options.adminMode?.set(message.sessionId, message.on);
       } else if (message.type === 'admin-log') {
         const file = options.adminMode?.logFile() ?? null;
         const run = file === null ? Promise.resolve('No log yet: no Session had Admin mode on in the last 14 days.') : sessionActions.openPath(file, showExplorer);
@@ -1922,7 +1954,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'open-remote') {
         const state = remoteTabStateOf(message);
         const moved = state === null ? null : tabs.openRemote(state, message.here, message.newTab);
-        if (moved !== null) moveDraft(`tab:${message.here}`, `tab:${moved}`);
+        if (moved !== null && message.here !== undefined) {
+          moveDraft(`tab:${message.here}`, `tab:${moved}`);
+          setFormAdmin(message.here, false);
+        }
       } else if (isSettingsCopyMessage(message)) {
         if (options.settingsCopy === undefined) send(message.type === 'device-settings-read' ? { type: 'device-settings', id: message.id, preview: null, undo: null, error: noSettingsCopy } : { type: 'device-settings-done', id: message.id, changed: 0, restart: false, undo: null, error: noSettingsCopy });
         else void options.settingsCopy.handle(message, send);
@@ -2050,6 +2085,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     async close() {
       stopBuilds?.();
       stopForms();
+      stopAdminForms();
       for (const client of [...wss.clients, ...remoteWss.clients]) client.terminate();
       devices?.routes.setFallback(null);
       server.closeAllConnections();

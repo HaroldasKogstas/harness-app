@@ -636,7 +636,7 @@ const agentReach = createAgentReach({
   states: states.all,
   factsOf: (sessionId) => {
     const listed = sessionList.get(sessionId);
-    return { name: listed?.name ?? null, mode: agentDesk.modeOf(sessionId), fromTool: toolSessions.fromTool(sessionId), parent: toolSessions.parent(sessionId), project: listed?.project ?? null };
+    return { name: listed?.name ?? null, mode: agentDesk.modeOf(sessionId), admin: adminMode.views()[sessionId]?.state === 'on', fromTool: toolSessions.fromTool(sessionId), parent: toolSessions.parent(sessionId), project: listed?.project ?? null };
   },
   start: (input, caller) => server.startSession(input, caller),
   transcriptOf,

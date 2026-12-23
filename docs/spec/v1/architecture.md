@@ -23,7 +23,7 @@ The Session host holds these child processes for the engine server:
 | Terminal | One shell or Claude Code CLI in a PTY, for the terminal pane |
 | `!` command | One shell command from the Prompt box |
 
-The engine server starts helper processes of its own: the Recycle Bin helper, for each Delete ([Recycle Bin helper](#recycle-bin-helper)), the folder size helper, for each walk of the Storage page ([Folder size helper](#folder-size-helper)), the system sampler, while a system Module shows ([System sampler](#system-sampler)), and the Admin helper, while a Session has Admin mode on ([Admin helper](#admin-helper)).
+The engine server starts helper processes of its own: the Recycle Bin helper, for each Delete ([Recycle Bin helper](#recycle-bin-helper)), the folder size helper, for each walk of the Storage page ([Folder size helper](#folder-size-helper)), the system sampler, while a system Module shows ([System sampler](#system-sampler)), and the Admin helper, while a Session or a New Session form has Admin mode on ([Admin helper](#admin-helper)).
 
 The parts use these links:
 
@@ -755,7 +755,7 @@ Sources: [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (points 1 t
 | UI | The window reloads. |
 | Engine server | The engine server restarts. The Engines keep running ([Restarts and reattach](#restarts-and-reattach)). |
 | Window shell | The window shell process stops, `window\` gets the new app (or the whole staged Electron copy), and the new window shell starts. A hidden window stays hidden. |
-| Session host | A Full restart, when no Session is busy and no Session has Admin mode on. The command returns at once, so the turn that ran it can end. |
+| Session host | A Full restart, when no Session is busy and no Session or New Session form has Admin mode on. The command returns at once, so the turn that ran it can end. |
 
 - **Tabs and Drafts** survive each step.
 - **UI:** the engine server shows the UI of its own build. A UI-only apply tells it the build of the new UI. So a build that `npm run build` makes current changes nothing in a Harness that runs.
@@ -763,7 +763,7 @@ Sources: [#15](https://github.com/HaroldasKogstas/Harness/issues/15) (points 1 t
 - **What an apply compares:** the Session host compares the new build with the parts that run: the engine server with its build, the UI with the build that shows, and the window shell with the app in `window\`. It does not compare with `current.json`, because `npm run build` can make a build current that never ran. An apply of the build that runs keeps the last good build.
 - **Window that stays:** the Session host waits at most 30 s for the window shell to close. After that, the apply fails and rolls back, so a Quit never waits behind it. When that window closes later, the Session host starts the window shell again.
 - **While it waits:** `current.json` names the new build as the current build, and the build that ran before it as the last good build. So a crash of the Session host or a PC shutdown in the wait leaves a build to fall back to, if the Session host of the new build does not start after it. While Windows ends the session, the window shell does not fall back ([Windows sign-out, shutdown, and restart](#windows-sign-out-shutdown-and-restart)). `npm run apply` changes `current.json` itself only when no Session host runs.
-- **Session host change:** the switch waits. The Session host starts the Full restart by itself at the first moment when no Session is busy and no Session has [Admin mode](session-view.md#admin-mode) on. If a Terminal runs a command then, the restart waits for your one confirm ([Quit and shutdown](#quit-and-shutdown)). The Session host compares its own code with the applied build, and it asks each new engine server for this wait again, so a restart of the engine server does not lose it.
+- **Session host change:** the switch waits. The Session host starts the Full restart by itself at the first moment when no Session is busy and no Session or New Session form has [Admin mode](session-view.md#admin-mode) on. If a Terminal runs a command then, the restart waits for your one confirm ([Quit and shutdown](#quit-and-shutdown)). The Session host compares its own code with the applied build, and it asks each new engine server for this wait again, so a restart of the engine server does not lose it.
 - **New versions:** a new SDK (and so a new Engine), Electron, or Node version arrives as a normal build. A new Node version reaches the Session host at the next Full restart.
 - **Any branch** can apply.
 - **No file watcher and no hot reload.** Reasons: an agent edits many files in a row, so a watcher restarts on half-done code. And a window that runs from the source tree breaks with a bad edit, while it holds the Session that must fix it.
@@ -913,7 +913,7 @@ Sources: [#31](https://github.com/HaroldasKogstas/Harness/issues/31) (points 1 t
 - A Full restart from the tray uses the same wait and the same bar, with "Restart now" and "Cancel". Then it starts every part again ([Restarts and reattach](#restarts-and-reattach)).
 - Before it starts, its notice lists the Terminals and the `!` commands that run a command, and you confirm one time.
 - A switch to a new Session host build follows [Builds and apply](#builds-and-apply).
-- **Quiet Full restart:** the Full restart that an apply starts by itself has no bar, and it can wait for hours for another busy Session. It does not pause a Queue: a new Prompt goes out as always, and the Queue of a Session goes out at the end of its Turn. A Session whose Queue holds a Prompt that goes out by itself (not one that waits for a Limit) counts as busy, so the wait neither stops its Engine nor ends while the Prompt goes out. While a Session has [Admin mode](session-view.md#admin-mode) on, or Windows asks for it, the quiet wait stops no Engine and does not end: the restart would end the administrator rights, and only you can give them again. A Quit and a Full restart with its bar keep the Queue rule of [Quit](#quit).
+- **Quiet Full restart:** the Full restart that an apply starts by itself has no bar, and it can wait for hours for another busy Session. It does not pause a Queue: a new Prompt goes out as always, and the Queue of a Session goes out at the end of its Turn. A Session whose Queue holds a Prompt that goes out by itself (not one that waits for a Limit) counts as busy, so the wait neither stops its Engine nor ends while the Prompt goes out. While a Session or a New Session form has [Admin mode](session-view.md#admin-mode) on, or Windows asks for it, the quiet wait stops no Engine and does not end: the restart would end the administrator rights, and only you can give them again. A Quit and a Full restart with its bar keep the Queue rule of [Quit](#quit).
 
 ### No engine server
 

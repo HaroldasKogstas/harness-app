@@ -301,7 +301,7 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
     ),
     tool(
       'send_prompt',
-      'Send a Prompt to another Session on any PC of the user, to give its agent an instruction or to ask it something. The Session keeps its own context, so name what it needs to know from this conversation. It sees that an agent wrote the Prompt and not the user. The tool returns at once. When the Turn of that Session ends, the Harness sends you its last reply by itself: do not wait, and do not ask for it. It refuses when that Session has more rights than this one, when only one of the two runs in bypassPermissions, when Admin mode is on there, and when it waits for the user. Such a step is for the user: tell him.',
+      'Send a Prompt to another Session on any PC of the user, to give its agent an instruction or to ask it something. The Session keeps its own context, so name what it needs to know from this conversation. It sees that an agent wrote the Prompt and not the user. The tool returns at once. When the Turn of that Session ends, the Harness sends you its last reply by itself: do not wait, and do not ask for it. It refuses when that Session has more rights than this one, when only one of the two runs in bypassPermissions, when Admin mode is on there and not here, and when it waits for the user. Such a step is for the user: tell him.',
       {
         sessionId: z.string().min(1).describe('The Session ID, from find_sessions or list_devices.'),
         prompt: z.string().min(1).max(promptLimits.characters).describe('The instruction or the question: what to do, what you know already, and what to report back.'),

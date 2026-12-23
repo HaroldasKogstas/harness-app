@@ -209,7 +209,7 @@ export type PeerProjectMarks = Record<string, ProjectMarks>;
 
 export const agentsWindow = 'agents';
 
-export const AgentCaller = z.object({ sessionId: PeerSessionId, name: z.string().max(500).nullable(), device: DeviceName, mode: z.string().max(60), fromTool: z.boolean() });
+export const AgentCaller = z.object({ sessionId: PeerSessionId, name: z.string().max(500).nullable(), device: DeviceName, mode: z.string().max(60), admin: z.boolean().optional(), fromTool: z.boolean() });
 
 export type AgentCaller = z.infer<typeof AgentCaller>;
 

@@ -694,6 +694,18 @@ The New Session page is the page where you set the launch options of a new Sessi
 - The pickers set the options of this Session only. They save no default, because the Harness never writes Engine settings in v1. They change the "Last used" value ([New Session defaults](#new-session-defaults)).
 - Up in the Prompt box of this page goes through the Prompts of the picked Project ([Prompt box](session-view.md#prompt-box)).
 
+### Modes of the new Session
+
+User feedback, 2026-12-23: buttons such as Keep going and Admin mode must also show in the New Session form.
+
+1. **Buttons:** the Prompt row of the form shows the buttons of an open Session, in the same order and with the same rules for a narrow row: the Auto-compact chip, the Keep going toggle, the shield, the flame, and, while Remote Control is on, the chip "Remote" ([Prompt row](session-view.md#prompt-row)). The same parts draw them. A button that is on shows no countdown, because nothing runs yet. Its hover says what comes, such as "Keep going starts with this Session".
+2. **Choices:** a click sets a choice for the Session that this form starts. In the form, `/keep-going`, `/admin-mode`, `/keep-warm`, `/remote-control`, and `/autocompact` set the same choices.
+3. **At the start:** the choices are on from the first Turn, as if you had clicked the buttons in the open Session. The Engine starts with the Auto-compact window of the form. Keep going counts from the end of the first Turn. Keep warm takes the defaults of the settings, or the values of `/keep-warm 5h 30m`. Remote Control takes the name of `/remote-control <name>`, else the Name field, else no name. The engine server reads the choices when the Session starts, so a click during the Start command still counts.
+4. **Each new form starts with all choices off.** They never become "Last used" values, and they change no default.
+5. **Store:** the page state of the Tab keeps the choices, so they survive a restart and a closed Tab that you reopen. An older version ignores them. Admin mode is never in the page state.
+6. **Another PC and the phone:** the choices go along to the form of another PC, and its Prompt row has the same buttons ([The Draft of a form](remote-window.md#the-draft-of-a-form)). A form on another PC or on the phone has no shield.
+7. **Admin mode** has stricter rules, because it gives administrator rights ([Admin mode](session-view.md#admin-mode)).
+
 ### New Session defaults
 
 1. The model, the effort, and the permission mode of a new Session each have a default on two levels: the Project and the whole Harness. The Project default is a row of the Project settings dialog ([Start command](#start-command)). The global default is a row of the New Session section of the Settings page ([Settings](settings-and-keys.md#sections-and-settings)).

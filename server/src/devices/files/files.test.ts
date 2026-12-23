@@ -273,8 +273,8 @@ test('a phone that does not take, does not answer, or stops a stream ends the jo
   const folder = path.join(tmp, 'into');
   fs.mkdirSync(folder);
   await ask(id, { kind: 'copy', folder, entries: [{ path: '/storage/emulated/0/a.txt', folder: false, size: 9, modified: null }] });
-  const read = (await mine.next())[0];
-  void mine.call('POST', `${filePaths.upload}/${read?.id ?? ''}`, { body: 'x', stream: true, length: 9 }).catch(() => {});
+  const read = await mine.take('read');
+  void mine.call('POST', `${filePaths.upload}/${read.id}`, { body: 'x', stream: true, length: 9 }).catch(() => {});
   await expect.poll(() => transfers[0]?.state, { timeout: 20_000 }).toBe('failed');
   expect(fs.readdirSync(folder)).toEqual([]);
 });
@@ -383,8 +383,9 @@ test('a job that the phone lost on its way goes to the phone again, and the copy
   fs.mkdirSync(folder);
   await mine.poll('?alerts=0&files=1&hold=0');
   await ask(mine.identity.deviceId, { kind: 'copy', folder, entries: ['a.txt', 'b.txt'].map((name) => ({ path: `/storage/emulated/0/${name}`, folder: false, size: 5, modified: null })) });
-  const [first] = await mine.next();
-  await mine.call('POST', `${filePaths.upload}/${first?.id ?? ''}`, { body: 'hello', stream: true });
+  const taken: PhoneJob[] = [];
+  await expect.poll(async () => taken.push(...(await mine.next()))).toBe(2);
+  await mine.call('POST', `${filePaths.upload}/${taken[0]?.id ?? ''}`, { body: 'hello', stream: true });
   const again = await mine.take('read');
   expect(again).toMatchObject({ path: '/storage/emulated/0/b.txt' });
   await mine.call('POST', `${filePaths.upload}/${again.id}`, { body: 'world', stream: true });

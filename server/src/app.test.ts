@@ -338,6 +338,19 @@ async function engineState(client: { messages: ServerMessage[] }, sessionId: str
   await expect.poll(() => client.messages.some((m) => m.type === 'engine' && m.sessionId === sessionId && m.engine?.state === state), { timeout: 15000 }).toBe(true);
 }
 
+function fakeAdmin() {
+  const on = new Set<string>();
+  const mode: NonNullable<EngineServerOptions['adminMode']> = {
+    set: (id, wanted) => void (wanted ? on.add(id) : on.delete(id)),
+    move: (from, to) => void (on.delete(from) && on.add(to)),
+    offAll: () => on.clear(),
+    views: () => ({}),
+    subscribe: () => () => {},
+    logFile: () => null,
+  };
+  return { on, mode };
+}
+
 async function snapshotOf(port: number): Promise<Snapshot> {
   const client = openSocket(port, good(port));
   const snapshot = (await client.next('snapshot')) as Snapshot;
@@ -643,6 +656,72 @@ describe('engine server', () => {
     expect(openLaunchStore(store?.db as never).get(sessionId)).toEqual({ cwd: folder, model: 'sonnet', effort: 'high', permissionMode: 'acceptEdits', additionalDirectories: [extra], title: 'Fix the motor' });
     await engineState(client, sessionId, 'idle');
     expect(fs.readdirSync(path.join(tmp, 'claude', 'projects')).some((name) => name.includes('picked-folder'))).toBe(true);
+  });
+
+  test('Keep going, Keep warm, Remote Control, and the Auto-compact window of a New Session form are on in the Session that it starts, and the next form has them off', async () => {
+    const calls: unknown[][] = [];
+    extra = {
+      keepGoing: { set: (...call) => void calls.push(['keep-going', ...call]), views: () => ({}), subscribe: () => () => {}, request: async () => ({ ok: true, text: '' }) },
+      keepWarm: { set: (...call) => void calls.push(['keep-warm', ...call]), views: () => ({}), subscribe: () => () => {}, candidates: async () => [] },
+      remoteControl: { on: (id, _session, name) => void calls.push(['remote-control', id, name]), off: () => {}, views: () => ({}), subscribe: () => () => {} },
+      compactWindows: { set: (...call) => void calls.push(['compact-window', ...call]), of: () => 'auto', view: () => ({ own: null, point: null, window: null, engine: null, held: false }), subscribe: () => () => {} },
+    };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const tab = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    const post = (message: unknown) => client.socket.send(JSON.stringify(message));
+    const folder = path.join(tmp, 'project');
+    post({ type: 'tab-page-state', tab, state: { folder, name: 'Fix the motor', keepGoing: true, keepWarm: { hours: 5 }, remoteControl: {}, compactWindow: 400_000 } });
+    post({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } });
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? null).not.toBeNull();
+    const id = (await snapshotOf(port)).tabs.tabs[0]?.sessionId ?? '';
+    expect(calls).toEqual([['compact-window', id, 400_000], ['keep-going', id, true], ['keep-warm', id, true, 5, undefined], ['remote-control', id, 'Fix the motor']]);
+
+    post({ type: 'tab-new-session', newTab: true, folder });
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(2);
+    expect(Object.keys((await snapshotOf(port)).tabs.tabs[1]?.page?.state as object)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(keepGoing|keepWarm|remoteControl|compactWindow)$/)]));
+    await engineState(client, id, 'idle');
+  });
+
+  test('Admin mode of a New Session form goes only to the Session that this form starts, never comes from the page state, and ends when the Tab closes', async () => {
+    const admin = fakeAdmin();
+    extra = { adminMode: admin.mode };
+    const { port } = await start();
+    const client = openSocket(port, good(port));
+    const first = ((await client.next('snapshot')) as Snapshot).tabs.active;
+    const post = (message: unknown) => client.socket.send(JSON.stringify(message));
+    const folder = path.join(tmp, 'project');
+    const newForm = async (count: number): Promise<string> => {
+      post({ type: 'tab-new-session', newTab: true, folder });
+      await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(count);
+      return (await snapshotOf(port)).tabs.active;
+    };
+    const send = async (tab: string): Promise<string> => {
+      const held = async () => (await snapshotOf(port)).tabs.tabs.find((item) => item.id === tab)?.sessionId ?? '';
+      post({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } });
+      await expect.poll(held).not.toBe('');
+      return held();
+    };
+    const second = await newForm(2);
+    post({ type: 'tab-page-state', tab: first, state: { folder, admin: true, adminMode: { state: 'on', since: 1 } } });
+    post({ type: 'admin-mode', sessionId: `tab:${first}`, on: true });
+    post({ type: 'admin-mode', sessionId: null, tab: second, on: true });
+    await expect.poll(() => [...admin.on]).toEqual([`tab:${second}`]);
+    const other = await send(first);
+    expect([...admin.on]).toEqual([`tab:${second}`]);
+    const own = await send(second);
+    expect([...admin.on]).toEqual([own]);
+
+    const third = await newForm(3);
+    post({ type: 'admin-mode', sessionId: null, tab: third, on: true });
+    await expect.poll(() => [...admin.on]).toEqual([own, `tab:${third}`]);
+    post({ type: 'tab-close', tab: third });
+    await expect.poll(() => [...admin.on]).toEqual([own]);
+    post({ type: 'tab-reopen', tab: third });
+    await expect.poll(async () => (await snapshotOf(port)).tabs.tabs.length).toBe(3);
+    expect([...admin.on]).toEqual([own]);
+    await engineState(client, other, 'idle');
+    await engineState(client, own, 'idle');
   });
 
   test('the folder facts and the first send take the Project default, else the global default, else the Claude Code setting; a hand pick on the page wins; "Last used" follows a send and a change in the Prompt row', async () => {
@@ -3270,8 +3349,9 @@ describe('a channel between two PCs', () => {
     const channels = openChannels({ devices: viewer });
     closers.push(channels.closeAll);
     const calls = createAgentCalls(channels);
-    const caller = { sessionId: 's9', name: 'Fix the build', device: viewerId, deviceName: 'travel-laptop', mode: 'default', fromTool: false };
+    const caller = { sessionId: 's9', name: 'Fix the build', device: viewerId, deviceName: 'travel-laptop', mode: 'default', admin: true, fromTool: false };
     expect(await calls.call(homeId, 'find_sessions', { query: 'build' }, caller)).toEqual({ text: 'made up', error: false });
+    expect(agentCalls).toEqual([expect.objectContaining({ caller: expect.objectContaining({ sessionId: 's9', admin: true }) })]);
     expect((await calls.call(homeId, 'new_session', { prompt: 'x', folder: '\\\\server\\share' }, caller)).error).toBe(true);
     home.trust.update(viewerId, { shares: { agents: false } });
     expect(await calls.call(homeId, 'find_sessions', { query: 'build' }, caller)).toEqual({ text: expect.stringContaining('desk-pc'), error: true });
@@ -3391,7 +3471,7 @@ describe('attacks on the device door', () => {
     for (const close of opened.splice(0)) await close();
   });
 
-  async function remoteWindow(shares: Record<string, boolean> = {}) {
+  async function remoteWindow(shares: Record<string, boolean> = {}, more: Partial<EngineServerOptions> = {}) {
     const deviceStore = openSideStore(path.join(tmp, 'attack-store'), migrations);
     const deviceSettings = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name: 'desk-pc' } };
     const devices = openDevices({ dataDir: path.join(tmp, 'data'), home: path.join(tmp, 'home'), db: deviceStore.db, settings: { current: () => deviceSettings, subscribe: () => () => {} }, tailscale: fakeTailscale(), hostName: 'desk-pc', log: () => {}, protect: () => {} });
@@ -3400,7 +3480,7 @@ describe('attacks on the device door', () => {
       deviceStore.close();
     });
     await vi.waitFor(() => expect(devices.link().state).toBe('on'));
-    extra = { devices };
+    extra = { devices, ...more };
     const engine = await start();
     const port = devices.port() ?? 0;
     const viewer = loadIdentity(path.join(tmp, 'attack-viewer'), () => {});
@@ -3422,6 +3502,21 @@ describe('attacks on the device door', () => {
     remote.client.socket.send(JSON.stringify({ type: 'attach-data', id: 1, owner: '..\\..\\escaped', name: 'run.cmd', mime: 'text/plain', data: Buffer.from('echo made up').toString('base64') }));
     await remote.client.next('attached');
     expect(fs.existsSync(path.join(tmp, 'escaped'))).toBe(false);
+  });
+
+  test('a remote window cannot turn on Admin mode in its New Session form, neither with the message nor with the page state, so its Session gets no administrator rights', async () => {
+    const admin = fakeAdmin();
+    const remote = await remoteWindow({}, { adminMode: admin.mode });
+    const tab = ((await remote.client.next('snapshot')) as Snapshot).tabs.active;
+    const post = (message: unknown) => remote.client.socket.send(JSON.stringify(message));
+    post({ type: 'admin-mode', sessionId: null, tab, on: true });
+    expect(await remote.client.next('remote-refused')).toMatchObject({ kind: 'admin-mode', share: 'never' });
+    post({ type: 'tab-page-state', tab, state: { keepGoing: true, admin: true, adminMode: { state: 'on', since: 1 } } });
+    post({ type: 'send-prompt', tab, draft: { parts: [{ kind: 'text', text: 'Hello' }], cursor: 5 } });
+    const held = () => remote.client.messages.flatMap((message) => (message.type === 'tabs' ? message.tabs.tabs : [])).find((item) => item.id === tab && item.sessionId !== null)?.sessionId ?? '';
+    await expect.poll(held).not.toBe('');
+    expect([...admin.on]).toEqual([]);
+    await engineState(remote.client, held(), 'idle');
   });
 
   test('a remote window that opens a Session of a local Tab gets its own Tab, and the local window keeps its Tabs, does not jump, and does not come to the front', async () => {

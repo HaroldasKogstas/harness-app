@@ -63,6 +63,7 @@ export function outgoing(message: ServerMessage, remote: Pick<RemoteSocket, 'vie
   if (!sendsTo(message, shares)) return null;
   if (message.type === 'ask' && !ownTab(message.tab)) return null;
   if ((message.type === 'draft' || message.type === 'stash') && tabOwner(message.owner) !== null && !ownTab(tabOwner(message.owner) ?? '')) return null;
+  if (message.type === 'notice' && tabOwner(message.sessionId) !== null && !ownTab(tabOwner(message.sessionId) ?? '')) return null;
   if (message.type === 'devices') return on('devices') ? { ...message, offer: null } : { type: 'devices', ...smallView(message, sees) };
   if (message.type === 'project-joins' && !on('devices')) return { ...message, joins: message.joins.filter((join) => sees(join.device)) };
   return message;

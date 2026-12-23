@@ -42,6 +42,7 @@ test('the access of a message reads its Extension action, its setting key, and i
   expect(access({ type: 'dialog-run', kind: 'login', sessionId: null })).toBe('never');
   expect(access({ type: 'admin-mode', sessionId: 's1', on: true })).toBe('never');
   expect(access({ type: 'admin-mode', sessionId: null, on: false })).toBe('never');
+  expect(access({ type: 'admin-mode', sessionId: null, tab: 't1', on: true })).toBe('never');
   expect(access({ type: 'dialog-run', kind: 'skills', sessionId: null })).toBe('terminal');
 });
 
