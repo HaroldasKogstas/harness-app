@@ -14,7 +14,7 @@ export const shareTexts: Record<ShareClass, { name: string; line: string }> = {
   prompts: { name: shareNames.prompts, line: 'Get the Drafts and the Prompt history for Arrow Up.' },
   plugins: { name: shareNames.plugins, line: 'See and use the plugins, skills, MCP servers, and commands.' },
   devices: { name: shareNames.devices, line: 'Approve, remove, and rename Devices. Off for a phone until you turn it on.' },
-  agents: { name: shareNames.agents, line: 'Agents on that Device find and read the Sessions here, send Prompts to them, and start Sessions.' },
+  agents: { name: shareNames.agents, line: 'Agents on that Device find and read the Sessions here, send Prompts to them, and start Sessions. With Terminal on too, they can run administrator commands here, but only while Admin mode is on in a Session on each of the two PCs.' },
 };
 
 export { kindDefault };

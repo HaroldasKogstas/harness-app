@@ -87,7 +87,9 @@ test('a phone with the default shares sees the other PCs and sends them commands
   const call = (tool: string) => ({ type: 'agent-call', id: 1, tool, input: {}, caller: { sessionId: 's1', name: null, device: 'desk-pc', mode: 'default', fromTool: false } });
   expect(may(call('find_sessions'))).toBe(false);
   expect(needsOf(ClientMessage.parse(call('send_prompt')))).toEqual(['agents', 'control']);
-  expect(needsOf(ClientMessage.parse(call('run_as_admin')))).toEqual(['agents', 'never']);
+  expect(needsOf(ClientMessage.parse(call('run_as_admin')))).toEqual(['agents', 'terminal']);
+  expect(needsOf(ClientMessage.parse(call('press_prompt')))).toEqual(['agents', 'never']);
+  expect(may(call('run_as_admin'))).toBe(false);
   expect(needsOf(ClientMessage.parse(call('constructor')))).toEqual(['agents', 'never']);
 });
 

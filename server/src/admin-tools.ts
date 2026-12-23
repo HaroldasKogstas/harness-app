@@ -1,9 +1,12 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk/core';
 import { z } from 'zod';
-import { offText, secondsText, type AdminMode } from './admin.ts';
+import { offText, secondsText, type AdminMode, type RunInput } from './admin.ts';
 import type { HelperAnswer } from './admin-link.ts';
+import type { AgentAnswer } from './agent-desk.ts';
 
-export type AdminToolDeps = Pick<AdminMode, 'run' | 'ask'> & { folderOf(sessionId: string): string };
+export type AwayRun = Omit<RunInput, 'cwd'> & { sessionId: string; cwd?: string };
+
+export type AdminToolDeps = Pick<AdminMode, 'run' | 'ask'> & { folderOf(sessionId: string): string; away(input: AwayRun, caller: string, signal: AbortSignal | undefined): Promise<AgentAnswer | null> };
 
 export const adminToolNames = ['run_as_admin', 'screen_prompts', 'press_prompt'] as const;
 
@@ -62,17 +65,21 @@ export function adminTools(deps: AdminToolDeps, caller: string) {
   return [
     tool(
       'run_as_admin',
-      'Run a command with administrator rights on this Windows PC, with no question on the screen. Use it for a step that needs administrator rights, in place of Start-Process -Verb RunAs, sudo, or a program that asks for approval, because nobody may be at the PC to answer. Use it only for the step that needs it. It works while the user has the Admin mode of this Session on (the shield button in the Prompt row), and else it says so. It waits for the command, and it gives the exit code and the output. The command gets no keyboard input, so use the quiet switches of an installer.',
+      'Run a command with administrator rights on this Windows PC, with no question on the screen. Use it for a step that needs administrator rights, in place of Start-Process -Verb RunAs, sudo, or a program that asks for approval, because nobody may be at the PC to answer. Use it only for the step that needs it. It works while the user has the Admin mode of this Session on (the shield button in the Prompt row), and else it says so. With sessionId, the command runs on the PC of that Session in place of this one, while the user has Admin mode on in both Sessions. It waits for the command, and it gives the exit code and the output. The command gets no keyboard input, so use the quiet switches of an installer.',
       {
         command: z.string().min(1).max(runLimits.command).describe('The command, with several lines if needed. cmd runs the lines one after the other. For a longer script, write a file and run the file.'),
         shell: z.enum(['powershell', 'cmd']).optional().describe('Default: powershell (Windows PowerShell 5.1).'),
-        cwd: z.string().optional().describe('The folder to run in. Default: the folder of this Session.'),
+        sessionId: z.string().optional().describe('A Session on another PC of the user, with Admin mode on: the command runs on that PC. Default: this PC.'),
+        cwd: z.string().optional().describe('The folder to run in. Default: the folder of the Session.'),
         timeoutSeconds: z.number().int().min(1).max(runLimits.most).optional().describe(`The time limit. After it, the command and each process that it started stop. Default ${runLimits.standard}, at most ${runLimits.most}.`),
         reason: z.string().min(1).describe('Why this step needs administrator rights, in one short sentence. The user sees it in the chat and in the log.'),
       },
       async (input, extra) => {
         const seconds = input.timeoutSeconds ?? runLimits.standard;
-        const answer = await deps.run(caller, { command: input.command, shell: input.shell ?? 'powershell', cwd: input.cwd ?? deps.folderOf(caller), seconds, reason: input.reason }, signalOf(extra));
+        const run = { command: input.command, shell: input.shell ?? ('powershell' as const), seconds, reason: input.reason };
+        const away = input.sessionId === undefined ? null : await deps.away({ ...run, sessionId: input.sessionId, ...(input.cwd === undefined ? {} : { cwd: input.cwd }) }, caller, signalOf(extra));
+        if (away !== null) return reply(away.text, away.error);
+        const answer = await deps.run(caller, { ...run, cwd: input.cwd ?? deps.folderOf(caller) }, signalOf(extra));
         return answered(answer, (result) => runText(result, seconds));
       },
       { searchHint: 'administrator rights, elevated, UAC, sudo' },

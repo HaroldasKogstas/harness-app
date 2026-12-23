@@ -145,7 +145,7 @@ export type KeepGoingView = { next: number | null; limit: string | null; blocked
 export type AdminView = { state: 'asking' | 'on' | 'ended'; since: number };
 
 export function adminText(view: AdminView | undefined, planned = false): string {
-  if (view === undefined) return 'Admin mode is off. Turn it on and answer one question of Windows, and the agent of this Session can run commands with administrator rights and press the dialogs that its work opens.';
+  if (view === undefined) return 'Admin mode is off. Turn it on and answer one question of Windows, and the agent of this Session can run commands with administrator rights and press the dialogs that its work opens. An agent on another PC of yours can run such commands here too, while its own Session has Admin mode on.';
   if (view.state === 'asking') return 'Admin mode waits for Windows: answer the question of Windows with Yes. Click to stop the wait.';
   if (view.state === 'ended') return 'Admin mode lost its administrator rights: its helper ended, because the PC or the Harness restarted. Click, and Windows asks you again.';
   return planned ? 'Admin mode starts with this Session: its agent can run commands with administrator rights. Click to turn it off.' : 'Admin mode is on: the agent of this Session can run commands with administrator rights. Click to turn it off.';

@@ -280,7 +280,7 @@ const agentToolDeps: Omit<AgentToolDeps, 'reach'> = {
     return refused === null ? found : { error: refused };
   },
   budget: (input) => budgets.request(input),
-  admin: { run: (sessionId, input, signal) => adminMode.run(sessionId, input, signal), ask: (sessionId, request) => adminMode.ask(sessionId, request), folderOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId).cwd },
+  admin: { run: (sessionId, input, signal) => adminMode.run(sessionId, input, signal), ask: (sessionId, request) => adminMode.ask(sessionId, request), folderOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId).cwd, away: (input, caller, signal) => agentReach.runAsAdmin(input, caller, signal) },
 };
 const engines = createEngines(({ launch, attach, resume }) =>
   createSession({
@@ -612,7 +612,9 @@ const agentDesk = createAgentDesk({
   engine: (sessionId) => engines.get(sessionId),
   state: (sessionId) => states.state(sessionId),
   launch: (sessionId) => sessionLaunch(launches, newSessions, sessionId),
-  adminOn: (sessionId) => ['on', 'asking'].includes(adminMode.views()[sessionId]?.state ?? 'ended'),
+  adminViews: () => adminMode.views(),
+  runAsAdmin: (sessionId, input, signal) => adminMode.run(sessionId, input, signal),
+  notice: (sessionId, text) => server.notice(sessionId, text),
   deleted: (sessionId) => deletes.deleted(sessionId),
   queue: (sessionId) => queueStore.list(sessionId),
   read: (file) => core.transcripts.readSession(file),
@@ -927,7 +929,10 @@ void Promise.resolve(extensionHost.ready).then(() => peers.sync(settingsSync));
 const server = await startEngineServer({
   log,
   devices,
-  agentCall: (call) => agentDesk.serve({ ...call, caller: { ...call.caller, device: devices.trust.get(call.deviceId)?.name ?? call.caller.device } }),
+  agentCall: async (call) => {
+    const device = devices.trust.get(call.deviceId);
+    return device?.kind === 'pc' ? agentDesk.serve({ ...call, caller: { ...call.caller, device: device.name } }) : { text: 'Only a PC sends the calls of agents.', error: true };
+  },
   settingsCopy,
   toolSessions,
   riderFound,

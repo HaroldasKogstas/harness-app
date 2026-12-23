@@ -3322,7 +3322,7 @@ describe('a channel between two PCs', () => {
     const agent = (id: number, tool: string): ClientMessage => ({ type: 'agent-call', id, tool, input: {}, caller });
     const refused = () => messages.flatMap((message) => (message.type === 'remote-refused' ? [message] : []));
     channel.send(agent(1, 'find_sessions'));
-    channel.send(agent(2, 'run_as_admin'));
+    channel.send(agent(2, 'press_prompt'));
     channel.send(agent(3, 'made_up'));
     channel.send({ type: 'open-session', sessionId: 's1' });
     channel.send({ type: 'build-update' });
@@ -3352,9 +3352,9 @@ describe('a channel between two PCs', () => {
     const caller = { sessionId: 's9', name: 'Fix the build', device: viewerId, deviceName: 'travel-laptop', mode: 'default', admin: true, fromTool: false };
     expect(await calls.call(homeId, 'find_sessions', { query: 'build' }, caller)).toEqual({ text: 'made up', error: false });
     expect(agentCalls).toEqual([expect.objectContaining({ caller: expect.objectContaining({ sessionId: 's9', admin: true }) })]);
-    expect((await calls.call(homeId, 'new_session', { prompt: 'x', folder: '\\\\server\\share' }, caller)).error).toBe(true);
+    expect(await calls.call(homeId, 'new_session', { prompt: 'x', folder: '\\\\server\\share' }, caller)).toEqual({ text: expect.any(String), error: true });
     home.trust.update(viewerId, { shares: { agents: false } });
-    expect(await calls.call(homeId, 'find_sessions', { query: 'build' }, caller)).toEqual({ text: expect.stringContaining('desk-pc'), error: true });
+    expect(await calls.call(homeId, 'find_sessions', { query: 'build' }, caller)).toEqual({ text: expect.stringContaining('desk-pc'), error: true, lost: true });
     expect(agentCalls).toHaveLength(1);
     calls.close();
   });

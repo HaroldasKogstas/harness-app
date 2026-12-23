@@ -2,6 +2,14 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.11.0 - 2026-12-23
+
+Update each PC to this version to get it.
+
+### New
+
+- An agent can do an administrator step on another PC of yours. Turn Admin mode on in its Session and in a Session on the other PC. The agent then runs the command there and gets the output back, also when a VPN breaks the connection for a moment. Stop, or Admin mode off in one of the two Sessions, ends the command. The log of the other PC names each command and who asked. It needs the shares Agents and Terminal, which are on by default.
+
 ## 0.10.0 - 2026-12-23
 
 ### New

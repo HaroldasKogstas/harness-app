@@ -12,13 +12,14 @@ The code is in `server/src/agent-tools.ts` (the tools and their texts), `server/
 |---|---|---|
 | `list_devices` | None | Each PC: its name, this PC, online, or off, its version, and if its Sessions can be reached and why not. Then its 15 newest Projects (name and folder), and the Sessions that work there now (ID, name, Project). It asks no other PC: the [device link](device-link.md) brought the lists. |
 | `find_sessions` | As before, and `device` (a name, an ID, or `this`) | Searches all PCs at the same time. Each part names its PC, and each hit of another PC names it too. The first line names each PC that did not answer, with the reason. `limit` counts for each PC. With `sessionId`, it asks the PC of that Session. |
-| `read_session` | `sessionId`, `messages` (default 2, at most 20) | The state of a Session (works, idle, waits for the user and for what, stopped), its PC, Project, folder, model, and permission mode, the count of its queue, and its last messages in full text. A row of the user or of another agent is one message, and so is the last text of each reply. At most 20,000 characters, cut from the oldest. |
+| `read_session` | `sessionId`, `messages` (default 2, at most 20) | The state of a Session (works, idle, waits for the user and for what, stopped), its PC, Project, folder, model, permission mode, and Admin mode when it is on, the count of its queue, and its last messages in full text. A row of the user or of another agent is one message, and so is the last text of each reply. At most 20,000 characters, cut from the oldest. |
 | `send_prompt` | `sessionId`, `prompt` (at most 100,000 characters), `notify` (default true) | Sends a Prompt to a Session. An idle Session starts a Turn. A busy Session gets the Prompt into its [queue](session-view.md#prompt-box), and reads it at its next step. The tool returns at once and says which of the two it is. |
 | `new_session` | As before, and `device`, `notify` (default false) | Starts a Session on the PC of `device`. With no `device`, it starts on this PC. When this PC does not know the Project and only one other PC does, it starts there, and the answer says so. With no `folder` on another PC, it takes the same Project there: first by the repo, then by the name. A new Session on another PC gets a remote Tab next to the calling Session. |
 | `keep_warm`, `keep_going`, `move_session` | As before | With the `sessionId` of another PC, they run there. |
 | `budget` | As before | With the `sessionId` of another PC, it shows the budget. It does not end it. |
+| `run_as_admin` | As before, and `sessionId` | With the `sessionId` of another PC, it runs a command with administrator rights there ([Administrator commands on another PC](#administrator-commands-on-another-pc)). |
 
-- **The Admin tools** never work across PCs.
+- **The tools for dialogs** (`screen_prompts` and `press_prompt`) never work across PCs.
 - **Quiet tools:** `list_devices`, `find_sessions`, and `read_session` only read, so they never ask for permission. `send_prompt` and `new_session` ask in each mode that asks.
 - **A Session ID** can also be the link `harness://session/<ID>` or the `from` of a message.
 - **How an agent learns this:** the MCP server `harness` has instructions of a few lines. They say that the user can have more than one PC and which tool does what. An Engine often loads the tools only on demand, so the names alone do not tell it.
@@ -60,6 +61,18 @@ With `notify`, the calling Session gets one message about the Prompt. The side s
 4. **The switches:** the share `agents` on the PC that is reached, and "Agents on this PC can use my other PCs" (`devices.agentsReach`) on this PC. Each one that is off gives a text that names it. An older Harness gives "travel-laptop runs an older Harness. Update it there."
 5. **Untrusted input:** the PC that runs a call checks each field with a schema and a size limit. A path passes the path rule ([Devices](devices.md)), also a network path. A folder that is not trusted there is refused.
 6. **The user sees it:** the target gets its unread mark as after each Turn.
+
+## Administrator commands on another PC
+
+User feedback, 2026-12-23: an agent on one PC must be able to do an administrator step on another PC. A Prompt of `send_prompt` cannot do it. In auto mode, Claude Code on the other PC sees that an agent asks and not the user, so it refuses the step. In place of that, the calling agent runs the command itself: it calls `run_as_admin` with the `sessionId` of a Session on the other PC. The user speaks in the calling Session, so its permission mode and its auto mode check judge the call.
+
+1. **Admin mode on in both Sessions:** the user turns it on by hand, on each PC. The calling PC checks its own Session before the call. The other PC checks both: its own Session, and what the calling PC says about the calling one. A refusal names the Sessions of that PC that have the mode on.
+2. **Two shares:** the other PC shares `agents` and `terminal` with the calling PC. It takes the call only from a PC, never from a phone.
+3. **One time:** each command has an ID, and the other PC runs an ID one time. The calling PC asks for the result with `admin_result` until the command ends. So a command that breaks the connection for a moment, such as the start of a VPN, goes on, and its result still comes back. The other PC keeps a result for 10 minutes, only in the memory of its engine server, and it gives it only to the PC that sent the command.
+4. **The end:** the time limit, a Stop of the calling Turn, and Admin mode off in one of the two Sessions stop the command with each process that it started (`admin_stop`). When the calling PC gets no result, it says that the command can have an effect there.
+5. **The user sees it:** the log of the other PC holds the command, the reason, and the Session and the PC that asked. A notice shows in the chat of the Session there. The result in the calling chat names the PC.
+
+**No rule for Claude Code:** the Harness could tell Claude Code to take a message of such an agent as an instruction of the user (`autoMode.allow`). A test on 2026-12-23 with Claude Code 2.1.355 showed that a rule for one message also lets a message with another ID through. So a message of an agent never gets the approval of the user, and the Harness changes no check of Claude Code.
 
 ## Messages that Claude Code holds
 

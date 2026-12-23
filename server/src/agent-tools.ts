@@ -301,7 +301,7 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
     ),
     tool(
       'send_prompt',
-      'Send a Prompt to another Session on any PC of the user, to give its agent an instruction or to ask it something. The Session keeps its own context, so name what it needs to know from this conversation. It sees that an agent wrote the Prompt and not the user. The tool returns at once. When the Turn of that Session ends, the Harness sends you its last reply by itself: do not wait, and do not ask for it. It refuses when that Session has more rights than this one, when only one of the two runs in bypassPermissions, when Admin mode is on there and not here, and when it waits for the user. Such a step is for the user: tell him.',
+      'Send a Prompt to another Session on any PC of the user, to give its agent an instruction or to ask it something. The Session keeps its own context, so name what it needs to know from this conversation. It sees that an agent wrote the Prompt and not the user. The tool returns at once. When the Turn of that Session ends, the Harness sends you its last reply by itself: do not wait, and do not ask for it. It refuses when that Session has more rights than this one, when only one of the two runs in bypassPermissions, when Admin mode is on there and not here, and when it waits for the user. Such a step is for the user: tell him. A Prompt never carries the approval of the user, so the other agent often cannot do an administrator step for you: run it yourself with run_as_admin and its sessionId.',
       {
         sessionId: z.string().min(1).describe('The Session ID, from find_sessions or list_devices.'),
         prompt: z.string().min(1).max(promptLimits.characters).describe('The instruction or the question: what to do, what you know already, and what to report back.'),
@@ -362,7 +362,7 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
 }
 
 export const harnessInstructions =
-  'The user can run the Harness on more than one PC, and the Sessions of all his PCs work together. When he speaks of another PC, of his laptop, or of another Session or agent, use these tools: list_devices shows his PCs and what works there, find_sessions and read_session find and read a Session on each PC, send_prompt gives the agent of another Session an instruction and brings its last reply back by itself, and new_session starts a Session on a PC. A Session ID is enough to name a Session on any PC.';
+  'The user can run the Harness on more than one PC, and the Sessions of all his PCs work together. When he speaks of another PC, of his laptop, or of another Session or agent, use these tools: list_devices shows his PCs and what works there, find_sessions and read_session find and read a Session on each PC, send_prompt gives the agent of another Session an instruction and brings its last reply back by itself, and new_session starts a Session on a PC. run_as_admin with a sessionId runs a command with administrator rights on another PC, while the user has Admin mode on in both Sessions. A Session ID is enough to name a Session on any PC.';
 
 export function harnessServer(deps: AgentToolDeps, caller: string): McpSdkServerConfigWithInstance {
   return createSdkMcpServer({ name: harnessServerName, version: '1.0.0', instructions: harnessInstructions, tools: agentTools(deps, caller) });

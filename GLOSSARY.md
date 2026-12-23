@@ -401,7 +401,7 @@ A switch of a Session. While it is on and the Session is idle for the idle time,
 _Avoid_: auto-continue, watchdog, keep-alive
 
 **Admin mode**:
-A switch of a Session, also in the New Session form that starts it. While it is on, the agent of the Session can run commands with administrator rights and press dialogs, through a helper that the user approved one time in the question of Windows.
+A switch of a Session, also in the New Session form that starts it. While it is on, the agent of the Session can run commands with administrator rights and press dialogs, through a helper that the user approved one time in the question of Windows. An agent on another PC can run such commands here too, while its own Session has the mode on.
 _Avoid_: elevated mode, sudo mode, UAC bypass
 
 **Harness plugin**:

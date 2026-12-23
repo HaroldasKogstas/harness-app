@@ -2,17 +2,19 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { ContentBlock, SessionModel, TranscriptLine } from '@harness/extension-api';
 import type { SessionView } from '@harness/protocol';
-import { agentPrompt, agentRowText, modeClass, readAgentMessage, type AgentMessage, type AgentSender } from '@harness/protocol/agent-message';
+import { agentPrompt, agentRowText, modeClass, plainName, readAgentMessage, senderName, type AgentMessage, type AgentSender } from '@harness/protocol/agent-message';
 import { PeerSessionId, type AgentCaller } from '@harness/protocol/devices';
 import { isPingContent } from '@harness/protocol/keep-warm';
 import { effortLevels, permissionModes, type LaunchOptions } from '@harness/protocol/launch';
-import type { ListedSession, SessionState } from '@harness/protocol/sessions';
+import type { AdminView, ListedSession, SessionState } from '@harness/protocol/sessions';
+import type { AdminMode } from './admin.ts';
+import { awayInputs, createAwayJobs, type AwayFact } from './admin-away.ts';
 import { readFolderMode } from './engine-defaults.ts';
 import { isWider, moveAnswer, startedText, timeText, type FindInput, type NewSessionInput, type StartCaller, type Started } from './agent-tools.ts';
 
 export type Caller = AgentSender & { fromTool: boolean };
 
-export type AgentAnswer = { text: string; error: boolean };
+export type AgentAnswer = { text: string; error: boolean; lost?: true };
 
 export type AgentCall = { tool: string; input?: unknown; caller: AgentCaller; deviceId: string };
 
@@ -48,6 +50,7 @@ export const agentInputs = {
   keep_going: z.object({ action: z.enum(['on', 'off', 'status']), sessionId: PeerSessionId }),
   move_session: z.object({ target: Folder, sessionId: PeerSessionId }),
   budget: z.object({ action: z.literal('status'), sessionId: PeerSessionId }),
+  ...awayInputs,
 };
 
 export const TurnFact = z.object({
@@ -80,7 +83,9 @@ export type DeskOptions = {
   engine(sessionId: string): LiveEngine | undefined;
   state(sessionId: string): SessionState;
   launch(sessionId: string): Pick<LaunchOptions, 'cwd' | 'model' | 'effort' | 'permissionMode'>;
-  adminOn(sessionId: string): boolean;
+  adminViews(): { [sessionId: string]: AdminView };
+  runAsAdmin: AdminMode['run'];
+  notice(sessionId: string, text: string): void;
   deleted(sessionId: string): boolean;
   queue(sessionId: string): readonly { uuid: string }[];
   read(file: string): Promise<SessionModel>;
@@ -207,6 +212,8 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
   const gate = promptGate(options.db, options.now);
   const knows = (sessionId: string): boolean => (options.sessions.get(sessionId) !== undefined || options.engine(sessionId) !== undefined) && !options.deleted(sessionId);
   const turnedAway = new Map<string, { bar: Bar; mode: string }>();
+  const jobs = createAwayJobs(options.runAsAdmin);
+  const adminOf = (sessionId: string): AdminView['state'] | undefined => options.adminViews()[sessionId]?.state;
   const modeOf = (sessionId: string): string => {
     const engine = options.engine(sessionId);
     const live = engine === undefined || engine.view().state === 'stopped' ? undefined : engine.nextMode();
@@ -215,7 +222,7 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
     return permissionMode ?? readFolderMode(cwd) ?? 'default';
   };
   const barOf = (sessionId: string, caller: Pick<AgentSender, 'mode' | 'admin'>): Bar | null => {
-    if (options.adminOn(sessionId) && caller.admin !== true) return 'admin';
+    if (['on', 'asking'].includes(adminOf(sessionId) ?? '') && caller.admin !== true) return 'admin';
     const mode = modeOf(sessionId);
     if (modeClass(mode) !== modeClass(caller.mode)) return 'class';
     return isWider(mode, caller.mode) ? 'wider' : null;
@@ -257,6 +264,7 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
       `Folder: ${launch.cwd}`,
       `Model: ${launch.model ?? 'the default'}${launch.effort === null ? '' : `, effort ${launch.effort}`}`,
       `Permission mode: ${modeOf(sessionId)}`,
+      ...(adminOf(sessionId) === 'on' ? ['Admin mode: on'] : []),
       ...(queued === 0 ? [] : [`Queue: ${queued} ${queued === 1 ? 'Prompt waits' : 'Prompts wait'}`]),
       `Link: harness://session/${sessionId}`,
     ];
@@ -327,6 +335,20 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
     throw new Error(`${options.own().name} refused the input of ${tool}: ${parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`);
   };
 
+  function adminRefusal(sessionId: string, caller: Caller): string | null {
+    const own = options.own().name;
+    if (caller.admin !== true) return `Admin mode is not on for the Session that calls, so it runs no command on ${own}.`;
+    if (adminOf(sessionId) === 'on') return null;
+    const others = Object.keys(options.adminViews()).filter((id) => adminOf(id) === 'on' && knows(id));
+    return `Admin mode is not on for the Session "${nameOf(sessionId) ?? sessionId}" on ${own}, so no command runs there. ${others.length === 0 ? '' : `It is on there for: ${others.map((id) => `"${nameOf(id) ?? 'no name yet'}" (${id})`).join(', ')}. `}Only the user can turn it on, on ${own} itself, with the shield button in the Prompt row. Tell him.`;
+  }
+
+  function runAway({ id, ...input }: z.infer<typeof awayInputs.run_as_admin>, caller: Caller): Promise<AwayFact> {
+    options.notice(input.sessionId, `The agent of "${senderName(caller)}" on ${plainName(caller.deviceName)} runs a command with administrator rights on this PC. Admin mode off stops it. Settings > Admin mode has the log.`);
+    const { cwd = options.launch(input.sessionId).cwd, ...rest } = input;
+    return jobs.start(id, { ...rest, cwd }, caller);
+  }
+
   async function run(tool: string, input: unknown, caller: Caller): Promise<AgentAnswer> {
     if (tool === 'find_sessions') return ok(await find(parsedFor(tool, agentInputs.find_sessions, input), caller));
     if (tool === 'read_session') return read(parsedFor(tool, agentInputs.read_session, input));
@@ -340,6 +362,16 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
       return 'refused' in started ? no(started.refused) : ok(startedText(started, options.transcriptOf(started.folder, started.sessionId), options.own().name));
     }
     const missing = (sessionId: string): AgentAnswer | null => (knows(sessionId) ? null : no(unknown(sessionId)));
+    if (tool === 'run_as_admin') {
+      const given = parsedFor(tool, agentInputs.run_as_admin, input);
+      const refused = adminRefusal(given.sessionId, caller);
+      return missing(given.sessionId) ?? (refused === null ? ok(JSON.stringify(await runAway(given, caller))) : no(refused));
+    }
+    if (tool === 'admin_result') return ok(JSON.stringify(await jobs.result(parsedFor(tool, agentInputs.admin_result, input).id, caller.device)));
+    if (tool === 'admin_stop') {
+      jobs.stop(parsedFor(tool, agentInputs.admin_stop, input).id, caller.device);
+      return ok('');
+    }
     if (tool === 'move_session') {
       const given = parsedFor(tool, agentInputs.move_session, input);
       return missing(given.sessionId) ?? ok(moveAnswer(options.move(given.sessionId, given.target), false));

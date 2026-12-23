@@ -179,7 +179,9 @@ export const agentToolAccess: Record<string, Access> = {
   keep_going: 'control',
   move_session: 'control',
   budget: 'control',
-  run_as_admin: 'never',
+  run_as_admin: 'terminal',
+  admin_result: 'terminal',
+  admin_stop: 'terminal',
   screen_prompts: 'never',
   press_prompt: 'never',
 };

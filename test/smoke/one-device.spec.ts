@@ -8,6 +8,7 @@ import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const buildA = '0a000000-0000-4000-8000-000000000001';
 const menuA = '0a000000-0000-4000-8000-000000000002';
+const plainA = '0a000000-0000-4000-8000-000000000003';
 const notesB = '0b000000-0000-4000-8000-000000000001';
 
 function writeSession(instance: TestInstance, sessionId: string, folder: string, text: string, time: string): void {
@@ -23,7 +24,22 @@ function endTurn(instance: TestInstance, sessionId: string, folder: string, text
   fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
 }
 
-const fakeBin = { HARNESS_RECYCLE_BIN_HELPER: path.join(repo, 'tools', 'fake-recycle-bin.ts') };
+const fakeBin = { HARNESS_RECYCLE_BIN_HELPER: path.join(repo, 'tools', 'fake-recycle-bin.ts'), HARNESS_TEST_ADMIN: 'serve' };
+
+function writeToolRun(instance: TestInstance, calls: ReadonlyArray<{ id: string; tool: string; input: Record<string, unknown> }>): void {
+  const lines = fs.readFileSync(path.join(repo, 'test', 'fixtures', 'runs', 'hello.jsonl'), 'utf8').split('\n').filter((line) => line.trim() !== '');
+  const at = lines.findIndex((line) => line.includes('"type":"stream_event"'));
+  const asked = calls.flatMap(({ id, tool, input }) => [
+    { dir: 'out', line: { type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'harness', message: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: input } } } } },
+    { dir: 'in', line: { type: 'control_response' } },
+  ]);
+  fs.writeFileSync(path.join(instance.claudeDir, 'fake-engine-run.jsonl'), `${[...lines.slice(0, at), ...asked.map((record) => JSON.stringify(record)), ...lines.slice(at)].join('\n')}\n`);
+}
+
+function toolAnswer(instance: TestInstance, id: string): string {
+  const file = path.join(instance.claudeDir, 'fake-engine-input.jsonl');
+  return fs.existsSync(file) ? (fs.readFileSync(file, 'utf8').split('\n').find((line) => line.includes('"type":"control_response"') && line.includes(`"request_id":"${id}"`)) ?? '') : '';
+}
 
 const row = (page: Page, key: string): Locator => page.getByTestId('sidebar-list').locator(`[data-session="${key}"]`);
 
@@ -35,15 +51,17 @@ async function linkOn(page: Page): Promise<string> {
   return (await origin.textContent()) ?? '';
 }
 
-function windowOf(instance: TestInstance): { messages: ServerMessage[]; peer(device: string, message: ClientMessage): void; fromPeer(): ServerMessage[]; close(): void } {
+function windowOf(instance: TestInstance): { messages: ServerMessage[]; send(message: ClientMessage): void; peer(device: string, message: ClientMessage): void; fromPeer(): ServerMessage[]; close(): void } {
   const origin = `127.0.0.1:${instance.port}`;
   const socket = new NodeSocket(`ws://${origin}/ws`, { headers: { Host: origin, Origin: `http://${origin}`, Cookie: `harness_token=${instance.token()}` } });
   const messages: ServerMessage[] = [];
   const ready = new Promise<void>((resolve) => socket.once('open', () => resolve()));
   socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage));
+  const send = (message: ClientMessage): void => void ready.then(() => socket.send(JSON.stringify(message)));
   return {
     messages,
-    peer: (device, message) => void ready.then(() => socket.send(JSON.stringify({ type: 'peer-send', device, message }))),
+    send,
+    peer: (device, message) => send({ type: 'peer-send', device, message }),
     fromPeer: () => messages.flatMap((message) => (message.type === 'peer-message' ? [message.message] : [])),
     close: () => socket.close(),
   };
@@ -167,6 +185,31 @@ test('two PCs work as one', async () => {
       await dialog.getByRole('button', { name: 'Delete' }).click();
       await expect(onB(menuA)).toHaveCount(0, { timeout: 15000 });
       await expect(row(pageA, menuA)).toHaveCount(0, { timeout: 15000 });
+    });
+
+    await test.step('an agent of B runs a command with administrator rights on A only while Admin mode is on in both Sessions, and the log of A names who asked', async () => {
+      const onA = windowOf(a);
+      const client = socketB.current as ReturnType<typeof windowOf>;
+      const stateOf = (from: typeof client, sessionId: string): string | undefined => from.messages.findLast((message) => message.type === 'admin-mode')?.sessions[sessionId]?.state;
+      writeSession(a, plainA, game, 'Draw the map', '2026-10-04T10:00:00.000Z');
+      await expect(onB(plainA)).toBeVisible({ timeout: 20000 });
+      fs.writeFileSync(path.join(b.claudeDir, '.claude.json'), JSON.stringify({ projects: { [notes.replaceAll('\\', '/')]: { hasTrustDialogAccepted: true } } }));
+      const step = { command: 'Write-Output ("made" + "-up step")', reason: 'A made-up step.', timeoutSeconds: 60 };
+      writeToolRun(b, [{ id: 'off', tool: 'run_as_admin', input: { ...step, sessionId: plainA } }, { id: 'on', tool: 'run_as_admin', input: { ...step, sessionId: buildA } }]);
+      onA.send({ type: 'admin-mode', sessionId: buildA, on: true });
+      client.send({ type: 'admin-mode', sessionId: notesB, on: true });
+      await expect.poll(() => [stateOf(onA, buildA), stateOf(client, notesB)], { timeout: 30000 }).toEqual(['on', 'on']);
+      client.send({ type: 'session-send', id: 1, sessionId: notesB, text: 'Do the step on the other PC' });
+      await expect.poll(() => toolAnswer(b, 'on'), { timeout: 60000 }).toContain('made-up step');
+      expect(toolAnswer(b, 'on')).toContain('Exit code 0');
+      expect(toolAnswer(b, 'on')).toContain('(This command ran on desk-pc.)');
+      expect(toolAnswer(b, 'off')).toContain('no command runs there');
+      expect(toolAnswer(b, 'off')).toContain(buildA);
+      const logs = path.join(a.dataDir, 'logs');
+      const log = fs.readdirSync(logs).filter((name) => name.startsWith('admin-')).map((name) => fs.readFileSync(path.join(logs, name), 'utf8')).join('');
+      expect(log).toMatch(/Asked by the agent of the Session "[^"]+" \([0-9a-f-]+\) on travel-laptop/);
+      expect(log.match(/powershell> /g)).toHaveLength(1);
+      onA.close();
     });
 
     await test.step('a new Prompt template on A shows on B next to the own templates of B, also after B was off, and a change of the view stays on A', async () => {

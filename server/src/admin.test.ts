@@ -335,7 +335,7 @@ test('screen_prompts reads the dialogs of the desktop and press_prompt presses o
 
 test('with the mode off, each tool says that only the user can turn it on', async () => {
   const { mode } = open();
-  const tools = adminTools({ run: mode.run, ask: mode.ask, folderOf: () => dir }, 'demo');
+  const tools = adminTools({ run: mode.run, ask: mode.ask, folderOf: () => dir, away: async () => null }, 'demo');
   const call = async (name: string, input: object): Promise<string> => {
     const answer = await tools.find((item) => item.name === name)?.handler(input as never, {});
     return answer?.content[0]?.type === 'text' ? answer.content[0].text : '';

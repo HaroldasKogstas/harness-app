@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { z } from 'zod';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import { agentAnswer, agentNotice, agentReplyLimit, modeClass, senderName, sessionIdOf } from '@harness/protocol/agent-message';
 import { agentsWindow, type PeerSession } from '@harness/protocol/devices';
 import { folderKey, projectsOf } from '@harness/protocol/project-join';
 import { showsRunning, type ListedSession, type SessionState } from '@harness/protocol/sessions';
 import { bars, barText, gateText, promptGate, sentence, TurnFact, type AgentAnswer, type AgentDesk, type Caller, type SwitchInput } from './agent-desk.ts';
+import { AwayFact, awayTimes, pause } from './admin-away.ts';
+import type { AwayRun } from './admin-tools.ts';
 import { startedText, type FindInput, type NewSessionInput, type Started } from './agent-tools.ts';
 import type { Channel, Channels } from './devices/channel.ts';
 
@@ -58,6 +61,7 @@ export type AgentReach = {
   send(input: { sessionId: string; prompt: string; notify?: boolean }, caller: string): Promise<AgentAnswer>;
   start(input: StartInput, caller: string): Promise<AgentAnswer>;
   there(tool: 'keep_warm' | 'keep_going' | 'move_session' | 'budget', input: { sessionId: string } & Partial<SwitchInput> & { target?: string }, caller: string): Promise<AgentAnswer> | null;
+  runAsAdmin(input: AwayRun, caller: string, signal?: AbortSignal): Promise<AgentAnswer | null>;
   deviceOf(sessionId: string): string | null;
   nameOf(value: string): string | null;
   hit(sessionId: string, uuid: string | undefined): RemoteHit | null;
@@ -69,6 +73,14 @@ type Outcome = TurnFact | { off: string };
 type Wait = { id: string; caller: string; target: string; device: string | null; name: string | null; prompt: string };
 
 const ok = (text: string): AgentAnswer => ({ text, error: false });
+
+function factFrom<T>(schema: z.ZodType<T>, text: string): T | undefined {
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+}
 
 const no = (text: string): AgentAnswer => ({ text, error: true });
 
@@ -138,13 +150,13 @@ export function createAgentCalls(channels: Pick<Channels, 'open'>, limitMs = cal
           stopStates();
           resolve(answer);
         };
-        const timer = setTimeout(() => end(no('The other PC did not answer in time. It may still have done this, so look there before you try again.')), limitMs);
+        const timer = setTimeout(() => end({ ...no('The other PC did not answer in time. It may still have done this, so look there before you try again.'), lost: true }), limitMs);
         const stopMessages = channel.subscribe((message: ServerMessage) => {
-          if (message.type === 'agent-call-result' && message.id === id) end(typeof message.text === 'string' ? { text: message.text.slice(0, answerLimit), error: message.error !== false } : no('The other PC gave an answer that this Harness does not understand.'));
+          if (message.type === 'agent-call-result' && message.id === id) end(typeof message.text === 'string' ? { text: message.text.slice(0, answerLimit), error: message.error !== false, ...(channel.state() === 'failed' ? { lost: true as const } : {}) } : no('The other PC gave an answer that this Harness does not understand.'));
           else if (message.type === 'remote-refused' && message.id === id) end(no(message.text));
         });
         const stopStates = channel.onState((state, error) => {
-          if (state === 'failed') end(no(error ?? 'The connection to the other PC failed.'));
+          if (state === 'failed') end({ ...no(error ?? 'The connection to the other PC failed.'), lost: true });
         });
         const message: ClientMessage = { type: 'agent-call', id, tool, input, caller: { sessionId: caller.sessionId, name: caller.name?.slice(0, 500) ?? null, device: caller.deviceName, mode: caller.mode, admin: caller.admin, fromTool: caller.fromTool } };
         channel.send(message);
@@ -195,7 +207,7 @@ export function createAgentReach(options: ReachOptions): AgentReach {
     const refused = reachRefusal(pc, options.on());
     if (refused !== null) return no(refused);
     const answer = await options.call(pc.deviceId, tool, input, caller);
-    return answer.error && !answer.text.includes(pc.name) ? no(`${pc.name}: ${answer.text}`) : answer;
+    return answer.error && !answer.text.includes(pc.name) ? { ...answer, text: `${pc.name}: ${answer.text}` } : answer;
   }
 
   function devices(): string {
@@ -272,6 +284,37 @@ export function createAgentReach(options: ReachOptions): AgentReach {
     return ok(`${answer.text}\n${backText}`);
   }
 
+  async function runAsAdmin({ sessionId: named, ...input }: AwayRun, callerId: string, signal?: AbortSignal): Promise<AgentAnswer | null> {
+    const sessionId = sessionIdOf(named);
+    const place = placeOf(sessionId);
+    if (place === 'own') return null;
+    if (place === null) return no(unknownText(sessionId));
+    const on = (): boolean => options.factsOf(callerId).admin;
+    if (!on()) return no(`Admin mode is not on for this Session, so it runs no command on ${place.name}. Only the user can turn it on, with the shield button in the Prompt row.`);
+    const id = randomUUID();
+    const until = now() + input.seconds * 1000 + awayTimes.spare;
+    const ask = (tool: string, more: object = {}): Promise<AgentAnswer> => there(place, tool, { id, ...more }, callerOf(callerId));
+    const stop = (): void => void ask('admin_stop');
+    const check = `The command can have an effect on ${place.name}: check it before you try again.`;
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      const first = await ask('run_as_admin', { ...input, sessionId });
+      if (first.error && first.lost !== true) return first;
+      for (let answer = first; ; answer = await ask('admin_result')) {
+        const fact = answer.error ? null : factFrom(AwayFact, answer.text);
+        if (fact?.state === 'done') return { text: `${fact.text}\n\n(This command ran on ${place.name}.)`, error: fact.error };
+        if (fact === undefined || fact?.state === 'unknown') return no(`${place.name} has no result of this command: it did not start, or the Harness there restarted. ${check}`);
+        if (signal?.aborted === true || !on() || now() > until || (answer.error && answer.lost !== true)) {
+          stop();
+          return no(`The wait for ${place.name} ended${answer.error ? `: ${sentence(answer.text)}` : '.'} The Harness told it to stop the command. ${check}`);
+        }
+        if (fact === null) await pause(awayTimes.again);
+      }
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+  }
+
   const homesOf = (folder: string): PeerPc[] => {
     const name = folder.trim().toLowerCase();
     return options.peers().filter((pc) => reachRefusal(pc, options.on()) === null && pc.sessions.some(({ project }) => project.gone !== true && (project.name.toLowerCase() === name || folderKey(project.path) === folderKey(folder.trim()))));
@@ -328,11 +371,7 @@ export function createAgentReach(options: ReachOptions): AgentReach {
     asked.set(wait.id, { state: seen, at: now() });
     const answer = await options.call(pc.deviceId, 'turn_state', { sessionId: wait.target, id: wait.prompt }, callerOf(wait.caller));
     if (answer.error) return { off: answer.text };
-    try {
-      return TurnFact.parse(JSON.parse(answer.text));
-    } catch {
-      return { off: `${pc.name} gave an answer that this Harness does not understand.` };
-    }
+    return factFrom(TurnFact, answer.text) ?? { off: `${pc.name} gave an answer that this Harness does not understand.` };
   }
 
   function settled(wait: Wait, fact: Outcome): Outcome | null {
@@ -382,6 +421,7 @@ export function createAgentReach(options: ReachOptions): AgentReach {
     read,
     send,
     start,
+    runAsAdmin,
     there(tool, input, callerId) {
       const place = placeOf(input.sessionId);
       return place === null || place === 'own' ? null : there(place, tool, input, callerOf(callerId));

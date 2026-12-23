@@ -348,7 +348,8 @@ The home PC sends a channel no snapshot and no broadcast. It sends only the answ
 An agent of this PC uses the Sessions of another PC with `agent-call {id, tool, input, caller}`, and it gets `agent-call-result {id, text, error}`. The tools and their rules are in [Agents on each PC](agents-on-devices.md).
 
 - **Only over a channel:** a remote window that sends `agent-call` is refused.
-- **Two shares:** the call needs `agents` and the share of its tool in `agentToolAccess`: `search` for `find_sessions`, `read_session`, and the internal `turn_state`, and `control` for a tool that changes something. The Admin tools are `never`. A tool with no row is refused.
+- **Two shares:** the call needs `agents` and the share of its tool in `agentToolAccess`: `search` for `find_sessions`, `read_session`, and the internal `turn_state`, and `control` for a tool that changes something. `run_as_admin` needs `terminal`, and so do its internal `admin_result` and `admin_stop` ([Administrator commands on another PC](agents-on-devices.md#administrator-commands-on-another-pc)). `screen_prompts` and `press_prompt` are `never`. A tool with no row is refused.
+- **Only a PC:** the home PC refuses each call of a phone, also when the phone has the share `agents`.
 - **Who asks:** the home PC takes the Device from the remote session, never from the call. The name in `caller` is only a label.
 - **The switch on this PC:** "Agents on this PC can use my other PCs" (`devices.agentsReach`, on by default) in Settings > Devices.
 

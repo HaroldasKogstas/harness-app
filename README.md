@@ -181,6 +181,7 @@ How access works:
 - The share Control gives full access to the PC: an agent that gets a Prompt can read each file and run each command. Give it only to your own Devices.
 - A command for a Session of another PC passes the same checks there as a remote Tab: the signature, the shares, and the paths.
 - The share Agents lets the agents of another PC reach the Sessions here. A message of an agent is never your approval, and an agent gets no wider rights through another Session: a Prompt to a Session with a wider permission mode is refused, and only a Session with Admin mode can send a Prompt to another Session with Admin mode.
+- An agent on another PC can run a command with administrator rights here only while you have Admin mode on in its Session and in a Session here, and while this PC shares Agents and Terminal with that PC. This PC checks both itself, and its log names each command and who asked.
 - The phone app locks with your fingerprint or your screen lock.
 - The phone opens no port for its files. It asks its paired PCs for work, checks the signature of each answer, and allows only paths in its shared storage. You turn it on for each PC in the menu of the app.
 - To remove a Device, click Remove on its card on the Devices page. Its access ends at once. Turn off the Device link to close all access.
