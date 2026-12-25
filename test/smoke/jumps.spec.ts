@@ -49,7 +49,7 @@ test('open a Session at a target: a search hit fills the Find bar, a side path h
     await open({ kind: 'message', uuid: 'r1' });
     await expect(chat.getByText('The cache test races the clock.')).toBeInViewport();
     await open({ kind: 'prompt', uuid: 'p1' });
-    await expect(chat.getByText('Why is the cache test flaky?')).toBeInViewport();
+    await expect(chat.getByTestId('prompt-text').getByText('Why is the cache test flaky?')).toBeInViewport();
     await open({ kind: 'turn', uuid: 'p3' });
     await expect(chat.getByText('There are two cache tests.')).toBeInViewport();
     await open({ kind: 'tool', toolUseId: 'toolu_13' });

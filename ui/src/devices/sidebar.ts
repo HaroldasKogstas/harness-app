@@ -1,11 +1,12 @@
-import { origins, type KeepGoingView, type ListedSession, type MarksView, type Origin, type SessionLink, type SessionMarks, type SessionState } from '@harness/protocol/sessions';
+import { origins, type AdminView, type KeepGoingView, type ListedSession, type MarksView, type Origin, type SessionLink, type SessionMarks, type SessionState } from '@harness/protocol/sessions';
+import { compareVersions } from '@harness/protocol/versions';
 import type { KeepWarmView } from '@harness/protocol/keep-warm';
 import { compareTextLoose } from '@harness/protocol/list-sort';
 import { joinProjects, peerProjectKey, projectsOf, type OwnProject, type PeerProject, type ProjectHome, type ProjectJoin } from '@harness/protocol/project-join';
 import type { DevicesState } from './state.ts';
 import type { PeerSession } from '@harness/protocol/devices';
 
-export type RowDevice = { id: string; name: string; icon: string; color: string; kind: string; online: boolean; self: boolean; controls?: boolean; terminals?: boolean; older?: boolean };
+export type RowDevice = { id: string; name: string; icon: string; color: string; kind: string; online: boolean; self: boolean; controls?: boolean; terminals?: boolean; admin?: boolean; older?: boolean; mutes?: boolean };
 
 export type PeerPlace = { device: RowDevice; path: string; name: string; newest: number; gone: boolean };
 
@@ -14,6 +15,8 @@ export type SidebarDevices = { self: RowDevice; others: readonly RowDevice[]; of
 export type ProjectHomes = ReadonlyMap<string, ProjectHome>;
 
 const peerPrefix = 'peer:';
+
+const firstMuteVersion = '0.12.0';
 
 export const peerKey = (device: string, sessionId: string): string => `${peerPrefix}${device}:${sessionId}`;
 
@@ -43,6 +46,7 @@ export function peerListed(device: RowDevice, session: PeerSession, home: Projec
     lastActivity: session.lastActivity,
     length: session.length,
     link: linkOf(device.id, session.link),
+    ...(session.startedBy === undefined ? {} : { startedBy: session.startedBy }),
   };
 }
 
@@ -52,6 +56,7 @@ export type PeerPart = {
   marks: Readonly<Record<string, SessionMarks>>;
   keepGoing: Readonly<Record<string, KeepGoingView>>;
   keepWarm: Readonly<Record<string, KeepWarmView>>;
+  admin: Readonly<Record<string, AdminView>>;
   devices: SidebarDevices | undefined;
 };
 
@@ -85,11 +90,11 @@ export function homesOf(peers: readonly PeerProject[], own: readonly OwnProject[
 
 export function peerPart(devices: DevicesState, scope: 'all' | 'this', homes: ProjectHomes = new Map(), older: ReadonlySet<string> = olderDevices(devices)): PeerPart {
   const view = devices.view;
-  if (view === null) return { sessions: [], states: {}, marks: {}, keepGoing: {}, keepWarm: {}, devices: undefined };
+  if (view === null) return { sessions: [], states: {}, marks: {}, keepGoing: {}, keepWarm: {}, admin: {}, devices: undefined };
   const self: RowDevice = { id: view.self.deviceId, name: view.self.name, icon: view.self.icon, color: view.self.color, kind: view.self.kind, online: true, self: true };
   const others = view.devices
     .filter((device) => device.state === 'trusted' && device.kind === 'pc')
-    .map((device): RowDevice => ({ id: device.deviceId, name: device.name, icon: device.icon, color: device.color, kind: device.kind, online: devices.peers[device.deviceId]?.online ?? device.online, self: false, ...(device.controls === false ? { controls: false } : {}), ...(device.terminals === false ? { terminals: false } : {}), ...(older.has(device.deviceId) ? { older: true } : {}) }))
+    .map((device): RowDevice => ({ id: device.deviceId, name: device.name, icon: device.icon, color: device.color, kind: device.kind, online: devices.peers[device.deviceId]?.online ?? device.online, self: false, ...(device.controls === false ? { controls: false } : {}), ...(device.terminals === false ? { terminals: false } : {}), ...(device.admin === true ? { admin: true } : {}), ...(older.has(device.deviceId) ? { older: true } : {}), ...(device.version != null && compareVersions(device.version, firstMuteVersion) < 0 ? { mutes: false } : {}) }))
     .sort((a, b) => compareTextLoose(a.name, b.name) || (a.id < b.id ? -1 : 1));
   const byKey = new Map<string, PeerPlace>();
   const places = new Map<string, Map<string, PeerPlace>>();
@@ -98,6 +103,7 @@ export function peerPart(devices: DevicesState, scope: 'all' | 'this', homes: Pr
   const marks: Record<string, SessionMarks> = {};
   const keepGoing: Record<string, KeepGoingView> = {};
   const keepWarm: Record<string, KeepWarmView> = {};
+  const admin: Record<string, AdminView> = {};
   const shown = new Set(scope === 'all' ? shownPeers(devices) : []);
   if (shown.size > 0)
     for (const device of others) {
@@ -116,18 +122,19 @@ export function peerPart(devices: DevicesState, scope: 'all' | 'this', homes: Pr
         sessions.push(listed);
         const state = peer.states[session.sessionId];
         if (device.online && state !== undefined) states[listed.sessionId] = state;
-        const { pinned = false, unimportant = false, archived = false } = session.marks ?? {};
-        if (pinned || unimportant || archived) marks[listed.sessionId] = { pinned, unimportant, archived };
+        const { pinned = false, unimportant = false, archived = false, muted = false } = session.marks ?? {};
+        if (pinned || unimportant || archived || muted) marks[listed.sessionId] = { pinned, unimportant, archived, ...(muted ? { muted } : {}) };
         if (session.keepGoing !== undefined) keepGoing[listed.sessionId] = session.keepGoing;
         if (session.keepWarm !== undefined) keepWarm[listed.sessionId] = session.keepWarm;
+        if (session.admin !== undefined && device.admin === true) admin[listed.sessionId] = session.admin;
       }
     }
   const lists = new Map([...places].map(([project, found]): [string, PeerPlace[]] => [project, [...found.values()].sort((a, b) => others.indexOf(a.device) - others.indexOf(b.device) || compareTextLoose(a.path, b.path))]));
   const away = new Set([...homes.values()].flatMap((home) => (home.own ? [] : [home.path])));
-  return { sessions, states, marks, keepGoing, keepWarm, devices: { self, others, of: (sessionId) => byKey.get(sessionId)?.device ?? null, placeOf: (sessionId) => byKey.get(sessionId) ?? null, places: (project) => lists.get(project) ?? noPlaces, away: (project) => away.has(project) } };
+  return { sessions, states, marks, keepGoing, keepWarm, admin, devices: { self, others, of: (sessionId) => byKey.get(sessionId)?.device ?? null, placeOf: (sessionId) => byKey.get(sessionId) ?? null, places: (project) => lists.get(project) ?? noPlaces, away: (project) => away.has(project) } };
 }
 
-export type KnownSessions = { sessions: ReadonlyMap<string, ListedSession>; states: Readonly<Record<string, SessionState>>; marks: MarksView; keepGoing: Readonly<Record<string, KeepGoingView>>; keepWarm: Readonly<Record<string, KeepWarmView>> };
+export type KnownSessions = { sessions: ReadonlyMap<string, ListedSession>; states: Readonly<Record<string, SessionState>>; marks: MarksView; keepGoing: Readonly<Record<string, KeepGoingView>>; keepWarm: Readonly<Record<string, KeepWarmView>>; admin: Readonly<Record<string, AdminView>> };
 
 export function withPeers(own: KnownSessions, peers: PeerPart): KnownSessions {
   if (peers.sessions.length === 0) return own;
@@ -141,6 +148,7 @@ export function withPeers(own: KnownSessions, peers: PeerPart): KnownSessions {
     marks: { ...own.marks, sessions: { ...own.marks.sessions, ...Object.fromEntries(placed) } },
     keepGoing: { ...own.keepGoing, ...peers.keepGoing },
     keepWarm: { ...own.keepWarm, ...peers.keepWarm },
+    admin: { ...own.admin, ...peers.admin },
   };
 }
 

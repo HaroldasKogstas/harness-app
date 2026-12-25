@@ -11,7 +11,7 @@ export function upgraded<T extends Choices>(choices: T): T {
   return { ...choices, sort: choices.sort === 'activity' && !choices.reversed ? 'match' : choices.sort, ranked: true, best: true };
 }
 
-export const PageState = Choices.extend({ main: z.string(), name: z.string(), scroll: z.number(), parts: z.number().int().min(1), agent: z.boolean().optional(), ask: z.string().optional() });
+export const PageState = Choices.extend({ main: z.string(), name: z.string(), scroll: z.number(), parts: z.number().int().min(1), row: z.string().max(100).optional(), agent: z.boolean().optional(), ask: z.string().optional() });
 
 export type PageState = z.infer<typeof PageState>;
 
@@ -55,7 +55,7 @@ export const shared = defineShared({
     agent: { scope: 'all', schema: AgentSearchRunSchema },
   },
   actions: {
-    list: { input: SearchListRequestSchema, output: List },
+    list: { input: SearchListRequestSchema, output: List, read: true },
     device: { input: z.object({ device: z.string().max(100), request: SearchListRequestSchema }), output: DeviceAnswer },
     remember: { input: Choices, output: z.object({}) },
     agentFind: { input: z.object({ prompt: z.string().trim().min(1) }), output: z.object({}) },

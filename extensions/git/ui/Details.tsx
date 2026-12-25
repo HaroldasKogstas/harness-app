@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { MenuEntry, z } from '@harness/extension-api';
 import type { CommitDetails, PageState } from '../shared.ts';
-import type { RegionProps } from './Page.tsx';
+import type { GitUi, RegionProps } from './Page.tsx';
 import { authorMarks, showCommit } from './CommitList.tsx';
 import { laneBg } from './Graph.tsx';
 import { AvatarPicture } from './github/Picture.tsx';
 import { RefChip, refChips } from './refLabels.tsx';
 import { selectInTree, FileTree } from './FileTree.tsx';
-import { Split, type Pane } from './Split.tsx';
+import { Split, useTall, type Pane } from './Split.tsx';
+import { keepIn } from './kept.ts';
 import { comparedSha, copyPatch, stopCompare, useCompared } from './patch/actions.tsx';
 import { lineHistoryMenu } from './history/actions.tsx';
 import { commitFileMenu, folderMenu as folderEntries } from './changes/file-menu.ts';
-import { DiffTitle, DiffToolbar, errorText, FileDiffView, FileList, FilterBox, filtered, fullPath, ModeSwitch, pathMenu, repoPathOf, useDiffOptions, useFindCommand, type Changed, type DiffPlace, type Spec } from './FileList.tsx';
+import { DiffTitle, DiffToolbar, errorText, FileDiffPane, FileList, FilterBox, filtered, fullPath, ModeSwitch, pathMenu, repoPathOf, useDiffOptions, useFindCommand, type Changed, type DiffPlace, type Spec } from './FileList.tsx';
 
 type Details = z.infer<typeof CommitDetails>;
 type Tab = 'commit' | 'changes' | 'tree';
@@ -27,9 +28,9 @@ export function targetOf(page: PageState, head: string | null | undefined, stash
   return sha === null || sha === '' ? null : stashes.some((stash) => stash.sha === sha) ? { kind: 'commit', sha, stash: true } : { kind: 'commit', sha };
 }
 
-const specOf = (target: Target): Spec => (target.kind === 'commit' ? { kind: target.stash === true ? 'stash' : 'commit', sha: target.sha } : target.kind === 'local' ? { kind: 'commit-to-worktree', sha: target.sha } : { kind: 'range', from: target.from, to: target.to });
+export const specOf = (target: Target): Spec => (target.kind === 'commit' ? { kind: target.stash === true ? 'stash' : 'commit', sha: target.sha } : target.kind === 'local' ? { kind: 'commit-to-worktree', sha: target.sha } : { kind: 'range', from: target.from, to: target.to });
 
-const revOf = (target: Target): string => (target.kind === 'range' ? target.to : target.sha);
+export const revOf = (target: Target): string => (target.kind === 'range' ? target.to : target.sha);
 
 export type LargeFile = { spec: Spec; file: Changed };
 
@@ -75,30 +76,33 @@ export function useLargeFile(): LargeFile | null {
   return useSyncExternalStore(subscribeLarge, () => largeFile);
 }
 
-let collapsed = false;
+let collapsed: boolean | null = null;
 const collapseListeners = new Set<() => void>();
 
-export function setDetailsCollapsed(next: boolean): void {
+export function setDetailsCollapsed(api: GitUi, next: boolean): void {
   collapsed = next;
   for (const listener of collapseListeners) listener();
+  api.call('setPane', { key: 'details.hidden', size: next ? 1 : null }).catch(() => {});
 }
 
-export function useDetailsCollapsed(): boolean {
-  return useSyncExternalStore(
+export function useDetailsCollapsed(api: GitUi): boolean {
+  const saved = api.useData('layout')?.panes['details.hidden'] === 1;
+  const now = useSyncExternalStore(
     (listener) => {
       collapseListeners.add(listener);
       return () => collapseListeners.delete(listener);
     },
     () => collapsed,
   );
+  return now ?? saved;
 }
 
-function CollapseButton({ side }: { side: boolean }) {
-  const shut = useDetailsCollapsed();
+function CollapseButton({ api, side }: { api: GitUi; side: boolean }) {
+  const shut = useDetailsCollapsed(api);
   const label = shut ? 'Show the Details pane' : 'Collapse the Details pane';
   const turn = side ? (shut ? 'rotate-90' : '-rotate-90') : shut ? 'rotate-180' : '';
   return (
-    <button type="button" title={label} aria-label={label} aria-expanded={!shut} onClick={() => setDetailsCollapsed(!shut)} className="my-1 flex items-center rounded-[3px] px-2 text-muted hover:bg-hover hover:text-text">
+    <button type="button" title={label} aria-label={label} aria-expanded={!shut} onClick={() => setDetailsCollapsed(api, !shut)} className="my-1 flex items-center rounded-[3px] px-2 text-muted hover:bg-hover hover:text-text">
       <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className={`size-4 ${turn}`}>
         <path d="m4 6 4 4 4-4" />
       </svg>
@@ -114,7 +118,7 @@ export function laneOfName(name: string): number {
   return hash % lanes.length;
 }
 
-export function Avatar({ name, size = 'size-10 text-[15px]' }: { name: string; size?: string }) {
+export function Avatar({ name, size = 'size-10 text-lg' }: { name: string; size?: string }) {
   const initials =
     name
       .split(/\s+/)
@@ -168,8 +172,8 @@ export function MessageText({ text, onCommit }: { text: string; onCommit(sha: st
 function Field({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="contents">
-      <dt className="pt-0.5 text-right text-[10.5px] font-semibold uppercase tracking-wide text-faint">{name}</dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12.5px]">{children}</dd>
+      <dt className="pt-0.5 text-right text-xs font-semibold uppercase tracking-wide text-faint">{name}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-base">{children}</dd>
     </div>
   );
 }
@@ -181,13 +185,13 @@ type Highlight = { color: number | undefined; set(color: number | null): void };
 function colorRow(highlight: Highlight): MenuEntry {
   return {
     id: 'highlight',
-    label: 'Highlight this author in the commit list',
+    label: 'Highlight This Author',
     icons: laneBg.map((fill, color) => ({
       id: `color-${color}`,
       label: highlight.color === color ? `Remove the ${colorNames[color]?.toLowerCase()} highlight` : `Highlight in ${colorNames[color]?.toLowerCase()}`,
       checked: highlight.color === color,
       icon: (
-        <span className={`flex size-4 items-center justify-center rounded-[3px] text-[12px] leading-none font-bold text-on-grad ${fill}`}>{highlight.color === color ? '×' : ''}</span>
+        <span className={`flex size-4 items-center justify-center rounded-[3px] text-sm leading-none font-bold text-on-grad ${fill}`}>{highlight.color === color ? '×' : ''}</span>
       ),
       run: () => highlight.set(highlight.color === color ? null : color),
     })),
@@ -197,11 +201,13 @@ function colorRow(highlight: Highlight): MenuEntry {
 function Person({ api, label, name, email, time, zone, highlight }: { api: RegionProps['api']; label: string; name: string; email: string; time: number; zone: string; highlight: Highlight | null }) {
   return (
     <div className="flex min-w-0 items-start gap-3">
-      <AvatarPicture api={api} email={email} className="size-10">
-        <Avatar name={name} />
-      </AvatarPicture>
+      <span className="flex w-16 flex-none justify-end">
+        <AvatarPicture api={api} email={email} className="size-10">
+          <Avatar name={name} />
+        </AvatarPicture>
+      </span>
       <div className="min-w-0">
-        <p className="text-[10.5px] font-semibold uppercase tracking-wide text-faint">{label}</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-faint">{label}</p>
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <span className="font-semibold text-text">{name}</span>
           <button
@@ -216,14 +222,14 @@ function Person({ api, label, name, email, time, zone, highlight }: { api: Regio
                 groups: [
                   ...(highlight === null ? [] : [[colorRow(highlight)]]),
                   [
-                    { id: 'copy-name', label: 'Copy name', run: () => api.copy(name) },
-                    { id: 'copy-email', label: 'Copy email', run: () => api.copy(email) },
-                    { id: 'copy-both', label: 'Copy name and email', run: () => api.copy(`${name} <${email}>`) },
+                    { id: 'copy-name', label: 'Copy Name', run: () => api.copy(name) },
+                    { id: 'copy-email', label: 'Copy Email', run: () => api.copy(email) },
+                    { id: 'copy-both', label: 'Copy Name and Email', run: () => api.copy(`${name} <${email}>`) },
                   ],
                 ],
               });
             }}
-            className="flex min-w-0 items-center gap-0.5 rounded-[3px] text-[12px] text-muted hover:text-text"
+            className="flex min-w-0 items-center gap-0.5 rounded-[3px] text-sm text-muted hover:text-text"
           >
             <span className="truncate">{email}</span>
             <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="size-3 flex-none">
@@ -231,7 +237,7 @@ function Person({ api, label, name, email, time, zone, highlight }: { api: Regio
             </svg>
           </button>
         </p>
-        <p className="font-mono text-[11.5px] text-muted">{dateInZone(time, zone)}</p>
+        <p className="font-mono text-sm text-muted">{dateInZone(time, zone)}</p>
       </div>
     </div>
   );
@@ -246,12 +252,15 @@ function useFileMenu(region: RegionProps, target: Target, onTree: (file: string)
   return { menu, folderMenu, lineMenu };
 }
 
-const localSpec = (spec: Spec): boolean => spec.kind === 'worktree' || spec.kind === 'index' || spec.kind === 'commit-to-worktree';
+export const localSpec = (spec: Spec): boolean => spec.kind === 'worktree' || spec.kind === 'index' || spec.kind === 'commit-to-worktree';
 
 function useLocalVersion({ api, page }: RegionProps, spec: Spec): number {
   const version = api.useData('status', page.repo)?.version ?? 0;
   return localSpec(spec) ? version : 0;
 }
+
+const filesKept = new Map<string, Changed[]>();
+const detailsKept = new Map<string, Details>();
 
 function useChangedFiles(region: RegionProps, spec: Spec, first?: { files: Changed[]; more: number }) {
   const { api, page } = region;
@@ -260,11 +269,15 @@ function useChangedFiles(region: RegionProps, spec: Spec, first?: { files: Chang
   const key = `${place}${useLocalVersion(region, spec)}`;
   const [state, setState] = useState<{ key: string; files: Changed[] | null; error: string | null }>({ key: '', files: null, error: null });
   const ready = first !== undefined && first.more === 0;
+  const kept = localSpec(spec) ? undefined : filesKept.get(place);
   useEffect(() => {
-    if (ready) return;
+    if (ready || kept !== undefined) return;
     let live = true;
     api.call('changedFiles', { repo, spec, from: 0, count: 1_000_000 }).then(
-      ({ files }) => live && setState({ key, files, error: null }),
+      ({ files }) => {
+        if (!localSpec(spec)) keepIn(filesKept, place, files);
+        if (live) setState({ key, files, error: null });
+      },
       (error: unknown) => live && setState({ key, files: null, error: errorText(error) }),
     );
     return () => {
@@ -272,6 +285,7 @@ function useChangedFiles(region: RegionProps, spec: Spec, first?: { files: Chang
     };
   }, [key, ready]);
   if (ready) return { files: first.files, error: null };
+  if (kept !== undefined) return { files: kept, error: null };
   return state.key.startsWith(place) ? state : { files: null, error: null };
 }
 
@@ -297,7 +311,10 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
     if (sha === null) return;
     let live = true;
     api.call('commitDetails', { repo, sha }).then(
-      (details) => live && setState({ sha, details, error: null }),
+      (details) => {
+        keepIn(detailsKept, `${repo} ${sha}`, details);
+        if (live) setState({ sha, details, error: null });
+      },
       (error: unknown) => live && setState({ sha, details: null, error: errorText(error) }),
     );
     return () => {
@@ -310,11 +327,11 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
     const timer = setTimeout(() => setLate(sha), lateMs);
     return () => clearTimeout(timer);
   }, [repo, sha]);
-  const details = state.sha === sha ? state.details : null;
+  const details = (state.sha === sha ? state.details : null) ?? detailsKept.get(`${repo} ${sha}`) ?? null;
   const spec = specOf(target);
   const listed = useChangedFiles(region, spec, details === null || spec.kind === 'stash' ? undefined : { files: details.files, more: details.moreFiles });
   const version = useLocalVersion(region, spec);
-  if (state.sha === sha && state.error !== null) return <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{state.error}</p>;
+  if (state.sha === sha && state.error !== null) return /bad object|unknown revision|bad revision/i.test(state.error) ? <p className="m-auto p-3 text-center text-base text-faint">This commit is no longer in the Repo</p> : <p role="alert" className="px-3 py-2 text-base text-red">{state.error}</p>;
   if (sha !== null && details === null) return late !== sha && last.current?.repo === repo ? last.current.shown : <api.Wait text="Loading the commit…" className="px-3 py-2" />;
   const files = listed.files;
   const head = (
@@ -335,10 +352,10 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
             )}
             <Field name="SHA">
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <span title={details.sha} className="min-w-0 truncate select-text font-mono text-[12px] text-text">{details.sha}</span>
-                <button type="button" onClick={() => api.copy(details.sha)} className="flex-none rounded-[3px] px-1.5 text-[11.5px] text-muted hover:bg-hover hover:text-text">
+                <span title={details.sha} className="min-w-0 truncate select-text font-mono text-sm text-text">{details.sha}</span>
+                <api.CopyButton text={details.sha} className="flex-none rounded-[3px] px-1.5 text-sm text-muted hover:bg-hover hover:text-text">
                   Copy
-                </button>
+                </api.CopyButton>
               </span>
             </Field>
             <Field name="Parents">
@@ -346,7 +363,7 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
                 <span className="text-faint">None: this is a root commit</span>
               ) : (
                 details.parents.map((parent) => (
-                  <button key={parent.sha} type="button" title={parent.subject} onClick={() => showCommit(region, parent.sha)} className="font-mono text-[12px] text-acc2 hover:underline">
+                  <button key={parent.sha} type="button" title={parent.subject} onClick={() => showCommit(region, parent.sha)} className="font-mono text-sm text-acc2 hover:underline">
                     {parent.sha.slice(0, 7)}
                   </button>
                 ))
@@ -354,28 +371,28 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
             </Field>
           </dl>
           <div className="mt-3 border-t border-line pt-3">
-            <p className="select-text text-[14px] font-semibold text-text">
+            <p className="select-text text-md font-semibold text-text">
               <MessageText text={details.subject} onCommit={(id) => showCommit(region, id)} />
             </p>
             {details.body !== '' && (
-              <p className="mt-2 select-text whitespace-pre-wrap text-[12.5px] text-muted">
+              <p className="mt-2 select-text whitespace-pre-wrap text-base text-muted">
                 <MessageText text={details.body} onCommit={(id) => showCommit(region, id)} />
               </p>
             )}
           </div>
         </>
       ) : target.kind === 'local' ? (
-        <p className="flex flex-wrap items-center gap-x-1 text-[12.5px] text-muted">
+        <p className="flex flex-wrap items-center gap-x-1 text-base text-muted">
           {'Changes from '}
           <span className="font-mono text-text">{target.sha.slice(0, 7)}</span>
           {' to Local Changes'}
-          <button type="button" onClick={stopCompare} className="ml-2 rounded-[3px] px-1.5 text-[11.5px] text-acc2 hover:bg-hover">
+          <button type="button" onClick={stopCompare} className="ml-2 rounded-[3px] px-1.5 text-sm text-acc2 hover:bg-hover">
             Show the commit
           </button>
         </p>
       ) : (
         target.kind === 'range' && (
-          <p className="text-[12.5px] text-muted">
+          <p className="text-base text-muted">
             {'Changes from '}
             <span className="font-mono text-text">{target.from.slice(0, 7)}</span>
             {' to '}
@@ -384,15 +401,15 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
         )
       )}
       <div className="mt-3 flex items-center border-t border-line pt-2 pb-1">
-        <span className="text-[11.5px] text-faint">{files === null ? '' : `${files.length.toLocaleString('en-US')} ${files.length === 1 ? 'file' : 'files'}`}</span>
+        <span className="text-sm text-faint">{files === null ? '' : `${files.length.toLocaleString('en-US')} ${files.length === 1 ? 'file' : 'files'}`}</span>
         <span className="flex-1" />
-        <button type="button" onClick={() => setAllOpen((current) => !(current ?? false))} className="rounded-[3px] px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-text">
+        <button type="button" onClick={() => setAllOpen((current) => !(current ?? false))} className="rounded-[3px] px-2 py-0.5 text-sm text-muted hover:bg-hover hover:text-text">
           {allOpen === true ? 'Collapse All' : 'Expand All'}
         </button>
       </div>
     </div>
   );
-  if (listed.error !== null) return <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{listed.error}</p>;
+  if (listed.error !== null) return <p role="alert" className="px-3 py-2 text-base text-red">{listed.error}</p>;
   if (files === null) {
     return (
       <div className="min-h-0 flex-1 overflow-auto">
@@ -426,8 +443,10 @@ function CommitTab({ region, target, onTree }: { region: RegionProps; target: Ta
   return shown;
 }
 
-const detailsFilesPane: Pane = { key: 'details.files', label: 'Width of the file list', sized: 'first', unit: 'px', initial: 300, least: 200, restLeast: 240 };
+const detailsFilesPane: Pane = { key: 'details.files', label: 'Width of the file list', sized: 'first', unit: 'px', initial: 300, least: 200, restLeast: 360 };
 const largeFilesPane: Pane = { ...detailsFilesPane, key: 'large.files', initial: 320 };
+const stackBelow = 560;
+const stackedFilesPane: Pane = { key: 'details.filesTop', label: 'Height of the file list', sized: 'first', unit: 'share', initial: 0.35, least: 96, restLeast: 200 };
 
 export function ChangesView({ region, target, place, onTree }: { region: RegionProps; target: Target; place: DiffPlace; onTree?(file: string): void }) {
   const { api, page } = region;
@@ -442,6 +461,7 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
   const listed = useChangedFiles(region, spec);
   const version = useLocalVersion(region, spec);
   const box = useRef<HTMLDivElement>(null);
+  const stacked = useTall(box, stackBelow);
   const filterBox = useRef<HTMLInputElement>(null);
   useFindCommand(box, filterBox);
   const files = listed.files === null ? null : filtered(listed.files, filter);
@@ -450,7 +470,7 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
   const list = (combined: boolean) =>
     files === null ? (
       listed.error !== null ? (
-        <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{listed.error}</p>
+        <p role="alert" className="px-3 py-2 text-base text-red">{listed.error}</p>
       ) : (
         <api.Wait text="Loading the files…" className="px-3 py-2" />
       )
@@ -477,7 +497,7 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
     <div className="flex flex-none items-center gap-2 border-b border-line px-2 py-1">
       {place !== 'large' && <ModeSwitch api={api} />}
       <FilterBox value={filter} onChange={setFilter} inputRef={filterBox} />
-      <span className="flex-none font-mono text-[11px] text-faint">{files === null ? '' : files.length.toLocaleString('en-US')}</span>
+      <span className="flex-none font-mono text-xs text-faint">{files === null ? '' : files.length.toLocaleString('en-US')}</span>
     </div>
   );
   return (
@@ -491,8 +511,8 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
       ) : (
         <Split
           api={api}
-          pane={place === 'large' ? largeFilesPane : detailsFilesPane}
-          row
+          pane={stacked ? stackedFilesPane : place === 'large' ? largeFilesPane : detailsFilesPane}
+          row={!stacked}
           className="flex-1"
           first={
             <>
@@ -505,9 +525,7 @@ export function ChangesView({ region, target, place, onTree }: { region: RegionP
               <DiffToolbar api={api} options={options}>
                 {chosen !== null && <DiffTitle path={chosen.path} />}
               </DiffToolbar>
-              <div key={chosen?.path} className="min-h-0 flex-1 overflow-auto">
-                {chosen === null ? files !== null && <p className="px-3 py-2 text-[12.5px] text-faint">No file</p> : <FileDiffView api={api} repo={repo} spec={spec} file={chosen} options={options} version={version} lineMenu={menus.lineMenu(chosen)} />}
-              </div>
+              {chosen === null ? files !== null && <p className="px-3 py-2 text-base text-faint">No file</p> : <FileDiffPane api={api} repo={repo} spec={spec} file={chosen} options={options} version={version} lineMenu={menus.lineMenu(chosen)} />}
             </>
           }
         />
@@ -521,7 +539,7 @@ const tabNames: Record<Tab, string> = { commit: 'Commit', changes: 'Changes', tr
 function DetailsBody({ region, target }: { region: RegionProps; target: Target }) {
   const { api, page } = region;
   const side = api.useSetting('layout') === 'side-by-side';
-  const shut = useDetailsCollapsed();
+  const shut = useDetailsCollapsed(api);
   const repo = page.repo ?? '';
   const view = api.useData('view', page.repo);
   const [picked, setPicked] = useState<Tab | null>(null);
@@ -537,7 +555,7 @@ function DetailsBody({ region, target }: { region: RegionProps; target: Target }
   if (shut) {
     return (
       <div className={`flex min-h-0 min-w-0 flex-1 ${side ? 'flex-col items-center' : 'items-start justify-end px-2'}`}>
-        <CollapseButton side={side} />
+        <CollapseButton api={api} side={side} />
       </div>
     );
   }
@@ -546,7 +564,7 @@ function DetailsBody({ region, target }: { region: RegionProps; target: Target }
       <div className="flex h-8 flex-none items-stretch border-b border-line px-2">
         <div role="tablist" aria-label="Details" className="flex items-stretch">
           {(Object.keys(tabNames) as Tab[]).map((item) => (
-            <button key={item} type="button" role="tab" aria-selected={tab === item} onClick={() => setTab(item)} className={`relative px-4 text-[12.5px] ${tab === item ? 'font-semibold text-text' : 'text-muted hover:text-text'}`}>
+            <button key={item} type="button" role="tab" aria-selected={tab === item} onClick={() => setTab(item)} className={`relative px-4 text-base ${tab === item ? 'font-semibold text-text' : 'text-muted hover:text-text'}`}>
               {tabNames[item]}
               {tab === item && <span aria-hidden="true" className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-acc" />}
             </button>
@@ -558,7 +576,7 @@ function DetailsBody({ region, target }: { region: RegionProps; target: Target }
             <path d="M9.5 2.5h4v4M13.5 2.5 8.5 7.5M6.5 13.5h-4v-4M2.5 13.5l5-5" />
           </svg>
         </button>
-        <CollapseButton side={side} />
+        <CollapseButton api={api} side={side} />
       </div>
       <div role="tabpanel" aria-label={tabNames[tab]} className="flex min-h-0 min-w-0 flex-1 flex-col">
         {tab === 'commit' ? <CommitTab region={region} target={target} onTree={onTree} /> : tab === 'changes' ? <ChangesView region={region} target={target} place="details" onTree={onTree} /> : <FileTree {...region} rev={revOf(target)} />}
@@ -605,7 +623,7 @@ export function Details(region: RegionProps) {
       stopCompare();
     }
   });
-  if (region.page.commits.length > 2) return <p className="m-auto p-3 text-center text-[12.5px] text-muted">{`${region.page.commits.length.toLocaleString('en-US')} commits selected`}</p>;
-  if (region.page.repo === null || target === null) return <p className="m-auto p-3 text-center text-[12.5px] text-faint">Select a commit to see its details</p>;
+  if (region.page.commits.length > 2) return <p className="m-auto p-3 text-center text-base text-muted">{`${region.page.commits.length.toLocaleString('en-US')} commits selected`}</p>;
+  if (region.page.repo === null || target === null) return <p className="m-auto p-3 text-center text-base text-faint">Select a commit to see its details</p>;
   return <DetailsBody region={region} target={settled ?? target} />;
 }

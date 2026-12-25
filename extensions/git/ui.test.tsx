@@ -1,7 +1,7 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { Component, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { CheckProps, PageProps, ResizeEdgeProps, SelectProps, SelectValue, UiApi } from '@harness/extension-api';
+import type { BoundaryProps, CheckProps, PageProps, ResizeEdgeProps, SelectProps, SelectValue, UiApi } from '@harness/extension-api';
 import definition from './ui.tsx';
 import { s1Settings, s2Settings, s3Settings, s4Settings, type shared } from './shared.ts';
 import { commandApplies, registerCommand, runRegistered } from './ui/commands.ts';
@@ -39,6 +39,18 @@ const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?:
   </div>
 );
 
+class FakeBoundary extends Component<BoundaryProps, { error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  render(): ReactNode {
+    return this.state.error === null ? this.props.children : this.props.fallback(this.state.error, () => this.setState({ error: null }));
+  }
+}
+
 function fakeApi(settings: Record<string, unknown> = {}) {
   const call = vi.fn(async (_action: string, _input?: unknown): Promise<unknown> => null);
   const setSetting = vi.fn();
@@ -58,10 +70,17 @@ function fakeApi(settings: Record<string, unknown> = {}) {
     ResizeEdge: FakeEdge,
     Wait: ({ text }: { text: string }) => <span role="status">{text}</span>,
     BusyButton: ({ busy: _busy, busyText: _busyText, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean; busyText?: string }) => <button {...props} />,
+    CopyButton: ({ text: _text, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { text: string }) => <button {...props} />,
     KeyHint: () => null,
     useKeys: () => () => [],
     Spinner: () => null,
     usePopup: () => {},
+    usePcs: () => [],
+    usePeerDevices: () => [],
+    usePeerData: () => [],
+    usePhone: () => false,
+    opensPaths: () => true,
+    Boundary: FakeBoundary,
   } as unknown as UiApi<typeof shared>;
   return { api, call, setSetting, openPage };
 }
@@ -93,6 +112,22 @@ test('the page state picks the main view: the commit list for a Repo, Local Chan
   renderPage({ repo: 'c:/work/motor', view: 'changes', commit: null });
   expect(within(screen.getByRole('region', { name: 'Main view' })).getByRole('region', { name: 'Local Changes' })).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Details pane' })).toBeNull();
+});
+
+test('a Repo that this window cannot read shows why and a way to the list of the Repos, not a dead page', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { api } = fakeApi();
+  const refused = 'desk-pc shares only the files of its Projects.';
+  api.useData = ((_name: string, repo?: string | null) => {
+    if (repo != null) throw new Error(refused);
+  }) as typeof api.useData;
+  const Page = definition.setup(api).pages?.[0]?.component as (props: PageProps) => React.JSX.Element;
+  const setState = vi.fn();
+  render(<Page state={{ repo: 'c:/work/motor', name: 'motor', view: 'commits' }} setState={setState} />);
+  vi.restoreAllMocks();
+  expect(screen.getByRole('alert').textContent).toContain(`Cannot open motor${refused}`);
+  fireEvent.click(screen.getByRole('button', { name: 'All repositories' }));
+  expect(setState).toHaveBeenCalledWith(expect.objectContaining({ repo: null, view: 'open' }));
 });
 
 test('the edges of the Git sidebar and the Details pane keep their size for all Repos, and a double-click sets the default', () => {
@@ -146,7 +181,7 @@ test('each command of slices 1 to 4 has its row, its key applies only while code
   expect(commands.find((command) => command.name === 'open')).toMatchObject({ slash: 'git', keys: { keys: ['Ctrl+Shift+`'], context: 'Whole window', terminal: 'kept' } });
   expect(commands.find((command) => command.name === 'open-session')).toMatchObject({ sessionMenu: true });
   const pageKeys = commands.flatMap((command) => (command.keys === undefined ? [] : 'context' in command.keys ? [command.keys] : command.keys).flatMap((keys) => (keys.context === 'Git page' ? [`${keys.keys.join(' ')}${keys.alone === true ? ' alone' : ''}`] : [])));
-  expect(pageKeys).toEqual(['Ctrl+P', 'Ctrl+1 alone', 'Ctrl+0', 'Ctrl+2 alone', 'Ctrl+PageDown', 'Ctrl+Tab alone', 'Ctrl+PageUp', 'Ctrl+Shift+Tab alone', 'Ctrl+T alone', 'Ctrl+W alone', 'Ctrl+Shift+T alone', 'Ctrl+, alone', 'Ctrl+O', 'F5', 'Ctrl+F', 'F3 Enter', 'Shift+F3 Shift+Enter', 'Ctrl+C', 'Ctrl+Shift+C', 'Space', 'F7 Ctrl+Down', 'Shift+F7 Ctrl+Up', 'Ctrl+Shift+A', 'Left', 'Right', 'Ctrl+Alt+O', 'Ctrl+Alt+T', 'Tab', 'Shift+Tab', 'Ctrl+Enter', 'Ctrl+Shift+S', 'Ctrl+Alt+Shift+S', 'Backspace Ctrl+Alt+Z', 'Ctrl+Shift+H', 'F2', 'Delete', 'Ctrl+Shift+Enter Ctrl+Alt+Enter', 'Ctrl+Shift+B', 'Ctrl+Shift+G', 'Ctrl+B', 'Ctrl+Shift+F alone', 'Ctrl+Alt+Shift+F', 'Ctrl+Shift+L', 'Ctrl+Alt+Shift+L', 'Ctrl+Shift+P', 'Ctrl+Alt+Shift+P', 'Ctrl+N', 'Ctrl+Shift+N', 'Ctrl+V', 'Ctrl+D', 'Ctrl+G', 'P', 'R', 'E', 'S', 'F', 'D', 'Alt+Up', 'Alt+Down']);
+  expect(pageKeys).toEqual(['Ctrl+P', 'Ctrl+1 alone', 'Ctrl+0', 'Ctrl+2 alone', 'Ctrl+PageDown', 'Ctrl+Tab alone', 'Ctrl+PageUp', 'Ctrl+Shift+Tab alone', 'Ctrl+T alone', 'Ctrl+W alone', 'Ctrl+Shift+T alone', 'Ctrl+, alone', 'Ctrl+O', 'F5', 'Ctrl+F', 'F3 Enter', 'Shift+F3 Shift+Enter', 'Ctrl+C', 'Ctrl+Shift+C', 'Space', 'F7 Ctrl+Down', 'Shift+F7 Ctrl+Up', 'Ctrl+Shift+A', 'Left', 'Right', 'Ctrl+Alt+O', 'Ctrl+Alt+T', 'Shift+F10 Menu', 'Tab', 'Shift+Tab', 'Ctrl+Enter', 'Ctrl+Shift+S', 'Ctrl+Alt+Shift+S', 'Backspace Ctrl+Alt+Z', 'Ctrl+Shift+H', 'F2', 'Delete', 'Ctrl+Shift+Enter Ctrl+Alt+Enter', 'Ctrl+Shift+B', 'Ctrl+Shift+G', 'Ctrl+B', 'Ctrl+Shift+F alone', 'Ctrl+Alt+Shift+F', 'Ctrl+Shift+L', 'Ctrl+Alt+Shift+L', 'Ctrl+Shift+P', 'Ctrl+Alt+Shift+P', 'Ctrl+N', 'Ctrl+Shift+N', 'Ctrl+V', 'Ctrl+D', 'Ctrl+G', 'P', 'R', 'E', 'S', 'F', 'D', 'Alt+Up', 'Alt+Down']);
 
   const copy = commands.find((command) => command.name === 'copy');
   expect(copy?.when?.()).toBe(false);
@@ -164,6 +199,22 @@ test('each command of slices 1 to 4 has its row, its key applies only while code
   expect(copy?.when?.()).toBe(false);
 });
 
+test('a key of the page does not act behind an open dialog: Ctrl+Enter in the Push dialog or in the conflict resolver makes no commit', () => {
+  const { half } = renderPage(undefined);
+  const applies = (name: string): boolean | undefined => half.commands?.find((command) => command.name === name)?.when?.();
+  const offs = ['commit', 'commit-push', 'push', 'next-change'].map((name) => registerCommand(name, { run: () => {} }));
+  const dialog = document.body.appendChild(document.createElement('div'));
+  dialog.setAttribute('role', 'dialog');
+  dialog.tabIndex = -1;
+  expect(applies('commit')).toBe(true);
+  dialog.focus();
+  expect([applies('commit'), applies('commit-push'), applies('push')]).toEqual([false, false, true]);
+  dialog.setAttribute('aria-modal', 'true');
+  expect([applies('commit'), applies('push'), applies('next-change')]).toEqual([false, false, true]);
+  for (const off of offs) off();
+  dialog.remove();
+});
+
 test('the ways in open the Repo of the Session folder, and with no folder they open the Git page at the Repo that it showed last', async () => {
   const { half, openPage, call } = renderPage(undefined);
   call.mockImplementation(async (action) => (action === 'sessionFolder' ? { folder: 'C:\\work\\motor\\Assets' } : { repo: 'c:\\work\\motor' }));
@@ -173,6 +224,19 @@ test('the ways in open the Repo of the Session folder, and with no folder they o
   call.mockImplementation(async () => ({ folder: null }));
   await half.commands?.find((command) => command.name === 'open-session')?.run({ sessionId: 's1' });
   expect(openPage).toHaveBeenLastCalledWith('git.main', { state: { repo: null, name: null, view: 'commits', commit: null, commits: [] } });
+});
+
+test('on the phone, a way in shows Changes when the Repo has changes or when nobody knows it yet, else History', async () => {
+  const { half, openPage, call } = renderPage(undefined);
+  document.documentElement.toggleAttribute('data-phone', true);
+  const views: unknown[] = [];
+  for (const [repo, dirty] of [['c:\\work\\one', true], ['c:\\work\\two', false], ['c:\\work\\three', undefined]] as const) {
+    call.mockImplementation(async (action) => (action === 'sessionFolder' ? { folder: repo } : { repo, ...(dirty === undefined ? {} : { dirty }) }));
+    await half.commands?.find((command) => command.name === 'open-session')?.run({ sessionId: 's1' });
+    views.push(openPage.mock.lastCall?.[1]?.state.view);
+  }
+  document.documentElement.toggleAttribute('data-phone', false);
+  expect(views).toEqual(['changes', 'commits', 'changes']);
 });
 
 test('the Git settings section writes each pick, also a pick that equals the default', () => {

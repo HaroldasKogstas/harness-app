@@ -79,7 +79,7 @@ test('diff review: the chip opens the Session diff, the Turn link its Turn diff,
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('main-area').getByRole('textbox', { name: 'Prompt' })).toBeFocused();
     await sendToServer(instance, { type: 'open-session', sessionId: otherId, newTab: true });
-    await expect(chat.getByTestId('diff-chip')).toHaveText('No changes');
+    await expect(chat.getByTestId('diff-chip')).toHaveAttribute('aria-label', 'No changes');
     await expect(pane).toHaveCount(0);
     await sendToServer(instance, { type: 'open-session', sessionId, newTab: true });
     await expect(pane.getByRole('combobox', { name: 'Diff' })).toHaveAttribute('data-value', 'p1');
@@ -135,7 +135,7 @@ test('diff review: Uncommitted shows a git change of the Session folder, and the
     await harness.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1400, 800));
     await sendToServer(instance, { type: 'open-session', sessionId });
     const chat = page.getByTestId('chat-column');
-    await expect(chat.getByTestId('diff-chip')).toHaveText('No changes');
+    await expect(chat.getByTestId('diff-chip')).toHaveAttribute('aria-label', 'No changes');
 
     await chat.getByTestId('diff-chip').click();
     const pane = page.getByTestId('diff-pane');

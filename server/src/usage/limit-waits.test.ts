@@ -221,7 +221,42 @@ test('a reply of the main thread or a Turn with no Limit error after the hit end
   const later = Date.now() + 7_200_000;
   hit('harness-1', later);
   expect(states.state('harness-1').limitWait).toBe(later);
-  waits.message('harness-1', { type: 'result', subtype: 'success', is_error: false } as SDKMessage);
+  waits.message('harness-1', { type: 'result', subtype: 'success', is_error: false, num_turns: 1 } as SDKMessage);
+  expect(states.state('harness-1').limitWait).toBeUndefined();
+});
+
+test('a Subagent that the Limit stopped wakes the main agent: a Turn that the Limit stops again and a Turn with no answer keep the wait with no Alert, and the Session still continues at the reset', () => {
+  const { states, waits, hit, fire, sent, flushed } = setup();
+  const events: string[] = [];
+  states.subscribeEvents((event) => events.push(event.type));
+  const harness = states.harness('harness-1');
+  const ends = (outcome: 'done' | 'error', result: { is_error: boolean; num_turns: number; api_error_status?: number }): void => {
+    waits.message('harness-1', { type: 'result', subtype: 'success', ...result } as SDKMessage);
+    harness.result(outcome, resetsAt - 3_000_000);
+  };
+  hit('harness-1');
+
+  harness.prompt();
+  ends('error', { is_error: true, num_turns: 1, api_error_status: 429 });
+  expect(states.state('harness-1')).toMatchObject({ state: 'idle', needs: null, limitWait: resetsAt });
+  ends('done', { is_error: false, num_turns: 0 });
+
+  expect(states.state('harness-1')).toMatchObject({ state: 'idle', needs: null, limitWait: resetsAt });
+  expect(events).toEqual([]);
+  expect(flushed).toEqual([]);
+  fire();
+  expect(sent).toEqual([['harness-1', [{ kind: 'text', text: continueText }]]]);
+});
+
+test('another error of a Prompt during a Limit wait is an error, and it ends the wait', () => {
+  const { states, waits, hit } = setup();
+  hit('harness-1');
+
+  states.harness('harness-1').prompt();
+  waits.message('harness-1', { type: 'result', subtype: 'success', is_error: true, num_turns: 1, api_error_status: 401 } as SDKMessage);
+  states.harness('harness-1').result('error', resetsAt - 3_000_000);
+
+  expect(states.state('harness-1')).toMatchObject({ state: 'needs-you', needs: { kind: 'error', detail: null } });
   expect(states.state('harness-1').limitWait).toBeUndefined();
 });
 

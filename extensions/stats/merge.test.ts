@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
-import { mergeLimits, mergeStats, mergeSums, streaksOf, type HomeOf } from './merge.ts';
-import type { Limit, Stats, Sums } from './shared.ts';
+import { fitsRange } from './joined.ts';
+import { gapOf, mergeLimits, mergeStats, mergeSummary, mergeSums, sinceSlot, streaksOf, type HomeOf } from './merge.ts';
+import { rangeAt, rangeOver } from './range.ts';
+import type { Limit, Stats, Summary, Sums } from './shared.ts';
 
 const day = (date: number): number => new Date(2026, 9, date).getTime();
 
@@ -39,11 +41,28 @@ const stats = (days: number[], fields: Partial<Stats> = {}): Stats => ({
 
 test('the sums of two PCs add up per slot and per stack, the joined Project is one row, and each Session keeps its PC', () => {
   const sums = (project: string, sessionId: string, tokens: number): Sums => ({ buckets: [{ start: day(1), stack: project, tokens, cost: 1 }], projects: [{ project, tokens, cost: 1, last: tokens }], sessions: [{ sessionId, name: null, project, deleted: false, tokens, cost: 1, last: tokens }], noPrice: ['made-up-model'] });
-  const merged = mergeSums([{ device: null, value: sums(mine, 'a', 10) }, { device: 'travel-laptop', value: sums('D:\\code\\demo-game', 'b', 5) }], true, homeOf);
+  const merged = mergeSums([{ device: null, value: sums(mine, 'a', 10) }, { device: 'travel-laptop', value: sums('D:\\code\\demo-game', 'b', 5) }], 'project', homeOf);
   expect(merged.buckets).toEqual([{ start: day(1), stack: mine, tokens: 15, cost: 2 }]);
   expect(merged.projects).toEqual([{ project: mine, tokens: 15, cost: 2, last: 10 }]);
   expect(merged.sessions.map((row) => [row.device, row.sessionId, row.project])).toEqual([[null, 'a', mine], ['travel-laptop', 'b', mine]]);
   expect(merged.noPrice).toEqual(['made-up-model']);
+});
+
+test('a PC in another time zone keeps its own days, also the home PC of a phone: each day is one column with the whole sum', () => {
+  const hour = 3_600_000;
+  const at = (gap: number): Sums => ({ buckets: [5, 6].map((date) => ({ start: day(date) + gap * hour, stack: 'claude-opus-5', tokens: 100, cost: 1 })), projects: [], sessions: [], noPrice: [] });
+  for (const [home = 0, other = 0] of [[-10, -10], [7, 0], [0, -10]])
+    expect(mergeSums([{ device: null, value: at(home) }, { device: 'travel-laptop', value: at(other) }], 'model', homeOf).buckets.map(({ start, tokens }) => [start, tokens])).toEqual([[day(5), 200], [day(6), 200]]);
+  const use = { tokens: 100, cost: 1 };
+  const summary = (gap: number): Summary => ({ today: use, week: use, month: use, year: use, total: use, heatmap: [{ day: day(6) + gap * hour, ...use }] });
+  expect([-10, 0, 7].map((gap) => gapOf(summary(gap)) / hour)).toEqual([-10, 0, 7]);
+  const now = day(6) - 8 * hour;
+  const week = { range: '7d', from: null, to: null } as const;
+  expect(rangeAt(week, now, -10 * hour)).toEqual({ from: day(0) - 10 * hour, to: day(7) - 10 * hour });
+  expect(rangeAt(week, now, 0)).toEqual({ from: day(-1), to: day(6) });
+  expect(rangeOver(week, now, [0, -10 * hour])).toEqual({ from: day(-1), to: day(7) });
+  expect(rangeAt({ ...week, range: 'all' }, now, -10 * hour).from).toBe(0);
+  expect(streaksOf([day(4), day(5), day(6)], now).current).toBe(3);
 });
 
 test('a streak comes from the joined days, not from the larger number', () => {
@@ -80,4 +99,29 @@ test('a PC of an older version gives no weights, so the parts that cannot be add
 test('a Limit counts for the account, so the newest reading of each Limit shows once', () => {
   const limit = (name: string, percent: number, asOf: number): Limit => ({ limit: name, name, percent, resetsAt: null, asOf, source: 'usage-run', forecast: null });
   expect(mergeLimits([{ device: null, value: [limit('five_hour', 10, 1), limit('seven_day', 20, 9)] }, { device: 'travel-laptop', value: [limit('five_hour', 30, 5), limit('seven_day', 15, 2)] }]).map((item) => [item.limit, item.percent])).toEqual([['five_hour', 30], ['seven_day', 20]]);
+});
+
+const one = (tokens: number) => ({ tokens, cost: 0 });
+
+test('the last known summary of a PC that is off since yesterday counts its days again: its today is over', () => {
+  const now = new Date(2026, 9, 14, 9).getTime();
+  const own: Summary = { today: one(1), week: one(2), month: one(3), year: one(4), total: one(5), heatmap: [{ day: day(14), ...one(1) }] };
+  const laptop: Summary = { today: one(100), week: one(100), month: one(130), year: one(130), total: one(900), heatmap: [{ day: day(1), ...one(30) }, { day: day(13), ...one(100) }] };
+  const merged = (since: number) => mergeSummary([{ device: null, value: own }, { device: 'travel-laptop', value: laptop, since }], now);
+  expect(merged(new Date(2026, 9, 13, 20).getTime())).toMatchObject({ today: one(1), week: one(102), month: one(133), year: one(134), total: one(905) });
+  expect(merged(new Date(2026, 9, 14, 1).getTime()).today).toEqual(one(101));
+});
+
+test('the last known sums of a range stand for the same range a few days later, without the days before it, and never for another range', () => {
+  const range = (from: number, to: number, change = {}) => ({ from: day(from), to: day(to), per: 'day', stackBy: 'model', ...change });
+  const at = day(20) + 1000;
+  expect(fitsRange(range(1, 21), range(1, 21), at)).toBe(true);
+  expect(fitsRange(range(1, 21), range(1, 24), at)).toBe(true);
+  expect(fitsRange(range(1, 21), range(3, 23), at)).toBe(true);
+  expect(fitsRange(range(1, 21), range(15, 23), at)).toBe(false);
+  expect(fitsRange(range(20, 21), range(21, 22), at)).toBe(false);
+  expect(fitsRange(range(1, 10), range(1, 21), at)).toBe(false);
+  expect(fitsRange(range(1, 21), range(1, 21, { stackBy: 'project' }), at)).toBe(false);
+  const value = { buckets: [{ start: day(1) }, { start: day(3) }] };
+  expect(sinceSlot([{ device: 'travel-laptop', value, since: at }, { device: 'old-tower', value }], day(3)).map((part) => part.value.buckets.length)).toEqual([1, 2]);
 });

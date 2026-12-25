@@ -1,7 +1,21 @@
 import { expect, test } from 'vitest';
-import { sentFiles, toolLine, toolResult, toolSummary } from './tools.ts';
+import { sentFiles, toolLine, toolName, toolResult, toolSummary, withoutFolder } from './tools.ts';
 
 const cwd = 'C:\\work\\demo';
+
+test.each([
+  ['cd "C:/work/my demo" && npm test', 'npm test'],
+  ["cd 'C:/work/demo'; git status --short", 'git status --short'],
+  ['cd /c/work/demo 2>/dev/null && ls -la', 'ls -la'],
+  ['Set-Location C:\\work\\demo; Get-ChildItem', 'Get-ChildItem'],
+  ['cd C:/work/demo', 'cd C:/work/demo'],
+  ['cd C:/work/demo && \\', 'cd C:/work/demo && \\'],
+  ['cd C:/work/demo || exit 1', 'cd C:/work/demo || exit 1'],
+  ['cdk deploy && npm test', 'cdk deploy && npm test'],
+  ['npm test && cd C:/work', 'npm test && cd C:/work'],
+])('the command %s shows as %s, with no step into a folder before it', (command, shown) => {
+  expect(withoutFolder(command)).toBe(shown);
+});
 
 test.each([
   ['Bash', { command: 'npm test\nnpm run lint', description: 'Run the tests' }, 'Bash(npm test)'],
@@ -18,14 +32,22 @@ test.each([
   ['SendMessage', { to: 'helper', message: 'Start now.\nThen report.' }, 'SendMessage(helper: Start now.)'],
   ['ScheduleWakeup', { delaySeconds: 1200, reason: 'Wait for CI' }, 'ScheduleWakeup(in 20m)'],
   ['EnterWorktree', { name: 'fix-clock' }, 'EnterWorktree(fix-clock)'],
-  ['mcp__github__create_issue', { title: 'Made-up issue' }, 'github(create_issue)'],
+  ['CronDelete', { id: '6f684df6' }, 'CronDelete'],
+  ['mcp__github__create_issue', { owner: 'demo', title: 'Made-up issue' }, 'github(create issue: Made-up issue)'],
+  ['mcp__Claude_Browser__computer', { action: 'left_click', tabId: 'tab-3' }, 'Claude Browser(computer: left click)'],
+  ['mcp__Claude_Browser__tabs_close', { tabId: 'tab-3' }, 'Claude Browser(tabs close)'],
+  ['mcp__claude_ai_Gmail__search_threads', { query: 'build failed\nlast week' }, 'Gmail(search threads: build failed)'],
   ['NewTool', { first: 'value', count: 2 }, 'NewTool(value)'],
 ])('the one-line summary of %s is %s', (name, input, summary) => {
   expect(toolSummary(name, input, cwd)).toBe(summary);
 });
 
-test('an MCP call shows its server name, and ToolSearch and MCP resource reads are faint', () => {
-  expect(toolLine('mcp__plugin_playwright_playwright__browser_click', { element: 'Send' }, cwd)).toEqual({ label: 'plugin_playwright_playwright', argument: 'browser_click', quiet: false });
+test('the name of a tool of an MCP server is its server and the tool in words', () => {
+  expect(['mcp__docs__write_page', 'mcp__claude_ai_Mail__list_labels', 'Bash'].map(toolName)).toEqual(['docs: write page', 'Mail: list labels', 'Bash']);
+});
+
+test('an MCP call shows its server, its tool in words, and what it does, and ToolSearch and MCP resource reads are faint', () => {
+  expect(toolLine('mcp__plugin_playwright_playwright__browser_click', { ref: 'e12', element: 'Send' }, cwd)).toEqual({ label: 'playwright', argument: 'browser click: Send', quiet: false });
   expect(toolLine('ToolSearch', { query: 'select:Read' }, cwd).quiet).toBe(true);
   expect(toolLine('ReadMcpResourceTool', { uri: 'file://a' }, cwd).quiet).toBe(true);
   expect(toolLine('Bash', { command: 'ls' }, cwd).quiet).toBe(false);

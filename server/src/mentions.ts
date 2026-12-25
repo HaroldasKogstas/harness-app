@@ -46,7 +46,8 @@ export const projectFiles: MentionProvider = async ({ cwd, folders }) => {
   const items: MentionItem[] = [];
   const seen = new Set<string>();
   for (const folder of folders) {
-    const files = (await gitFiles(folder)) ?? (await walkedFiles(folder));
+    const known = (await gitFiles(folder)) ?? [];
+    const files = known.length === 0 ? await walkedFiles(folder) : known;
     const place = path.relative(folder, cwd) === '' ? '' : `${mentionPath(cwd, folder)}/`;
     const inner = path.relative(folder, cwd);
     const listed = inner === '' || inner.startsWith('..') || path.isAbsolute(inner) ? null : `${slashed(inner)}/`;

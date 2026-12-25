@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { peerTextLimit } from '@harness/protocol/alert-text';
 import { DeviceCard, DeviceColor, DeviceIcon, DeviceId, DeviceKind, DeviceName, PeerSession, PeerSessionId, type PeerProjectMarks, type ShareClass } from '@harness/protocol/devices';
 import type { KeepWarmView } from '@harness/protocol/keep-warm';
-import type { KeepGoingView, ListedSession, SessionMarks, SessionState } from '@harness/protocol/sessions';
+import { ComputerName, SharedFolder, sharedFolderLimit, type PcNetwork } from '@harness/protocol/network-paths';
+import type { AdminView, KeepGoingView, ListedSession, SessionMarks, SessionState } from '@harness/protocol/sessions';
 import { SyncEntry } from '@harness/protocol/settings-sync';
 import { publicKeyOf } from '../identity.ts';
 import { phoneAlertKinds, type PhoneAlert } from './alerts.ts';
@@ -83,6 +84,7 @@ const Hello = z.object({
   build: z.number().int().nullable().catch(null),
   device: HelloDevice.nullable().catch(null),
   proof: Base64.optional().catch(undefined),
+  now: z.number().int().positive().optional().catch(undefined),
 });
 
 const Subscribe = z.object({ what: z.array(z.string().max(40)).max(20), prompts: z.number().int().nullable().optional().catch(null) });
@@ -93,9 +95,9 @@ const Prompts = z.object({ full: z.boolean(), entries: z.array(z.unknown()).max(
 
 const Viewers = z.object({ devices: z.array(DeviceId).max(100) });
 
-const Gives = z.object({ control: z.boolean(), agents: z.boolean().optional().catch(undefined), terminal: z.boolean().optional().catch(undefined) });
+const Gives = z.object({ control: z.boolean(), agents: z.boolean().optional().catch(undefined), terminal: z.boolean().optional().catch(undefined), admin: z.boolean().optional().catch(undefined), computer: ComputerName.optional().catch(undefined), folders: z.array(z.unknown()).max(sharedFolderLimit).catch([]) });
 
-const Added = z.object({ device: DeviceCard });
+const Added = z.object({ device: DeviceCard, at: z.number().int().nonnegative().optional().catch(undefined) });
 
 const Removed = z.object({ deviceId: DeviceId, at: z.number().int().nonnegative() });
 
@@ -115,13 +117,13 @@ const AlertMessage = z.object({
 });
 
 export type LinkMessage =
-  | { type: 'hello'; v: number; version: string | null; build: number | null; device: HelloDevice | null; proof?: string }
+  | { type: 'hello'; v: number; version: string | null; build: number | null; device: HelloDevice | null; proof?: string; now?: number }
   | { type: 'subscribe'; what: Stream[]; prompts: number | null }
   | { type: 'sessions'; full: boolean; sessions: PeerSession[]; removed: string[]; states: Record<string, SessionState>; projectMarks?: PeerProjectMarks }
   | { type: 'prompts'; full: boolean; entries: PromptEntry[]; removed: string[]; cursor: number; more: boolean }
   | { type: 'viewers'; devices: string[] }
-  | { type: 'gives'; control: boolean; agents?: boolean; terminal?: boolean }
-  | { type: 'device-added'; device: DeviceCard }
+  | { type: 'gives'; control: boolean; agents?: boolean; terminal?: boolean; admin?: boolean; network?: PcNetwork }
+  | { type: 'device-added'; device: DeviceCard; at?: number }
   | { type: 'device-removed'; deviceId: string; at: number }
   | { type: 'stop'; what: Stream }
   | { type: 'settings'; entries: SyncEntry[] }
@@ -183,11 +185,11 @@ export function readLink(text: string): LinkMessage | null {
   }
   if (type === 'gives') {
     const parsed = Gives.safeParse(data);
-    return parsed.success ? { type, control: parsed.data.control, ...(parsed.data.agents === undefined ? {} : { agents: parsed.data.agents }), ...(parsed.data.terminal === undefined ? {} : { terminal: parsed.data.terminal }) } : null;
+    return parsed.success ? { type, control: parsed.data.control, ...(parsed.data.agents === undefined ? {} : { agents: parsed.data.agents }), ...(parsed.data.terminal === undefined ? {} : { terminal: parsed.data.terminal }), ...(parsed.data.admin === undefined ? {} : { admin: parsed.data.admin }), ...(parsed.data.computer === undefined ? {} : { network: { computer: parsed.data.computer, folders: each(parsed.data.folders, SharedFolder) } }) } : null;
   }
   if (type === 'device-added') {
     const parsed = Added.safeParse(data);
-    return parsed.success ? { type, device: parsed.data.device } : null;
+    return parsed.success ? { type, device: parsed.data.device, ...(parsed.data.at === undefined ? {} : { at: parsed.data.at }) } : null;
   }
   if (type === 'device-removed') {
     const parsed = Removed.safeParse(data);
@@ -208,6 +210,25 @@ export function readLink(text: string): LinkMessage | null {
   return null;
 }
 
+export function onOwnClock(message: LinkMessage, gap: number): LinkMessage {
+  if (gap === 0) return message;
+  const own = <T extends number | null | undefined>(time: T): T => (typeof time === 'number' ? time - gap : time) as T;
+  if (message.type === 'alert' || message.type === 'device-removed' || (message.type === 'device-added' && message.at !== undefined)) return { ...message, at: Math.max(0, own(message.at ?? 0)) };
+  if (message.type !== 'sessions') return message;
+  return {
+    ...message,
+    sessions: message.sessions.map((session) => ({
+      ...session,
+      created: own(session.created),
+      lastActivity: own(session.lastActivity),
+      ...(session.keepGoing === undefined ? {} : { keepGoing: { ...session.keepGoing, next: own(session.keepGoing.next) } }),
+      ...(session.keepWarm === undefined ? {} : { keepWarm: { ...session.keepWarm, until: own(session.keepWarm.until), next: own(session.keepWarm.next), cacheAt: own(session.keepWarm.cacheAt) } }),
+      ...(session.admin === undefined ? {} : { admin: { ...session.admin, since: own(session.admin.since), ...(session.admin.last === undefined ? {} : { last: { ...session.admin.last, at: own(session.admin.last.at), ended: own(session.admin.last.ended) } }) } }),
+    })),
+    states: Object.fromEntries(Object.entries(message.states).map(([sessionId, state]) => [sessionId, { ...state, turnEnd: own(state.turnEnd), ...(state.lastViewed === undefined ? {} : { lastViewed: own(state.lastViewed) }), ...(state.seenAt === undefined ? {} : { seenAt: own(state.seenAt) }) }])),
+  };
+}
+
 export const linkProofText = (nonce: string, dialer: string, listener: string): string => ['harness-link-v1', nonce, dialer, listener].join('\n');
 
 export function linkProofOk(publicKey: string, text: string, proof: string): boolean {
@@ -219,7 +240,7 @@ export function linkProofOk(publicKey: string, text: string, proof: string): boo
   }
 }
 
-export type SessionExtras = { marks?: SessionMarks | undefined; keepGoing?: KeepGoingView | undefined; keepWarm?: KeepWarmView | undefined };
+export type SessionExtras = { marks?: SessionMarks | undefined; keepGoing?: KeepGoingView | undefined; keepWarm?: KeepWarmView | undefined; admin?: AdminView | undefined };
 
 const switchOf = <T extends { limit?: string | null; blocked: string | null }>(view: T): T => ({ ...view, ...(view.limit == null ? {} : { limit: view.limit.slice(0, 500) }), blocked: view.blocked?.slice(0, 500) ?? null });
 
@@ -234,12 +255,14 @@ export function peerSessionOf(session: ListedSession, extras: SessionExtras = {}
     lastActivity: session.lastActivity,
     origin: session.origin,
     length: session.length,
-    marks: { ...(extras.marks?.pinned === true ? { pinned: true } : {}), ...(extras.marks?.unimportant === true ? { unimportant: true } : {}), ...(extras.marks?.archived === true ? { archived: true } : {}) },
+    marks: { ...(extras.marks?.pinned === true ? { pinned: true } : {}), ...(extras.marks?.unimportant === true ? { unimportant: true } : {}), ...(extras.marks?.archived === true ? { archived: true } : {}), ...(extras.marks?.muted === true ? { muted: true } : {}) },
     ...(extras.keepGoing === undefined ? {} : { keepGoing: switchOf(extras.keepGoing) }),
     ...(extras.keepWarm === undefined ? {} : { keepWarm: switchOf(extras.keepWarm) }),
+    ...(extras.admin === undefined ? {} : { admin: extras.admin }),
     ...(session.worktree === null ? {} : { worktree: session.worktree }),
     file: session.file,
     ...(session.link === null ? {} : { link: session.link }),
+    ...(session.startedBy === undefined ? {} : { startedBy: session.startedBy }),
   });
   return parsed.success ? parsed.data : null;
 }

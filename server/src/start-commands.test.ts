@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { StartAsk } from '@harness/protocol/launch';
-import { runStartFlow, runStartOnce, startShell, type StartChoice, type StartEvents, type StartRunner } from './start-commands.ts';
+import { runStartFlow, runStartOnce, startShell, whyFailed, type StartChoice, type StartEvents, type StartRunner } from './start-commands.ts';
 
 const places = { programFiles: 'C:\\Program Files', systemRoot: 'C:\\Windows' };
 
@@ -135,6 +135,15 @@ test('past the time limit the page asks; Keep waiting asks again after the next 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('the notice of a failed Start command says what went wrong, not where PowerShell or Node noticed it', () => {
+  const place = "At line:1 char:1\n+ no-such-program --flag\n+ ~~~~~~~~~~~~~~~\n    + CategoryInfo          : ObjectNotFound: (no-such-program:String) [], CommandNotFoundException\n    + FullyQualifiedErrorId : CommandNotFoundException\n \n";
+  expect(whyFailed(`one\nno-such-program : The term 'no-such-program' is not recognized as the name of a cmdlet, function, script file, or \noperable program. Check the spelling of the name.\n${place}`)).toBe("no-such-program : The term 'no-such-program' is not recognized as the name of a cmdlet, function, script file, or operable program. Check the spelling of the name.");
+  expect(whyFailed(`one\nThe demo is broken\n${place}`)).toBe('The demo is broken');
+  expect(whyFailed('Error: demo\n    at [eval]:1:7\n    at node:internal/main/eval_string:71:3\n\nNode.js v26.13.0\n')).toBe('Error: demo');
+  expect(whyFailed('Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nValueError: 1\n')).toBe('ValueError: 1');
+  expect(whyFailed('')).toBe('');
 });
 
 test('a Run from a menu gives one short notice: the folder, and the last output line of a failure', async () => {

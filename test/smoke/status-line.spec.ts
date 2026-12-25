@@ -66,6 +66,40 @@ test('the status line shows the name and the folder of the Session of the active
     await expect(session).toContainText('—');
     await expect(gitModule).toContainText('—');
     await expect(statusLine.getByRole('region', { name: 'Memory' })).toContainText(/\d+\.\dG/);
+
+    await test.step('a low window shows one low row with the first Modules, its arrow opens all rows, Esc closes them, and a high window has the grid', async () => {
+      const setHeight = (height: number): Promise<void> =>
+        harness?.app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, size), height) ?? Promise.resolve();
+      await setHeight(800);
+      await page.getByRole('tab', { name: /Plan the status line/ }).click();
+      const settingsFile = path.join(instance.dataDir, 'settings.json');
+      const saved = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>;
+      delete saved['statusLineLow'];
+      fs.writeFileSync(settingsFile, JSON.stringify(saved));
+      await expect(statusLine).toHaveAttribute('data-low', 'true', { timeout: 15000 });
+      expect((await statusLine.boundingBox())?.height).toBeLessThan(32);
+      await expect(session).toContainText('Plan the status line.');
+      await expect(gitModule).toContainText(/main\s*\+3 −1/);
+      await page.screenshot({ path: path.join(repo, 'test-results', 'status-line-low.png') });
+      const memory = statusLine.getByRole('region', { name: 'Memory' });
+      const place = await memory.boundingBox();
+      await page.getByRole('tab').nth(1).click();
+      await expect(session).toBeHidden();
+      expect((await memory.boundingBox())?.x).toBeCloseTo(place?.x ?? 0, 0);
+      await page.getByRole('tab', { name: /Plan the status line/ }).click();
+
+      const all = page.getByTestId('status-line-all');
+      await statusLine.getByRole('button', { name: 'Show all rows of the status line' }).click();
+      await expect(all.getByRole('region', { name: 'Tokens' })).toBeVisible();
+      await expect(all.getByRole('button', { name: 'Add a module' })).toHaveCount(6);
+      await page.screenshot({ path: path.join(repo, 'test-results', 'status-line-low-all.png') });
+      await page.keyboard.press('Escape');
+      await expect(all).toHaveCount(0);
+
+      await setHeight(1100);
+      await expect(statusLine).not.toHaveAttribute('data-low', 'true');
+      expect((await statusLine.boundingBox())?.height).toBeGreaterThan(90);
+    });
   } finally {
     await harness?.close();
     instance.dispose();

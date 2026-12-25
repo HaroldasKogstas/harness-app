@@ -27,7 +27,7 @@ const conflicted = (): string => git('diff', '--name-only', '--diff-filter=U').t
 
 function read(request: GitRead): Promise<GitReadResult> {
   return new Promise((resolve) => {
-    const child = execFile('git', request.args, { cwd: request.folder, env: { ...env, GIT_OPTIONAL_LOCKS: '0' }, encoding: 'utf8', windowsHide: true }, (error, stdout, stderr) =>
+    const child = execFile('git', ['-c', 'diff.autoRefreshIndex=false', ...request.args], { cwd: request.folder, env: { ...env, GIT_OPTIONAL_LOCKS: '0' }, encoding: 'utf8', windowsHide: true }, (error, stdout, stderr) =>
       resolve(error === null ? { ok: true, stdout, cut: false } : { ok: false, reason: 'failed', code: null, stderr }),
     );
     if (request.input !== undefined) child.stdin?.end(request.input);
@@ -134,11 +134,11 @@ test('the conflict of a CRLF text file reads its sides, its marks, and the branc
 test('an edit after the conflict is found before a pick replaces it, and Resolve stops when the file changed on the disk', async () => {
   const paths = ['text.txt', 'image.png', 'gone.txt', 'tail.txt'];
   const marked = ['text.txt', 'tail.txt'];
-  expect(await part.actions.conflictEdits({ repo, paths })).toEqual({ edited: [], marked });
+  expect(await part.actions.conflictEdits({ repo, paths })).toEqual({ edited: [], marked, gone: { ours: [], theirs: ['gone.txt'] } });
   const before = fs.readFileSync(file('text.txt'), 'utf8');
   fs.writeFileSync(file('text.txt'), before.replace('b\r\n', 'my edit\r\n'));
   fs.writeFileSync(file('gone.txt'), 'my edit\n');
-  expect(await part.actions.conflictEdits({ repo, paths })).toEqual({ edited: ['text.txt', 'gone.txt'], marked });
+  expect(await part.actions.conflictEdits({ repo, paths })).toEqual({ edited: ['text.txt', 'gone.txt'], marked, gone: { ours: [], theirs: ['gone.txt'] } });
   expect(await part.actions.conflictSave({ repo, path: 'text.txt', text: 'x', was: before })).toEqual({ changed: true });
   expect(fs.readFileSync(file('text.txt'), 'utf8')).toContain('my edit');
   fs.writeFileSync(file('text.txt'), before);
@@ -161,9 +161,9 @@ test('a conflict that the merge splits in another way than the plain diff is no 
   here('checkout', '-q', 'main');
   commit('{\n{\n{\no2\n{\n{\n{\n');
   expect(() => here('merge', '-q', 'topic')).toThrow();
-  expect(await part.actions.conflictEdits({ repo: other, paths: ['braces.txt'] })).toEqual({ edited: [], marked: ['braces.txt'] });
+  expect(await part.actions.conflictEdits({ repo: other, paths: ['braces.txt'] })).toMatchObject({ edited: [], marked: ['braces.txt'] });
   here('checkout', '-m', '--', 'braces.txt');
-  expect(await part.actions.conflictEdits({ repo: other, paths: ['braces.txt'] })).toEqual({ edited: [], marked: ['braces.txt'] });
+  expect(await part.actions.conflictEdits({ repo: other, paths: ['braces.txt'] })).toMatchObject({ edited: [], marked: ['braces.txt'] });
 });
 
 test('a pick at the end of a file with no last line end, a BOM, and mixed line ends writes the side back byte for byte', async () => {

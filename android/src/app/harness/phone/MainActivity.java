@@ -15,18 +15,26 @@ import android.Manifest;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.InputType;
@@ -36,14 +44,17 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
@@ -59,11 +70,13 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.SplashScreenView;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -79,6 +92,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -96,7 +111,25 @@ public class MainActivity extends Activity {
     private static final int ON_GRAD = 0xFF1D130C;
     private static final long LOCK_AFTER = 5 * 60 * 1000;
     private static final long REENTER_GAP = 30 * 1000;
-    private static final long BRIDGE_GAP = 10 * 1000;
+    private static final long SAME_SCREEN = 12 * 60 * 60 * 1000;
+    private static final int QUIET = 2000;
+    private static final int QUICK = 4000;
+    private static final int PICTURE_WAIT = 1500;
+    private static final int COMMIT_WAIT = 5000;
+    private static final int FAILED_WAIT = 1000;
+    private static final int DRAWN_WAIT = 12000;
+    private static final int STILL_READY = 700;
+    private static final int STILL_LONGEST = 6000;
+    private static final int AGAIN = 1500;
+    private static final int REFUSED_AGAIN = 10000;
+    private static final int BACK_WAIT = 1500;
+    private static final int KEYBOARD_GOES = 600;
+    private static final int WIDE = 600;
+    private static final int FOLD_WAIT = 800;
+    private static final float SMALLEST_TEXT = 0.85f;
+    private static final float LARGEST_TEXT = 1.3f;
+    private static final int DEATHS = 3;
+    private static final long DEATHS_IN = 60 * 1000;
     private static final String WINDOW_NAME = "main";
     private static final int FILE_REQUEST = 1;
     private static final int NOTIFY_REQUEST = 2;
@@ -110,16 +143,35 @@ public class MainActivity extends Activity {
     private Link link;
     private FrameLayout root;
     private WebView web;
+    private ImageView still;
     private FrameLayout screen;
     private View tab;
     private TextView diagnostics;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private FrameLayout cover;
+    private ImageView coverMark;
+    private LinearLayout coverWords;
+    private TextView coverText;
+    private FrameLayout lockBox;
+    private int attempt;
+    private int loading;
+    private Store.Pc shownPc;
+    private boolean drawn;
+    private boolean committed;
+    private int answered;
+    private boolean started;
+    private boolean pageDead;
+    private volatile boolean again;
+    private Runnable afterFailed;
+    private final ArrayDeque<Long> deaths = new ArrayDeque<>();
+    private Off off;
+    private Transports transports;
     private boolean locked;
     private boolean prompting;
     private boolean resumed;
     private boolean autoPrompt;
     private TextView lockStatus;
     private boolean webShown;
-    private boolean clearHistory;
     private boolean mainFailed;
     private boolean alertOpen;
     private boolean debugSkipConfirm;
@@ -127,18 +179,19 @@ public class MainActivity extends Activity {
     private boolean notifySettingsOpen;
     private boolean filesSettingsOpen;
     private boolean askingFiles;
-    private long lastReenter;
+    private long enteredAt = -REENTER_GAP;
+    private int doors;
+    private boolean wide;
+    private int blank;
     private long skippedVersion;
     private Store.Pc debugPc;
     private String debugUrl;
     private String lastLogged = "";
-    private Bundle pendingRestore;
     private Uri pendingPair;
     private File pendingInstall;
     private Uri cameraUri;
     private ValueCallback<Uri[]> fileCallback;
     private String lastError = "none";
-    private String pcVersion = "unknown";
     private String pageSizes = "not read yet";
     private final ArrayDeque<String> consoleErrors = new ArrayDeque<>();
     private final Set<String> askedPcs = new HashSet<>();
@@ -153,19 +206,29 @@ public class MainActivity extends Activity {
         link = new Link(store, phoneName());
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
+        getWindow().setBackgroundDrawable(new ColorDrawable(RAISED));
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
         if (debug()) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
+        wide = getResources().getConfiguration().screenWidthDp >= WIDE;
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         web = makeWebView();
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        still = new ImageView(this);
+        still.setClickable(true);
+        still.setScaleType(ImageView.ScaleType.MATRIX);
+        still.setBackgroundColor(BG);
+        still.setVisibility(View.GONE);
+        root.addView(still, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         screen = new FrameLayout(this);
         screen.setBackgroundColor(BG);
         root.addView(screen, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        cover = makeCover();
+        root.addView(cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         tab = makeTab();
         root.addView(tab, new FrameLayout.LayoutParams(dp(24), dp(64), Gravity.END | Gravity.TOP));
         diagnostics = new TextView(this);
@@ -176,22 +239,30 @@ public class MainActivity extends Activity {
         diagnostics.setPadding(dp(8), dp(6), dp(8), dp(6));
         diagnostics.setVisibility(View.GONE);
         root.addView(diagnostics, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
+        lockBox = new FrameLayout(this);
+        lockBox.setBackgroundColor(BG);
+        lockBox.setClickable(true);
+        lockBox.setVisibility(View.GONE);
+        root.addView(lockBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             placeTab();
+            placeCover();
             if (r - l != or - ol || b - t != ob - ot) readPage();
         });
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(SplashScreenView::remove);
         refreshOrigins();
         log("create " + (saved == null ? "new" : "again from saved state") + " · " + configText(getResources().getConfiguration()));
         if (openDebug(getIntent()) || openDebugPair(getIntent())) return;
         Uri data = getIntent().getData();
         if (saved == null && isPairLink(data)) pendingPair = data;
-        if (saved == null) alertOpen = openAlert(getIntent());
-        if (saved != null) pendingRestore = saved.getBundle("web");
-        locked = store.lock() && (saved == null || saved.getBoolean("locked") || awayTooLong());
+        long away = store.stoppedAt() == 0 ? 0 : System.currentTimeMillis() - store.stoppedAt();
+        again = saved != null || (!store.closed() && away < SAME_SCREEN);
+        store.setClosed(false);
+        if (saved == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) alertOpen = openAlert(getIntent());
+        if (store.lock() && (saved == null || saved.getBoolean("locked") || awayTooLong())) showLock();
         store.setStoppedAt(0);
-        if (locked) showLock();
-        else begin();
+        begin();
     }
 
     @Override
@@ -199,9 +270,8 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (openDebug(intent) || openDebugPair(intent)) return;
-        if (openAlert(intent)) {
-            alertOpen = true;
-            if (!locked) begin();
+        if (alertPc(intent) != null) {
+            openInPage(intent);
             return;
         }
         Uri data = intent.getData();
@@ -210,35 +280,105 @@ public class MainActivity extends Activity {
         else startPair(data);
     }
 
+    private void openInPage(Intent intent) {
+        int mine = attempt;
+        String session = intent.getStringExtra(AlertService.EXTRA_SESSION);
+        if (!drawn || off != null || pageDead || !onActive(web.getUrl())) {
+            openAlert(intent);
+            begin();
+            return;
+        }
+        alertOpen = true;
+        Runnable late = () -> {
+            if (mine != attempt || !alertOpen) return;
+            openAlert(intent);
+            begin();
+        };
+        main.postDelayed(late, QUICK);
+        String call = session == null ? "inbox && window.harnessPage.inbox()" : "open(" + Wire.json(session) + "," + Wire.json(intent.getStringExtra(AlertService.EXTRA_PC)) + ")";
+        web.evaluateJavascript("Boolean(window.harnessPage && window.harnessPage." + call + ")", value -> {
+            main.removeCallbacks(late);
+            if ("true".equals(value)) alertOpen = false;
+            else late.run();
+        });
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        Bundle w = new Bundle();
-        Store.Pc pc = active();
-        if (webShown && pc != null) {
-            Bundle state = new Bundle();
-            web.saveState(state);
-            w.putBundle("state", state);
-            w.putString("pc", pc.deviceId);
-        }
-        out.putBundle("web", w);
         out.putBoolean("locked", locked);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        started = false;
+        main.removeCallbacks(tryAgain);
+        if (transports != null) getSystemService(ConnectivityManager.class).unregisterNetworkCallback(transports);
+        transports = null;
         if (!isChangingConfigurations()) store.setStoppedAt(System.currentTimeMillis());
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
         if (!locked && store.lock() && awayTooLong()) showLock();
         store.setStoppedAt(0);
         if (debugPc == null) AlertService.sync(this);
+        transports = new Transports();
+        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(transports, main);
+        if (pageDead) replaceWebView();
+        else if (off != null) tryAgain();
         askedPcs.clear();
         if (webShown && !locked) findOtherPcs();
+    }
+
+    private final class Transports extends ConnectivityManager.NetworkCallback {
+        private Network last;
+        private int kinds = -1;
+
+        @Override
+        public void onCapabilitiesChanged(Network network, NetworkCapabilities now) {
+            int next = 0;
+            for (int kind : new int[] {NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_ETHERNET, NetworkCapabilities.TRANSPORT_VPN}) if (now.hasTransport(kind)) next |= 1 << kind;
+            boolean changed = kinds != -1 && (next != kinds || !network.equals(last));
+            last = network;
+            kinds = next;
+            if (changed) networkIs(reaches(now));
+        }
+
+        @Override
+        public void onLost(Network network) {
+            kinds = 0;
+            networkIs(false);
+        }
+    }
+
+    private void networkIs(boolean there) {
+        if (off == null && drawn) web.evaluateJavascript("window.harnessPage && window.harnessPage.network(" + there + ")", null);
+        else if (off != null && there) tryAgain();
+    }
+
+    private static boolean reaches(NetworkCapabilities now) {
+        for (int kind : new int[] {NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_ETHERNET, NetworkCapabilities.TRANSPORT_BLUETOOTH, NetworkCapabilities.TRANSPORT_USB}) if (now.hasTransport(kind)) return true;
+        return false;
+    }
+
+    private boolean offline() {
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        Network network = manager.getActiveNetwork();
+        NetworkCapabilities now = network == null ? null : manager.getNetworkCapabilities(network);
+        return now == null || !reaches(now);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) store.setClosed(true);
+        super.onDestroy();
+        main.removeCallbacksAndMessages(null);
+        root.removeView(web);
+        web.destroy();
     }
 
     @Override
@@ -273,7 +413,16 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         log("configuration " + configText(config));
+        web.getSettings().setTextZoom(textZoom(config));
+        dropStill();
+        boolean before = wide;
+        wide = config.screenWidthDp >= WIDE;
+        if (wide != before && drawn && cover.getVisibility() != View.VISIBLE && screen.getVisibility() != View.VISIBLE) showBlank();
         readPage();
+    }
+
+    private static int textZoom(Configuration config) {
+        return Math.round(100 * Math.max(SMALLEST_TEXT, Math.min(LARGEST_TEXT, config.fontScale)));
     }
 
     private String configText(Configuration c) {
@@ -307,6 +456,7 @@ public class MainActivity extends Activity {
             CookieManager.getInstance().flush();
         }
         diagnostics.setVisibility(intent.getBooleanExtra("diagnostics", false) ? View.VISIBLE : View.GONE);
+        hideLock();
         if (intent.hasExtra("alerts")) {
             store.setAlerts(intent.getBooleanExtra("alerts", false));
             AlertService.sync(this);
@@ -315,7 +465,6 @@ public class MainActivity extends Activity {
         debugPc = new Store.Pc("debug", "test instance", origin, "");
         debugUrl = url;
         lastLogged = "";
-        locked = false;
         refreshOrigins();
         log("debug open " + url);
         connect(debugPc, null);
@@ -331,7 +480,7 @@ public class MainActivity extends Activity {
         debugPc = null;
         debugUrl = null;
         lastLogged = "";
-        locked = false;
+        hideLock();
         refreshOrigins();
         debugSkipConfirm = true;
         log("debug pair " + origin + " · alerts " + store.alerts());
@@ -349,26 +498,16 @@ public class MainActivity extends Activity {
             connect(debugPc, null);
             return;
         }
-        if (pendingPair != null) {
+        if (pendingPair != null && !locked) {
             Uri pair = pendingPair;
             pendingPair = null;
             startPair(pair);
             return;
         }
-        Store.Pc pc = active();
-        if (pc == null) {
-            pendingRestore = null;
-            showSetup(store.problem);
-            return;
-        }
-        Bundle restore = alertOpen ? null : pendingRestore;
-        pendingRestore = null;
         alertOpen = false;
-        if (restore != null && pc.deviceId.equals(restore.getString("pc")) && restore.getBundle("state") != null && web.restoreState(restore.getBundle("state")) != null) {
-            showConnecting(pc);
-            return;
-        }
-        connect(pc, store.path(pc.deviceId));
+        Store.Pc pc = active();
+        if (pc == null) showSetup(store.problem);
+        else connect(pc, store.path(pc.deviceId));
     }
 
     private String windowId() {
@@ -382,23 +521,125 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean still() {
+            CountDownLatch ready = new CountDownLatch(1);
+            runOnUiThread(() -> holdStill(ready::countDown));
+            try {
+                return ready.await(STILL_READY, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public boolean knows(String origin) {
             return origin != null && origins.contains(origin);
         }
+
+        @JavascriptInterface
+        public boolean again() {
+            return again;
+        }
+
+        @JavascriptInterface
+        public void resized() {
+            runOnUiThread(() -> {
+                if (blank != 0) hideCover();
+            });
+        }
+
+        @JavascriptInterface
+        public void drawn(String origin) {
+            runOnUiThread(() -> {
+                Store.Pc pc = active();
+                log("the page of " + origin + " is drawn");
+                if (pc == null || !pc.origin.equals(origin) || (!drawn && loading != attempt)) return;
+                web.clearHistory();
+                web.evaluateJavascript("window.harnessPage && window.harnessPage.shown()", null);
+                int mine = attempt;
+                withPicture(() -> {
+                    if (mine != attempt) return;
+                    dropStill();
+                    if (!drawn) showWeb();
+                });
+            });
+        }
+    }
+
+    private void withPicture(Runnable show) {
+        Runnable once = new Runnable() {
+            private boolean done;
+
+            @Override
+            public void run() {
+                if (done) return;
+                done = true;
+                show.run();
+            }
+        };
+        main.postDelayed(once, PICTURE_WAIT);
+        web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long id) {
+                once.run();
+            }
+        });
     }
 
     private void reenterFromPage() {
         Store.Pc pc = active();
         String url = web.getUrl();
-        if (pc == null || locked || !onActive(url)) return;
-        long now = System.currentTimeMillis();
-        if (now - lastReenter < BRIDGE_GAP) {
-            showError(pc, new Link.Failure(url, 0, "The remote session of this phone ended again right after a new entry.", null));
+        if (pc == null || !onActive(url)) return;
+        log("reenter from the page");
+        int mine = attempt;
+        holdStill(() -> {
+            if (mine == attempt) enterAgain(pc, Uri.parse(url), 0);
+        });
+    }
+
+    private void holdStill(Runnable ready) {
+        if (!started || locked || !drawn || web.getWidth() == 0 || cover.getVisibility() == View.VISIBLE || screen.getVisibility() == View.VISIBLE) {
+            ready.run();
             return;
         }
-        lastReenter = now;
-        log("reenter from the page");
-        connect(pc, pathOf(Uri.parse(url)));
+        int[] at = new int[2];
+        web.getLocationInWindow(at);
+        Bitmap picture = Bitmap.createBitmap(web.getWidth(), web.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(getWindow(), new Rect(at[0], at[1], at[0] + web.getWidth(), at[1] + web.getHeight()), picture, result -> {
+                if (result == PixelCopy.SUCCESS) {
+                    still.animate().cancel();
+                    still.setImageBitmap(picture);
+                    still.setAlpha(1f);
+                    still.setVisibility(View.VISIBLE);
+                    main.removeCallbacks(dropStill);
+                    main.postDelayed(dropStill, STILL_LONGEST);
+                }
+                ready.run();
+            }, main);
+        } catch (IllegalArgumentException e) {
+            log("no still picture: " + e.getMessage());
+            ready.run();
+        }
+    }
+
+    private final Runnable dropStill = this::dropStill;
+
+    private void dropStill() {
+        main.removeCallbacks(dropStill);
+        if (still.getVisibility() != View.VISIBLE) return;
+        still.animate().alpha(0).setDuration(120).withEndAction(() -> {
+            still.setVisibility(View.GONE);
+            still.setImageDrawable(null);
+        });
+    }
+
+    private void enterAgain(Store.Pc pc, Uri page, int status) {
+        long now = SystemClock.elapsedRealtime();
+        doors = now - enteredAt < REENTER_GAP ? doors + 1 : 0;
+        store.setEntered(pc.deviceId, false);
+        if (doors < 2) connect(pc, pathOf(page), !drawn || doors == 1);
+        else showOff(pc, new Link.Failure(Link.Kind.DOOR, page.toString(), status, pc.name + " lets this phone in and then ends the connection.", null));
     }
 
     private String defaultPath() {
@@ -420,41 +661,76 @@ public class MainActivity extends Activity {
     }
 
     private void connect(Store.Pc pc, String path) {
+        connect(pc, path, true);
+    }
+
+    private void connect(Store.Pc pc, String path, boolean covered) {
+        int mine = ++attempt;
+        boolean direct = pc != debugPc && store.entered(pc.deviceId);
+        String next = safePath(path);
+        drawn = !covered;
+        if (covered) showCover("Connecting to " + pc.name);
         if (pc == debugPc) {
-            showConnecting(pc);
-            clearHistory = true;
-            mainFailed = false;
-            web.loadUrl(debugUrl);
+            load(debugUrl);
             return;
         }
         store.setActive(pc.deviceId);
         refreshOrigins();
-        showConnecting(pc);
-        String next = safePath(path);
+        if (direct) {
+            enteredAt = -REENTER_GAP;
+            load(pc.origin + next);
+        }
         new Thread(() -> {
             try {
-                JSONObject hello = Link.hello(pc.origin);
-                if (!pc.deviceId.equals(hello.optString("deviceId"))) {
-                    throw new Link.Failure(pc.origin + "/device/hello", 200, "The Harness at this address has another Device ID than the PC that this phone paired with. Pair the phone again.", null);
-                }
-                String version = hello.optString("version", "");
-                String build = hello.has("build") ? " build " + hello.opt("build") : "";
-                String ticket = link.ticket(pc, WINDOW_NAME);
+                Link.hello(pc, QUICK);
+                String ticket = direct ? null : link.ticket(pc, WINDOW_NAME);
                 runOnUiThread(() -> {
-                    pcVersion = version.isEmpty() && build.isEmpty() ? "unknown (the PC does not say)" : version + build;
-                    enter(pc, ticket, next);
+                    if (mine != attempt) return;
+                    answered = mine;
+                    if (ticket != null) enter(pc, ticket, next);
                 });
             } catch (Link.Failure failure) {
-                runOnUiThread(() -> showError(pc, failure));
+                runOnUiThread(() -> {
+                    if (mine == attempt && !(direct && committed)) showOff(pc, failure);
+                });
             }
-        }).start();
+        }, "connect " + pc.name).start();
+    }
+
+    private void leaveFailed() {
+        Runnable next = afterFailed;
+        afterFailed = null;
+        if (next != null) next.run();
+    }
+
+    private void load(String url) {
+        int mine = attempt;
+        Store.Pc pc = active();
+        loading = mine;
+        log("load " + url.replaceAll("\\?.*", ""));
+        mainFailed = false;
+        committed = false;
+        web.loadUrl(url);
+        main.postDelayed(() -> checkCommitted(pc, mine, true), COMMIT_WAIT);
+        main.postDelayed(() -> {
+            if (mine == attempt && !drawn && committed) coverWords.getChildAt(1).setVisibility(View.VISIBLE);
+        }, DRAWN_WAIT);
+    }
+
+    private void checkCommitted(Store.Pc pc, int mine, boolean wait) {
+        if (mine != attempt || mainFailed || drawn) return;
+        if (!committed && wait && answered == mine) main.postDelayed(() -> checkCommitted(pc, mine, false), COMMIT_WAIT);
+        else if (!committed) showOff(pc, Link.silent(pc.origin, null));
+        else web.evaluateJavascript("document.getElementById('root') === null", empty -> {
+            if (mine == attempt && !drawn && "true".equals(empty)) showOff(pc, Link.silent(pc.origin, null));
+        });
     }
 
     private void enter(Store.Pc pc, String ticket, String next) {
-        clearHistory = true;
-        mainFailed = false;
         log("enter " + pc.origin + " next " + next);
-        web.loadUrl(pc.origin + "/device/enter?ticket=" + enc(ticket) + "&next=" + enc(next));
+        store.setEntered(pc.deviceId, true);
+        enteredAt = SystemClock.elapsedRealtime();
+        load(pc.origin + "/device/enter?ticket=" + enc(ticket) + "&next=" + enc(next));
     }
 
     private void refreshOrigins() {
@@ -495,7 +771,7 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
-        s.setTextZoom(100);
+        s.setTextZoom(textZoom(getResources().getConfiguration()));
         s.setAllowFileAccess(false);
         s.setSupportMultipleWindows(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -517,6 +793,7 @@ public class MainActivity extends Activity {
                 if (active != null && active.origin.equals(origin)) return false;
                 if (origins.contains(origin)) {
                     if (!request.isForMainFrame()) return false;
+                    again = true;
                     connect(store.pcAt(origin), pathOf(uri));
                     return true;
                 }
@@ -533,23 +810,23 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                if (onActive(url)) mainFailed = false;
+            public void onPageCommitVisible(WebView view, String url) {
+                if (!onActive(url) || mainFailed) return;
+                committed = true;
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 log("page " + (url == null ? "none" : url.replaceAll("\\?.*", "")) + (mainFailed ? " (failed)" : ""));
+                if (mainFailed) main.post(MainActivity.this::leaveFailed);
                 if (!onActive(url) || mainFailed) return;
-                if (clearHistory) {
-                    view.clearHistory();
-                    clearHistory = false;
-                }
-                showWeb();
-                if (!updateChecked) {
-                    updateChecked = true;
-                    checkUpdate(false);
-                }
+                committed = true;
+                int mine = attempt;
+                view.evaluateJavascript("document.getElementById('root') !== null && window.harnessPage === undefined", oldPage -> {
+                    if (mine != attempt || loading != mine || drawn || !"true".equals(oldPage)) return;
+                    web.clearHistory();
+                    showWeb();
+                });
             }
 
             @Override
@@ -562,37 +839,42 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (!request.isForMainFrame()) return;
+                if (!request.isForMainFrame() || !onActive(request.getUrl().toString())) return;
                 mainFailed = true;
-                showError(active(), new Link.Failure(request.getUrl().toString(), 0, error.getDescription() + " (WebView error " + error.getErrorCode() + ")", null));
+                lastError = error.getDescription() + " (WebView error " + error.getErrorCode() + ")";
+                String address = request.getUrl().toString();
+                int code = error.getErrorCode();
+                showOff(active(), code == ERROR_HOST_LOOKUP ? Link.noName(address, null) : code == ERROR_CONNECT ? Link.absent(address, 0, null) : Link.silent(address, null));
             }
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-                if (!request.isForMainFrame()) return;
+                if (!request.isForMainFrame() || !onActive(request.getUrl().toString())) return;
                 mainFailed = true;
                 Store.Pc pc = active();
                 int status = response.getStatusCode();
-                long now = System.currentTimeMillis();
-                if (pc != null && (status == 401 || status == 403) && now - lastReenter > REENTER_GAP) {
-                    lastReenter = now;
-                    connect(pc, pathOf(request.getUrl()));
-                    return;
-                }
-                showError(pc, new Link.Failure(request.getUrl().toString(), status, "The PC answered " + status + " " + response.getReasonPhrase() + ".", null));
+                log("the page answered " + status);
+                if (pc != null && (status == 401 || status == 403)) {
+                    int mine = attempt;
+                    afterFailed = () -> {
+                        if (mine == attempt) enterAgain(pc, request.getUrl(), status);
+                    };
+                    main.postDelayed(MainActivity.this::leaveFailed, FAILED_WAIT);
+                } else showOff(pc, Link.answered(request.getUrl().toString(), status));
             }
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
                 mainFailed = true;
-                showError(active(), new Link.Failure(error.getUrl(), 0, "The HTTPS certificate of the PC is not valid (SSL error " + error.getPrimaryError() + "). The app does not load the page. Check that HTTPS certificates are on in the Tailscale admin console.", null));
+                showOff(active(), new Link.Failure(error.getUrl(), 0, "The HTTPS certificate of the PC is not valid (SSL error " + error.getPrimaryError() + "). Check that HTTPS certificates are on in the Tailscale admin console.", null));
             }
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                replaceWebView();
-                toast("The page stopped (" + (detail.didCrash() ? "a crash" : "low memory") + "). The app loaded it again.");
+                log("the page process ended: " + (detail.didCrash() ? "crash" : "low memory"));
+                pageDead = true;
+                if (started) pageDied();
                 return true;
             }
         });
@@ -626,16 +908,36 @@ public class MainActivity extends Activity {
         return w;
     }
 
+    private void pageDied() {
+        long now = SystemClock.elapsedRealtime();
+        deaths.addLast(now);
+        while (now - deaths.getFirst() > DEATHS_IN) deaths.removeFirst();
+        Store.Pc pc = active();
+        if (pc == null || deaths.size() < DEATHS) {
+            replaceWebView();
+            return;
+        }
+        LinearLayout col = column();
+        col.addView(text("The page stops again and again", 22, TEXT, true));
+        col.addView(text("Android ended the page of " + pc.name + " " + DEATHS + " times in one minute. The phone has too little memory now: close some other apps. Your text is safe.", 16, TEXT, false));
+        col.addView(button("Open it again", true, () -> {
+            deaths.clear();
+            replaceWebView();
+        }));
+        col.addView(button("Menu", false, this::showMenu));
+        showScreen(col);
+    }
+
     private void replaceWebView() {
         int at = root.indexOfChild(web);
         root.removeView(web);
         web.destroy();
         web = makeWebView();
         root.addView(web, at, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pageDead = false;
         webShown = false;
-        Store.Pc pc = active();
-        if (pc != null) connect(pc, store.path(pc.deviceId));
-        else showSetup(null);
+        again = true;
+        begin();
     }
 
     private void download(String url, String disposition, String mime) {
@@ -647,8 +949,10 @@ public class MainActivity extends Activity {
         DownloadManager.Request request = new DownloadManager.Request(uri);
         String cookie = CookieManager.getInstance().getCookie(url);
         if (cookie != null) request.addRequestHeader("Cookie", cookie);
-        String name = URLUtil.guessFileName(url, disposition, mime);
-        request.setMimeType(mime);
+        String given = Paths.given(disposition);
+        String name = given == null ? URLUtil.guessFileName(url, disposition, mime) : given;
+        String type = "application/octet-stream".equals(mime) ? MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)) : null;
+        request.setMimeType(type == null ? mime : type);
         request.setTitle(name);
         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
         request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
@@ -659,22 +963,8 @@ public class MainActivity extends Activity {
     private boolean chooseFile(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
         if (fileCallback != null) fileCallback.onReceiveValue(null);
         fileCallback = callback;
-        Intent pick = params.createIntent();
-        if (params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        Intent chooser = Intent.createChooser(pick, "Choose a file");
-        if (wantsPictures(params)) {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Images.Media.DISPLAY_NAME, "harness-" + System.currentTimeMillis() + ".jpg");
-            values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Harness");
-            cameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-            if (cameraUri != null) {
-                Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, cameraUri).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] {camera});
-            }
-        }
         try {
-            startActivityForResult(chooser, FILE_REQUEST);
+            startActivityForResult(params.isCaptureEnabled() ? cameraIntent() : pickIntent(params), FILE_REQUEST);
             return true;
         } catch (ActivityNotFoundException e) {
             fileCallback = null;
@@ -684,12 +974,27 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static boolean wantsPictures(WebChromeClient.FileChooserParams params) {
-        if (params.isCaptureEnabled()) return true;
-        String[] types = params.getAcceptTypes();
-        if (types == null || types.length == 0) return true;
-        for (String type : types) if (type.isEmpty() || type.startsWith("image/") || type.equals("*/*")) return true;
-        return false;
+    private Intent cameraIntent() {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, "harness-" + System.currentTimeMillis() + ".jpg");
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Harness");
+        cameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+        return new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, cameraUri).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+    }
+
+    private static Intent pickIntent(WebChromeClient.FileChooserParams params) {
+        boolean many = params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        List<String> types = new ArrayList<>();
+        for (String type : String.join(",", params.getAcceptTypes()).split(",")) if (type.contains("/")) types.add(type.trim());
+        boolean pictures = types.contains("image/*");
+        if (pictures && Build.VERSION.SDK_INT >= 33) {
+            Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            if (many) photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+            return types.contains("video/*") ? photos : photos.setType("image/*");
+        }
+        Intent files = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
+        return types.isEmpty() ? files : files.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
     }
 
     private void dropCamera() {
@@ -761,12 +1066,17 @@ public class MainActivity extends Activity {
             return;
         }
         showWorking("Checking the PC", origin);
+        int mine = attempt;
         new Thread(() -> {
             try {
                 JSONObject hello = Link.hello(origin);
-                runOnUiThread(() -> confirmPair(origin, code, hello));
+                runOnUiThread(() -> {
+                    if (mine == attempt) confirmPair(origin, code, hello);
+                });
             } catch (Link.Failure failure) {
-                runOnUiThread(() -> showPairError(link, failure));
+                runOnUiThread(() -> {
+                    if (mine == attempt) showPairError(link, failure);
+                });
             }
         }).start();
     }
@@ -811,28 +1121,254 @@ public class MainActivity extends Activity {
     }
 
     private void showWeb() {
-        if (locked) return;
+        drawn = true;
+        again = true;
+        webShown = true;
+        shownPc = active();
+        off = null;
         screen.removeAllViews();
         screen.setVisibility(View.GONE);
-        web.setVisibility(View.VISIBLE);
-        tab.setVisibility(View.VISIBLE);
+        hideCover();
+        placeWeb();
+        if (!locked) webInFront();
+    }
+
+    private void webInFront() {
         web.requestFocus();
-        webShown = true;
         readPage();
+        if (!updateChecked) {
+            updateChecked = true;
+            checkUpdate(false);
+        }
         askFiles();
         findOtherPcs();
         askOtherPc();
     }
 
+    private void placeWeb() {
+        boolean open = screen.getVisibility() != View.VISIBLE;
+        web.setVisibility((open || (off != null && off.opening)) && !locked ? View.VISIBLE : View.INVISIBLE);
+        tab.setVisibility(open && !locked && cover.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
+    }
+
     private void showScreen(View content) {
-        screen.removeAllViews();
+        attempt++;
+        off = null;
+        cover.setVisibility(View.GONE);
+        fill(screen, content);
+        placeWeb();
+    }
+
+    private void fill(FrameLayout box, View content) {
+        box.removeAllViews();
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
-        screen.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        screen.setVisibility(View.VISIBLE);
-        web.setVisibility(View.INVISIBLE);
-        tab.setVisibility(View.GONE);
+        box.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        box.setVisibility(View.VISIBLE);
+    }
+
+    private FrameLayout makeCover() {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackgroundColor(BG);
+        box.setClickable(true);
+        coverMark = new ImageView(this);
+        coverMark.setImageResource(getResources().getIdentifier("ic_launcher_mark", "drawable", "app.harness.phone"));
+        box.addView(coverMark, new FrameLayout.LayoutParams(dp(288), dp(288), Gravity.CENTER));
+        coverWords = new LinearLayout(this);
+        coverWords.setOrientation(LinearLayout.VERTICAL);
+        coverWords.setGravity(Gravity.CENTER_HORIZONTAL);
+        coverText = text("", 15, MUTED, false);
+        coverWords.addView(coverText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Button more = button("Menu", false, this::showMenu);
+        more.setVisibility(View.INVISIBLE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(160), ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(20);
+        coverWords.addView(more, lp);
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        box.addView(coverWords, at);
+        return box;
+    }
+
+    private void placeCover() {
+        int[] at = new int[2];
+        root.getLocationInWindow(at);
+        int middle = getWindow().getDecorView().getHeight() / 2 - at[1];
+        coverMark.setTranslationY(middle - root.getHeight() / 2f);
+        coverWords.setTranslationY(middle + dp(64));
+    }
+
+    private void showBlank() {
+        int mine = ++blank;
+        cover.animate().cancel();
+        coverMark.setVisibility(View.INVISIBLE);
+        coverWords.setVisibility(View.INVISIBLE);
+        cover.setAlpha(1);
+        cover.setVisibility(View.VISIBLE);
+        main.postDelayed(() -> {
+            if (mine == blank) hideCover();
+        }, FOLD_WAIT);
+    }
+
+    private void showCover(String words) {
+        off = null;
+        blank = 0;
+        coverMark.setVisibility(View.VISIBLE);
+        coverWords.setVisibility(View.VISIBLE);
+        screen.removeAllViews();
+        screen.setVisibility(View.GONE);
+        boolean stands = cover.getVisibility() == View.VISIBLE && words.contentEquals(coverText.getText());
+        cover.animate().cancel();
+        cover.setAlpha(1);
+        cover.setVisibility(View.VISIBLE);
+        placeWeb();
+        if (stands) return;
+        coverText.setText(words);
+        coverWords.getChildAt(1).setVisibility(View.INVISIBLE);
+        coverWords.animate().cancel();
+        coverWords.setAlpha(0);
+        coverWords.animate().alpha(1).setStartDelay(QUIET).setDuration(200);
+    }
+
+    private void hideCover() {
+        blank = 0;
+        if (cover.getVisibility() != View.VISIBLE) return;
+        cover.animate().alpha(0).setDuration(120).withEndAction(() -> {
+            cover.setVisibility(View.GONE);
+            coverText.setText("");
+            placeWeb();
+        });
+    }
+
+    private final class Off {
+        final Store.Pc pc;
+        final TextView title = text("", 22, TEXT, true);
+        final TextView words = text("", 16, TEXT, false);
+        final TextView state = text("", 14, MUTED, false);
+        final Button pair = button("Pair again", true, () -> showSetup(null));
+        final List<Button> others = new ArrayList<>();
+        final List<Store.Pc> otherPcs = new ArrayList<>();
+        boolean asks;
+        boolean opening;
+
+        Off(Store.Pc pc) {
+            this.pc = pc;
+        }
+    }
+
+    private void showOff(Store.Pc pc, Link.Failure failure) {
+        log("off " + failure.kind + " " + failure.status + " " + failure.address + " · " + failure.getMessage());
+        lastError = failure.address + ": " + failure.getMessage() + (failure.getCause() == null ? "" : " (" + failure.getCause() + ")");
+        if (pc == null) {
+            showSetup(failure.getMessage());
+            return;
+        }
+        if (off == null || off.pc != pc && !off.pc.deviceId.equals(pc.deviceId)) {
+            Off next = new Off(pc);
+            LinearLayout col = column();
+            col.addView(next.title);
+            col.addView(next.words);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+            LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(dp(18), dp(18));
+            small.rightMargin = dp(10);
+            row.addView(bar, small);
+            row.addView(next.state);
+            row.setPadding(0, dp(10), 0, dp(6));
+            col.addView(row);
+            col.addView(next.pair);
+            for (Store.Pc other : store.pcs()) {
+                if (other.deviceId.equals(pc.deviceId)) continue;
+                Button open = button("Open " + other.name, false, () -> connect(other, store.path(other.deviceId)));
+                next.others.add(open);
+                next.otherPcs.add(other);
+                col.addView(open);
+            }
+            col.addView(button("Open Tailscale", false, this::openTailscale));
+            col.addView(button("Menu", false, this::showMenu));
+            showScreen(col);
+            off = next;
+        }
+        boolean noNetwork = offline();
+        boolean unknown = failure.kind == Link.Kind.UNKNOWN_PHONE;
+        boolean refused = unknown || failure.kind == Link.Kind.DOOR;
+        off.title.setText(noNetwork ? "This phone is offline"
+                : failure.kind == Link.Kind.NAME ? "This phone does not find " + pc.name
+                : failure.kind == Link.Kind.SILENT ? pc.name + " does not answer"
+                : failure.kind == Link.Kind.ABSENT ? "The Harness on " + pc.name + " does not run"
+                : refused ? pc.name + " does not let this phone in"
+                : "Cannot open " + pc.name);
+        off.words.setText(noNetwork ? "There is no Wi-Fi and no mobile data." : failure.getMessage());
+        off.state.setText(noNetwork ? "The app opens " + pc.name + " when the network is back." : "The app tries again and opens " + pc.name + " when it answers.");
+        off.pair.setVisibility(unknown ? View.VISIBLE : View.GONE);
+        off.opening = false;
+        placeWeb();
+        askOthers(off);
+        main.removeCallbacks(tryAgain);
+        if (started) main.postDelayed(tryAgain, refused ? REFUSED_AGAIN : AGAIN);
+    }
+
+    private void askOthers(Off shown) {
+        for (int i = 0; i < shown.others.size(); i++) {
+            Button open = shown.others.get(i);
+            Store.Pc other = shown.otherPcs.get(i);
+            new Thread(() -> {
+                boolean answers;
+                try {
+                    Link.hello(other, QUICK);
+                    answers = true;
+                } catch (Link.Failure failure) {
+                    answers = false;
+                }
+                boolean up = answers;
+                runOnUiThread(() -> {
+                    if (off != shown) return;
+                    open.setText("Open " + other.name + (up ? "" : " (does not answer)"));
+                    paint(open, up);
+                });
+            }, "ask " + other.name).start();
+        }
+    }
+
+    private final Runnable tryAgain = this::tryAgain;
+
+    private void tryAgain() {
+        main.removeCallbacks(tryAgain);
+        Off shown = off;
+        if (shown == null || shown.asks || !started) return;
+        if (shown.opening && committed && SystemClock.elapsedRealtime() - enteredAt < DRAWN_WAIT) return;
+        shown.asks = true;
+        Store.Pc pc = shown.pc;
+        String next = safePath(store.path(pc.deviceId));
+        new Thread(() -> {
+            String ticket = null;
+            Link.Failure failed = null;
+            try {
+                Link.hello(pc, QUICK);
+                ticket = link.ticket(pc, WINDOW_NAME);
+            } catch (Link.Failure failure) {
+                failed = failure;
+            }
+            String given = ticket;
+            Link.Failure failure = failed;
+            runOnUiThread(() -> {
+                shown.asks = false;
+                if (off != shown) return;
+                if (failure != null) {
+                    showOff(pc, failure);
+                    return;
+                }
+                answered = ++attempt;
+                drawn = false;
+                shown.title.setText(pc.name + " is back");
+                shown.words.setText("");
+                shown.state.setText("Opening…");
+                shown.opening = true;
+                placeWeb();
+                enter(pc, given, next);
+            });
+        }, "again " + pc.name).start();
     }
 
     private LinearLayout column() {
@@ -871,13 +1407,9 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private Button button(String label, boolean primary, Runnable action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+    private void paint(Button b, boolean primary) {
         b.setTextColor(primary ? ON_GRAD : TEXT);
-        if (primary) b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTypeface(primary ? Typeface.DEFAULT_BOLD : Typeface.create("sans-serif-medium", Typeface.NORMAL));
         GradientDrawable d = primary ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] {RED, ACC}) : new GradientDrawable();
         if (!primary) {
             d.setColor(RAISED);
@@ -885,6 +1417,14 @@ public class MainActivity extends Activity {
         }
         d.setCornerRadius(dp(8));
         b.setBackground(d);
+    }
+
+    private Button button(String label, boolean primary, Runnable action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        paint(b, primary);
         b.setMinHeight(dp(52));
         b.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -925,7 +1465,7 @@ public class MainActivity extends Activity {
         col.addView(button("Connect", true, () -> pasted(field.getText().toString())));
         col.addView(button("Open Tailscale", false, this::openTailscale));
         Store.Pc pc = active();
-        if (pc != null) col.addView(button("Back to " + pc.name, false, () -> connect(pc, store.path(pc.deviceId))));
+        if (pc != null) col.addView(button("Back to " + pc.name, false, this::leaveScreen));
         showScreen(col);
     }
 
@@ -955,46 +1495,13 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(16);
         lp.bottomMargin = dp(8);
         col.addView(bar, lp);
-        col.addView(button("Other device", false, this::showMenu));
+        col.addView(button("Cancel", false, this::begin));
         showScreen(col);
-    }
-
-    private void showConnecting(Store.Pc pc) {
-        showWorking("Connecting to " + pc.name, pc.origin);
     }
 
     private void addFailure(LinearLayout col, Link.Failure failure) {
-        col.addView(text("The app tried: " + failure.address, 14, MUTED, false));
-        col.addView(text(failure.getMessage(), 16, RED, false));
-        Throwable cause = failure.getCause();
-        if (cause != null) col.addView(text(cause.getClass().getSimpleName() + ": " + cause.getMessage(), 13, MUTED, false));
-        lastError = failure.address + ": " + failure.getMessage();
-    }
-
-    private void addChecks(LinearLayout col) {
-        col.addView(text("Check:", 15, TEXT, true));
-        col.addView(text("1. The Tailscale app on this phone is on.", 15, TEXT, false));
-        col.addView(text("2. The PC is on, and the Harness runs on it.", 15, TEXT, false));
-        col.addView(text("3. The device link is on: Devices page of the PC.", 15, TEXT, false));
-        col.addView(text("4. A VPN program on the PC can block Tailscale. Allow remote access in it, or pause it.", 15, TEXT, false));
-    }
-
-    private void showError(Store.Pc pc, Link.Failure failure) {
-        log("error " + failure.status + " " + failure.address + " · " + failure.getMessage());
-        if (pc == null) {
-            showSetup(failure.getMessage());
-            return;
-        }
-        boolean refused = failure.status == 401 || failure.status == 403;
-        LinearLayout col = column();
-        col.addView(text(refused ? pc.name + " refused this phone" : "Cannot reach " + pc.name, 22, TEXT, true));
-        addFailure(col, failure);
-        if (!refused) addChecks(col);
-        col.addView(button("Retry", true, () -> connect(pc, store.path(pc.deviceId))));
-        if (refused) col.addView(button("Pair again", false, () -> showSetup(null)));
-        col.addView(button("Open Tailscale", false, this::openTailscale));
-        col.addView(button("Other device", false, this::showMenu));
-        showScreen(col);
+        col.addView(text(failure.getMessage(), 16, TEXT, false));
+        lastError = failure.address + ": " + failure.getMessage() + (failure.getCause() == null ? "" : " (" + failure.getCause() + ")");
     }
 
     private void showPairError(Uri retry, Link.Failure failure) {
@@ -1002,19 +1509,16 @@ public class MainActivity extends Activity {
         LinearLayout col = column();
         col.addView(text("Pairing did not work", 22, TEXT, true));
         addFailure(col, failure);
-        if (failure.status == 0) addChecks(col);
         if (retry != null) col.addView(button("Try again", true, () -> startPair(retry)));
         col.addView(button("Open Tailscale", false, this::openTailscale));
-        col.addView(button("Back", false, () -> {
-            Store.Pc pc = active();
-            if (pc == null) showSetup(null);
-            else connect(pc, store.path(pc.deviceId));
-        }));
+        col.addView(button("Back", false, this::leaveScreen));
         showScreen(col);
     }
 
     private void showLock() {
         locked = true;
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
         LinearLayout col = column();
         col.addView(text("Harness is locked", 22, TEXT, true));
         KeyguardManager keyguard = getSystemService(KeyguardManager.class);
@@ -1025,15 +1529,25 @@ public class MainActivity extends Activity {
                 store.setLock(false);
                 unlock();
             }));
-            showScreen(col);
-            return;
+        } else {
+            lockStatus = text("Unlock with your fingerprint, face, or screen lock.", 16, MUTED, false);
+            col.addView(lockStatus);
+            col.addView(button("Unlock", true, () -> prompt("Unlock Harness", this::unlock, lockStatus)));
+            autoPrompt = true;
         }
-        lockStatus = text("Unlock with your fingerprint, face, or screen lock.", 16, MUTED, false);
-        col.addView(lockStatus);
-        col.addView(button("Unlock", true, () -> prompt("Unlock Harness", this::unlock, lockStatus)));
-        showScreen(col);
-        autoPrompt = true;
+        fill(lockBox, col);
+        placeWeb();
         if (resumed) promptOnce();
+    }
+
+    private void hideLock() {
+        locked = false;
+        lockBox.removeAllViews();
+        lockBox.setVisibility(View.GONE);
+        placeWeb();
+        main.postDelayed(() -> {
+            if (!locked) getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }, KEYBOARD_GOES);
     }
 
     private void promptOnce() {
@@ -1068,19 +1582,24 @@ public class MainActivity extends Activity {
     }
 
     private void unlock() {
-        locked = false;
-        if (webShown && !alertOpen) showWeb();
-        else begin();
+        hideLock();
+        if (pendingPair != null) begin();
+        else if (drawn && screen.getVisibility() != View.VISIBLE) webInFront();
+    }
+
+    private Store.Pc alertPc(Intent intent) {
+        if (intent == null) return null;
+        String id = intent.getStringExtra(AlertService.EXTRA_PC);
+        return id != null ? store.pc(id) : intent.getBooleanExtra(AlertService.EXTRA_ALL, false) ? store.active() : null;
     }
 
     private boolean openAlert(Intent intent) {
-        String id = intent == null ? null : intent.getStringExtra(AlertService.EXTRA_PC);
-        Store.Pc pc = id == null ? null : store.pc(id);
+        Store.Pc pc = alertPc(intent);
         if (pc == null) return false;
         String session = intent.getStringExtra(AlertService.EXTRA_SESSION);
         boolean known = session != null && session.matches("[0-9a-f-]{36}");
         store.setActive(pc.deviceId);
-        store.setPath(pc.deviceId, defaultPath() + (known ? "&session=" + session : ""));
+        store.setPath(pc.deviceId, defaultPath() + (known ? "&session=" + session : "&page=inbox"));
         return true;
     }
 
@@ -1211,8 +1730,8 @@ public class MainActivity extends Activity {
         boolean shares = store.files(teller.deviceId);
         askingPc = true;
         new AlertDialog.Builder(this)
-                .setTitle(teller.name + " knows your other PC " + other.name + ". Add it to this phone?")
-                .setMessage("Then the menu can switch to " + other.name + (shares ? ", and " + other.name + " can open the files of this phone, as " + teller.name + " can" : "") + ".\n\n" + other.origin)
+                .setTitle("Add " + other.name + "?")
+                .setMessage(teller.name + " knows your other PC " + other.name + ". When you add it, the menu can switch to " + other.name + (shares ? ", and " + other.name + " can open the files of this phone, as " + teller.name + " can" : "") + ".\n\n" + other.origin)
                 .setPositiveButton("Add", (d, w) -> addOtherPc(other, shares))
                 .setNegativeButton("Not now", (d, w) -> store.setRefusedCard(other.deviceId, cardText(other)))
                 .setOnDismissListener(d -> {
@@ -1353,8 +1872,7 @@ public class MainActivity extends Activity {
         });
         labels.add("Open Tailscale");
         actions.add(this::openTailscale);
-        TextView title = text("Harness app " + versionName() + " (build " + versionCode() + ")\n"
-                + (active == null ? "No PC paired" : active.name + ": " + pcVersion), 15, TEXT, false);
+        TextView title = text((active == null ? "No PC paired" : active.name) + "\nHarness app " + versionName() + " (build " + versionCode() + ")", 15, TEXT, false);
         title.setPadding(dp(24), dp(18), dp(24), dp(8));
         boolean blocked = alertsBlocked();
         LinearLayout head = new LinearLayout(this);
@@ -1647,7 +2165,7 @@ public class MainActivity extends Activity {
         Store.Pc pc = active();
         StringBuilder out = new StringBuilder();
         out.append("app ").append(versionName()).append(" (build ").append(versionCode()).append(") · Android ").append(Build.VERSION.RELEASE).append(" · ").append(Build.MODEL);
-        out.append("\nPC ").append(pc == null ? "none" : pc.name + " · " + pcVersion);
+        out.append("\nPC ").append(pc == null ? "none" : pc.name);
         out.append("\nscreen ").append(c.screenWidthDp).append("x").append(c.screenHeightDp).append(" dp · sw ").append(c.smallestScreenWidthDp)
                 .append(" · ").append(c.orientation == Configuration.ORIENTATION_LANDSCAPE ? "landscape" : "portrait")
                 .append(" · density ").append(m.density).append(" (").append(m.densityDpi).append(" dpi)");
@@ -1690,15 +2208,43 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (!locked && webShown && screen.getVisibility() == View.VISIBLE && !mainFailed) {
+        boolean covered = off != null || (cover.getVisibility() == View.VISIBLE && blank == 0);
+        if (!locked && !covered && screen.getVisibility() == View.VISIBLE && active() != null) {
+            leaveScreen();
+            return;
+        }
+        if (!locked && covered && webAlive() && !shownPc.deviceId.equals(active().deviceId)) {
+            attempt++;
+            web.stopLoading();
+            store.setActive(shownPc.deviceId);
             showWeb();
             return;
         }
-        if (!locked && webShown && web.getVisibility() == View.VISIBLE && web.canGoBack()) {
-            web.goBack();
+        if (!locked && !covered && webShown && !pageDead) {
+            pageBack();
             return;
         }
         moveTaskToBack(true);
+    }
+
+    private void pageBack() {
+        Runnable leave = () -> moveTaskToBack(true);
+        main.postDelayed(leave, BACK_WAIT);
+        web.evaluateJavascript("Boolean(history.state && history.state.harnessBack) && (history.back(), true)", value -> {
+            main.removeCallbacks(leave);
+            if ("true".equals(value)) return;
+            if (web.canGoBack()) web.goBack();
+            else leave.run();
+        });
+    }
+
+    private boolean webAlive() {
+        return webShown && !pageDead && !mainFailed && shownPc != null && web.getUrl() != null && originOf(Uri.parse(web.getUrl())).equals(shownPc.origin);
+    }
+
+    private void leaveScreen() {
+        if (webAlive() && shownPc.deviceId.equals(active().deviceId)) showWeb();
+        else begin();
     }
 
     private int dp(int value) {

@@ -13,6 +13,8 @@ const schema = [
   `PRAGMA user_version = ${format}`,
 ];
 
+const sides = 'CREATE TABLE IF NOT EXISTS sides (path TEXT PRIMARY KEY, stamp TEXT NOT NULL, main TEXT NOT NULL, subagents TEXT NOT NULL)';
+
 function readable(file: string): DatabaseSync | undefined {
   let db: DatabaseSync | undefined;
   try {
@@ -21,6 +23,7 @@ function readable(file: string): DatabaseSync | undefined {
     if (db.prepare('PRAGMA user_version').get()?.user_version === format) {
       db.prepare('SELECT count(*) FROM sessions').get();
       db.prepare("SELECT count(*) FROM search WHERE search MATCH 'index'").get();
+      db.exec(sides);
       return db;
     }
   } catch {}
@@ -34,6 +37,6 @@ export function openIndexFile(file: string): DatabaseSync {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${file}${suffix}`, { force: true });
   const db = new DatabaseSync(file);
   db.exec(walPragmas);
-  for (const sql of schema) db.exec(sql);
+  for (const sql of [...schema, sides]) db.exec(sql);
   return db;
 }

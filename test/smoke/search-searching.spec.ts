@@ -44,7 +44,8 @@ test('the Search page shows Searching with the spinner while an answer is late, 
       }).observe(document.body, { childList: true, subtree: true });
     });
 
-    await page.getByRole('searchbox', { name: 'Search Sessions' }).press('z', { timeout: 10000 });
+    await page.getByRole('textbox', { name: 'Filter Sessions' }).fill('z', { timeout: 10000 });
+    await page.keyboard.press('Control+Enter');
     const main = page.getByRole('searchbox', { name: 'Main box' });
     await expect(main).toHaveValue('z');
     const rows = page.getByTestId('search-result');
@@ -65,7 +66,7 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     await expect(searching).toBeVisible();
     await expect(searching).toHaveText('Searching');
     await expect(rows).toHaveCount(1);
-    await expect(page.getByTestId('search-results').getByRole('table')).toHaveAttribute('aria-busy', 'true');
+    await expect(page.getByTestId('search-results').locator('[aria-busy="true"]')).toHaveCount(1);
     await expect(page.getByText('No matches')).toHaveCount(0);
     const spinner = searching.getByTestId('spinner');
     expect(await spinner.evaluate((element) => [getComputedStyle(element, '::before').animationName, getComputedStyle(element, '::after').backgroundColor])).toEqual(['live-halo', 'rgb(255, 90, 54)']);
@@ -73,9 +74,9 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     await page.getByTestId('page').screenshot({ path: path.join(repo, 'test-results', 'a5-searching.png') });
     await page.evaluate(() => (window as Held).releaseSearch?.());
     await expect(searching).toHaveCount(0);
-    await expect(page.getByTestId('near-row')).toContainText('1 more Session holds some of the terms');
+    await expect(page.getByTestId('near-row')).toContainText('1 Session has some of the words');
     await expect(rows).toHaveCount(1);
-    await expect(rows.first().getByTestId('lacks')).toHaveText('Lacks "quagga"');
+    await expect(rows.first().getByTestId('lacks')).toHaveText('Missing: quagga');
     await expect(page.getByText('No matches')).toHaveCount(0);
 
     await page.evaluate(() => {
@@ -102,7 +103,9 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     await page.evaluate(() => {
       (window as Held).holdSearch = true;
     });
-    await page.getByRole('group', { name: 'Filters' }).getByRole('checkbox', { name: 'CLI' }).click();
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    const filters = page.getByRole('dialog', { name: 'Filters' });
+    await filters.getByRole('checkbox', { name: 'CLI' }).click();
     await expect(searching).toBeVisible();
     await expect(rows).toHaveCount(1);
     await page.evaluate(() => (window as Held).releaseSearch?.());
@@ -112,7 +115,7 @@ test('the Search page shows Searching with the spinner while an answer is late, 
     await page.evaluate(() => {
       (window as Held).holdSearch = true;
     });
-    await page.getByRole('group', { name: 'Filters' }).getByRole('checkbox', { name: 'CLI' }).click();
+    await filters.getByRole('checkbox', { name: 'CLI' }).click();
     await expect(searching).toBeVisible();
     expect(await searching.getByTestId('spinner').evaluate((element) => getComputedStyle(element, '::before').animationName)).toBe('none');
     await page.evaluate(() => (window as Held).releaseSearch?.());

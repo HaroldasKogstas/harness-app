@@ -27,13 +27,15 @@ test('a Session with no title whose first Prompt is a long skill command shows t
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
 
     const short = "The beam of the lighthouse on the start page turns far too…";
-    const name = page.getByTestId('sidebar-list').locator(`[data-session="${skillId}"]`).getByTestId('row-name');
+    const row = page.getByTestId('sidebar-list').locator(`[data-session="${skillId}"]`);
+    const name = row.getByTestId('row-name');
     await expect(name).toHaveText(short);
-    await expect(name).toHaveAttribute('title', `/mattpocock-skills:grill-with-docs ${ask}\nCLI`);
+    await expect(row).toHaveAttribute('title', `/mattpocock-skills:grill-with-docs ${ask}\nCLI`);
     await name.click();
     const label = page.getByTestId('tab').first().getByText(short);
     await expect(label).toBeVisible();
-    await expect(label).toHaveAttribute('title', `/mattpocock-skills:grill-with-docs ${ask}`);
+    await label.hover();
+    await expect(page.getByTestId('hover-text')).toContainText(`/mattpocock-skills:grill-with-docs ${ask}`);
   } finally {
     await harness?.close();
     instance.dispose();

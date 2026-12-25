@@ -4,6 +4,7 @@ import { registerCommand } from '../commands.ts';
 import { BlameView } from '../blame/BlameView.tsx';
 import { usePagePlace } from '../place.ts';
 import { HistoryView } from './HistoryView.tsx';
+import { focusView } from './parts.tsx';
 import { closeFileView, closeFileViews, openFileView, useFileViews } from './views.ts';
 
 function selectedFile(): string | null {
@@ -43,13 +44,12 @@ export function FileViews(region: RegionProps) {
     if (view !== null && !shown) closeFileViews();
   }, [page.repo]);
 
-
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (shown) {
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body && box.current?.contains(active) !== true) before.current ??= active;
-      box.current?.focus();
+      focusView(box.current);
     } else if (before.current !== null) {
       if (before.current.isConnected) before.current.focus();
       before.current = null;
@@ -74,10 +74,10 @@ export function FileViews(region: RegionProps) {
           closeFileView();
         }}
         style={place}
-        className="fixed z-40 flex min-h-0 flex-col bg-raised outline-none"
+        className="fixed z-40 flex min-h-0 flex-col bg-raised outline-none [--diff-ground:var(--raised)]"
       >
         {views.map((item) => (
-          <div key={item.id} className={`absolute inset-0 flex flex-col bg-raised ${item === view ? '' : 'invisible'}`}>
+          <div key={item.id} data-view-shown={item === view ? '' : undefined} className={`absolute inset-0 flex flex-col bg-raised ${item === view ? '' : 'invisible'}`}>
             {item.kind === 'blame' ? <BlameView region={region} path={item.path} rev={item.rev} /> : <HistoryView region={region} path={item.path} from={item.from} lines={item.lines} folder={item.folder} />}
           </div>
         ))}

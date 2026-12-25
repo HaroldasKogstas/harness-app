@@ -26,7 +26,7 @@ test('a value of another version that does not fit the schema of this PC counts 
   expect(checkedUpdate(schema, { error: 'The Extension Inbox failed: It has no data view.' }, 'travel-laptop')).toEqual(older);
 });
 
-test('a short break keeps the value and asks again; a second failure gives the reason, and the watch goes on when the PC is back', () => {
+test('a break of up to 6 seconds keeps the value and asks again; a third failure gives the reason, and the watch goes on when the PC is back', () => {
   const { sent, updates, stop, answer, fail } = setup();
   const watch = { type: 'ext-watch', watch: 1, extension: 'inbox', data: 'changes', sessionId: undefined, patches: true };
   answer(4);
@@ -36,11 +36,25 @@ test('a short break keeps the value and asks again; a second failure gives the r
   vi.advanceTimersByTime(2000);
   expect(sent).toEqual([watch, watch]);
   fail();
-  expect(updates.at(-1)).toEqual({ error: 'travel-laptop does not answer.' });
+  expect(updates).toEqual([{ value: 4 }]);
   vi.advanceTimersByTime(4000);
   expect(sent).toHaveLength(3);
+  fail();
+  expect(updates.at(-1)).toEqual({ error: 'travel-laptop does not answer.' });
+  vi.advanceTimersByTime(8000);
+  expect(sent).toHaveLength(4);
   answer(5);
   expect(updates.at(-1)).toEqual({ value: 5 });
+  stop();
+});
+
+test('a PC that shares its data again shows no error on the way: the reason stands until the new value is there', () => {
+  const { data, updates, stop, answer, fail } = setup();
+  data.receive({ type: 'peer-message', device: 'laptop', message: { type: 'ext-data', watch: 1, error: 'travel-laptop does not share Stats with this Device.' } });
+  fail();
+  vi.advanceTimersByTime(2000);
+  answer(7);
+  expect(updates).toEqual([{ error: 'travel-laptop does not share Stats with this Device.' }, { value: 7 }]);
   stop();
 });
 

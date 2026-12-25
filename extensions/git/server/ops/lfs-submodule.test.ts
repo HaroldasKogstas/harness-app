@@ -175,26 +175,29 @@ function submoduleRepo(): { repo: string; env: Record<string, string>; run: (cwd
   return { repo, env, run, sub: path.join(repo, 'libs', 'library'), shas };
 }
 
-test('Discard the changes of a submodule asks with the count of changed files, and the run puts back the files of the recorded commit', async () => {
+test('Discard the changes of a submodule names the changed files and the commits on no branch, and the run puts back the files of the recorded commit and keeps the untracked files', async () => {
   const { repo, env, sub, run } = submoduleRepo();
+  run(sub, 'checkout', '-q', '--detach');
+  run(sub, 'commit', '-q', '--allow-empty', '-m', 'Only here');
   fs.writeFileSync(path.join(sub, 'lib.txt'), 'changed\n');
+  fs.writeFileSync(path.join(sub, 'loose.txt'), 'loose\n');
   const { git, starts } = fakeGit(repo, env);
   const submodule = createSubmodule(git);
-  expect(await submodule.actions.submodulePlan({ repo: 'r', path: 'libs/library' })).toEqual({ changed: 1 });
+  expect(await submodule.actions.submodulePlan({ repo: 'r', path: 'libs/library', step: 'discard' })).toMatchObject({ lost: { files: [{ path: 'lib.txt', what: 'changed' }], total: 1 }, commits: [{ subject: 'Only here' }] });
   const { operation } = await submodule.actions.submoduleRun({ repo: 'r', step: 'discard', path: 'libs/library' });
   expect(operation.state).toBe('done');
   expect(starts[0]?.steps).toEqual([{ args: ['submodule', 'update', '--init', '--force', '--', 'libs/library'] }]);
   expect(fs.readFileSync(path.join(sub, 'lib.txt'), 'utf8')).toBe('three\n');
-  expect(run(repo, 'status', '--porcelain')).toBe('');
+  expect(run(sub, 'status', '--porcelain').trim()).toBe('?? loose.txt');
 });
 
-test('Delete a submodule asks with the count of changed files, and the run removes its folder, its index entry, and its .gitmodules entry', async () => {
+test('Delete a submodule names the changed and the new files, and the run removes its folder, its index entry, and its .gitmodules entry', async () => {
   const { repo, env, sub, run } = submoduleRepo();
   fs.writeFileSync(path.join(sub, 'lib.txt'), 'changed\n');
   fs.writeFileSync(path.join(sub, 'new.txt'), 'new\n');
   const { git } = fakeGit(repo, env);
   const submodule = createSubmodule(git);
-  expect(await submodule.actions.submodulePlan({ repo: 'r', path: 'libs/library' })).toEqual({ changed: 2 });
+  expect((await submodule.actions.submodulePlan({ repo: 'r', path: 'libs/library', step: 'delete' })).lost).toEqual({ files: [{ path: 'lib.txt', what: 'changed' }, { path: 'new.txt', what: 'new' }], total: 2 });
   const { operation } = await submodule.actions.submoduleRun({ repo: 'r', step: 'delete', path: 'libs/library' });
   expect(operation.state).toBe('done');
   expect(fs.existsSync(path.join(sub, 'lib.txt'))).toBe(false);

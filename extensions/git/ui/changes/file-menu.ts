@@ -3,9 +3,10 @@ import type { RegionProps } from '../Page.tsx';
 import type { Changed, Spec } from '../FileList.tsx';
 import { openBlame } from '../blame/actions.tsx';
 import { claudeFileEntries } from '../claude/actions.tsx';
-import { customCommandsMenu, diffToolNames, openInDiffTool } from '../commands/actions.tsx';
+import { customCommands, diffToolNames, openInDiffTool } from '../commands/actions.tsx';
 import { openFileHistory, openFolderHistory } from '../history/actions.tsx';
 import { lfsFileMenu, openTrackWithLfs } from '../lfs/actions.tsx';
+import { moreMenu } from '../more.ts';
 import { conflictNames } from '../merge/Conflicts.tsx';
 import { repoFacts } from '../merge/facts.ts';
 import { openExternalMerge, markResolved, openMerger, resetConflict, resolveUsing } from '../merger/actions.tsx';
@@ -85,15 +86,8 @@ export function localFileMenu(place: FileMenuPlace, side: Side, files: readonly 
   const shown = folder === null ? files.map((file) => file.path) : [folder];
   const fresh = single !== null && (single.status === '?' || single.status === 'A') ? 'git has no history of this file yet.' : undefined;
   const head = [opens(place, subject, side === 'conflicted' ? { id: 'merge-tool', label: 'External Merge…', ...(single === null ? oneFile : {}), run: () => single !== null && openExternalMerge(region, single.path) } : externalDiff(region, spec, single)), views(region, subject, null, folder !== null, fresh)];
-  const harness = (entries: MenuEntry[]): MenuEntry[][] => [
-    entries,
-    [
-      { id: 'copy-patch', label: 'Copy as Patch', ...(paths.length === 0 ? { off: 'No change to copy.' } : {}), run: () => copyPatch(region, { spec, paths }) },
-      { id: 'open-editor', label: 'Open in Editor', ...(single === null ? oneFile : {}), run: () => single !== null && api.openPath(windowsPath(place.top, single.path), { editor: true }) },
-    ],
-    [...(single === null || single.status === '!' ? [] : [{ id: 'claude', label: 'Claude', items: claudeFileEntries(region, spec, single.path, single.status === '?' ? 'git does not track this file yet. Stage it first.' : undefined) }]), ...lfsFileMenu(region, work.map((file) => file.path))],
-    ...(single === null || single.status === '!' ? [] : customCommandsMenu(region, { kind: 'file', file: single.path })),
-  ];
+  const custom = single === null || single.status === '!' ? { own: [], more: [] } : customCommands(region, { kind: 'file', file: single.path });
+  const lfs = lfsFileMenu(region, work.map((file) => file.path));
   if (side === 'conflicted') {
     const names = conflictNames(page.repo);
     const list = files.map((file) => file.path);
@@ -118,10 +112,10 @@ export function localFileMenu(place: FileMenuPlace, side: Side, files: readonly 
   const untrack = tracked(files);
   const big = paths.filter((file) => large.has(file));
   const stateKind = repoFacts(page.repo)?.state?.kind ?? '';
+  const track = big.length > 0 ? big.slice(0, 1).map((file) => ({ id: 'track-lfs', label: 'Track with Git LFS…', run: () => openTrackWithLfs(region, file) })) : lfs.track;
   const extras: MenuEntry[] = [
-    ...(side === 'staged' ? [{ id: 'discard', label: 'Discard the Changes and the Staged Changes…', hint: hint(region, 'discard'), ...none, run: () => void discardFiles(region, side, files) }] : []),
-    ...(side === 'unstaged' && untrack.length > 0 ? [{ id: 'untrack', label: 'Stop Tracking', run: () => api.call('untrack', { repo: page.repo ?? '', paths: untrack }) }] : []),
-    ...big.slice(0, 1).map((file) => ({ id: 'track-lfs', label: 'Track with Git LFS…', run: () => openTrackWithLfs(region, file) })),
+    ...(side === 'staged' ? [{ id: 'discard', label: 'Discard the Changes and the Staged Changes…', danger: true, hint: hint(region, 'discard'), ...none, run: () => void discardFiles(region, side, files) }] : []),
+    ...(big.length > 0 ? track : []),
     ...(single !== null && ['merge', 'rebase', 'cherry-pick', 'revert'].includes(stateKind) ? [{ id: 'reset-conflict', label: 'Reset to the Conflict…', run: () => resetConflict(region, single.path) }] : []),
   ];
   const stashAndPatch: MenuEntry[] = [
@@ -134,13 +128,31 @@ export function localFileMenu(place: FileMenuPlace, side: Side, files: readonly 
       : [
           [
             { id: 'stage', label: 'Stage', hint: hint(region, 'stage'), ...none, run: () => moveFiles(region, side, files) },
-            { id: 'discard', label: 'Discard changes…', hint: hint(region, 'discard'), ...none, run: () => void discardFiles(region, side, files) },
+            { id: 'discard', label: 'Discard Changes…', danger: true, hint: hint(region, 'discard'), ...none, run: () => void discardFiles(region, side, files) },
           ],
           [{ id: 'stage-all', label: 'Stage All', hint: hint(region, 'stage-all'), run: () => moveAll(region, 'unstaged') }],
           work.length === 0 ? [] : [ignoreMenu(region, work, folder)],
           stashAndPatch,
         ];
-  return [...head, ...actions, copies(place, shown), ...harness(extras)];
+  return [
+    ...head,
+    ...actions,
+    copies(place, shown),
+    extras,
+    [
+      ...(single === null || single.status === '!' ? [] : [{ id: 'claude', label: 'Claude', items: claudeFileEntries(region, spec, single.path, single.status === '?' ? 'git does not track this file yet. Stage it first.' : undefined) }]),
+      ...lfs.own,
+      ...custom.own,
+      ...moreMenu([
+        [
+          { id: 'open-editor', label: 'Open in Editor', ...(single === null ? oneFile : {}), run: () => single !== null && api.openPath(windowsPath(place.top, single.path), { editor: true }) },
+          { id: 'copy-patch', label: 'Copy as Patch', ...(paths.length === 0 ? { off: 'No change to copy.' } : {}), run: () => copyPatch(region, { spec, paths }) },
+        ],
+        [...(side === 'unstaged' && untrack.length > 0 ? [{ id: 'untrack', label: 'Stop Tracking', run: () => api.call('untrack', { repo: page.repo ?? '', paths: untrack }) }] : []), ...(big.length > 0 ? [] : track)],
+        custom.more,
+      ]),
+    ],
+  ];
 }
 
 export function commitFileMenu(place: FileMenuPlace, spec: Spec, file: Changed, onTree: (path: string) => void): MenuEntry[][] {
@@ -165,6 +177,7 @@ export function commitFileMenu(place: FileMenuPlace, spec: Spec, file: Changed, 
     api.openPath(saved.path);
   };
   const paths = [file.path];
+  const custom = customCommands(region, { kind: 'file', file: file.path, ...(spec.kind === 'commit' ? { sha: spec.sha } : {}) });
   return [
     opens(place, file.path, externalDiff(region, spec, file)),
     resets.length === 0 ? [] : [{ id: 'reset-file', label: 'Reset File to', items: resets }],
@@ -175,13 +188,21 @@ export function commitFileMenu(place: FileMenuPlace, spec: Spec, file: Changed, 
     ],
     copies(place, paths),
     [
-      { id: 'save-patch', label: 'Save as Patch…', run: () => savePatch(region, { spec, paths }) },
-      { id: 'copy-patch', label: 'Copy as Patch', run: () => copyPatch(region, { spec, paths }) },
-      { id: 'open-version', label: 'Open This Version', run: openVersion },
-      { id: 'open-editor', label: 'Open in Editor', run: () => api.openPath(windowsPath(top, file.path), { editor: true }) },
+      { id: 'claude', label: 'Claude', items: claudeFileEntries(region, spec, file.path) },
+      ...lfsFileMenu(region, paths).own,
+      ...custom.own,
+      ...moreMenu([
+        [
+          { id: 'open-version', label: 'Open This Version', run: openVersion },
+          { id: 'open-editor', label: 'Open in Editor', run: () => api.openPath(windowsPath(top, file.path), { editor: true }) },
+        ],
+        [
+          { id: 'save-patch', label: 'Save as Patch…', run: () => savePatch(region, { spec, paths }) },
+          { id: 'copy-patch', label: 'Copy as Patch', run: () => copyPatch(region, { spec, paths }) },
+        ],
+        custom.more,
+      ]),
     ],
-    [{ id: 'claude', label: 'Claude', items: claudeFileEntries(region, spec, file.path) }, ...lfsFileMenu(region, paths)],
-    ...customCommandsMenu(region, { kind: 'file', file: file.path, ...(spec.kind === 'commit' ? { sha: spec.sha } : {}) }),
   ];
 }
 
@@ -194,6 +215,7 @@ export function treeFileMenu(place: FileMenuPlace, rev: string, path: string): M
     if (saved.error !== null) throw new Error(saved.error);
     return saved.path;
   };
+  const custom = customCommands(region, { kind: 'file', file: path, sha: rev });
   return [
     [
       {
@@ -220,7 +242,7 @@ export function treeFileMenu(place: FileMenuPlace, rev: string, path: string): M
     ],
     copies(place, [path]),
     [{ id: 'open-editor', label: 'Open in Editor', run: () => api.openPath(windowsPath(top, path), { editor: true }) }],
-    ...customCommandsMenu(region, { kind: 'file', file: path, sha: rev }),
+    [...custom.own, ...custom.more],
   ];
 }
 

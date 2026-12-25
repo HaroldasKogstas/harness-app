@@ -105,6 +105,7 @@ const WireSnippet = z.object({
   text: z.string().max(snippetLimit),
   marks: z.array(z.tuple([z.number().int(), z.number().int()])).max(200).default([]),
   sidePath: z.boolean().default(false),
+  uuid: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional().catch(undefined),
 });
 
 const WireResult = z.object({
@@ -128,8 +129,10 @@ const WireResult = z.object({
     .default([])
     .transform((list) =>
       list.flatMap((item) => {
-        const snippet = WireSnippet.safeParse(item);
-        return snippet.success ? [{ ...snippet.data, marks: fitMarks(snippet.data.marks, snippet.data.text.length) }] : [];
+        const read = WireSnippet.safeParse(item);
+        if (!read.success) return [];
+        const { uuid, ...snippet } = read.data;
+        return [{ ...snippet, marks: fitMarks(snippet.marks, snippet.text.length), ...(uuid === undefined ? {} : { uuid }) }];
       }).slice(0, 2),
     ),
 });

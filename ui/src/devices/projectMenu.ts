@@ -1,4 +1,5 @@
 import type { ClientMessage } from '@harness/protocol';
+import { awayForm } from '@harness/protocol/launch';
 import { folderKey, joinProjects, peerProjectKey, type OwnProject, type PeerProject, type ProjectJoin } from '@harness/protocol/project-join';
 import type { MenuItem } from '../sessionMenu.ts';
 import { offOf, type PeerPlace, type SidebarDevices } from './sidebar.ts';
@@ -33,7 +34,7 @@ export function peerProjectItems(project: string, devices: SidebarDevices | unde
       id: `new-session-on.${index}`,
       label: `New Session on ${place.device.name}${count(place.device.id) > 1 ? ` in ${place.name}` : ''}`,
       ...(place.gone && place.device.online ? { off: `The folder is not on ${place.device.name}` } : offOf(place.device)),
-      run: () => (post({ type: 'open-remote', device: place.device.id, view: 'page', page: 'new-session', folder: place.path }), null),
+      run: () => (post({ type: 'tab-page', page: { id: 'new-session', state: awayForm(place.device.id, place.path) } }), null),
     })),
     join: [
       ...(back === null ? [] : [{ id: 'merge-back', label: `Merge with ${back.name}`, run: () => (back.back.forEach((place) => set(place, 'rule')), null) }]),

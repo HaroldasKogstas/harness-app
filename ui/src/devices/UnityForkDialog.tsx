@@ -4,6 +4,7 @@ export function UnityForkDialog({ device, onYes, onClose }: { device: string; on
   return (
     <Dialog
       title="This is a Unity Project"
+      small
       onClose={onClose}
       footer={
         <>

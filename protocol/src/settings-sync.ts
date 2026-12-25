@@ -9,6 +9,7 @@ export const syncDefaults = {
   'new-session': true,
   helpers: true,
   stats: true,
+  devices: true,
   alerts: false,
   extensions: false,
   look: null,
@@ -26,8 +27,9 @@ export const syncGroups = (Object.keys(syncDefaults) as SettingClass[]).filter((
 export const syncTexts: Record<SyncGroup, { name: string; line: string }> = {
   prompts: { name: groupNames.prompts, line: 'A new, changed, or deleted template or phrase.' },
   'new-session': { name: groupNames['new-session'], line: 'The default model and effort, the Auto-compact window, and the Subagent limit.' },
-  helpers: { name: groupNames.helpers, line: 'The times of Keep going and Keep warm, and the models for Session names and the agent search.' },
+  helpers: { name: groupNames.helpers, line: 'The times of Keep going and Keep warm, the notifications of Sessions that an agent started, and the models for Session names and the agent search.' },
   stats: { name: groupNames.stats, line: 'The monthly plan fee and the color of each model.' },
+  devices: { name: groupNames.devices, line: 'The name, the icon, and the color of each Device.' },
   alerts: { name: groupNames.alerts, line: 'The volume, and the sound and the notification of each Alert kind. A sound file of your own stays on its PC.' },
   extensions: { name: groupNames.extensions, line: 'Which Extensions are on. The other PC uses the change after a restart.' },
 };
@@ -67,6 +69,7 @@ const record: Form = {
 const forms: Readonly<Record<string, Form>> = {
   promptTemplates: templates,
   activityPhrases: phrases,
+  deviceLooks: record,
   extensions: record,
   'extensionSettings.inbox.sounds': record,
   'extensionSettings.inbox.notifications': record,

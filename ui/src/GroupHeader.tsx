@@ -8,11 +8,12 @@ type Props = {
   count: number;
   open: boolean;
   urgent?: SessionState | undefined;
+  waits?: { kind: string; count: number } | undefined;
   renaming: boolean;
   over: boolean;
   drop: boolean;
   line: 'top' | 'bottom' | null;
-  onFold(): void;
+  onFold: (() => void) | null;
   onMenu(at: { x: number; y: number }): void;
   onRenamed(name: string | null): void;
   onOver(): void;
@@ -21,10 +22,12 @@ type Props = {
   drag?: { start(): void; end(): void };
 };
 
-export function GroupHeader({ group, count, open, urgent, renaming, over, drop, line, onFold, onMenu, onRenamed, onOver, onLeave, onDrop, drag }: Props) {
+export function GroupHeader({ group, count, open, urgent, waits, renaming, over, drop, line, onFold, onMenu, onRenamed, onOver, onLeave, onDrop, drag }: Props) {
   return (
     <div
       data-testid="group-header"
+      data-urgent={waits?.kind}
+      data-urgent-count={waits?.count}
       onDragOver={(event) => {
         if (!drop) return;
         event.preventDefault();
@@ -54,21 +57,21 @@ export function GroupHeader({ group, count, open, urgent, renaming, over, drop, 
           type="button"
           tabIndex={-1}
           draggable={drag !== undefined}
-          aria-expanded={open}
+          aria-expanded={onFold === null ? undefined : open}
           title={group.name}
           onDragStart={(event) => {
             event.dataTransfer.setData('application/x-harness-group', group.id);
             drag?.start();
           }}
           onDragEnd={() => drag?.end()}
-          onClick={onFold}
+          onClick={() => onFold?.()}
           className="module-head flex h-full min-w-0 flex-1 items-center gap-1.5 px-1 text-left"
         >
-          <span className={`flex-none text-faint ${open ? '' : '-rotate-90'}`}>
+          <span className={`flex-none text-faint ${onFold === null ? 'invisible' : open ? '' : '-rotate-90'}`}>
             <Icon name="down" className="size-3" />
           </span>
-          <span className="min-w-0 truncate text-[12px] font-semibold tracking-[0.02em] text-muted">{group.name}</span>
-          <span data-testid="group-count" className="flex-none font-mono text-[11px] text-faint">
+          <span className="min-w-0 truncate text-sm font-semibold tracking-[0.02em] text-muted">{group.name}</span>
+          <span data-testid="group-count" className="flex-none font-mono text-xs text-faint">
             {count}
           </span>
           {urgent !== undefined && <StateDot state={urgent} tasks={false} />}

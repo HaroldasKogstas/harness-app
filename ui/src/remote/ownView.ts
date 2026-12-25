@@ -87,8 +87,10 @@ function readJson(storage: OwnStorage, key: string): Record<string, unknown> {
   }
 }
 
-function openPlaces(storage: OwnStorage) {
+function openPlaces(storage: OwnStorage, incognito: ReadonlySet<string>) {
   let entries = new Map<string, unknown>();
+  const unsaved = new Map<string, unknown>();
+  const isUnsaved = (id: string): boolean => sessionPlace.test(id) && incognito.has(id.slice(id.indexOf(':') + 1));
   let seeded = false;
   let kept = true;
   const load = (): void => {
@@ -115,9 +117,10 @@ function openPlaces(storage: OwnStorage) {
   load();
   return {
     load,
-    get: (id: string): unknown => entries.get(id),
-    under: (prefix: string): Array<[string, unknown]> => [...entries].flatMap(([id, value]) => (id.startsWith(prefix) ? [[id.slice(prefix.length), value]] : [])),
+    get: (id: string): unknown => (isUnsaved(id) ? unsaved : entries).get(id),
+    under: (prefix: string): Array<[string, unknown]> => [...entries, ...unsaved].flatMap(([id, value]) => (id.startsWith(prefix) ? [[id.slice(prefix.length), value]] : [])),
     put(id: string, value: unknown): void {
+      if (isUnsaved(id)) return void (value === null ? unsaved.delete(id) : unsaved.set(id, value));
       load();
       entries.delete(id);
       if (value !== null) entries.set(id, value);
@@ -127,7 +130,7 @@ function openPlaces(storage: OwnStorage) {
       load();
       if (seeded) return;
       seeded = true;
-      entries = new Map([...first, ...entries]);
+      entries = new Map([...first.filter(([id]) => !isUnsaved(id)), ...entries]);
       save();
     },
   };
@@ -138,7 +141,8 @@ type Watched = { extension: string; data: string; key: string | undefined; value
 type Host = { settings: PageSettings; picked: string[]; rail: RailState; terminals: TerminalsState; projects: Record<string, ProjectView>; groups: ProjectGroup[]; panes: Record<string, PaneState>; zoom: Snapshot['zoom']; statusLine: Snapshot['statusLine']; spellCheck: boolean };
 
 export function createOwnView(storage: OwnStorage, parent: OwnParent | null): OwnView {
-  const places = openPlaces(storage);
+  const incognito = new Set<string>();
+  const places = openPlaces(storage, incognito);
   let groups: OwnGroup[] = [];
   let values: OwnValues = {};
   let host: Host | null = null;
@@ -322,6 +326,7 @@ export function createOwnView(storage: OwnStorage, parent: OwnParent | null): Ow
 
   return {
     incoming(message) {
+      for (const session of message.type === 'snapshot' ? message.sessions : message.type === 'session-added' || message.type === 'session-changed' ? [message.session] : []) if (session.incognito === true) incognito.add(session.sessionId);
       if (message.type === 'snapshot') {
         if (own('panels') && host !== null) follow(host, message.terminals);
         host = { settings: message.settings, picked: message.settingsPicked ?? [], rail: message.rail, terminals: message.terminals, projects: message.projectViews, groups: message.projectGroups ?? [], panes: message.panes ?? {}, zoom: message.zoom, statusLine: message.statusLine, spellCheck: message.spellCheck };

@@ -1,11 +1,11 @@
-import fsp from 'node:fs/promises';
+import { statRead } from './transcript/memory-files.ts';
 
 export function fileMemo<T>(limit: number, empty: T): (file: string, read: () => Promise<T>) => Promise<T> {
   const kept = new Map<string, { size: number; changed: number; value: T }>();
   return async (file, read) => {
     let stat: { size: number; mtimeMs: number };
     try {
-      stat = await fsp.stat(file);
+      stat = await statRead(file);
     } catch {
       kept.delete(file);
       return empty;

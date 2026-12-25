@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { loadConfig } from '@harness/protocol/config';
 import { restart } from '../../tools/restart.ts';
 import { createTestInstance, repo } from '../helpers/instance.ts';
+import { reconnects } from '../helpers/reconnect.ts';
 import { launchWindow } from '../helpers/window.ts';
 
 type RunRecord = { dir: string; line: Record<string, unknown>; ms?: number };
@@ -40,8 +41,7 @@ test('three Prompts queued during a turn keep a new order and a removal over an 
     await expect(rows).toHaveText([/Gamma/, /Beta/]);
     await page.screenshot({ path: path.join(repo, 'test-results', 'queue-rows.png') });
 
-    await restart(loadConfig({ ...process.env, ...instance.env }), 'server');
-    await expect(page.getByTestId('reconnecting')).toBeVisible();
+    await reconnects(page, () => restart(loadConfig({ ...process.env, ...instance.env }), 'server'));
     await expect(page.getByTestId('reconnecting')).toHaveCount(0, { timeout: 15000 });
     await expect(page.getByTestId('queue-row')).toHaveText([/Gamma/, /Beta/]);
   } finally {

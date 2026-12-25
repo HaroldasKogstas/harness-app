@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -6,7 +7,7 @@ import type { TranscriptFile } from '@harness/extension-api';
 import { keyTerms, queryTerms, type SearchHit, type Snippet } from '@harness/protocol/search';
 import { buildSession } from '../transcript/model.ts';
 import { readLines, startOf, type FilePoint } from './file-reads.ts';
-import { placeHits, sidePathsOf } from './hits.ts';
+import { placeHits, sidePathsOf, type SidePaths } from './hits.ts';
 import { openIndexFile } from './index-file.ts';
 import { findHitRows, findSessions, type SessionMatch } from './query.ts';
 import { rankSessions, snippetRows, type Ranked } from './rank.ts';
@@ -24,6 +25,7 @@ type FileRead = { point: FilePoint; rows: IndexRow[]; names: NameState | null };
 
 const { dataDir, claudeFolder, compactMs, sentPrompts, madeNames } = workerData as WorkerData;
 const sent = new Set(sentPrompts);
+const compactShare = 0.05;
 const made = new Map(Object.entries(madeNames ?? {}));
 const startNames = (session: string): NameState => (made.has(session) ? { ...noNames, made: made.get(session) ?? null } : noNames);
 const projects = path.join(claudeFolder, 'projects');
@@ -44,6 +46,9 @@ function statements(on: DatabaseSync) {
     dropFile: on.prepare('DELETE FROM files WHERE id = ?'),
     markBuilt: on.prepare('INSERT INTO sessions (id) VALUES (?)'),
     dropSession: on.prepare('DELETE FROM sessions WHERE id = ?'),
+    sides: on.prepare('SELECT main, subagents FROM sides WHERE path = ? AND stamp = ?'),
+    setSides: on.prepare('INSERT INTO sides (path, stamp, main, subagents) VALUES (?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET stamp = excluded.stamp, main = excluded.main, subagents = excluded.subagents'),
+    dropSides: on.prepare('DELETE FROM sides WHERE path = ?'),
   };
 }
 
@@ -80,6 +85,7 @@ let draining = false;
 let closing = false;
 let generation = 0;
 let compactTimer: NodeJS.Timeout | undefined;
+let leftBytes = 0;
 
 const post = (message: FromWorker): void => parentPort?.postMessage(message);
 
@@ -96,6 +102,8 @@ function transaction<T>(work: () => T): T {
     throw error;
   }
 }
+
+const havePrompts = (rows: readonly IndexRow[]): boolean => rows.some((row) => row.kind === 'prompt');
 
 function guarded(file: string, work: () => void): void {
   try {
@@ -167,14 +175,14 @@ function addSession(session: string, transcript: string): void {
   });
   for (const state of added) files.set(state.path, state);
   built.add(session);
-  post({ type: 'changed', sessions: [session] });
+  post({ type: 'changed', sessions: [session], prompts: true });
 }
 
 function addNew(file: string, session: string, transcript: boolean): void {
   const read = readFrom(file, 0, transcript ? startNames(session) : null);
   const { state, added } = transaction(() => addFile(file, session, read));
   files.set(state.path, state);
-  if (added > 0) post({ type: 'changed', sessions: [session] });
+  if (added > 0) post({ type: 'changed', sessions: [session], prompts: havePrompts(read.rows) });
 }
 
 const indexBytes = (): number => ['', '-wal'].reduce((sum, suffix) => sum + (fs.statSync(`${indexFile}${suffix}`, { throwIfNoEntry: false })?.size ?? 0), 0);
@@ -189,8 +197,16 @@ function compact(): void {
 
 function compactLater(): void {
   clearTimeout(compactTimer);
-  compactTimer = setTimeout(() => guarded(indexFile, compact), compactMs);
+  compactTimer = setTimeout(() => {
+    compactTimer = undefined;
+    leftBytes = 0;
+    guarded(indexFile, compact);
+  }, compactMs);
 }
+
+const sumOf = (list: Iterable<FileState>): number => [...list].reduce((sum, file) => sum + file.size, 0);
+
+const muchLeft = (): boolean => leftBytes >= sumOf(files.values()) * compactShare;
 
 function drop(state: FileState): void {
   const transcript = state.names !== null;
@@ -202,13 +218,15 @@ function drop(state: FileState): void {
       sql.dropRows.run(item.id);
       sql.dropKeys.run(item.id);
       sql.dropFile.run(item.id);
+      sql.dropSides.run(item.path);
     }
     if (ends) sql.dropSession.run(state.session);
   });
   for (const item of gone) files.delete(item.path);
   if (ends) built.delete(state.session);
-  post({ type: 'changed', sessions: [state.session] });
-  compactLater();
+  post({ type: 'changed', sessions: [state.session], prompts: true });
+  leftBytes += sumOf(gone);
+  if (muchLeft()) compactLater();
 }
 
 const sameNames = (a: NameState, b: NameState): boolean => JSON.stringify(nameRows(a)) === JSON.stringify(nameRows(b));
@@ -237,7 +255,7 @@ function update(state: FileState): void {
     return addRows(state, read.rows);
   });
   Object.assign(state, read.point, { names: read.names });
-  if (again || renamed || added > 0) post({ type: 'changed', sessions: [state.session] });
+  if (again || renamed || added > 0) post({ type: 'changed', sessions: [state.session], prompts: again || havePrompts(read.rows) });
 }
 
 function setMade(session: string, name: string): void {
@@ -252,7 +270,7 @@ function setMade(session: string, name: string): void {
     sql.setNames.run(JSON.stringify(names), state.id);
   });
   state.names = names;
-  post({ type: 'changed', sessions: [session] });
+  post({ type: 'changed', sessions: [session], prompts: false });
 }
 
 const transcriptPathOf = (file: TranscriptFile): string => (file.kind === 'transcript' ? file.path : path.join(projects, file.projectFolder, `${file.sessionId}.jsonl`));
@@ -314,8 +332,35 @@ const keyOf = (read: SessionReads | undefined): string => JSON.stringify(read ??
 
 const models = createModelCache(readModel);
 const modelOf = (file: string, read: SessionReads | undefined) => models(file, keyOf(read));
-const sidePaths = createModelCache((file, key) => sidePathsOf(readModel(file, key)), Infinity);
+const sidePaths = createModelCache(keptSidePaths, Infinity);
 const copies = createModelCache((file) => copiedLines(file), Infinity);
+
+function keptSidePaths(file: string, key: string): SidePaths {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  const stamp = createHash('sha1').update(`${stat?.size}:${stat?.mtimeMs}:${key}`).digest('base64');
+  const kept = sql.sides.get(file, stamp);
+  if (kept !== undefined) return { main: new Set(JSON.parse(String(kept.main)) as string[]), inSubagents: new Set(JSON.parse(String(kept.subagents)) as string[]) };
+  const read = sidePathsOf(readModel(file, key));
+  sql.setSides.run(file, stamp, JSON.stringify([...read.main]), JSON.stringify([...read.inSubagents]));
+  return read;
+}
+
+let unwarmed: string[] = [];
+
+function warmNext(): void {
+  const sessions = unwarmed.splice(0, 25);
+  if (sessions.length > 0) post({ type: 'wants-reads', sessions });
+}
+
+async function warm(run: number, reads: Record<string, SessionReads>): Promise<void> {
+  for (const [session, read] of Object.entries(reads)) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (stopped(run)) return;
+    const file = transcriptOf(session);
+    if (file !== undefined) guarded(file, () => sidePaths(file, keyOf(read)));
+  }
+  warmNext();
+}
 
 function snippets(sessions: readonly string[], query: Extract<ToWorker, { type: 'snippets' }>['query'], reads: Record<string, SessionReads>): Record<string, Snippet[]> {
   const terms = keyTerms(queryTerms(query.main).include);
@@ -408,6 +453,9 @@ async function start(run: number): Promise<void> {
   guarded(indexFile, () => rowTable.fill(db));
   guarded(indexFile, () => vocabulary.fill(db));
   report(false);
+  for (const { session, file } of list) if (!foundAt.has(session)) foundAt.set(session, file);
+  unwarmed = list.map((file) => file.session);
+  warmNext();
 }
 
 function rebuild(): void {
@@ -424,7 +472,7 @@ function rebuild(): void {
   sql = statements(db);
   built = builtSessions(db);
   files = fileStates(db);
-  if (old.length > 0) post({ type: 'changed', sessions: old });
+  if (old.length > 0) post({ type: 'changed', sessions: old, prompts: true });
   void start(generation);
 }
 
@@ -442,9 +490,11 @@ parentPort?.on('message', (message: ToWorker) => {
     request(message.file);
   }
   else if (message.type === 'rebuild') rebuild();
+  else if (message.type === 'reads') void warm(generation, message.reads);
   else if (message.type === 'made-name') guarded(indexFile, () => setMade(message.session, message.name));
   else {
     asks.push(message);
+    if (compactTimer !== undefined) compactLater();
     if (asks.length === 1) setImmediate(nextAsk);
   }
 });

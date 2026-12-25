@@ -3,6 +3,7 @@ import type { MenuEntry, z } from '@harness/extension-api';
 import type { RepoView } from '../../shared.ts';
 import type { GitUi, RegionProps } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
+import { leaveDrop, markDrop } from '../drop-mark.ts';
 import { folderKey, sectionKey, type Row } from './rows.ts';
 import { SidebarIcon, type SidebarIconName } from './icons.tsx';
 import { checkoutAndSync, checkoutRef, compareWithCurrent, deleteBranches, deleteTags, fastForward, moveBranchToFolder, openNewBranch, openNewTag, openPushTags, openRenameBranch, openTrack, refName, selectStaleBranches, showTagDetails, untrack } from '../branch/actions.tsx';
@@ -12,7 +13,8 @@ import { dropRefMenu, openMerge, openRebase } from '../merge/actions.tsx';
 import { openInteractiveRebase, rootRebaseEntry } from '../rebase/actions.tsx';
 import { createPullRequest, openPull, openPush, remoteMenu } from '../remote/actions.tsx';
 import { openNewWorktree } from '../worktree/actions.tsx';
-import { customCommandsMenu } from '../commands/actions.tsx';
+import { customCommands } from '../commands/actions.tsx';
+import { moreMenu } from '../more.ts';
 import { claudeBranchEntries } from '../claude/actions.tsx';
 import { dropStashes, openSaveStash } from '../stash/actions.tsx';
 
@@ -56,8 +58,8 @@ function graphEntries(context: Pick<MenuContext, 'view' | 'patchView'>, pattern:
   const hidden = context.view.hidden.includes(pattern);
   const solo = context.view.solo.includes(pattern);
   return [
-    { id: 'hide', label: hidden ? 'Show in the graph' : 'Hide in the graph', run: () => toggleHidden(context, pattern) },
-    { id: 'solo', label: solo ? 'Stop the filter' : 'Show only its commits', run: () => toggleSolo(context, pattern) },
+    { id: 'hide', label: hidden ? 'Show in the Graph' : 'Hide in the Graph', run: () => toggleHidden(context, pattern) },
+    { id: 'solo', label: solo ? 'Stop the Filter' : 'Show Only Its Commits', run: () => toggleSolo(context, pattern) },
   ];
 }
 
@@ -122,7 +124,7 @@ function localMenu(menu: RefMenu, name: string): MenuEntry[][] {
         { id: 'fast-forward', label: `Fast-Forward ${plural(behind.length, 'Branch', 'Branches')}`, ...(behind.length === 0 ? { off: 'No selected branch is behind its upstream' } : {}), run: () => fastForward(region, behind) },
         { id: 'push', label: `Push ${plural(many.length, 'Branch', 'Branches')}…`, run: () => openPush(region, { branches: many }) },
       ],
-      [{ id: 'delete', label: `Delete ${plural(many.length, 'Branch', 'Branches')}…`, hint: 'git.delete', run: () => deleteBranches(region, many) }],
+      [{ id: 'delete', label: `Delete ${plural(many.length, 'Branch', 'Branches')}…`, danger: true, hint: 'git.delete', run: () => deleteBranches(region, many) }],
       [{ id: 'copy', label: 'Copy Branch Names', hint: 'git.copy', run: () => api.copy(many.join('\n')) }],
     ];
   }
@@ -135,6 +137,7 @@ function localMenu(menu: RefMenu, name: string): MenuEntry[][] {
   const upstream = tracked ? branch.upstream ?? '' : '';
   const remote = (tracked ? remoteOf(refs, upstream)?.remote : undefined) ?? refs?.remotes[0]?.name ?? 'origin';
   const noRemote = (refs?.remotes.length ?? 0) === 0 ? { off: 'The Repo has no remote.' } : {};
+  const custom = customCommands(region, { kind: 'branch', ref: name });
   const behindOff = !tracked ? null : branch.behind === 0 ? `${quote(name)} is not behind ${quote(upstream)}.` : branch.ahead > 0 ? `${quote(name)} has commits that ${quote(upstream)} does not have.` : null;
   return [
     titleRows(menu, ref, name, true),
@@ -182,18 +185,20 @@ function localMenu(menu: RefMenu, name: string): MenuEntry[][] {
           ]
         : []),
       { id: 'rename', label: 'Rename…', ...keyOf('rename'), run: () => openRenameBranch(region, name) },
-      { id: 'delete', label: 'Delete…', ...keyOf('delete'), ...(head ? { off: 'The current branch cannot be deleted.' } : {}), run: () => deleteBranches(region, [name]) },
+      { id: 'delete', label: 'Delete…', danger: true, ...keyOf('delete'), ...(head ? { off: 'The current branch cannot be deleted.' } : {}), run: () => deleteBranches(region, [name]) },
     ],
     claudeRow(region, name),
     [{ id: 'copy', label: 'Copy Branch Name', ...keyOf('copy'), run: () => api.copy(name) }],
     full
       ? [
-          pinEntry(menu, ref),
-          { id: 'compare', label: `Compare with ${into}`, ...(isCurrent ?? {}), run: () => branch !== undefined && compareWithCurrent(region, branch.sha, branch.time) },
-          rootRebaseEntry(region, name),
+          ...custom.own,
+          ...moreMenu([
+            [pinEntry(menu, ref), { id: 'compare', label: `Compare with ${into}`, ...(isCurrent ?? {}), run: () => branch !== undefined && compareWithCurrent(region, branch.sha, branch.time) }],
+            [rootRebaseEntry(region, name)],
+            custom.more,
+          ]),
         ]
-      : [],
-    ...customCommandsMenu(region, { kind: 'branch', ref: name }),
+      : custom.own,
   ];
 }
 
@@ -205,7 +210,7 @@ function remoteBranchMenu(menu: RefMenu, name: string): MenuEntry[][] {
   const many = pickedOf(menu, 'refs/remotes/', ref);
   if (many.length > 1) {
     return [
-      [{ id: 'delete', label: `Delete ${plural(many.length, 'Branch', 'Branches')}…`, hint: 'git.delete', run: () => deleteBranches(region, many) }],
+      [{ id: 'delete', label: `Delete ${plural(many.length, 'Branch', 'Branches')}…`, danger: true, hint: 'git.delete', run: () => deleteBranches(region, many) }],
       [{ id: 'copy', label: 'Copy Branch Names', hint: 'git.copy', run: () => api.copy(many.join('\n')) }],
     ];
   }
@@ -214,6 +219,7 @@ function remoteBranchMenu(menu: RefMenu, name: string): MenuEntry[][] {
   const current = info?.head.branch ?? null;
   const into = quote(current ?? 'HEAD');
   const detached = current === null ? { off: 'HEAD is detached.' } : {};
+  const custom = customCommands(region, { kind: 'branch', ref: name });
   const split = remoteOf(refs, name);
   const point = split === null ? undefined : refs?.remotes.find((remote) => remote.name === split.remote)?.branches.find((branch) => branch.name === split.branch);
   return [
@@ -238,18 +244,17 @@ function remoteBranchMenu(menu: RefMenu, name: string): MenuEntry[][] {
       : [],
     [
       { id: 'rename', label: 'Rename…', ...keyOf('rename'), run: () => openRenameBranch(region, name) },
-      { id: 'delete', label: 'Delete…', ...keyOf('delete'), run: () => deleteBranches(region, [name]) },
+      { id: 'delete', label: 'Delete…', danger: true, ...keyOf('delete'), run: () => deleteBranches(region, [name]) },
     ],
     claudeRow(region, name),
     [{ id: 'copy', label: 'Copy Branch Name', ...keyOf('copy'), run: () => api.copy(name) }],
     full
       ? [
-          pinEntry(menu, ref),
-          { id: 'compare', label: `Compare with ${into}`, ...detached, run: () => point !== undefined && compareWithCurrent(region, point.sha, point.time) },
           { id: 'pull-request', label: 'Create Pull Request…', run: () => createPullRequest(region, split?.branch ?? name) },
+          ...custom.own,
+          ...moreMenu([[pinEntry(menu, ref), { id: 'compare', label: `Compare with ${into}`, ...detached, run: () => point !== undefined && compareWithCurrent(region, point.sha, point.time) }], custom.more]),
         ]
-      : [],
-    ...customCommandsMenu(region, { kind: 'branch', ref: name }),
+      : custom.own,
   ];
 }
 
@@ -264,7 +269,7 @@ function tagMenu(menu: RefMenu, name: string): MenuEntry[][] {
   if (many.length > 1) {
     return [
       [{ id: 'push', label: `Push ${plural(many.length, 'Tag')} to ${quote(remote)}…`, ...noRemote, run: () => openPushTags(region, many) }],
-      [{ id: 'delete', label: `Delete ${plural(many.length, 'Tag')}…`, hint: 'git.delete', run: () => deleteTags(region, many) }],
+      [{ id: 'delete', label: `Delete ${plural(many.length, 'Tag')}…`, danger: true, hint: 'git.delete', run: () => deleteTags(region, many) }],
       [{ id: 'copy', label: 'Copy Tag Names', hint: 'git.copy', run: () => api.copy(many.join('\n')) }],
     ];
   }
@@ -273,6 +278,7 @@ function tagMenu(menu: RefMenu, name: string): MenuEntry[][] {
   const current = info?.head.branch ?? null;
   const into = quote(current ?? 'HEAD');
   const detached = current === null ? { off: 'HEAD is detached.' } : {};
+  const custom = customCommands(region, { kind: 'tag', ref: name });
   const tag = refs?.tags.find((item) => item.name === name);
   return [
     titleRows(menu, ref, name, false),
@@ -295,10 +301,10 @@ function tagMenu(menu: RefMenu, name: string): MenuEntry[][] {
           { id: 'new-tag', label: 'New Tag…', hint: 'git.new-tag', run: () => openNewTag(region, name) },
         ]
       : [],
-    [{ id: 'delete', label: 'Delete…', ...keyOf('delete'), run: () => deleteTags(region, [name]) }],
+    [{ id: 'delete', label: 'Delete…', danger: true, ...keyOf('delete'), run: () => deleteTags(region, [name]) }],
     [{ id: 'copy', label: 'Copy Tag Name', ...keyOf('copy'), run: () => api.copy(name) }],
     full ? [{ id: 'compare', label: `Compare with ${into}`, ...detached, run: () => tag !== undefined && compareWithCurrent(region, tag.sha, tag.time) }] : [],
-    ...customCommandsMenu(region, { kind: 'tag', ref: name }),
+    full ? [...custom.own, ...custom.more] : custom.own,
   ];
 }
 
@@ -368,24 +374,24 @@ export function rowMenu(context: MenuContext, row: Row): MenuEntry[][] {
       return [
         [{ id: 'pin', label: pinned ? 'Unpin' : 'Pin', run: () => context.patchView({ pinned: flip(context.view.pinned, row.ref) }) }],
         graphEntries(context, row.ref),
-        [{ id: 'copy', label: 'Copy the name', run: () => api.copy(row.label) }],
+        [{ id: 'copy', label: 'Copy Name', run: () => api.copy(row.label) }],
       ];
     }
     case 'folder':
       return [
         ...(row.remote && row.depth === 0 && context.region !== undefined ? remoteMenu(context.region, row.name) : []),
         graphEntries(context, row.pattern),
-        [{ id: 'copy', label: 'Copy the name', run: () => api.copy(row.remote ? row.name : row.pattern.replace(/^refs\/(heads|remotes)\//, '').replace(/\/\*$/, '')) }],
+        [{ id: 'copy', label: 'Copy Name', run: () => api.copy(row.remote ? row.name : row.pattern.replace(/^refs\/(heads|remotes)\//, '').replace(/\/\*$/, '')) }],
       ];
     case 'tag':
       if (menu !== null) return refMenu(menu, row.ref);
-      return [[{ id: 'copy', label: 'Copy the name', run: () => api.copy(row.tag.name) }]];
+      return [[{ id: 'copy', label: 'Copy Name', run: () => api.copy(row.tag.name) }]];
     case 'stash':
-      return [[{ id: 'copy', label: 'Copy the message', run: () => api.copy(row.stash.message) }]];
+      return [[{ id: 'copy', label: 'Copy Message', run: () => api.copy(row.stash.message) }]];
     case 'worktree':
       return [
         [
-          { id: 'open', label: 'Open as a Repo tab', ...(row.here ? { off: 'This page shows it' } : {}), ...(row.worktree.missing ? { off: 'The folder is gone' } : {}), run: () => context.openWorktree(row.worktree.path) },
+          { id: 'open', label: 'Open as a Repo Tab', ...(row.here ? { off: 'This page shows it' } : {}), ...(row.worktree.missing ? { off: 'The folder is gone' } : {}), run: () => context.openWorktree(row.worktree.path) },
           { id: 'explorer', label: 'Open in File Explorer', ...(row.worktree.missing ? { off: 'The folder is gone' } : {}), run: () => api.showInExplorer(row.worktree.path) },
           { id: 'console', label: 'Open in Terminal', ...(row.worktree.missing ? { off: 'The folder is gone' } : {}), run: () => api.openTerminalTab(row.worktree.path, { newTab: true }) },
         ],
@@ -401,7 +407,7 @@ export function rowMenu(context: MenuContext, row: Row): MenuEntry[][] {
 }
 
 export function manyStashesMenu(region: RegionProps, shas: readonly string[]): MenuEntry[][] {
-  return [[{ id: 'stash-delete', label: `Delete ${plural(shas.length, 'Stash', 'Stashes')}…`, hint: 'git.delete', run: () => void dropStashes(region, shas) }]];
+  return [[{ id: 'stash-delete', label: `Delete ${plural(shas.length, 'Stash', 'Stashes')}…`, danger: true, hint: 'git.delete', run: () => void dropStashes(region, shas) }]];
 }
 
 async function selectStale(context: MenuContext): Promise<void> {
@@ -451,8 +457,9 @@ export function refCommands(context: MenuContext, onList: () => boolean): Array<
 }
 
 const dragType = 'application/x-harness-git-ref';
+let dragged: string | null = null;
 
-export type DragProps = { draggable?: boolean; onDragStart?(event: DragEvent): void; onDragOver?(event: DragEvent): void; onDrop?(event: DragEvent): void };
+export type DragProps = { draggable?: boolean; onDragStart?(event: DragEvent): void; onDragEnd?(event: DragEvent): void; onDragOver?(event: DragEvent): void; onDragLeave?(event: DragEvent): void; onDrop?(event: DragEvent): void };
 
 export function refDrag(context: MenuContext, row: Row): DragProps {
   const region = context.region;
@@ -461,19 +468,27 @@ export function refDrag(context: MenuContext, row: Row): DragProps {
   if (row.type === 'branch' && !row.key.startsWith('pin:')) {
     props.draggable = true;
     props.onDragStart = (event) => {
+      dragged = row.ref;
       event.dataTransfer.setData(dragType, row.ref);
       event.dataTransfer.effectAllowed = 'move';
+    };
+    props.onDragEnd = () => {
+      dragged = null;
+      markDrop(null);
     };
   }
   const folder = row.type === 'folder' && !row.remote && row.pattern.startsWith('refs/heads/') ? row.pattern.slice(11, -2) : row.type === 'section' && row.id === 'branches' ? '' : null;
   const onto = row.type === 'branch' ? row.ref : null;
   if (folder === null && onto === null) return props;
   props.onDragOver = (event) => {
-    if (!event.dataTransfer.types.includes(dragType)) return;
+    if (dragged === null || !event.dataTransfer.types.includes(dragType) || (folder === null ? onto === dragged : !dragged.startsWith('refs/heads/'))) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
+    markDrop(event.currentTarget);
   };
+  props.onDragLeave = leaveDrop;
   props.onDrop = (event) => {
+    markDrop(null);
     const from = event.dataTransfer.getData(dragType);
     if (from === '') return;
     event.preventDefault();
@@ -495,34 +510,34 @@ export function gearMenu(context: MenuContext, { branchSort, remoteSort, tagSort
     [
       {
         id: 'branch-sort',
-        label: 'Sort branches',
+        label: 'Sort Branches',
         items: [
-          { id: 'name', label: 'By name', checked: branchSort === 'name', run: () => api.setSetting('branchSort', 'name') },
-          { id: 'date', label: 'By date', checked: branchSort === 'date', run: () => api.setSetting('branchSort', 'date') },
+          { id: 'name', label: 'Alphabetically', checked: branchSort === 'name', run: () => api.setSetting('branchSort', 'name') },
+          { id: 'date', label: 'By Date', checked: branchSort === 'date', run: () => api.setSetting('branchSort', 'date') },
         ],
       },
       {
         id: 'remote-sort',
-        label: 'Sort remote branches',
+        label: 'Sort Remote Branches',
         items: [
-          { id: 'name', label: 'By name', checked: remoteSort === 'name', run: () => api.setSetting('remoteBranchSort', 'name') },
-          { id: 'date', label: 'By date', checked: remoteSort === 'date', run: () => api.setSetting('remoteBranchSort', 'date') },
+          { id: 'name', label: 'Alphabetically', checked: remoteSort === 'name', run: () => api.setSetting('remoteBranchSort', 'name') },
+          { id: 'date', label: 'By Date', checked: remoteSort === 'date', run: () => api.setSetting('remoteBranchSort', 'date') },
         ],
       },
       {
         id: 'tag-sort',
-        label: 'Sort tags',
+        label: 'Sort Tags',
         items: [
-          { id: 'newest', label: 'Newest first', checked: tagSort === 'newest', run: () => api.setSetting('tagSort', 'newest') },
-          { id: 'name', label: 'By name', checked: tagSort === 'name', run: () => api.setSetting('tagSort', 'name') },
+          { id: 'name', label: 'Alphabetically', checked: tagSort === 'name', run: () => api.setSetting('tagSort', 'name') },
+          { id: 'newest', label: 'Newest First', checked: tagSort === 'newest', run: () => api.setSetting('tagSort', 'newest') },
         ],
       },
     ],
     [
-      { id: 'hide-remotes', label: 'Hide remote branches', checked: !view.log.remotes, run: () => context.patchView({ log: { ...view.log, remotes: !view.log.remotes } }) },
-      { id: 'hide-tags', label: 'Hide tags', checked: !view.log.tags, run: () => context.patchView({ log: { ...view.log, tags: !view.log.tags } }) },
-      { id: 'worktrees', label: 'Show worktrees', checked: showWorktrees, run: () => api.setSetting('showWorktrees', !showWorktrees) },
-      ...(context.region === undefined ? [] : [{ id: 'stale', label: 'Select stale local branches', hint: 'git.stale-branches', run: () => selectStale(context) }]),
+      { id: 'hide-remotes', label: 'Hide Remote Branches', toggle: true, checked: !view.log.remotes, run: () => context.patchView({ log: { ...view.log, remotes: !view.log.remotes } }) },
+      { id: 'hide-tags', label: 'Hide Tags', toggle: true, checked: !view.log.tags, run: () => context.patchView({ log: { ...view.log, tags: !view.log.tags } }) },
+      { id: 'worktrees', label: 'Show Worktrees', toggle: true, checked: showWorktrees, run: () => api.setSetting('showWorktrees', !showWorktrees) },
+      ...(context.region === undefined ? [] : [{ id: 'stale', label: 'Select Stale Local Branches', hint: 'git.stale-branches', run: () => selectStale(context) }]),
     ],
   ];
 }

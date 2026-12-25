@@ -60,7 +60,9 @@ const extensionView: ReadonlyArray<{ extension: string; setting: string; group: 
   ...Object.entries(extensionParts).flatMap(([extension, parts]) => Object.entries(parts).flatMap(([setting, part]) => (part.group === 'rail' ? [{ extension, setting, group: 'panels' as const }] : []))),
   { extension: 'system-monitor', setting: 'bottom', group: 'panels' },
   { extension: 'system-monitor', setting: 'rail', group: 'panels' },
+  { extension: 'pulse-line', setting: 'pcs', group: 'panels' },
   { extension: 'stats', setting: 'modelColors', group: 'look' },
+  { extension: 'stats', setting: 'pcs', group: 'sidebar' },
   ...gitView.map((setting) => ({ extension: 'git', setting, group: 'git' as const })),
 ];
 

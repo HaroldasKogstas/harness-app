@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { GitOperationView, UiApi } from '@harness/extension-api';
@@ -41,6 +41,8 @@ function fakeApi(operations: GitOperationView[]) {
     useData: (name: string) => (name === 'operations' ? operations : undefined),
     useSetting: () => false,
     usePopup: () => {},
+    usePhone: () => false,
+    CopyButton: ({ text: _text, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { text: string }) => <button {...props} />,
     Dialog: ({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) => (
       <div role="dialog" aria-label={title}>
         {children}

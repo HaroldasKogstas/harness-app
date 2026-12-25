@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { coreBar, evenColumns, gridOf } from './draw.ts';
-import { formatBytes, formatDuration, formatRate, formatRates, niceTop, shortRate } from './format.ts';
+import { formatBytes, formatDuration, formatRate, formatRates, niceTop, shortRate, spaceTone } from './format.ts';
 import { appendSample, valueAt } from './series.ts';
 
 test('a short byte rate has four characters at most, so a narrow Module shows it whole', () => {
@@ -13,6 +13,13 @@ test('a byte rate has no hole between its number and its unit, and a pair of rat
   expect(formatRate(undefined)).toBe('—');
   expect(formatRates('R', 0, 'W', 4_100_000)).toBe('   R 0 B/s  W 4.1 MB/s');
   expect([[0, 0], [999_000, 12], [undefined, 1e6]].map(([one, two]) => formatRates('R', one, 'W', two).length)).toEqual([22, 22, 22]);
+});
+
+test('a volume warns when it has little free space for its size, and a very large volume only when the free space itself is small', () => {
+  const gib = 1024 ** 3;
+  expect([spaceTone(30 * gib, 256 * gib), spaceTone(20 * gib, 256 * gib), spaceTone(10 * gib, 256 * gib)]).toEqual([null, '--chart-4', '--red']);
+  expect([spaceTone(400 * gib, 4000 * gib), spaceTone(120 * gib, 20_000 * gib), spaceTone(45 * gib, 4000 * gib), spaceTone(19 * gib, 4000 * gib)]).toEqual([null, null, '--chart-4', '--red']);
+  expect([spaceTone(undefined, 256 * gib), spaceTone(0, 0)]).toEqual([null, null]);
 });
 
 test('bytes, durations, and the top of a scale', () => {

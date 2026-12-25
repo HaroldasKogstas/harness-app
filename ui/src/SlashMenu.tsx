@@ -94,9 +94,9 @@ export function SlashMenu({ rows, selected, soft, footer, onPick, onHover, onDef
         const row = rows[index] as MenuCommand;
         return (
           <>
-            <span className="max-w-[calc(100%-20px-1rem)] flex-none truncate font-mono text-[12.5px] text-acc2">/{row.name}</span>
-            {row.argumentHint !== '' && <span className="max-w-1/2 font-mono text-[11.5px] break-words text-faint">{row.argumentHint}</span>}
-            <span className="min-w-0 truncate">{row.description}</span>
+            <span className="max-w-[calc(100%-20px-1rem)] flex-none truncate font-mono text-base text-acc2">/{row.name}</span>
+            {row.argumentHint !== '' && <span className="slash-hint max-w-1/2 font-mono text-sm break-words text-faint">{row.argumentHint}</span>}
+            <span className="slash-line min-w-0 truncate">{row.description}</span>
             {onDefinition !== undefined && (
               <button
                 type="button"
@@ -111,7 +111,7 @@ export function SlashMenu({ rows, selected, soft, footer, onPick, onHover, onDef
                   event.stopPropagation();
                   onDefinition(index, null);
                 }}
-                className={`ml-auto flex size-[20px] flex-none items-center justify-center self-center rounded-[2px] text-faint hover:bg-hover hover:text-text ${index === selected ? '' : 'opacity-0 group-hover:opacity-100'}`}
+                className={`reach ml-auto flex size-[20px] flex-none items-center justify-center self-center rounded-[2px] text-faint hover:bg-hover hover:text-text ${index === selected ? '' : 'opacity-0 group-hover:opacity-100'}`}
               >
                 <Icon name="file" className="size-3" />
               </button>

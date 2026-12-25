@@ -10,6 +10,10 @@ A personal app that runs and manages Claude Code Sessions from one place, next t
 One Claude conversation with one transcript. It can start in the Claude Code app, in a CLI, or in the Harness.
 _Avoid_: chat, conversation, thread
 
+**Incognito Session**:
+A Session that keeps nothing on the PC. Its transcript and its facts are in memory only, its Engine works in a folder of its own, and it lives until the user closes its Tab. After that nothing can open it again. The user turns it on in the New Session form.
+_Avoid_: private Session, temporary Session, ghost Session
+
 **Project**:
 The folder where a Session started, or the folder that `/cd` moved it to. All worktrees of one git repo are one Project. It is often a git repo, but not always.
 _Avoid_: repository, repo, folder, environment
@@ -94,6 +98,10 @@ _Avoid_: auto name, generated title
 The place where a Session started: the Claude app, a CLI, Rider, or the Harness.
 _Avoid_: source, entrypoint, client
 
+**Starter**:
+The Session whose agent started another Session. A Session with a Starter shows the robot mark. A Session that you start has no Starter.
+_Avoid_: parent (alone), creator, owner
+
 **Device**:
 A PC that runs the Harness, or a phone that runs the phone app. Each Device has a Device ID, a name, a kind (PC or phone), an icon, and a key pair. The Device of a Session is the PC where the Session started. An imported Session keeps the Device of its Session bundle.
 _Avoid_: machine, host, computer
@@ -121,7 +129,7 @@ _Avoid_: transcript, log, dump
 ### Marks
 
 **Mark**:
-A choice that you set on a Session or a Project to place it in the Sidebar: Pinned, Unimportant, or Archived.
+A choice that you set on a Session or a Project. Pinned, Unimportant, and Archived place it in the Sidebar. Muted stops the Alerts of a Session.
 _Avoid_: tag, flag, label
 
 **Pinned**:
@@ -139,6 +147,10 @@ _Avoid_: low priority, muted, hidden
 **Archived**:
 The Mark that removes a Session from the Sidebar. Search still finds it.
 _Avoid_: hidden, deleted, closed
+
+**Muted**:
+The Mark of a Session that makes no Alert. Its events still show in the Inbox. "Mute sounds" is another thing: it stops the sounds of all Sessions.
+_Avoid_: silenced, snoozed, do not disturb
 
 ### Layout
 
@@ -215,7 +227,7 @@ A layer of custom colors over the colors of the theme: a hue turn of the accent 
 _Avoid_: theme, skin, palette
 
 **Hover card**:
-The hover text of the Harness for a part whose numbers change while the text shows, such as a status line Module. Its text changes in place, so it does not flicker as the hover text of Chromium does.
+The hover text of the Harness. It has the look of the app, sits under its part, and never repeats a label that you can read. Its text changes in place, so it does not flicker as the hover text of Chromium does.
 _Avoid_: tooltip, toolbar
 
 **Thinking video**:
@@ -327,12 +339,16 @@ The words and characters of a Session or a range, in three counts: Mine (the tex
 _Avoid_: text stats, word total
 
 **Pulse line**:
-The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), as a short spike with a mark of its count at the time when it comes. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together, and the Pulse rail part draws both lines in a larger chart, with a soft band over each time of waiting, thinking, or a tool call.
+The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), as a short spike with a mark of its count at the time when it comes. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together, and the Pulse rail part draws both lines in a larger chart, with one line for each picked PC in place of all Sessions, with a soft band over each time of waiting, thinking, or a tool call.
 _Avoid_: tokens graph, speed meter, ECG
 
 **System monitor**:
-The CPU, RAM, GPU, Network, and Disk Modules of the `system-monitor` Extension: values in the status line, and one detailed panel for each part in the Session rail. The system sampler, a C# helper of the engine server, reads the numbers of the PC once a second while one of these Modules shows.
+The CPU, RAM, GPU, Network, and Disk Modules of the `system-monitor` Extension: values in the status line, and one detailed panel for each part in the Session rail, which can show more than one PC. The system sampler, a C# helper of the engine server, reads the numbers of the PC once a second while one of these Modules shows.
 _Avoid_: performance monitor, task manager, hardware stats
+
+**Devices choice**:
+The PCs whose numbers a place with statistics shows: All Devices (the default), or the ones that you pick in its Devices menu. The Stats page and the Stats summary share one, and each system Module of the Session rail and the Pulse rail part has its own.
+_Avoid_: PC filter (a list that shows one PC at a time), device toggle, machine picker
 
 ### Parts
 
@@ -401,7 +417,7 @@ A switch of a Session. While it is on and the Session is idle for the idle time,
 _Avoid_: auto-continue, watchdog, keep-alive
 
 **Admin mode**:
-A switch of a Session, also in the New Session form that starts it. While it is on, the agent of the Session can run commands with administrator rights and press dialogs, through a helper that the user approved one time in the question of Windows. An agent on another PC can run such commands here too, while its own Session has the mode on.
+A switch of a Session, also in the New Session form that starts it. While it is on, the agent of the Session can run commands with administrator rights and press dialogs, through a helper that the user approved one time in the question of Windows, on the screen of the PC that runs the Session. The rights live through a restart of the Harness, and they end when the PC restarts or the Harness is off for more than 10 minutes. The user can also turn it on from another PC, but not from a phone. An agent on another PC can run such commands here too, while its own Session has the mode on.
 _Avoid_: elevated mode, sudo mode, UAC bypass
 
 **Harness plugin**:
@@ -724,9 +740,33 @@ _Avoid_: shared Session, cloud Session
 One switch of what a Device gives to its paired Devices, such as `sessions`, `control`, `terminal`, `git`, or `files`. Each switch has a global value and a value for each Device. A share changes only on the Device that gives it.
 _Avoid_: permission, scope, right
 
+**Shared folder**:
+A folder that a PC shares in the network with Windows. It has nothing to do with a Share of a Device.
+_Avoid_: share, network drive
+
+**Network path**:
+The path of a file in a shared folder, as each other PC writes it, such as `\\desk-pc\work\demo\shot.png`.
+_Avoid_: UNC path, remote path
+
 **Phone app**:
 The Android app that shows remote windows of the PCs of the user on the full screen. It is a Device of the kind phone.
 _Avoid_: mobile client, companion app
+
+**Phone layout**:
+The form of the UI on a phone, and in a window that is narrower than 600 px: one screen at a time, or the Session list and one screen side by side, with the phone bar, the navigation at the lower edge, and sheets.
+_Avoid_: mobile view, compact mode, responsive layout
+
+**Phone bar**:
+The bar on top of a screen in the phone layout. It holds Back or the logo, the title, at most two buttons of the screen, the Tabs button, and ⋯.
+_Avoid_: header, app bar, toolbar
+
+**Sheet**:
+The panel that comes from the lower edge in the phone layout. It takes the place of a menu, a list, a popup, and a small dialog.
+_Avoid_: drawer, modal, popover
+
+**Session panel**:
+The Session rail as a screen of the phone layout.
+_Avoid_: details page, info screen
 
 **File job**:
 One thing that a PC asks a phone to do with its files, such as list a folder or send a file. The phone fetches it from the PC, decides if the path is allowed, and answers one time.

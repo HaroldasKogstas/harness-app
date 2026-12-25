@@ -9,6 +9,19 @@ export function liveClass(look: LiveLook): string {
   return `live live-${look}`;
 }
 
+const view =
+  typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) entry.target.toggleAttribute('data-still', !entry.isIntersecting);
+      })
+    : null;
+
+export function stillOutOfView(element: HTMLElement | null): (() => void) | undefined {
+  if (element === null || view === null) return undefined;
+  view.observe(element);
+  return () => view.unobserve(element);
+}
+
 export function LiveParts({ look }: { look: LiveLook }) {
   return Array.from({ length: parts[look] ?? 0 }, (_, index) => <i key={index} />);
 }
@@ -17,7 +30,7 @@ export function Spinner({ className = 'size-3.5', look }: { className?: string; 
   const chosen = useContext(LiveLooks).spinner;
   const shown = look ?? chosen;
   return (
-    <span aria-hidden="true" data-testid="spinner" data-look={shown} className={`${liveClass(shown)} ${className}`}>
+    <span ref={stillOutOfView} aria-hidden="true" data-testid="spinner" data-look={shown} className={`${liveClass(shown)} ${className}`}>
       <LiveParts look={shown} />
     </span>
   );

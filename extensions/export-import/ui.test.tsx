@@ -3,15 +3,16 @@ import type { NoticeAction, UiApi } from '@harness/extension-api';
 import type { shared } from './shared.ts';
 import definition from './ui.tsx';
 
-function fakeApi(saved: string | null) {
+function fakeApi(saved: string | null, canCall: (action: string) => boolean = () => true) {
   const notices: Array<{ text: string; actions?: readonly NoticeAction[]; until?: Promise<unknown> }> = [];
-  const call = vi.fn(async (action: string) => (action === 'defaults' ? { menu: 'C:\\out\\Louder.md', cli: 'C:\\work\\2026-cli.md' } : action === 'text' ? { text: '# Louder' } : { path: 'C:\\out\\Louder.md' }));
+  const call = vi.fn(async (action: string) => (action === 'defaults' ? { menu: 'C:\\out\\Louder.md', cli: 'C:\\work\\2026-cli.md' } : action === 'text' ? { text: '# Louder' } : action === 'content' ? { name: 'Louder', data: Buffer.from('# Łouder', 'utf8').toString('base64') } : { path: 'C:\\out\\Louder.md' }));
   const api = {
     name: 'export-import',
     call,
     notice: (text: string, actions?: readonly NoticeAction[], until?: Promise<unknown>) => notices.push({ text, ...(actions === undefined ? {} : { actions }), ...(until === undefined ? {} : { until }) }),
     copy: vi.fn(),
     saveDialog: vi.fn(async () => saved),
+    canCall,
   } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
   const run = (name: string, input: { sessionId?: string; args?: string }) => half.commands?.find((command) => command.name === name)?.run(input);
@@ -44,6 +45,15 @@ test('/export with a file writes it, and /export with no file asks: clipboard or
   ask?.actions?.[1]?.run();
   await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith('write', { sessionId: 's-1', format: 'markdown', file: 'C:\\work\\2026-cli.md', from: 'slash-dialog' }));
   expect(api.saveDialog).toHaveBeenLastCalledWith({ defaultPath: 'C:\\work\\2026-cli.md', filters: [{ name: 'Markdown', extensions: ['md'] }] });
+});
+
+test('in a window of another device, /export copies the Markdown at once, because only the PC can write a file', async () => {
+  const { api, call, notices, run, half } = fakeApi(null, (action) => action === 'content');
+  await run('export', { sessionId: 's-1', args: 'notes' });
+  expect(call.mock.calls).toEqual([['content', { sessionId: 's-1', format: 'markdown' }]]);
+  expect(api.copy).toHaveBeenCalledExactlyOnceWith('# Łouder');
+  expect(notices.at(-1)?.text).toBe('Copied the Markdown export to the clipboard. Only a window on the PC can save it to a file.');
+  expect(half.commands?.map((command) => command.name)).toEqual(['export']);
 });
 
 test('the notice of a running export shows its wait until the write ends', async () => {

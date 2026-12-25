@@ -23,6 +23,9 @@ test('classify puts each tool on its station, and a label holds a name, never co
   expect(classify('AskUserQuestion', { questions: [] })).toEqual({ station: 'you', label: 'question for you' });
   expect(classify('mcp__memory__read_record', { id: 12, query: 'x' })).toEqual({ station: 'memory', label: 'read record #12' });
   expect(classify('mcp__github__get_me', {})).toEqual({ station: 'web', label: 'github: get me' });
+  expect(classify('PowerShell', { command: 'git push origin main' })).toEqual({ station: 'web', label: 'git' });
+  expect(classify('TodoWrite', { todos: [] })).toEqual({ station: 'model', label: 'task list' });
+  expect(classify('ExitPlanMode', { plan: 'x' })).toEqual({ station: 'you', label: 'plan for you' });
   expect(classify('SomeTool', {})).toEqual({ station: 'shell', label: 'SomeTool' });
   expect(shortModel('claude-opus-4-5-20251101')).toBe('Opus 4.5');
   expect(shortModel('claude-sonnet-4-20250514')).toBe('Sonnet 4');
@@ -46,6 +49,15 @@ test('the board of a transcript counts each station, marks errors and refusals, 
   expect(byId('a3:done')).toMatchObject({ station: 'you', mark: 'done', label: 'answer ready' });
   expect(byId('r4:model')).toMatchObject({ station: 'model', status: 'ok', label: 'Sonnet 4.5 · step 3', startedAt: start + 20000, endedAt: start + 22000 });
   expect(board.entries.filter((entry) => entry.status === 'run')).toEqual([]);
+});
+
+test('a change of the task list is work of the model in the feed, and it counts as no step', () => {
+  const state = newBoard();
+  applyLine(state, mainLines[0]!);
+  applyLine(state, { ...mainLines[1]!, content: [{ type: 'tool_use', id: 't-list', name: 'TodoWrite', input: { todos: [] } }] });
+  const board = boardOf(state, null);
+  expect(board.counts).toEqual({ you: 1, model: 1 });
+  expect(board.entries.at(-1)).toMatchObject({ id: 't-list', station: 'model', label: 'task list' });
 });
 
 test('a Prompt resets the faults, and a running call and the subagent dot show until the call ends', () => {
@@ -146,4 +158,30 @@ test('a step runs until its message ends, so the Map does not say that nothing r
   applyLine(state, { ...part, uuid: 'm2', timestamp: at(30), content: [{ type: 'text', text: 'Done.' }], stopReason: 'end_turn' });
   expect(steps()).toEqual([['Opus 4.5 · step 1', 'ok', 29_000]]);
   expect(state.board.counts.model).toBe(1);
+});
+
+test('a cut Turn leaves no step and no call that lasts until the Session goes on', () => {
+  const at = (second: number): string => new Date(start + second * 1000).toISOString();
+  const user = { parent: null, type: 'user' } as const;
+  const lines: Array<Parameters<typeof applyLine>[1]> = [
+    { ...user, uuid: 'p1', kind: 'prompt', timestamp: at(0), content: 'Go' },
+    { uuid: 'a1', parent: null, type: 'assistant', kind: 'reply', timestamp: at(3), messageId: 'x1', model: 'claude-opus-4-5', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }], stopReason: 'tool_use' },
+  ];
+  const longest = (rest: typeof lines): number => {
+    const state = newBoard();
+    for (const line of [...lines, ...rest]) applyLine(state, line);
+    settleAll(state);
+    return Math.max(...boardOf(state, null).entries.map((entry) => (entry.endedAt ?? 0) - entry.startedAt));
+  };
+  const answer = { uuid: 'a2', parent: null, type: 'assistant', kind: 'reply', timestamp: at(3604), messageId: 'x2', model: 'claude-opus-4-5', content: [{ type: 'text', text: 'Done.' }], stopReason: 'end_turn' } as const;
+
+  expect(longest([{ ...user, uuid: 'g1', kind: 'meta', isMeta: true, goesOn: true, timestamp: at(3600), content: 'Continue from where you left off.' }, answer])).toBe(4000);
+  expect(
+    longest([
+      { ...user, uuid: 'r1', kind: 'tool-result', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'cut', is_error: true }] },
+      { uuid: 'n1', parent: null, type: 'assistant', kind: 'meta', timestamp: at(3600) },
+      { ...user, uuid: 'p2', kind: 'prompt', timestamp: at(3600), content: 'Go on' },
+      answer,
+    ]),
+  ).toBe(4000);
 });

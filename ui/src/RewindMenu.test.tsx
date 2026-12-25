@@ -17,7 +17,7 @@ function show(props: Partial<Parameters<typeof RewindMenu>[0]> = {}) {
   const handlers = { onRestore: vi.fn(), onClose: vi.fn() };
   render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
-      <RewindMenu targets={targets} at={null} off={null} error={null} {...handlers} {...props} />
+      <RewindMenu targets={targets} folder={null} at={null} off={null} error={null} {...handlers} {...props} />
     </KeyMap>,
   );
   return handlers;
@@ -33,6 +33,14 @@ test('with no Prompt given, the menu lists the Prompts newest first, and a pick 
   expect(options()).toEqual(['Restore code and conversation', 'Restore conversation', 'Restore code', 'Pick another Prompt', 'Never mind']);
   fireEvent.click(screen.getByRole('menuitem', { name: 'Pick another Prompt' }));
   expect(screen.getByRole('listbox', { name: 'Prompts' })).toBeTruthy();
+});
+
+test('the second click of the double-click that opened the menu does not close it', () => {
+  const { onClose } = show();
+  fireEvent.mouseDown(document.body, { detail: 2 });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.mouseDown(document.body, { detail: 1 });
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test('the code options show only with file changes, with the files and the line counts, and Show diff only when its command exists', () => {
@@ -75,12 +83,12 @@ test('the menu shows a wait while it reads the Prompts, and a restore is busy un
   const { onRestore } = show({ at: 'p2' });
   fireEvent.click(screen.getByRole('menuitem', { name: 'Restore conversation' }));
   expect(onRestore).toHaveBeenCalledWith('p2', 'conversation');
-  expect(options()).toEqual(['Restore code and conversation', 'Restoring…', 'Restore code', 'Never mind']);
+  await vi.waitFor(() => expect(options()).toEqual(['Restore code and conversation', 'Restoring…', 'Restore code', 'Never mind']));
   expect((screen.getByRole('menuitem', { name: 'Restore code' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test('a failed read or restore shows its error in place of the wait, and a restore stops being busy', () => {
-  show({ targets: null, error: 'The engine server is not connected. Try again.' });
-  expect(screen.getByRole('alert').textContent).toBe('The engine server is not connected. Try again.');
+  show({ targets: null, error: 'The Harness is reconnecting. Try again in a moment.' });
+  expect(screen.getByRole('alert').textContent).toBe('The Harness is reconnecting. Try again in a moment.');
   expect(screen.queryByText('Reading the Prompts of the Session…')).toBeNull();
 });

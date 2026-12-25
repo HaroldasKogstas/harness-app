@@ -58,11 +58,10 @@ function largestPrompts(session: SessionModel): Map<string, number> {
 
 function lastReply(session: SessionModel) {
   const byUuid = new Map(session.lines.map((line) => [line.uuid, line]));
-  for (let index = session.mainLine.length - 1; index >= 0; index--) {
-    const line = byUuid.get(session.mainLine[index] ?? '');
-    if (line?.type === 'assistant' && line.usage !== undefined && line.isSidechain !== true && line.model !== synthetic) return line;
-  }
-  return null;
+  const main = session.mainLine.flatMap((uuid) => byUuid.get(uuid) ?? []);
+  const at = main.findLastIndex((line) => line.type === 'assistant' && line.usage !== undefined && line.isSidechain !== true && line.model !== synthetic);
+  const line = main[at];
+  return line === undefined ? null : { ...line, askedAt: main.slice(0, at).findLast((before) => before.type === 'user' && before.isSidechain !== true)?.timestamp ?? line.timestamp };
 }
 
 export function openContext({ db, readSession, fileOf, launchOf }: Options): Context {
@@ -103,7 +102,7 @@ export function openContext({ db, readSession, fileOf, launchOf }: Options): Con
       if (file === null) return null;
       const { reply, largest } = await readOf(sessionId, file);
       const launch = launchOf(sessionId);
-      const replyAt = Date.parse(reply?.timestamp ?? '');
+      const replyAt = Date.parse(reply?.askedAt ?? '');
       const chosen = newerChoice(launch ?? { model: null, effort: null }, reply?.model === undefined ? null : { model: reply.model, effort: reply.effort ?? null, at: Number.isNaN(replyAt) ? null : replyAt });
       const model = chosen.model ?? reply?.model ?? null;
       const usage = reply?.usage ?? {};

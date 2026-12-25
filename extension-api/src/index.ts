@@ -50,18 +50,24 @@ export { limitName, modelLabel, resetTime, wholeMinute } from '@harness/protocol
 export { ago, clock, clockSeconds, day, dayWithYear, fullTime, sameDay, stamp, weekday } from '@harness/protocol/when';
 export { plainMarkdown } from '@harness/protocol/plain';
 export { alertText, noText } from '@harness/protocol/alert-text';
+export { incognitoAlert, incognitoName } from '@harness/protocol/incognito';
 export { elapsed, took } from '@harness/protocol/took';
 export { sortRows, ListSort, compareText, compareTextLoose, compareTextNatural, type SortValue } from '@harness/protocol/list-sort';
 export { showsInExplorer } from '@harness/protocol/executables';
-export { skippedFileEvent, skippedFolders } from '@harness/protocol/file-events';
+export { skippedFolders } from '@harness/protocol/file-events';
+export { inSlices } from '@harness/protocol/slices';
 export { commentsPrompt, isOutdated, parseCommentsPrompt, type DiffComment, type DiffSide } from '@harness/protocol/diff-comments';
 export type { DiffCounts, DiffHunk, FileChange, SessionChanges, TurnChange };
 export { seriesOf, shownNetworks, SystemHistory as SystemHistorySchema, SystemSample as SystemSampleSchema, SystemState as SystemStateSchema } from '@harness/protocol/system';
 import type { SystemHistory, SystemState } from '@harness/protocol/system';
 export type { SystemDisk, SystemGpu, SystemHistory, SystemNetwork, SystemSample, SystemState } from '@harness/protocol/system';
+import type { LastAnswer, Pc, PcChoice, PcPick, PcPickProps } from './pcs.ts';
 import type { TranscriptReader } from './transcript.ts';
 
 export type * from './transcript.ts';
+export { linesAfter } from './lines-after.ts';
+export { turnRuns } from '@harness/protocol/sessions';
+export { createClocks, knownAnswers, pickedPcs, togglePc, type ClockGap, type KnownAnswer, type LastAnswer, type Pc, type PcChoice, type PcPick, type PcPickProps } from './pcs.ts';
 export { colorEntry, colorName, colorPalette, ColorSchema, cssColor, hexOf, type ColorEntryOptions } from './colors.ts';
 export type { Key, KeyContext };
 export type { ImportPlan };
@@ -71,6 +77,7 @@ export type { ChatTask, OpenAt, SubagentLane, ToolDetail, ToolFile, ToolResultPa
 export { z };
 
 export type SessionList = {
+  ready?: Promise<void>;
   list(): readonly ListedSession[];
   get(sessionId: string): ListedSession | undefined;
   links(sessionId: string): SessionLinks;
@@ -121,7 +128,7 @@ export type Marks = {
   all(): MarksView;
   guard(target: MarkTarget, mark: MarkName): GuardAnswer;
   set(target: MarkTarget, mark: MarkName, on: boolean): void;
-  seen(sessionId: string, action: SeenAction): void;
+  seen(sessionId: string, action: SeenAction): () => void;
   subscribe(listener: (marks: MarksView) => void): () => void;
 };
 
@@ -135,9 +142,11 @@ export type PeerDevice = { deviceId: string; name: string; online: boolean };
 
 export type OnDevice = { device?: string | null };
 
-export type PeerAnswer<T> = { device: string; name: string } & ({ state: 'asking' } | { state: 'ok'; value: T; late: boolean } | { state: 'missing'; off: boolean; text: string });
+export type PeerAnswer<T> = { device: string; name: string } & ({ state: 'asking'; last?: LastAnswer<T> | null } | { state: 'ok'; value: T; late: boolean; at?: number } | { state: 'missing'; off: boolean; text: string; last?: LastAnswer<T> | null });
 
-export type PeerProjects = { home(device: string, project: { path: string; name: string }): { path: string; name: string; here: boolean }; folders(device: string, paths: readonly string[]): string[] };
+export type LastCall = { as: string; fits(was: unknown, now: unknown, at: number): boolean };
+
+export type PeerProjects = { home(device: string, project: { path: string; name: string }): { path: string; name: string; here: boolean }; folders(device: string, paths: readonly string[]): string[]; list(device: string): Array<{ path: string; name: string; sessions: number }> };
 
 export type DeviceChoice = { value: string; here: boolean; peers: readonly PeerDevice[] };
 
@@ -147,6 +156,8 @@ export function deviceChoice(peers: readonly PeerDevice[], value: string | undef
   const all = value === 'all' || (value !== 'this' && own === 'all');
   return all ? { value: 'all', here: true, peers } : { value: 'this', here: true, peers: [] };
 }
+
+export const peerWaitMs = 400;
 
 export const okAnswers = <T>(answers: readonly PeerAnswer<T>[]): Array<{ device: string; name: string; value: T; late: boolean }> => answers.flatMap((answer) => (answer.state === 'ok' ? [answer] : []));
 
@@ -174,6 +185,7 @@ export type HarnessEvent = (
   | { kind: 'updated'; ok: boolean; detail: string }
   | { kind: 'crashed'; part: string; detail: string }
   | { kind: 'settings'; detail: string }
+  | { kind: 'disk'; detail: string }
   | { kind: 'keep-going'; sessionId: string; detail: string }
   | { kind: 'keep-warm'; sessionId: string; detail: string }
 ) & { at: number; place?: string };
@@ -278,7 +290,9 @@ export type Worktrees = {
 
 export type FolderWalk = { walks: string[]; skips: string[]; folders: string[]; background: boolean };
 export type FolderSize = { path: string; size: number };
-export type FolderSizes = { walk(walk: FolderWalk): Promise<FolderSize[]> };
+export type FolderWatch = { folders: string[]; skips: string[]; most: number };
+export type FolderChanges = { take(): Promise<string[] | null>; stop(): void };
+export type FolderSizes = { walk(walk: FolderWalk): Promise<FolderSize[]>; watch(watch: FolderWatch): FolderChanges };
 
 export type HarnessDataPart = 'side-store' | 'search-index' | 'builds' | 'copies' | 'terminal-output' | 'attachments' | 'logs';
 export type HarnessData = { sizes(): Promise<Array<{ part: HarnessDataPart; size: number }>> };
@@ -347,8 +361,8 @@ export type Repos = {
 };
 
 export type RecycleBin = { move(paths: readonly string[]): Promise<{ moved: string[]; refused: Array<{ path: string; reason: string }> }> };
-export type RepoLock = { path: string; age: number; gitRuns: boolean };
-export type RepoLocks = { check(folder: string): Promise<RepoLock | null>; remove(folder: string): Promise<{ error: string | null }> };
+export type RepoLock = { path: string; age: number; gitRuns: boolean; older: number[] };
+export type RepoLocks = { check(folder: string): Promise<RepoLock | null>; remove(folder: string, sure?: boolean): Promise<{ error: string | null }> };
 
 export type ProgramStart = { command: string; args: string[]; cwd?: string; wait?: boolean };
 export type ProgramRead = { program: 'gh'; args: string[]; folder: string | null; input?: string };
@@ -405,8 +419,8 @@ export type CoreServices = {
   peerAlerts: PeerAlerts;
 };
 
-export type DataSpec = { scope: 'session' | 'key' | 'all'; schema: z.ZodType };
-export type ActionSpec = { input: z.ZodType; output: z.ZodType };
+export type DataSpec = { scope: 'session' | 'key' | 'all'; schema: z.ZodType; live?: true };
+export type ActionSpec = { input: z.ZodType; output: z.ZodType; read?: true };
 export type ExtensionAbout = { title: string; adds: string };
 
 export type Shared = { about?: ExtensionAbout; data?: Record<string, DataSpec>; actions?: Record<string, ActionSpec>; settings?: Record<string, z.ZodType> };
@@ -433,12 +447,12 @@ export function defineShared<const S extends Shared>(shared: S): S {
 }
 
 export type ModulePlace = 'sidebar' | 'rail' | 'status-line' | 'new-session';
-export type ModuleSize = { width: 1 | 2; height: 1 | 2 };
+export type ModuleSize = { width: 1 | 2; height: 1 | 2; low?: true };
 export type ModuleProps = { sessionId: string | null; options?: Readonly<Record<string, string>>; size?: ModuleSize; open?: boolean };
 export type ModuleOption = { id: string; title: string; values: ReadonlyArray<{ id: string; title: string }>; multi?: boolean; default?: string };
-export type ModuleSpec = { id: string; place: ModulePlace; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; ofPc?: true; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] };
+export type ModuleSpec = { id: string; place: ModulePlace; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; ofPc?: true; everywhere?: true; slots?: 1 | 2; options?: readonly ModuleOption[]; pcs?: PcChoice; menu?(props: ModuleProps): MenuEntry[] };
 export type RailPartHeight = { min: number; max: number; initial?: number };
-export type RailPartSpec = { id: string; title: string; component: ComponentType<ModuleProps>; height?: RailPartHeight };
+export type RailPartSpec = { id: string; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; height?: RailPartHeight; pcs?: PcChoice; menu?(props: ModuleProps): MenuEntry[] };
 export type PageProps = { state: unknown; setState(state: unknown): void };
 export type PageSpec<S = Shared> = { id: string; title: string; component: ComponentType<PageProps>; label?(state: unknown): string | null; button?: { count?: CountData<S>; peerCount?(state: SessionState): boolean; preview?: ComponentType<{ onClose(): void }> }; keyContext?: Exclude<KeyContext, 'Whole window'>; icon?: AppIcon };
 export type OpenPageOptions = { state?: unknown; newTab?: boolean };
@@ -456,13 +470,13 @@ export type CommandSpec = {
   when?(): boolean;
   run(input: CommandInput): Awaitable<void>;
 };
-export type NoticeAction = { label: string; run(): unknown };
-export type MenuEntry = { id: string; label: string; off?: string; checked?: boolean; hint?: string; items?: MenuEntry[]; groups?: MenuEntry[][]; heading?: boolean; icon?: ReactNode; icons?: MenuEntry[]; run?(): unknown };
+export type NoticeAction = { label: string; brief?: true; run(): unknown };
+export type MenuEntry = { id: string; label: string; value?: string; off?: string; checked?: boolean; toggle?: boolean; danger?: boolean; hint?: string; items?: MenuEntry[]; groups?: MenuEntry[][]; heading?: boolean; icon?: ReactNode; icons?: MenuEntry[]; run?(): unknown };
 export type MenuSpec = { groups: MenuEntry[][]; at: { x: number; y: number }; label: string };
 export type PathMenuOptions = { line?: number; sessionId?: string | null; at?: { x: number; y: number }; extra?: MenuEntry[][] };
 export type OpenSessionOptions = OnDevice & { newTab?: boolean; at?: string | OpenAt };
 export type ForkOptions = { start?: { kind: 'end' } | { kind: 'prompt' | 'turn' | 'message'; uuid: string }; tab?: 'here' | 'new' | 'none'; title?: string; prompt?: string };
-export type SettingsSectionSpec = { title: string; group?: 'panels' | 'pages' | 'app'; names: readonly string[]; component: ComponentType };
+export type SettingsSectionSpec = { title: string; line?: string; phoneLine?: string; group?: 'panels' | 'pages' | 'app'; names: readonly string[]; words?: Readonly<Record<string, string>>; deskNames?: readonly string[]; component: ComponentType };
 export type ChatToolView = { id: string; name: string; label: string; argument: string; result: string | null; error: boolean; images: number; subagent: SubagentLane | null };
 export type ChatRendererProps = { sessionId: string; call: ChatToolView; detail: ToolDetail; open: boolean; onToggle(): void };
 export type ChatRendererSpec = { id: string; tools: readonly string[]; when?: (call: ChatToolView) => boolean; line?: boolean; detail?: false; component: ComponentType<ChatRendererProps> };
@@ -494,7 +508,7 @@ export type UiHalf<S = Shared> = {
 
 export type SortHeaderProps = { list: string; column: string; first?: 'asc' | 'desc'; className?: string; children: ReactNode };
 
-export type SortMenuProps = { list: string; own: ListSort; columns: ReadonlyArray<{ id: string; name: string; first?: 'asc' | 'desc' }>; className?: string };
+export type SortMenuProps = { list: string; own: ListSort; columns: ReadonlyArray<{ id: string; name: string; first?: 'asc' | 'desc'; ways?: readonly [asc: string, desc: string] }>; icon?: boolean; className?: string };
 
 export type WaitProps = { text: string; delay?: number; className?: string };
 
@@ -506,17 +520,30 @@ export type GlyphWaterProps = { still?: boolean; ring?: boolean; className?: str
 
 export type BusyButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { busy?: boolean; busyText?: string; onClick?(event: MouseEvent<HTMLButtonElement>): unknown };
 
+export type CopyButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { text: string };
+
 export type ProjectFilterProps = { projects: ReadonlyArray<{ path: string; name: string; sessions: number }>; off: readonly string[]; none: boolean; onChange(off: string[], none: boolean): void };
+
+export type FilterItem = { id: string; label: string; hint?: string; on: boolean; set(on: boolean): void };
+export type FilterMenuProps = { groups: ReadonlyArray<{ name?: string; items: readonly FilterItem[] }>; count: number; onReset?(): void; className?: string; children?: ReactNode };
 
 export type SelectValue = string | number | boolean | null;
 export type SelectOption<V extends SelectValue = string> = { value: V; label: string; detail?: string; off?: string | null; title?: string; line?: boolean; icon?: ReactNode; pickedIcon?: ReactNode; section?: { id: string; name: string; icon?: ReactNode; note?: ReactNode } };
-export type SelectProps<V extends SelectValue = string> = { label: string; value: V; options: ReadonlyArray<SelectOption<V>>; onChange(value: V): void; disabled?: boolean; title?: string; shown?: ReactNode; listLabel?: string; id?: string; className?: string };
+export type SelectProps<V extends SelectValue = string> = { label: string; value: V; options: ReadonlyArray<SelectOption<V>>; onChange(value: V): void; findHint?: string; disabled?: boolean; title?: string; shown?: ReactNode; listLabel?: string; id?: string; className?: string };
+export type SegmentsProps<V extends SelectValue = string> = { label: string; value: V; options: ReadonlyArray<{ value: V; label: string; title?: string }>; onChange(value: V): void; className?: string };
 export type CheckProps = { checked: boolean; onChange(checked: boolean): void; label?: string; disabled?: boolean; name?: string; title?: string; className?: string; children?: ReactNode };
-export type SettingRowProps = { name: string; setting?: string; changed?: boolean; onReset?(): void; note?: ReactNode; children: ReactNode };
+export type SettingRowProps = { name: string; label?: string; setting?: string; desk?: boolean; changed?: boolean; onReset?(): void; note?: ReactNode; below?: ReactNode; children?: ReactNode };
+export type IconName = 'alert' | 'ask' | 'bot' | 'check' | 'checkAll' | 'copy' | 'diff' | 'dots' | 'down' | 'edit' | 'external' | 'file' | 'folder' | 'funnel' | 'gear' | 'hour' | 'info' | 'mail' | 'mailOpen' | 'message' | 'minus' | 'nest' | 'plus' | 'reply' | 'right' | 'search' | 'shield' | 'skill' | 'sliders' | 'sort' | 'speaker' | 'speakerOff' | 'stop' | 'sync' | 'tasks' | 'term' | 'x' | 'zap';
 export type ColorPickerProps = { title: string; value: string; fallback: string; onChange(value: string): void };
 export type RangeProps = { label: string; value: number; min: number; max: number; step?: number; onChange(value: number): void; slow?: boolean; disabled?: boolean; className?: string };
 export type DateFieldProps = { label: string; value: string; onChange(value: string): void; disabled?: boolean; className?: string };
 export type DialogProps = { title: string; onClose(): void; footer?: ReactNode; wide?: boolean; children: ReactNode };
+export type SheetProps = { label: string; title?: ReactNode; onClose(): void; full?: boolean; footer?: ReactNode; children: ReactNode };
+export type SheetRowProps = { icon?: ReactNode; label: ReactNode; detail?: ReactNode; value?: ReactNode; checked?: boolean; toggle?: boolean; danger?: boolean; off?: string | boolean | null; stay?: boolean; role?: 'menuitem' | 'menuitemcheckbox' | 'option'; onSelect?(): void; children?: ReactNode };
+export type PhoneMenuProps = { items: ReadonlyArray<MenuEntry | readonly MenuEntry[]> };
+export type BoundaryProps = { fallback(error: Error, retry: () => void): ReactNode; children: ReactNode };
+
+export type PhoneTitleProps = { title: string; sub?: string | null; back?: (() => void) | undefined; first?: boolean; onPress?: (() => void) | undefined };
 export type ResizeLimits = { min: number; max: number; initial: number };
 export type ResizeEdgeProps = { label: string; side: 'left' | 'right' | 'top' | 'bottom'; size: number; limits: ResizeLimits; room?(): number; onDrag(size: number | null): void; onSize(size: number | null): void; className?: string; testId?: string };
 export type DiffFile = { path: string; oldPath?: string; hunks: DiffHunk[]; binary: boolean; language?: string };
@@ -536,6 +563,8 @@ export type DiffViewProps = {
   query?: string;
   selection?: { lines: ReadonlySet<number>; onChange(lines: ReadonlySet<number>): void };
   hunkActions?: readonly DiffHunkAction[];
+  hunkHead?(hunk: number): ReactNode;
+  oneNumber?: boolean;
   lineSlot?(line: DiffLine, index: number): ReactNode;
   gutter?(line: DiffLine, index: number): ReactNode;
   onLineMenu?(line: DiffLine, at: { x: number; y: number }): void;
@@ -549,12 +578,15 @@ export type ModelChipsProps = { setting: 'agentSearch' };
 
 export type AutoCompactProps = { sessionId: string; look: 'chip' | 'row' };
 
+export type AdminRightsProps = { part: 'list' | 'count' };
+
 export type UiApi<S = Shared> = {
   readonly name: string;
   call<A extends ActionName<S>>(action: A, input: ActionInput<S, A>, on?: OnDevice): Promise<ActionOutput<S, A>>;
   useData<D extends DataName<S>>(data: D, ...session: SessionArgs<S, D>): DataValue<S, D> | undefined;
-  usePeerData<D extends DataName<S>>(data: D, peers: readonly PeerDevice[], key?: string | ((device: string) => string)): ReadonlyArray<PeerAnswer<DataValue<S, D>>>;
-  usePeerCall<A extends ActionName<S>>(action: A, peers: readonly PeerDevice[], input: (device: string) => ActionInput<S, A> | null, round?: (device: string) => number | null): ReadonlyArray<PeerAnswer<ActionOutput<S, A>>>;
+  usePeerData<D extends DataName<S>>(data: D, peers: readonly PeerDevice[], key?: string | ((device: string) => string), last?: boolean): ReadonlyArray<PeerAnswer<DataValue<S, D>>>;
+  usePeerCall<A extends ActionName<S>>(action: A, peers: readonly PeerDevice[], input: (device: string) => ActionInput<S, A> | null, round?: (device: string) => number | null, last?: LastCall): ReadonlyArray<PeerAnswer<ActionOutput<S, A>>>;
+  usePeerHold(asking: boolean): boolean;
   runCommand(name: string, input?: CommandInput): Promise<boolean>;
   hasCommand(name: string): boolean;
   playSound(file: string, volume: number): Promise<boolean>;
@@ -570,11 +602,15 @@ export type UiApi<S = Shared> = {
   openSessionMenu(sessionId: string, at: { x: number; y: number }, on?: OnDevice): void;
   openRemote(device: string, sessionId: string | null): void;
   openRemoteSession(device: string, sessionId: string): void;
-  openRemotePage(device: string, page: string, folder: string): void;
+  openRemotePage(device: string, page: string, folder: string, options?: { newTab?: boolean }): void;
   usePeerDevices(): readonly PeerDevice[];
+  usePcs(): readonly Pc[];
+  usePcPick(value: readonly string[] | undefined): PcPick;
   useThisPc(): string;
   usePeerProjects(): PeerProjects;
-  DeviceIcon: ComponentType<{ device: string; className?: string }>;
+  DeviceIcon: ComponentType<{ device: string; className?: string; color?: string; off?: boolean }>;
+  PcFilter: ComponentType<PcPickProps>;
+  StartedMark: ComponentType<{ sessionId: string; device?: string | null }>;
   DeviceFilter: ComponentType<DeviceFilterProps>;
   DeviceLines: ComponentType<DeviceLinesProps>;
   openNewSessionPage(options?: { folder?: string; text?: string; newTab?: boolean }): void;
@@ -586,7 +622,7 @@ export type UiApi<S = Shared> = {
   Picture: ComponentType<{ src: string; name: string; height: number; path?: string }>;
   AudioPlayer: ComponentType<{ src: string; name: string }>;
   useGuard(sessionId: string | null): (action: GuardedAction) => GuardAnswer;
-  useSearchBox(): (box: { focus(): void } | null) => void;
+  useSearchBox(): (box: { focus(): void; select?(): void } | null) => void;
   useSpellCheck(): boolean;
   usePopup(close: (() => void) | null, inside?: () => ReadonlyArray<{ contains(other: never): boolean } | null | undefined>): void;
   KeyHint: ComponentType<{ action: string; index?: number }>;
@@ -598,12 +634,16 @@ export type UiApi<S = Shared> = {
   FitRow: ComponentType<FitRowProps>;
   FitText: ComponentType<FitTextProps>;
   BusyButton: ComponentType<BusyButtonProps>;
+  CopyButton: ComponentType<CopyButtonProps>;
   GlyphWater: ComponentType<GlyphWaterProps>;
-  DeleteConfirm: ComponentType<{ plan: DeletePlan | null; device?: string | null; onConfirm(): void; onClose(): void }>;
+  DeleteConfirm: ComponentType<{ plan: DeletePlan | null; count?: number; device?: string | null; onConfirm(): void; onClose(): void }>;
   ProjectFilter: ComponentType<ProjectFilterProps>;
+  FilterMenu: ComponentType<FilterMenuProps>;
   DateFilter: ComponentType<{ value: DateRange; onChange(value: DateRange): void }>;
   Select<V extends SelectValue>(props: SelectProps<V>): ReactNode;
+  Segments<V extends SelectValue>(props: SegmentsProps<V>): ReactNode;
   Checkbox: ComponentType<CheckProps>;
+  Icon: ComponentType<{ name: IconName; className?: string }>;
   ColorPicker: ComponentType<ColorPickerProps>;
   SettingRow: ComponentType<SettingRowProps>;
   Radio: ComponentType<CheckProps>;
@@ -613,11 +653,22 @@ export type UiApi<S = Shared> = {
   SortHeader: ComponentType<SortHeaderProps>;
   SortMenu: ComponentType<SortMenuProps>;
   useListSort(list: string): ListSort | null;
+  useSortEntries(sort: SortMenuProps): MenuEntry[][];
   Dialog: ComponentType<DialogProps>;
+  Boundary: ComponentType<BoundaryProps>;
+  usePhone(): boolean;
+  useHandheld(): boolean;
+  Sheet: ComponentType<SheetProps>;
+  SheetRow: ComponentType<SheetRowProps>;
+  PhoneActions: ComponentType<{ children: ReactNode }>;
+  PhoneMenu: ComponentType<PhoneMenuProps>;
+  PhoneTitle: ComponentType<PhoneTitleProps>;
   ResizeEdge: ComponentType<ResizeEdgeProps>;
   DiffView: ComponentType<DiffViewProps>;
   ModelChips: ComponentType<ModelChipsProps>;
   AutoCompact: ComponentType<AutoCompactProps>;
+  AdminRights: ComponentType<AdminRightsProps>;
+  adminMenu(): MenuEntry[];
   notice(text: string, actions?: readonly NoticeAction[], until?: Promise<unknown>): void;
   copy(text: string): void;
   saveDialog(options: SaveFileOptions): Promise<string | null>;

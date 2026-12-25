@@ -44,7 +44,7 @@ export function createRepos(lane: Lane = readLane): Repos {
     },
     watch(folder, refresh) {
       const pace = createPace(refresh);
-      const stopWatch = watchRepo(folder, (flags) => pace.event(flags));
+      const stopWatch = watchRepo(folder, pace.event);
       return {
         stop() {
           stopWatch();

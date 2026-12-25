@@ -3,8 +3,9 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import type { LinesEvent, ListedSession, Origin, SessionLink, SessionList, SessionListEvent, TranscriptEvent, TranscriptReader } from '@harness/extension-api';
+import { folderLabel } from '@harness/protocol/launch';
 import type { Log } from '@harness/protocol/log';
-import { originOfEntrypoint, origins, type ImportedRecord } from '@harness/protocol/sessions';
+import { originOfEntrypoint, origins, type ImportedRecord, type StartedBy } from '@harness/protocol/sessions';
 import type { AppRecords } from '../app-data/app-records.ts';
 import { callEach } from '../listeners.ts';
 import type { ProjectRepos } from '../git/project-repos.ts';
@@ -22,6 +23,7 @@ export type SessionListOptions = {
   appRecordsWaitMs?: number;
   forkLinks?: (sessionId: string) => { source: string; forkPoint: string | null } | null;
   imports?: { record(sessionId: string): ImportedRecord | null; link(sessionId: string): SessionLink | null };
+  startedBy?: (sessionId: string) => StartedBy | null;
   repos?: Pick<ProjectRepos, 'of' | 'seed' | 'subscribe'>;
   moved?: (sessionId: string, folder: string) => void;
   goneMs?: number;
@@ -159,12 +161,13 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
     const made = selectMadeName.get(entry.sessionId)?.name;
     const madeName = typeof made === 'string' ? made : null;
     const longName = longNameOf(entry.facts, madeName);
+    const startedBy = options.startedBy?.(entry.sessionId) ?? null;
     return {
       sessionId: entry.sessionId,
       file: entry.file,
       name: nameOf(entry.facts, madeName),
       ...(longName === null ? {} : { longName }),
-      project: project === undefined ? null : { path: project, name: path.basename(project) || project, folderGone: folderGone(project), ...(repo === null ? {} : { repo }) },
+      project: project === undefined ? null : { path: project, name: folderLabel(project), folderGone: folderGone(project), ...(repo === null ? {} : { repo }) },
       folder,
       worktree: entry.place?.worktree ?? null,
       origin,
@@ -173,6 +176,7 @@ export function openSessionList(options: SessionListOptions): CoreSessionList {
       lastActivity: entry.facts.lastActivity,
       length: entry.facts.length,
       link: linkOf(entry),
+      ...(startedBy === null ? {} : { startedBy }),
       ...(options.imports === undefined ? {} : { imported: options.imports.record(entry.sessionId) }),
     };
   }

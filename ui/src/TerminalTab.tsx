@@ -2,7 +2,8 @@ import { useEffect, useRef, type ComponentType } from 'react';
 import type { Shell } from '@harness/protocol/settings';
 import { shellNames, type TerminalView } from '@harness/protocol/terminals';
 import type { KeyHandlers } from './keys.tsx';
-import { useDismiss } from './SessionMenu.tsx';
+import { touchFirst, usePhone } from './compact/mode.ts';
+import { Dialog } from './Dialog.tsx';
 import type { TerminalOutputs } from './terminalOutputs.ts';
 import { XtermView, type XtermProps } from './XtermView.tsx';
 import { Zoomed } from './zoom.tsx';
@@ -11,6 +12,7 @@ import { BusyButton, useAnswerWait, Wait } from './Wait.tsx';
 export const shellStartMs = 15_000;
 
 export function CommandBox({ command, shell, recent, onCommand, onRun: run, onRemove }: { command: string; shell: Shell; recent: readonly string[]; onCommand(command: string): void; onRun(command: string): void; onRemove(command: string): void }) {
+  const phone = usePhone();
   const wait = useAnswerWait(null, shellStartMs);
   const onRun = (line: string): void => {
     if (wait.busy) return;
@@ -22,24 +24,24 @@ export function CommandBox({ command, shell, recent, onCommand, onRun: run, onRe
       <div data-testid="command-box" data-filled={command.trim() === '' ? undefined : ''} className="prompt-frame relative flex items-center gap-2 rounded-[3px] py-2 pr-2 pl-3">
         <span aria-hidden="true" className="prompt-glow" />
         <span aria-hidden="true" className="prompt-ring" />
-        <span aria-hidden="true" className="font-mono text-[14px] font-bold text-acc">
+        <span aria-hidden="true" className="font-mono text-md font-bold text-acc">
           &gt;
         </span>
         <input
           aria-label="Command line"
           value={command}
-          placeholder="A command line. Leave it empty for a plain shell."
+          placeholder={phone ? 'A command (optional)' : 'A command line. Leave it empty for a plain shell.'}
           spellCheck={false}
-          autoFocus
+          autoFocus={!touchFirst()}
           onChange={(event) => onCommand(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
             onRun(command);
           }}
-          className="min-h-[44px] min-w-0 flex-1 bg-transparent font-mono text-[13px] text-text outline-none placeholder:text-faint"
+          className="min-h-[44px] min-w-0 flex-1 bg-transparent font-mono text-base text-text outline-none placeholder:text-faint"
         />
-        <span data-testid="command-shell" className="flex-none font-mono text-[11.5px] text-faint">
+        <span data-testid="command-shell" className="flex-none font-mono text-sm text-faint">
           {shellNames[shell]}
         </span>
         <BusyButton busy={wait.busy} busyText="Starting…" onClick={() => onRun(command)} className="btn btn-primary">
@@ -47,12 +49,12 @@ export function CommandBox({ command, shell, recent, onCommand, onRun: run, onRe
         </BusyButton>
       </div>
       {wait.late && (
-        <p role="alert" className="text-[12.5px] text-red">
+        <p role="alert" className="text-base text-red">
           The Terminal Tab did not open. Try again.
         </p>
       )}
       {recent.length > 0 && (
-        <ul aria-label="Recent commands" className="flex flex-wrap gap-1.5">
+        <ul aria-label="Recent commands" className="recent-commands flex flex-wrap gap-1.5">
           {recent.map((line) => (
             <li key={line} className="chip gap-0 px-0 font-mono">
               <button type="button" title={line} onClick={() => onRun(line)} className="h-full max-w-[360px] truncate pr-1.5 pl-2.5 hover:text-text">
@@ -105,26 +107,26 @@ export function TerminalTab({ terminal, command, windowsEnd = false, outputs, on
       <Zoomed panel="terminal" className="flex min-h-0 flex-1 flex-col">
         {wait.busy && (
           <div className="relative h-0">
-            <Wait text={command === '' ? 'Starting the shell…' : 'Starting the shell and the command…'} className="absolute top-1.5 right-3 z-10 rounded-[3px] bg-raised px-2 text-[12.5px]" />
+            <Wait text={command === '' ? 'Starting the shell…' : 'Starting the shell and the command…'} className="absolute top-1.5 right-3 z-10 rounded-[3px] bg-raised px-2 text-base" />
           </div>
         )}
         {wait.late && (
-          <p role="alert" className="flex-none border-b border-line px-3 py-1 text-[12.5px] text-red">
+          <p role="alert" className="flex-none border-b border-line px-3 py-1 text-base text-red">
             The shell did not start. Click {command === '' ? 'Start the shell again' : 'Run again'} to try again.
           </p>
         )}
         {(again || ended || wait.late) && (
-          <div role="status" data-testid="run-again" className="flex flex-none items-center gap-3 border-b border-line bg-tint px-3 py-1.5 text-[12.5px] text-acc2">
+          <div role="status" data-testid="run-again" className="flex flex-none items-center gap-3 border-b border-line bg-tint px-3 py-1.5 text-base text-acc2">
             <BusyButton busy={wait.busy} onClick={runAgain} className="btn btn-secondary h-7 px-3 text-text">
               {command === '' ? 'Start the shell again' : 'Run again'}
             </BusyButton>
-            {command !== '' && <code className="min-w-0 truncate font-mono text-[12px] text-text">{command}</code>}
+            {command !== '' && <code className="min-w-0 truncate font-mono text-sm text-text">{command}</code>}
             <span className="ml-auto flex-none text-muted">{ended ? `The program ended with code ${terminal?.code}.` : 'The command does not run again by itself.'}</span>
           </div>
         )}
         {windowsEnd && (
-          <p role="note" data-testid="windows-end" className="flex-none border-b border-line px-3 py-1 text-[12px] text-muted">
-            Programs that this Terminal starts end with it until the next Full restart of the Harness.
+          <p role="note" data-testid="windows-end" className="flex-none border-b border-line px-3 py-1 text-sm text-muted">
+            When you close this Terminal, its programs end too. A Full restart of the Harness changes that.
           </p>
         )}
         {terminal !== undefined && (
@@ -148,20 +150,24 @@ export function TerminalTab({ terminal, command, windowsEnd = false, outputs, on
 }
 
 export function CloseTerminalTab({ windowsEnd = false, onClose, onCancel }: { windowsEnd?: boolean; onClose(): void; onCancel(): void }) {
-  const { ref } = useDismiss(onCancel, { modal: true });
   return (
-    <div className="no-drag fixed inset-0 z-50 grid place-items-center bg-field">
-      <div ref={ref} role="dialog" aria-modal="true" aria-label="Close the Terminal Tab" className="pane flex w-[460px] flex-col gap-3 p-4 text-[13px]">
-        <p>{windowsEnd ? 'A program runs in this Terminal. Close the Tab and end the shell and all programs that it started?' : 'A program runs in this Terminal. Close the Tab? This ends the shell and the programs that run in it. Programs with their own window keep running.'}</p>
-        <div className="flex justify-end gap-2">
+    <Dialog
+      title="Close the Terminal Tab?"
+      label="Close the Terminal Tab"
+      small
+      onClose={onCancel}
+      footer={
+        <>
           <button type="button" onClick={onCancel} className="btn btn-secondary">
             Cancel
           </button>
           <button type="button" autoFocus onClick={onClose} className="btn btn-primary">
             Close the Tab
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <p>{windowsEnd ? 'A program runs in this Terminal. The shell and all programs that it started end.' : 'A program runs in this Terminal. The shell and the programs that run in it end. Programs with their own window keep running.'}</p>
+    </Dialog>
   );
 }

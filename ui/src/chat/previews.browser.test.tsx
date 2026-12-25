@@ -1,14 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 import '../index.css';
+import '../compact/phone.css';
+import '../compact/chat.css';
 import { keyMap } from '@harness/protocol/keys';
 import { KeyMap } from '../keys.tsx';
 import { AudioPlayer } from './AudioPlayer.tsx';
+import { ChatContext, noChat } from './context.ts';
 import { FileStrip } from './FileStrip.tsx';
 import { PictureGroup } from './PictureGroup.tsx';
 import { LargeViewHost, openImages } from './previews.tsx';
 import { GroupedThumb } from './ThumbButton.tsx';
+import { TurnFiles } from './TurnFiles.tsx';
 
 afterEach(cleanup);
 
@@ -56,6 +60,29 @@ test('a click on a thumbnail opens the large view of that image, the arrows and 
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+test('on the phone, a tap in the middle of a picture in the Prompt box opens it, and only its corner takes it out', async () => {
+  const before = { width: window.innerWidth, height: window.innerHeight };
+  const real = window.matchMedia.bind(window);
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => (query === '(pointer: coarse)' ? ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} } as unknown as MediaQueryList) : real(query)));
+  document.documentElement.dataset['phone'] = '';
+  onTestFinished(async () => {
+    media.mockRestore();
+    delete document.documentElement.dataset['phone'];
+    await page.viewport(before.width, before.height);
+  });
+  await page.viewport(360, 800);
+  render(
+    <div className="prompt-frame w-[360px]">
+      <FileStrip files={[image('one.png')]} onRemove={() => {}} row />
+    </div>,
+  );
+  const picture = screen.getByTestId('file-thumb').getBoundingClientRect();
+  const under = (x: number, y: number) => document.elementFromPoint(picture.left + picture.width * x, picture.top + picture.height * y)?.closest('button')?.getAttribute('aria-label');
+  expect(under(0.5, 0.5)).toBe('Open one.png');
+  expect(under(0.5, 0.9)).toBe('Open one.png');
+  expect(under(0.75, 0.25)).toBe('Take out one.png');
+});
+
 async function largePicture(width: number, height: number): Promise<string> {
   const canvas = new OffscreenCanvas(width, height);
   canvas.getContext('2d')?.fillRect(0, 0, width, height);
@@ -99,6 +126,33 @@ test('the bar of the large view stays at its place for each picture and each zoo
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+test('two fingers make the picture smaller only while they hold it: at their end it has the size of the screen again', async () => {
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <LargeViewHost />
+    </KeyMap>,
+  );
+  const src = await largePicture(3000, 400);
+  act(() => openImages([{ src, name: 'wide.png' }], 0));
+  const zoom = screen.getByTestId('picture-zoom');
+  const stage = screen.getByTestId('picture-stage');
+  vi.spyOn(stage, 'setPointerCapture').mockImplementation(() => {});
+  await expect.poll(() => zoom.textContent).toMatch(/%$/);
+  await expect.poll(() => screen.getByRole('button', { name: 'Fit' }).getAttribute('aria-pressed')).toBe('true');
+  const fit = zoom.textContent;
+  const finger = (type: string, pointerId: number, x: number): boolean => fireEvent(stage, new PointerEvent(type, { pointerId, pointerType: 'touch', button: 0, clientX: x, clientY: 60, bubbles: true }));
+  finger('pointerdown', 1, 40);
+  finger('pointerdown', 2, 240);
+  finger('pointermove', 1, 90);
+  finger('pointermove', 1, 100);
+  finger('pointermove', 2, 150);
+  expect(parseInt(zoom.textContent ?? '', 10)).toBeLessThan(parseInt(fit ?? '', 10));
+  finger('pointerup', 1, 100);
+  finger('pointerup', 2, 150);
+  expect(zoom.textContent).toBe(fit);
+  await userEvent.keyboard('{Escape}');
+});
+
 test('a click on one of the pictures of a part opens all of them in the order of the page, and a picture that shows two times counts one time', async () => {
   const src = await largePicture(300, 200);
   render(
@@ -133,6 +187,35 @@ test('a thumbnail draws its own pixels: the canvas has the size of its box on th
   await expect.poll(() => canvas.width).toBe(Math.round(Math.round(54 * window.devicePixelRatio) * (16 / 9)));
   expect(canvas.height).toBe(Math.round(54 * window.devicePixelRatio));
   expect(canvas.clientWidth * window.devicePixelRatio).toBeCloseTo(canvas.width, 0);
+});
+
+test('a picture that does not load keeps the box that it had while it loaded, so the text under it stays', async () => {
+  const file = { path: 'C:/work/demo/gone.png', name: 'gone.png', size: 10, image: true, exists: true, caption: null, mtime: null, width: 300, height: 700 };
+  render(
+    <ChatContext.Provider value={{ ...noChat, sessionId: 's1' }}>
+      <TurnFiles files={[file]} />
+      <p>The text under it</p>
+    </ChatContext.Provider>,
+  );
+  const top = (): number => screen.getByText('The text under it').getBoundingClientRect().top;
+  const before = top();
+  expect(before).toBeGreaterThan(300);
+  await screen.findByTestId('image-broken');
+  expect(top()).toBe(before);
+});
+
+test('a picture in a scroll box loads before it comes into view', async () => {
+  const src = await largePicture(320, 200);
+  render(
+    <div style={{ height: 300, overflowY: 'auto' }}>
+      <div style={{ height: 700 }} />
+      <GroupedThumb src={src} name="next.png" height={56} />
+      <div style={{ height: 2000 }} />
+      <GroupedThumb src={`${src}#far`} name="far.png" height={56} />
+    </div>,
+  );
+  await expect.poll(() => screen.getByRole('img', { name: 'next.png' }).hasAttribute('data-drawn')).toBe(true);
+  expect(screen.getByRole('img', { name: 'far.png' }).hasAttribute('data-drawn')).toBe(false);
 });
 
 test('the audio player shows the waveform of the file and its length; the full player sets the speed and the volume, and only one file plays at a time', async () => {

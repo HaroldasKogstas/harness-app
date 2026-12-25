@@ -5,10 +5,21 @@ const theme = 'ui/src/index.css';
 const keyHintFile = 'ui/src/keys.tsx';
 const keyHint = /<kbd\b|\bkey-hint\b/;
 const controlsFile = 'ui/src/controls.tsx';
+const fontSize = /\btext-\[[0-9.]+(?:px|r?em)\]|\bfont(?:-size)?:\s*(?:[a-z0-9]+\s+)*[0-9.]+px/;
 const nativeControl = /<select\b|\btype=\{?["'`](?:radio|checkbox|range|date|datetime-local|month|week|time)["'`]/;
 
 const colorValue =
   /(?<=['"`[\s:(,])#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix)\(|-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/i;
+
+function restylesAll(line: string): boolean {
+  if (!line.includes(':has(') || !/[{,]\s*$/.test(line)) return false;
+  let flat = line;
+  while (/\([^()]*\)/.test(flat)) flat = flat.replace(/\([^()]*\)/g, (inner) => (inner.includes(':has') ? ':has' : ''));
+  return flat.split(/[,{]/).some((selector) => {
+    const [, before = '', last = ''] = /^(.*[^\s>~+])(?:\s*>\s*|\s+)([^\s>~+]+)\s*$/.exec(selector) ?? [];
+    return before.includes(':has') && /^\*?(?:::?(?!is\b|where\b)[\w-]+)*$/.test(last);
+  });
+}
 
 function sourceFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
@@ -31,7 +42,9 @@ export function checkStyle(root: string): string[] {
       if (name !== theme && name !== keyHintFile && keyHint.test(line)) {
         broken.push(`${name}:${index + 1} has a key hint: use KeyHint of ${keyHintFile}, which shows a key of the key map`);
       }
-      if (name !== controlsFile && nativeControl.test(line)) {
+      if (fontSize.test(line)) broken.push(`${name}:${index + 1} has a font size of its own: use a step of the type scale of ${theme}, such as text-sm or var(--t-sm)`);
+      if (name.endsWith('.css') && restylesAll(line)) broken.push(`${name}:${index + 1} has :has() before a last part with no class, tag, or attribute: each insert of a node then restyles the whole page`);
+      if (name !== controlsFile && !name.endsWith('.css') && nativeControl.test(line)) {
         broken.push(`${name}:${index + 1} has a native form control: use Select, Checkbox, Radio, Switch, Range, or DateField of ${controlsFile}`);
       }
     });

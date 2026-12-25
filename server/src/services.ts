@@ -1,12 +1,13 @@
 import path from 'node:path';
 import type { Away, ClaudeAsk, ContextDetail, CoreServices, Programs, PromptRecords, RecycleBin, McpServers, BackgroundTasks, Marks, Search, HarnessEvents, LimitHitEvent, LimitHitView, PageStates, SessionList, SessionPlace, SessionRegistry, SessionStates, Worktrees, HarnessData, FolderSizes, LiveEvents, OutputEvents, PeerAlerts, SystemStats } from '@harness/extension-api';
+import { incognitoOff } from '@harness/protocol/incognito';
 import type { Context } from './context.ts';
 import type { SentPrompts } from './sent-prompts.ts';
 import type { CoreSessionList } from './sessions/session-list.ts';
 import { emptySession, missingFile, readSession } from './transcript/reader.ts';
-import { fileSides, rewindPreview, sessionChanges } from './diffs/changes.ts';
+import { editedFiles, fileSides, rewindPreview, sessionChanges } from './diffs/changes.ts';
 import type { DiffSide } from './diffs/rider-diff.ts';
-import { diskFile } from './diffs/disk.ts';
+import { diskFile, diskFiles } from './diffs/disk.ts';
 import { gitBaseText, gitDiff } from './diffs/git-diff.ts';
 import { gitFacts, watchGit } from './git/git-facts.ts';
 import { gitService } from './git/git-service.ts';
@@ -44,7 +45,7 @@ const noPrograms: Programs = {
   read: async () => ({ ok: false, reason: 'failed', code: null, stderr: 'Programs are not in this build.' }),
 };
 
-const noSystem: SystemStats = { state: () => ({ sample: null, error: 'The system sampler is not in this build.' }), history: async () => ({ start: 0, step: 1000, values: {}, counts: {} }), subscribe: () => () => {} };
+const noSystem: SystemStats = { state: () => ({ sample: null, error: 'This version cannot read the numbers of the PC.' }), history: async () => ({ start: 0, step: 1000, values: {}, counts: {} }), subscribe: () => () => {} };
 
 const binReasons: Record<string, string> = { stopped: 'The Recycle Bin did not take it.', missing: 'The file is not there.', gone: 'The file was deleted, and the Recycle Bin did not keep it.', skipped: 'The Recycle Bin skipped it.' };
 
@@ -101,15 +102,20 @@ export function createCoreServices(
     changes: {
       of: async (sessionId) => {
         const session = sessions.get(sessionId);
-        return session === undefined ? null : sessionChanges(await read(session.file), diskFile);
+        if (session === undefined) return null;
+        const model = await read(session.file);
+        return sessionChanges(model, await diskFiles(editedFiles(model)));
       },
       rewind: async (sessionId, prompt) => {
         const session = sessions.get(sessionId);
-        return session === undefined ? null : rewindPreview(await read(session.file), prompt, diskFile);
+        if (session === undefined) return null;
+        const model = await read(session.file);
+        return rewindPreview(model, prompt, await diskFiles(editedFiles(model)));
       },
       openInRider: async (sessionId, diff, file) => {
         const session = sessions.get(sessionId);
         if (session === undefined) return `The Session ${sessionId} is not in the Session list.`;
+        if (session.incognito === true) return `${incognitoOff.rider}.`;
         if (seen.riderDiff === undefined) return 'Open in Rider is not in this build.';
         if (diff === 'uncommitted' || diff === 'branch') {
           const left = session.folder === null ? null : await gitBaseText(session.folder, diff, file);
@@ -120,7 +126,7 @@ export function createCoreServices(
         return seen.riderDiff(file, { text: sides.left }, sides.disk ? { file } : { text: sides.right as string });
       },
     },
-    sessions: { list: sessions.list, get: sessions.get, links: sessions.links, subscribe: sessions.subscribe },
+    sessions: { list: sessions.list, get: sessions.get, links: sessions.links, subscribe: sessions.subscribe, ...(sessions.ready === undefined ? {} : { ready: sessions.ready }) },
     registry: { processes: registry.processes, subscribe: registry.subscribe },
     states: { state: states.state, all: states.all, subscribe: states.subscribe, ...(states.ready === undefined ? {} : { ready: states.ready }) },
     liveEvents: seen.liveEvents ?? { subscribe: () => () => {}, past: async () => [] },
@@ -170,7 +176,7 @@ export function createCoreServices(
     place: seen.place ?? { of: async () => ({ extraFolders: [], engine: null }), subscribe: () => () => {} },
     worktrees: seen.worktrees ?? { folders: async () => [], made: async () => [] },
     harnessData: seen.harnessData ?? { sizes: async () => [] },
-    folderSizes: seen.folderSizes ?? { walk: async () => [] },
+    folderSizes: seen.folderSizes ?? { walk: async () => [], watch: () => ({ take: async () => [], stop: () => {} }) },
     imports: seen.imports ?? {
       inspect: async () => {
         throw new Error('Import is not in this build.');

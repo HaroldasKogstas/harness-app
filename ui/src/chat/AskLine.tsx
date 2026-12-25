@@ -9,7 +9,7 @@ export function questionsOf(lines: readonly string[]): string[] {
 export function AskLine({ ask, onShow, onClose }: { ask: OpenQuestion; onShow(): void; onClose?(): void }) {
   const questions = questionsOf(ask.lines);
   return (
-    <div role="status" data-testid="open-question" className="@container mb-2 h-8 rounded-[3px] border border-line2 bg-active text-[12.5px] leading-[18px]">
+    <div role="status" data-testid="open-question" className="@container mb-2 h-8 rounded-[3px] border border-line2 bg-active text-base leading-[18px]">
       <div className="flex h-full items-center gap-2 pr-[3px] pl-3">
         <Icon name="ask" className="size-3.5 flex-none text-acc" />
         <span className="flex-none text-muted @max-[520px]:hidden">{questions.length === 1 ? 'Open question' : `${questions.length} open questions`}</span>

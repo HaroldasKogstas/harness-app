@@ -37,7 +37,7 @@ test('Local Changes stages a file and some lines, commits, amends a pushed commi
     await sidebar.getByText('Local Changes').click();
     const changes = gitPage.getByTestId('local-changes');
     await changes.getByRole('button', { name: 'File list settings' }).click();
-    await page.getByRole('menuitemcheckbox', { name: 'View as list' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'View as List' }).click();
     const unstaged = changes.getByTestId('unstaged-files');
     const row = (file: string) => unstaged.getByRole('listitem', { name: file, exact: true });
     const staged = (): string => git('diff', '--cached', '--name-only');
@@ -84,7 +84,7 @@ test('Local Changes stages a file and some lines, commits, amends a pushed commi
     await expect.poll(() => git('stash', 'list')).toContain('Stashed line');
     await expect.poll(() => read('long.txt')).not.toContain('line 25 changed');
     await sidebar.getByText('Stashed line').click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Apply and delete the stash' }).click();
+    await page.getByRole('menuitem', { name: 'Apply and Delete the Stash' }).click();
     await expect.poll(() => git('for-each-ref', 'refs/stash')).toBe('');
     expect(read('long.txt')).toContain('line 25 changed');
 

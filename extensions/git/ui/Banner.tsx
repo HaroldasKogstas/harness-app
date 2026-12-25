@@ -57,8 +57,8 @@ export function Banner(region: RegionProps) {
   const commit = names?.commit ?? (state.commit === null ? null : { sha: state.commit, subject: '' });
   const link =
     commit === null ? null : (
-      <button type="button" onClick={() => showCommit(region, commit.sha)} title="Show the commit" className="font-mono text-acc hover:underline">
-        {commit.sha.slice(0, 7)}
+      <button type="button" onClick={() => showCommit(region, commit.sha)} title="Show the commit" className="group/link">
+        <span className="font-mono text-sm text-acc group-hover/link:underline">{commit.sha.slice(0, 7)}</span>
         {commit.subject === '' ? '' : ` ${commit.subject}`}
       </button>
     );
@@ -87,25 +87,31 @@ export function Banner(region: RegionProps) {
   };
   const off = conflicts > 0 ? 'Resolve the conflicts first.' : undefined;
   const button = (label: string, run: () => Promise<void>, primary = false, disabled?: string) => (
-    <api.BusyButton className={`btn ${primary ? 'btn-primary' : 'btn-secondary'} h-6 px-2 text-[12px]`} disabled={disabled !== undefined} title={disabled ?? label} busyText={`${label}...`} onClick={run}>
+    <api.BusyButton className={`btn ${primary ? 'btn-primary' : 'btn-secondary'} h-6 px-2 text-sm`} disabled={disabled !== undefined} title={disabled ?? label} busyText={`${label}…`} onClick={run}>
       {label}
     </api.BusyButton>
   );
   return (
-    <section aria-label="In-progress state" data-testid="git-banner" className="flex h-9 flex-none items-center gap-3 border-t border-l-2 border-line border-l-acc2 bg-raised px-3 text-[12.5px]">
-      <span className="min-w-0 flex-1 truncate text-text">
-        {text[state.kind]}
-        {state.kind !== 'merge' && link !== null && <> {link}</>}
-        {stopped ? null : conflicts > 0 ? (
-          <>
-            .{' '}
-            <button type="button" onClick={() => setPage({ view: 'changes' })} className="hover:underline">
-              Fix {plural(conflicts, 'conflict')}
-            </button>{' '}
-            and then continue.
-          </>
-        ) : (
-          '. All conflicts fixed.'
+    <section aria-label="In-progress state" data-testid="git-banner" className="@container/gitstate flex h-9 flex-none items-center gap-3 border-t border-l-2 border-line border-l-acc2 bg-raised px-3 text-base">
+      <span className="flex min-w-0 flex-1 text-text">
+        <span className="min-w-0 truncate">
+          {text[state.kind]}
+          {state.kind !== 'merge' && link !== null && <span className="text-muted">, {link}</span>}
+          {stopped ? '' : '. '}
+        </span>
+        {!stopped && (
+          <span className="flex-none pl-1.5">
+            {conflicts > 0 ? (
+              <>
+                <button type="button" title="Show the conflicts in Local Changes" onClick={() => setPage({ view: 'changes' })} className="underline decoration-dotted underline-offset-2 hover:text-acc">
+                  Fix {plural(conflicts, 'conflict')}
+                </button>
+                <span className="@max-[700px]/gitstate:hidden"> and then continue.</span>
+              </>
+            ) : (
+              'All conflicts fixed.'
+            )}
+          </span>
         )}
       </span>
       {state.kind !== 'merge' && button('Continue', () => stepState(region, 'continue'), true, off)}

@@ -142,6 +142,39 @@ test('the active Tab scrolls into view again when the Tab strip gets narrower, a
   await expect.poll(inView).toBe(true);
 });
 
+test('the active Tab stays in view while the names of the other Tabs load and when it gets an icon, and a row that the user scrolled stays where it is until another Tab becomes active', async () => {
+  await page.viewport(1600, 400);
+  const tabs = Array.from({ length: 16 }, (_, index) => ({ id: `t${index}`, sessionId: `t${index}`, page: null }));
+  const strip = (name: string, active: string, icon = false) => (
+    <div style={{ width: 900, display: 'flex' }}>
+      <TabStrip state={{ tabs, active, closed: [] }} labelOf={(tab) => ({ project: 'demo-game', name: tab.id === 't15' ? 'Fix it' : name })} stateOf={(tab) => (icon && tab.id === 't15' ? { icons: <span style={{ width: 90, height: 12 }} /> } : {})} onActivate={vi.fn()} onClose={vi.fn()} onNew={vi.fn()} onReopen={vi.fn()} design="top-row" />
+    </div>
+  );
+  const view = render(strip('…', 't15'));
+  const row = screen.getByRole('tablist');
+  const inView = (index: number): boolean => {
+    const tab = (screen.getAllByRole('tab')[index] as HTMLElement).getBoundingClientRect();
+    return tab.left >= row.getBoundingClientRect().left - 1 && tab.right <= row.getBoundingClientRect().right + 1;
+  };
+  await expect.poll(() => inView(15)).toBe(true);
+  view.rerender(strip('Fix the build of the demo app', 't15'));
+  await expect.poll(() => row.scrollWidth).toBeGreaterThan(2000);
+  await expect.poll(() => inView(15)).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const width = row.scrollWidth;
+  view.rerender(strip('Fix the build of the demo app', 't15', true));
+  await expect.poll(() => row.scrollWidth).toBeGreaterThan(width + 20);
+  await expect.poll(() => inView(15)).toBe(true);
+
+  row.dispatchEvent(new WheelEvent('wheel', { deltaY: -2000, bubbles: true }));
+  await expect.poll(() => row.scrollLeft).toBe(0);
+  view.rerender(strip('Fix the build of the other app', 't15'));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(row.scrollLeft).toBe(0);
+  view.rerender(strip('Fix the build of the other app', 't14'));
+  await expect.poll(() => inView(14)).toBe(true);
+});
+
 test('a double-click on the lock button or the close button of a Tab does not start the rename, and a double-click on the label does', async () => {
   const onEdit = vi.fn();
   render(<TabStrip state={{ tabs: [{ id: 't1', sessionId: 's1', page: null }], active: 't1', closed: [] }} labelOf={labelOf} onActivate={vi.fn()} onClose={vi.fn()} onNew={vi.fn()} onReopen={vi.fn()} onEdit={onEdit} />);
@@ -205,4 +238,56 @@ test('after a click on × the next Tab takes the width and the place of the clos
   expect(tabOf('d').dataset['held']).toBeDefined();
   await userEvent.unhover(tabOf('d'));
   await expect.poll(() => tabOf('d').dataset['held']).toBeUndefined();
+});
+
+test('in the squished form a second click at the place of × closes the next Tab, also when only one of the two Tabs has a Keep warm button and a Project line', async () => {
+  function Closing() {
+    const [tabs, setTabs] = useState<Tab[]>(['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, sessionId: id, page: null })));
+    const ofSession = (tab: Tab): boolean => tab.id === 'c' || tab.id === 'e';
+    return <TabStrip state={{ tabs, active: 'a', closed: [] }} labelOf={(tab) => (ofSession(tab) ? labelOf(tab) : { project: null, name: 'A page with a long made-up name' })} stateOf={(tab) => (ofSession(tab) ? marksOf(false, vi.fn()) : {})} onActivate={vi.fn()} onClose={(id) => setTabs((now) => now.filter((tab) => tab.id !== id))} onNew={vi.fn()} onReopen={vi.fn()} design="top-row" />;
+  }
+  render(
+    <div style={{ width: 760, display: 'flex' }}>
+      <Closing />
+    </div>,
+  );
+  await expect.poll(() => document.querySelector('[data-tab-form]')?.getAttribute('data-tab-form')).toBe('squished');
+  const crossOf = (id: string): HTMLElement => document.querySelector(`[data-tab="${id}"] .tab-close`)!;
+  await userEvent.hover(document.querySelector('[data-tab="b"]')!);
+  const spot = crossOf('b').getBoundingClientRect();
+  const under = (): string | null | undefined => document.elementFromPoint(spot.left + spot.width / 2, spot.top + spot.height / 2)?.closest('.tab-close')?.closest('[data-tab]')?.getAttribute('data-tab');
+  await expect.poll(under).toBe('b');
+  for (const [id, next] of [['b', 'c'], ['c', 'd'], ['d', 'e']] as const) {
+    await userEvent.click(crossOf(id));
+    await expect.poll(under).toBe(next);
+  }
+  expect(document.querySelectorAll('[data-follows]')).toHaveLength(1);
+  await userEvent.unhover(document.querySelector('[data-tab="e"]')!);
+  await expect.poll(() => document.querySelector('[data-follows]')).toBeNull();
+});
+
+test('while the pointer moves over the Tabs, a longer name or a new mark of another Tab moves no Tab under the pointer, and a new Tab or a pointer that leaves frees the widths', async () => {
+  const names = new Map([['a', 'Demo'], ['b', 'Fix the build'], ['c', 'Draw the icons']]);
+  const tab = (id: string): Tab => ({ id, sessionId: id, page: null });
+  const strip = (ids: string[]) => (
+    <div style={{ width: 1400, display: 'flex' }}>
+      <TabStrip state={{ tabs: ids.map(tab), active: 'a', closed: [] }} labelOf={({ sessionId }) => ({ project: 'demo-game', name: names.get(sessionId ?? '') ?? 'New Session' })} onActivate={vi.fn()} onClose={vi.fn()} onNew={vi.fn()} onReopen={vi.fn()} design="top-row" />
+    </div>
+  );
+  const { rerender } = render(strip(['a', 'b', 'c']));
+  const left = (id: string): number => document.querySelector(`[data-tab="${id}"]`)!.getBoundingClientRect().left;
+  const at = left('c');
+  await userEvent.hover(screen.getAllByRole('tab')[2]!);
+  names.set('a', 'Fix the login page of the shop');
+  rerender(strip(['a', 'b', 'c']));
+  expect(left('c')).toBeCloseTo(at, 0);
+  rerender(strip(['a', 'b', 'c', 'd']));
+  await expect.poll(() => left('c')).toBeGreaterThan(at + 20);
+  const wide = left('c');
+  await userEvent.hover(screen.getAllByRole('tab')[1]!);
+  names.set('a', 'Demo');
+  rerender(strip(['a', 'b', 'c', 'd']));
+  expect(left('c')).toBeCloseTo(wide, 0);
+  await userEvent.unhover(screen.getAllByRole('tab')[1]!);
+  await expect.poll(() => left('c')).toBeCloseTo(at, 0);
 });

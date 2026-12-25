@@ -4,6 +4,8 @@ import { createPeerChannel } from './channel.ts';
 
 export type PeerUpdate = { value?: unknown; error?: string };
 
+export const notShared = (update: PeerUpdate | undefined): boolean => / does not share (?!its )/.test(update?.error ?? '');
+
 export type PeerData = {
   call(device: string, extension: string, action: string, input: unknown): Promise<unknown>;
   watch(device: string, extension: string, data: string, key: string | undefined, listener: (update: PeerUpdate) => void): () => void;
@@ -38,7 +40,7 @@ export function createPeerData(post: (message: ClientMessage) => void, nameOf: (
 
   const failed = (entry: Entry, error: string): void => {
     if (entry.timer !== undefined) return;
-    if (entry.update?.value === undefined || entry.tries > 0) tell(entry, { error });
+    if (entry.update === undefined || entry.tries > 1) tell(entry, { error });
     entry.timer = setTimeout(() => ask(entry), Math.min(longestRetryMs, firstRetryMs * 2 ** entry.tries));
     entry.tries++;
   };

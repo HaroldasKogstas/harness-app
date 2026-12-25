@@ -2,6 +2,97 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.12.0 - 2026-12-25
+
+A long pass through each page and each control: on a large screen, on a laptop, and most of all on the phone. Each scenario was run, and several hundred faults are fixed. Update each PC to this version. The phone app has a new version too, and it offers it at its next start. This list names what you notice.
+
+### New
+
+- The phone has a layout of its own, not a small desktop. The Session list has large rows, the bar at the bottom opens the pages, each page is a screen with Back, and menus open as sheets. A question, a plan, and a permission show as cards with their answers in view above the keyboard. On an open fold phone, the list stays next to the chat.
+- The phone loses nothing without a connection. A Prompt, a Draft, a tap, and the letters that you type into a Terminal wait, and they go out one time when the PC is back, also when Android ended the app in the meantime. The phone finds its PC again within 2 seconds, and the bar of the page says when it is offline.
+- The whole Git page works on the phone: changes, stage, commit, history, branches, diffs, and conflicts.
+- Incognito Session: a toggle in the New Session form, or Ctrl+Shift+N. When you close its Tab, nothing of the Session stays on the PC: no transcript, no row in a list, no search hit, and no memory. It needs one full restart after this update, and it works only for a Session on the PC that you sit at.
+- Devices in the statistics: the Stats page, the summary on the New Session form, the Pulse, and each system Module show one PC, some, or all. Each PC has its line, its value, and its color, and the chart has "By Device". A PC that is off keeps its last numbers, with their time.
+- New Session: "Runs on" names the PC, the folder, and the full path where the Session starts. The form stays in its Tab, the buttons of the PCs always show, and each row of the Folder list has the icon of its PC. When you pick another PC, the file paths in your Prompt change to paths that work there, and their links and previews stay. A click back to the first PC gives you the folder, the worktree, and the extra folders that you picked before.
+- You can hide each scroll bar: Settings > Visuals > Scroll bars has one choice for all, and one for each part of the window. A right-click on a scroll bar opens the same choice.
+- Each list of Projects and of Repos has a search field, also a short one. When the Projects of two PCs are in the list, each row shows the icon of its PC.
+- A Session that an agent started has a robot mark on its Tab, its row, and its header, with the name of the Session that started it. Each Session has "Mute notifications" in its menu, and a setting mutes each Session of an agent from its start.
+- Admin mode for a Session on another PC: its shield button is in the Prompt row. Windows asks on that PC.
+- A shield with a count in the top row shows each Session that has administrator rights now, on all your PCs, with the command that runs. One click takes the rights away. The same list is the Module "Admin rights" and a section of the Settings. The rights stay when the Harness restarts, so an update does not wait for them any more. Only the update to this version ends them one time.
+- "Arrange" moves the parts of the status line and of the Session panel in one list with large handles, also with a finger.
+- The name, the icon, and the color of a Device are the same on all your PCs. A click on the name or the icon changes it, also for another Device.
+- A file that Claude sent in a Session of another PC has a Save button. A link to a line, such as `src/main.ts#L12`, opens the file at that line.
+- Sidebar: select more than one Session with Ctrl or Shift, delete with the Delete key, take an Archive back with Undo, drag a Session onto the Tabs or into a split, and fold all Projects at once.
+- Git page: "Pull first" and "Stash and Pull" when a push or a pull cannot run, "Force push" after an amend, a guided way through a conflict, and an undone commit gives its message back.
+- Git page: "Undo" after the delete of a branch, a tag, or a stash.
+- Terminal: Find counts its hits, a program that failed can start again, a file that you drop types its path, and a paste of more than one line shows the lines and asks first.
+- `/branch`, `/fork`, and `/add-dir` work. `/fork` with a text starts the Fork with that Prompt.
+- The chat says what you could not see before: the words of a hook, an MCP server that did not connect, why Claude Code sends a request again and which try it is, and a Turn that ended with no answer. A question card shows the previews of its options.
+
+### Changed
+
+- The Harness stays fast while agents work. The window, its pages, and the engine server run before the programs of the agents, so a page no longer stands still for seconds on a busy PC. With ten agents at work, the engine server needs a sixth of the processor time and a third of the memory of before. A long chat shows its first rows at once.
+- Each tap on the phone answers at once. Back, Sessions, and each page show in about a tenth of a second, also with a thousand Sessions. Before, some taps took two seconds.
+- An update and a restart no longer cut your work: they wait until you do not type, the window keeps its page, its place, and your text, and the Session dots do not go away. A click or a key while the Harness starts again shows its result at once.
+- No action of the Git page loses work with no word. A reset, a checkout that discards, Abort, Skip, a force push, and the removal of a worktree name each file and each commit that goes, and they leave the work of other programs alone.
+- The first search for a new word answers in less than half a second, and Back to the results shows them at once. A click on a result opens the Session at the found text, also in a Session of another PC.
+- Settings: a change shows at once, each Reset has Undo, and the filter finds a switch by the word that you type.
+- Ctrl+Z in the Prompt box takes back some words or a line, not the whole text.
+- The Prompt box of a Session holds the same text in each window. When you finish and send a Prompt on the phone, the box on the PC empties too.
+- Shift+Tab leaves out the mode "bypass permissions". Only a pick in the mode menu sets it.
+- One look for all pages: the same headers, rows, buttons, menus, and text sizes. Settings has more sections with shorter texts.
+- The Prompt row stays on one line at each width. When the room ends, one button holds the rest.
+- The chat is calm: it stands still while you read, select, or click, also while the answer grows and when older messages come. Home and End go to the real start and end. A right-click on a message has its actions.
+- The keyboard focus stays where you type. A click on an empty place, a drag, a menu, or a page that opens in the other Tab group no longer takes your next letters.
+- The Sidebar has one row of page buttons, and the menus are short and have groups.
+- The status line keeps its parts in place while the numbers change, and takes one low line in a low window.
+- Stats has axes with numbers and says what each number means.
+- A Session of another PC opens in a moment, and no Prompt is lost when the connection breaks. A break of a few seconds does not show, and a PC that is off shows as offline soon.
+- The key for the next Session that needs you goes through all Sessions that wait, the longest wait first.
+- The Timeline has a row for the time that Claude waited for you.
+
+### Fixed
+
+- "Discard All Changes…" on the Git page leaves a worktree or a clone in the folder of the Repo alone. Before, it moved the whole folder with its unsaved work to the Recycle Bin.
+- The Git page never empties a folder behind a link. Before, the removal of a worktree also deleted the files of a folder that a junction in it pointed to, such as a shared `node_modules`.
+- The Git page never writes over a file that git ignores, such as `.env`: it stops and names the file. Before, a checkout of a commit that holds the file replaced your text with no word.
+- A fast double-click acts one time. Before, the second click could run an entry of the menu that just opened, and on the Git page it could undo the last commit.
+- A Prompt that you send in the last moment before an update goes out after it, one time. Before, it was lost with no word.
+- At a usage limit with Subagents at work, the Session goes on by itself at the reset. Before, it stood still.
+- On the phone, a long press on a link or a file no longer makes the app deaf, and a file that you save keeps its name.
+- A text that you type on the phone with no connection stays whole when the connection returns.
+- A click on the middle of a short Tab opens it. Before, it closed the Tab.
+- The Session row under your pointer stays in its place while Sessions come and go. Before, a click could open the wrong Session.
+- The edge of a panel follows the finger on the phone. Before, the drag stopped after a few pixels.
+- Back on the phone goes to the place where you came from, also in a page or a Session of another PC.
+- A Prompt that you are writing when Claude asks a question stays a Prompt. Before, Enter sent the half Prompt as your answer, and a click on an answer deleted it.
+- A Fork shows your Prompts as your Prompts and says at the right place where it starts. "Restore code" says which files went back.
+- Remove takes a waiting message away for good. Before, it could come back as "Sending…".
+- A question in the Inbox stays under "Waiting for you" until you answer it, and a Turn that was cut off gives one Alert, not one at each start.
+- A Fork makes no Inbox rows and no Alerts for the Turns that it copies.
+- A Turn that was cut off in a command, as when the PC goes off at night, no longer counts the hours until you go on.
+- A Session of another PC shows the right Device icon when you switch the PC in the New Session form.
+- A folder on a network drive of another PC, such as `Q:`, is a folder of that PC: the New Session form shows the icon and the path of that PC, and the Session runs there. Before, it ran on the PC where you sat. Browse now works for the other PC too.
+- Staging a file shows at once.
+- The Git page follows a Repo that was deleted and made again at the same path, such as a worktree that an agent removes and adds. Before, it showed the old state until Refresh.
+- A commit on the Git page goes on top of a commit that an agent made a moment before. Before, it failed with "HEAD moved".
+- A second click on Remove, or a second tap on "Allow once", no longer takes the next message or the next command.
+- Two PCs, or a phone and a PC, work together also when the clock of one is wrong, and the Devices page says by how much it is off.
+- Find and Search no longer count a word that only the hidden notes of a Prompt hold.
+- A Session with a far wrong time in one step, as after a wrong clock of the PC, opens as each other one. Before, it froze the window at each start.
+- A Device that you remove and pair again on one PC waits for your yes on your other PCs again. Before, they never showed it any more.
+- An open phone app loads little data while nothing happens. Before, it loaded some 27 MB an hour.
+- A notification on the phone says in its second line what the Session needs, also when the name of the Session is long.
+- The Git page shows a new commit at once, also while a build writes into the folder. Before, it could take a minute.
+- A text that you select in a reply stays selected while Claude goes on writing.
+- The output of a tool shows with no color codes, such as `[31m`, between its words.
+- A question, a form, or a plan that you answered in part keeps your picks when an update loads the page again.
+- Letters that you type right after you open a Terminal go into that Terminal, not into the Prompt box.
+- You can switch a Session to bypass permissions also after its start. Before, the button said so, but the questions came all the same.
+- A model or an effort that you pick while Claude writes stays picked.
+- A damaged file of the Harness, as after a power cut, no longer locks you out: it starts with its newest copy and says so. A drive that is almost full gives a warning before a Session can lose text.
+- The helper programs of the Harness have a name, a version, and an icon, so that the question of Windows and the Task Manager say what they are. Windows Security can still take a small program that your PC builds itself for a threat. Then "Allow on device" brings it back.
+
 ## 0.11.0 - 2026-12-23
 
 Update each PC to this version to get it.

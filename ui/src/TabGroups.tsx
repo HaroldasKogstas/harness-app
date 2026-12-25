@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
-import { clampRatio, fitRatios, groupGap, groupOf, groupsOf, insert, isSlot, place, rects, resize, type GroupTarget, type Rect, type SplitNode, type TabGroup, type TabSplit } from '@harness/protocol/tab-groups';
-import { overlayLimits, railFit, railLimits, railLimitsOf, ResizeEdge, sizeIn, upTo } from './resize.tsx';
+import { flushSync } from 'react-dom';
+import { clampRatio, fitRatios, groupGap, groupOf, groupsOf, insert, isSlot, minSize, place, rects, resize, type GroupTarget, type Rect, type SplitNode, type TabGroup, type TabSplit } from '@harness/protocol/tab-groups';
+import { followPointer, heldOf, narrowestChat, narrowestGroup, overlayLimits, railFit, ResizeEdge, restOf, sizeIn } from './resize.tsx';
+import { keepSizeSet, sizeSetIn } from './sizeSet.ts';
 import { tabDrop, useTabDrop } from './TabStrip.tsx';
 import { useTabDrops } from './windowDrag.ts';
 import { Zoomed } from './zoom.tsx';
 import { usePopup } from './popups.ts';
-import { RailBox, RailOverlay } from './Window.tsx';
+import { measured, mergedTop, RailBox, RailOverlay } from './Window.tsx';
 
 const half = groupGap / 2;
 
@@ -17,13 +19,26 @@ function boxStyle(rect: Rect): CSSProperties {
   return { left: `calc(${rect.x * 100}% + ${left}px)`, width: `calc(${rect.w * 100}% - ${left + right}px)`, top: `calc(${rect.y * 100}% + ${top}px)`, height: `calc(${rect.h * 100}% - ${top + bottom}px)` };
 }
 
-function pixels(rect: Rect, width: number, height: number): CSSProperties {
+function pixels(rect: Rect, width: number, height: number, rise: number): CSSProperties {
   const [left, right] = insets(rect.x, rect.w);
   const [top, bottom] = insets(rect.y, rect.h);
-  return { left: rect.x * width + left, width: rect.w * width - left - right, top: rect.y * height + top, height: rect.h * height - top - bottom };
+  const start = Math.max(0, rect.y * (height + rise) + top - rise);
+  return { left: rect.x * width + left, width: rect.w * width - left - right, top: start, height: (rect.y + rect.h) * (height + rise) - bottom - rise - start };
 }
 
-export const groupRailWidth = (columns: number, width: number | null): number => sizeIn(upTo(railLimitsOf(columns), Math.floor(window.innerWidth / 2)), width);
+export const groupsWish = (layout: SplitNode): number => Math.max(narrowestChat, minSize(layout, 'row', narrowestGroup));
+
+function groupRailFit(layout: SplitNode, whole: number | null, columns: number, width: number | null, held: number) {
+  const least = minSize(layout, 'row');
+  const space = whole === null ? null : whole - groupGap - least;
+  const set = sizeSetIn('split-rail');
+  return { space, ...railFit(columns, width, space, restOf(groupsWish(layout) - least, width, space, set), Math.floor(window.innerWidth / 2), heldOf(held, width, space, set)) };
+}
+
+export function groupRailWidth(layout: SplitNode, whole: number, columns: number, width: number | null, held = 0): number {
+  const fit = groupRailFit(layout, whole, columns, width, held);
+  return fit.room ? fit.width : 0;
+}
 
 function Divider({ split, rect, area, onDrag, onSize }: { split: TabSplit; rect: Rect; area: RefObject<HTMLDivElement | null>; onDrag(ratio: number | null): void; onSize(ratio: number): void }) {
   const row = split.dir === 'row';
@@ -47,31 +62,16 @@ function Divider({ split, rect, area, onDrag, onSize }: { split: TabSplit; rect:
   };
   const down = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
-    event.preventDefault();
     keyed.current = null;
-    const edge = event.currentTarget;
-    const pointer = event.pointerId;
-    edge.setPointerCapture?.(pointer);
-    edge.dataset.dragging = '';
     let last = split.ratio;
-    const move = (moved: PointerEvent): void => {
-      last = ratioAt(moved);
-      onDrag(last);
-    };
-    const end = (): void => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', end);
-      window.removeEventListener('blur', end);
-      if (edge.hasPointerCapture?.(pointer)) edge.releasePointerCapture(pointer);
-      delete edge.dataset.dragging;
-      if (last !== split.ratio) onSize(last);
-      else onDrag(null);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-    window.addEventListener('blur', end);
+    followPointer(
+      event,
+      (moved) => {
+        last = ratioAt(moved);
+        onDrag(last);
+      },
+      () => (last === split.ratio ? onDrag(null) : onSize(last)),
+    );
   };
   const key = (event: KeyboardEvent<HTMLDivElement>): void => {
     const steps: Record<string, number> = row ? { ArrowLeft: -0.02, ArrowRight: 0.02 } : { ArrowUp: -0.02, ArrowDown: 0.02 };
@@ -109,6 +109,7 @@ export function SplitArea({
   strip,
   render,
   aside,
+  merges = false,
   railAfter,
   onPlace,
   onResize,
@@ -119,7 +120,8 @@ export function SplitArea({
   strip(group: TabGroup, focused: boolean, corner: { left: boolean; right: boolean }): ReactNode;
   render(group: TabGroup, focused: boolean): ReactNode;
   aside?: ReactNode;
-  railAfter(activeTabs: string[]): number;
+  merges?: boolean;
+  railAfter(layout: SplitNode, whole: number): number;
   onPlace(tabId: string, target: GroupTarget): void;
   onResize(splitId: string, ratio: number): void;
   onFocus(group: TabGroup): void;
@@ -140,7 +142,7 @@ export function SplitArea({
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const measure = (): void => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -151,8 +153,10 @@ export function SplitArea({
     const next = (groupOf(layout, tab) === undefined ? insert : place)(layout, tab, target, () => `landing-${++count}`);
     const rect = rects(next).groups.find((item) => item.group.tabs.includes(tab))?.rect ?? { x: 0, y: 0, w: 1, h: 1 };
     const room = whole.current?.getBoundingClientRect().width ?? 0;
-    const rail = next.kind === 'split' ? railAfter(groupsOf(next).map((item) => item.active)) : 0;
-    return pixels(rect, rail > 0 ? room - rail - groupGap : room, area.current?.getBoundingClientRect().height ?? 0);
+    const rail = next.kind === 'split' ? railAfter(next, room) : 0;
+    const now = area.current?.getBoundingClientRect();
+    const rise = merges && layout.kind !== 'split' && next.kind === 'split' ? Math.max(0, (now?.top ?? 0) - mergedTop) : 0;
+    return pixels(rect, rail > 0 ? room - rail - groupGap : room, now?.height ?? 0, rise);
   };
   const target = drop?.target ?? null;
   const preview = drop === null || target === null || isSlot(target) ? null : { zone: 'side' in target ? target.side : 'center', style: landing(drop.tab, target) };
@@ -186,7 +190,7 @@ export function SplitArea({
       </div>
       {aside}
       {hint !== null && (
-        <p role="status" data-testid="drag-out-hint" className="pointer-events-none fixed bottom-3 left-1/2 z-50 -translate-x-1/2 rounded-[3px] border border-acc bg-raised px-3 py-1 text-[12px] text-acc2 shadow-[var(--shadow-float)]">
+        <p role="status" data-testid="drag-out-hint" className="pointer-events-none fixed bottom-3 left-1/2 z-50 -translate-x-1/2 rounded-[3px] border border-acc bg-raised px-3 py-1 text-sm text-acc2 shadow-[var(--shadow-float)]">
           {hint}
         </p>
       )}
@@ -198,7 +202,8 @@ export function GroupRail({
   hidden = false,
   width,
   columns,
-  least,
+  held = 0,
+  layout,
   onWidth,
   overlay = false,
   overlayWidth = null,
@@ -210,7 +215,8 @@ export function GroupRail({
   hidden?: boolean;
   width: number | null;
   columns: number;
-  least: number;
+  held?: number;
+  layout: SplitNode;
   onWidth(width: number | null): void;
   overlay?: boolean;
   overlayWidth?: number | null;
@@ -228,13 +234,11 @@ export function GroupRail({
     if (parent == null || typeof ResizeObserver === 'undefined') return;
     const measure = (): void => setWhole(parent.clientWidth);
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(parent);
     return () => observer.disconnect();
   }, []);
-  const space = whole === null ? null : whole - groupGap - least;
-  const room = space === null || space >= railLimits.min;
-  const { limits, width: fitWidth } = railFit(columns, width, Math.min(space ?? Infinity, Math.floor(window.innerWidth / 2)));
+  const { space, limits, width: fitWidth, room } = groupRailFit(layout, whole, columns, width, held);
   const size = dragged ?? fitWidth;
   const overlayFit = overlayLimits(whole);
   const asOverlay = overlay && !room;
@@ -252,10 +256,21 @@ export function GroupRail({
           {children}
         </RailOverlay>
       )}
-      {!hidden && room && (
+      {!hidden && room && measured(whole) && (
         <RailBox>
-          <ResizeEdge label="Session rail width" side="left" size={size} limits={limits} onDrag={setDragged} onSize={onWidth} className="absolute inset-y-0 -left-2 z-10 w-1.5" />
-          <aside data-testid="rail" className="flex min-w-0 flex-none flex-col overflow-y-auto" style={{ width: size }}>
+          <ResizeEdge
+            label="Session rail width"
+            side="left"
+            size={size}
+            limits={limits}
+            onDrag={setDragged}
+            onSize={(next) => {
+              keepSizeSet('split-rail', next, space);
+              onWidth(next);
+            }}
+            className="absolute inset-y-0 -left-2 z-10 w-1.5"
+          />
+          <aside data-testid="rail" className="flex min-w-0 flex-none flex-col" style={{ width: size }}>
             <Zoomed panel="rail" className="flex min-h-0 flex-1 flex-col gap-2">
               {children}
             </Zoomed>

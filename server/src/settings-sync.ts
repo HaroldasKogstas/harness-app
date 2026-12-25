@@ -142,7 +142,7 @@ export function openSettingsSync(options: SettingsSyncOptions): SettingsSync {
     },
     wants(shares) {
       const groups = groupsOn();
-      return groups === '' || !shares.sessions || !shares.settings ? null : `${groups} ${String(shares.control)} ${String(shares.plugins)}`;
+      return groups === '' || !shares.sessions || !shares.settings ? null : `${groups} ${String(shares.control)} ${String(shares.plugins)} ${String(shares.devices)}`;
     },
     subscribe(listener) {
       listeners.add(listener);

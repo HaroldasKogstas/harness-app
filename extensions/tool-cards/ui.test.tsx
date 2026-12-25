@@ -35,7 +35,7 @@ test('an Edit shows its diff with line numbers, red and green lines, "Show all N
 
   const shown = screen.getByTestId('inline-diff').querySelectorAll('[data-kind]');
   expect(shown).toHaveLength(12);
-  expect(shown[0]?.textContent).toBe('4040 same 0');
+  expect(shown[0]?.textContent).toBe('40 same 0');
   expect(shown[10]?.getAttribute('data-kind')).toBe('remove');
   expect(shown[11]?.textContent).toBe('50+new');
   fireEvent.click(screen.getByRole('button', { name: 'Show all 14 lines' }));
@@ -47,7 +47,7 @@ test('an Edit shows its diff with line numbers, red and green lines, "Show all N
 
 test('a Write of a new file shows its first 6 lines', () => {
   const { show } = setup();
-  show('diff', 'Write', { input: { file_path: 'C:\work\b.md', content: Array.from({ length: 9 }, (_, index) => `Line ${index + 1}`).join('\n') } });
+  show('diff', 'Write', { input: { file_path: 'C:\work\b.md', content: Array.from({ length: 9 }, (_, index) => `Line ${index + 1}\n`).join('') } });
   const shown = screen.getByTestId('inline-diff').querySelectorAll('[data-kind="add"]');
   expect([...shown].map((line) => line.textContent)).toEqual(['1+Line 1', '2+Line 2', '3+Line 3', '4+Line 4', '5+Line 5', '6+Line 6']);
   expect(screen.getByRole('button', { name: 'Show all 9 lines' })).toBeTruthy();

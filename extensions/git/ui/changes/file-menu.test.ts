@@ -14,7 +14,7 @@ test('the file menus of Local Changes have the entries, the order, and the group
   expect(labels(localFileMenu(place, 'unstaged', [file('Assets/a.cs', 'M')], new Set())).slice(0, 7)).toEqual([
     ['Open', 'External Diff', 'Show in File Explorer'],
     ['Blame/Timeline…', 'History…'],
-    ['Stage', 'Discard changes…'],
+    ['Stage', 'Discard Changes…'],
     ['Stage All'],
     ['Ignore'],
     ['Stash 1 File…', 'Save as Patch…'],

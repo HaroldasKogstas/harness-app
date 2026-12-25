@@ -18,6 +18,7 @@ export type LogQuestion =
   | { type: 'places'; id: string; ask: number; shas: string[] }
   | { type: 'merge'; id: string; ask: number; sha: string }
   | { type: 'search'; id: string; ask: number; kind: 'message' | 'author' | 'sha'; text: string; scope: 'all' | 'branch' };
+export type Found = { row: number | null; merge: string | null };
 type Question = LogQuestion extends infer Q ? (Q extends unknown ? Omit<Q, 'ask'> : never) : never;
 export type WorkerIn = LogStart | { type: 'text'; id: string; text: string } | { type: 'end'; id: string } | { type: 'drop'; id: string } | LogQuestion;
 export type WorkerOut = { type: 'progress' | 'done'; id: string; count: number; commits: number; headRow: number | null } | { type: 'answer'; ask: number; value: unknown };
@@ -257,10 +258,10 @@ export function createLog(git: GitServer): LogPart {
       } else if (shownOf(snapshot.repo) === snapshot) notify(snapshot.repo);
     });
     started.on('error', (error: Error) => {
-      if (worker === started) failAll(`The log worker failed: ${error.message}`);
+      if (worker === started) failAll(`The commits could not be read: ${error.message}`);
     });
     started.on('exit', () => {
-      if (worker === started) failAll('The log worker stopped.');
+      if (worker === started) failAll('The read of the commits stopped. Refresh the page.');
     });
     worker = started;
     return started;
@@ -439,8 +440,8 @@ export function createLog(git: GitServer): LogPart {
       logFind: async ({ repo, sha }) => {
         const shown = shownOf(repo);
         if (shown === null) return { row: null };
-        const row = await ask({ type: 'find', id: shown.id, sha });
-        return { row: typeof row === 'number' ? row : null };
+        const found = (await ask({ type: 'find', id: shown.id, sha })) as Found | null;
+        return found ?? { row: null };
       },
       logMore: ({ repo }) => {
         pages.set(repo, (pages.get(repo) ?? 1) + 1);

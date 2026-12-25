@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useRef } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import type { TabsState } from '@harness/protocol/tabs';
 import { KeyMap } from './keys.tsx';
-import { TabStrip, tabForm, worktreeTail, type TabLabel } from './TabStrip.tsx';
+import { TabStrip, tabDrag, tabForm, worktreeTail, type TabLabel } from './TabStrip.tsx';
+import { useTabDrops } from './windowDrag.ts';
 
 const state: TabsState = {
   tabs: [
@@ -135,7 +137,7 @@ test('Esc of the key map closes the ▾ list while the focus is in it', () => {
 test('a Tab is as wide as its label until the row is full, then the widest Tabs shrink to 120 px, the row scrolls, and the strip parts take clicks inside the drag region', () => {
   renderStrip();
   const tab = screen.getAllByRole('tab')[0] as HTMLElement;
-  expect(classes(tab)).toEqual(expect.arrayContaining(['min-w-[120px]', 'max-w-max', 'flex-[1_1_0px]']));
+  expect(classes(tab)).toEqual(expect.arrayContaining(['max-w-max', 'flex-[1_1_0px]']));
   expect(classes(screen.getByRole('tablist'))).toContain('overflow-x-auto');
   expect(classes(screen.getByTestId('tab-row-shield'))).toEqual(expect.arrayContaining(['no-drag', 'pointer-events-none', 'absolute', 'inset-0']));
   expect(classes(screen.getByRole('button', { name: 'New Tab' }))).toContain('no-drag');
@@ -153,17 +155,18 @@ test('the full row hides its scrollbar, the wheel scrolls it, the active Tab scr
     expect(shown.mock.contexts.at(-1)).toBe(screen.getAllByRole('tab')[0]);
     view.rerender(<TabStrip state={{ ...state, active: 't3' }} labelOf={labelOf} onActivate={vi.fn()} onClose={vi.fn()} onNew={vi.fn()} onReopen={vi.fn()} />);
     expect(shown.mock.contexts.at(-1)).toBe(screen.getAllByRole('tab')[2]);
-    expect(within(screen.getAllByRole('tab')[2] as HTMLElement).getByText('Chat view mockups').getAttribute('title')).toBe('Chat view mockups');
-    expect(within(screen.getAllByRole('tab')[2] as HTMLElement).getByText('Harness').getAttribute('title')).toBe('Harness');
+    expect(screen.getAllByRole('tab')[2]?.getAttribute('title')).toBe('Chat view mockups\nHarness');
   } finally {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   }
 });
 
-test('the hover of a Tab label shows the longer text of a short name, else the name', () => {
-  renderStrip({ labelOf: (tab) => (tab.sessionId === 's1' ? { project: 'the-motor', name: 'Make the beam…', longName: '/grill-with-docs Make the beam brighter and wider' } : labelOf(tab)) });
-  expect(screen.getByText('Make the beam…').getAttribute('title')).toBe('/grill-with-docs Make the beam brighter and wider');
-  expect(screen.getByText('Chat view mockups').getAttribute('title')).toBe('Chat view mockups');
+test('the hover card of a Tab gives the longer text of a short name, the Project with its worktree, and the state in one line', () => {
+  renderStrip({
+    labelOf: (tab) => (tab.sessionId === 's1' ? { project: 'the-motor', name: 'Make the beam…', longName: '/grill-with-docs Make the beam brighter and wider', worktree: 'the-motor-beam' } : labelOf(tab)),
+    stateOf: (tab) => (tab.sessionId === 's1' ? { words: ['Running', 'Keep going'] } : {}),
+  });
+  expect(screen.getAllByRole('tab').map((tab) => tab.getAttribute('title'))).toEqual(['/grill-with-docs Make the beam brighter and wider\nthe-motor · the-motor-beam\nRunning · Keep going', 'New Session', 'Chat view mockups\nHarness']);
 });
 
 test('the worktree part of a Tab leaves out a start that repeats the Project name, so the end of the worktree name stays readable', () => {
@@ -172,4 +175,22 @@ test('the worktree part of a Tab leaves out a start that repeats the Project nam
   expect(worktreeTail('demo', 'demographics')).toBe('demographics');
   expect(worktreeTail('demo-game', 'demo-game')).toBe('demo-game');
   expect(worktreeTail('demo-game', 'fix-the-build')).toBe('fix-the-build');
+});
+
+test('a Tab that closes in the middle of its drag ends the drag at the next move of the mouse', () => {
+  const Parts = ({ tabs }: { tabs: TabsState['tabs'] }) => {
+    const area = useRef<HTMLDivElement>(null);
+    useTabDrops(area, { kind: 'group', id: 'g', tabs: tabs.map((tab) => tab.id), active: 't1' }, () => {});
+    return (
+      <div ref={area}>
+        <TabStrip state={{ ...state, tabs }} labelOf={labelOf} onActivate={() => {}} onClose={() => {}} onNew={() => {}} onReopen={() => {}} />
+      </div>
+    );
+  };
+  const { rerender } = render(<Parts tabs={state.tabs} />);
+  fireEvent.dragStart(screen.getAllByRole('tab')[2] as HTMLElement, { dataTransfer: { setData: () => {}, effectAllowed: 'none' } });
+  expect([tabDrag.id, 'tabDrag' in document.documentElement.dataset]).toEqual(['t3', true]);
+  rerender(<Parts tabs={state.tabs.slice(0, 2)} />);
+  fireEvent.pointerMove(document.body, { buttons: 0 });
+  expect([tabDrag.id, 'tabDrag' in document.documentElement.dataset]).toEqual([null, false]);
 });

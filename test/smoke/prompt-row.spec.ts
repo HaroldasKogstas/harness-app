@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { loadConfig } from '@harness/protocol/config';
 import { restart } from '../../tools/restart.ts';
 import { createTestInstance, repo } from '../helpers/instance.ts';
+import { reconnects } from '../helpers/reconnect.ts';
 import { launchWindow } from '../helpers/window.ts';
 
 test('plan mode from Shift+Tab and a model from /model stay with the Session over an engine server restart, and the next Engine gets both', async () => {
@@ -21,7 +22,7 @@ test('plan mode from Shift+Tab and a model from /model stay with the Session ove
     await expect(page.getByTestId('prompt-row')).toBeVisible();
 
     const mode = page.getByRole('button', { name: /^Permission mode:/ });
-    for (const next of ['acceptEdits', 'bypassPermissions', 'plan']) {
+    for (const next of ['accept edits', 'plan']) {
       await box.press('Shift+Tab');
       await expect(mode).toHaveText(next);
     }
@@ -31,8 +32,7 @@ test('plan mode from Shift+Tab and a model from /model stay with the Session ove
     await expect(page.getByRole('button', { name: /^Model:/ })).toHaveText('Haiku 5.5');
     await page.screenshot({ path: path.join(repo, 'test-results', 'prompt-row.png') });
 
-    await restart(loadConfig({ ...process.env, ...instance.env }), 'server');
-    await expect(page.getByTestId('reconnecting')).toBeVisible();
+    await reconnects(page, () => restart(loadConfig({ ...process.env, ...instance.env }), 'server'));
     await expect(page.getByTestId('reconnecting')).toHaveCount(0, { timeout: 15000 });
     await expect(page.getByRole('button', { name: /^Model:/ })).toHaveText('Haiku 5.5');
 

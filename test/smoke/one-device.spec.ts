@@ -181,7 +181,7 @@ test('two PCs work as one', async () => {
       await expect(row(pageA, menuA)).toContainText('Build the save menu', { timeout: 15000 });
       await pick('delete');
       const dialog = pageB.getByRole('dialog', { name: 'Delete' });
-      await expect(dialog.getByRole('heading')).toContainText('to the Recycle Bin of desk-pc?', { timeout: 15000 });
+      await expect(dialog).toContainText('to the Recycle Bin of desk-pc.', { timeout: 15000 });
       await dialog.getByRole('button', { name: 'Delete' }).click();
       await expect(onB(menuA)).toHaveCount(0, { timeout: 15000 });
       await expect(row(pageA, menuA)).toHaveCount(0, { timeout: 15000 });

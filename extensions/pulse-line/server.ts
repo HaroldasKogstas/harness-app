@@ -1,4 +1,4 @@
-import { defineServer } from '@harness/extension-api';
+import { defineServer, turnRuns } from '@harness/extension-api';
 import { busyOf, flowing, historyMs, nextPulse, seriesOf, startPulse, step, sumOf, type PulseEvent, type PulseState } from './pulse.ts';
 import { shared } from './shared.ts';
 import { repliesOf, type ReplyFile } from './replies.ts';
@@ -57,7 +57,7 @@ export default defineServer(shared, (api) => {
     else running.delete(event.sessionId);
     const state = pulses.get(event.sessionId);
     if (runs && !ran && !streamed.has(event.sessionId)) take(event.sessionId, { kind: 'busy', at: now });
-    if (!runs && state !== undefined && busyOf(state) && (event.state.state === 'idle' || !streamed.has(event.sessionId))) take(event.sessionId, { kind: 'end', at: now });
+    if (!runs && state !== undefined && busyOf(state) && (!turnRuns(event.state) || !streamed.has(event.sessionId))) take(event.sessionId, { kind: 'end', at: now });
   });
 
   return {

@@ -55,28 +55,31 @@ export function ToolbarIcon({ name }: { name: ToolbarIconName }) {
   );
 }
 
-export type ToolbarButtonProps = { label: string; icon: ToolbarIconName; off?: string; badge?: number; hint?: string; arrowLabel?: string; onClick?(event: MouseEvent<HTMLButtonElement>): void; onArrow?(event: MouseEvent<HTMLButtonElement>): void };
+export const noRepo = 'Open a Repo first.';
 
-export function ToolbarButton({ label, icon, off, badge, hint, arrowLabel, onClick, onArrow }: ToolbarButtonProps) {
+export type ToolbarButtonProps = { label: string; name?: string; icon: ToolbarIconName; off?: string; badge?: number; hint?: string; keys?: readonly string[]; arrowLabel?: string; arrowOff?: string; onClick?(event: MouseEvent<HTMLButtonElement>): void; onArrow?(event: MouseEvent<HTMLButtonElement>): void };
+
+export function ToolbarButton({ label, name = label, icon, off, badge, hint, keys = [], arrowLabel, arrowOff, onClick, onArrow }: ToolbarButtonProps) {
+  const title = `${name}${keys[0] === undefined ? '' : ` (${keys[0]})`}`;
   const button = (
     <button
       type="button"
-      title={off ?? (hint === undefined ? label : `${label}\n${hint}`)}
-      aria-label={badge !== undefined && badge > 0 ? `${label} ${badge}` : label}
+      title={off ?? (hint === undefined ? title : `${title}\n${hint}`)}
+      aria-label={badge !== undefined && badge > 0 ? `${name} ${badge}` : name}
       aria-disabled={off !== undefined}
       onClick={off === undefined ? onClick : undefined}
-      className={`relative flex h-[38px] min-w-[34px] flex-none flex-col @max-[940px]/gittools:shrink items-center justify-center gap-0.5 rounded-[3px] px-2.5 @max-[700px]/gittools:min-w-7 @max-[700px]/gittools:px-1 text-[11px] text-muted ${off === undefined ? 'hover:bg-hover hover:text-text' : 'opacity-45'}`}
+      className={`relative flex h-[38px] min-w-[34px] flex-none flex-col @max-[940px]/gittools:shrink items-center justify-center gap-0.5 rounded-[3px] px-2.5 @max-[700px]/gittools:min-w-7 @max-[700px]/gittools:px-1 text-xs text-muted ${off === undefined ? 'hover:bg-hover hover:text-text' : 'opacity-45'}`}
     >
       <ToolbarIcon name={icon} />
       <span className="max-w-full truncate leading-none @max-[940px]/gittools:hidden">{label}</span>
-      {badge !== undefined && badge > 0 && <span className="absolute top-0.5 right-1 rounded-[3px] bg-active px-1 font-mono text-[10px] leading-[14px] text-text">{badge}</span>}
+      {badge !== undefined && badge > 0 && <span className="absolute top-0.5 right-1 rounded-[3px] bg-active px-1 font-mono text-2xs leading-[14px] text-text">{badge}</span>}
     </button>
   );
   if (onArrow === undefined) return button;
   return (
     <div className="flex min-w-0 flex-none items-stretch @max-[940px]/gittools:shrink">
       {button}
-      <button type="button" aria-label={arrowLabel ?? `More: ${label}`} title={arrowLabel ?? `More: ${label}`} onClick={onArrow} className="flex h-[38px] w-5 flex-none items-center justify-center rounded-[3px] text-muted @max-[700px]/gittools:w-4 hover:bg-hover hover:text-text">
+      <button type="button" aria-label={arrowLabel ?? `More: ${label}`} title={arrowOff ?? arrowLabel ?? `More: ${label}`} aria-disabled={arrowOff !== undefined} onClick={arrowOff === undefined ? onArrow : undefined} className={`flex h-[38px] w-5 flex-none items-center justify-center rounded-[3px] text-muted @max-[700px]/gittools:w-4 ${arrowOff === undefined ? 'hover:bg-hover hover:text-text' : 'opacity-45'}`}>
         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="size-3.5 flex-none">
           <path d="m4 6 4 4 4-4" />
         </svg>

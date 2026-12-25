@@ -37,17 +37,21 @@ function runJob(job: ImportJob, progress: (done: number, total: number) => void 
     });
     worker.on('error', reject);
     worker.on('exit', (code) => {
-      if (code !== 0) reject(new Error(`The import worker ended with code ${code}.`));
+      if (code !== 0) reject(new Error(`The import stopped with code ${code}. Try again.`));
     });
   });
 }
 
-export function listedSoon(sessions: { get(sessionId: string): unknown; subscribe(listener: (event: { type: string; session?: { sessionId: string } }) => void): () => void }, sessionId: string, ms = 15_000): Promise<void> {
-  if (sessions.get(sessionId) !== undefined) return Promise.resolve();
+export function listedSoon(sessions: { get(sessionId: string): { name: string | null } | undefined; subscribe(listener: (event: { type: string; session?: { sessionId: string } }) => void): () => void }, sessionId: string, ms = 15_000, title?: string): Promise<void> {
+  const has = (): boolean => {
+    const session = sessions.get(sessionId);
+    return session !== undefined && (title === undefined || session.name?.trim() === title.trim());
+  };
+  if (has()) return Promise.resolve();
   return new Promise((resolve) => {
     const timer = setTimeout(done, ms);
     const off = sessions.subscribe((event) => {
-      if (event.session?.sessionId === sessionId) done();
+      if (event.session?.sessionId === sessionId && has()) done();
     });
     function done(): void {
       clearTimeout(timer);
@@ -64,7 +68,7 @@ export function watchFirstStart(subscribe: (listener: (event: SessionEvent) => v
       if (record.resumeFailed !== null) report(null);
     } else if (event.type === 'stopped') {
       off();
-      if (event.reason.startsWith('The Engine stopped:')) report(`This imported Session cannot resume here. Its transcript comes from Claude Code ${record.engineVersion ?? 'of an unknown version'}, and this Harness runs Claude Code ${engineVersion}. ${event.reason}`);
+      if (event.reason.startsWith('Claude Code stopped:')) report(`This imported Session cannot resume here. Its transcript comes from Claude Code ${record.engineVersion ?? 'of an unknown version'}, and this Harness runs Claude Code ${engineVersion}. ${event.reason}`);
     }
   });
 }
@@ -98,7 +102,7 @@ export function createImports(options: ImportsOptions): Imports {
       const folder = path.resolve(typed.trim());
       if (fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() !== true) throw new Error(`The target folder is not on this PC: ${folder}`);
       const name = projectFolderName(folder);
-      if (name.length > longFolder) throw new Error('Claude Code gives a folder with a path of more than 200 characters a hashed project folder name. Pick a folder with a shorter path.');
+      if (name.length > longFolder) throw new Error('The path of this folder is too long. Pick a folder with a shorter path.');
       const { facts, side = [] } = await runJob({ op: 'inspect', file });
       if (!copy && taken(facts.sessionId)) throw new Error('A Session with this ID is already on this PC. Open it, or import a copy.');
       const sessionId = copy ? randomUUID() : facts.sessionId;

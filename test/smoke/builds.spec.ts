@@ -16,21 +16,21 @@ test('the Builds section lists a new build with no reload, and Roll back goes to
 
     await page.getByTestId('top-module').getByRole('button', { name: 'Settings' }).click();
     const settings = page.getByTestId('page');
-    await settings.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Builds' }).click();
+    await settings.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Updates' }).click();
     const rows = settings.getByRole('table', { name: 'Builds' }).getByRole('row');
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(1)).toContainText('Current');
 
     const builds = path.join(instance.dataDir, 'builds');
     const info = JSON.parse(fs.readFileSync(path.join(builds, '1', 'build.json'), 'utf8')) as Record<string, unknown>;
-    const failed = { build: 2, ok: false, running: 1, parts: ['server'], error: 'The engine server did not answer in time.', log: 'The made-up server fails.', time: new Date().toISOString() };
+    const failed = { build: 2, ok: false, running: 1, parts: ['server'], error: 'The new build did not answer in time.', log: 'The made-up server fails.', time: new Date().toISOString() };
     fs.writeFileSync(path.join(builds, 'applies.json'), JSON.stringify([failed]));
     fs.mkdirSync(path.join(builds, '2'));
     fs.writeFileSync(path.join(builds, '2', 'build.json'), JSON.stringify({ ...info, number: 2, branch: 'claude/fixture-build' }));
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(1)).toContainText('claude/fixture-build');
     await expect(rows.nth(1)).toContainText('Failed');
-    await expect(settings.getByRole('region', { name: 'Last apply' })).toContainText('Build 2 failed: The engine server did not answer in time. Build 1 runs again.');
+    await expect(settings.getByRole('region', { name: 'Last apply' })).toContainText('Build 2 failed: The new build did not answer in time. Build 1 runs again.');
 
     await expect(settings.getByRole('button', { name: /^Roll back/ })).toHaveCount(0);
     fs.renameSync(path.join(builds, '2'), path.join(builds, '3'));

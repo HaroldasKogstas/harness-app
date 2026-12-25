@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { skippedFileEvent } from '@harness/protocol/file-events';
+import { skippedFileEvent, skippedFolders } from '@harness/protocol/file-events';
+import { watchFolder, watchTree, type FolderEvent } from '../watch-tree.ts';
 import type { RepoFlags } from './pace.ts';
 
 export type GitPlaces = { top: string; gitDir: string; commonDir: string };
@@ -19,7 +20,9 @@ const gitDirNames: Record<string, keyof RepoFlags> = {
   sequencer: 'state',
 };
 
-const retryMs = 30_000;
+const retryMs = { first: 1000, most: 30_000 };
+
+const allFlags: RepoFlags = { tree: true, index: true, head: true, refs: true, state: true };
 
 const writeSlackMs = 10_000;
 
@@ -56,72 +59,121 @@ function currentBranch(gitDir: string): string | null {
   }
 }
 
-export function watchRepo(folder: string, onFlags: (flags: Partial<RepoFlags>) => void): () => void {
+type Start = (folder: string, onEvent: FolderEvent, onEnd: () => void) => () => void;
+
+const flat: Start = (folder, onEvent, onEnd) => watchFolder(folder, false, onEvent, onEnd);
+
+const deep: Start = (folder, onEvent, onEnd) => watchFolder(folder, true, onEvent, onEnd);
+
+function ignoresModules(top: string): boolean {
+  try {
+    return /^\/?node_modules\/?\s*$/m.test(fs.readFileSync(path.join(top, '.gitignore'), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+type OnFlags = (flags: Partial<RepoFlags>, file: string) => void;
+
+const shared = new Map<string, { listeners: Set<OnFlags>; stop: () => void }>();
+
+export function watchRepo(folder: string, onFlags: OnFlags): () => void {
+  const key = path.resolve(folder).toLowerCase();
+  const own: OnFlags = (flags, file) => onFlags(flags, file);
+  const known = shared.get(key);
+  const watch = known ?? { listeners: new Set([own]), stop: () => {} };
+  watch.listeners.add(own);
+  if (known === undefined) {
+    shared.set(key, watch);
+    watch.stop = openRepo(folder, (flags, file) => {
+      for (const each of [...watch.listeners]) each(flags, file);
+    });
+  }
+  return () => {
+    if (!watch.listeners.delete(own) || watch.listeners.size > 0) return;
+    shared.delete(key);
+    watch.stop();
+  };
+}
+
+function openRepo(folder: string, onFlags: OnFlags): () => void {
   let stopped = false;
+  let begun = false;
   const closers: Array<() => void> = [];
   const timers = new Set<NodeJS.Timeout>();
 
-  const later = (run: () => void): void => {
+  const later = (wait: number, run: () => void): void => {
     const timer = setTimeout(() => {
       timers.delete(timer);
       if (!stopped) run();
-    }, retryMs);
+    }, wait);
     timers.add(timer);
   };
 
-  const open = (target: string, recursive: boolean, flagsOf: (name: string | null) => Partial<RepoFlags> | null): void => {
-    let watcher: fs.FSWatcher;
-    try {
-      watcher = fs.watch(target, { recursive }, (event, name) => {
-        if (event === 'change' && name !== null && !written(path.join(target, String(name)))) return;
-        const flags = flagsOf(name === null ? null : String(name));
-        if (flags !== null) onFlags(flags);
-      });
-    } catch {
-      return later(() => open(target, recursive, flagsOf));
-    }
-    let closed = false;
-    const close = (): void => {
-      if (closed) return;
-      closed = true;
-      watcher.close();
+  const open = (start: Start, target: string, flagsOf: (name: string | null) => Partial<RepoFlags> | null, wait = 0): void => {
+    const openedAt = Date.now();
+    const again = (): void => {
+      const next = Date.now() - openedAt > retryMs.most ? retryMs.first : Math.min(retryMs.most, Math.max(retryMs.first, wait * 2));
+      later(next, () => open(start, target, flagsOf, next));
     };
-    watcher.on('error', () => {
-      close();
-      later(() => open(target, recursive, flagsOf));
-    });
-    closers.push(close);
+    const onEvent: FolderEvent = (event, name) => {
+      if (event === 'change' && name !== null && !written(path.join(target, name))) return;
+      const flags = flagsOf(name);
+      if (flags !== null) onFlags(flags, `${flags.tree === true ? '' : ':'}${name?.toLowerCase() ?? ''}`);
+    };
+    try {
+      closers.push(start(target, onEvent, again));
+    } catch {
+      return again();
+    }
+    if (wait > 0) onFlags(allFlags, '');
   };
 
   const begin = (): void => {
+    if (begun) return;
     const places = gitPlaces(folder);
-    if (places === null) return later(begin);
+    if (places === null) {
+      return later(retryMs.most, () => {
+        begin();
+        if (begun) onFlags(allFlags, '');
+      });
+    }
+    begun = true;
     const { top, gitDir, commonDir } = places;
     const unity = fs.existsSync(path.join(top, 'ProjectSettings', 'ProjectVersion.txt'));
     const linked = path.resolve(gitDir).toLowerCase() !== path.resolve(commonDir).toLowerCase();
 
-    open(top, true, (name) => {
+    const skipped = [...skippedFolders(unity), ...(ignoresModules(top) ? ['node_modules'] : [])];
+    const tree: Start = linked ? deep : (place, onEvent, onEnd) => watchTree(place, skipped, onEvent, onEnd);
+    open(tree, top, (name) => {
       if (name === null) return { tree: true };
       if (name.toLowerCase().split(/[\\/]/).includes('.git') || skippedFileEvent(name, unity)) return null;
       return { tree: true };
     });
-    open(gitDir, false, (name) => {
+    open(flat, gitDir, (name) => {
       if (name === null) return null;
       const own = bare(name);
       const flag = gitDirNames[own];
       if (flag !== undefined) return { [flag]: true };
       return !linked && own === 'packed-refs' ? { refs: true } : null;
     });
-    if (linked) open(commonDir, false, (name) => (name !== null && bare(name) === 'packed-refs' ? { refs: true } : null));
-    open(path.join(commonDir, 'refs'), true, (name) => {
+    if (linked) open(flat, commonDir, (name) => (name !== null && bare(name) === 'packed-refs' ? { refs: true } : null));
+    open(deep, path.join(commonDir, 'refs'), (name) => {
       if (name === null) return { refs: true };
       const ref = bare(name).split(/[\\/]/).join('/');
       return ref === currentBranch(gitDir) ? { refs: true, head: true } : { refs: true };
     });
-    open(path.join(commonDir, 'logs', 'refs'), false, (name) => (name !== null && bare(name) === 'stash' ? { refs: true } : null));
+    open(flat, path.join(commonDir, 'logs', 'refs'), (name) => (name !== null && bare(name) === 'stash' ? { refs: true } : null));
   };
 
   begin();
+  if (!begun) {
+    open(flat, folder, (name) => {
+      if (begun || name !== '.git') return null;
+      begin();
+      return { tree: true, index: true, head: true, refs: true };
+    });
+  }
   return () => {
     stopped = true;
     for (const timer of timers) clearTimeout(timer);

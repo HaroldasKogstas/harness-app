@@ -142,6 +142,7 @@ export function createDeletes(options: DeletesOptions): Deletes {
       const late = refusalOf(sessionId, deleteOptions);
       if (late !== null) return keptReason(late, moved);
       const present = items.filter((item) => fs.existsSync(item));
+      if (present.length === 0) return null;
       try {
         const results = await moveToRecycleBin(options.helper, present);
         moved.binned.push(...results.flatMap((item) => (item.result === 'recycled' ? [item.path] : [])));
@@ -174,8 +175,8 @@ export function createDeletes(options: DeletesOptions): Deletes {
         sessionIds.map(async (sessionId) => {
           const listed = options.sessions.get(sessionId);
           const warnings = [
-            ...(listed?.origin === 'app' ? ['The Claude app still lists it.'] : []),
-            ...(options.sessions.forks(sessionId).length > 0 ? ['Its Forks keep their copied files: the Delete copies them into each Fork first.'] : []),
+            ...(listed?.origin === 'app' ? ['Stays in the list of the Claude app.'] : []),
+            ...(options.sessions.forks(sessionId).length > 0 ? ['The Forks stay: they get their own copy of the files first.'] : []),
           ];
           const refused = listed === undefined ? 'The Session is not in the Session list.' : refusalOf(sessionId, deleteOptions);
           return { sessionId, name: listed?.name ?? null, refused, warnings, ...(await files(sessionId)) };

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { definitionMax, frontMatter, type CommandFile } from '@harness/protocol/slash';
 import { copyText } from './bridge.ts';
+import { CopyTextButton } from './chat/CopyButton.tsx';
 import { Markdown } from './chat/Markdown.tsx';
 import { Snippet } from './chat/Snippet.tsx';
 import { Dialog } from './Dialog.tsx';
@@ -36,7 +37,7 @@ function noFileText(command: MenuCommand): string {
   if (command.directive === true) return 'It is a directive line of the Harness and has no file. The Harness reads it when you send the Prompt.';
   if (!command.skill) return 'It is a command of the Harness and has no file.';
   if (command.builtin === true) return 'It is built into Claude Code and has no file.';
-  return 'No file of this command was found on this PC. It can be a skill that is bundled with Claude Code, a prompt of an MCP server, or a skill of your claude.ai account.';
+  return 'No file of this command was found on this PC. It can come with Claude Code, from an MCP server, or from your claude.ai account.';
 }
 
 const kb = (bytes: number): string => `${Math.ceil(bytes / 1024).toLocaleString('en-US')} KB`;
@@ -58,7 +59,7 @@ function RawText({ text }: { text: string }) {
   );
 }
 
-const switchButton = (on: boolean): string => `flex h-[24px] items-center rounded-[2px] px-2.5 text-[12px] ${on ? 'bg-raised text-text' : 'text-muted hover:text-text'}`;
+const switchButton = (on: boolean): string => `flex h-[24px] items-center rounded-[2px] px-2.5 text-sm ${on ? 'bg-raised text-text' : 'text-muted hover:text-text'}`;
 
 export function CommandDialog({ command, file, run, onClose }: { command: MenuCommand; file: Read; run: PathRun; onClose(): void }) {
   const [raw, setRaw] = useState(false);
@@ -76,7 +77,7 @@ export function CommandDialog({ command, file, run, onClose }: { command: MenuCo
   } else if (file !== 'wait' && file !== null && parts !== null) {
     body = (
       <>
-        <div className="markdown flex min-w-0 flex-row items-center gap-1 text-[12.5px]">
+        <div className="markdown flex min-w-0 flex-row items-center gap-1 text-base">
           <a
             href={`#${encodeURIComponent(file.path)}`}
             data-testid="command-path"
@@ -90,16 +91,16 @@ export function CommandDialog({ command, file, run, onClose }: { command: MenuCo
             {file.path}
           </a>
           <span className="ml-auto flex flex-none items-center gap-1">
-            <button type="button" onClick={() => void run('show-in-explorer', file.path)} className="btn btn-plain h-[24px] px-2 text-[12px] hover:text-text">
+            <button type="button" onClick={() => void run('show-in-explorer', file.path)} className="btn btn-plain h-[24px] px-2 text-sm hover:text-text">
               Show in Explorer
             </button>
-            <button type="button" onClick={() => copyText(file.path)} className="btn btn-plain h-[24px] px-2 text-[12px] hover:text-text">
+            <CopyTextButton text={file.path} className="btn btn-plain h-[24px] px-2 text-sm hover:text-text">
               Copy path
-            </button>
+            </CopyTextButton>
           </span>
         </div>
         {fields.length > 0 && (
-          <dl data-testid="command-fields" className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 rounded-[3px] border border-line px-3 py-2 text-[12.5px]">
+          <dl data-testid="command-fields" className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 rounded-[3px] border border-line px-3 py-2 text-base">
             {fields.map(([key, value], index) => (
               <Fragment key={`${key}-${index}`}>
                 <dt className="font-mono text-muted">{key}</dt>
@@ -117,7 +118,7 @@ export function CommandDialog({ command, file, run, onClose }: { command: MenuCo
               Raw text
             </button>
           </div>
-          {file.cut && <span className="text-[12px] text-muted">{`The file has ${kb(file.size)}. This shows the first ${kb(definitionMax)}.`}</span>}
+          {file.cut && <span className="text-sm text-muted">{`The file has ${kb(file.size)}. This shows the first ${kb(definitionMax)}.`}</span>}
         </div>
         <div data-testid="command-text" className="min-w-0">
           {raw ? <RawText text={file.text} /> : <Markdown text={parts.body} />}
@@ -139,8 +140,8 @@ export function CommandDialog({ command, file, run, onClose }: { command: MenuCo
     >
       <div data-testid="command-definition" className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          {command.argumentHint !== '' && <span className="font-mono text-[12px] text-faint">{command.argumentHint}</span>}
-          <span data-testid="command-source" className="rounded-[3px] border border-line2 px-1.5 py-px text-[12px] text-muted">
+          {command.argumentHint !== '' && <span className="font-mono text-sm text-faint">{command.argumentHint}</span>}
+          <span data-testid="command-source" className="rounded-[3px] border border-line2 px-1.5 py-px text-sm text-muted">
             {file === 'wait' ? 'Reading…' : sourceText(command, file)}
           </span>
         </div>

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { keyMap } from '@harness/protocol/keys';
@@ -45,7 +45,7 @@ test('Up and Down still move the selection after a click on Show more', async ()
   expect(selected()).toBe(start - 1);
 });
 
-test('the search field finds a Session that the list does not show yet, and Enter opens it', async () => {
+test('the search field finds a Session that the list does not show yet, and Enter opens it, also when a new row comes under a resting mouse', async () => {
   const opened: string[] = [];
   render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
@@ -55,6 +55,7 @@ test('the search field finds a Session that the list does not show yet, and Ente
   expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Find a Session' }));
   await userEvent.keyboard('build 3');
   expect(screen.getAllByRole('option').map((option) => option.dataset.session)).toEqual(['s3', 's30', 's31', 's32', 's33', 's34', 's35', 's36', 's37', 's38', 's39', 's13', 's23']);
+  fireEvent.mouseOver(screen.getAllByRole('option')[3] as HTMLElement);
   await userEvent.keyboard('{ArrowDown}{Enter}');
   expect(opened).toEqual(['s30']);
 });

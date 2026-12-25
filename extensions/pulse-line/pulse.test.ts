@@ -102,7 +102,7 @@ describe('the rate rule of the Pulse line', () => {
       { kind: 'estimate', at: 2500, tokens: 50 },
       { kind: 'thinking', at: 5000, open: false },
       { kind: 'chars', at: 5100, chars: 40 },
-      { kind: 'tool', at: 6000, name: 'Bash' },
+      { kind: 'tool', at: 6000, name: 'mcp__docs__write_page' },
       { kind: 'tool', at: 9000, name: null },
       { kind: 'message', at: 9500 },
       { kind: 'chars', at: 9800, chars: 40 },
@@ -111,7 +111,7 @@ describe('the rate rule of the Pulse line', () => {
     expect(seriesOf(state, 11_000).spans).toEqual([
       { from: 0, to: 2500, label: 'waiting' },
       { from: 2500, to: 5000, label: 'thinking' },
-      { from: 6000, to: 9000, label: 'Bash' },
+      { from: 6000, to: 9000, label: 'docs: write page' },
       { from: 9000, to: 9800, label: 'waiting' },
     ]);
     expect(seriesOf(run([{ kind: 'busy', at: 0 }]), 1000).spans).toEqual([{ from: 0, to: null, label: 'busy' }]);

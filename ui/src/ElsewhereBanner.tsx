@@ -5,7 +5,7 @@ import { Icon } from './icons.tsx';
 export const programName = (info: Elsewhere): string => (info.program === 'app' ? 'the Claude app' : 'a CLI');
 
 function stateText(info: Elsewhere): string {
-  if (info.status === 'busy') return 'it runs a turn now';
+  if (info.status === 'busy') return 'it runs a Turn now';
   if (info.status === 'waiting') return 'it waits for an answer';
   if (info.status === 'shell') return 'it runs a shell command';
   return 'it is idle';
@@ -13,7 +13,7 @@ function stateText(info: Elsewhere): string {
 
 function offReason(info: Elsewhere): string | null {
   const program = info.program === 'app' ? 'The Claude app' : 'The CLI';
-  if (info.status === 'busy') return `${program} runs a turn now`;
+  if (info.status === 'busy') return `${program} runs a Turn now`;
   if (info.status === 'waiting') return `${program} waits for an answer`;
   return null;
 }
@@ -23,7 +23,7 @@ export function ElsewhereBanner({ info, onFork, onOpenAnyway }: { info: Elsewher
   const closer = info.program === 'app' ? 'the app closes' : 'the CLI closes';
   const off = offReason(info);
   return (
-    <div role="status" data-testid="elsewhere-banner" className="flex flex-none items-center gap-3 border-b border-line bg-tint px-[18px] py-[9px] text-[12.5px] text-muted">
+    <div role="status" data-testid="elsewhere-banner" className="flex flex-none items-center gap-3 border-b border-line bg-tint px-[18px] py-[9px] text-base text-muted">
       <span className="text-acc">
         <Icon name="lock" className="size-3.5" />
       </span>

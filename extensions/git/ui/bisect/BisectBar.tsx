@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { RegionProps } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
 import { showCommit } from '../CommitList.tsx';
-import { forgetBisect, noteBisect, runBisect } from './actions.tsx';
+import { forgetBisect, foundBy, noteBisect, runBisect } from './actions.tsx';
 
 export function BisectBar(region: RegionProps) {
   const { api, page } = region;
@@ -10,6 +10,8 @@ export function BisectBar(region: RegionProps) {
   const repoData = api.useData('repo', repo);
   const active = repo !== null && repoData?.state?.kind === 'bisect';
   const state = api.useData('bisectState', active ? repo : null);
+  const found = state == null ? null : foundBy(state);
+  const target = found ?? state?.current ?? null;
   const latest = useRef({ region, active });
   latest.current = { region, active };
   const shown = useRef<string | null>(null);
@@ -21,11 +23,10 @@ export function BisectBar(region: RegionProps) {
   }, [repo, active, state]);
 
   useEffect(() => {
-    const current = state?.current ?? null;
-    if (!active || current === null || shown.current === current) return;
-    shown.current = current;
-    showCommit(region, current);
-  }, [active, state?.current]);
+    if (!active || target === null || shown.current === target) return;
+    shown.current = target;
+    showCommit(region, target);
+  }, [active, target]);
 
   useEffect(() => registerCommand('bisect-end', { when: () => latest.current.active, run: () => runBisect(latest.current.region, 'end') }), []);
 
@@ -36,7 +37,6 @@ export function BisectBar(region: RegionProps) {
       {sha.slice(0, 7)}
     </button>
   );
-  const found = state != null && state.left === 0 && state.bad[0] !== undefined ? state.bad[0] : null;
   let text;
   if (state == null) text = <api.Wait text="Reading the bisect…" delay={0} />;
   else if (found !== null) text = <span>Bisect: the first bad commit is {link(found)}</span>;
@@ -46,7 +46,7 @@ export function BisectBar(region: RegionProps) {
   const off = found !== null ? 'The bisect found the first bad commit' : undefined;
 
   return (
-    <div role="status" aria-label="Bisect" data-testid="bisect-bar" className="flex h-9 flex-none items-center gap-3 border-t border-line bg-tint px-3 text-[12.5px]">
+    <div role="status" aria-label="Bisect" data-testid="bisect-bar" className="flex h-9 flex-none items-center gap-3 border-t border-line bg-tint px-3 text-base">
       <span className="flex min-w-0 items-center gap-1.5 truncate">{text}</span>
       {state != null && found === null && (state.good.length > 0 || state.bad.length > 0) && (
         <span className="flex min-w-0 items-center gap-1.5 truncate text-muted">

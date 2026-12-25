@@ -6,10 +6,17 @@ using System.IO;
 using System.Management;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Harness system monitor")]
+[assembly: AssemblyDescription("Reads the CPU, memory, GPU, network, and disk numbers of this PC.")]
+[assembly: AssemblyProduct("Harness")]
+[assembly: AssemblyCompany("Harness")]
+[assembly: AssemblyVersion("1.0.0.0")]
 
 static class SystemStats
 {

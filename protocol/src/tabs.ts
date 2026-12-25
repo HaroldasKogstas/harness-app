@@ -17,8 +17,6 @@ export function tabKind(tab: Pick<Tab, 'sessionId' | 'page'>): TabKind {
   return tab.sessionId === null || tab.page !== null ? 'new-session' : 'session';
 }
 
-export const showsSession = (tab: Pick<Tab, 'sessionId' | 'page'>): boolean => tabKind(tab) !== 'page' || tab.page?.id === terminalPage;
-
 export const railOfPages = (shown: ReadonlyArray<Pick<Tab, 'sessionId' | 'page'>>): boolean => shown.length > 0 && !shown.some(showsSession);
 
 export const tabOwnsDraft =(tab: Pick<Tab, 'sessionId' | 'page'>): boolean => tab.sessionId === null || tabKind(tab) === 'new-session';
@@ -77,6 +75,12 @@ export function remoteTabOf(page: TabPage | null | undefined): RemoteTabState | 
   if (page?.id !== remotePage) return null;
   const parsed = RemoteTabState.safeParse(page.state ?? {});
   return parsed.success ? parsed.data : null;
+}
+
+export function showsSession(tab: Pick<Tab, 'sessionId' | 'page'>): boolean {
+  if (tabKind(tab) !== 'page' || tab.page?.id === terminalPage) return true;
+  const remote = remoteTabOf(tab.page);
+  return remote?.view === 'session' || (remote?.view === 'page' && remote.page === 'new-session');
 }
 
 export const sameRemoteTab = (a: RemoteTabState, b: RemoteTabState): boolean => a.device === b.device && a.view === b.view && (a.view === 'page' || (a.sessionId ?? null) === (b.sessionId ?? null)) && (a.page ?? null) === (b.page ?? null) && (a.form ?? null) === (b.form ?? null) && (a.terminal ?? null) === (b.terminal ?? null);

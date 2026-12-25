@@ -15,6 +15,14 @@ export function noteRepo(repo: string | null, data: RepoData | null | undefined,
 
 export const repoFacts = (repo: string | null): RepoData | undefined => (repo === null ? undefined : known.get(repo));
 
+export function sideNotes(repo: string | null): { ours: string; theirs: string } {
+  const kind = repoFacts(repo)?.state?.kind;
+  if (kind === undefined) return { ours: '', theirs: '' };
+  return kind === 'rebase' ? { ours: 'new base', theirs: 'your commit' } : { ours: 'mine', theirs: 'theirs' };
+}
+
+export const hasRemote = (repo: string): boolean => knownRefs.get(repo)?.remotes.length !== 0;
+
 export const localBranch = (repo: string, name: string): boolean => knownRefs.get(repo)?.branches.some((branch) => branch.name === name) ?? true;
 
 export const branchLabel = (data: RepoData | null | undefined): string => data?.head.branch ?? 'HEAD';

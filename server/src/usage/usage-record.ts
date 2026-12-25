@@ -11,7 +11,7 @@ import type { SentPrompts } from '../sent-prompts.ts';
 import { callEach } from '../listeners.ts';
 import { createReading, readBuffer } from '../transcript/lines.ts';
 import type { Reading } from './limits.ts';
-import { costOf } from './prices.ts';
+import { costOf, longPromptOver } from './prices.ts';
 import { idleGapMs, readAgentType, rowsOf, textOrNull, wordsRule, type LineRows, type TurnOp } from './rows.ts';
 import { createUsageReads } from './reads.ts';
 import type { SumsQuery, UsageSums } from './sums.ts';
@@ -165,6 +165,12 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
   const selectReplies = db.prepare(
     'SELECT message_id, agent_id, agent_type, device, time, model, effort, speed, input_tokens, output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, web_searches FROM usage_replies WHERE session_id = ? ORDER BY time, rowid',
   );
+  const sumReplies = db.prepare(
+    `SELECT model, speed, input_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens > ${longPromptOver} AS long_prompt, ` +
+      'SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read_tokens) AS reads, SUM(cache_write_5m_tokens) AS writes_5m, SUM(cache_write_1h_tokens) AS writes_1h, SUM(web_searches) AS searches ' +
+      'FROM usage_replies WHERE session_id = ? GROUP BY 1, 2, 3 ORDER BY MIN(time), MIN(rowid)',
+  );
+  const sumLines = db.prepare('SELECT SUM(lines_added) AS added, SUM(lines_removed) AS removed FROM usage_tool_calls WHERE message_id IN (SELECT message_id FROM usage_replies WHERE session_id = ?)');
   const selectPrompts = db.prepare("SELECT device, time FROM usage_prompts WHERE session_id = ? AND uuid NOT LIKE 'command:%' ORDER BY time, rowid");
   const selectCompactions = db.prepare('SELECT device, time, trigger FROM usage_compactions WHERE session_id = ? ORDER BY time, rowid');
   const selectApiErrors = db.prepare('SELECT device, time, error, limit_hit FROM usage_api_errors WHERE session_id = ? ORDER BY time, rowid');
@@ -465,16 +471,25 @@ export function openUsageRecord(options: UsageRecordOptions): UsageRecord {
       };
     },
     totals(sessionId) {
-      const { replies } = this.rows(sessionId);
-      const totals: SessionTotals = { input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: workMs(sessionId), linesAdded: 0, linesRemoved: 0, words: words(sessionId) };
-      for (const reply of replies) {
+      const changed = sumLines.get(sessionId);
+      const totals: SessionTotals = { input: 0, output: 0, cached: 0, total: 0, cost: 0, noPrice: [], workMs: workMs(sessionId), linesAdded: Number(changed?.added ?? 0), linesRemoved: Number(changed?.removed ?? 0), words: words(sessionId) };
+      for (const row of sumReplies.all(sessionId)) {
+        const reply = {
+          model: textOrNull(row.model),
+          speed: textOrNull(row.speed),
+          input: Number(row.input),
+          output: Number(row.output),
+          cacheRead: Number(row.reads),
+          cacheWrite5m: Number(row.writes_5m),
+          cacheWrite1h: Number(row.writes_1h),
+          webSearches: Number(row.searches),
+          longPrompt: row.long_prompt === 1,
+        };
         const cached = reply.cacheRead + reply.cacheWrite5m + reply.cacheWrite1h;
         totals.input += reply.input;
         totals.output += reply.output;
         totals.cached += cached;
         totals.total += reply.input + reply.output + cached;
-        totals.linesAdded += reply.linesAdded;
-        totals.linesRemoved += reply.linesRemoved;
         const cost = costOf(reply);
         if (cost !== null) totals.cost += cost;
         else if (!totals.noPrice.includes(reply.model ?? 'unknown')) totals.noPrice.push(reply.model ?? 'unknown');

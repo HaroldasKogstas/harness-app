@@ -55,7 +55,7 @@ export function problemOf(command: Command): string | null {
 
 function Field({ label, id, children }: { label: string; id: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-3">
+    <div data-git-field="" className="flex items-center gap-3">
       <label htmlFor={id} className="w-36 flex-none text-muted">
         {label}
       </label>
@@ -133,13 +133,13 @@ export function CommandEditor({ region, onClose }: { region: RegionProps; onClos
                   setDragged(null);
                 }}
                 onDoubleClick={() => setDraft(row)}
-                className={`flex cursor-grab items-center gap-3 border-b border-line px-2 py-1 last:border-b-0 hover:bg-hover ${dragged === row.id ? 'opacity-60' : ''}`}
+                className={`flex cursor-grab items-center gap-3 border-b border-line px-2 py-1 last:border-b-0 hover:bg-hover in-data-phone:grid in-data-phone:grid-cols-[auto_1fr_auto] in-data-phone:gap-y-0.5 in-data-phone:px-3 in-data-phone:py-2 ${dragged === row.id ? 'opacity-60' : ''}`}
               >
-                <span className="w-56 truncate">{row.name}</span>
-                <span className="w-24 flex-none text-[12px] text-muted">{targets.find((target) => target.value === row.target)?.label}</span>
-                <span className="w-32 flex-none text-[12px] text-muted">{row.scope === 'all' ? 'All repositories' : 'This repository'}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint">{describeCommand(row)}</span>
-                <button type="button" className="btn btn-secondary h-6" onClick={() => setDraft(row)}>
+                <span className="w-56 truncate in-data-phone:col-span-2 in-data-phone:w-auto">{row.name}</span>
+                <span className="w-24 flex-none text-sm text-muted in-data-phone:w-auto">{targets.find((target) => target.value === row.target)?.label}</span>
+                <span className="w-32 flex-none text-sm text-muted in-data-phone:w-auto">{row.scope === 'all' ? 'All repositories' : 'This repository'}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-faint in-data-phone:col-span-2">{describeCommand(row)}</span>
+                <button type="button" className="btn btn-secondary h-6 in-data-phone:col-start-3 in-data-phone:row-span-3 in-data-phone:row-start-1" onClick={() => setDraft(row)}>
                   Edit
                 </button>
               </li>
@@ -156,10 +156,10 @@ export function CommandEditor({ region, onClose }: { region: RegionProps; onClos
               {data?.sharedError != null && <p className="text-red">{data.sharedError}</p>}
               <ul aria-label="Shared custom commands" className="flex flex-col rounded-[3px] border border-line">
                 {data?.shared.map((row) => (
-                  <li key={row.hash} className="flex items-center gap-3 border-b border-line px-2 py-1 last:border-b-0">
-                    <span className="w-56 truncate">{row.name}</span>
-                    <span className={`w-40 flex-none text-[12px] ${row.command === null ? 'text-red' : row.allowed ? 'text-green' : 'text-acc2'}`}>{row.command === null ? 'The page cannot read it' : row.allowed ? 'Allowed' : 'Asks before it runs'}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint">{row.command === null ? '' : describeCommand(row.command)}</span>
+                  <li key={row.hash} className="flex items-center gap-3 border-b border-line px-2 py-1 last:border-b-0 in-data-phone:block in-data-phone:px-3 in-data-phone:py-2">
+                    <span className="w-56 truncate in-data-phone:block in-data-phone:w-auto">{row.name}</span>
+                    <span className={`w-40 flex-none text-sm ${row.command === null ? 'text-red' : row.allowed ? 'text-green' : 'text-acc2'}`}>{row.command === null ? 'The page cannot read it' : row.allowed ? 'Allowed' : 'Asks before it runs'}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-faint in-data-phone:block">{row.command === null ? '' : describeCommand(row.command)}</span>
                   </li>
                 ))}
               </ul>
@@ -177,7 +177,7 @@ export function CommandEditor({ region, onClose }: { region: RegionProps; onClos
           <Field label="For" id="git-command-scope">
             <api.Select id="git-command-scope" label="For" value={draft.scope} options={scopes} onChange={(scope) => patch({ scope })} />
           </Field>
-          <fieldset className="flex gap-4">
+          <fieldset className="flex gap-4 in-data-phone:flex-col in-data-phone:gap-0">
             <legend className="pb-1 text-muted">It runs</legend>
             {kinds.map(([kind, label]) => (
               <api.Radio key={kind} name="git-command-kind" checked={draft.kind === kind} onChange={() => patch({ kind })}>
@@ -189,14 +189,16 @@ export function CommandEditor({ region, onClose }: { region: RegionProps; onClos
             <>
               <Field label="Program" id="git-command-program">
                 <input id="git-command-program" className="field h-7 flex-1 font-mono" placeholder="C:\Tools\tool.exe" value={draft.program} onChange={(event) => patch({ program: event.target.value })} />
-                <button type="button" className="btn btn-secondary h-7" onClick={() => void api.openDialog({ filters: [{ name: 'Programs', extensions: ['exe', 'com'] }, ...anyFile.filters] }).then((file) => file !== null && patch({ program: file }))}>
-                  Browse…
-                </button>
+                {api.opensPaths() && (
+                  <button type="button" className="btn btn-secondary h-7" onClick={() => void api.openDialog({ filters: [{ name: 'Programs', extensions: ['exe', 'com'] }, ...anyFile.filters] }).then((file) => file !== null && patch({ program: file }))}>
+                    Browse…
+                  </button>
+                )}
               </Field>
               <Field label="Arguments" id="git-command-args">
                 <input id="git-command-args" className="field h-7 flex-1 font-mono" placeholder={'"${file}" --line 1'} value={draft.args} onChange={(event) => patch({ args: event.target.value })} />
               </Field>
-              <p className="text-[12px] text-faint">Each argument goes to the program as it is, with no shell. Quotes keep spaces in one argument. An argument that is only a value and that is empty drops.</p>
+              <p className="text-sm text-faint">Each argument goes to the program as it is, with no shell. Quotes keep spaces in one argument. An argument that is only a value and that is empty drops.</p>
             </>
           )}
           {draft.kind === 'bash' && (
@@ -205,7 +207,7 @@ export function CommandEditor({ region, onClose }: { region: RegionProps; onClos
                 Script
               </label>
               <textarea id="git-command-script" rows={6} className="field font-mono" placeholder={'cd "${repo}" && ./build.sh "${ref:short}"'} value={draft.script} onChange={(event) => patch({ script: event.target.value })} />
-              <p className="text-[12px] text-faint">{'The values are bash variables, so quote them: "${sha}". ${repo:name}, ${ref:short}, and ${file:name} are also ${repo_name}, ${ref_short}, and ${file_name}.'}</p>
+              <p className="text-sm text-faint">{'The values are bash variables, so quote them: "${sha}". ${repo:name}, ${ref:short}, and ${file:name} are also ${repo_name}, ${ref_short}, and ${file_name}.'}</p>
             </div>
           )}
           {draft.kind === 'url' && (
@@ -213,8 +215,8 @@ export function CommandEditor({ region, onClose }: { region: RegionProps; onClos
               <input id="git-command-url" className="field h-7 flex-1 font-mono" placeholder="https://ci.example.com/commit/${sha}" value={draft.url} onChange={(event) => patch({ url: event.target.value })} />
             </Field>
           )}
-          <details className="text-[12px]">
-            <summary className="cursor-default text-muted">Values</summary>
+          <details className="text-sm">
+            <summary className="cursor-default text-muted in-data-phone:min-h-11 in-data-phone:content-center">Values</summary>
             <ul className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
               {valueNames.map((name) => (
                 <li key={name} className="contents">
@@ -233,11 +235,11 @@ export function CommandEditor({ region, onClose }: { region: RegionProps; onClos
           <div className="flex flex-col gap-1">
             <span className="text-muted">Dialog before the run</span>
             {draft.controls.map((control, index) => (
-              <div key={index} className="flex items-center gap-2">
-                <input aria-label="Control name" placeholder="name" className="field h-7 w-28 font-mono" value={control.name} onChange={(event) => patchControl(index, { name: event.target.value })} />
+              <div key={index} className="flex items-center gap-2 in-data-phone:flex-wrap in-data-phone:border-b in-data-phone:border-line in-data-phone:pb-2">
+                <input aria-label="Control name" placeholder="name" className="field h-7 w-28 font-mono in-data-phone:min-w-0 in-data-phone:flex-1" value={control.name} onChange={(event) => patchControl(index, { name: event.target.value })} />
                 <api.Select label="Control kind" value={control.kind} options={controlKinds} onChange={(kind) => patchControl(index, { kind })} />
-                <input aria-label="Control label" placeholder="Label" className="field h-7 min-w-0 flex-1" value={control.label} onChange={(event) => patchControl(index, { label: event.target.value })} />
-                <input aria-label="Control value" placeholder={control.kind === 'check' ? 'Value when checked' : 'Start value'} className="field h-7 w-44 font-mono" value={control.value} onChange={(event) => patchControl(index, { value: event.target.value })} />
+                <input aria-label="Control label" placeholder="Label" className="field h-7 min-w-0 flex-1 in-data-phone:basis-full" value={control.label} onChange={(event) => patchControl(index, { label: event.target.value })} />
+                <input aria-label="Control value" placeholder={control.kind === 'check' ? 'Value when checked' : 'Start value'} className="field h-7 w-44 font-mono in-data-phone:min-w-0 in-data-phone:flex-1" value={control.value} onChange={(event) => patchControl(index, { value: event.target.value })} />
                 <button type="button" className="btn btn-secondary h-7" onClick={() => patch({ controls: draft.controls.filter((_, at) => at !== index) })}>
                   Remove
                 </button>

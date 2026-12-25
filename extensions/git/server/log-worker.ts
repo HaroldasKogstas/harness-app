@@ -1,14 +1,14 @@
 import { parentPort } from 'node:worker_threads';
 import { createLanes, createLogParser, createVisibility, type RawCommit } from './lanes.ts';
 import type { z } from '@harness/extension-api';
-import type { LogQuestion, LogStart, RefLabel, WorkerIn, WorkerOut } from './log.ts';
+import type { Found, LogQuestion, LogStart, RefLabel, WorkerIn, WorkerOut } from './log.ts';
 import type { LogRow as LogRowSchema } from '../shared.ts';
 
 type LogRow = z.infer<typeof LogRowSchema>;
 
 type Row = RawCommit & { kind: LogRow['kind']; node: number; color: number; edges: number[]; onHead: boolean; ahead: boolean; behind: boolean; folded: number };
 
-type Snapshot = { rows: Row[]; commits: number; index: Map<string, number>; headRow: number | null; labels: Map<string, RefLabel[]>; parser: ReturnType<typeof createLogParser> | null; hidden: Map<string, RawCommit[]> };
+type Snapshot = { rows: Row[]; commits: number; index: Map<string, number>; headRow: number | null; labels: Map<string, RefLabel[]>; parser: ReturnType<typeof createLogParser> | null; hidden: Map<string, RawCommit[]>; owners: Map<string, string> };
 
 const keptHidden = 200;
 
@@ -20,7 +20,8 @@ function begin(start: LogStart): void {
   const index = new Map<string, number>();
   const labels = new Map(Object.entries(start.labels));
   const hidden = new Map<string, RawCommit[]>();
-  const snapshot: Snapshot = { rows, commits: 0, index, headRow: null, labels, parser: null, hidden };
+  const owners = new Map<string, string>();
+  const snapshot: Snapshot = { rows, commits: 0, index, headRow: null, labels, parser: null, hidden, owners };
   const lanes = createLanes(start.head);
   const visibility = createVisibility({ head: start.head, tips: start.tips, collapsed: start.collapsed, lost: start.lost });
   const onHead = new Set(start.head === null ? [] : [start.head]);
@@ -45,6 +46,7 @@ function begin(start: LogStart): void {
     const seen = visibility.see(commit.sha, commit.parents);
     if (!seen.show) {
       if (seen.owner === null) return;
+      owners.set(commit.sha, seen.owner);
       const list = hidden.get(seen.owner) ?? [];
       if (list.length < keptHidden) list.push(commit);
       hidden.set(seen.owner, list);
@@ -80,13 +82,17 @@ function rowOf(snapshot: Snapshot, row: Row): LogRow {
   };
 }
 
-function find(snapshot: Snapshot, sha: string): number | null {
+function find(snapshot: Snapshot, sha: string): Found {
   const exact = snapshot.index.get(sha);
-  if (exact !== undefined) return exact;
+  if (exact !== undefined) return { row: exact, merge: null };
+  const owner = snapshot.owners.get(sha);
+  if (owner !== undefined) return { row: null, merge: owner };
   const prefix = sha.toLowerCase();
-  if (prefix.length < 4) return null;
+  if (prefix.length < 4) return { row: null, merge: null };
   const row = snapshot.rows.findIndex((item) => item.sha.startsWith(prefix));
-  return row === -1 ? null : row;
+  if (row !== -1) return { row, merge: null };
+  for (const [hidden, merge] of snapshot.owners) if (hidden.startsWith(prefix)) return { row: null, merge };
+  return { row: null, merge: null };
 }
 
 function search(snapshot: Snapshot, question: Extract<LogQuestion, { type: 'search' }>): { rows: number[]; shas: string[] } {

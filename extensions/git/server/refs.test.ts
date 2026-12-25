@@ -1,7 +1,10 @@
-import { expect, test } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, test, vi } from 'vitest';
 import type { GitRead } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
-import { createRefs, parseRemoteUrls, readRefs } from './refs.ts';
+import { createRefs, parseRemoteUrls, parseSubmodules, readRefs } from './refs.ts';
 
 const folder = 'C:\\work\\repo';
 const main = 'a'.repeat(40);
@@ -29,7 +32,7 @@ const outputs: Record<string, string> = {
 
 const read = async (request: GitRead) => ({ ok: true, stdout: outputs[request.args[0] ?? ''] ?? '' });
 
-test('the refs read gives the upstream state, a gone upstream, a branch of another worktree, an annotated tag at its commit, and the stashes, worktrees, and submodules', async () => {
+test('the refs read gives the upstream state, a gone upstream, a branch of another worktree, an annotated tag at its commit, and the stashes and worktrees', async () => {
   const refs = await readRefs(read, folder);
   expect(refs?.branches).toEqual([
     { name: 'main', sha: main, upstream: 'origin/main', ahead: 2, behind: 1, gone: false, head: true, worktree: null, time: 1767225780000 },
@@ -53,7 +56,10 @@ test('the refs read gives the upstream state, a gone upstream, a branch of anoth
     { path: 'C:\\work\\repo-wt', branch: 'feature/wt', sha: other, main: false, missing: false },
     { path: 'C:\\work\\gone', branch: null, sha: other, main: false, missing: true },
   ]);
-  expect(refs?.submodules).toEqual([
+});
+
+test('each submodule has its state', () => {
+  expect(parseSubmodules(outputs.submodule ?? '')).toEqual([
     { path: 'libs/ok', sha: main, state: 'ok' },
     { path: 'libs/changed', sha: other, state: 'changed' },
     { path: 'libs/off', sha: other, state: 'off' },
@@ -64,7 +70,59 @@ test('the refs read gives the upstream state, a gone upstream, a branch of anoth
 test('a failed refs read gives null, and a failed side read gives an empty list', async () => {
   expect(await readRefs(async () => ({ ok: false }), folder)).toBeNull();
   const refs = await readRefs(async (request) => (request.args[0] === 'for-each-ref' ? { ok: true, stdout: '' } : { ok: false }), folder);
-  expect(refs).toEqual({ branches: [], remotes: [], tags: [], stashes: [], submodules: [], worktrees: [] });
+  expect(refs).toEqual({ branches: [], remotes: [], tags: [], stashes: [], worktrees: [] });
+});
+
+test('the branches do not wait for the slow read of the submodules, and a Repo with no submodule never starts it', async () => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-refs-'));
+  try {
+    let answer = (_output: string): void => {};
+    const asked: string[] = [];
+    const slowRead = (request: GitRead) => {
+      asked.push(request.args[0] ?? '');
+      if (request.args[0] !== 'submodule') return read(request);
+      return new Promise((resolve) => (answer = (stdout) => resolve({ ok: true, stdout })));
+    };
+    const changed = vi.fn();
+    const refs = createRefs({ api: { changed, core: { repos: { read: slowRead } } }, repos: { pathOf: () => top }, refresh: { versionsOf: () => ({ status: 0, refs: 1 }) } } as unknown as GitServer);
+    expect((await refs.data.refs('repo'))?.submodules).toEqual([]);
+    expect(asked).not.toContain('submodule');
+    fs.writeFileSync(path.join(top, '.gitmodules'), '');
+    await refs.load('repo');
+    expect((await refs.data.refs('repo'))?.branches[0]?.name).toBe('main');
+    await vi.waitFor(() => expect(asked).toContain('submodule'));
+    expect(changed).not.toHaveBeenCalled();
+    answer(` ${main} libs/ok (v1)\n`);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledWith('refs', 'repo'));
+    expect((await refs.data.refs('repo'))?.submodules).toEqual([{ path: 'libs/ok', sha: main, state: 'ok' }]);
+  } finally {
+    fs.rmSync(top, { recursive: true, force: true });
+  }
+});
+
+test('the branches of a new refs version show at once, also right after a read of the submodules that found no change', async () => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-refs-'));
+  try {
+    fs.writeFileSync(path.join(top, '.gitmodules'), '');
+    let version = 1;
+    let tip = main;
+    let states = 0;
+    const count = async (request: GitRead) => {
+      if (request.args[0] === 'submodule') states += 1;
+      return { ok: true, stdout: request.args[0] === 'for-each-ref' ? row('refs/heads/main', tip, 'commit', '', '', '', '*', folder, '1767225780', 'Main work') : request.args[0] === 'submodule' ? ` ${main} libs/ok (v1)\n` : '' };
+    };
+    const refs = createRefs({ api: { changed: vi.fn(), core: { repos: { read: count } } }, repos: { pathOf: () => top }, refresh: { versionsOf: () => ({ status: 0, refs: version }) } } as unknown as GitServer);
+    for (const next of [other, main, other]) {
+      const before = states;
+      version += 1;
+      tip = next;
+      expect((await refs.data.refs('repo'))?.branches[0]?.sha).toBe(next);
+      await vi.waitFor(() => expect(states).toBe(before + 1));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  } finally {
+    fs.rmSync(top, { recursive: true, force: true });
+  }
 });
 
 test('a refs read for a new refs version does not take the result of a read that started before the refs changed', async () => {

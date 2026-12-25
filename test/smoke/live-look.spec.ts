@@ -65,17 +65,19 @@ const lastTray = (instance: TestInstance) => trayLines(instance.dataDir).findLas
 const halo = (dot: Locator): Promise<string> => dot.evaluate((element) => getComputedStyle(element, '::before').animationName);
 
 const fitsCore = (map: Locator): Promise<boolean> =>
-  map.getByRole('img').evaluate((svg) =>
-    [...svg.querySelectorAll<SVGTextElement>('[data-testid^="map-core-"]')].every((text) => {
-      const box = text.getBBox();
+  map.getByTestId('map-core-name').evaluate((name) => {
+    const core = name.parentElement as HTMLElement;
+    const circle = core.getBoundingClientRect();
+    return [...core.children].every((text) => {
+      const box = text.getBoundingClientRect();
       return [
-        [box.x, box.y],
-        [box.x + box.width, box.y],
-        [box.x, box.y + box.height],
-        [box.x + box.width, box.y + box.height],
-      ].every(([x, y]) => Math.hypot((x ?? 0) - 230, (y ?? 0) - 212) <= 39);
-    }),
-  );
+        [box.left, box.top],
+        [box.right, box.top],
+        [box.left, box.bottom],
+        [box.right, box.bottom],
+      ].every(([x, y]) => Math.hypot((x ?? 0) - circle.x - circle.width / 2, (y ?? 0) - circle.y - circle.height / 2) <= circle.width / 2);
+    });
+  });
 
 test('two running Sessions breathe in the Tabs and the Sidebar, the Work line shows the one spinner, the taskbar icon pulses only while a Session runs, and the Map core shows the model and the effort and fits each name at each rail zoom', async () => {
   test.setTimeout(240_000);

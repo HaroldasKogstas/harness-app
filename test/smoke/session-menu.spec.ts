@@ -30,8 +30,8 @@ test('a right-click on a row gives Copy and Session ID, Alt+Enter opens the menu
     await rowOf(demoId).click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Info' }).click();
     const info = page.getByRole('dialog', { name: 'Session info' });
-    await expect(info).toContainText(/You: [\d,]+ words, [\d,]+ characters/);
-    await expect(info).toContainText(/Claude: [1-9][\d,]* words/);
+    await expect(info).toContainText(/You: [\d,]+\swords, [\d,]+\scharacters/);
+    await expect(info).toContainText(/Claude: [1-9][\d,]*\swords/);
     await info.getByRole('button', { name: 'Close' }).click();
 
     await rowOf(demoId).click();
@@ -73,7 +73,10 @@ test('a Session menu opened near the bottom edge stays inside the window, takes 
     const view = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
 
     await page.getByRole('textbox', { name: 'Prompt' }).click();
-    await row.dispatchEvent('contextmenu', { clientX: 40, clientY: view.height - 10, button: 2 });
+    await row.evaluate(
+      (element, clientY) => element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY, button: 2 })),
+      view.height - 10,
+    );
     await expect(menu).toBeVisible();
     const box = await menu.boundingBox();
     expect(box).not.toBeNull();
@@ -104,7 +107,7 @@ test('a Session menu opened near the bottom edge stays inside the window, takes 
     await row.click({ button: 'right' });
     await expect(menu).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.getByTestId('top-module').getByRole('button', { name: 'New Session' }).click({ button: 'right' });
+    await page.getByTestId('top-settings').click({ button: 'right' });
     await expect.poll(nativeMenus).toBe(1);
   } finally {
     await harness?.close();

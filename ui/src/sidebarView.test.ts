@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ListedSession, SessionState } from '@harness/protocol/sessions';
-import { compareSessions, deviceSections, dropOrder, filterByState, filterSessions, projectSections, sortProjects, stepOrder, type SessionKeys } from './sidebarView.ts';
+import { compareSessions, deviceSections, dropOrder, filterByState, filterSessions, foldAll, projectSections, sortProjects, stepOrder, type SessionKeys } from './sidebarView.ts';
 
 function session(sessionId: string, fields: Partial<ListedSession> = {}): ListedSession {
   return { sessionId, file: `${sessionId}.jsonl`, name: null, project: null, folder: null, worktree: null, origin: 'cli', device: null, created: null, lastActivity: null, length: 0, link: null, ...fields };
@@ -98,6 +98,26 @@ test('A drop puts the dragged item after a lower target or before a higher one, 
   expect(dropOrder(['a', 'b'], 'x', null)).toEqual(['a', 'b', 'x']);
   expect(stepOrder(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c']);
   expect(stepOrder(['a', 'b', 'c'], 'c', 1)).toEqual(['a', 'b', 'c']);
+});
+
+test('Fold all closes each open Project, and when all are closed it opens all but the unimportant ones', () => {
+  const marks = { quiet: { pinned: false, unimportant: true }, gone: { pinned: false, unimportant: true } };
+  const closed = { collapsed: true, more: false };
+  const views = { b: closed, quiet: { collapsed: false, more: false, opened: true } };
+  expect(foldAll(['a', 'b', 'quiet', 'gone'], views, marks)).toEqual({
+    open: true,
+    changes: [
+      ['a', { collapsed: true }],
+      ['quiet', { opened: false }],
+    ],
+  });
+  expect(foldAll(['a', 'b', 'quiet', 'gone'], { a: closed, b: closed }, marks)).toEqual({
+    open: false,
+    changes: [
+      ['a', { collapsed: false }],
+      ['b', { collapsed: false }],
+    ],
+  });
 });
 
 test('Device sorts the Sessions of this Device first, then each other Device in its rank, and the newest Session first inside one Device', () => {

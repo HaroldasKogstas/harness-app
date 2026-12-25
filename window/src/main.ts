@@ -11,6 +11,7 @@ import { createLineSplitter } from '@harness/protocol/lines';
 import { createLog, keepRunning, type Log } from '@harness/protocol/log';
 import { hostLine, parseHostLine, type PipeMessage } from '@harness/protocol/pipe';
 import { connectHost, readToken, serverReady } from '@harness/protocol/pipe-client';
+import { raisePriority } from '@harness/protocol/priority';
 import { defaultSettings, defaultWindowZoom, settingsFrom, waterLooks, zoomFactor, type WaterLook } from '@harness/protocol/settings';
 import { emptyTray, taskbarBadge, trayDot, trayTooltip, type TaskbarBadge, type TrayState } from '@harness/protocol/tray';
 import { appUserModelId, startMenuShortcut, toastActivatorClsid } from './identity.ts';
@@ -22,7 +23,7 @@ import { updateItems } from './update-item.ts';
 import { noUpdate, type UpdateState } from '@harness/protocol/update';
 import { createSoundPlayer } from './sound-player.ts';
 import { connectOrStart, processRuns, startOutsideTree } from './host-start.ts';
-import { canGrab, readWindowFile, readWindowState, recenterWindow, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
+import { canGrab, lookOf, readWindowFile, readWindowState, recenterWindow, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile, type WindowLook } from './placement.ts';
 import { crashLimit, crashLoop } from '@harness/protocol/crash-loop';
 import { rescuePage, type RescuePart } from './rescue.ts';
 import { bubblePixels, pulseTimer, trayIconPixels, whenChanged, type Dot, type IconLook } from './tray-icon.ts';
@@ -38,7 +39,7 @@ import { appIconFile, appIconOf, appIcons, type AppIcon } from '@harness/protoco
 import { createCrashNotices } from './crash-notices.ts';
 import { createImageJobs } from './images.ts';
 import { copyFile, explorerPlace, showInExplorer } from './explorer.ts';
-import { folderPicks, startFolder } from './folder-pick.ts';
+import { dialogStart, folderPicks } from './folder-pick.ts';
 import { frameLoads, frameSources, noFrames, originOf, permitted } from './frames.ts';
 
 let harnessOrigin: string | null = null;
@@ -67,6 +68,9 @@ function savedWater(settingsFile: string): WaterLook | null {
 
 if (process.env.APPDATA !== undefined) app.setPath('userData', path.join(process.env.APPDATA, 'Harness'));
 if (!app.requestSingleInstanceLock()) app.exit(0);
+
+raisePriority();
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 app.setAppUserModelId(appUserModelId);
 app.setToastActivatorCLSID(toastActivatorClsid);
@@ -110,10 +114,12 @@ const quitLimitMs = 3000;
 const uiShellMs = 20_000;
 const uiLoadMs = 30_000;
 const uiRetryMs = 1000;
+const newPageLimitMs = 20_000;
 const abortedLoad = -3;
 const endSessionMessage = 0x0016;
 let hostSocket: net.Socket | null = null;
 let reloadUi = (): void => {};
+let renewUi = (): void => {};
 let onHostMessage = (_message: PipeMessage): void => {};
 let lastUpdate: UpdateState = noUpdate;
 let onHostGone = (): void => {};
@@ -169,14 +175,14 @@ async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
     if (choice === 'roll-back' && builds !== null) fallBack(config, log, builds, 'The Session host did not answer.');
     socket = await connect();
   }
-  if (socket === null) throw new Error(sessionEnd.active() ? 'Windows ended the Session host for a shutdown or a sign-out. Retry starts it again.' : 'The Session host did not start.');
+  if (socket === null) throw new Error(sessionEnd.active() ? 'Windows stopped the Harness for a shutdown or a sign-out. Retry starts it again.' : 'The Session host did not start.');
   socket.on(
     'data',
     createLineSplitter((line) => {
       const message = parseHostLine(line);
       if (message === null) return;
       if (message.__host === 'update-state') lastUpdate = message.state;
-      if (message.__host === 'reload-window') reloadUi();
+      if (message.__host === 'reload-window') renewUi();
       if (message.__host === 'quit-window') {
         log('quit-window');
         quitting = true;
@@ -243,6 +249,11 @@ function beforeShow(window: BrowserWindow): void {
   if (maximizeAtShow.delete(window)) window.maximize();
 }
 
+function showMinimized(window: BrowserWindow): void {
+  window.minimize();
+  window.once('restore', () => beforeShow(window));
+}
+
 function showWindow(window: BrowserWindow): void {
   beforeShow(window);
   if (window.isMinimized()) window.restore();
@@ -285,7 +296,7 @@ function startTray(window: BrowserWindow, log: Log, askShutdown: (kind: 'quit' |
       { type: 'separator' },
       { label: 'Mute sounds', type: 'checkbox', checked: state.muted === true, click: () => window.webContents.send('mute-toggle') },
       { type: 'separator' },
-      { label: 'Restart', submenu: [{ label: 'Engine server', click: () => toHost({ __host: 'restart', part: 'server' }) }, { label: 'Window', click: () => toHost({ __host: 'restart', part: 'window' }) }] },
+      { label: 'Restart', submenu: [{ label: 'Harness (Sessions keep running)', click: () => toHost({ __host: 'restart', part: 'server' }) }, { label: 'Window', click: () => toHost({ __host: 'restart', part: 'window' }) }] },
       { label: 'Roll back', click: () => toHost({ __host: 'roll-back' }) },
       ...updateItems(updateState, () => toHost({ __host: 'update' })),
       { type: 'separator' },
@@ -397,8 +408,11 @@ async function main(): Promise<void> {
     updateWindowFile(stateFile, { autostartSet: true });
   }
   const startPreset = presetOf(process.argv);
-  const hidden = startsHidden(process.argv, readWindowFile(stateFile)) || startPreset !== null;
-  if (readWindowFile(stateFile).restartHidden === true) updateWindowFile(stateFile, { restartHidden: undefined });
+  const startFile = readWindowFile(stateFile);
+  const looks = startFile.restart ?? {};
+  const startLook = looks[mainWindow] ?? (startsHidden(process.argv, startFile) || startPreset !== null ? 'hidden' : 'front');
+  const hidden = startLook === 'hidden';
+  if (startFile.restartHidden !== undefined || startFile.restart !== undefined) updateWindowFile(stateFile, { restartHidden: undefined, restart: undefined });
   const saved = readWindowState(stateFile);
   const restored = restoreWindow(screen.getAllDisplays().map((display) => display.workArea), saved) ?? (saved === null ? null : recenterWindow(screen.getPrimaryDisplay().workArea, saved));
   const place = devWindows ? devPlace(screen.getAllDisplays(), screen.getPrimaryDisplay().id, restored) : restored;
@@ -436,13 +450,15 @@ async function main(): Promise<void> {
   });
   const picks = folderPicks(path.join(config.dataDir, 'last-folder.txt'));
   ipcMain.handle('pick-folder', async (event, start: unknown) => {
-    const defaultPath = picks.start(typeof start === 'string' ? start : null);
+    const stub = stubbed('folder');
+    if (stub !== undefined) return stub;
+    const defaultPath = await picks.start(typeof start === 'string' ? start : null);
     const picked = (await dialog.showOpenDialog(ownerOf(event.sender), { properties: ['openDirectory'], ...(defaultPath === undefined ? {} : { defaultPath }) })).filePaths[0] ?? null;
     if (picked !== null) picks.picked(picked);
     return picked;
   });
   const dialogStub = process.env.HARNESS_DATA_DIR === undefined ? null : path.join(config.dataDir, 'dialog-stub.json');
-  const stubbed = (kind: 'save' | 'open' | 'box'): string | null | undefined => {
+  const stubbed = (kind: 'save' | 'open' | 'box' | 'folder'): string | null | undefined => {
     if (dialogStub === null || !fs.existsSync(dialogStub)) return undefined;
     const value = (JSON.parse(fs.readFileSync(dialogStub, 'utf8')) as Record<string, unknown>)[kind];
     return typeof value === 'string' ? value : null;
@@ -462,7 +478,7 @@ async function main(): Promise<void> {
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
   ipcMain.handle('pick-files', async (event, start: unknown) => {
-    const defaultPath = typeof start === 'string' ? startFolder(start, null, fs.existsSync) : undefined;
+    const defaultPath = typeof start === 'string' ? await dialogStart(start) : undefined;
     return (await dialog.showOpenDialog(ownerOf(event.sender), { properties: ['openFile', 'multiSelections'], ...(defaultPath === undefined ? {} : { defaultPath }) })).filePaths;
   });
   ipcMain.on('copy', (_event, text: unknown) => {
@@ -498,7 +514,11 @@ async function main(): Promise<void> {
     write({ action: 'close', message: box.message });
     return false;
   };
-  const shownNow = (win: BrowserWindow): boolean => win.isVisible() && !win.isMinimized();
+  const shownNow = (win: BrowserWindow): boolean => !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  const raisePages = (win: BrowserWindow): void => {
+    if (win.isDestroyed() || win.webContents.isCrashed()) return;
+    for (const frame of win.webContents.mainFrame.framesInSubtree) if (!frame.isDestroyed()) raisePriority(frame.osProcessId);
+  };
   ipcMain.on('shown', (event) => {
     event.returnValue = shownNow(ownerOf(event.sender));
   });
@@ -512,12 +532,15 @@ async function main(): Promise<void> {
     const contents = win.webContents;
     const watched = watchPage({
       ask: () => {
-        if (!contents.isCrashed()) contents.send('page-ask');
+        if (contents.isCrashed()) return;
+        contents.send('page-ask');
+        raisePages(win);
       },
       skip: () => quitting || contents.isDevToolsOpened(),
       inView: () => shownNow(win) && !away.away(),
       shown: () => shownNow(win),
-      report: (fault, view) => void reportFault({ window: name, pid: contents.getOSProcessId(), stack: async () => contents.mainFrame.collectJavaScriptCallStack(), frozen: () => watched.frozen() }, fault, view),
+      front: () => devWindows || (!win.isDestroyed() && win.isFocused()),
+      report: (fault, view) => void reportFault({ window: name, pid: contents.getOSProcessId(), stack: async () => contents.mainFrame.collectJavaScriptCallStack(), frozen: () => watched.frozen() && shownNow(win) }, fault, view),
       offer: (signal) => askBox(win, { message: 'The Harness window does not respond. Your Sessions go on.', buttons: ['Reload the window', 'Wait'] }, signal),
       reload() {
         log('page-reload', { window: name });
@@ -527,6 +550,7 @@ async function main(): Promise<void> {
     });
     watches.set(win, watched);
     contents.on('render-process-gone', watched.leave);
+    contents.on('did-frame-navigate', () => raisePages(win));
     win.on('unresponsive', () => log('unresponsive', { window: name }));
     win.on('responsive', () => log('responsive', { window: name }));
     win.on('closed', () => {
@@ -538,7 +562,9 @@ async function main(): Promise<void> {
     watch(win, name);
     win.webContents.on('console-message', rendererErrors(log));
     const sendShown = (): void => {
-      if (!win.isDestroyed()) win.webContents.send('shown', shownNow(win));
+      if (win.isDestroyed()) return;
+      win.webContents.send('shown', shownNow(win));
+      raisePages(win);
     };
     win.on('show', sendShown);
     win.on('hide', sendShown);
@@ -621,11 +647,11 @@ async function main(): Promise<void> {
   });
   if (place !== null) fitBounds(window, place.bounds);
   if (place?.maximized === true) {
-    if (hidden) maximizeAtShow.add(window);
-    else window.maximize();
+    if (startLook === 'front') window.maximize();
+    else maximizeAtShow.add(window);
   }
   const bounds = saveLater(() => {
-    if (!window.isDestroyed()) updateWindowFile(stateFile, { bounds: window.getNormalBounds(), maximized: isMaximized(window) });
+    if (!window.isDestroyed() && !window.isMinimized()) updateWindowFile(stateFile, { bounds: window.getNormalBounds(), maximized: isMaximized(window) });
   }, 500);
   window.on('move', bounds.soon);
   window.on('resize', bounds.soon);
@@ -634,11 +660,15 @@ async function main(): Promise<void> {
   beforeLeave = () => {
     bounds.now();
     for (const extra of extras.values()) extra.save();
-    if (!window.isVisible()) updateWindowFile(stateFile, { restartHidden: true });
+    const restart = Object.fromEntries([[mainWindow, window] as const, ...[...extras].map(([id, extra]) => [id, extra.window] as const)].flatMap(([id, win]) => (win.isDestroyed() ? [] : [[id, lookOf(win)]])));
+    updateWindowFile(stateFile, { restart, ...(restart[mainWindow] === 'hidden' ? { restartHidden: true } : {}) });
   };
   if (hidden) log('hidden-start');
-  else if (devWindows) window.showInactive();
-  else window.show();
+  else if (startLook === 'minimized') showMinimized(window);
+  else if (devWindows || startLook === 'behind') {
+    window.showInactive();
+    beforeShow(window);
+  } else window.show();
   let pendingShutdown: 'quit' | 'restart' = 'quit';
   let shutdownTimer: NodeJS.Timeout | undefined;
   let shutdownBox: AbortController | null = null;
@@ -657,7 +687,13 @@ async function main(): Promise<void> {
     showWindow(window);
     const verb = kind === 'quit' ? 'Quit' : 'Restart';
     const box = (shutdownBox = new AbortController());
-    const work = busy === 0 ? 'A command still runs.' : `${busy === 1 ? '1 Session is' : `${busy} Sessions are`} at work.`;
+    const hidden = waits?.busy.filter((item) => item.hold === 'incognito').length ?? 0;
+    const atWork = busy - hidden;
+    const work = [
+      ...(busy === 0 ? ['A command still runs.'] : []),
+      ...(atWork === 0 ? [] : [`${atWork === 1 ? '1 Session is' : `${atWork} Sessions are`} at work.`]),
+      ...(hidden === 0 ? [] : [hidden === 1 ? '1 incognito Session ends, and nothing of it is kept.' : `${hidden} incognito Sessions end, and nothing of them is kept.`]),
+    ].join(' ');
     const now = await askBox(window, { message: `${verb} now?`, detail: `The Harness window does not respond. ${work}`, buttons: [`${verb} now`, 'Cancel'] }, box.signal);
     if (box.signal.aborted) return;
     shutdownBox = null;
@@ -821,7 +857,7 @@ async function main(): Promise<void> {
   const startHostAgain = async (problem: string | null): Promise<void> => {
     await startParts(problem);
     crashNotices.hostBack();
-    reloadUi();
+    if (!uiReady) reloadUi();
   };
   hostHung = (pid) => askHost(`The Session host did not answer in time, and its process ${pid} still runs. Retry ends it and starts it again.`);
   window.webContents.on('did-navigate-in-page', (_event, url) => {
@@ -840,30 +876,35 @@ async function main(): Promise<void> {
   onHostMessage = (message) => {
     if (message.__host === 'part-failed') showRescue('server', message.error, message.log);
   };
-  const port = await startParts();
+  let port = await startParts();
   failed = null;
-  const origin = `http://127.0.0.1:${port}`;
   const token = await readToken(config.tokenFile);
-  await session.defaultSession.cookies.set({ url: origin, name: 'harness_token', value: token, httpOnly: true, sameSite: 'strict' });
-  harnessOrigin = origin;
+  let origin = '';
+  const openOrigin = async (): Promise<void> => {
+    origin = `http://127.0.0.1:${port}`;
+    await session.defaultSession.cookies.set({ url: origin, name: 'harness_token', value: token, httpOnly: true, sameSite: 'strict' });
+    harnessOrigin = origin;
+  };
+  await openOrigin();
   callServer = (method, route) => fetch(`${origin}${route}`, { method, headers: { 'x-harness-token': token }, signal: AbortSignal.timeout(1000) }).then((reply) => (reply.ok ? reply : null), () => null);
   const extraUrl = (id: string): string => `${origin}/?window=${encodeURIComponent(id)}`;
   const presetNames = new Map<string, string>();
   let firstList = true;
   let pendingFront: string | null = null;
-  const showExtra = (id: string, mode: 'front' | 'inactive'): void => {
+  const showExtra = (id: string, look: WindowLook): void => {
     const extra = extras.get(id);
-    if (extra === undefined || extra.window.isDestroyed()) return;
+    if (extra === undefined || extra.window.isDestroyed() || look === 'hidden') return;
     extra.shown = true;
+    if (look === 'minimized') return showMinimized(extra.window);
     beforeShow(extra.window);
-    if (mode === 'front') showWindow(extra.window);
+    if (look === 'front') showWindow(extra.window);
     else extra.window.showInactive();
   };
   const presetDetails = (win: BrowserWindow, preset: string | null): void => {
     const icon = iconFile(preset === null ? 'harness' : (presetIcons.get(preset) ?? 'harness'));
     win.setAppDetails(preset === null ? { appId: appUserModelId, relaunchCommand: '', relaunchDisplayName: '' } : { appId: presetAppId(preset), relaunchCommand: `"${process.execPath}" --window=${preset}`, relaunchDisplayName: presetNames.get(preset) ?? 'Harness', appIconPath: icon });
   };
-  const openExtra = (info: WindowInfo, mode: 'front' | 'inactive' | 'hidden'): void => {
+  const openExtra = (info: WindowInfo, look: WindowLook): void => {
     const primary = screen.getPrimaryDisplay();
     const displays = [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)];
     const from = focusedWindow();
@@ -882,7 +923,7 @@ async function main(): Promise<void> {
     taskbarLook.refresh(win);
     win.setOverlayIcon(...taskbarOverlay);
     const later = saveLater(() => {
-      if (!win.isDestroyed()) updateWindowsFile(windowsFile, (current) => ({ ...current, bounds: { ...current.bounds, [boundsKey(extras.get(info.id)?.info ?? info)]: { bounds: win.getNormalBounds(), maximized: isMaximized(win) } } }));
+      if (!win.isDestroyed() && !win.isMinimized()) updateWindowsFile(windowsFile, (current) => ({ ...current, bounds: { ...current.bounds, [boundsKey(extras.get(info.id)?.info ?? info)]: { bounds: win.getNormalBounds(), maximized: isMaximized(win) } } }));
     }, 500);
     for (const name of ['move', 'resize', 'maximize', 'unmaximize'] as const) win.on(name as 'move', later.soon);
     win.on('close', (event) => {
@@ -906,17 +947,17 @@ async function main(): Promise<void> {
       if (mainFrame && code !== abortedLoad && url.startsWith(origin) && !quitting) setTimeout(load, uiRetryMs);
     });
     extras.set(info.id, { window: win, info, shown: false, save: later.now });
-    log('window-open', { window: info.id, preset: info.preset, mode });
+    log('window-open', { window: info.id, preset: info.preset, look });
     load();
     if (pendingFront === info.id) {
       pendingFront = null;
       showExtra(info.id, 'front');
-    } else if (mode !== 'hidden') showExtra(info.id, mode);
+    } else showExtra(info.id, look);
   };
   const syncWindows = (list: WindowInfo[]): void => {
     for (const info of list) {
       const extra = extras.get(info.id);
-      if (extra === undefined) openExtra(info, firstList ? (hidden ? 'hidden' : 'inactive') : 'front');
+      if (extra === undefined) openExtra(info, firstList ? (looks[info.id] ?? (hidden ? 'hidden' : 'behind')) : 'front');
       else if (extra.info.preset !== info.preset) {
         extra.info = info;
         if (!extra.window.isDestroyed()) presetDetails(extra.window, info.preset);
@@ -1010,7 +1051,12 @@ async function main(): Promise<void> {
   onHostMessage = (message) => {
     if (message.__host === 'update-state') updateTray({ update: message.state });
     if (message.__host === 'part-failed') showRescue('server', message.error, message.log);
-    if (message.__host === 'server-ready' && failed === 'server') reloadUi();
+    if (message.__host === 'server-ready') {
+      const moved = message.port !== port;
+      port = message.port;
+      if (moved) void openOrigin().then(reloadUi);
+      else if (failed === 'server') reloadUi();
+    }
     if (message.__host === 'applied' && failed !== null) reloadUi();
     if (message.__host === 'no-server') {
       const kind = message.kind ?? pendingShutdown;
@@ -1038,7 +1084,7 @@ async function main(): Promise<void> {
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    rescue('The window did not show the UI shell in time.');
+    if (load === uiLoad) rescue('The window did not show the UI shell in time.');
   };
   const loadUi = (): Promise<void> => {
     failed = null;
@@ -1052,6 +1098,19 @@ async function main(): Promise<void> {
     void loadUi();
     for (const [id, extra] of extras) if (!extra.window.isDestroyed()) void extra.window.loadURL(extraUrl(id));
   };
+  renewUi = () => {
+    if (!uiReady) return reloadUi();
+    const pages: Array<[BrowserWindow, () => void]> = [[window, () => void loadUi()], ...[...extras].map(([id, extra]): [BrowserWindow, () => void] => [extra.window, () => void extra.window.loadURL(extraUrl(id)).catch(() => {})])];
+    for (const [win, load] of pages) {
+      if (win.isDestroyed()) continue;
+      const late = setTimeout(() => !win.isDestroyed() && load(), newPageLimitMs);
+      win.webContents.once('did-navigate', () => clearTimeout(late));
+      win.webContents.send('new-page');
+    }
+  };
+  window.webContents.on('did-navigate', () => {
+    uiReady = false;
+  });
   window.webContents.on('did-fail-load', (_event, code, text, url, mainFrame) => {
     if (!mainFrame || code === abortedLoad || !url.startsWith(origin) || quitting || failed !== null) return;
     if (uiSince === 0) uiSince = Date.now();
@@ -1059,7 +1118,7 @@ async function main(): Promise<void> {
     const late = Date.now() - uiSince > uiLoadMs;
     if (late) {
       uiSince = 0;
-      return rescue(`The window did not get the UI from the engine server: ${text}.`);
+      return rescue(`The page of the window did not load: ${text}.`);
     }
     clearTimeout(uiRetry);
     uiRetry = setTimeout(() => void loadUi(), uiRetryMs);

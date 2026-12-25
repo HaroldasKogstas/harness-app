@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { contentStamp, parseStatus, readInProgress } from './state.ts';
+import { contentStamp, parseStatus, readInProgress, rewritten } from './state.ts';
 
 const sha1 = 'f719efd430d52bcfc8566a43b2eb655688d38871';
 const sha2 = '5626abf0f72e58d7a153368ba57db4c673c0e171';
@@ -83,4 +83,17 @@ test('the content stamp changes when a file that already has changes gets a new 
   expect(await contentStamp(folder, files)).toBe(before);
   fs.writeFileSync(path.join(folder, 'a.txt'), 'one two\n');
   expect(await contentStamp(folder, files)).not.toBe(before);
+});
+
+test('a branch is rewritten when the tip of its upstream was the tip of the branch before, and not when the upstream only has new commits', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-git-state-'));
+  folders.push(folder);
+  fs.mkdirSync(path.join(folder, 'logs', 'refs', 'heads', 'feature'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'logs', 'refs', 'heads', 'feature', 'map'), `${'0'.repeat(40)} ${sha1} Demo <demo@example.com> 1 +0000\tcommit: Draw the map\n${sha1} ${sha2} Demo <demo@example.com> 2 +0000\tcommit (amend): Draw the map\n`);
+  const at = (tip: string): string => `${sha2}\n-\n-\n${sha2} refs/heads/feature/map\n${tip} refs/remotes/origin/feature/map\n`;
+  const upstream = { ref: 'origin/feature/map', ahead: 1, behind: 1, gone: false };
+  expect(rewritten({ branch: 'feature/map', upstream }, at(sha1), folder)).toBe(true);
+  expect(rewritten({ branch: 'feature/map', upstream }, at(head), folder)).toBe(false);
+  expect(rewritten({ branch: 'feature/map', upstream: { ...upstream, ahead: 0 } }, at(sha1), folder)).toBe(false);
+  expect(rewritten({ branch: 'other', upstream }, at(sha1), folder)).toBe(false);
 });

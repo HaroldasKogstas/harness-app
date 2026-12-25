@@ -105,7 +105,8 @@ test('a new branch, a checkout, a push to a folder remote, a fetch and a pull fr
     await expect(reset).toContainText('2 commits leave the branch');
     await reset.getByRole('button', { name: 'Reset hard' }).click();
     const ask = dialog('Reset main hard?');
-    await expect(ask).toContainText('1 changed file');
+    await expect(ask).toContainText('README.md');
+    await expect(ask).toContainText('The changes of 1 file are lost.');
     await expect(ask).toContainText('Topic commit');
     await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await ask.getByRole('button', { name: 'Cancel' }).click();

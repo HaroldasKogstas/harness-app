@@ -1,6 +1,8 @@
 import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
-import { z, type ExtensionAbout, type ChatHeaderItemSpec, type ChatStripItemSpec, type ChatTask, type PaneSpec, type TurnEndItemSpec, type NewSessionActionSpec, type ChatRendererSpec, type CommandInput, type CommandSpec, type MenuSpec, type MenuEntry, type ModuleOption, type MuteRequest, type ModulePlace as Place, type ModuleProps, type ModuleSize, type PageProps, type RailPartSpec, type SettingsSectionSpec, type UiApi, type UiDefinition } from '@harness/extension-api';
+import { flushSync } from 'react-dom';
+import { z, type ExtensionAbout, type ChatHeaderItemSpec, type ChatStripItemSpec, type ChatTask, type PaneSpec, type TurnEndItemSpec, type NewSessionActionSpec, type ChatRendererSpec, type CommandInput, type CommandSpec, type MenuSpec, type MenuEntry, type ModuleOption, type MuteRequest, type ModulePlace as Place, type ModuleProps, type ModuleSize, type PageProps, type PcChoice, type RailPartSpec, type SettingsSectionSpec, type UiApi, type UiDefinition } from '@harness/extension-api';
 import { AudioPlayer } from './chat/AudioPlayer.tsx';
+import { CopyTextButton } from './chat/CopyButton.tsx';
 import { openImages } from './chat/previews.tsx';
 import { GroupedThumb } from './chat/ThumbButton.tsx';
 
@@ -10,29 +12,35 @@ import { bridge, copyText, fronting } from './bridge.ts';
 import { Icon } from './icons.tsx';
 import { ContextPart, KeyHint, PagePart, useKeyPart, useKeys, useSearchBox } from './keys.tsx';
 import { StateDot } from './StateDot.tsx';
+import { StartedMark } from './StartedMark.tsx';
+import { PageIcon, pageOrder, sessionPage } from './pageIcons.tsx';
+import { pageToTop } from './pageScroll.ts';
 import { Spinner } from './Spinner.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 import { FitRow, FitText } from './FitValue.tsx';
 import { GlyphWater } from './GlyphWater.tsx';
-import { entryItem, SessionMenu } from './SessionMenu.tsx';
+import { entryItem, SessionMenu, type ShownItem } from './SessionMenu.tsx';
 import { Dialog } from './Dialog.tsx';
 import { DiffView } from './diff/DiffView.tsx';
 import { ModelChips } from './ModelChips.tsx';
 import { AutoCompact } from './AutoCompact.tsx';
+import { adminMenu, AdminRightsPart } from './AdminRights.tsx';
 import type { KeyContext } from '@harness/protocol/keys';
 import type { AppIcon } from '@harness/protocol/app-icons';
-import type { MenuItem as SessionMenuItem } from './sessionMenu.ts';
-import { DateFilter, ProjectFilter } from './filters.tsx';
-import { Checkbox, DateField, Radio, Range, Select, Switch } from './controls.tsx';
+import { DateFilter, FilterMenu, ProjectFilter } from './filters.tsx';
+import { Checkbox, DateField, Radio, Range, Segments, Select, Switch } from './controls.tsx';
 import { ColorPicker } from './ColorPicker.tsx';
-import { SettingOwner, SettingRow } from './SettingRow.tsx';
-import { useLayoutMode } from './compact/mode.ts';
-import { SightOf } from './shown.tsx';
-import { SortHeader, SortMenu, useListSort } from './sortable.tsx';
+import { ResetUndo, SettingOwner, SettingRow, type Undoable } from './SettingRow.tsx';
+import { useHandheld, usePhone } from './compact/mode.ts';
+import { PanelGoContext } from './compact/arrange.ts';
+import { PhoneActions, PhoneLayer, PhoneMenu, PhoneTitle } from './compact/screen.tsx';
+import { Sheet, SheetRow } from './compact/Sheet.tsx';
+import { SightOf, useRests } from './shown.tsx';
+import { SortHeader, SortMenu, useListSort, useSortEntries } from './sortable.tsx';
 import { DeleteConfirm } from './DeleteConfirm.tsx';
 import { useSyncedState } from './synced.ts';
 import { useGuard } from './session-actions.ts';
-import { chatRoom, paneLimits, railColumnGap, railColumnMin, ResizeEdge, sizeIn } from './resize.tsx';
+import { chatRoom, PaneAloneContext, PaneLimitsContext, railColumnFit, railColumnGap, railColumnMin, ResizeEdge, sizeIn } from './resize.tsx';
 import { Boundary, DataError } from './boundary.tsx';
 import { Shift } from './shift.tsx';
 import { usePanelFactor, Zoomed } from './zoom.tsx';
@@ -41,11 +49,12 @@ import { lateMs, useRailHold } from './railHold.ts';
 import { usePopup } from './popups.ts';
 import { moduleSizes, railColumnLimit, statusRowBreak, statusRowLimit, type ModuleSizeName } from '@harness/protocol/settings';
 import { useDrag, useFlip } from './drag.ts';
-import { useInside, zoomOf } from './float.ts';
-import { DevicesGlyph } from './devices/icons.tsx';
+import { focusBack, focusBefore, useInside, zoomOf } from './float.ts';
 import { devicesPage } from './devices/state.ts';
-import { DeviceBadge, HomeBadge, usePeerCount, usePeerPcs, usePeerProjects, useThisPc } from './devices/DeviceMark.tsx';
-import { checkedUpdate, DeviceFilter, DeviceLines, usePeerCall, usePeerData } from './devices/peerHooks.tsx';
+import { DeviceBadge, HomeBadge, usePcPick, usePcs, usePeerCount, usePeerPcs, usePeerProjects, useThisPc } from './devices/DeviceMark.tsx';
+import { PcChoiceIcons, PcChoiceRows, PcFilter } from './devices/PcPicker.tsx';
+import { checkedUpdate, DeviceFilter, DeviceLines, usePeerCall, usePeerData, usePeerHold } from './devices/peerHooks.tsx';
+import { ConnectionLost } from './devices/channel.ts';
 import type { PeerData } from './devices/peerData.ts';
 import { parsePeerKey } from './devices/sidebar.ts';
 import { isRefusal, showsAction, showsExtension, showsKind } from './remote/access.ts';
@@ -62,12 +71,15 @@ type DataUpdate = { value?: unknown; error?: string };
 
 export type ExtensionLink = {
   call(extension: string, action: string, input: unknown): Promise<unknown>;
-  watch(extension: string, data: string, sessionId: string | undefined, listener: (update: DataUpdate) => void): () => void;
+  watch(extension: string, data: string, sessionId: string | undefined, listener: (update: DataUpdate) => void, live?: boolean): () => void;
   receive(message: ServerMessage): void;
   fail(error: string): void;
+  lose?(call: number, error: string): void;
   resync(): void;
   peek?(extension: string, data: string, sessionId: string | undefined): DataUpdate | undefined;
-  hold?(sessionIds: readonly string[]): void;
+  hold?(sessionIds: readonly string[], liveRests?: boolean): void;
+  ready?(): void;
+  whenBack?(most?: number): Promise<void> | null;
 };
 
 export type SettingsLink = { get(): Record<string, Record<string, unknown>>; subscribe(listener: () => void): () => void; set(extension: string, name: string, value: unknown): void };
@@ -76,8 +88,28 @@ export const SpellCheck = createContext(true);
 
 export const noSettings: SettingsLink = { get: () => ({}), subscribe: () => () => {}, set: () => {} };
 
+function undoableOf(extension: string, link: SettingsLink): Undoable {
+  return (run) => {
+    const before = link.get()[extension] ?? {};
+    run();
+    const after = link.get()[extension] ?? {};
+    const names = Object.keys({ ...before, ...after }).filter((name) => before[name] !== after[name]);
+    return names.length === 0 ? null : () => names.forEach((name) => link.set(extension, name, before[name]));
+  };
+}
+
+function withUndo(Section: ComponentType, undoable: Undoable): ComponentType {
+  return function UndoSection() {
+    return (
+      <ResetUndo value={undoable}>
+        <Section />
+      </ResetUndo>
+    );
+  };
+}
+
 export type Extensions = {
-  modules: ReadonlyArray<{ id: string; extension: string; place: Place; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; ofPc?: true; slots?: 1 | 2; options?: readonly ModuleOption[]; menu?(props: ModuleProps): MenuEntry[] }>;
+  modules: ReadonlyArray<{ id: string; extension: string; place: Place; title: string; component: ComponentType<ModuleProps>; header?: ComponentType<ModuleProps>; ofPc?: true; everywhere?: true; slots?: 1 | 2; options?: readonly ModuleOption[]; pcs?: PcChoice; menu?(props: ModuleProps): MenuEntry[] }>;
   pages: ReadonlyArray<{ id: string; extension: string; title: string; component: ComponentType<PageProps>; label?(state: unknown): string | null; button: boolean; useCount?: () => unknown; preview?: ComponentType<{ onClose(): void }>; keyContext?: Exclude<KeyContext, 'Whole window'>; icon?: AppIcon }>;
   commands: ReadonlyArray<Omit<CommandSpec, 'run'> & { extension: string }>;
   runCommand(name: string, input?: CommandInput): Promise<boolean>;
@@ -107,7 +139,17 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 type DataEntry = { watch: number; extension: string; data: string; sessionId: string | undefined; update: DataUpdate | undefined; listeners: Set<(update: DataUpdate) => void> };
 
-class ConnectionLost extends Error {}
+const writeWaitMs = 30_000;
+
+function throughBreaks(link: ExtensionLink, ask: () => Promise<unknown>, read: boolean): Promise<unknown> {
+  const start = (): Promise<unknown> => link.whenBack?.(read ? undefined : writeWaitMs)?.then(ask) ?? ask();
+  if (!read || link.whenBack === undefined) return start();
+  const again = (error: unknown): Promise<unknown> => {
+    if (!(error instanceof ConnectionLost)) throw error;
+    return start().catch(again);
+  };
+  return start().catch(again);
+}
 
 window.addEventListener('unhandledrejection', (event) => {
   if (event.reason instanceof ConnectionLost) event.preventDefault();
@@ -122,9 +164,13 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
   const byWatch = new Map<number, DataEntry>();
   const pairs = new Map<string, [string, string]>();
   const seen = new Map<string, DataUpdate>();
+  const live = new Set<string>();
   let held: readonly string[] = [];
+  let liveRests = false;
+  let gone: { promise: Promise<void>; resolve(): void } | null = null;
   const keyOf = (extension: string, data: string, sessionId: string | undefined): string => JSON.stringify([extension, data, sessionId ?? null]);
-  const wanted = (entry: DataEntry): boolean => entry.sessionId !== undefined && held.includes(entry.sessionId) && pairs.has(JSON.stringify([entry.extension, entry.data]));
+  const keeps = (pair: string): boolean => pairs.has(pair) && !(liveRests && live.has(pair));
+  const wanted = (entry: DataEntry): boolean => entry.sessionId !== undefined && held.includes(entry.sessionId) && keeps(JSON.stringify([entry.extension, entry.data]));
   const open = (extension: string, data: string, sessionId: string | undefined): DataEntry => {
     const key = keyOf(extension, data, sessionId);
     const known = entries.get(key);
@@ -156,7 +202,7 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
   };
   const sync = (): void => {
     for (const entry of [...entries.values()]) learn(entry);
-    for (const sessionId of held) for (const [extension, data] of pairs.values()) open(extension, data, sessionId);
+    for (const sessionId of held) for (const [pair, [extension, data]] of pairs) if (keeps(pair)) open(extension, data, sessionId);
     for (const entry of [...entries.values()]) closeIfUnused(entry);
   };
   return {
@@ -165,7 +211,8 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
       post({ type: 'ext-call', call, extension, action, input });
       return new Promise((resolve, reject) => calls.set(call, { resolve, reject }));
     },
-    watch(extension, data, sessionId, listener) {
+    watch(extension, data, sessionId, listener, isLive = false) {
+      if (isLive) live.add(JSON.stringify([extension, data]));
       const entry = open(extension, data, sessionId);
       entry.listeners.add(listener);
       if (learn(entry)) for (const id of held) open(extension, data, id);
@@ -179,8 +226,9 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
       const key = keyOf(extension, data, sessionId);
       return entries.get(key)?.update ?? seen.get(key);
     },
-    hold(sessionIds) {
+    hold(sessionIds, resting = false) {
       held = [...sessionIds];
+      liveRests = resting;
       sync();
     },
     receive(message) {
@@ -198,11 +246,24 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
       else pending?.resolve(message.output);
     },
     fail(error) {
+      gone ??= Promise.withResolvers<void>();
       for (const pending of calls.values()) pending.reject(new ConnectionLost(error));
       calls.clear();
     },
+    lose(call, error) {
+      calls.get(call)?.reject(new ConnectionLost(error));
+      calls.delete(call);
+    },
     resync() {
       for (const entry of entries.values()) post({ type: 'ext-watch', watch: entry.watch, extension: entry.extension, data: entry.data, sessionId: entry.sessionId });
+    },
+    ready() {
+      gone?.resolve();
+      gone = null;
+    },
+    whenBack(most) {
+      if (gone === null || most === undefined) return gone?.promise ?? null;
+      return Promise.race([gone.promise, new Promise<void>((resolve) => setTimeout(resolve, most))]);
     },
   };
 }
@@ -217,14 +278,15 @@ function plainFailure(error: unknown): never {
   throw new Error(messageOf(error).replace(/^The action \S+ failed: /, ''), { cause: error });
 }
 
-function useExtensionData(link: ExtensionLink, extension: string, data: string, sessionId: string | null | undefined, session: boolean): unknown {
+function useExtensionData(link: ExtensionLink, extension: string, data: string, sessionId: string | null | undefined, session: boolean, live: boolean): unknown {
   use(DataUse)?.(extension, data, session);
   const key = JSON.stringify([extension, data, sessionId ?? null]);
   const [state, setState] = useState<{ key: string; update: DataUpdate } | null>(null);
+  const rests = useRests() && live && state?.key === key;
   useEffect(() => {
-    if (sessionId === null) return;
-    return link.watch(extension, data, sessionId, (update) => setState({ key, update }));
-  }, [link, extension, data, sessionId, key]);
+    if (sessionId === null || rests) return;
+    return link.watch(extension, data, sessionId, (update) => setState({ key, update }), live);
+  }, [link, extension, data, sessionId, key, rests]);
   const update = state?.key === key ? state.update : sessionId === null ? undefined : link.peek?.(extension, data, sessionId);
   if (update?.error !== undefined) throw new DataError(update.error, (listener) => link.watch(extension, data, sessionId ?? undefined, listener));
   return update?.value;
@@ -278,17 +340,22 @@ export async function loadExtensions(
           const api: UiApi = {
             name: entry.name,
             call: (action, input, on = {}) => {
-              if (on.device == null) return options.link.call(entry.name, action, input).catch(plainFailure) as never;
-              const output = options.peerData?.call(on.device, entry.name, action, input) ?? Promise.reject(new Error('This window reaches no other PC.'));
-              return output.then((value) => {
-                const checked = checkedUpdate(schemaOf(action), { value }, 'The other PC');
-                if (checked.error !== undefined) throw new Error(checked.error);
-                return checked.value;
-              }).catch(plainFailure) as never;
+              const { device } = on;
+              const ask = (): Promise<unknown> => {
+                if (device == null) return options.link.call(entry.name, action, input);
+                const output = options.peerData?.call(device, entry.name, action, input) ?? Promise.reject(new Error('This window reaches no other PC.'));
+                return output.then((value) => {
+                  const checked = checkedUpdate(schemaOf(action), { value }, 'The other PC');
+                  if (checked.error !== undefined) throw new Error(checked.error);
+                  return checked.value;
+                });
+              };
+              return throughBreaks(options.link, ask, definition.shared.actions?.[action]?.read === true).catch(plainFailure) as never;
             },
-            usePeerData: (data, peers, key) => usePeerData(options.peerData, entry.name, data, definition.shared.data?.[data]?.schema ?? z.unknown(), peers, typeof key === 'function' ? key : () => key) as never,
-            usePeerCall: (action, peers, input, round = () => 0) => usePeerCall(options.peerData, entry.name, action, schemaOf(action), peers, input, round) as never,
-            useData: (data, ...session) => usePeerChecked(definition.shared.data?.[data]?.schema ?? anyValue, session[0], useExtensionData(options.link, entry.name, data, session[0], session.length > 0)) as never,
+            usePeerData: (data, peers, key, last) => usePeerData(options.peerData, entry.name, data, definition.shared.data?.[data]?.schema ?? z.unknown(), peers, typeof key === 'function' ? key : () => key, last) as never,
+            usePeerCall: (action, peers, input, round = () => 0, last) => usePeerCall(options.peerData, entry.name, action, schemaOf(action), peers, input, round, last) as never,
+            usePeerHold,
+            useData: (data, ...session) => usePeerChecked(definition.shared.data?.[data]?.schema ?? anyValue, session[0], useExtensionData(options.link, entry.name, data, session[0], session.length > 0, definition.shared.data?.[data]?.live === true)) as never,
             runCommand,
             hasCommand: (name) => runs.has(name),
             playSound: (file, volume) => bridge()?.playSound?.(file, volume) ?? Promise.resolve(false),
@@ -317,9 +384,13 @@ export async function loadExtensions(
             openRemoteSession: options.openRemoteSession ?? (() => {}),
             openRemotePage: options.openRemotePage ?? (() => {}),
             usePeerDevices: usePeerPcs,
+            usePcs,
+            usePcPick,
             useThisPc,
             usePeerProjects,
             DeviceIcon: DeviceBadge,
+            PcFilter,
+            StartedMark,
             DeviceFilter,
             DeviceLines,
             openNewSessionPage: options.openNewSessionPage,
@@ -363,12 +434,16 @@ export async function loadExtensions(
             FitRow,
             FitText,
             BusyButton,
+            CopyButton: CopyTextButton,
             GlyphWater,
             DeleteConfirm,
             ProjectFilter,
+            FilterMenu,
             DateFilter,
             Select,
+            Segments,
             Checkbox,
+            Icon,
             ColorPicker,
             SettingRow,
             Radio,
@@ -378,17 +453,28 @@ export async function loadExtensions(
             SortHeader,
             SortMenu,
             useListSort,
+            useSortEntries,
             Dialog,
+            Boundary,
+            usePhone,
+            useHandheld,
+            Sheet,
+            SheetRow,
+            PhoneActions,
+            PhoneMenu,
+            PhoneTitle,
             ResizeEdge,
             DiffView,
             ModelChips,
             AutoCompact,
+            AdminRights: AdminRightsPart,
+            adminMenu,
           };
           const half = definition.setup(api);
           if (definition.shared.settings !== undefined) schemas.set(entry.name, definition.shared.settings);
           if (definition.shared.data !== undefined) ownView?.learn(entry.name, definition.shared.data);
           return {
-            settings: half.settings === undefined ? [] : [{ ...half.settings, id: entry.name, extension: entry.name }],
+            settings: half.settings === undefined ? [] : [{ ...half.settings, id: entry.name, extension: entry.name, component: withUndo(half.settings.component, undoableOf(entry.name, options.settings)) }],
             commands: (half.commands ?? []).map(({ run, ...command }) => ({ ...command, name: `${entry.name}.${command.name}`, extension: entry.name, run })),
             modules: (half.modules ?? []).map((module) => ({ ...module, id: `${entry.name}.${module.id}`, extension: entry.name })),
             chatRenderers: (half.chatRenderers ?? []).map((renderer) => ({ ...renderer, id: `${entry.name}.${renderer.id}`, extension: entry.name })),
@@ -415,7 +501,7 @@ export async function loadExtensions(
                   : {
                       useCount: () => {
                         const others = usePeerCount(peerCount ?? never);
-                        const own = useExtensionData(options.link, entry.name, count, undefined, false);
+                        const own = useExtensionData(options.link, entry.name, count, undefined, false, false);
                         return typeof own === 'number' ? own + others : own;
                       },
                     }),
@@ -469,19 +555,27 @@ export async function loadExtensions(
 
 const shiftLimitMs = 1000;
 
+const openLimitMs = 2000;
+
+const beginLimitMs = 600;
+
 function useShownSession(link: ExtensionLink | undefined, sessionId: string | null) {
   const bound = useRef(new Map<string, Set<string>>());
   const users = useRef(new Map<string, (extension: string, data: string, session: boolean) => void>());
   const keys = useRef(new Map<string, { shown: string | null; key: string }>());
   const [shown, setShown] = useState(sessionId);
   const [late, setLate] = useState(false);
+  const [begins, setBegins] = useState(false);
+  const begun = useRef(new Set<string>());
   const needed = shown === sessionId || sessionId === null || link?.peek === undefined ? [] : [...new Set([...bound.current.values()].flatMap((pairs) => [...pairs]))].map((pair) => JSON.parse(pair) as [string, string]);
   const ready = (): boolean => needed.every(([extension, data]) => link?.peek?.(extension, data, sessionId ?? undefined) !== undefined);
   const unsure = (): boolean => shown === null && needed.some(([extension, data]) => link?.peek?.(extension, data, sessionId ?? undefined)?.value == null);
+  const first = (): boolean => sessionId !== null && !begun.current.has(sessionId) && unsure();
   const now = shown !== sessionId && ready();
   if (now) {
     setShown(sessionId);
     setLate(unsure());
+    setBegins(first());
   }
   const waiting = shown === sessionId || now || link === undefined || sessionId === null ? null : JSON.stringify([sessionId, needed]);
   useEffect(() => {
@@ -492,6 +586,7 @@ function useShownSession(link: ExtensionLink | undefined, sessionId: string | nu
       done = true;
       setShown(sessionId);
       setLate(tooLate || unsure());
+      setBegins(!tooLate && first());
     };
     const stops = needed.map(([extension, data]) => link.watch(extension, data, sessionId, () => ready() && finish()));
     const timer = setTimeout(() => finish(true), shiftLimitMs);
@@ -506,6 +601,29 @@ function useShownSession(link: ExtensionLink | undefined, sessionId: string | nu
     const timer = setTimeout(() => setLate(false), lateMs);
     return () => clearTimeout(timer);
   }, [late, shown]);
+  useEffect(() => {
+    if (shown !== null) begun.current.add(shown);
+    if (!begins) return;
+    const timer = setTimeout(() => setBegins(false), beginLimitMs);
+    return () => clearTimeout(timer);
+  }, [begins, shown]);
+  const [opening, setOpening] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setOpening(false), openLimitMs);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!opening || link === undefined || sessionId === null) return;
+    const pairs = [...new Set([...bound.current.values()].flatMap((all) => [...all]))].map((pair) => JSON.parse(pair) as [string, string]);
+    const check = (): void => {
+      if (users.current.size > 0 && pairs.every(([extension, data]) => link.peek?.(extension, data, sessionId) !== undefined)) setOpening(false);
+    };
+    check();
+    const stops = pairs.map(([extension, data]) => link.watch(extension, data, sessionId, check));
+    return () => {
+      for (const stop of stops) stop();
+    };
+  });
   const user = (id: string): ((extension: string, data: string, session: boolean) => void) => {
     const known = users.current.get(id);
     if (known !== undefined) return known;
@@ -525,7 +643,7 @@ function useShownSession(link: ExtensionLink | undefined, sessionId: string | nu
     keys.current.set(id, { shown, key });
     return key;
   };
-  return { shown, late, user, keyOf, still: (id: string): boolean => !bound.current.has(id) };
+  return { shown, late, begins, opening: opening && sessionId !== null && link?.peek !== undefined, user, keyOf, still: (id: string): boolean => !bound.current.has(id) };
 }
 
 const muteListeners = new Set<(request: MuteRequest) => void>();
@@ -554,7 +672,7 @@ export function ExtensionMenu() {
 }
 
 function ExtensionError({ extension, error, oneLine = false, onRetry }: { extension: string; error: Error; oneLine?: boolean; onRetry?(): void }) {
-  if (isRefusal(error)) return <p className={oneLine ? 'min-w-0 truncate text-muted' : 'text-muted'}>{error.message}</p>;
+  if (isRefusal(error)) return <p data-refused={oneLine || undefined} className={oneLine ? 'min-w-0 truncate text-muted' : 'text-muted'}>{error.message}</p>;
   const text = `The Extension ${titleOf(extension)} has an error: ${error.message}`;
   return (
     <div className={`flex min-w-0 gap-2 ${oneLine ? 'items-center' : 'flex-col items-start'}`}>
@@ -575,18 +693,13 @@ function PageCount({ useCount }: { useCount(): unknown }) {
   return typeof count === 'number' && count > 0 ? <span className="count">{count}</span> : null;
 }
 
-const forkTreePage = 'fork-tree.main';
-
-const promptsPage = 'prompts.main';
-
-const agentsPage = 'agents.main';
-
 export const settingsPage = 'settings';
 
 function pageClick(onOpen: (id: string, newTab: boolean) => void, id: string, current = false) {
   return {
     onClick: (event: { ctrlKey: boolean }) => {
       if (event.ctrlKey || !current) onOpen(id, event.ctrlKey);
+      else if (id !== sessionPage) pageToTop();
     },
     onMouseDown: (event: { button: number; preventDefault(): void }) => {
       if (event.button === 1) event.preventDefault();
@@ -597,55 +710,19 @@ function pageClick(onOpen: (id: string, newTab: boolean) => void, id: string, cu
   };
 }
 
-export function SearchRow({ extensions, onSearch, onOpen, children }: { extensions: Extensions; onSearch?(text: string): void; onOpen(id: string, newTab: boolean): void; children?: ReactNode }) {
-  const forkTree = extensions.pages.find((page) => page.id === forkTreePage);
-  const prompts = extensions.pages.find((page) => page.id === promptsPage);
-  if (onSearch === undefined && forkTree === undefined && prompts === undefined && children === undefined) return null;
-  return (
-    <div className="flex gap-1.5">
-      {onSearch !== undefined && (
-        <label className="@container flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[3px] border border-line bg-field px-2.5 text-faint">
-          <Icon name="search" />
-          <input
-            type="search"
-            aria-label="Search Sessions"
-            placeholder="Search Sessions"
-            data-opens-view
-            value=""
-            onChange={(event) => {
-              if (event.target.value !== '') onSearch(event.target.value);
-            }}
-            className="min-w-0 flex-1 bg-transparent text-ellipsis text-text outline-none placeholder:text-faint"
-          />
-          <span className="hidden flex-none @min-[220px]:inline-flex">
-            <KeyHint action="search.names" />
-          </span>
-        </label>
-      )}
-      {prompts !== undefined && (
-        <button type="button" aria-label={prompts.title} title={prompts.title} {...pageClick(onOpen, prompts.id)} className="btn btn-secondary w-[34px] px-0">
-          <Icon name="message" />
-        </button>
-      )}
-      {forkTree !== undefined && (
-        <button type="button" aria-label={forkTree.title} title={forkTree.title} {...pageClick(onOpen, forkTree.id)} className="btn btn-secondary w-[34px] px-0">
-          <Icon name="branch" />
-        </button>
-      )}
-      {children}
-    </div>
-  );
-}
-
 function PagePreview({ page, at, opener, onClose }: { page: Extensions['pages'][number]; at: { x: number; y: number }; opener: HTMLElement | null; onClose(): void }) {
   const box = useRef<HTMLDivElement>(null);
   const Preview = page.preview;
   usePopup(onClose, () => [box.current, opener]);
   useInside(box, at);
-  useEffect(() => box.current?.querySelector<HTMLElement>('button')?.focus(), []);
+  const [before] = useState(focusBefore);
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('button')?.focus();
+    return () => focusBack(before);
+  }, [before]);
   if (Preview === undefined) return null;
   return (
-    <div ref={box} role="dialog" aria-label={`${page.title} preview`} style={{ left: at.x, top: at.y }} className="unzoom fixed z-50 flex flex-col rounded-[3px] border border-line2 bg-raised text-[13px] shadow-[var(--shadow-float)]">
+    <div ref={box} role="dialog" aria-label={`${page.title} preview`} style={{ left: at.x, top: at.y }} className="unzoom fixed z-50 flex flex-col rounded-[3px] border border-line2 bg-raised text-base shadow-[var(--shadow-float)]">
       <Boundary fallback={(error) => <ExtensionError extension={page.extension} error={error} />}>
         <Preview onClose={onClose} />
       </Boundary>
@@ -653,14 +730,18 @@ function PagePreview({ page, at, opener, onClose }: { page: Extensions['pages'][
   );
 }
 
-function PageButton({ page, current, onOpen }: { page: Extensions['pages'][number]; current: boolean; onOpen(id: string, newTab: boolean): void }) {
+type PageCell = { id: string; title: string; hover?: string; page?: Extensions['pages'][number] | undefined };
+
+function PageButton({ cell, hover, current, onOpen }: { cell: PageCell; hover: string; current: boolean; onOpen(id: string, newTab: boolean): void }) {
+  const { page } = cell;
+  const preview = page?.preview !== undefined;
   const button = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const show = (): void => {
     const rect = button.current?.getBoundingClientRect();
     if (rect !== undefined) setAt({ x: rect.left, y: rect.bottom + 4 });
   };
-  const part = useKeyPart('Whole window', page.preview === undefined ? {} : { menu: show });
+  const part = useKeyPart('Whole window', preview ? { menu: show } : {});
   const ref = useCallback(
     (element: HTMLButtonElement | null) => {
       button.current = element;
@@ -674,20 +755,21 @@ function PageButton({ page, current, onOpen }: { page: Extensions['pages'][numbe
         ref={ref}
         type="button"
         aria-current={current ? 'page' : undefined}
-        aria-haspopup={page.preview === undefined ? undefined : 'dialog'}
-        aria-expanded={page.preview === undefined ? undefined : at !== null}
-        title={page.preview === undefined ? page.title : `${page.title} · right-click for a preview`}
-        className={`btn gap-1 overflow-clip px-1 ${current ? 'edge' : 'btn-plain border-line'}`}
-        {...pageClick(onOpen, page.id, current)}
+        aria-haspopup={preview ? 'dialog' : undefined}
+        aria-expanded={preview ? at !== null : undefined}
+        data-hover={at !== null ? '' : preview ? `${hover} · right-click for a preview` : hover}
+        className={`page-button ${current ? 'edge' : ''}`}
+        {...pageClick(onOpen, cell.id, current)}
         onContextMenu={(event) => {
-          if (page.preview === undefined) return;
+          if (!preview) return;
           event.preventDefault();
           if (at === null) show();
           else setAt(null);
         }}
       >
-        <span className="min-w-0 truncate text-[11.5px]">{page.title}</span>
-        {page.useCount !== undefined && (
+        <PageIcon id={cell.id} title={cell.title} />
+        <span className="sr-only">{cell.title}</span>
+        {page?.useCount !== undefined && (
           <Boundary
             fallback={(error) => (
               <span className="count" title={error.message}>
@@ -699,83 +781,113 @@ function PageButton({ page, current, onOpen }: { page: Extensions['pages'][numbe
           </Boundary>
         )}
       </button>
-      {at !== null && <PagePreview page={page} at={at} opener={button.current} onClose={() => setAt(null)} />}
+      {page !== undefined && at !== null && <PagePreview page={page} at={at} opener={button.current} onClose={() => setAt(null)} />}
     </>
   );
 }
 
 const pageButtonsKey = 'harness.pageButtons';
 
-function useButtonsHeight(ready: boolean) {
-  const box = useRef<HTMLDivElement>(null);
-  const [before] = useState(() => {
-    try {
-      return Number(localStorage.getItem(pageButtonsKey)) || undefined;
-    } catch {
-      return undefined;
-    }
-  });
-  useEffect(() => {
-    const element = box.current;
-    if (!ready || element === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (element.offsetHeight === 0) return;
-      try {
-        localStorage.setItem(pageButtonsKey, String(element.offsetHeight));
-      } catch {}
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ready]);
-  return { box, minHeight: ready ? undefined : before };
+const cellWidth = 24;
+
+const pageKeys: Readonly<Record<string, string>> = { 'search.main': 'search.everything', 'prompts.main': 'prompts.open', [devicesPage]: 'devices.open', [settingsPage]: 'settings.open' };
+
+type SavedPage = { id: string; title: string };
+
+function savedPages(): SavedPage[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(pageButtonsKey) ?? 'null');
+    return Array.isArray(saved) ? saved.filter((item): item is SavedPage => typeof item?.id === 'string' && typeof item?.title === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export function PageButtons({ extensions, open, onOpen, onSession }: { extensions: Extensions; open: string | null; onOpen(id: string, newTab: boolean): void; onSession(): void }) {
-  const pages = extensions.pages.filter((page) => page.button && page.id !== forkTreePage && showsExtension(page.id.split('.')[0] ?? '')).sort((a, b) => Number(a.id === agentsPage) - Number(b.id === agentsPage));
-  const { box, minHeight } = useButtonsHeight(extensions !== noExtensions);
-  const columns = Math.ceil((1 + pages.length + Number(showsKind('devices-refresh')) + Number(showsKind('settings-change'))) / 2);
+  const ready = extensions !== noExtensions;
+  const [before] = useState(savedPages);
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const keysOf = useKeys();
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    const width = (): number => element.getBoundingClientRect().width / zoomOf(element);
+    setRoom(width());
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const next = width();
+      flushSync(() => setRoom(next));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const rank = (id: string): number => (pageOrder.includes(id) ? pageOrder.indexOf(id) : pageOrder.length);
+  const pages = ready ? extensions.pages.filter((page) => (page.button || pageOrder.includes(page.id)) && showsExtension(page.id.split('.')[0] ?? '')) : before;
+  const saved = JSON.stringify(pages.map(({ id, title }) => ({ id, title })));
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      localStorage.setItem(pageButtonsKey, saved);
+    } catch {}
+  }, [ready, saved]);
+  const cells: PageCell[] = [
+    { id: sessionPage, title: 'Session', hover: open === null ? 'Session' : 'Back to the Session of this Tab' },
+    ...[...pages].sort((one, two) => rank(one.id) - rank(two.id)).map((page) => ({ id: page.id, title: page.title, page: extensions.pages.find((item) => item.id === page.id) })),
+    ...(showsKind('devices-refresh') ? [{ id: devicesPage, title: 'Devices' }] : []),
+    ...(showsKind('settings-change') ? [{ id: settingsPage, title: 'Settings' }] : []),
+  ];
+  const fits = room === 0 ? cells.length : Math.max(2, Math.floor(room / cellWidth));
+  const shown = cells.length <= fits ? cells : cells.slice(0, fits - 1);
+  const more = cells.slice(shown.length);
+  const current = open ?? sessionPage;
+  const go = (id: string, newTab: boolean): void => (id === sessionPage ? onSession() : onOpen(id, newTab));
+  const hoverOf = (cell: PageCell): string => [cell.hover ?? cell.title, ...(pageKeys[cell.id] === undefined ? [] : keysOf(pageKeys[cell.id] ?? '').slice(0, 1))].join(' · ');
   return (
-    <div ref={box} style={{ minHeight }} className="page-room">
-      <div data-testid="page-buttons" className="page-buttons" style={{ '--page-columns': columns } as CSSProperties}>
+    <div ref={box} data-testid="page-buttons" className="flex">
+      {shown.map((cell) => (
+        <PageButton key={cell.id} cell={cell} hover={hoverOf(cell)} current={cell.id === current} onOpen={go} />
+      ))}
+      {more.length > 0 && (
         <button
           type="button"
-          title={open === null ? 'Session' : 'Back to the Session of this Tab'}
-          aria-current={open === null ? 'page' : undefined}
-          onClick={() => {
-            if (open !== null) onSession();
+          aria-label="More pages"
+          data-hover={menu === null ? 'More pages' : ''}
+          aria-haspopup="menu"
+          aria-expanded={menu !== null}
+          aria-current={more.some((cell) => cell.id === current) ? 'page' : undefined}
+          onMouseDown={(event) => {
+            if (menu !== null) event.stopPropagation();
           }}
-          className={`btn overflow-clip px-1 ${open === null ? 'edge' : 'btn-plain border-line'}`}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu(menu === null ? { x: rect.left, y: rect.bottom + 4 } : null);
+          }}
+          className={`page-button ${more.some((cell) => cell.id === current) ? 'edge' : ''}`}
         >
-          <span className="min-w-0 truncate text-[11.5px]">Session</span>
+          <Icon name="dots" className="size-4" />
         </button>
-        {pages.map((page) => (
-          <PageButton key={page.id} page={page} current={page.id === open} onOpen={onOpen} />
-        ))}
-        {showsKind('devices-refresh') && (
-          <button
-            type="button"
-            aria-label="Devices"
-            title="Devices"
-            aria-current={open === devicesPage ? 'page' : undefined}
-            className={`btn page-icon px-0 ${open === devicesPage ? 'edge' : 'btn-plain border-line'}`}
-            {...pageClick(onOpen, devicesPage, open === devicesPage)}
-          >
-            <DevicesGlyph />
-          </button>
-        )}
-        {showsKind('settings-change') && (
-          <button
-            type="button"
-            aria-label="Settings"
-            title="Settings"
-            aria-current={open === settingsPage ? 'page' : undefined}
-            className={`btn page-icon px-0 ${open === settingsPage ? 'edge' : 'btn-plain border-line'}`}
-            {...pageClick(onOpen, settingsPage, open === settingsPage)}
-          >
-            <Icon name="gear" />
-          </button>
-        )}
-      </div>
+      )}
+      {menu !== null && (
+        <SessionMenu
+          label="More pages"
+          at={menu}
+          onClose={() => setMenu(null)}
+          groups={[
+            more.map((cell) => ({
+              id: cell.id,
+              label: cell.title,
+              ...(cell.id === current ? { checked: true } : {}),
+              ...(pageKeys[cell.id] === undefined ? {} : { hint: pageKeys[cell.id] ?? '' }),
+              run: ({ ctrlKey }) => {
+                go(cell.id, ctrlKey);
+                return null;
+              },
+            })),
+          ]}
+        />
+      )}
     </div>
   );
 }
@@ -798,12 +910,12 @@ export function ExtensionSection({ section }: { section: Extensions['settingsSec
   );
 }
 
-export function ExtensionPage({ extensions, id, state, setState, onBack, notices }: { extensions: Extensions; id: string; state: unknown; setState(state: unknown): void; onBack(): void; notices?: ReactNode }) {
+export function ExtensionPage({ extensions, id, place, state, setState, onBack, notices }: { extensions: Extensions; id: string; place?: string; state: unknown; setState(state: unknown): void; onBack(): void; notices?: ReactNode }) {
   const [local, change] = useSyncedState(state, setState);
   const page = extensions.pages.find((item) => item.id === id);
   if (page === undefined) return null;
   return (
-    <PagePart key={page.id} section={pageSection(page.id)} onBack={onBack}>
+    <PagePart key={page.id} section={pageSection(page.id)} place={place} onBack={onBack}>
       <Boundary fallback={(error) => <ExtensionError extension={page.extension} error={error} />}>
         {page.keyContext === undefined ? (
           <page.component state={local} setState={change} />
@@ -813,7 +925,7 @@ export function ExtensionPage({ extensions, id, state, setState, onBack, notices
           </ContextPart>
         )}
       </Boundary>
-      {notices !== undefined && <div data-testid="page-notices" className="pointer-events-none fixed right-6 bottom-28 z-40 flex max-w-[60vw] justify-end [&>*]:pointer-events-auto [&_[role=note]]:shadow-(--shadow-float)">{notices}</div>}
+      {notices !== undefined && <div data-testid="page-notices" data-page={page.id} className="pointer-events-none fixed right-6 bottom-28 z-40 flex max-w-[60vw] justify-end [&>*]:pointer-events-auto [&_[role=note]]:shadow-(--shadow-float)">{notices}</div>}
     </PagePart>
   );
 }
@@ -822,7 +934,9 @@ const sameIds = (one: readonly string[], two: readonly string[]): boolean => one
 
 type At = { x: number; y: number };
 
-type MenuItem = { id: string; label: string; off?: string; checked?: boolean; items?: MenuItem[]; run(): void };
+const offOf = (off: string | undefined): { off?: string } => (off === undefined ? {} : { off });
+
+type MenuItem = { id: string; label: string; off?: string; checked?: boolean; toggle?: boolean; items?: MenuItem[]; panel?: ReactNode; run(): void };
 
 const fromEntry = (entry: MenuEntry): MenuItem => ({
   id: entry.id,
@@ -833,12 +947,14 @@ const fromEntry = (entry: MenuEntry): MenuItem => ({
   run: () => void entry.run?.(),
 });
 
-const menuItemOf = (item: MenuItem): SessionMenuItem => ({
+const menuItemOf = (item: MenuItem): ShownItem => ({
   id: item.id,
   label: item.label,
   ...(item.off === undefined ? {} : { off: item.off }),
+  ...(item.toggle === true ? { toggle: true } : {}),
   ...(item.checked === undefined ? {} : { checked: item.checked }),
   ...(item.items === undefined ? {} : { items: item.items.map(menuItemOf) }),
+  ...(item.panel === undefined ? {} : { panel: item.panel }),
   run: () => {
     item.run();
     return null;
@@ -846,13 +962,36 @@ const menuItemOf = (item: MenuItem): SessionMenuItem => ({
 });
 
 function useModuleMenu() {
-  const [menu, setMenu] = useState<{ at: At; label: string; groups: MenuItem[][] } | null>(null);
+  const [menu, setMenu] = useState<{ at: At; label: string; title?: string; groups: MenuItem[][] } | null>(null);
   const close = useCallback(() => setMenu(null), []);
-  const shown = menu === null ? null : <SessionMenu label={menu.label} at={menu.at} onClose={close} groups={menu.groups.filter((group) => group.length > 0).map((group) => group.map(menuItemOf))} />;
+  const shown = menu === null ? null : <SessionMenu label={menu.label} {...(menu.title === undefined ? {} : { title: menu.title })} at={menu.at} onClose={close} groups={menu.groups.filter((group) => group.length > 0).map((group) => group.map(menuItemOf))} />;
   return {
-    open: (at: At, items: MenuItem[], label = 'Module menu', before: MenuItem[][] = []) => setMenu({ at, label, groups: [...before, items] }),
+    open: (at: At, items: MenuItem[], label = 'Module menu', before: MenuItem[][] = [], title?: string) => setMenu({ at, label, ...(title === undefined ? {} : { title }), groups: [...before, items] }),
+    openFor: menu?.title,
     menu: shown,
   };
+}
+
+function ModuleMenuButton({ title, shown, onOpen }: { title: string; shown: boolean; onOpen(at: At): void }) {
+  const closes = useRef(false);
+  return (
+    <button
+      type="button"
+      aria-label={`${title} menu`}
+      title={`${title} menu`}
+      aria-haspopup="menu"
+      aria-expanded={shown}
+      onPointerDown={() => (closes.current = shown)}
+      onClick={(event) => {
+        if (closes.current) return void (closes.current = false);
+        const box = event.currentTarget.getBoundingClientRect();
+        onOpen({ x: box.left, y: box.bottom + 2 });
+      }}
+      className="module-more"
+    >
+      <Icon name="dots" className="size-3.5" />
+    </button>
+  );
 }
 
 const optionDefault = (option: ModuleOption): string | undefined => option.default ?? (option.multi === true ? option.values.map((value) => value.id).join(',') : option.values[0]?.id);
@@ -1040,6 +1179,72 @@ function statusPlace(grid: HTMLElement | null, layout: readonly string[], module
   return best;
 }
 
+type LowLine = { open: boolean; onOpen(open: boolean): void; onKeepRows(): void };
+
+export type StatusPart = { id: string; title: string; size: ModuleSize; body: ReactNode; onMenu: ReturnType<typeof onMenu> };
+
+export type StatusFace = { low: boolean; show(parts: StatusPart[]): ReactNode };
+
+const everywhereShare = 0.45;
+const wideShare = 0.4;
+const tightClass = 'status-low-tight';
+const backToWide = 40;
+
+function LowRow({ shape, opening, begins, ofSession, everywhere }: { shape: string; opening: boolean; begins: boolean; ofSession: ReactNode; everywhere: ReactNode }) {
+  const [gaps, setGaps] = useState(true);
+  const row = useRef<HTMLDivElement>(null);
+  const start = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const lookForGaps = (): void => setGaps(start.current?.querySelector('[data-none]') != null);
+  useLayoutEffect(lookForGaps);
+  useLayoutEffect(() => {
+    const element = row.current;
+    const own = start.current;
+    const group = end.current;
+    if (element === null || own === null || group === null || typeof ResizeObserver === 'undefined') return;
+    const items = [...element.querySelectorAll<HTMLElement>('.slot')];
+    const fixed = items.filter((item) => item.parentElement === group);
+    const toWide = (part: HTMLElement): number => {
+      const spare = part.classList.contains(tightClass) ? backToWide : 0;
+      part.classList.remove(tightClass);
+      return spare;
+    };
+    const mark = (): void => {
+      const spare = toWide(group);
+      const needed = fixed.reduce((sum, item) => sum + item.offsetWidth + 1, spare);
+      group.classList.toggle(tightClass, needed > element.clientWidth * wideShare);
+      const most = element.clientWidth * everywhereShare;
+      let width = 0;
+      for (const item of fixed) {
+        const next = width + item.offsetWidth + 1;
+        if (next > most) break;
+        width = next;
+      }
+      group.style.width = `${width}px`;
+      own.style.paddingRight = `${toWide(own)}px`;
+      const wide = items.every((item) => item.parentElement === group || item.offsetTop <= 4);
+      own.style.paddingRight = '';
+      own.classList.toggle(tightClass, !wide);
+      for (const item of items) item.inert = item.offsetTop > 4;
+      lookForGaps();
+    };
+    const observer = new ResizeObserver(mark);
+    for (const item of [element, ...items]) observer.observe(item);
+    mark();
+    return () => observer.disconnect();
+  }, [shape]);
+  return (
+    <div ref={row} className="status-low-row">
+      <div ref={start} className="status-low-group flex-1" style={{ visibility: opening || (begins && gaps) ? 'hidden' : undefined }}>
+        {ofSession}
+      </div>
+      <div ref={end} className="status-low-group flex-none justify-end">
+        {everywhere}
+      </div>
+    </div>
+  );
+}
+
 export function StatusLine({
   extensions,
   layout: saved,
@@ -1051,6 +1256,8 @@ export function StatusLine({
   onSizes,
   rows: savedRows = 2,
   onRows,
+  low,
+  face,
 }: {
   extensions: Extensions;
   layout: string[];
@@ -1062,8 +1269,11 @@ export function StatusLine({
   onSizes?(next: Record<string, ModuleSizeName>): void;
   rows?: number;
   onRows?(next: number): void;
+  low?: LowLine;
+  face?: StatusFace;
 }) {
-  const { shown, user, keyOf, still } = useShownSession(extensions.link, sessionId);
+  const go = use(PanelGoContext);
+  const { shown, opening, begins, user, keyOf, still } = useShownSession(extensions.link, sessionId);
   const [stored, setLayout] = useSyncedState(saved, onLayout ?? noChange);
   const [sizes, setSizes] = useSyncedState<Sizes>(savedSizes, onSizes ?? noChange);
   const [rows, setRows] = useSyncedState(savedRows, onRows ?? noChange);
@@ -1112,7 +1322,7 @@ export function StatusLine({
         return option.values.map((value) => {
           const checked = on.includes(value.id);
           const next = option.values.filter((item) => (item.id === value.id ? !checked : on.includes(item.id))).map((item) => item.id);
-          return { id: `option-${option.id}-${value.id}`, label: value.title, checked, ...(next.length === 0 ? { off: 'At least one value stays on' } : {}), run: () => choose(module, option.id, next.join(',')) };
+          return { id: `option-${option.id}-${value.id}`, label: value.title, toggle: true, checked, ...(next.length === 0 ? { off: 'At least one value stays on' } : {}), run: () => choose(module, option.id, next.join(',')) };
         });
       });
   };
@@ -1147,6 +1357,55 @@ export function StatusLine({
     const shown = sizes[module.id] ?? defaultSizeOf(module);
     return moduleSizes.map((size) => ({ id: `size-${size}`, label: size === defaultSizeOf(module) ? `${sizeLabels[size]} (default)` : sizeLabels[size], checked: size === shown, run: () => resize(module, size) }));
   };
+  const bodyOf = (module: StatusModule, size: ModuleSize): ReactNode => (
+    <Shift session={shown} still={still(module.id)} moves={false}>
+      <DataUse value={user(module.id)}>
+        <Boundary key={keyOf(module.id)} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} oneLine onRetry={retry} />}>
+          <module.component sessionId={shown} options={optionsOf(module, options[module.id])} size={size} />
+        </Boundary>
+      </DataUse>
+    </Shift>
+  );
+  const arrangeItems = (id: string): MenuItem[] => (go === null ? [] : [{ id: 'arrange', label: 'Arrange…', run: () => go.arrange(id) }]);
+  if (face !== undefined) {
+    const parts = layout.flatMap((id): StatusPart[] => {
+      const module = extensions.modules.find((item) => item.place === 'status-line' && item.id === id);
+      if (module === undefined) return [];
+      const size = sizeOf(sizes[id] ?? defaultSizeOf(module));
+      const open = (point: At): void => menu.open(point, [...arrangeItems(id), { id: 'hide', label: 'Hide', run: () => setLayout(layout.filter((item) => item !== id)) }], 'Module menu', [optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry)], module.title);
+      return [{ id, title: module.title, size, body: bodyOf(module, face.low ? { width: 1, height: 1, low: true } : size), onMenu: onMenu(open) }];
+    });
+    return (
+      <>
+        {face.show(parts)}
+        {menu.menu}
+      </>
+    );
+  }
+  if (low !== undefined) {
+    const lineItems = (id: string): MenuItem[] => [
+      { id: 'all', label: low.open ? 'Hide all rows' : 'Show all rows', run: () => low.onOpen(!low.open) },
+      { id: 'keep', label: 'Always show all rows', run: low.onKeepRows },
+      ...arrangeItems(id),
+    ];
+    const cells = (everywhere: boolean): ReactNode =>
+      placed
+        .filter(({ module }) => (module.everywhere === true) === everywhere)
+        .map(({ module }) => (
+          <section key={module.id} aria-label={module.title} data-module={module.id} data-hover={module.title} className="slot" onContextMenu={editable ? onMenu((point) => menu.open(point, lineItems(module.id), 'Module menu', [[...optionItems(module), ...toggleItems(module)]])) : undefined}>
+            {bodyOf(module, { width: 1, height: 1, low: true })}
+          </section>
+        ));
+    return (
+      <>
+        <LowRow shape={placed.map((item) => item.module.id).join(' ')} opening={opening} begins={begins} ofSession={cells(false)} everywhere={cells(true)} />
+        <button type="button" aria-label={low.open ? 'Hide all rows of the status line' : 'Show all rows of the status line'} title={low.open ? 'Hide all rows' : 'Show all rows'} aria-expanded={low.open} onClick={() => low.onOpen(!low.open)} className="status-low-all">
+          <Icon name="down" className={`size-3.5 ${low.open ? '' : 'rotate-180'}`} />
+        </button>
+        {menu.menu}
+      </>
+    );
+  }
   return (
     <>
       {placed.map(({ module, at, span, height }) => (
@@ -1164,15 +1423,9 @@ export function StatusLine({
           className="slot relative"
           style={gridOf(view.placed.find((item) => item.module === module)?.at ?? at, span, height)}
           {...(editable ? grip(module.id) : {})}
-          onContextMenu={editable ? onMenu((point) => menu.open(point, [{ id: 'remove', label: 'Remove', run: () => setLayout(layout.filter((item) => item !== module.id)) }], 'Module menu', [optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry), sizeItems(module), rowItems(Math.floor(at / statusColumns))])) : undefined}
+          onContextMenu={editable ? onMenu((point) => menu.open(point, [{ id: 'remove', label: 'Remove', run: () => setLayout(layout.filter((item) => item !== module.id)) }], 'Module menu', [optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry), sizeItems(module), rowItems(Math.floor(at / statusColumns)), arrangeItems(module.id)])) : undefined}
         >
-          <Shift session={shown} still={still(module.id)}>
-            <DataUse value={user(module.id)}>
-              <Boundary key={keyOf(module.id)} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} oneLine onRetry={retry} />}>
-                <module.component sessionId={shown} options={optionsOf(module, options[module.id])} size={{ width: span, height }} />
-              </Boundary>
-            </DataUse>
-          </Shift>
+          {bodyOf(module, { width: span, height })}
         </section>
       ))}
       {slot !== undefined && <div aria-hidden="true" data-testid="drag-slot" data-target={drag?.place != null && !sameIds(drag.place, layout) ? '' : undefined} className="drag-slot" style={gridOf(slot.at, slot.span, slot.height)} />}
@@ -1230,6 +1483,9 @@ export function railColumnCount(extensions: Extensions, tree: RailNode | null): 
   return widthCount(tree, (id) => found.has(id));
 }
 
+let lastFrameWidth: number | null = null;
+let lastFocusAt = 0;
+
 export function RailPlace({
   extensions,
   tree: savedTree,
@@ -1256,7 +1512,7 @@ export function RailPlace({
   const [heights, setHeights] = useSyncedState<Readonly<Record<string, number>>>(savedHeights, onHeights ?? noChange);
   const [resized, setResized] = useState<RailNode | null>(null);
   const [sizes, setSizes] = useState<Record<string, number>>({});
-  const [frameWidth, setFrameWidth] = useState<number | null>(null);
+  const [frameWidth, setFrameWidth] = useState(lastFrameWidth);
   const [dragHeight, setDragHeight] = useState<{ id: string; height: number } | null>(null);
   const [, remeasure] = useReducer((count: number) => count + 1, 0);
   const frame = useRef<HTMLDivElement | null>(null);
@@ -1264,7 +1520,10 @@ export function RailPlace({
   const rows = useRef(new Map<string, HTMLElement>());
   const hold = useRailHold(sections, railSession, late, (id) => !still(id));
   const menu = useModuleMenu();
+  const pcs = usePcs();
   const factor = usePanelFactor();
+  const phone = usePhone();
+  const go = use(PanelGoContext);
   const editable = onTree !== undefined;
   const found = railElements(extensions);
   const shows = (id: string): boolean => found.has(id);
@@ -1331,10 +1590,10 @@ export function RailPlace({
     const into = (id: string) => () => change(appendLeaf(tree, id, path));
     menu.open({ x: event.clientX, y: event.clientY }, removedParts.map((part) => ({ id: part.id, label: part.title, run: into(part.id) })), 'Add module', [removed.map((module) => ({ id: module.id, label: module.title, run: into(module.id) }))]);
   };
-  const columnItems = (path: number[]): MenuItem[] => {
+  const columnItems = (path: number[], id?: string): MenuItem[] => {
     const rest = [...removed, ...removedParts];
     return [
-      barMenu(barAt(tree, path), (bar) => tree !== null && change(setBar(tree, path, bar)), count > 1 ? 'Scroll bar of this column' : 'Scroll bar'),
+      ...(phone ? [] : [barMenu(barAt(tree, path), (bar) => tree !== null && change(setBar(tree, path, bar)), count > 1 ? 'Scroll bar of this column' : 'Scroll bar')]),
       {
         id: 'add',
         label: 'Add module',
@@ -1342,16 +1601,21 @@ export function RailPlace({
         items: rest.map((item) => ({ id: `add-${item.id}`, label: item.title, run: () => change(appendLeaf(tree, item.id, path)) })),
         run: noChange,
       },
+      ...(go === null ? [] : [{ id: 'arrange', label: 'Arrange…', run: () => go.arrange(id) }]),
     ];
   };
-  const itemMenu = (id: string, own: MenuItem[]) => onMenu((at) => menu.open(at, [{ id: 'remove', label: 'Remove', run: () => change(removeLeaf(tree, id)) }], 'Module menu', [own, columnItems(columnPathOf(tree, id) ?? [])]));
+  const itemMenu =
+    (id: string, title: string, own: () => MenuItem[][]) =>
+    (at: At): void =>
+      menu.open(at, [{ id: 'remove', label: 'Remove', run: () => change(removeLeaf(tree, id)) }], 'Module menu', [...own(), columnItems(columnPathOf(tree, id) ?? [], id)], title);
   const shape = JSON.stringify(tree);
   useFlip(frame, shape);
   useLayoutEffect(() => {
     const element = frame.current;
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const measure = (): void => {
-      setFrameWidth(element.getBoundingClientRect().width);
+      lastFrameWidth = element.getBoundingClientRect().width;
+      setFrameWidth(lastFrameWidth);
       setSizes(Object.fromEntries([...element.querySelectorAll<HTMLElement>('[data-rail-column]')].map((column) => [column.dataset.railColumn ?? '', column.getBoundingClientRect().width])));
     };
     const observer = new ResizeObserver(measure);
@@ -1361,13 +1625,34 @@ export function RailPlace({
     return () => observer.disconnect();
   }, [shape]);
   useEffect(() => {
-    if (focus !== null) sections.current.get(focus.id)?.scrollIntoView?.({ block: 'nearest' });
-  }, [focus]);
-  const modules = leavesOf(tree).flatMap((id) => found.get(id)?.module ?? []);
+    const section = focus === null || focus.at <= lastFocusAt ? undefined : sections.current.get(focus.id);
+    if (focus === null || section === undefined) return;
+    lastFocusAt = focus.at;
+    section.scrollIntoView?.({ block: phone ? 'start' : 'nearest' });
+  }, [focus, shape]);
+  const foldable = leavesOf(tree).filter(shows);
+  const allFolded = foldable.every((id) => collapsed.includes(id));
   const toggle = (id: string, all: boolean): void => {
-    if (all) onCollapsed(modules.every((item) => collapsed.includes(item.id)) ? [] : modules.map((item) => item.id));
+    if (all) onCollapsed(allFolded ? [] : foldable);
     else onCollapsed(collapsed.includes(id) ? collapsed.filter((item) => item !== id) : [...collapsed, id]);
   };
+  const foldItems = (id: string, open: boolean): MenuItem[] => [
+    { id: 'fold', label: open ? 'Fold' : 'Unfold', run: () => toggle(id, false) },
+    { id: 'fold-all', label: allFolded ? 'Unfold all Modules' : 'Fold all Modules', run: () => toggle(id, true) },
+  ];
+  const headOf = (id: string, title: string, open: boolean, onOpen: (at: At) => void, value: ReactNode, badge: ReactNode = null) => (
+    <div className="module-bar flex items-center gap-1.5">
+      <button type="button" aria-expanded={open} onClick={(event) => toggle(id, event.altKey)} className="module-head flex min-w-0 flex-1 items-center gap-2 text-left select-none" {...(editable ? grip(id) : {})}>
+        <h2 className="type-module-title flex min-w-0 flex-1 items-center gap-1.5 text-muted">
+          <span className="truncate">{title}</span>
+          {badge}
+          <Icon name={open ? 'down' : 'right'} className={`size-3 flex-none ${open ? 'fold-hint' : ''}`} />
+        </h2>
+        {value}
+      </button>
+      {editable && <ModuleMenuButton title={title} shown={menu.openFor === title} onOpen={onOpen} />}
+    </div>
+  );
   const keep = (id: string) => (element: HTMLElement | null) => {
     if (element === null) sections.current.delete(id);
     else sections.current.set(id, element);
@@ -1377,13 +1662,23 @@ export function RailPlace({
     else rows.current.set(key, element);
   };
   const dimmed = (id: string) => (drag?.id === id ? { opacity: 0.4 } : undefined);
-  const noSession = railSession === null ? '' : undefined;
+  const pcItems = (choice: PcChoice | undefined): MenuItem[] => (choice === undefined || pcs.length < 2 ? [] : [{ id: 'pcs', label: 'Devices', ...offOf(choice.off?.()), panel: <PcChoiceRows choice={choice} />, run: noChange }]);
+  const badgeOf = (choice: PcChoice | undefined, ofPc: boolean): ReactNode => (choice !== undefined && pcs.length > 1 ? <PcChoiceIcons choice={choice} /> : ofPc && <HomeBadge />);
   const element = (item: RailElement) => {
     if (item.part !== undefined) {
       const part = item.part;
-      const room = part.height;
+      const open = !collapsed.includes(part.id);
+      const room = open ? part.height : undefined;
+      const openMenu = itemMenu(part.id, part.title, () => [
+        pcItems(part.pcs),
+        (part.menu?.({ sessionId: railSession }) ?? []).map(fromEntry),
+        [
+          ...foldItems(part.id, open),
+          ...(room === undefined || phone ? [] : [{ id: 'reset-height', label: 'Reset the height', ...(heights[part.id] === undefined ? { off: 'It has its standard height' } : {}), run: () => setHeights(Object.fromEntries(Object.entries(heights).filter(([other]) => other !== part.id))) }]),
+        ],
+      ]);
       const fit = (height: number): number => (room === undefined ? height : Math.min(room.max, Math.max(room.min, height)));
-      const chosen = dragHeight?.id === part.id ? dragHeight.height : (heights[part.id] ?? room?.initial);
+      const chosen = phone ? room?.initial : dragHeight?.id === part.id ? dragHeight.height : (heights[part.id] ?? room?.initial);
       const body = (
         <SightOf element={() => sections.current.get(part.id)}>
           <part.component sessionId={railSession} />
@@ -1396,23 +1691,36 @@ export function RailPlace({
           aria-label={part.title}
           data-rail-part={part.id}
           data-drag-item={part.id}
-          data-no-session={noSession}
           className="pane relative flex flex-none flex-col gap-2 p-3"
-          style={{ ...(chosen === undefined ? { minHeight: hold(part.id) } : { height: fit(chosen) }), ...dimmed(part.id) }}
-          onContextMenu={editable ? itemMenu(part.id, room === undefined ? [] : [{ id: 'reset-height', label: 'Reset the height', ...(heights[part.id] === undefined ? { off: 'It has its standard height' } : {}), run: () => setHeights(Object.fromEntries(Object.entries(heights).filter(([other]) => other !== part.id))) }]) : undefined}
+          data-folded={open ? undefined : ''}
+          style={{ ...(!open ? {} : chosen === undefined ? { minHeight: hold(part.id) } : { height: fit(chosen) }), ...dimmed(part.id) }}
+          onContextMenu={editable ? onMenu(openMenu) : undefined}
         >
           <Shift session={railSession} still={still(part.id)}>
-            <h2 className="type-module-title text-muted select-none" {...(editable ? grip(part.id) : {})}>
-              {part.title}
-            </h2>
             <DataUse value={user(part.id)}>
-              <Boundary key={keyOf(part.id)} fallback={(error, retry) => <ExtensionError extension={part.extension} error={error} onRetry={retry} />}>
-                {room === undefined ? body : <div className="mr-[calc(-1*min(12px,var(--bar-room,12px)))] flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">{body}</div>}
-              </Boundary>
+              {headOf(
+                part.id,
+                part.title,
+                open,
+                openMenu,
+                part.header !== undefined && (
+                  <Boundary key={keyOf(part.id)} fallback={() => null}>
+                    <SightOf element={() => sections.current.get(part.id)}>
+                      <part.header sessionId={railSession} open={open} />
+                    </SightOf>
+                  </Boundary>
+                ),
+                badgeOf(part.pcs, part.pcs !== undefined),
+              )}
+              {open && (
+                <Boundary key={keyOf(part.id)} fallback={(error, retry) => <ExtensionError extension={part.extension} error={error} onRetry={retry} />}>
+                  {room === undefined ? body : <div className="mr-[calc(-1*min(12px,var(--bar-room,12px)))] flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">{body}</div>}
+                </Boundary>
+              )}
             </DataUse>
           </Shift>
-          {room !== undefined && (
-            <div className="absolute inset-x-0 bottom-0 h-1.5" onPointerEnter={remeasure} onFocus={remeasure}>
+          {room !== undefined && !phone && (
+            <div className="module-edge absolute inset-x-0 bottom-0 h-1.5" onPointerEnter={remeasure} onFocus={remeasure}>
               <ResizeEdge
                 label={`Height of ${part.title}`}
                 side="bottom"
@@ -1429,40 +1737,36 @@ export function RailPlace({
     }
     const module = item.module;
     const open = !collapsed.includes(module.id);
+    const openMenu = itemMenu(module.id, module.title, () => [pcItems(module.pcs), (module.menu?.({ sessionId: railSession }) ?? []).map(fromEntry), foldItems(module.id, open)]);
     return (
       <section
         key={module.id}
         ref={keep(module.id)}
         aria-label={module.title}
         data-module={module.id}
+        data-of-pc={module.ofPc === true ? '' : undefined}
         data-drag-item={module.id}
-        data-no-session={noSession}
         className="pane relative flex flex-none flex-col gap-2 p-3"
         data-folded={open ? undefined : ''}
         style={{ ...(open ? { minHeight: hold(module.id) } : {}), ...dimmed(module.id) }}
-        onContextMenu={
-          editable
-            ? itemMenu(module.id, [
-                { id: 'fold', label: open ? 'Fold' : 'Unfold', run: () => toggle(module.id, false) },
-                { id: 'fold-all', label: modules.every((other) => collapsed.includes(other.id)) ? 'Unfold all Modules' : 'Fold all Modules', run: () => toggle(module.id, true) },
-              ])
-            : undefined
-        }
+        onContextMenu={editable ? onMenu(openMenu) : undefined}
       >
         <Shift session={railSession} still={still(module.id)}>
           <DataUse value={user(module.id)}>
-            <button type="button" aria-expanded={open} onClick={(event) => toggle(module.id, event.altKey)} className="module-head flex w-full items-center gap-2 text-left select-none" {...(editable ? grip(module.id) : {})}>
-              <h2 className="type-module-title flex min-w-0 flex-1 items-center gap-1.5 text-muted">
-                <span className="truncate">{module.title}</span>
-                {module.ofPc === true && <HomeBadge />}
-                <Icon name={open ? 'down' : 'right'} className={`size-3 flex-none ${open ? 'fold-hint' : ''}`} />
-              </h2>
-              {module.header !== undefined && (
+            {headOf(
+              module.id,
+              module.title,
+              open,
+              openMenu,
+              module.header !== undefined && (
                 <Boundary key={keyOf(module.id)} fallback={() => null}>
-                  <module.header sessionId={railSession} open={open} />
+                  <SightOf element={() => sections.current.get(module.id)}>
+                    <module.header sessionId={railSession} open={open} />
+                  </SightOf>
                 </Boundary>
-              )}
-            </button>
+              ),
+              badgeOf(module.pcs, module.ofPc === true),
+            )}
             {open && (
               <Boundary key={keyOf(module.id)} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} onRetry={retry} />}>
                 <SightOf element={() => sections.current.get(module.id)}>
@@ -1491,9 +1795,8 @@ export function RailPlace({
     [railKeys],
   );
   const adds = removed.length + removedParts.length > 0;
-  const onePane = useLayoutMode() === 'one';
   const anyShown = (node: RailNode): boolean => leavesOf(node).some(shows);
-  const stacked = count > 1 && frameWidth !== null && (onePane || frameWidth < count * railColumnMin * Math.max(1, factor) + (count - 1) * railColumnGap);
+  const stacked = count > 1 && frameWidth !== null && (phone || frameWidth < count * railColumnFit * Math.max(1, factor) + (count - 1) * railColumnGap);
   const addButton = (path: number[]) =>
     editable &&
     drag === null &&
@@ -1504,7 +1807,7 @@ export function RailPlace({
         </button>
       </div>
     );
-  const rowOf = (split: RailSplit, path: number[], bounded: boolean): ReactNode => {
+  const rowOf = (split: RailSplit, path: number[], bounded: boolean, atEdge = false): ReactNode => {
     const kids = split.items.flatMap((item, index) => (anyShown(item) ? [{ item, index, key: [...path, index].join('.') }] : []));
     return kids.map(({ item, index, key }, order) => {
       const left = kids[order - 1];
@@ -1523,15 +1826,15 @@ export function RailPlace({
               className="absolute inset-y-0 -left-2 z-10 w-1.5"
             />
           )}
-          {columnOf(item, [...path, index], bounded && !stacked)}
+          {columnOf(item, [...path, index], bounded && !stacked, atEdge && order === kids.length - 1)}
         </div>
       );
     });
   };
-  const columnOf = (node: RailNode, path: number[], bounded: boolean): ReactNode => {
+  const columnOf = (node: RailNode, path: number[], bounded: boolean, atEdge = false): ReactNode => {
     const items = isSplit(node) ? node.items.map((item, index) => ({ item, index, size: node.sizes[index] ?? null })) : [{ item: node, index: -1, size: null }];
     return (
-      <div data-bar={isSplit(node) ? node.bar : undefined} onContextMenu={editable ? onMenu((at) => menu.open(at, columnItems(path), 'Rail menu')) : undefined} className={`flex min-h-0 flex-1 flex-col gap-2 ${bounded ? 'overflow-y-auto [scrollbar-gutter:stable]' : ''}`}>
+      <div data-bar={isSplit(node) ? node.bar : undefined} onContextMenu={editable ? onMenu((at) => menu.open(at, columnItems(path), 'Rail menu')) : undefined} className={`flex min-h-0 flex-1 flex-col gap-2 ${bounded ? `overflow-y-auto [scrollbar-gutter:stable] ${atEdge ? 'bar-outside' : ''}` : ''}`}>
         {items.map(({ item, index, size }) => {
           if (!isSplit(item)) {
             const shown = found.get(item);
@@ -1567,7 +1870,7 @@ export function RailPlace({
             </div>
           );
         })}
-        {addButton(path)}
+        {!phone && !stacked && addButton(path)}
       </div>
     );
   };
@@ -1576,14 +1879,15 @@ export function RailPlace({
   const zones: RailSide[] = count < railColumnLimit ? ['left', 'right', 'top', 'bottom'] : ['top', 'bottom'];
   return (
     <>
-      <div ref={frameRef} data-testid="rail-columns" data-stacked={stacked ? '' : undefined} data-bar={barAt(tree, stacked ? (barColumns(tree)[0] ?? []) : [])} className={`relative flex min-h-0 flex-1 ${stacked ? 'flex-col overflow-y-auto [scrollbar-gutter:stable]' : 'overflow-clip'}`}>
+      <div ref={frameRef} data-testid="rail-columns" data-stacked={stacked ? '' : undefined} data-bar={barAt(tree, stacked ? (barColumns(tree)[0] ?? []) : [])} className={`relative flex min-h-0 flex-1 ${stacked ? `bar-outside flex-col ${phone ? '' : 'gap-2'} overflow-y-auto [scrollbar-gutter:stable]` : 'overflow-clip [overflow-clip-margin:10px]'}`}>
         {root !== null && isSplit(root) && root.dir === 'row' ? (
-          <div className={`flex min-w-0 ${stacked ? 'flex-none flex-col gap-2' : 'min-h-0 flex-1 gap-2.5'}`}>{rowOf(root, [], true)}</div>
+          <div className={`flex min-w-0 ${stacked ? 'flex-none flex-col gap-2' : 'min-h-0 flex-1 gap-2.5'}`}>{rowOf(root, [], true, true)}</div>
         ) : (
           <div data-rail-column="" className={`relative flex min-w-0 flex-col ${stacked ? 'flex-none' : 'min-h-0 flex-1'}`}>
-            {columnOf(root ?? emptyRail, [], !stacked)}
+            {columnOf(root ?? emptyRail, [], !stacked, true)}
           </div>
         )}
+        {(phone || stacked) && addButton(barColumns(tree).at(-1) ?? [])}
         {drag !== null && zones.map((side) => <div key={side} aria-hidden="true" data-drop-edge={side} data-target={preview !== null && 'edge' in preview.drop && preview.drop.edge === side ? '' : undefined} className="drop-edge" />)}
         {preview !== null && <div data-testid="drop-preview" data-zone={preview.zone} className="pointer-events-none absolute z-40 rounded-[3px] border border-acc bg-acc/15 motion-safe:transition-all motion-safe:duration-100" style={preview.rect} />}
       </div>
@@ -1604,7 +1908,14 @@ export function ModulePlace({ extensions, place, sessionId }: { extensions: Exte
             data-module={module.id}
             className="pane flex flex-col gap-2 p-3"
           >
-            <h2 className="type-module-title text-muted">{module.title}</h2>
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="type-module-title min-w-0 flex-1 truncate text-muted">{module.title}</h2>
+              {module.header !== undefined && (
+                <Boundary key={sessionId ?? ''} fallback={() => null}>
+                  <module.header sessionId={sessionId} />
+                </Boundary>
+              )}
+            </div>
             <Boundary key={sessionId ?? ''} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} onRetry={retry} />}>
               <module.component sessionId={sessionId} />
             </Boundary>
@@ -1643,14 +1954,19 @@ export function ChatHeaderItems({ extensions, sessionId }: { extensions: Extensi
   );
 }
 
+export function PanePlace({ width, fill }: { width: number | null; fill: boolean }) {
+  const limits = use(PaneLimitsContext);
+  return <div className={`pane min-h-0 ${fill ? 'min-w-0 flex-1' : 'flex-none'}`} style={fill ? undefined : { width: sizeIn(limits, width) }} />;
+}
+
 export function PaneFrame({
   pane,
   sessionId,
   state,
   width,
-  fill,
+  fill: filled,
   focus,
-  onChange,
+  onChange: onAsked,
   onLeave,
 }: {
   pane: Extensions['panes'][number];
@@ -1665,31 +1981,58 @@ export function PaneFrame({
   const frame = useRef<HTMLElement | null>(null);
   const [dragged, setDragged] = useState<number | null>(null);
   const bar = useScrollBar('pane');
-  const keys = useKeyPart('Diff pane', { 'pane.leave': (event) => (event.target instanceof Element && event.target.closest('[data-keeps-esc]') !== null ? false : onLeave()) });
+  const alone = use(PaneAloneContext);
+  const fill = filled || alone;
+  const onChange = useCallback((change: Parameters<typeof onAsked>[0]): void => onAsked(alone && change.fill === false ? { pane: null } : change), [alone, onAsked]);
+  const phone = usePhone();
+  const leaving = useRef(false);
+  const leave = (): void => {
+    if (!fill || phone) return onLeave();
+    leaving.current = true;
+    onChange({ fill: false });
+  };
+  const keys = useKeyPart('Diff pane', { 'pane.leave': (event) => (event.target instanceof Element && event.target.closest('[data-keeps-esc]') !== null ? false : leave()) });
+  const home = useRef(onLeave);
+  home.current = onLeave;
+  useEffect(() => {
+    if (!fill) return undefined;
+    return () => {
+      setTimeout(() => {
+        if (leaving.current || document.activeElement === document.body) home.current();
+        leaving.current = false;
+      }, 0);
+    };
+  }, [fill]);
   const setState = useCallback((next: unknown) => onChange({ state: next }), [onChange]);
   useEffect(() => {
     if (focus > 0) frame.current?.focus();
   }, [focus]);
-  const shownWidth = dragged ?? sizeIn(paneLimits, width);
+  const limits = use(PaneLimitsContext);
+  const shownWidth = dragged ?? sizeIn(limits, width);
   return (
-    <section
-      ref={(element) => {
-        frame.current = element;
-        return keys(element);
-      }}
-      tabIndex={-1}
-      aria-label={pane.title}
-      data-pane={pane.id}
-      style={fill ? undefined : { width: shownWidth }}
-      className={`pane relative flex min-h-0 flex-col outline-none ${fill ? 'flex-1' : 'flex-none'}`}
-    >
-      {!fill && <ResizeEdge label={`Width of the ${pane.title} pane`} side="left" size={shownWidth} limits={paneLimits} room={chatRoom} onDrag={setDragged} onSize={(next) => onChange({ width: next })} className="absolute inset-y-0 -left-2 w-1.5" />}
-      <Zoomed panel="pane" bar={bar} className="flex min-h-0 flex-1 flex-col">
-        <Boundary fallback={(error) => <ExtensionError extension={pane.extension} error={error} />}>
-          <pane.component sessionId={sessionId} state={state} setState={setState} fill={fill} onFill={(next) => onChange({ fill: next })} onClose={() => onChange({ pane: null })} />
-        </Boundary>
-      </Zoomed>
-    </section>
+    <div className={`relative flex min-h-0 ${fill ? 'min-w-0 flex-1' : 'flex-none'}`}>
+      {!fill && <ResizeEdge label={`Width of the ${pane.title} pane`} side="left" size={shownWidth} limits={limits} room={chatRoom} onDrag={setDragged} onSize={(next) => onChange({ width: next })} className="absolute inset-y-0 -left-2 w-1.5" />}
+      <section
+        ref={(element) => {
+          frame.current = element;
+          return keys(element);
+        }}
+        tabIndex={-1}
+        aria-label={pane.title}
+        data-pane={pane.id}
+        style={fill ? undefined : { width: shownWidth }}
+        className={`pane relative flex min-h-0 flex-col outline-none ${fill ? 'min-w-0 flex-1' : 'flex-none'}`}
+      >
+        <Zoomed panel="pane" bar={bar} section="pane" className="flex min-h-0 flex-1 flex-col">
+          <PhoneLayer>
+            <PhoneTitle title={pane.title} back={() => onChange({ pane: null })} />
+            <Boundary fallback={(error) => <ExtensionError extension={pane.extension} error={error} />}>
+              <pane.component sessionId={sessionId} state={state} setState={setState} fill={fill} onFill={(next) => onChange({ fill: next })} onClose={() => onChange({ pane: null })} />
+            </Boundary>
+          </PhoneLayer>
+        </Zoomed>
+      </section>
+    </div>
   );
 }
 

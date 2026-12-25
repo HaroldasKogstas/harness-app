@@ -29,6 +29,7 @@ import {
   writeCurrent,
   type BuildInfo,
 } from '@harness/protocol/builds';
+import { appIconFile } from '@harness/protocol/app-icons';
 import { changelogFile } from '@harness/protocol/changelog';
 import { loadConfig } from '@harness/protocol/config';
 import { keepPhoneApp } from './android.ts';
@@ -306,8 +307,8 @@ export function copyNodePty(target: string): void {
   fs.writeFileSync(agent, text.replace(fork, '[_this._innerPid.toString()], { windowsHide: true });'));
 }
 
-export function compileRecycleBin(file: string): void {
-  compileHelper(path.join(repo, 'server', 'src', 'recycle-bin.cs'), file);
+export function compileRecycleBin(file: string, icon?: string): void {
+  compileHelper(path.join(repo, 'server', 'src', 'recycle-bin.cs'), file, [], 'exe', icon);
 }
 
 function extensionFolders(): string[] {
@@ -352,13 +353,14 @@ export async function writeParts(dir: string): Promise<void> {
     plugins: [extensionList(folders, 'ui.tsx')],
     build: { outDir: path.join(dir, 'ui'), emptyOutDir: true },
   });
-  compileRecycleBin(recycleBinHelper(dir));
-  compileHelper(path.join(repo, 'server', 'src', 'registry', 'processes.cs'), processHelper(dir));
-  compileHelper(path.join(repo, 'server', 'src', 'folder-sizes.cs'), folderSizeHelper(dir));
-  compileHelper(path.join(repo, 'server', 'src', 'git', 'git-helper.cs'), gitHelper(dir));
-  compileHelper(path.join(repo, 'server', 'src', 'system-stats.cs'), systemStatsHelper(dir), ['System.Management.dll']);
-  compileHelper(path.join(repo, 'window', 'src', 'explorer-window.cs'), explorerHelper(dir), ['System.Windows.Forms.dll']);
-  compileHelper(path.join(repo, 'server', 'src', 'admin-helper.cs'), adminHelper(dir), adminHelperReferences, 'winexe');
+  const icon = path.join(dir, 'window', 'icons', appIconFile('harness'));
+  compileRecycleBin(recycleBinHelper(dir), icon);
+  compileHelper(path.join(repo, 'server', 'src', 'registry', 'processes.cs'), processHelper(dir), [], 'exe', icon);
+  compileHelper(path.join(repo, 'server', 'src', 'folder-sizes.cs'), folderSizeHelper(dir), [], 'exe', icon);
+  compileHelper(path.join(repo, 'server', 'src', 'git', 'git-helper.cs'), gitHelper(dir), [], 'exe', icon);
+  compileHelper(path.join(repo, 'server', 'src', 'system-stats.cs'), systemStatsHelper(dir), ['System.Management.dll'], 'exe', icon);
+  compileHelper(path.join(repo, 'window', 'src', 'explorer-window.cs'), explorerHelper(dir), ['System.Windows.Forms.dll'], 'exe', icon);
+  compileHelper(path.join(repo, 'server', 'src', 'admin-helper.cs'), adminHelper(dir), adminHelperReferences, 'winexe', icon);
 }
 
 function electronDist(): string {

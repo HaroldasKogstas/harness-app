@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ClientMessage } from '@harness/protocol';
+import { isOwnFile } from '@harness/protocol/incognito-folder';
 
 export const routePathFields: Record<string, string> = { '/attachment': 'path', '/chat-file': 'path', '/path-preview': 'path' };
 
@@ -115,6 +116,8 @@ export const extensionInnerFields: Record<string, Record<string, readonly string
   },
 };
 
+export const extensionTopActions: Record<string, readonly string[]> = { git: ['tree', 'history', 'submoduleRun'] };
+
 export const deniedNames: ReadonlySet<string> = new Set(['.ssh', '.gnupg', '.aws', '.git']);
 
 export const filesText = (homeName: string): string => `${homeName} shares only the files of its Projects.`;
@@ -141,6 +144,7 @@ const idForm = /^[A-Za-z0-9_-]{1,200}$/;
 export function pathsOf(message: ClientMessage): MessagePaths {
   if (message.type === 'ext-call') {
     const repos = own(extensionRepoFields, message.extension);
+    const top = own(extensionTopActions, message.extension)?.includes(message.action) === true;
     return {
       read: [
         ...valuesOf(message.input, own(own(extensionPathFields, message.extension) ?? {}, message.action) ?? []),
@@ -149,7 +153,7 @@ export function pathsOf(message: ClientMessage): MessagePaths {
       place: [],
       repos: repos === undefined ? [] : valuesOf(message.input, [...repos.every, ...(own(repos.actions, message.action) ?? [])]),
       urls: valuesOf(message.input, own(own(extensionUrlFields, message.extension) ?? {}, message.action) ?? []),
-      inner: valuesOf(message.input, own(own(extensionInnerFields, message.extension) ?? {}, message.action) ?? []),
+      inner: valuesOf(message.input, own(own(extensionInnerFields, message.extension) ?? {}, message.action) ?? []).filter((value) => value !== '' || !top),
     };
   }
   if (message.type === 'agent-call') return { read: [], place: valuesOf(message.input, ['folder', 'project', 'target']).filter((value) => /^[A-Za-z]:|[\\/]/.test(value.trim())), repos: [], urls: [], inner: [] };
@@ -167,6 +171,17 @@ export function pathsOfUrl(url: string): MessagePaths {
   const repo = own(routeRepoFields, parsed.pathname);
   const inner = own(routeInnerFields, parsed.pathname) ?? [];
   return { read: read === undefined ? [] : parsed.searchParams.getAll(read), place: [], repos: repo === undefined ? [] : parsed.searchParams.getAll(repo), urls: [], inner: inner.flatMap((name) => parsed.searchParams.getAll(name)) };
+}
+
+type NetworkPlaces = { home(text: string): string | null; peer(text: string): { device: string } | null; there(device: string, file: string): string | null };
+
+export function previewPaths(url: string, network: NetworkPlaces | undefined, viewer: string | null): MessagePaths {
+  const paths = pathsOfUrl(url);
+  const { pathname, searchParams } = new URL(url, 'http://127.0.0.1');
+  if (network === undefined || pathname !== '/path-preview') return paths;
+  const device = searchParams.get('device');
+  const asked = device === null ? paths.read : paths.read.map((file) => network.there(device, file) ?? '');
+  return { ...paths, read: asked.flatMap((file) => (viewer !== null && network.peer(file)?.device === viewer ? [] : [network.home(file) ?? file])) };
 }
 
 export function innerForm(text: string): boolean {
@@ -293,6 +308,7 @@ export function createPathRule(options: {
   async function allowed(text: string): Promise<boolean> {
     const form = pathForm(text);
     if (form === null || deniedName(form)) return false;
+    if (isOwnFile(options.dataDir, form)) return isOwnFile((await realForm(options.dataDir)) ?? options.dataDir, (await realOf(form, links)) ?? '');
     const reading = roots();
     let known = await reading;
     if (!known.lexical.some((root) => inside(root, form)) && listedNow().some((folder) => !known.listed.has(folder))) {

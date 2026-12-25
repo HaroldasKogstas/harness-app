@@ -47,7 +47,7 @@ test('a Session that the Claude app has open locks its Tab with a banner and Sen
     const tab = page.getByRole('tab').first();
     await expect(tab).toContainText('Made-up app work');
     const banner = page.getByTestId('elsewhere-banner');
-    await expect(banner).toContainText('Open in the Claude app · it runs a turn now.');
+    await expect(banner).toContainText('Open in the Claude app · it runs a Turn now.');
     await expect(tab.getByTestId('tab-lock')).toBeVisible();
 
     const box = page.getByRole('textbox', { name: 'Prompt' });

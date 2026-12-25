@@ -11,6 +11,7 @@
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
   <queries>
     <package android:name="com.tailscale.ipn"/>
@@ -27,7 +28,7 @@
       android:label="Harness"
       android:icon="@mipmap/ic_launcher"
       android:roundIcon="@mipmap/ic_launcher"
-      android:theme="@android:style/Theme.Material.NoActionBar"
+      android:theme="@style/Harness"
       android:allowBackup="false"
       android:dataExtractionRules="@xml/extraction"
       android:resizeableActivity="true">
@@ -37,8 +38,8 @@
         android:name=".MainActivity"
         android:exported="true"
         android:launchMode="singleTask"
-        android:windowSoftInputMode="adjustResize"
-        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation">
+        android:windowSoftInputMode="stateUnchanged|adjustResize"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|fontWeightAdjustment|colorMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
@@ -51,6 +52,12 @@
       </intent-filter>
     </activity>
     <receiver android:name=".InstallReceiver" android:exported="false"/>
+    <receiver android:name=".StartReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+      </intent-filter>
+    </receiver>
     <service android:name=".AlertService" android:exported="false" android:foregroundServiceType="dataSync"/>
   </application>
 </manifest>

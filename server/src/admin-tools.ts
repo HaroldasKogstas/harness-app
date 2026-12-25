@@ -1,10 +1,11 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk/core';
 import { z } from 'zod';
-import { offText, secondsText, type AdminMode, type RunInput } from './admin.ts';
+import { offText, type AdminMode, type RunInput } from './admin.ts';
 import type { HelperAnswer } from './admin-link.ts';
+import { runText, sameRunText } from './admin-text.ts';
 import type { AgentAnswer } from './agent-desk.ts';
 
-export type AwayRun = Omit<RunInput, 'cwd'> & { sessionId: string; cwd?: string };
+export type AwayRun = Omit<RunInput, 'cwd' | 'away'> & { sessionId: string; cwd?: string };
 
 export type AdminToolDeps = Pick<AdminMode, 'run' | 'ask'> & { folderOf(sessionId: string): string; away(input: AwayRun, caller: string, signal: AbortSignal | undefined): Promise<AgentAnswer | null> };
 
@@ -20,26 +21,6 @@ const signalOf = (extra: unknown): AbortSignal | undefined => {
   const signal = (extra as { signal?: unknown } | undefined)?.signal;
   return signal instanceof AbortSignal ? signal : undefined;
 };
-
-export function runText(answer: HelperAnswer, seconds: number): string {
-  if (typeof answer.error === 'string') return `The command did not run: ${answer.error}`;
-  const time = secondsText(Number(answer.ms));
-  const left = Number(answer.left) || 0;
-  const cut = answer.timedOut === true || answer.stopped === true;
-  const head =
-    answer.timedOut === true
-      ? `Stopped at the time limit of ${seconds} s, with each process that the command started.`
-      : answer.stopped === true
-        ? `Stopped after ${time}, with each process that the command started.`
-        : `Exit code ${String(answer.code)} (${time}).`;
-  const parts = [`${head}${left > 0 && !cut ? ` ${left === 1 ? 'A process that it started still runs' : `${left} processes that it started still run`}.` : ''}`];
-  const out = str(answer.out).trimEnd();
-  const err = str(answer.err).trimEnd();
-  if (out !== '') parts.push(`Output:\n${out}`);
-  if (err !== '') parts.push(`Errors:\n${err}`);
-  if (out === '' && err === '') parts.push('No output.');
-  return parts.join('\n\n');
-}
 
 export function promptsText(answer: HelperAnswer): string {
   if (typeof answer.error === 'string') return `The Harness did not read the screen: ${answer.error}`;
@@ -80,7 +61,7 @@ export function adminTools(deps: AdminToolDeps, caller: string) {
         const away = input.sessionId === undefined ? null : await deps.away({ ...run, sessionId: input.sessionId, ...(input.cwd === undefined ? {} : { cwd: input.cwd }) }, caller, signalOf(extra));
         if (away !== null) return reply(away.text, away.error);
         const answer = await deps.run(caller, { ...run, cwd: input.cwd ?? deps.folderOf(caller) }, signalOf(extra));
-        return answered(answer, (result) => runText(result, seconds));
+        return answered(answer, (result) => `${result.before === true ? `${sameRunText}\n\n` : ''}${runText(result, seconds)}`);
       },
       { searchHint: 'administrator rights, elevated, UAC, sudo' },
     ),

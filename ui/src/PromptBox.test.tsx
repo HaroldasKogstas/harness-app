@@ -2,8 +2,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import { draftText, type Draft } from '@harness/protocol/draft';
+import type { PathMoves } from '@harness/protocol/network-paths';
 import { KeyMap } from './keys.tsx';
 import { PromptBox, saveDrafts, type PromptBoxProps } from './PromptBox.tsx';
+import type { PathLink } from './usePathMoves.ts';
 
 afterEach(() => {
   cleanup();
@@ -38,6 +40,19 @@ test('starts with the saved Draft and takes the focus', () => {
 
   expect(box.textContent).toBe('Half a thought');
   expect(document.activeElement).toBe(box);
+});
+
+test('a saved Draft of only a line break shows the empty box and saves nothing, and a line break that you type stays', () => {
+  vi.useFakeTimers();
+  const { box, props } = renderBox({ draft: text('\n') });
+  vi.runAllTimers();
+
+  expect([box.textContent, box.querySelectorAll('br').length]).toEqual(['', 0]);
+  expect(props.onSave).not.toHaveBeenCalled();
+
+  typeInto(box, '\n');
+  act(() => void vi.runAllTimers());
+  expect(box.textContent).toBe('\n');
 });
 
 test('a Draft that loads late does not take the focus from a field that you type in', () => {
@@ -88,6 +103,17 @@ test('saves the Draft 0.5 s after the first key that it has not saved, also whil
   expect(vi.mocked(props.onSave).mock.calls.at(-1)?.[0]).toEqual({ parts: [], cursor: 0 });
 });
 
+test('while a card such as the Start command decides when the text goes out, each change of the box is saved at once', () => {
+  vi.useFakeTimers();
+  const { box, props, rerender } = renderBox({ draft: text('Fix the build') });
+  const saved = (): string[] => vi.mocked(props.onSave).mock.calls.map(([draft]) => draftText(draft.parts));
+
+  rerender({ saveSoon: true });
+  typeInto(box, 'Fix the build and the tests');
+  act(() => vi.advanceTimersByTime(1));
+  expect(saved()).toEqual(['Fix the build and the tests']);
+});
+
 test('a waiting Draft save goes out at once when the box unmounts, at pagehide, and at saveDrafts(), and a Draft from the engine server drops the save of the old text', () => {
   vi.useFakeTimers();
   const saved = (props: PromptBoxProps): string[] => vi.mocked(props.onSave).mock.calls.map(([draft]) => draftText(draft.parts));
@@ -123,6 +149,36 @@ test('Send changes to Stop while a Turn runs; Stop and Esc stop the Turn, Esc ne
   fireEvent.keyDown(box, { key: 'Escape', code: 'Escape' });
   expect(props.onStop).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('button', { name: 'Send' })).toBeDefined();
+});
+
+test('with the focus on a button of the box, Enter presses that button, Shift+Tab moves on, and Up and Ctrl+C leave the Draft', () => {
+  const onRowKey = vi.fn();
+  const { box, props } = renderBox({ draft: text('Fix the build'), onRowKey });
+  const button = screen.getByRole('button', { name: 'Send' });
+  button.focus();
+
+  for (const key of [{ code: 'Enter' }, { code: 'Tab', shiftKey: true }, { code: 'ArrowUp' }, { code: 'KeyC', ctrlKey: true }]) expect(fireEvent.keyDown(button, key)).toBe(true);
+  expect(props.onSend).not.toHaveBeenCalled();
+  expect(onRowKey).not.toHaveBeenCalled();
+  expect(box.textContent).toBe('Fix the build');
+
+  fireEvent.keyDown(box, { code: 'Tab', shiftKey: true });
+  expect(onRowKey).toHaveBeenCalledWith('nextMode');
+});
+
+test('a click on Send leaves the focus in the box', () => {
+  renderBox({ draft: text('Fix the build') });
+  expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Send' }))).toBe(false);
+});
+
+test('the second click of a double-click on Send does not stop the Turn: Stop takes the place of Send', () => {
+  const { props } = renderBox({ draft: text(''), running: true });
+  const stop = screen.getByRole('button', { name: 'Stop' });
+  expect(fireEvent.mouseDown(stop, { detail: 2 })).toBe(false);
+  fireEvent.click(stop, { detail: 2 });
+  expect(props.onStop).not.toHaveBeenCalled();
+  fireEvent.click(stop, { detail: 1 });
+  expect(props.onStop).toHaveBeenCalledTimes(1);
 });
 
 test('while a Turn runs, Send shows next to Stop when the box has text, and a click on it sends as Enter does', () => {
@@ -185,12 +241,14 @@ test('a `!` in an empty box and a CRLF line end in shell mode keep the attached 
   expect(vi.mocked(props.onSave).mock.calls.at(-1)?.[0].parts).toEqual([{ kind: 'text', text: '!ls\npwd' }, image]);
 });
 
-test('right after Esc stopped a Turn, the hint about Up shows on an empty box, Up calls the edit, and the hint goes when you type', () => {
+test('right after Esc stopped a Turn, the hint about Up shows on an empty box, Up or a click on the hint calls the edit, and the hint goes when you type', () => {
   const onUpToEdit = vi.fn();
   const { box } = renderBox({ upHint: true, onUpToEdit });
   expect(screen.getByTestId('up-hint').textContent).toBe('Press Up to edit your last Prompt');
   fireEvent.keyDown(box, { key: 'ArrowUp', code: 'ArrowUp' });
   expect(onUpToEdit).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTestId('up-hint'));
+  expect(onUpToEdit).toHaveBeenCalledTimes(2);
   typeInto(box, 'Something new');
   expect(screen.queryByTestId('up-hint')).toBeNull();
 });
@@ -302,4 +360,62 @@ test('the @ list waits for its files, the history search waits for its Prompts, 
   expect(await screen.findByText('Attaching the files…')).toBeTruthy();
   await act(async () => attached([]));
   expect(screen.queryByText('Attaching the files…')).toBeNull();
+});
+
+const local = 'C:\\work\\shot 1.png';
+const shared = '\\\\desk-pc\\work\\shot 1.png';
+
+test('a switch of the PC changes the paths of the text one time, keeps the caret, and an Enter during the change sends the new text after it', async () => {
+  let answer: (found: PathMoves) => void = () => {};
+  const switched = vi.fn(() => new Promise<PathMoves>((resolve) => void (answer = resolve)));
+  const desk: PathLink = { device: null, name: 'desk-pc', here: 'desk-pc', switched };
+  const laptop = (): PathLink => ({ ...desk, device: 'laptop-id', name: 'travel-laptop' });
+  const { box, props, rerender } = renderBox({ draft: text(`Look at "${local}" and fix it`), paths: desk });
+  rerender({ paths: laptop() });
+  await act(async () => {});
+  rerender({ paths: laptop() });
+  expect(switched.mock.calls).toEqual([[`Look at "${local}" and fix it`, desk]]);
+  fireEvent.keyDown(box, { key: 'Enter', code: 'Enter' });
+  expect(props.onSend).not.toHaveBeenCalled();
+  await act(async () => answer({ moves: [{ index: 9, path: local, to: shared }], stays: [] }));
+  expect(props.onSend).toHaveBeenCalledWith(text(`Look at "${shared}" and fix it`, 0));
+  expect(box.textContent).toBe('');
+
+  typeInto(box, 'No path here');
+  rerender({ paths: desk });
+  await act(async () => {});
+  expect(switched).toHaveBeenCalledTimes(1);
+});
+
+test('a pasted block of paths gets the forms for the other PC, and so does a block that stands in the text at a switch', async () => {
+  const block = `Look at these:\n${local}\n${local}\nand fix them.`;
+  const there = block.replaceAll(local, shared);
+  const movesOf = async (given: string): Promise<PathMoves> => ({ moves: [given.indexOf(local), given.lastIndexOf(local)].map((index) => ({ index, path: local, to: shared })), stays: [] });
+  const laptop: PathLink = { device: 'laptop-id', name: 'travel-laptop', here: 'desk-pc', pasted: vi.fn(movesOf) };
+  const { box, rerender } = renderBox({ draft: text('Hi '), paths: laptop });
+  await act(async () => void fireEvent.paste(box, { clipboardData: { types: ['text/plain'], files: [], getData: () => block } }));
+  expect(box.querySelector<HTMLElement>('[data-paste]')?.dataset.text).toBe(there);
+
+  const back = vi.fn(async (given: string): Promise<PathMoves> => ({ moves: [given.indexOf(shared), given.lastIndexOf(shared)].map((index) => ({ index, path: shared, to: local })), stays: [] }));
+  rerender({ paths: { device: null, name: 'desk-pc', here: 'desk-pc', switched: back } });
+  await act(async () => {});
+  expect(back).toHaveBeenCalledTimes(1);
+  expect(box.querySelector<HTMLElement>('[data-paste]')?.dataset.text).toBe(block);
+});
+
+test('a pasted path gets its form for the other PC, and a file that it cannot open has a line with a button that attaches it and leaves its name in the text', async () => {
+  const plan = 'C:\\private\\plan.txt';
+  const part = { kind: 'file' as const, text: '' as const, name: 'plan.txt', path: 'C:\\data\\1-plan.txt', mime: 'text/plain', size: 4 };
+  const pasted = vi.fn(async (given: string): Promise<PathMoves> => (given === plan ? { moves: [], stays: [{ path: plan, file: plan, folder: false }] } : { moves: [{ index: 1, path: local, to: shared }], stays: [] }));
+  const attach = vi.fn(async () => part);
+  const { box } = renderBox({ draft: text('Look at '), paths: { device: 'laptop-id', name: 'travel-laptop', here: 'desk-pc', pasted, attach }, onAttach: vi.fn() });
+  const paste = (given: string): Promise<void> => act(async () => void fireEvent.paste(box, { clipboardData: { types: ['text/plain'], files: [], getData: () => given } }));
+  await paste(`"${local}"`);
+  expect(box.textContent).toBe(`Look at "${shared}"`);
+  await paste(plan);
+  expect(screen.getByTestId('path-stays').textContent).toContain('travel-laptop cannot open plan.txt: no shared folder of desk-pc holds it.');
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Attach the file' })));
+  expect(attach).toHaveBeenCalledWith(plan);
+  expect(box.textContent).toBe(`Look at "${shared}"plan.txt`);
+  expect(screen.queryByTestId('path-stays')).toBeNull();
 });

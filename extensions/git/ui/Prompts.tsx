@@ -71,12 +71,12 @@ function PromptDialog({ api, prompt }: { api: GitUi; prompt: GitPrompt }) {
               value={text}
               onChange={(event) => setText(event.target.value)}
               onKeyDown={submit}
-              className="field h-[40vh] resize-none p-2 font-mono text-[12.5px]"
+              className="field h-[40vh] resize-none p-2 font-mono text-base"
             />
           </>
         ) : (
           <>
-            <p data-testid="git-prompt-text" className="whitespace-pre-wrap break-words font-mono text-[12.5px]">
+            <p data-testid="git-prompt-text" className="whitespace-pre-wrap break-words font-mono text-base">
               {prompt.text.trim()}
             </p>
             {!question && (
@@ -89,10 +89,10 @@ function PromptDialog({ api, prompt }: { api: GitUi; prompt: GitPrompt }) {
                 value={text}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={submit}
-                className="field h-8 px-2 text-[13px]"
+                className="field h-8 px-2 text-base"
               />
             )}
-            {prompt.secret && <p className="text-[12px] text-faint">The answer goes to git. The Harness keeps it nowhere.</p>}
+            {prompt.secret && <p className="text-sm text-faint">The answer goes to git. The Harness keeps it nowhere.</p>}
           </>
         )}
       </api.Dialog>

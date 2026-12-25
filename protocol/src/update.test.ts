@@ -1,9 +1,17 @@
 import { expect, test } from 'vitest';
-import { checkDue, retryMs } from './update.ts';
+import { checkDue, remoteError, retryMs } from './update.ts';
 
 const hour = 60 * 60_000;
 const now = Date.parse('2026-12-01T12:00:00Z');
 const ago = (ms: number): string => new Date(now - ms).toISOString();
+
+test('a check with no network says what to do, and another fault of the remote keeps the text of git', () => {
+  const plain = 'The server of the Harness repo did not answer. Check the network or the VPN, and then try again.';
+  expect(remoteError("fatal: unable to access 'https://github.com/demo/demo.git/': Could not resolve host: github.com")).toBe(plain);
+  expect(remoteError("fatal: unable to access 'https://github.com/demo/demo.git/': Failed to connect to github.com port 443 after 21051 ms: Could not connect to server")).toBe(plain);
+  expect(remoteError('git ls-remote did not end in 300 s.')).toBe(plain);
+  expect(remoteError('remote: Repository not found.')).toBe('git could not reach the remote: remote: Repository not found.');
+});
 
 test('a check is due when the time since the last check is longer than the period', () => {
   const rule = (updateCheck: 'day' | 'week' | 'month' | 'never') => ({ updateCheck, updateCheckAtStart: false });

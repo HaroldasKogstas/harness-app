@@ -80,7 +80,7 @@ export function ExternalMerge({ region, path, tool: chosen, onClose, onEnd }: { 
       {tools.length > 1 &&
         tools.map((item) => (
           <api.Radio key={item.name} name="merge-tool" checked={tool === item.name} onChange={() => setTool(item.name)} label={item.name}>
-            <span className="truncate font-mono text-[11px] text-faint">{`${item.program} ${item.args}`}</span>
+            <span className="truncate font-mono text-xs text-faint">{`${item.program} ${item.args}`}</span>
           </api.Radio>
         ))}
       {running && <api.Wait text={waitTexts.tool} />}

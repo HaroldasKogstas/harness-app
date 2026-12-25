@@ -24,7 +24,7 @@ export const shared = defineShared({
     counts: { scope: 'session', schema: z.object({ session: counts.extend({ names: z.array(z.string()) }), turns: z.record(z.string(), counts) }).nullable() },
     diffs: {
       scope: 'session',
-      schema: z.object({ session: z.array(file), turns: z.array(z.object({ id: z.string(), index: z.number().int(), prompt: z.string(), tools: z.array(z.string()), files: z.array(file) })) }).nullable(),
+      schema: z.object({ folder: z.string().nullable().default(null), incognito: z.literal(true).optional(), session: z.array(file), turns: z.array(z.object({ id: z.string(), index: z.number().int(), prompt: z.string(), tools: z.array(z.string()), files: z.array(file) })) }).nullable(),
     },
     git: { scope: 'session', schema: z.object({ uncommitted: z.array(file), branch: z.array(file).nullable() }).nullable() },
     comments: { scope: 'session', schema: z.array(comment) },
@@ -33,7 +33,7 @@ export const shared = defineShared({
     saveComment: { input: z.object({ sessionId: z.string().min(1), comment }), output: z.null() },
     removeComments: { input: z.object({ sessionId: z.string().min(1), ids: z.array(z.string()) }), output: z.null() },
     openInRider: { input: z.object({ sessionId: z.string().min(1), diff: z.string().min(1), file: z.string().min(1) }), output: z.object({ error: z.string().nullable() }) },
-    rewindPreview: { input: z.object({ sessionId: z.string().min(1), prompt: z.string().min(1) }), output: z.array(file).nullable() },
+    rewindPreview: { input: z.object({ sessionId: z.string().min(1), prompt: z.string().min(1) }), output: z.array(file).nullable(), read: true },
   },
 });
 
@@ -48,6 +48,13 @@ export const paneViewOf = (state: unknown): PaneView => {
   };
 };
 
-export const countText = (added: number, removed: number): string => `+${added} −${removed}`;
+export const countText = (added: number, removed: number): string => [...(added > 0 ? [`+${added}`] : []), ...(removed > 0 ? [`−${removed}`] : [])].join(' ');
 
 export const collapsedAtStart = (file: { path: string; added: number; removed: number }): boolean => /\.(meta|unity|prefab)$/i.test(file.path) || file.added + file.removed > 500;
+
+export function folderIn(path: string, root: string | null): string {
+  const folder = path.split(/[\\/]/).slice(0, -1);
+  const base = root?.split(/[\\/]/).filter((part) => part !== '') ?? [];
+  const inside = base.length > 0 && base.every((part, at) => part.toLowerCase() === folder[at]?.toLowerCase());
+  return (inside ? folder.slice(base.length) : folder).join('\\');
+}

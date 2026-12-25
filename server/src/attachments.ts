@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileKind, type DraftPart, type FilePart } from '@harness/protocol/draft';
+import { isOwnFile } from '@harness/protocol/incognito-folder';
 
 const mimes: Record<string, string> = {
   '.png': 'image/png',
@@ -38,6 +39,8 @@ export type Attachments = {
   fromPath(owner: string, source: string, projectFolders: readonly string[]): Promise<FilePart>;
   move(fromOwner: string, sessionId: string, parts: readonly DraftPart[]): DraftPart[];
   relocate(fromOwner: string, sessionId: string, parts: readonly DraftPart[]): DraftPart[];
+  carry(owner: string, change: () => void): (parts: readonly DraftPart[]) => DraftPart[];
+  follow(owner: string, parts: DraftPart[]): DraftPart[];
   sweep(named: (file: string) => boolean): void;
   servable(file: string): boolean;
 };
@@ -49,19 +52,24 @@ export function attachError(error: unknown): string {
   return attachErrors[code] ?? (error instanceof Error ? error.message : String(error));
 }
 
-export function createAttachments(dataDir: string): Attachments {
+export function createAttachments(dataDir: string, ownFolder: (owner: string) => string | null = () => null): Attachments {
   const root = path.join(dataDir, 'attachments');
+  const folderFor = (owner: string): string => ownFolder(owner) ?? path.join(root, folderOf(owner));
   const place = (owner: string, name: string): string => {
     if (!folderName.test(folderOf(owner))) throw new Error('The owner of the attachment has a wrong form.');
-    const folder = path.join(root, folderOf(owner));
+    const folder = folderFor(owner);
     fs.mkdirSync(folder, { recursive: true });
     return path.join(folder, `${randomBytes(4).toString('hex')}-${path.basename(name).replace(/[<>:"/\|?*]/g, '_')}`);
   };
-  const relocate = (fromOwner: string, sessionId: string, parts: readonly DraftPart[]): DraftPart[] => {
-    const from = path.join(root, folderOf(fromOwner));
-    const to = path.join(root, sessionId);
-    return parts.map((part) => (part.kind === 'file' && inside(from, part.path) ? { ...part, path: path.join(to, path.relative(from, part.path)) } : part));
+  const placed = (from: string, to: string, parts: readonly DraftPart[]): DraftPart[] => parts.map((part) => (part.kind === 'file' && inside(from, part.path) ? { ...part, path: path.join(to, path.relative(from, part.path)) } : part));
+  const moved = (from: string, to: string, parts: readonly DraftPart[]): DraftPart[] => {
+    if (from === to || !fs.existsSync(from)) return [...parts];
+    fs.mkdirSync(to, { recursive: true });
+    for (const name of fs.readdirSync(from)) fs.renameSync(path.join(from, name), path.join(to, name));
+    fs.rmSync(from, { recursive: true, force: true });
+    return placed(from, to, parts);
   };
+  const servable = (file: string): boolean => inside(root, path.resolve(file)) || isOwnFile(dataDir, path.resolve(file));
   return {
     save(owner, name, mime, data) {
       const file = place(owner, name);
@@ -77,16 +85,24 @@ export function createAttachments(dataDir: string): Attachments {
       await fs.promises.copyFile(source, file);
       return { kind: 'file', text: '', name: path.basename(source), path: file, size, mime };
     },
-    move(fromOwner, sessionId, parts) {
-      const from = path.join(root, folderOf(fromOwner));
-      if (!fs.existsSync(from)) return [...parts];
-      const to = path.join(root, sessionId);
-      fs.mkdirSync(to, { recursive: true });
-      for (const name of fs.readdirSync(from)) fs.renameSync(path.join(from, name), path.join(to, name));
-      fs.rmSync(from, { recursive: true, force: true });
-      return relocate(fromOwner, sessionId, parts);
+    move: (fromOwner, sessionId, parts) => moved(folderFor(fromOwner), folderFor(sessionId), parts),
+    relocate: (fromOwner, sessionId, parts) => placed(folderFor(fromOwner), folderFor(sessionId), parts),
+    carry(owner, change) {
+      const from = folderFor(owner);
+      change();
+      const to = folderFor(owner);
+      moved(from, to, []);
+      return (parts) => placed(from, to, parts);
     },
-    relocate,
+    follow(owner, parts) {
+      const folder = folderFor(owner);
+      const next = parts.map((part) => {
+        if (part.kind !== 'file' || !servable(part.path) || fs.existsSync(part.path)) return part;
+        const now = path.join(folder, path.basename(part.path));
+        return fs.existsSync(now) ? { ...part, path: now } : part;
+      });
+      return next.some((part, index) => part !== parts[index]) ? next : parts;
+    },
     sweep(named) {
       if (!fs.existsSync(root)) return;
       for (const folder of fs.readdirSync(root)) {
@@ -95,6 +111,6 @@ export function createAttachments(dataDir: string): Attachments {
         if (fs.readdirSync(full).length === 0) fs.rmSync(full, { recursive: true, force: true });
       }
     },
-    servable: (file) => inside(root, path.resolve(file)),
+    servable,
   };
 }

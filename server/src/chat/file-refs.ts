@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isRemotePath } from '@harness/protocol/executables';
 import { bareRefsOf } from '@harness/protocol/file-refs';
+import { isNetworkPath } from '@harness/protocol/network-paths';
 
 export type FileRef = { key: string; via: 'link' | 'code' | 'text' | 'name' };
 
@@ -35,8 +36,8 @@ const codeText = (raw: string): string => {
 const unquoted = (text: string): string => /^(["'])(.+)\1$/.exec(text)?.[2] ?? text;
 
 function withLine(text: string): RefTarget {
-  const match = /^(.+?):(\d+)(?:[:-]\d+)?$/.exec(text);
-  return match === null || /^[A-Za-z]$/.test(match[1] ?? '') ? { path: text, line: null } : { path: match[1] ?? text, line: Number(match[2]) };
+  const match = /^(.+?)(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/.exec(text);
+  return match === null || /^[A-Za-z]$/.test(match[1] ?? '') ? { path: text, line: null } : { path: match[1] ?? text, line: Number(match[2] ?? match[3]) };
 }
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -79,7 +80,7 @@ export function refsOf(text: string): FileRef[] {
       const key = codeText(match[2] ?? '');
       return pathLike(key) ? [{ key, via: 'code' }] : [];
     }),
-    ...bareRefsOf(plain.replace(codeSpan, ' ').replace(markdownLink, ' ')).map((bare): FileRef => ({ key: bare.text, via: drivePath.test(bare.text) || /^[%$]/.test(bare.text) ? 'text' : 'name' })),
+    ...bareRefsOf(plain.replace(codeSpan, ' ').replace(markdownLink, ' ')).map((bare): FileRef => ({ key: bare.text, via: drivePath.test(bare.text) || /^(?:[%$]|\\\\)/.test(bare.text) ? 'text' : 'name' })),
   ];
   return refs.filter((ref, index) => refs.findIndex((other) => other.key === ref.key && other.via === ref.via) === index);
 }
@@ -99,6 +100,11 @@ export function localPathOf(href: string, folder: string | null): string | null 
   if (!absolute && (folder === null || !drivePath.test(folder))) return null;
   const resolved = absolute ? path.win32.normalize(target) : path.win32.resolve(folder ?? '', target);
   return isRemotePath(resolved) || !drivePath.test(resolved) ? null : resolved;
+}
+
+export function networkRefOf(key: string): RefTarget | null {
+  const target = withLine(unquoted(key.trim()));
+  return isNetworkPath(target.path) ? target : null;
 }
 
 export function targetsOf(key: string, folders: readonly (string | null)[], home = os.homedir(), env: Env = process.env): RefTarget[] {

@@ -1,16 +1,18 @@
 import { createContext, useContext, type MouseEvent } from 'react';
 import type { ChatFocus, OpenAt, ToolDetail } from '@harness/protocol/chat';
-import type { ChatRendererSpec, TurnEndItemSpec } from '@harness/extension-api';
+import type { ChatRendererSpec, MenuEntry, TurnEndItemSpec } from '@harness/extension-api';
 import type { ForkStart } from '@harness/protocol/launch';
 import type { TranscriptView } from '@harness/protocol/settings';
 import type { MenuCommand } from '../SlashMenu.tsx';
+import type { Point } from './rowMenu.ts';
 
 export type FileActions = {
   previewHeight: number;
   pathPreviews?: boolean;
   resize(step: 'bigger' | 'smaller'): void;
-  open(path: string): void;
+  open(path: string, line?: number): void;
   show(path: string): void;
+  save?(path: string): void;
   menu(path: string, at: { x: number; y: number }, kind: { image: boolean; preview: boolean; isFolder?: boolean; line?: number }): void;
 };
 
@@ -37,11 +39,14 @@ export type ChatActions = {
   prompt?: { current: (() => void) | null };
   drop?: { current: ((files: File[]) => void) | null };
   page(direction: number): void;
+  bound?(end: boolean): void;
   rewind?: (promptId: string) => void;
+  toPrompt?: (row: string) => void;
+  openMenu?: (label: string, at: Point, groups: MenuEntry[][]) => void;
   files?: FileActions;
   folds?: Folds;
   signIn?: SignInActions;
-  markRead?: { notice: string; run(): void };
+  markRead?: { notice: string; run: (() => void) | undefined; again?: (() => Promise<void>) | undefined };
   commands?: readonly MenuCommand[];
 };
 

@@ -1,12 +1,24 @@
 import { expect, test } from 'vitest';
-import { sharesFor, type DevicesView, type DeviceView } from '@harness/protocol/devices';
+import { sharesFor, type DevicesView, type DeviceView, type RemoteWindowView } from '@harness/protocol/devices';
 import { agentHitsFor, outgoing, refusal } from './gate.ts';
 
-test('Admin mode never reaches another Device, also with each share on', () => {
-  const remote = { view: () => ({}) as never, shares: () => sharesFor('pc', {}, null) };
-  const sessions = { s1: { state: 'on' as const, since: 1 } };
-  expect(outgoing({ type: 'admin-mode', sessions }, remote, () => true, () => true)).toBeNull();
-  expect(outgoing({ type: 'snapshot', asks: {}, adminMode: sessions } as never, remote, () => true, () => true)).toHaveProperty('adminMode', {});
+test('the Admin mode of the Sessions reaches a phone, and a PC with the share Terminal, that look with no PC between, and never a form of another window', () => {
+  const seenBy = (view: Partial<RemoteWindowView>) => {
+    const shares = view.shares ?? sharesFor('pc', {}, null);
+    return { view: () => ({ via: null, shares, ...view }) as RemoteWindowView, shares: () => shares };
+  };
+  const remote = seenBy({});
+  const s1 = { state: 'on' as const, since: 1, by: 'travel-laptop' };
+  const sessions = { s1, 'tab:t1': { state: 'asking' as const, since: 2 }, 'tab:t2': { state: 'planned' as const, since: 3 } };
+  const live = (view: ReturnType<typeof seenBy>) => outgoing({ type: 'admin-mode', sessions }, view, (tab) => tab === 't1', () => true);
+  const first = (view: ReturnType<typeof seenBy>) => outgoing({ type: 'snapshot', asks: {}, adminMode: sessions } as never, view, (tab) => tab === 't1', () => true);
+  expect(live(remote)).toEqual({ type: 'admin-mode', sessions: { s1, 'tab:t1': sessions['tab:t1'] } });
+  expect(first(remote)).toHaveProperty('adminMode', { s1, 'tab:t1': sessions['tab:t1'] });
+  expect(live(seenBy({ phone: true, shares: sharesFor('phone', {}, { terminal: false }) }))).toEqual(live(remote));
+  for (const view of [seenBy({ via: 'other-pc' }), seenBy({ via: 'other-pc', phone: true }), seenBy({ shares: sharesFor('pc', {}, { terminal: false }) })]) {
+    expect(live(view)).toEqual({ type: 'admin-mode', sessions: {} });
+    expect(first(view)).toHaveProperty('adminMode', {});
+  }
   const notice = { type: 'notice' as const, sessionId: 'tab:t1', text: 'Admin mode did not start.' };
   expect(outgoing(notice, remote, (tab) => tab !== 't1', () => true)).toBeNull();
   expect(outgoing(notice, remote, (tab) => tab === 't1', () => true)).toEqual(notice);

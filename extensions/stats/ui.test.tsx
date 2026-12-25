@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { fullTime, stamp, type ListSort, type PageProps, type SortHeaderProps, type UiApi, type SelectProps, type SelectValue, type CheckProps, type DateFieldProps, type BusyButtonProps } from '@harness/extension-api';
+import { fullTime, pickedPcs, stamp, type ListSort, type Pc, type PeerAnswer, type PageProps, type SortHeaderProps, type UiApi, type SelectProps, type SelectValue, type SegmentsProps, type DateFieldProps, type BusyButtonProps, type DeviceLinesProps } from '@harness/extension-api';
 import { defaultChoices, shared, type Choices, type Stats, type Sums } from './shared.ts';
 import definition from './ui.tsx';
 import { projectNames, whenText } from './format.ts';
@@ -29,20 +29,12 @@ function FakeSelect<V extends SelectValue>({ label, value, options, onChange, di
   );
 }
 
-const fakeCheck = (type: 'checkbox' | 'radio') =>
-  function FakeCheck({ checked, onChange, label, name, children }: CheckProps) {
-    return (
-      <label>
-        <input type={type} name={name} aria-label={label} checked={checked} onChange={(event) => onChange(event.target.checked)} />
-        {children}
-      </label>
-    );
-  };
-
 const FakeDateField = ({ label, value, onChange }: DateFieldProps) => <input type="date" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />;
 
-const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?: boolean; onReset?(): void; children: ReactNode }) => (
+const FakeRow = ({ name, label = name, changed, onReset, note, children }: { name: string; label?: string; changed?: boolean; onReset?(): void; note?: ReactNode; children?: ReactNode }) => (
   <div role="group" aria-label={name}>
+    <span>{label}</span>
+    <span>{note}</span>
     {children}
     {changed && (
       <button type="button" aria-label={`Reset ${name}`} onClick={onReset}>
@@ -52,13 +44,24 @@ const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?:
   </div>
 );
 
-const controls = { SettingRow: FakeRow, Select: FakeSelect, Radio: fakeCheck('radio'), DateField: FakeDateField };
+const FakeSegments = ({ label, value, options, onChange }: SegmentsProps<SelectValue>) => (
+  <div role="group" aria-label={label}>
+    {options.map((option) => (
+      <button key={String(option.value)} type="button" aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
+        {option.label}
+      </button>
+    ))}
+  </div>
+);
+
+const controls = { SettingRow: FakeRow, Select: FakeSelect, Segments: FakeSegments, DateField: FakeDateField };
 
 const hour = 3_600_000;
 const soon = Date.now() + hour + 5 * 60_000;
 const asOf = Date.parse('2026-11-01T10:00:00Z');
 
 const fiveHour = { limit: 'five_hour', name: '5-hour limit', percent: 60, resetsAt: asOf + 2 * hour, asOf, source: 'usage-run' as const, forecast: { percentAtReset: 150, reachesAt: soon } };
+const fiveHourNow = { ...fiveHour, asOf: Date.now() };
 const weekly = { limit: 'seven_day', name: 'Weekly limit', percent: 22, resetsAt: asOf + 72 * hour, asOf, source: 'usage-run' as const, forecast: { percentAtReset: 44, reachesAt: null } };
 const credits = { limit: 'overage', name: 'Usage credits', percent: 25, resetsAt: null, asOf, source: 'usage-run' as const, forecast: null };
 
@@ -168,25 +171,32 @@ function sortApi(start: Record<string, ListSort> = {}) {
 
 const wordSums = { buckets: [{ start: daysAgo(0), you: { words: 1200, chars: 6400, messages: 12 }, claude: { words: 34000, chars: 190000, messages: 40 } }] };
 
-type Setup = { state?: Choices | null; lastChoices?: Choices | null; filling?: boolean; limits?: Limit[]; other?: Stats; fee?: number; colors?: Array<string | null>; sumsOf?: (input: { from: number; stackBy: string }) => Sums; sorts?: Record<string, ListSort>; summary?: unknown; initial?: Record<string, unknown> };
+type Peers = { pcs: Pc[]; picked?: string[]; turn?(): number; answer(device: string, action: string, input: unknown): PeerAnswer<unknown> | null };
+
+type Setup = { peers?: Peers; state?: Choices | null; lastChoices?: Choices | null; filling?: boolean; limits?: Limit[]; other?: Stats; fee?: number; colors?: Array<string | null>; sumsOf?: (input: { from: number; stackBy: string }) => Sums; sorts?: Record<string, ListSort>; summary?: unknown; initial?: Record<string, unknown> };
 
 const ranks = { models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], projects: ['C:\\work\\demo', 'C:\\work\\other'] };
 
 const text = (element: Element | null | undefined): string => element?.textContent ?? '';
 const usage = () => within(screen.getByRole('region', { name: 'Usage and Cost' }));
 const valueOf = (name: string): string => (usage().getByRole('combobox', { name }) as HTMLSelectElement).value;
-const checked = (name: string): boolean => (usage().getByRole('radio', { name }) as HTMLInputElement).checked;
+const checked = (name: string): boolean => usage().getByRole('button', { name }).getAttribute('aria-pressed') === 'true';
 
 const noPeers: never[] = [];
-const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [] };
+const desk: Pc = { deviceId: 'desk', name: 'desk-pc', online: true, here: true, color: '#5b8def' };
+const onlyDesk = [desk];
+const deskPick = pickedPcs(onlyDesk, undefined);
+const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [], list: () => [] };
 
 const waitParts = {
-  usePeerDevices: () => noPeers,
+  usePcs: () => onlyDesk,
+  usePcPick: () => deskPick,
   useThisPc: () => 'this PC',
   usePeerProjects: () => ownProjects,
   usePeerData: () => noPeers,
   usePeerCall: () => noPeers,
-  DeviceFilter: () => null,
+  PcFilter: () => null,
+  usePhone: () => false,
   DeviceLines: () => null,
   Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
   BusyButton: ({ busy, busyText, children, onClick }: BusyButtonProps) => (
@@ -196,8 +206,24 @@ const waitParts = {
   ),
 };
 
-function setup({ state = null, lastChoices = null, filling = false, limits = [fiveHour, weekly], other = stats, fee, colors, sumsOf = () => sums, sorts, summary, initial = {} }: Setup = {}) {
+function setup({ state = null, lastChoices = null, filling = false, limits = [fiveHour, weekly], other = stats, fee, colors, sumsOf = () => sums, sorts, summary, initial = {}, peers }: Setup = {}) {
   const openSettings = vi.fn();
+  const pick = pickedPcs(peers?.pcs ?? onlyDesk, peers?.picked);
+  const answersOf = (name: string, asked: ReadonlyArray<{ deviceId: string }>, input: (device: string) => unknown = () => null) => asked.flatMap(({ deviceId }) => peers?.answer(deviceId, name, input(deviceId)) ?? []);
+  const peerParts =
+    peers === undefined
+      ? {}
+      : {
+          usePcs: () => peers.pcs,
+          usePcPick: () => pick,
+          usePeerData: (name: string, asked: Pc[]) => useMemo(() => answersOf(name, asked), [name, asked, peers.turn?.()]),
+          usePeerCall: (name: string, asked: Pc[], input: (device: string) => unknown, roundOf: (device: string) => number) => {
+            const sign = JSON.stringify([input(''), roundOf('')]);
+            return useMemo(() => answersOf(name, asked, input), [name, asked, sign]);
+          },
+          DeviceIcon: ({ device, color }: { device: string; color?: string }) => <span data-icon={device} style={{ color }} />,
+          DeviceLines: ({ answers, missing }: DeviceLinesProps) => <>{[...new Map(answers.flatMap((answer) => (answer.state === 'missing' ? [[answer.device, `${answer.text}: ${missing} ${answer.last == null ? 'missing' : 'known'}`]] : []))).values()].map((line) => <p key={line} data-testid="line">{line}</p>)}</>,
+        };
   const calls: Array<[string, unknown]> = [];
   const setState = vi.fn();
   const openSession = vi.fn();
@@ -236,6 +262,7 @@ function setup({ state = null, lastChoices = null, filling = false, limits = [fi
     openSettings,
     ...sortApi(sorts),
     ...controls,
+    ...peerParts,
   } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
   const Page = half.pages?.[0]?.component as (props: PageProps) => React.JSX.Element;
@@ -272,20 +299,23 @@ test('the page loads one time: a change of the usage record does not change it, 
   expect(within(screen.getByRole('region', { name: 'Limits' })).queryAllByRole('group')).toHaveLength(0);
 });
 
-test('the page shows the Limits first, each with its percent, reset time, "as of" time, and burn forecast, with the time of the Limit above 100%', async () => {
-  setup({ limits: [fiveHour, weekly, credits] });
+test('the page shows the Limits first, each with its percent, reset time, and burn forecast, with the time of the Limit above 100%, and an old reading shows its "as of" time in place of the forecast', async () => {
+  setup({ limits: [fiveHourNow, weekly, credits] });
 
   const limits = screen.getByRole('region', { name: 'Limits' });
   const five = text(within(limits).getByRole('group', { name: '5-hour limit' }));
   expect(five).toContain('60%');
   expect(five).toContain(`Resets ${whenText(fiveHour.resetsAt, Date.now())}`);
-  expect(five).toContain(`As of ${stamp(asOf)}`);
   expect(five).toContain(`Reaches the limit ${whenText(soon, Date.now())}`);
-  expect(text(within(limits).getByRole('group', { name: 'Weekly limit' }))).toContain('44% at the reset');
-  expect(text(within(limits).getByRole('group', { name: 'Usage credits' }))).toContain('25%');
-  expect(text(screen.getByText(/come from the transcripts on this PC/))).toMatch(/claude\.ai, the phone app, and other PCs/);
+  expect(five).not.toContain('As of');
+  const week = text(within(limits).getByRole('group', { name: 'Weekly limit' }));
+  expect(week).toContain(`As of ${stamp(asOf)}`);
+  expect(week).not.toContain('at the reset');
+  expect(text(within(limits).getByRole('group', { name: 'Usage credits' }))).toContain('25%No reset time');
+  expect(text(limits)).toContain('claude.ai, the phone app, and other PCs');
+  expect(text(screen.getByRole('region', { name: 'Usage and Cost' }))).toContain('come from the transcripts on this PC');
   expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Limits', 'Activity', 'Usage and Cost', 'Words', 'Totals', 'Other stats']);
-  expect(screen.getByRole('button', { name: 'Storage page' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open the Storage page' })).toBeTruthy();
   await waitFor(() => expect(screen.getAllByTestId('bar')).toHaveLength(2));
 });
 
@@ -320,6 +350,7 @@ test('each stack has a legend, the Cost switch shows Cost "at API prices", and t
   const bars = within(graph).getAllByTestId('bar');
   expect(bars[1]?.getAttribute('aria-label')).toMatch(/\$0\.06/);
   expect(text(graph)).toContain('CLI data before 29 Sep is partial');
+  expect(within(graph).getAllByRole('definition').map(text)).toEqual(['6K', '$0.08']);
   expect(bars.map((bar) => bar.getAttribute('data-partial'))).toEqual(['true', 'false']);
 });
 
@@ -399,7 +430,7 @@ test('the totals list each Project and each Session, a Session row opens its Ses
 test('while the first-start backfill runs, the page shows its progress', () => {
   setup({ filling: true });
 
-  expect(text(screen.getAllByRole('status')[0] as HTMLElement)).toContain('The usage record fills: 120 of 560 Sessions');
+  expect(text(screen.getAllByRole('status')[0] as HTMLElement)).toContain('Reading the usage: 120 of 560 Sessions');
 });
 
 test('the Words block shows the totals of You, Claude, and All for the picked count, stacks You and Claude with All, and shows the progress while the backfill runs', async () => {
@@ -409,11 +440,11 @@ test('the Words block shows the totals of You, Claude, and All for the picked co
   expect(text(within(block).getByRole('status'))).toBe('Counting: 120 of 560 Sessions');
   const totals = (): string[] => within(block).getAllByRole('definition').map(text);
   await waitFor(() => expect(totals()).toEqual(['1,200', '34,000', '35,200']));
-  expect(within(block).getAllByRole('listitem').map(text)).toEqual(['You', 'Claude']);
-  fireEvent.click(within(block).getByRole('radio', { name: 'Messages' }));
-  fireEvent.click(within(block).getByRole('radio', { name: 'Claude' }));
+  expect(within(block).getAllByTestId('swatch')).toHaveLength(2);
+  fireEvent.change(within(block).getByRole('combobox', { name: 'Count' }), { target: { value: 'messages' } });
+  fireEvent.change(within(block).getByRole('combobox', { name: 'Texts of' }), { target: { value: 'claude' } });
   expect(totals()).toEqual(['12', '40', '52']);
-  expect(within(block).getAllByRole('listitem').map(text)).toEqual(['Claude']);
+  expect(within(block).getAllByTestId('swatch')).toHaveLength(1);
 });
 
 test('the command opens the Stats page, and the page button shows in the top Module of the Sidebar', () => {
@@ -428,7 +459,7 @@ test('the command opens the Stats page, and the page button shows in the top Mod
   expect(half.pages?.[0]).toMatchObject({ id: 'main', title: 'Stats', button: {} });
 });
 
-const statText = (name: string): string => text(within(screen.getByRole('region', { name: 'Other stats' })).getByRole('group', { name }));
+const statText = (name: string): string => text(screen.getByRole('group', { name }));
 
 const tableRows = (name: string): string[] =>
   within(screen.getByRole('table', { name }))
@@ -447,21 +478,20 @@ test('the other stats show each stat of the range, the records, and the Limit hi
   expect(statText('Hours Claude worked')).toContain('8h 20m');
   expect(statText('Hours Claude worked')).toContain('Peak hour 14:00');
   expect(tableRows('Lines per Project')).toEqual(['demo +120 −7']);
-  expect(statText('Models and effort')).toContain('Favorite model Opus 5.5');
   expect(tableRows('Share per model')).toEqual(['Opus 5.5 63%', 'Sonnet 5.5 38%']);
   expect(tableRows('Share per effort')).toEqual(['max 63%', 'high 38%']);
-  expect(statText('Models and effort')).toContain('Fast mode 13%');
-  expect(statText('Cache and context')).toContain('75% of input tokens from the cache');
-  expect(statText('Cache and context')).toContain('41.5K average context');
+  expect(statText('Models')).toContain('In fast mode13%');
+  expect(statText('From the cache')).toBe('From the cache75%of the input tokens');
+  expect(statText('Average context')).toBe('Average context41.5Ktokens for each reply');
   expect(tableRows('Tool calls per tool')).toEqual(['Edit 12', 'mcp__made_up__list_items 3']);
-  expect(statText('Tools')).toContain('2 Subagents started');
-  expect(statText('Tools')).toContain('3 web searches, 1 web fetch');
-  expect(statText('Compactions')).toContain('1 manual, 4 auto');
-  expect(tableRows('API errors')).toEqual(['rate_limit 2']);
-  expect(statText('API errors and Limit hits')).toContain('2 Limit hits');
-  expect(statText('Records of all time')).toContain('20 Oct 2026');
-  expect(statText('Records of all time')).toContain('Kept Session');
-  expect(statText('Records of all time')).toContain('$12.50');
+  expect(statText('Subagents started')).toBe('Subagents started2');
+  expect(statText('Web searches')).toBe('Web searches3and 1 page read');
+  expect(statText('Compactions')).toBe('Compactions51 by hand, 4 automatic');
+  expect(tableRows('API errors')).toEqual(['Rate limit 2']);
+  expect(statText('Limit hits')).toBe('Limit hits2');
+  expect(statText('Biggest day')).toBe('Biggest day5K tokens20 Oct 2026');
+  expect(statText('Longest Session')).toBe('Longest Session3h 0mKept Session');
+  expect(statText('Costliest Session')).toBe('Costliest Session$12.50Gone Session');
   expect(tableRows('Limit history')).toEqual([`5-hour limit ${stamp(asOf)} 40%`]);
 });
 
@@ -469,18 +499,19 @@ test('the other stats show no data with an empty usage record', async () => {
   setup({ other: empty });
 
   await waitFor(() => expect(statText('Hours Claude worked')).toContain('0m'));
-  expect(statText('Records of all time')).toContain('No data');
+  expect(statText('Biggest day')).toContain('No data');
   expect(statText('Limit history')).toContain('No data');
-  expect(statText('Models and effort')).toContain('No data');
+  expect(statText('Models')).toContain('No data');
 });
 
 test('the Activity block under the Limits shows today, this week, the heatmap of the Stats summary, and the streaks, and a hover on a cell shows its day, its tokens, and its cost', async () => {
   setup({ summary: activitySummary });
 
   const activity = screen.getByRole('region', { name: 'Activity' });
-  expect(text(within(activity).getByRole('group', { name: 'Today' }))).toBe('Today40K tokens · $0.40 at API prices');
-  expect(text(within(activity).getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens · $12.50 at API prices');
-  expect(['This month', 'This year', 'Total'].map((name) => text(within(activity).getByRole('group', { name })))).toEqual(['This month3M tokens · $30.00 at API prices', 'This year40M tokens · $400.00 at API prices', 'Total2B tokens · $12,345.50 at API prices']);
+  expect(text(within(activity).getByRole('group', { name: 'Today' }))).toBe('Today40K tokens$0.40');
+  expect(text(within(activity).getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens$12.50');
+  expect(['This month', 'This year', 'Total'].map((name) => text(within(activity).getByRole('group', { name })))).toEqual(['This month3M tokens$30.00', 'This year40M tokens$400.00', 'Total2B tokens$12,345.50']);
+  expect(text(activity)).toContain('Cost at API prices');
   await waitFor(() => expect(text(activity)).toContain('Current streak 2 days · Longest streak 5 days · 40 active days'));
   expect(within(activity).queryByRole('group', { name: '5-hour limit' })).toBeNull();
   const cells = within(activity).getAllByTestId('heat-cell').filter((cell) => cell.getAttribute('data-tokens') !== '0');
@@ -526,9 +557,15 @@ test('the chart has a slot for each day of the range, and a hover on a slot show
   fireEvent.mouseEnter(within(graph).getAllByTestId('slot')[6] as HTMLElement);
   const tip = text(within(graph).getByRole('tooltip'));
   expect(tip).toContain(fullTime(today).slice(0, -9));
-  expect(tip).toContain('Opus 5.5: 3K');
-  expect(tip).toContain('Haiku 5.5: 2K');
-  expect(tip).toContain('Total: 5K');
+  expect(tip).toContain('Opus 5.53K');
+  expect(tip).toContain('Haiku 5.52K');
+  expect(tip).toContain('Total5K');
+
+  const chart = within(graph).getByRole('group', { name: 'Tokens over time' });
+  fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+  expect(text(within(graph).getByRole('tooltip'))).toContain('No use');
+  fireEvent.keyDown(chart, { key: 'End' });
+  expect(text(within(graph).getByRole('tooltip'))).toContain('Total5K');
 });
 
 function setupHalf(fee?: number, setSetting = vi.fn(), summary: unknown = { today: { tokens: 40_000, cost: 0.4 }, week: { tokens: 1_250_000, cost: 12.5 }, month: { tokens: 3_000_000, cost: 30 }, year: { tokens: 40_000_000, cost: 400 }, total: { tokens: 2_000_000_000, cost: 12_345.5 }, heatmap: [{ day: daysAgo(1), tokens: 900, cost: 2.5 }] }, colors?: Array<string | null>) {
@@ -539,7 +576,7 @@ function setupHalf(fee?: number, setSetting = vi.fn(), summary: unknown = { toda
   const api = {
     ...waitParts,
     name: 'stats',
-    useData: (name: string) => ({ limits: [fiveHour, weekly], summary, ranks })[name],
+    useData: (name: string) => ({ limits: [fiveHourNow, { ...weekly, asOf: fiveHourNow.asOf }], summary, ranks })[name],
     call: async (action: string, input: unknown) => {
       calls.push([action, input]);
       return action === 'session' ? totals : {};
@@ -566,10 +603,10 @@ test('the Stats summary is a Module of the summary area of the New Session page:
   expect(text(five)).toContain('60%');
   expect(text(five)).toContain(`Resets ${whenText(fiveHour.resetsAt, Date.now())}`);
   expect(text(five)).toContain(`Reaches the limit ${whenText(soon, Date.now())}`);
-  expect(five.getAttribute('title')).toBe(`As of ${fullTime(asOf)}`);
+  expect(five.getAttribute('title')).toBe(`As of ${fullTime(fiveHourNow.asOf)}`);
   expect(text(screen.getByRole('group', { name: 'Weekly limit' }))).toContain('Forecast: 44% at the reset');
-  expect(text(screen.getByRole('group', { name: 'Today' }))).toBe('Today40K tokens · $0.40 at API prices');
-  expect(text(screen.getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens · $12.50 at API prices');
+  expect(text(screen.getByRole('group', { name: 'Today' }))).toBe('Today40K tokens$0.40');
+  expect(text(screen.getByRole('group', { name: 'This week' }))).toBe('This week1.3M tokens$12.50');
   expect(screen.getAllByTestId('heat-cell').filter((cell) => cell.getAttribute('data-tokens') !== '0')).toHaveLength(1);
 
   fireEvent.click(screen.getByRole('button', { name: 'Open the Stats page' }));
@@ -606,7 +643,7 @@ test('/stats opens the Stats page, and /usage and /cost show a local notice with
 test('the Stats section of the Settings page has the Monthly plan fee in USD, empty by default, and a change or a clear writes the setting', () => {
   const setSetting = vi.fn();
   const { half } = setupHalf(undefined, setSetting);
-  expect([half.settings?.title, half.settings?.names]).toEqual(['Stats', ['Monthly plan fee', 'Model colors', ...Array.from({ length: 8 }, (_, index) => `Color of Model ${index + 1}`), 'Color of Other models']]);
+  expect([half.settings?.title, half.settings?.names]).toEqual(['Stats', ['Monthly plan fee', ...Array.from({ length: 8 }, (_, index) => `Color of Model ${index + 1}`), 'Color of Other models']]);
   const Section = half.settings?.component as () => React.JSX.Element;
   render(<Section />);
   const box = screen.getByRole('textbox', { name: 'Monthly plan fee (USD)' }) as HTMLInputElement;
@@ -649,12 +686,11 @@ test('the settings schema takes only hex colors for the model colors', () => {
 
 test('the plan value shows the Cost of the month next to the monthly plan fee, and asks you to set the fee while it is empty', async () => {
   setup({ fee: 20 });
-  await waitFor(() => expect(statText('Plan value')).toContain('$0.08 this month at API prices'));
-  expect(statText('Plan value')).toContain('Plan fee $20.00');
+  await waitFor(() => expect(statText('Plan value')).toBe('Plan value$0.08this month at API prices. Plan fee $20.00'));
   cleanup();
 
   const { openSettings } = setup();
-  await waitFor(() => expect(statText('Plan value')).toContain('Set the monthly plan fee to see the plan value.'));
+  await waitFor(() => expect(statText('Plan value')).toContain('Set the monthly plan fee'));
   fireEvent.click(within(screen.getByRole('group', { name: 'Plan value' })).getByRole('button', { name: 'Set the monthly plan fee' }));
   expect(openSettings).toHaveBeenCalledWith('stats');
 });
@@ -665,7 +701,7 @@ test('each block of the Stats page shows a wait while its data loads and never "
   const waits = (region: string): string[] => within(screen.getByRole('region', { name: region })).queryAllByRole('status').map(text);
   expect(waits('Limits')).toEqual(['Reading the Limit readings…']);
   expect(text(screen.getByRole('region', { name: 'Limits' }))).not.toContain('No Limit reading yet.');
-  expect(waits('Activity')).toEqual(['Reading the activity…']);
+  expect(waits('Activity')).toEqual(['Reading…']);
   expect(waits('Usage and Cost')).toEqual(['Reading the usage…']);
   expect(waits('Totals')).toEqual(['Reading the totals…']);
   expect(text(screen.getByRole('region', { name: 'Totals' }))).not.toContain('No data');
@@ -725,4 +761,90 @@ test('the page waits for the last choices and then asks one time, for their rang
   act(() => setData('lastChoices', { ...defaultChoices, range: 'all' }));
   await waitFor(() => expect(screen.getAllByTestId('bar').length).toBeGreaterThan(0));
   expect(calls.filter(([action]) => action === 'sums')).toEqual([['sums', expect.objectContaining({ from: 0 })]]);
+});
+
+const laptop: Pc = { deviceId: 'laptop', name: 'travel-laptop', online: true, here: false, color: '#3fb68b' };
+const tower: Pc = { deviceId: 'tower', name: 'old-tower', online: false, here: false, color: '#e0a43a' };
+
+const sumsOfPc = (tokens: number): Sums => ({ buckets: [{ start: daysAgo(0), stack: 'claude-opus-5-5', tokens, cost: tokens / 1000 }], projects: [], sessions: [], noPrice: [] });
+
+const ok = (device: Pc, value: unknown): PeerAnswer<unknown> => ({ device: device.deviceId, name: device.name, state: 'ok', value, late: false, at: Date.now() });
+const off = (device: Pc, last: { value: unknown; at: number } | null): PeerAnswer<unknown> => ({ device: device.deviceId, name: device.name, state: 'missing', off: true, text: `${device.name} is offline`, last });
+
+const peersOf = (picked: string[] | undefined, lastOfTower: Sums | null): Peers => ({
+  pcs: [desk, laptop, tower],
+  ...(picked === undefined ? {} : { picked }),
+  answer: (device, action) => (action !== 'sums' ? null : device === 'laptop' ? ok(laptop, sumsOfPc(200)) : off(tower, lastOfTower === null ? null : { value: lastOfTower, at: daysAgo(0) - hour })),
+});
+
+const tokensShown = (): string => text(usage().getByText('Tokens', { selector: 'dt' }).nextElementSibling);
+const linesShown = (): string[] => screen.queryAllByTestId('line').map(text);
+const sourceShown = (): string => text(usage().getByText(/^Usage and Cost come from/));
+
+test('one, two, and all of three PCs: the sums follow the picked Devices, and a PC that is off adds its last known numbers and a line', async () => {
+  const own = () => sumsOfPc(100);
+  setup({ sumsOf: own, peers: peersOf(undefined, sumsOfPc(4000)) });
+  await waitFor(() => expect(tokensShown()).toBe('4.3K'));
+  expect(sourceShown()).toBe('Usage and Cost come from the transcripts on all your PCs.');
+  expect(linesShown()).toEqual(['old-tower is offline: numbers known']);
+  cleanup();
+  setup({ sumsOf: own, peers: peersOf(['desk', 'laptop'], sumsOfPc(4000)) });
+  await waitFor(() => expect(tokensShown()).toBe('300'));
+  expect(sourceShown()).toBe('Usage and Cost come from the transcripts on this PC and travel-laptop.');
+  expect(linesShown()).toEqual([]);
+  cleanup();
+  const { calls } = setup({ sumsOf: own, peers: peersOf(['laptop'], null) });
+  await waitFor(() => expect(tokensShown()).toBe('200'));
+  expect(calls.filter(([action]) => action === 'sums')).toEqual([]);
+});
+
+test('a phone in another time zone asks the PC for the days of the PC, and the chart shows them', async () => {
+  const gap = -10 * hour;
+  const there = new Date(Date.now() - gap);
+  const midnight = (back: number): number => new Date(there.getFullYear(), there.getMonth(), there.getDate() - back).getTime();
+  const use = { tokens: 100, cost: 1 };
+  const { calls } = setup({ state: { ...defaultChoices, range: '7d' }, summary: { today: use, week: use, month: use, year: use, total: use, heatmap: [{ day: midnight(0) + gap, ...use }] }, sumsOf: () => ({ buckets: [2, 1, 0].map((back) => ({ start: midnight(back) + gap, stack: 'claude-opus-5-5', tokens: 100, cost: 1 })), projects: [], sessions: [], noPrice: [] }) });
+  await waitFor(() => expect(usage().getAllByTestId('bar')).toHaveLength(3));
+  expect(calls.filter(([action]) => action !== 'remember').map(([, input]) => (input as { to: number }).to)).toEqual(Array.from({ length: 3 }, () => midnight(-1) + gap));
+  expect(usage().getAllByTestId('slot')).toHaveLength(7);
+});
+
+test('a picked PC that is off with no last known numbers has a line, and alone it shows no numbers in place of no use', async () => {
+  setup({ sumsOf: () => sumsOfPc(100), peers: peersOf(undefined, null) });
+  await waitFor(() => expect(tokensShown()).toBe('300'));
+  expect(linesShown()).toEqual(['old-tower is offline: numbers missing']);
+  cleanup();
+  setup({ peers: peersOf(['tower'], null) });
+  await waitFor(() => expect(tokensShown()).toBe('–'));
+  expect(usage().getByText('No numbers')).toBeTruthy();
+  expect(usage().queryByText('No use in this range')).toBeNull();
+});
+
+test('a PC that stops the share of its stats, or gives it again, changes the sums at once', async () => {
+  let shares = true;
+  const refused: PeerAnswer<unknown> = { device: 'laptop', name: 'travel-laptop', state: 'missing', off: false, text: 'travel-laptop does not share Stats with this Device.', last: null };
+  const { setData } = setup({ sumsOf: () => sumsOfPc(100), peers: { pcs: [desk, laptop], turn: () => Number(shares), answer: (_device, action) => (!shares ? refused : action === 'sums' ? ok(laptop, sumsOfPc(200)) : null) } });
+  await waitFor(() => expect(tokensShown()).toBe('300'));
+  for (const [now, tokens] of [[false, '100'], [true, '300']] as const) {
+    shares = now;
+    act(() => setData('limits', now ? [weekly] : [fiveHour]));
+    await waitFor(() => expect(tokensShown()).toBe(tokens));
+  }
+});
+
+test('By Device gives each picked PC its own part of the bar in its color, and it shows only with more than one PC', async () => {
+  const { calls } = setup({ sumsOf: () => sumsOfPc(100), peers: peersOf(undefined, sumsOfPc(4000)) });
+  await waitFor(() => expect(tokensShown()).toBe('4.3K'));
+  fireEvent.change(usage().getByRole('combobox', { name: 'Stack by' }), { target: { value: 'device' } });
+  await waitFor(() => expect([...document.querySelectorAll('[aria-label="Legend"] li')].map(text)).toEqual(['desk-pc', 'travel-laptop', 'old-tower']));
+  expect([...(usage().getAllByTestId('bar').at(-1)?.children ?? [])].map((part) => [(part as HTMLElement).style.flexGrow, (part as HTMLElement).style.backgroundColor])).toEqual([
+    ['100', 'rgb(91, 141, 239)'],
+    ['200', 'rgb(63, 182, 139)'],
+    ['4000', 'rgb(224, 164, 58)'],
+  ]);
+  expect(calls.filter(([action]) => action === 'sums').map(([, input]) => (input as { stackBy: string }).stackBy)).toEqual(['model']);
+  cleanup();
+  setup({ state: { ...defaultChoices, stackBy: 'device' } });
+  await waitFor(() => expect(valueOf('Stack by')).toBe('model'));
+  expect(usage().queryByRole('option', { name: 'By Device' })).toBeNull();
 });

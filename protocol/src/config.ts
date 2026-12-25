@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseJson } from './files.ts';
+import { scratchFolderName } from './launch.ts';
 import { Settings } from './settings.ts';
 
 export type HarnessConfig = {
@@ -23,6 +24,8 @@ const HandEditSettings = Settings.pick({ port: true, pipeName: true, claudeFolde
 
 const handEditKeys = ['port', 'pipeName', 'claudeFolder'] as const;
 
+export const sidVariable = 'HARNESS_USER_SID';
+
 let cachedSid: string | undefined;
 
 export function defaultClaudeFolder(): string {
@@ -38,6 +41,7 @@ export function systemTool(name: string): string {
 }
 
 export function userSid(): string {
+  cachedSid ??= process.env[sidVariable];
   if (cachedSid === undefined) {
     const out = execFileSync(systemTool('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
     const sid = /"(S-1-[\d-]+)"/.exec(out)?.[1];
@@ -88,7 +92,7 @@ export function loadConfig(env: Record<string, string | undefined>): HarnessConf
     tokenFile: path.join(dataDir, 'token'),
     logsDir: path.join(dataDir, 'logs'),
     settingsFile,
-    scratchFolder: path.join(os.tmpdir(), 'harness-scratch'),
+    scratchFolder: path.join(os.tmpdir(), scratchFolderName),
     settingsProblem: problem,
   };
 }

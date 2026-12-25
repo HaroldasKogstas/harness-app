@@ -11,9 +11,11 @@ export async function hiddenItems(popup: Locator, selector = itemSelector): Prom
         const style = getComputedStyle(parent);
         if (!/(auto|scroll)/.test(style.overflowY + style.overflowX)) continue;
         const view = parent.getBoundingClientRect();
+        const edge = parseFloat(style.borderTopWidth) + 1;
         const x = box.left + box.width / 2;
         const y = box.top + box.height / 2;
-        if (y < view.top || y > view.bottom || x < view.left || x > view.right) return true;
+        const top = Math.max(view.top, ...[...parent.children].filter((child) => getComputedStyle(child).position === 'sticky').map((child) => child.getBoundingClientRect().bottom));
+        if (y < top + edge || y > view.bottom - edge || x < view.left || x > view.right) return true;
       }
       return false;
     };

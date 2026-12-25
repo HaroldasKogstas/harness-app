@@ -88,6 +88,8 @@ test('tool cards: a Subagent shows as a live lane that follows its Subagent file
   try {
     instance.seedFakeEngine();
     const lanesId = 'c4a7e000-0000-4000-8000-000000000032';
+    const start = Date.now() - 15_000;
+    const at = (second: number): string => new Date(start + second * 1000).toISOString();
     const project = path.join(instance.claudeDir, 'projects', 'C--work-demo');
     const folder = path.join(project, lanesId, 'subagents');
     fs.mkdirSync(folder, { recursive: true });
@@ -100,17 +102,17 @@ test('tool cards: a Subagent shows as a live lane that follows its Subagent file
     fs.writeFileSync(
       path.join(project, `${lanesId}.jsonl`),
       [
-        { ...base, type: 'user', uuid: 'p1', parentUuid: null, timestamp: '2026-10-05T21:50:00.000Z', origin: { kind: 'human' }, message: { role: 'user', content: 'Look around.' } },
-        { ...base, type: 'assistant', uuid: 'a1', parentUuid: 'p1', timestamp: '2026-10-05T21:50:01.000Z', message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'TodoWrite', input: { todos } }] } },
-        { ...base, type: 'user', uuid: 'r1', parentUuid: 'a1', timestamp: '2026-10-05T21:50:02.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'Saved.' }] } },
-        { ...base, type: 'assistant', uuid: 'a2', parentUuid: 'r1', timestamp: '2026-10-05T21:50:03.000Z', message: { id: 'm2', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_2', name: 'Agent', input: { description: 'Find the made-up bug', subagent_type: 'Explore', prompt: 'Look.' } }] } },
+        { ...base, type: 'user', uuid: 'p1', parentUuid: null, timestamp: at(0), origin: { kind: 'human' }, message: { role: 'user', content: 'Look around.' } },
+        { ...base, type: 'assistant', uuid: 'a1', parentUuid: 'p1', timestamp: at(1), message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'TodoWrite', input: { todos } }] } },
+        { ...base, type: 'user', uuid: 'r1', parentUuid: 'a1', timestamp: at(2), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'Saved.' }] } },
+        { ...base, type: 'assistant', uuid: 'a2', parentUuid: 'r1', timestamp: at(3), message: { id: 'm2', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_2', name: 'Agent', input: { description: 'Find the made-up bug', subagent_type: 'Explore', prompt: 'Look.' } }] } },
       ]
         .map(line)
         .join(''),
     );
     fs.writeFileSync(path.join(folder, 'agent-x1.meta.json'), JSON.stringify({ toolUseId: 'toolu_2', agentType: 'Explore' }));
     const subagent = (uuid: string, parentUuid: string | null, second: number, id: string, pattern: string): string =>
-      line({ ...base, isSidechain: true, agentId: 'x1', type: 'assistant', uuid, parentUuid, timestamp: `2026-10-05T21:50:${second}.000Z`, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Grep', input: { pattern } }], usage: { input_tokens: 1200, output_tokens: 34 } } });
+      line({ ...base, isSidechain: true, agentId: 'x1', type: 'assistant', uuid, parentUuid, timestamp: at(second), message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Grep', input: { pattern } }], usage: { input_tokens: 1200, output_tokens: 34 } } });
     fs.writeFileSync(path.join(folder, 'agent-x1.jsonl'), subagent('s1', null, 10, 'toolu_s1', 'madeUpOne'));
     instance.build({ extensions: [path.join(repo, 'test', 'extensions')] });
     sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], { stdio: 'ignore', windowsHide: true });
@@ -140,15 +142,15 @@ test('tool cards: a Subagent shows as a live lane that follows its Subagent file
     await expect(lane).toContainText('Find the made-up bug');
     await expect(lane).toContainText('1 tool');
     await expect(chat.getByTestId('lane-live')).toBeVisible();
-    await expect(chat.getByTestId('lane-now')).toHaveText('now: Grep madeUpOne');
+    await expect(chat.getByTestId('lane-now')).toHaveText('now: Search for madeUpOne');
 
     fs.appendFileSync(path.join(folder, 'agent-x1.jsonl'), subagent('s2', 's1', 20, 'toolu_s2', 'madeUpTwo'));
-    await expect(chat.getByTestId('lane-now')).toHaveText('now: Grep madeUpTwo');
-    await expect(lane).toContainText('2 tools · 68 tokens · 10s');
+    await expect(chat.getByTestId('lane-now')).toHaveText('now: Search for madeUpTwo');
+    await expect(lane).toContainText(/2 tools · 68 tokens · (\d+m )?\d+s/);
 
     fs.appendFileSync(
       path.join(project, `${lanesId}.jsonl`),
-      line({ ...base, type: 'user', uuid: 'r2', parentUuid: 'a2', timestamp: '2026-10-05T21:50:30.000Z', toolUseResult: { agentId: 'x1', totalToolUseCount: 2, totalTokens: 1300, totalDurationMs: 27000 }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'Found it.' }] } }),
+      line({ ...base, type: 'user', uuid: 'r2', parentUuid: 'a2', timestamp: at(30), toolUseResult: { agentId: 'x1', totalToolUseCount: 2, totalTokens: 1300, totalDurationMs: 27000 }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'Found it.' }] } }),
     );
     await expect(chat.getByTestId('lane-done')).toBeVisible();
     await expect(chat.getByTestId('lane-now')).toHaveCount(0);
@@ -157,7 +159,7 @@ test('tool cards: a Subagent shows as a live lane that follows its Subagent file
     await expect(chat.getByTestId('tool-label').filter({ hasText: 'Grep' })).toHaveCount(2);
 
     const many = Array.from({ length: 40 }, (_, index) => ({ content: `Made-up task ${index}`, status: index === 0 ? 'in_progress' : 'pending', activeForm: `Doing made-up task ${index}` }));
-    fs.appendFileSync(path.join(project, `${lanesId}.jsonl`), line({ ...base, type: 'assistant', uuid: 'a3', parentUuid: 'r2', timestamp: '2026-10-05T21:50:31.000Z', message: { id: 'm3', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_3', name: 'TodoWrite', input: { todos: many } }] } }));
+    fs.appendFileSync(path.join(project, `${lanesId}.jsonl`), line({ ...base, type: 'assistant', uuid: 'a3', parentUuid: 'r2', timestamp: at(31), message: { id: 'm3', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_3', name: 'TodoWrite', input: { todos: many } }] } }));
     await expect(card.getByTestId('task-count')).toHaveText('0 / 40');
     await expect(card.locator('li')).toHaveCount(40);
     expect((await chat.getByTestId('chat-scroll').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(200);

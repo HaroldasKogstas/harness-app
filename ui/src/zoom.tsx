@@ -1,10 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import type { ScrollBar } from '@harness/protocol/scroll-bars';
+import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { ScrollBar, ScrollSection } from '@harness/protocol/scroll-bars';
 import { defaultZoom, zoomFactor, type PanelName, type PanelZooms } from '@harness/protocol/settings';
+import { touchFirst, usePhone } from './compact/mode.ts';
 
 const writeMs = 400;
 const badgeMs = 1200;
 const fadeMs = 300;
+const placeMs = 200;
 
 export const PanelZoomsContext = createContext<PanelZooms>({});
 
@@ -12,10 +14,24 @@ const Factor = createContext(1);
 
 export const usePanelFactor = (): number => useContext(Factor);
 
-export function Zoomed({ panel, bar, className, children }: { panel: PanelName; bar?: ScrollBar; className: string; children: ReactNode }) {
-  const factor = zoomFactor(useContext(PanelZoomsContext)[panel] ?? defaultZoom);
+let placeTimer: number | undefined;
+
+export function holdPlaces(): void {
+  document.documentElement.setAttribute('data-zooming', '');
+  window.clearTimeout(placeTimer);
+  placeTimer = window.setTimeout(() => document.documentElement.removeAttribute('data-zooming'), placeMs);
+}
+
+export function Zoomed({ panel, bar, section, className, children }: { panel: PanelName; bar?: ScrollBar; section?: ScrollSection | undefined; className: string; children: ReactNode }) {
+  const zoom = useContext(PanelZoomsContext)[panel] ?? defaultZoom;
+  const factor = usePhone() && touchFirst() ? 1 : zoomFactor(zoom);
+  const before = useRef(factor);
+  useInsertionEffect(() => {
+    if (before.current !== factor) holdPlaces();
+    before.current = factor;
+  }, [factor]);
   return (
-    <div data-panel={panel} data-bar={bar} className={className} style={{ zoom: factor, '--unzoom': 1 / factor } as CSSProperties}>
+    <div data-panel={panel} data-bar={bar} data-section={section} className={className} style={{ zoom: factor, '--unzoom': 1 / factor } as CSSProperties}>
       <Factor value={factor}>{children}</Factor>
     </div>
   );

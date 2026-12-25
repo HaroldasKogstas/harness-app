@@ -1,8 +1,15 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Threading;
+
+[assembly: AssemblyTitle("Harness git helper")]
+[assembly: AssemblyDescription("Shows the questions and the editors of git in the Harness.")]
+[assembly: AssemblyProduct("Harness")]
+[assembly: AssemblyCompany("Harness")]
+[assembly: AssemblyVersion("1.0.0.0")]
 
 static class GitHelper
 {

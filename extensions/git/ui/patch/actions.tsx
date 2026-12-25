@@ -109,8 +109,8 @@ function ApplyPatchDialog({ region, repo, source, onClose }: { region: RegionPro
             <ul data-testid="patch-files" className="flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-[3px] border border-line p-1.5">
               {check.files.map((file) => (
                 <li key={file.path} className="flex justify-between gap-3">
-                  <span className="truncate font-mono text-[12px]">{file.path}</span>
-                  <span className="flex-none font-mono text-[11px]">
+                  <span className="truncate font-mono text-sm">{file.path}</span>
+                  <span className="flex-none font-mono text-xs">
                     <span className="text-green">+{file.added}</span> <span className="text-red">−{file.removed}</span>
                   </span>
                 </li>
@@ -129,7 +129,7 @@ function ApplyPatchDialog({ region, repo, source, onClose }: { region: RegionPro
             ))}
           {check.files.length === 0 && <p className="text-red">{check.error ?? 'The patch has no changes.'}</p>}
           {check.commits > 0 && <p className="text-muted">The patch has {plural(check.commits, 'commit')} with their messages.</p>}
-          <fieldset className="flex flex-col gap-1">
+          <fieldset className="flex flex-col gap-1.5">
             <legend className="pb-1 text-muted">Apply</legend>
             {modes.map(([value, label]) => (
               <api.Radio key={value} name="git-patch-mode" checked={mode === value} disabled={value === 'am' && check.commits === 0} onChange={() => setMode(value)}>

@@ -7,7 +7,7 @@ import { RailTree } from './rail-tree.ts';
 import { scrollBars } from './scroll-bars.ts';
 import { CompactWindow, defaultCompactWindow } from './compact.ts';
 import { microManage } from './directives.ts';
-import { devicePortDefault, DevicesSettings } from './devices.ts';
+import { DeviceId, DeviceLook, devicePortDefault, DevicesSettings } from './devices.ts';
 
 export { videoFits, waterLooks, type VideoFit, type WaterLook } from './water-looks.ts';
 
@@ -184,7 +184,7 @@ export const keepWarmHourChoices = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 48, 72,
 
 export const keepWarmMinuteChoices = [5, 10, 15, 20, 30, 40, 45, 50, 55, 58, 59] as const;
 
-export const engineSubagentLimit = 20;
+export const engineSubagentLimit = 64;
 
 export const PromptTemplate = z.object({ name: z.string().trim().min(1), text: z.string() });
 
@@ -241,6 +241,7 @@ export const Settings = z.object({
   thinkingVideoBackingShape: z.enum(backingShapes).default('box'),
   statusLine: z.array(z.string()).default(defaultStatusLine),
   statusLineRows: z.number().int().min(1).max(statusRowLimit).default(2),
+  statusLineLow: z.boolean().default(true),
   moduleOptions: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   moduleSizes: z.record(z.string(), z.enum(moduleSizes)).default({}),
   railLayout: RailLayout.default(defaultRailLayout),
@@ -265,6 +266,7 @@ export const Settings = z.object({
   updateCheckAtStart: z.boolean().default(true),
   extensionSettings: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
   devices: DevicesSettings.default(DevicesSettings.parse({})),
+  deviceLooks: z.record(DeviceId, DeviceLook).default({}),
   devicePort: z.number().int().min(1).max(65535).default(devicePortDefault),
 });
 

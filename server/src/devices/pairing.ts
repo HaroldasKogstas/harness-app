@@ -106,7 +106,7 @@ export function createPairing(options: { self: () => DeviceCard; trust: Pick<Tru
       const self = options.self();
       if (device.deviceId === self.deviceId) return refuse(400, 'A Device cannot pair with itself.');
       if (publicKeyOf(device.publicKey) === null) return refuse(400, 'The key of the Device has a wrong form.');
-      if (device.kind !== offer.kind) return refuse(409, `This offer is for a ${offer.kind === 'pc' ? 'PC' : 'phone'}.`);
+      if (device.kind !== offer.kind) return refuse(409, `This code is for a ${offer.kind === 'pc' ? 'PC' : 'phone'}.`);
       if (device.kind === 'pc' && device.origin === null) return refuse(400, 'A PC must give its address.');
       const key = pairKey(offer.code, nonce);
       if (!sameProof(proof, pairProof(key, canonicalCard(device)))) {
@@ -180,9 +180,9 @@ export async function joinOffer(options: { origin: string; code: string; self: D
     const hello = await call('GET', '/device/hello');
     const greeting = DeviceHello.safeParse(hello.data);
     if (hello.status !== 200 || !greeting.success) return { ok: false, error: 'No Harness answers at this address.' };
-    if (greeting.data.v !== deviceProtocol) return { ok: false, error: 'The other Harness uses another version of the device link. Update both.' };
+    if (greeting.data.v !== deviceProtocol) return { ok: false, error: 'The other Harness has another version. Update both.' };
     if (greeting.data.deviceId === options.self.deviceId) return { ok: false, error: 'This is the address of this PC.' };
-    if (!greeting.data.pairing) return { ok: false, error: 'The other PC has no open pairing offer. On that PC, click "Code for a PC" first.' };
+    if (!greeting.data.pairing) return { ok: false, error: 'That PC has no pairing code now. Click "Code for a PC" there first.' };
     const started = await call('POST', '/device/pair/start', { v: deviceProtocol });
     const nonce = PairStartAnswer.safeParse(started.data);
     if (started.status !== 200 || !nonce.success) return { ok: false, error: errorOf(started.data) ?? 'The other PC refused the pairing.' };

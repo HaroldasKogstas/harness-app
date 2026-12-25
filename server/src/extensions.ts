@@ -31,7 +31,20 @@ export const rereadMs = 200;
 
 export const startMs = 30_000;
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const fileFaults: Record<string, string> = {
+  EPERM: 'Windows refused the access to',
+  EACCES: 'Windows refused the access to',
+  EBUSY: 'Another program uses',
+  ENOENT: 'There is no file or folder',
+  ENOSPC: 'The disk has no space for',
+};
+
+function messageOf(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const { code, syscall, path: place } = error as NodeJS.ErrnoException;
+  const fault = code === undefined || place === undefined || syscall?.startsWith('spawn') === true ? undefined : own(fileFaults, code);
+  return fault === undefined ? error.message : `${fault} ${place}.`;
+}
 
 function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
   return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;

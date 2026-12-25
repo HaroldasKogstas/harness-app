@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
+import { createContext, Fragment, use, useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { defineUi, resetTime, stamp, type MenuEntry, type ModuleProps } from '@harness/extension-api';
 import { countNames, countOption, countsOf, countWords, formatClock, formatCost, formatDuration, formatPercent, formatTokens, formatWindow, formatWords, shortCountNames, shortDuration } from './format.ts';
 import { shared, usageViews, type LimitReading, type UsageView } from './shared.ts';
@@ -6,7 +6,10 @@ import { shared, usageViews, type LimitReading, type UsageView } from './shared.
 const dash = '—';
 const gib = 1024 ** 3;
 
-function Icon({ path, raised = false }: { path: string; raised?: boolean }) {
+const Low = createContext(false);
+
+function Icon({ path, raised = false, low = false }: { path: string; raised?: boolean; low?: boolean }) {
+  if (use(Low) && !low) return null;
   return (
     <span className={raised ? 'slot-icon slot-icon-raised' : 'slot-icon'} aria-hidden="true">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -20,13 +23,15 @@ const Tall = createContext(false);
 
 const fit = (tall: boolean): string => (tall ? 'line-clamp-2 break-words' : 'truncate');
 
-const bigValue = (tall: boolean): string => (tall ? 'text-[16px]' : '');
+const bigValue = (tall: boolean): string => (tall ? 'text-lg' : '');
 
 const sized = (Module: ComponentType<ModuleProps>) =>
   function Sized(props: ModuleProps) {
     return (
       <Tall value={props.size?.height === 2}>
-        <Module {...props} />
+        <Low value={props.size?.low === true}>
+          <Module {...props} />
+        </Low>
       </Tall>
     );
   };
@@ -70,27 +75,81 @@ function useNow(everyMs: number, on = true): number {
   return now;
 }
 
+function BranchName({ name, low = false }: { name: string; low?: boolean }) {
+  const at = name.lastIndexOf('/');
+  const cut = 'line-clamp-1 break-all whitespace-normal';
+  if (at <= 0) return <span className={`min-w-0 ${cut}`}>{name}</span>;
+  return (
+    <>
+      <span className={`min-w-[1ch] ${low ? 'text-right' : ''} ${cut}`}>{name.slice(0, at)}</span>
+      <span className={`max-w-[calc(100%-1ch)] flex-none ${cut}`}>{name.slice(at)}</span>
+    </>
+  );
+}
+
 export default defineUi(shared, (api) => {
   const waiting = <api.Wait text="Reading…" className="min-h-0 text-inherit" />;
 
   function Label({ forms }: { forms: readonly string[] }) {
     const tall = use(Tall);
+    if (use(Low)) return null;
     return tall ? <span className="type-status-label line-clamp-2 break-words">{forms[0]}</span> : <api.FitText forms={forms} className="type-status-label" />;
   }
 
-  function Text({ label, value, title }: { label: string | readonly string[]; value: ReactNode | readonly string[]; title?: string }) {
+  const Value = ({ least = 0, tight = least, children }: { least?: number; tight?: number; children: ReactNode }) => (
+    <span className="type-status-value" style={least === 0 ? undefined : ({ '--least': `${least}ch`, '--least-tight': `${tight}ch` } as CSSProperties)}>
+      {children}
+    </span>
+  );
+
+  const ToStats = ({ children }: { children: ReactNode }) => (
+    <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={() => void api.runCommand('stats.open')}>
+      {children}
+    </button>
+  );
+
+  const Name = ({ children }: { children: string }) => <span className="status-name">{children}</span>;
+
+  function Text({ label, value, title, brief }: { label: string | readonly string[]; value: ReactNode | readonly string[]; title?: string; brief?: ReactNode }) {
     const tall = use(Tall);
+    const low = use(Low);
     const forms = Array.isArray(value) ? (value as readonly string[]) : null;
+    const names = typeof label === 'string' ? [label] : label;
+    if (low) {
+      const none = value === waiting || value === dash || forms?.[0] === dash;
+      return (
+        <span className="status-brief" data-hover={title ?? names[0]} data-none={none ? '' : undefined}>
+          {!none &&
+            (brief ?? (
+              <>
+                <Name>{names.at(-1) ?? ''}</Name>
+                <Value>{forms === null ? value : forms.at(-1)}</Value>
+              </>
+            ))}
+        </span>
+      );
+    }
     return (
       <span className="flex min-w-0 flex-1 flex-col" data-hover={title}>
-        <Label forms={typeof label === 'string' ? [label] : label} />
+        <Label forms={names} />
         {forms === null || tall ? <span className={`type-status-value ${fit(tall)} ${bigValue(tall)}`}>{forms === null ? value : forms[0]}</span> : <api.FitText forms={forms} className="type-status-value" />}
       </span>
     );
   }
 
-  function MeterRow({ name, percent, forms }: { name: string; percent: number; forms: readonly string[] }) {
+  function MeterRow({ name, percent, forms, blank }: { name: string; percent: number; forms: readonly string[]; blank?: string }) {
     const tall = use(Tall);
+    if (use(Low)) {
+      return (
+        <span className="status-brief">
+          <Name>{name}</Name>
+          <span role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="meter">
+            <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
+          </span>
+          <span className="type-status-value min-w-[3ch]">{blank ?? formatPercent(percent)}</span>
+        </span>
+      );
+    }
     return (
       <api.FitRow
         label={
@@ -114,6 +173,7 @@ export default defineUi(shared, (api) => {
     const guard = api.useGuard(sessionId)('rename');
     const [edit, setEdit] = useState<{ text: string; error: string | null } | null>(null);
     const tall = use(Tall);
+    const low = use(Low);
     async function save(): Promise<void> {
       if (sessionId === null || edit === null) return;
       const error = await api.renameSession(sessionId, edit.text);
@@ -121,24 +181,26 @@ export default defineUi(shared, (api) => {
     }
     return (
       <>
-        <button type="button" aria-label="Rename" title={guard.on ? 'Rename' : guard.reason} disabled={sessionId === null || !guard.on} onClick={() => setEdit({ text: name ?? '', error: null })}>
-          <Icon path={penPath} raised />
+        <button type="button" aria-label="Rename" title={guard.on ? 'Rename' : guard.reason} disabled={sessionId === null || !guard.on} className="reach" onClick={() => setEdit({ text: name ?? '', error: null })}>
+          <Icon path={penPath} raised low />
         </button>
-        <span className="flex min-w-0 flex-1 flex-col" data-hover={name === null ? undefined : `${name}\n${folder ?? ''}`}>
-          <span className="type-status-label flex min-w-0 whitespace-pre">
+        <span className={`flex min-w-0 flex-1 flex-col ${low ? 'status-grow' : '@container'}`} data-none={low && name === null ? '' : undefined} data-hover={name === null ? undefined : `${name}\n${folder ?? ''}`}>
+          <span className={`type-status-label min-w-0 whitespace-pre ${low ? 'hidden' : 'flex'}`}>
             {folder === null ? (
               'Session'
             ) : (
               <>
-                Session ·{' '}
-                <button type="button" aria-label="Path menu of the Session folder" className="min-w-0 truncate normal-case hover:text-text" onClick={(event) => api.openPathMenu(folder, { sessionId, at: { x: event.clientX, y: event.clientY } })}>
-                  {folder}
+                Session<span className="@max-[78px]:hidden"> · </span>
+                <button type="button" aria-label="Path menu of the Session folder" className="reach flex min-w-0 hover:text-text @max-[78px]:hidden" onClick={(event) => api.openPathMenu(folder, { sessionId, at: { x: event.clientX, y: event.clientY } })}>
+                  <span className="truncate normal-case [direction:rtl]">
+                    <bdi dir="ltr">{folder}</bdi>
+                  </span>
                 </button>
               </>
             )}
           </span>
           {edit === null ? (
-            <span className={`${fit(tall)} text-[13px] font-semibold`}>{session === undefined && sessionId !== null ? waiting : (name ?? dash)}</span>
+            <span className={`${fit(tall)} font-semibold ${low ? 'text-sm' : 'text-base'}`}>{session === undefined && sessionId !== null ? waiting : (name ?? dash)}</span>
           ) : (
             <input
               aria-label="Session name"
@@ -151,7 +213,7 @@ export default defineUi(shared, (api) => {
                 if (event.key === 'Escape') setEdit(null);
               }}
               onBlur={() => setEdit(null)}
-              className={`min-w-0 bg-transparent text-[13px] font-semibold outline-none ${edit.error === null ? '' : 'text-red'}`}
+              className={`min-w-0 bg-transparent text-base font-semibold outline-none ${edit.error === null ? '' : 'text-red'}`}
             />
           )}
         </span>
@@ -162,6 +224,7 @@ export default defineUi(shared, (api) => {
   function GitModule({ sessionId }: ModuleProps) {
     const git = api.useData('git', sessionId);
     const tall = use(Tall);
+    const low = use(Low);
     if (git === undefined || git === null || sessionId === null) return <><Icon path={branchPath} /><Text label="Git" value={git === undefined && sessionId !== null ? waiting : dash} /></>;
     const place = git.branch ?? git.commit ?? dash;
     const lines = `+${git.added} −${git.removed}`;
@@ -172,12 +235,21 @@ export default defineUi(shared, (api) => {
       if (await api.runCommand('diff-review.uncommitted', { sessionId })) api.openSession(sessionId);
     }
     return (
-      <button type="button" aria-label={`Git ${value}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" data-hover={`${label}\n${value}`} onClick={() => void open()}>
-        <Icon path={branchPath} />
+      <button type="button" aria-label={`Git ${value}`} className={`flex min-w-0 flex-1 items-center text-left ${low ? 'gap-1.5' : 'gap-2.5'}`} data-hover={`${label}\n${value}`} onClick={() => void open()}>
+        <Icon path={branchPath} low />
+        {low ? (
+          <span className="status-brief status-grow status-least min-w-0 flex-1">
+            <span className="type-status-value flex" style={{ minWidth: `calc(${Math.min(place.length, 6)}ch + 1px)` }}>
+              <BranchName name={place} low />
+            </span>
+            <Name>{lines}</Name>
+          </span>
+        ) : (
         <span className="flex min-w-0 flex-1 flex-col">
           <Label forms={[label, 'Git']} />
-          <api.FitRow start label={place} labelClassName={`type-status-value min-w-0 truncate ${bigValue(tall)}`} labelLeast={44} forms={[lines]} valueClassName={`type-status-value ${bigValue(tall)}`} />
+          <api.FitRow start label={<BranchName name={place} />} labelClassName={`type-status-value flex min-w-0 ${bigValue(tall)}`} labelLeast={44} forms={[lines]} valueClassName={`type-status-value ${bigValue(tall)}`} />
         </span>
+        )}
       </button>
     );
   }
@@ -200,10 +272,10 @@ export default defineUi(shared, (api) => {
     const shown = totals !== undefined && totals !== null && sessionId !== null;
     const value = shown ? formatCost(totals.cost) : dash;
     return (
-      <>
+      <ToStats>
         <Icon path={costPath} />
-        <Text label="Cost" value={totals === undefined && sessionId !== null ? waiting : shown ? [value, `$${Math.round(totals.cost)}`] : value} title={`Cost ${value} at API prices`} />
-      </>
+        <Text label="Cost" value={totals === undefined && sessionId !== null ? waiting : shown ? [value, `$${Math.round(totals.cost)}`] : value} title={`Cost ${value} at API prices`} brief={<Value least={6}>{value}</Value>} />
+      </ToStats>
     );
   }
 
@@ -215,10 +287,10 @@ export default defineUi(shared, (api) => {
     const total = shown ? formatTokens(totals.total) : dash;
     const value = shown ? `${total} total` : dash;
     return (
-      <>
+      <ToStats>
         <Icon path={tokensPath} />
-        <Text label={labels} value={totals === undefined && sessionId !== null ? waiting : [value, total]} title={`${label}\n${value}`} />
-      </>
+        <Text label={labels} value={totals === undefined && sessionId !== null ? waiting : [value, total]} title={`${label}\n${value}`} brief={<><Name>Tokens</Name><Value least={6}>{total}</Value></>} />
+      </ToStats>
     );
   }
 
@@ -231,11 +303,23 @@ export default defineUi(shared, (api) => {
     const shown = totals !== undefined && totals !== null && sessionId !== null;
     const amount = (count: (typeof on)[number]): string => (shown ? formatTokens(countWords(totals.words, count)[unit]) : dash);
     const forms = !shown ? [dash] : one === undefined ? [on.map(amount).join(' · '), on.map(amount).join('·'), amount(on.at(-1) ?? 'all')] : [`${amount(one)} ${unit === 'words' ? 'words' : 'characters'}`, amount(one)];
+    const brief =
+      one === undefined
+        ? on.map((count, at) => (
+            <Fragment key={count}>
+              {at === 0 ? '' : ' · '}
+              <span className="status-wide">{`${shortCountNames[count]} `}</span>
+              {amount(count)}
+            </Fragment>
+          ))
+        : amount(one);
+    const least = one === undefined ? on.reduce((sum, count) => sum + shortCountNames[count].length + 8, -3) : 6;
+    const tight = one === undefined ? on.length * 8 - 3 : 6;
     return (
-      <>
+      <ToStats>
         <Icon path={icon} />
-        <Text label={[label, unit === 'words' ? name : 'Chars']} value={totals === undefined && sessionId !== null ? waiting : forms} title={shown ? `${label}\n${formatWords(totals.words)}` : label} />
-      </>
+        <Text label={[label, unit === 'words' ? name : 'Chars']} value={totals === undefined && sessionId !== null ? waiting : forms} title={shown ? `${label}\n${formatWords(totals.words)}` : label} brief={<><Name>{unit === 'words' ? name : 'Chars'}</Name><Value least={least} tight={tight}>{brief}</Value></>} />
+      </ToStats>
     );
   }
 
@@ -246,8 +330,8 @@ export default defineUi(shared, (api) => {
     const value = totals === undefined || totals === null || sessionId === null ? dash : formatClock(totals.workMs + (running ? Math.max(0, now - totals.at) : 0));
     return (
       <>
-        <Icon path={clockPath} />
-        <Text label={['Session clock', 'Clock']} value={totals === undefined && sessionId !== null ? waiting : [value, shortDuration(value)]} title={`Session clock ${value}`} />
+        <Icon path={clockPath} low />
+        <Text label={['Session clock', 'Clock']} value={totals === undefined && sessionId !== null ? waiting : [value, shortDuration(value)]} title={`Session clock ${value}`} brief={<Value least={6}>{value}</Value>} />
       </>
     );
   }
@@ -258,14 +342,16 @@ export default defineUi(shared, (api) => {
     return (
       <>
         <Icon path={modelPath} />
-        <Text label="Model" value={context === undefined && sessionId !== null ? waiting : [value, context?.modelName ?? value]} title={`Model\n${value}`} />
+        <Text label="Model" value={context === undefined && sessionId !== null ? waiting : [value, context?.modelName ?? value]} title={`Model\n${value}`} brief={<Value>{value}</Value>} />
       </>
     );
   }
 
   function ContextModule({ sessionId }: ModuleProps) {
     const context = api.useData('context', sessionId);
+    const low = use(Low);
     if (context === undefined || context === null || context.length === null || context.percent === null || sessionId === null) {
+      if (low && sessionId !== null) return <MeterRow name="Context" percent={0} forms={[]} blank={context === undefined ? '…' : dash} />;
       return (
         <>
           <Icon path={contextPath} />
@@ -299,6 +385,8 @@ export default defineUi(shared, (api) => {
     const reading = limits?.find((item) => item.limit === limit);
     const failedAt = api.useData('usageRun')?.failedAt ?? null;
     const now = useNow(60_000);
+    const low = use(Low);
+    if (low && limits === undefined) return <MeterRow name={short} percent={0} forms={[]} blank="…" />;
     if (reading === undefined) {
       return (
         <>
@@ -334,8 +422,8 @@ export default defineUi(shared, (api) => {
       const hover = value === undefined ? (failedAt === null ? `${name}\nNo reading yet` : `${name}\nThe last try failed at ${stamp(failedAt)}`) : `No ${name} limit applies now.\nThe usage check of ${stamp(value.asOf)} gave no ${name} limit.`;
       return (
         <div className="flex min-w-0 items-baseline gap-2" data-hover={hover}>
-          <span className="min-w-0 flex-1 truncate text-[12.5px] text-text">{name}</span>
-          <span className="flex-none text-[12px] text-muted">{value === undefined ? (loading ? waiting : 'no data') : 'No limit'}</span>
+          <span className="min-w-0 flex-1 truncate text-base text-text">{name}</span>
+          <span className="flex-none text-sm text-muted">{value === undefined ? (loading ? waiting : 'Not known yet') : 'No limit'}</span>
         </div>
       );
     }
@@ -344,19 +432,19 @@ export default defineUi(shared, (api) => {
     return (
       <button type="button" aria-label={`${name} ${percent}`} className="flex min-w-0 flex-col gap-1 text-left" data-hover={limitTitle(value, now)} onClick={() => void api.runCommand('stats.open')}>
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-[12.5px] text-text">{name}</span>
+          <span className="min-w-0 flex-1 truncate text-base text-text">{name}</span>
           <span className="type-status-value flex-none">{percent}</span>
         </span>
         <span role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value.percent} className="meter w-full">
           <span className="meter-fill" style={{ width: `${Math.min(100, Math.max(0, value.percent))}%` }} />
         </span>
         {value.resetsAt !== null && (
-          <span className="flex min-w-0 flex-wrap gap-x-2 text-[11.5px] text-muted">
+          <span className="flex min-w-0 flex-wrap gap-x-2 text-sm text-muted">
             <span>{value.resetsAt <= now ? `Reset ${stamp(value.resetsAt, now)}` : `Resets ${resetTime(value.resetsAt, now)}`}</span>
             {value.resetsAt > now && <span>{`in ${leftOf(value.resetsAt, now)}`}</span>}
           </span>
         )}
-        {forecast !== null && <span className={`text-[11.5px] ${value.percent >= 100 ? 'text-red' : 'text-muted'}`}>{forecast}</span>}
+        {forecast !== null && <span className={`text-sm ${value.percent >= 100 ? 'text-red' : 'text-muted'}`}>{forecast}</span>}
       </button>
     );
   }
@@ -386,24 +474,26 @@ export default defineUi(shared, (api) => {
     );
   }
 
+  function usageMenu(): MenuEntry[] {
+    const off = api.getSetting('usageOff') ?? [];
+    const last = usageViews.filter((view) => !off.includes(view.id)).length === 1;
+    return usageViews.map((view) => {
+      const on = !off.includes(view.id);
+      return { id: `view-${view.id}`, label: view.name, checked: on, ...(on && last ? { off: lastView } : {}), run: () => turnView(view.id, !on) };
+    });
+  }
+
   function UsagePart() {
     const limits = api.useData('limits');
     const failedAt = api.useData('usageRun')?.failedAt ?? null;
     const off = api.useSetting('usageOff') ?? [];
     const now = useNow(60_000);
     const shown = usageViews.filter((view) => !off.includes(view.id));
-    const toggle = (id: UsageView, name: string): MenuEntry => {
-      const on = !off.includes(id);
-      return { id: `view-${id}`, label: name, checked: on, ...(on && shown.length === 1 ? { off: lastView } : {}), run: () => turnView(id, !on) };
-    };
-    const menu = (event: MouseEvent): void => {
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      api.openMenu({ label: 'Usage menu', at: { x: event.clientX, y: event.clientY }, groups: [usageViews.map((view) => toggle(view.id, view.name))] });
-    };
+    const none = limits !== undefined && shown.every((view) => limits.every((item) => item.limit !== view.limit));
     return (
-      <div className="flex min-h-full flex-col gap-3" data-testid="usage-part" onContextMenu={menu}>
-        {shown.map((view) => (
+      <div className="flex min-h-full flex-col gap-3" data-testid="usage-part">
+        {none && <p className="text-base text-muted">{failedAt === null ? 'No Limits yet. Claude Code gives them after you sign in.' : `No Limits yet. The last try failed at ${stamp(failedAt)}, and the Harness tries again.`}</p>}
+        {!none && shown.map((view) => (
           <UsageRow key={view.id} name={view.name} value={limits?.find((item) => item.limit === view.limit)} failedAt={failedAt} loading={limits === undefined} now={now} />
         ))}
       </div>
@@ -411,17 +501,17 @@ export default defineUi(shared, (api) => {
   }
 
   return {
-    railParts: [{ id: 'usage', title: 'Usage', component: UsagePart, height: { min: 80, max: 800 } }],
+    railParts: [{ id: 'usage', title: 'Usage', component: UsagePart, menu: usageMenu, height: { min: 80, max: 800 } }],
     settings: { title: 'Usage', group: 'panels', names: ['Usage views'], component: UsageSettings },
     modules: [
       { id: 'session', place: 'status-line', title: 'Session', component: sized(SessionModule) },
       { id: 'git', place: 'status-line', title: 'Git', component: sized(GitModule) },
-      { id: 'memory', place: 'status-line', title: 'Memory', component: sized(MemoryModule) },
+      { id: 'memory', place: 'status-line', everywhere: true, title: 'Memory', component: sized(MemoryModule) },
       { id: 'cost', place: 'status-line', title: 'Cost', component: sized(CostModule) },
       { id: 'session-clock', place: 'status-line', title: 'Session clock', component: sized(ClockModule) },
-      { id: '5-hour', place: 'status-line', title: '5-hour', component: sized(() => <LimitModule limit="five_hour" short="5-hour" />) },
-      { id: 'weekly', place: 'status-line', title: 'Weekly', component: sized(() => <LimitModule limit="seven_day" short="Weekly" />) },
-      { id: 'fable', place: 'status-line', title: 'Fable', component: sized(() => <LimitModule limit="seven_day_fable" short="Fable" />) },
+      { id: '5-hour', place: 'status-line', everywhere: true, title: '5-hour', component: sized(() => <LimitModule limit="five_hour" short="5-hour" />) },
+      { id: 'weekly', place: 'status-line', everywhere: true, title: 'Weekly', component: sized(() => <LimitModule limit="seven_day" short="Weekly" />) },
+      { id: 'fable', place: 'status-line', everywhere: true, title: 'Fable', component: sized(() => <LimitModule limit="seven_day_fable" short="Fable" />) },
       { id: 'tokens', place: 'status-line', title: 'Tokens', component: sized(TokensModule) },
       { id: 'words', place: 'status-line', title: 'Words', options: [countOption], component: sized((props: ModuleProps) => <CountModule {...props} unit="words" icon={wordsPath} />) },
       { id: 'characters', place: 'status-line', title: 'Characters', options: [countOption], component: sized((props: ModuleProps) => <CountModule {...props} unit="chars" icon={charactersPath} />) },

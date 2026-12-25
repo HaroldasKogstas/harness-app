@@ -9,11 +9,11 @@ export const pingWaitMs = 5 * 60_000;
 export const lateMs = 30_000;
 export const coldsToStop = 2;
 export const coldText = 'the cache is cold, so Keep warm waits for your next Prompt';
-export const fullText = 'the context is near the point of the Auto-compact window, so a ping would compact the Session';
-export const unreadText = 'the Engine did not report the point of the Auto-compact window, so a ping could compact the Session';
+export const fullText = 'the context is almost full, so a ping would compact the Session';
+export const unreadText = 'it is not known when the Session compacts, so a ping could compact it';
 export const pointWaitMs = 60_000;
 export const workText = 'the Session works';
-export const stoppedText = 'Keep warm stopped: two pings in a row found the cache cold, so each ping paid for a full read of the context';
+export const stoppedText = 'Keep warm stopped: two pings found the cache cold, so each one paid for a full read';
 
 type Reading = Parameters<typeof limitWait>[0][number];
 

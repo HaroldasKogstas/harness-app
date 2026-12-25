@@ -37,7 +37,7 @@ export function countWords(words: WordCounts, count: Count): { words: number; ch
 const whole = (count: number): string => count.toLocaleString('en-US');
 
 export function formatWords(counts: WordCounts): string {
-  const row = (name: string, words: number, chars: number): string => `${name}: ${whole(words)} words, ${whole(chars)} characters`;
+  const row = (name: string, words: number, chars: number): string => `${name}: ${whole(words)} word${words === 1 ? '' : 's'}, ${whole(chars)} character${chars === 1 ? '' : 's'}`;
   return [
     row('You', counts.you.words, counts.you.chars),
     row('Claude', counts.claude.words, counts.claude.chars),

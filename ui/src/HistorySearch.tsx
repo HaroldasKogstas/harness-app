@@ -2,8 +2,10 @@ import { useEffect, useRef } from 'react';
 import { draftText, fileNames } from '@harness/protocol/draft';
 import type { HistoryScope, SearchEntry } from '@harness/protocol/history';
 import { ago, fullTime } from '@harness/protocol/when';
+import { usePhone } from './compact/mode.ts';
 import { Marked } from './controls.tsx';
 import { useRoomAbove } from './float.ts';
+import { Icon } from './icons.tsx';
 import { Wait } from './Wait.tsx';
 
 export const searchScopes: ReadonlyArray<{ scope: HistoryScope; label: string }> = [
@@ -73,6 +75,7 @@ export function HistorySearch({
   loading?: boolean;
   ofSession: boolean;
 }) {
+  const phone = usePhone();
   const list = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   useRoomAbove(frame);
@@ -98,32 +101,35 @@ export function HistorySearch({
         onHover(index);
       }}
       title={entry === null ? 'Back to the text of the box' : fullTime(entry.time)}
-      className={`flex cursor-pointer items-baseline gap-2 px-3 py-1 text-[13px] ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
+      className={`flex cursor-pointer items-baseline gap-2 px-3 py-1 text-base ${index === selected ? 'bg-tint text-text' : 'text-muted'}`}
     >
-      {index === -1 && <span className="font-mono text-[11px] text-faint">Draft</span>}
+      {index === -1 && <span className="font-mono text-xs text-faint">Draft</span>}
       <span className={`min-w-0 flex-1 truncate ${text === '' ? 'text-faint' : ''}`}>{text === '' ? 'empty' : <Marked text={text} spans={at < 0 ? [] : [[at, at + query.length]]} />}</span>
-      {entry?.unsent === true && <span className="font-mono text-[11px] text-acc2">unsent</span>}
-      {entry !== null && <span className="w-7 flex-none text-right font-mono text-[11px] text-faint">{ago(entry.time)}</span>}
+      {entry?.unsent === true && <span className="font-mono text-xs text-acc2">unsent</span>}
+      {entry !== null && <span className="w-7 flex-none text-right font-mono text-xs text-faint">{ago(entry.time)}</span>}
     </div>
     );
   };
   return (
-    <div ref={frame} className="absolute right-0 bottom-full left-0 mb-1.5 flex max-h-80 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
+    <div ref={frame} className="prompt-menu absolute right-0 bottom-full left-0 z-20 mb-1.5 flex max-h-80 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float)">
       <div ref={list} role="listbox" aria-label="Prompt history" className="min-h-0 overflow-y-auto py-1">
-        {loading && <Wait text="Reading the Prompt history…" className="px-3 py-1 text-[13px]" />}
+        {loading && <Wait text="Reading the Prompt history…" className="px-3 py-1 text-base" />}
         {[...rows.entries()].reverse().map(([index, entry]) => row(index, wordsOf(entry).replace(/\s+/g, ' '), entry))}
-        {!loading && rows.length === 0 && <p className="px-3 py-1 text-[13px] text-faint">No Prompt has this text</p>}
+        {!loading && rows.length === 0 && <p className="px-3 py-1 text-base text-faint">No Prompt has this text</p>}
         {row(-1, draft.replace(/\s+/g, ' '), null)}
       </div>
-      <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
-        <input
-          autoFocus
-          aria-label="Search Prompts"
-          placeholder="Search Prompts"
-          value={query}
-          onChange={(event) => onQuery(event.target.value)}
-          className="min-w-0 flex-1 bg-transparent text-[13px] text-text outline-none"
-        />
+      <div className="prompt-find flex items-center gap-2 border-t border-line px-3 py-1.5">
+        <label className={phone ? 'sheet-find' : 'contents'}>
+          {phone && <Icon name="search" className="flex-none text-faint" />}
+          <input
+            autoFocus
+            aria-label="Search Prompts"
+            placeholder="Search Prompts"
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-base text-text outline-none"
+          />
+        </label>
         {searchScopes.filter((chip) => ofSession || chip.scope !== 'session').map((chip) => (
           <button
             key={chip.scope}
@@ -131,7 +137,7 @@ export function HistorySearch({
             aria-pressed={chip.scope === scope}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onScope(chip.scope)}
-            className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[11px] ${chip.scope === scope ? 'border-acc2 text-acc2' : 'border-line2 text-faint'}`}
+            className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-xs ${chip.scope === scope ? 'border-acc2 text-acc2' : 'border-line2 text-faint'}`}
           >
             {chip.label}
           </button>

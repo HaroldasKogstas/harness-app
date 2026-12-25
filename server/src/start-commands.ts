@@ -95,6 +95,20 @@ export function runStartFlow(options: { run: StartRunner; command: string; folde
   });
 }
 
+const noise = /^\s*(\+ .*|At .+ char:\d+|at .+|Node\.js v[\d.]+)?$/;
+const wrappedMost = 4;
+
+export function whyFailed(output: string): string {
+  const lines = output.split('\n');
+  const last = lines.findLastIndex((line) => !noise.test(line));
+  let first = last;
+  while (first > 0 && last - first < wrappedMost && lines[first - 1]?.endsWith(' ') === true) first--;
+  return lines
+    .slice(Math.max(first, 0), last + 1)
+    .map((line) => line.trim())
+    .join(' ');
+}
+
 export function runStartOnce(run: StartRunner, command: string, folder: string, limitMs: number): Promise<{ ok: boolean; text: string }> {
   return new Promise((resolve) => {
     let output = '';
@@ -104,7 +118,7 @@ export function runStartOnce(run: StartRunner, command: string, folder: string, 
       output: (text) => void (output = (output + plain(text)).slice(-tailChars)),
       exit(code) {
         clearTimeout(timer);
-        const last = output.trim().split('\n').at(-1) ?? '';
+        const last = whyFailed(output);
         if (code === 0) resolve({ ok: true, text: `The Start command ran in ${name}.` });
         else resolve({ ok: false, text: `The Start command failed in ${name} (${code === null ? 'it did not start' : `code ${code}`})${last === '' ? '.' : `: ${last}`}` });
       },

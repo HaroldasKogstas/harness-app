@@ -47,11 +47,11 @@ export function readParts(text: string): { notes: string[]; start: number; lines
   return numbered === null ? null : { notes: [...notes, ...tail], ...numbered };
 }
 
-export function Snippet({ label, copy, lines, start = 1, className = '', children }: { label: string; copy: string; lines: number; start?: number; className?: string; children: ReactNode }) {
+export function Snippet({ label, bare = false, copy, lines, start = 1, className = '', children }: { label: string; bare?: boolean; copy: string; lines: number; start?: number; className?: string; children: ReactNode }) {
   const look = useContext(SnippetContext);
   const gutter = String(start + Math.max(lines, 1) - 1).length;
   return (
-    <div data-testid="code-block" className="code-block group/code">
+    <div data-testid="code-block" data-bare={bare || undefined} className="code-block group/code">
       <div className="code-head">
         <span data-testid="code-language">{label}</span>
         <span className="flex items-center">

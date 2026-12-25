@@ -1,11 +1,19 @@
-import { useState, type ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { use, useState, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import './index.css';
+import './compact/chat.css';
+import { keyMap } from '@harness/protocol/keys';
+import { PaneFrame, StatusLine, type Extensions } from './extensions.tsx';
+import { KeyMap } from './keys.tsx';
 import { NewSessionPage } from './NewSessionPage.tsx';
 import { Page, SessionLayout, Window } from './Window.tsx';
 import { closeTopPopup } from './popups.ts';
+import { PhoneGoContext } from './compact/nav.ts';
+import { takesKeys } from './compact/mode.ts';
+import { Spinner } from './Spinner.tsx';
+import { PhoneLayer, PhoneMenu, PhoneTitle } from './compact/screen.tsx';
 
 afterEach(cleanup);
 
@@ -51,6 +59,65 @@ test.each([
   expect(box('status-line')).toEqual(regions.statusLine);
 });
 
+test('the pointer can take the left edge of the Diff pane, so a drag changes its width', async () => {
+  await page.viewport(1600, 800);
+  const onChange = vi.fn();
+  const pane = { id: 'diff-review.diff', title: 'Diff', extension: 'diff-review', component: () => <p>all changes</p> };
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <Window>
+        <SessionLayout chat={null} pane={<PaneFrame pane={pane} sessionId="s1" state={{}} width={500} fill={false} focus={0} onChange={onChange} onLeave={() => {}} />} />
+      </Window>
+    </KeyMap>,
+  );
+  const edge = screen.getByRole('separator', { name: 'Width of the Diff pane' });
+  const { left, top, width, height } = edge.getBoundingClientRect();
+  const at = { clientX: left + width / 2, clientY: top + height / 2, pointerId: 1 };
+
+  expect(document.elementFromPoint(at.clientX, at.clientY)).toBe(edge);
+  fireEvent.pointerDown(edge, at);
+  fireEvent.pointerMove(edge, { ...at, clientX: at.clientX + 60 });
+  expect(screen.getByRole('region', { name: 'Diff' }).getBoundingClientRect().width).toBe(440);
+  fireEvent.pointerUp(edge, { ...at, clientX: at.clientX + 60 });
+  expect(onChange).toHaveBeenCalledWith({ width: 440 });
+});
+
+test('the low status row drops the bars and the room between the Modules before it drops a Module, and it does not change its form again for some free pixels', async () => {
+  await page.viewport(1200, 700);
+  const bar = (name: string) => () => (
+    <span className="status-brief">
+      <span className="status-name">{name}</span>
+      <span className="meter" />
+      <span className="type-status-value w-10">50%</span>
+    </span>
+  );
+  const modules = ['One', 'Two', 'Six', 'Ten'].map((name, at) => ({ id: name, title: name, extension: 'x', place: 'status-line' as const, slots: 1 as const, component: bar(name), ...(at === 3 ? { everywhere: true as const } : {}) }));
+  const extensions: Extensions = { modules, pages: [], commands: [], runCommand: async () => false, settingsSections: [], settingIssues: () => [], chatRenderers: [], panes: [], chatHeaderItems: [], chatStripItems: [], turnEndItems: [], backgrounds: [], windowBackgrounds: [], newSessionActions: [], railParts: [] };
+  render(
+    <div data-testid="row" className="status-low" style={{ width: 800 }}>
+      <StatusLine extensions={extensions} layout={modules.map((module) => module.id)} sessionId="s1" low={{ open: false, onOpen: () => {}, onKeepRows: () => {} }} />
+    </div>,
+  );
+  const row = screen.getByTestId('row');
+  const look = (): string => {
+    const slots = screen.getAllByRole('region');
+    return `${slots.filter((slot) => !slot.inert).length} ${(slots[0]?.querySelector('.meter') as HTMLElement).offsetWidth > 0 ? 'with bars' : 'without bars'}`;
+  };
+  const at = (width: number) => {
+    row.style.width = `${width}px`;
+    return expect.poll(look, { timeout: 3000 });
+  };
+  const wide = [...row.querySelectorAll<HTMLElement>('.slot')].reduce((sum, slot) => sum + slot.offsetWidth, 0) + 60;
+
+  await at(wide).toBe('4 with bars');
+  await at(wide - 30).toBe('4 without bars');
+  row.style.width = `${wide}px`;
+  await new Promise((done) => setTimeout(done, 80));
+  expect(look()).toBe('4 without bars');
+  await at(wide + 60).toBe('4 with bars');
+  await at(wide - 260).toBe('3 without bars');
+});
+
 test('the frame of a Session shows the status line, but not when it is as narrow as a phone', async () => {
   await page.viewport(1280, 800);
   render(
@@ -63,28 +130,165 @@ test('the frame of a Session shows the status line, but not when it is as narrow
   await vi.waitFor(() => expect(screen.queryByTestId('status-line')).toBeNull());
 });
 
-test('on the phone, a new name typed in a Session row keeps the Session list, and a search opens the view', async () => {
+function Row({ to }: { to: string }) {
+  const go = use(PhoneGoContext);
+  return (
+    <button type="button" onClick={() => go?.open({ title: 'Fix the build', sub: 'demo-game', to })}>
+      Row
+    </button>
+  );
+}
+
+test('on the phone, a tap on a Session shows its title at once and hides the old chat, and Back goes to the list', async () => {
+  await page.viewport(412, 800);
+  const frame = (viewKey: string, title: string) => (
+    <Window phone={{ viewKey, page: null, title }} sidebar={<Row to="s2" />}>
+      <SessionLayout chat={<p data-testid="reply">{title}</p>} />
+    </Window>
+  );
+  const { rerender } = render(frame('t1|s1', 'Old Session'));
+  expect(screen.getByTestId('window').dataset['screen']).toBe('list');
+  expect(screen.queryByTestId('reply')).toBeNull();
+  await vi.waitFor(() => expect(screen.getByTestId('reply').checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })).toBe(false), { timeout: 3000 });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Row' }));
+  const view = within(screen.getByTestId('main-area'));
+  expect(screen.getByTestId('window').dataset['screen']).toBe('view');
+  expect(view.getByTestId('phone-title').textContent).toBe('Fix the build');
+  expect(view.getByTestId('phone-sub').textContent).toBe('demo-game');
+  expect(screen.getByTestId('reply').checkVisibility({ visibilityProperty: true })).toBe(false);
+
+  rerender(frame('t1|s2', 'Fix the build now'));
+  await vi.waitFor(() => expect(screen.getByTestId('reply').checkVisibility({ visibilityProperty: true })).toBe(true));
+  expect(view.getByTestId('phone-title').textContent).toBe('Fix the build now');
+
+  fireEvent.click(view.getByRole('button', { name: 'Back' }));
+  expect(screen.getByTestId('window').dataset['screen']).toBe('list');
+  expect(screen.getByTestId('reply').checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })).toBe(false);
+});
+
+test('on the phone, Select all takes the messages of the chat, and not the small lines, the buttons, or the Prompt box', async () => {
   await page.viewport(412, 800);
   render(
-    <Window
-      phone={{ viewKey: null, title: 'Harness' }}
-      sidebar={
-        <>
-          <div role="option" aria-selected="false" data-session="s1">
-            <input aria-label="Name" />
-          </div>
-          <input aria-label="Search" data-opens-view />
-        </>
-      }
-    >
+    <Window phone={{ viewKey: 't1|s1', page: null, title: 'Fix the build' }} sidebar={<Row to="s1" />}>
+      <SessionLayout
+        chat={
+          <>
+            <div className="work-head">Worked 4s</div>
+            <p>The build is fixed.</p>
+            <div className="message-foot">12:40</div>
+            <div className="chat-foot">
+              <div contentEditable="plaintext-only" suppressContentEditableWarning />
+              <button type="button">Opus 5.6</button>
+            </div>
+          </>
+        }
+      />
+    </Window>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Row' }));
+  document.execCommand('selectAll');
+  expect(String(getSelection()).trim()).toBe('The build is fixed.');
+  fireEvent.click(within(screen.getByTestId('main-area')).getByRole('button', { name: 'Back' }));
+});
+
+test('on the phone, the filter shows the list from its top, and the list has its old place when the filter is empty again', async () => {
+  await page.viewport(412, 800);
+  const frame = (sift: string, rows: number) => (
+    <Window phone={{ viewKey: 't1|s1', page: null, title: 'Fix the build', sift }} sidebar={blocks('row', Array(rows).fill(100))}>
+      <SessionLayout chat={null} />
+    </Window>
+  );
+  const { rerender } = render(frame('', 60));
+  const list = screen.getByTestId('sidebar-modules');
+  list.scrollTop = 3000;
+  await vi.waitFor(() => expect(list.scrollTop).toBe(3000));
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  rerender(frame('fix', 20));
+  expect(list.scrollTop).toBe(0);
+  list.scrollTop = 400;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  rerender(frame('fix t', 15));
+  expect(list.scrollTop).toBe(0);
+  rerender(frame('', 60));
+  expect(list.scrollTop).toBe(3000);
+});
+
+test('on the phone, Back on the Session list clears the filter first, and in a chat it goes to the list and keeps the filter', async () => {
+  await page.viewport(412, 800);
+  const App = () => {
+    const [text, setText] = useState('fix');
+    return (
+      <Window phone={{ viewKey: 't1|s1', page: null, title: 'Fix the build', sift: text, onSiftClear: text === '' ? null : () => setText('') }} sidebar={<><p data-testid="text">{text}</p><Row to="s1" /></>}>
+        <SessionLayout chat={null} />
+      </Window>
+    );
+  };
+  history.replaceState({ start: true }, '');
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: 'Row' }));
+  expect(screen.getByTestId('window').dataset['screen']).toBe('view');
+  await vi.waitFor(() => expect(history.state).toEqual({ harnessBack: true }));
+  history.back();
+  await vi.waitFor(() => expect(screen.getByTestId('window').dataset['screen']).toBe('list'));
+  expect(screen.getByTestId('text').textContent).toBe('fix');
+  await vi.waitFor(() => expect(history.state).toEqual({ harnessBack: true }));
+  history.back();
+  await vi.waitFor(() => expect(screen.getByTestId('text').textContent).toBe(''));
+  await vi.waitFor(() => expect(history.state).toEqual({ start: true }));
+});
+
+test('on the phone, a screen over the chat shows only its own rows in the menu of the bar, and Back brings the rows of the chat again', async () => {
+  await page.viewport(412, 800);
+  const Terminals = () => {
+    const [open, setOpen] = useState(true);
+    if (!open) return null;
+    return (
+      <PhoneLayer>
+        <PhoneTitle title="Terminal" back={() => setOpen(false)} />
+        <PhoneMenu items={[{ id: 'close', label: 'Close this Terminal' }]} />
+      </PhoneLayer>
+    );
+  };
+  render(
+    <Window phone={{ viewKey: 't1|s1', page: null, title: 'Fix the build', menu: () => [[{ id: 'rename', label: 'Rename', run: () => null }]] }} sidebar={<Row to="s1" />}>
+      <SessionLayout chat={<PhoneMenu items={[{ id: 'find', label: 'Find in the chat' }]} />} />
+      <Terminals />
+    </Window>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Row' }));
+  const view = within(screen.getByTestId('main-area'));
+  const rows = (): (string | null)[] => {
+    fireEvent.click(view.getByRole('button', { name: 'More actions' }));
+    const names = screen.getAllByRole('menuitem').map((item) => item.textContent);
+    act(() => void closeTopPopup());
+    return names;
+  };
+  expect(rows()).toEqual(['Close this Terminal']);
+  fireEvent.click(view.getByRole('button', { name: 'Back' }));
+  expect(view.getByTestId('phone-title').textContent).toBe('Fix the build');
+  expect(rows()).toEqual(['Find in the chat', 'Rename']);
+});
+
+test('a field and the frame of another PC open the phone keyboard, and a button does not', () => {
+  render(
+    <>
+      <input data-testid="opens" />
+      <iframe data-testid="opens" title="travel-laptop" />
+      <button type="button">Send</button>
+    </>,
+  );
+  expect([...screen.getAllByTestId('opens'), screen.getByRole('button')].map(takesKeys)).toEqual([true, true, false]);
+});
+
+test('a finger on the edge of a panel moves the edge and never scrolls the page', async () => {
+  await page.viewport(1280, 800);
+  render(
+    <Window>
       <SessionLayout chat={null} />
     </Window>,
   );
-  expect(screen.getByTestId('window').dataset['screen']).toBe('list');
-  fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'A' } });
-  expect(screen.getByTestId('window').dataset['screen']).toBe('list');
-  fireEvent.input(screen.getByLabelText('Search'), { target: { value: 'A' } });
-  expect(screen.getByTestId('window').dataset['screen']).toBe('view');
+  for (const name of ['Sidebar width', 'Session rail width']) expect(getComputedStyle(screen.getByRole('separator', { name })).touchAction).toBe('none');
 });
 
 test('a panel zoom scales the text of its panel, and each panel keeps its place and width', async () => {
@@ -99,7 +303,7 @@ test('a panel zoom scales the text of its panel, and each panel keeps its place 
   expect(box('chat-column')).toEqual({ x: 310, y: 58, width: 648, height: 579 });
   expect(box('rail')).toEqual({ x: 968, y: 58, width: 304, height: 579 });
   expect(box('status-line')).toEqual({ x: 8, y: 645, width: 1264, height: 147 });
-  expect(screen.getByTestId('row').getBoundingClientRect().height).toBeCloseTo(1.5 * 20.25, 0);
+  expect(screen.getByTestId('row').getBoundingClientRect().height).toBeCloseTo(1.5 * 21, 0);
   expect(screen.getByTestId('reply').getBoundingClientRect().width).toBeLessThanOrEqual(648);
 });
 
@@ -197,9 +401,9 @@ test('stacks Modules in the Sidebar under its top Module, and the stack scrolls'
   expect(box('sidebar')).toEqual({ x: 8, y: 58, width: 292, height: 628 });
 });
 
-test('stacks Modules in the Session rail, and the rail scrolls', async () => {
+test('stacks Modules in the Session rail over its whole height', async () => {
   await page.viewport(1280, 800);
-  const { rerender } = render(
+  render(
     <Window>
       <SessionLayout chat={null} rail={blocks('module', [100, 100])} />
     </Window>,
@@ -207,15 +411,6 @@ test('stacks Modules in the Session rail, and the rail scrolls', async () => {
 
   expect(box('module0')).toEqual({ x: 968, y: 58, width: 304, height: 100 });
   expect(box('module1')).toEqual({ x: 968, y: 166, width: 304, height: 100 });
-  expect(scrolls('rail')).toBe(false);
-
-  rerender(
-    <Window>
-      <SessionLayout chat={null} rail={blocks('module', Array(8).fill(100))} />
-    </Window>,
-  );
-
-  expect(scrolls('rail')).toBe(true);
   expect(box('rail')).toEqual({ x: 968, y: 58, width: 304, height: 628 });
 });
 
@@ -335,6 +530,58 @@ test('puts the terminal pane at the bottom of the chat column', async () => {
   expect(box('terminal')).toEqual({ x: 311, y: 485, width: 646, height: 200 });
 });
 
+test('in a low Tab group, the terminal pane gives way, so the Prompt box of the chat above it stays in view', async () => {
+  await page.viewport(1280, 800);
+  const low = (height: number) => (
+    <div style={{ display: 'flex', height, width: 700 }}>
+      <SessionLayout chat={<div data-testid="chat" style={{ height: '100%' }} />} railShown={false} terminal={<section data-testid="terminal" className="min-h-0 flex-initial" style={{ height: 260 }} />} />
+    </div>
+  );
+  const { rerender } = render(low(402));
+  expect([box('chat').height, box('terminal').height]).toEqual([260, 140]);
+
+  rerender(low(262));
+  expect([box('chat').height, box('terminal').height]).toEqual([140, 120]);
+
+  rerender(low(602));
+  expect([box('chat').height, box('terminal').height]).toEqual([340, 260]);
+});
+
+test('in a Tab group with no room for the chat and a pane, the pane fills the group, and the chat comes back when it closes', async () => {
+  await page.viewport(1280, 800);
+  const group = (width: number, open = true) => (
+    <div style={{ display: 'flex', height: 600, width }}>
+      <SessionLayout chat={<div data-testid="chat" style={{ height: '100%' }} />} railShown={false} pane={open && <div data-testid="diff-pane" className="flex-1" style={{ minWidth: 420 }} />} />
+    </div>
+  );
+  const { rerender } = render(group(480));
+  expect(box('diff-pane').width).toBe(480);
+  const shows = () => screen.getByTestId('chat').checkVisibility({ visibilityProperty: true });
+  expect([shows(), box('chat').width]).toEqual([false, 478]);
+
+  rerender(group(480, false));
+  expect([shows(), box('chat').width]).toEqual([true, 478]);
+
+  rerender(group(790));
+  await expect.poll(() => [box('chat-column').width, box('diff-pane').width]).toEqual([360, 420]);
+});
+
+test('while a pane or the terminal pane fills the place of the chat, the spinners of the chat stand still, and they turn again after that', async () => {
+  await page.viewport(1280, 800);
+  const session = (paneFill: boolean, terminalFill: boolean) => (
+    <div style={{ display: 'flex', height: 600, width: 1000 }}>
+      <SessionLayout chat={<Spinner />} railShown={false} pane={paneFill && <div className="flex-1" />} paneFill={paneFill} terminal={<div />} terminalFill={terminalFill} />
+    </div>
+  );
+  const still = () => screen.getByTestId('spinner').hasAttribute('data-still');
+  const { rerender } = render(session(false, false));
+  await expect.poll(still).toBe(false);
+  for (const [paneFill, terminalFill] of [[true, false], [false, false], [false, true], [false, false]] as const) {
+    rerender(session(paneFill, terminalFill));
+    await expect.poll(still).toBe(paneFill || terminalFill);
+  }
+});
+
 test('gives the New Session page a summary area of Modules and the terminal pane at the bottom', async () => {
   await page.viewport(1280, 800);
   render(
@@ -346,7 +593,7 @@ test('gives the New Session page a summary area of Modules and the terminal pane
   const summary = box('summary-area');
   const form = box('options');
   expect(box('chat-column')).toEqual({ x: 310, y: 58, width: 962, height: 628 });
-  expect(form).toMatchObject({ x: 431, width: 720 });
+  expect(form).toMatchObject({ x: 426, width: 720 });
   expect(box('module0')).toEqual({ x: form.x, y: summary.y, width: form.width, height: 100 });
   expect(box('module1')).toEqual({ x: form.x, y: summary.y + 108, width: form.width, height: 100 });
   expect(box('terminal')).toEqual({ x: 311, y: 485, width: 960, height: 200 });
@@ -371,7 +618,7 @@ function Resizable({ hidden = false }: { hidden?: boolean }) {
   );
 }
 
-test('a drag of the Sidebar edge or of the rail edge grows it until the main area keeps 360 px, a narrow window cuts the shown width but keeps the stored one, and a double-click sets the default again', async () => {
+test('a drag of the Sidebar edge or of the rail edge grows it until the main area keeps 360 px, a narrow window cuts the shown width so that the chat has 640 px but keeps the stored one, and a double-click sets the default again', async () => {
   await page.viewport(1900, 800);
   render(<Resizable />);
   const sidebarEdge = screen.getByRole('separator', { name: 'Sidebar width' });
@@ -397,8 +644,8 @@ test('a drag of the Sidebar edge or of the rail edge grows it until the main are
 
   drag(railEdge, { x: 1600, y: 300 }, { x: 0, y: 300 });
   await page.viewport(1500, 800);
-  await vi.waitFor(() => expect(box('rail').width).toBe(904));
-  expect(box('chat-column').width).toBe(360);
+  await vi.waitFor(() => expect(box('rail').width).toBe(624));
+  expect(box('chat-column').width).toBe(640);
   await page.viewport(1900, 800);
   await vi.waitFor(() => expect(box('rail').width).toBe(1304));
 

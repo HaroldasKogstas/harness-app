@@ -1,5 +1,6 @@
 import type { ContentBlock, TranscriptLine } from '@harness/extension-api';
 import type { SearchKind } from '@harness/protocol/search';
+import { withoutReminders } from '../prompts/merge.ts';
 
 export type IndexRow = { uuid: string | null; block: number; kind: SearchKind; text: string };
 
@@ -59,7 +60,7 @@ const commandText = (typed: { name: string; args: string }): string => (typed.ar
 
 function promptText(line: TranscriptLine): string {
   return textBlocks(line.content)
-    .map((item) => item.text)
+    .map((item) => withoutReminders(item.text))
     .filter(nonBlank)
     .join('\n');
 }
@@ -93,7 +94,7 @@ function names(state: NameState): string[] {
 }
 
 function lineRows(line: TranscriptLine, inSubagent: boolean): IndexRow[] {
-  if (line.kind === 'prompt' || line.kind === 'queued-prompt' || (inSubagent && line.kind === 'user')) return textBlocks(line.content).map((item) => ({ uuid: line.uuid, kind: 'prompt', ...item }));
+  if (line.kind === 'prompt' || line.kind === 'queued-prompt' || (inSubagent && line.kind === 'user')) return textBlocks(line.content).map(({ block, text }) => ({ uuid: line.uuid, kind: 'prompt', block, text: withoutReminders(text) }));
   if (line.kind === 'command') {
     const typed = command(line);
     return typed === undefined || typed.args === '' ? [] : [{ uuid: line.uuid, block: 0, kind: 'prompt', text: commandText(typed) }];

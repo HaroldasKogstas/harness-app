@@ -60,6 +60,16 @@ test('the files of a Turn show after its reply and before its footer: each image
   expect(screen.getByTestId('turn-file-card').textContent).toContain('report.pdf');
 });
 
+test('a caption that Claude sent with more than one file shows one time, above the first of them, also when that is no picture', () => {
+  const file = (name: string, caption: string | null) => ({ path: `C:\\work\\${name}`, name, image: name.endsWith('.png'), caption, size: 10, mtime: 5, exists: true });
+  render(
+    <ChatContext value={{ output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal', page: () => {}, sessionId: 's1' }}>
+      <Turn turn={{ ...turn, files: [file('notes.otf', 'The font.'), file('a.png', 'The font.'), file('b.png', 'The font.'), file('c.png', 'The clock.')] }} live={false} />
+    </ChatContext>,
+  );
+  expect([...screen.getByTestId('turn-files').querySelectorAll('figure')].map((item) => item.querySelector('figcaption')?.textContent ?? null)).toEqual(['The font.', null, null, 'The clock.']);
+});
+
 test('Ctrl+wheel over a preview makes the previews bigger or smaller, and the window zoom does not change', () => {
   const zoomIn = vi.fn();
   const files = renderTurn(zoomIn);
@@ -144,7 +154,7 @@ test('a path in a code span or bare text is a file link: a click or a double-cli
   fireEvent.doubleClick(code);
   expect(fireEvent.mouseDown(code, { detail: 2 })).toBe(false);
   fireEvent.click(folder, { detail: 0 });
-  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\src\\a.ts'], ['C:\\work\\.playwright-mcp']]);
+  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\src\\a.ts', 42], ['C:\\work\\.playwright-mcp', undefined]]);
 
   fireEvent.keyDown(folder, { key: 'F10', code: 'F10', shiftKey: true });
   fireEvent.contextMenu(code, { clientX: 30, clientY: 40 });
@@ -173,7 +183,7 @@ test('a file link in a reply that is no image opens by the Open rule on a click 
   fireEvent.click(within(reply).getByRole('link', { name: 'the notes' }));
   fireEvent.contextMenu(within(reply).getByRole('link', { name: 'the notes' }), { clientX: 30, clientY: 40 });
 
-  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\notes.exe']]);
+  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\notes.exe', undefined]]);
   expect(vi.mocked(files.menu).mock.calls).toEqual([['C:\\work\\notes.exe', { x: 30, y: 40 }, { image: false, preview: false }]]);
   expect(screen.getByTestId('file-link-missing').textContent).toBe('a lost one');
   expect(within(reply).queryByRole('link', { name: 'a lost one' })).toBeNull();

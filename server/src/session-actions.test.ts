@@ -224,6 +224,8 @@ test('Show in Explorer of a Project opens its folder, and a folder that is no Pr
   expect(await actions([session]).showProject(folder)).toBeNull();
   expect(commandLine()).toBe(`${fakeExplorer} ${folder}`);
   expect(await actions([session]).showProject(path.join(tmp, 'other'))).toBe(`The Project ${path.join(tmp, 'other')} is not in the Session list.`);
+  fs.rmdirSync(folder);
+  expect(await actions([session]).showProject(folder)).toBe(`This folder is gone: ${folder}`);
 });
 
 test('with the window shell of the asking window, each Show in Explorer and each folder open goes to it as one request and starts no Explorer here', async () => {

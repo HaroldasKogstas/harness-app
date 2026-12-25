@@ -41,7 +41,7 @@ async function send(page: Page, text: string): Promise<void> {
 
 async function setStartCommand(page: Page, command: string): Promise<void> {
   await page.getByRole('region', { name: 'motor' }).getByRole('button', { expanded: true }).click({ button: 'right' });
-  await page.getByRole('menu', { name: 'Project menu' }).getByRole('menuitem', { name: 'Project settings...' }).click();
+  await page.getByRole('menu', { name: 'Project menu' }).getByRole('menuitem', { name: 'Project settings…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Project settings' });
   await dialog.getByRole('textbox', { name: 'Start command' }).fill(command);
   await dialog.getByRole('button', { name: 'Save' }).click();
@@ -118,7 +118,7 @@ test('a Start command that fails asks, one that runs too long asks again, and on
     await setStartCommand(page, `node ${script} slow`);
     await expect(options(page)).toContainText(`node ${script} slow`);
     await page.getByRole('button', { name: 'Send' }).click();
-    const running = page.getByRole('region', { name: 'Running the Start command...' });
+    const running = page.getByRole('region', { name: 'Running the Start command…' });
     await expect(running.getByTestId('start-output')).toContainText('Waiting for the editor...', { timeout: 20000 });
     const slow = page.getByRole('region', { name: 'The Start command still runs' });
     await expect(slow).toBeVisible({ timeout: 10000 });

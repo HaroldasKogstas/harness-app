@@ -45,6 +45,8 @@ async function removeFlow(region: RegionProps): Promise<void> {
   }
 }
 
+const title = (kind: string): string => kind.charAt(0).toUpperCase() + kind.slice(1);
+
 export function flowMenu(region: RegionProps): MenuEntry[][] {
   const repo = region.page.repo;
   if (repo === null) return [];
@@ -53,22 +55,22 @@ export function flowMenu(region: RegionProps): MenuEntry[][] {
   const flowItems: MenuEntry[] =
     state?.on === true
       ? [
-          ...kinds.map((kind) => ({ id: `start-${kind}`, label: `Start ${kind}…`, run: () => openFlowStart(region, kind) })),
-          ...(current === null ? [] : [{ id: 'finish-current', label: `Finish ${current.kind} ${current.name}…`, run: () => openFlowFinish(region, current.kind, current.name) }]),
-          ...kinds.filter((kind) => kind !== current?.kind).map((kind) => ({ id: `finish-${kind}`, label: `Finish a ${kind}…`, run: () => openFlowFinish(region, kind) })),
-          { id: 'remove', label: 'Remove Git flow', run: () => void removeFlow(region) },
+          ...kinds.map((kind) => ({ id: `start-${kind}`, label: `Start ${title(kind)}…`, run: () => openFlowStart(region, kind) })),
+          ...(current === null ? [] : [{ id: 'finish-current', label: `Finish ${title(current.kind)} '${current.name}'…`, run: () => openFlowFinish(region, current.kind, current.name) }]),
+          ...kinds.filter((kind) => kind !== current?.kind).map((kind) => ({ id: `finish-${kind}`, label: `Finish a ${title(kind)}…`, run: () => openFlowFinish(region, kind) })),
+          { id: 'remove', label: 'Remove Git Flow', run: () => void removeFlow(region) },
         ]
-      : [{ id: 'init', label: 'Initialize Git flow…', run: () => openFlowInit(region) }];
+      : [{ id: 'init', label: 'Initialize Git Flow…', run: () => openFlowInit(region) }];
   const target = cache.settings.get(repo)?.leanTarget ?? null;
   const leanItems: MenuEntry[] = [
-    { id: 'lean-start', label: 'Start a branch…', run: () => openLeanDialog(region, 'start') },
-    { id: 'lean-sync', label: target === null ? 'Sync with the main branch…' : `Sync with ${target}…`, run: () => openLeanDialog(region, 'sync') },
-    { id: 'lean-finish', label: target === null ? 'Finish into the main branch…' : `Finish into ${target}…`, run: () => openLeanDialog(region, 'finish') },
+    { id: 'lean-start', label: 'Start a Branch…', run: () => openLeanDialog(region, 'start') },
+    { id: 'lean-sync', label: target === null ? 'Sync with the Main Branch…' : `Sync with ${target}…`, run: () => openLeanDialog(region, 'sync') },
+    { id: 'lean-finish', label: target === null ? 'Finish into the Main Branch…' : `Finish into ${target}…`, run: () => openLeanDialog(region, 'finish') },
   ];
   return [
     [
-      { id: 'git-flow', label: 'Git flow', items: flowItems },
-      { id: 'lean', label: 'Lean branching', items: leanItems },
+      { id: 'git-flow', label: 'Git Flow', items: flowItems },
+      { id: 'lean', label: 'Lean Branching', items: leanItems },
     ],
   ];
 }

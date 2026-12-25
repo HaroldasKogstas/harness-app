@@ -6,6 +6,7 @@ import type { GitServer } from '../../server.ts';
 import { repoPathProblem, s4Titles, type BlobRef, type Conflict, type ConflictSide, type ConflictSides, type GitPart } from '../../shared.ts';
 import { isImage, largeText, parseLfsPointer } from '../commit.ts';
 import { readInProgress } from '../state.ts';
+import { parseNumstat } from './index.ts';
 
 export type ConflictPart = GitPart<never, 'conflict' | 'conflictSides' | 'conflictEdits' | 'conflictSave' | 'conflictPick' | 'conflictReset' | 'mergeToolRun'>;
 
@@ -106,8 +107,21 @@ export function createConflict(git: GitServer): ConflictPart {
     return text;
   }
 
-  async function edited(repo: string, file: string): Promise<{ edited: boolean; marked: boolean }> {
-    const stages = await stagesOf(repo, file);
+  async function allStages(repo: string): Promise<ReadonlyMap<string, Stages>> {
+    const records = new Map<string, string>();
+    for (const record of (await read(repo, ['ls-files', '-u', '-z'], 'status')).split('\0')) {
+      const file = record.slice(record.indexOf('\t') + 1);
+      if (record !== '') records.set(file, `${records.get(file) ?? ''}${record}\0`);
+    }
+    return new Map([...records].map(([file, all]) => [file, parseStages(all)]));
+  }
+
+  async function notAsMerged(repo: string): Promise<ReadonlySet<string> | null> {
+    const counts = await read(repo, ['diff', '--numstat', '-z', '--no-renames', 'AUTO_MERGE', '--'], 'diff').catch(() => null);
+    return counts === null ? null : new Set(parseNumstat(counts).keys());
+  }
+
+  async function edited(repo: string, file: string, stages: Stages, asMerged: boolean): Promise<{ edited: boolean; marked: boolean }> {
     const sides = [stages.ours, stages.theirs].filter((side) => side !== null);
     const stat = await fs.promises.lstat(fileOf(repo, file)).catch(() => null);
     if (stat === null || !stat.isFile() || sides.some((side) => side.mode === '160000')) return { edited: false, marked: false };
@@ -116,6 +130,7 @@ export function createConflict(git: GitServer): ConflictPart {
     const now = bytes.toString('latin1').replace(/\r\n/g, '\n');
     const text = bytes.toString('utf8');
     const marked = hasMarks(text);
+    if (asMerged) return { edited: false, marked };
     for (const side of [...sides, ...(stages.base === null ? [] : [stages.base])]) {
       const blob = await bytesOf(repo, side.sha);
       const pointer = parseLfsPointer(blob.subarray(0, 1024).toString('utf8'));
@@ -196,8 +211,15 @@ export function createConflict(git: GitServer): ConflictPart {
       });
     };
     const status = (side: 'ours' | 'theirs') => (stages[side] === null ? 'deleted' : stages.base === null ? 'added' : 'modified') as 'modified' | 'added' | 'deleted';
-    const [ours, theirs] = await Promise.all([commits(`${other}..HEAD`), commits(`HEAD..${other}`)]);
-    return { ours: { status: status('ours'), commits: ours }, theirs: { status: status('theirs'), commits: theirs } };
+    const [ours, theirs, whole] = await Promise.all([commits(`${other}..HEAD`), commits(`HEAD..${other}`), isWhole(repo, file, stages)]);
+    return { ours: { status: status('ours'), commits: ours }, theirs: { status: status('theirs'), commits: theirs }, whole };
+  }
+
+  async function isWhole(repo: string, file: string, { base, ours, theirs }: Stages): Promise<boolean> {
+    const [first, second] = [ours, theirs, base].filter((stage) => stage !== null);
+    if (first === undefined || second === undefined) return false;
+    const [counts, filter] = await Promise.all([read(repo, ['diff', '--numstat', first.sha, second.sha], 'diff').catch(() => ''), read(repo, ['check-attr', 'filter', '--', repoPath(file)], 'meta').catch(() => '')]);
+    return counts.startsWith('-\t-\t') || filter.trimEnd().endsWith(': lfs');
   }
 
   const stage = (repo: string, file: string, title: string) => git.queue.runOperation(repo, { kind: 'stage', title, network: false, steps: [{ args: ['add', '--', literal(file)] }] });
@@ -208,9 +230,13 @@ export function createConflict(git: GitServer): ConflictPart {
       conflict,
       conflictSides,
       async conflictEdits({ repo, paths }) {
-        const found = { edited: [] as string[], marked: [] as string[] };
+        const found = { edited: [] as string[], marked: [] as string[], gone: { ours: [] as string[], theirs: [] as string[] } };
+        const [all, changed] = await Promise.all([allStages(repo), notAsMerged(repo)]);
         for (const file of paths) {
-          const answer = await edited(repo, file);
+          const stages = all.get(repoPath(file));
+          if (stages === undefined) continue;
+          for (const side of ['ours', 'theirs'] as const) if (stages[side] === null) found.gone[side].push(file);
+          const answer = await edited(repo, file, stages, changed !== null && !changed.has(repoPath(file)));
           if (answer.edited) found.edited.push(file);
           if (answer.marked) found.marked.push(file);
         }

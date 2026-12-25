@@ -1,158 +1,66 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import type { UiApi } from '@harness/extension-api';
-import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
-import { whole } from './format.ts';
-import { tipShift } from './heatmap.tsx';
-import { waitingLook } from './reads.ts';
-import { customOf, dateValue, perNames, rangeNames, rangeOf, timeOfDate } from './range.ts';
-import { pers, ranges, wordCounts, wordSources, type shared, type WordChoices, type WordSums } from './shared.ts';
+import type { PeerAnswer, UiApi } from '@harness/extension-api';
+import { slotsOf } from './axis.ts';
+import { Bars, Swatch } from './bars.tsx';
+import { RangeFields } from './fields.tsx';
+import { compact, whole } from './format.ts';
+import { wordCounts, wordSources, type shared, type WordChoices, type WordSums } from './shared.ts';
 
 const countNames: Record<WordChoices['count'], string> = { words: 'Words', chars: 'Characters', messages: 'Messages' };
-const sourceNames: Record<WordChoices['source'], string> = { you: 'You', claude: 'Claude', all: 'All' };
+const sourceNames: Record<WordChoices['source'], string> = { you: 'Only you', claude: 'Only Claude', all: 'You and Claude' };
+const names = { you: 'You', claude: 'Claude', all: 'Together' } as const;
 const colors = { you: 'var(--chart-1)', claude: 'var(--chart-2)' } as const;
 
 type Fill = { filling: boolean; done: number; total: number } | undefined;
 
-export function WordsBlock({ known, api, choices, range, drawn, choose, fill, also, sums, loading }: { known: boolean; api: UiApi<typeof shared>; choices: WordChoices; range: { from: number; to: number }; drawn: { from: number; to: number; per: WordChoices['per'] }; choose(change: Partial<WordChoices>): void; fill: Fill; also: number[]; sums: WordSums | null; loading: boolean }) {
+export function WordsBlock({ known, api, choices, range, drawn, choose, fill, also, sums, loading, missing }: { known: boolean; api: UiApi<typeof shared>; choices: WordChoices; range: { from: number; to: number }; drawn: { from: number; to: number; per: WordChoices['per'] }; choose(change: Partial<WordChoices>): void; fill: Fill; also: number[]; sums: WordSums | null; loading: boolean; missing: ReadonlyArray<PeerAnswer<WordSums>> }) {
+  const phone = api.usePhone();
   const buckets = sums?.buckets ?? [];
   const shown = choices.source === 'all' ? (['you', 'claude'] as const) : ([choices.source] as const);
-  const slots = slotsOf(
-    [...buckets.map((bucket) => bucket.start), ...also],
-    drawn,
-    drawn.per,
-  );
   const byStart = new Map(buckets.map((bucket) => [bucket.start, bucket]));
-  const columns = slots.map((start) => {
-    const bucket = byStart.get(start);
-    const parts = { you: bucket?.you[choices.count] ?? 0, claude: bucket?.claude[choices.count] ?? 0 };
-    return { start, parts, total: shown.reduce((sum, who) => sum + parts[who], 0) };
+  const columns = slotsOf([...byStart.keys(), ...also], drawn, drawn.per).map((start) => {
+    const parts = new Map<string, number>(shown.map((who) => [who, byStart.get(start)?.[who][choices.count] ?? 0]));
+    return { start, parts, total: [...parts.values()].reduce((sum, value) => sum + value, 0) };
   });
   const totals = { you: buckets.reduce((sum, bucket) => sum + bucket.you[choices.count], 0), claude: buckets.reduce((sum, bucket) => sum + bucket.claude[choices.count], 0) };
-  const highest = Math.max(1e-9, ...columns.map((column) => column.total));
-  const withYear = needsYear(slots, Date.now());
-  const labels = columns.map((column) => tickLabel(column.start, drawn.per, withYear));
-  const longest = labels.reduce((best, label) => (label.length > best.length ? label : best), '');
-  const [axis, setAxis] = useState<{ width: number; label: number }>({ width: 0, label: 0 });
-  const axisRef = useRef<HTMLDivElement>(null);
-  const measureRef = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const element = axisRef.current;
-    if (element === null) return;
-    const measure = (): void => setAxis({ width: element.offsetWidth, label: measureRef.current?.offsetWidth ?? 0 });
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [longest]);
-  const ticks = ticksOf(columns.length, axis.width, axis.label, drawn.per);
-  const [hover, setHover] = useState<number | null>(null);
-  const hovered = hover === null ? undefined : columns[hover];
-  const unit = countNames[choices.count].toLowerCase();
   return (
-    <section aria-label="Words" className="pane flex flex-col gap-3 p-4">
-      <h2 className="type-module-title">Words</h2>
-      <div className={`flex flex-wrap items-center gap-3 ${known ? '' : 'invisible'}`}>
-        <label className="flex items-center gap-1">
-          Range
-          <api.Select label="Range" value={choices.range} options={ranges.map((name) => ({ value: name, label: rangeNames[name] }))} onChange={(next) => choose(next === 'custom' ? customOf(range, buckets[0]?.start ?? null) : { range: next })} />
-        </label>
-        {choices.range === 'custom' ? (
-          <>
-            <api.DateField label="From" value={dateValue(choices.from)} onChange={(day) => choose({ from: timeOfDate(day) })} />
-            <api.DateField label="To" value={dateValue(choices.to)} onChange={(day) => choose({ to: timeOfDate(day) })} />
-          </>
-        ) : null}
-        <label className="flex items-center gap-1">
-          Per
-          <api.Select label="Per" value={choices.per} options={pers.map((per) => ({ value: per, label: perNames[per] }))} onChange={(per) => choose({ per })} />
-        </label>
-        <fieldset className="flex items-center gap-2">
-          <legend className="float-left mr-1">Count</legend>
-          {wordCounts.map((count) => (
-            <api.Radio key={count} name="words-count" checked={choices.count === count} onChange={() => choose({ count })} className="gap-1.5">
-              {countNames[count]}
-            </api.Radio>
-          ))}
-        </fieldset>
-        <fieldset className="flex items-center gap-2">
-          <legend className="float-left mr-1">From</legend>
-          {wordSources.map((source) => (
-            <api.Radio key={source} name="words-source" checked={choices.source === source} onChange={() => choose({ source })} className="gap-1.5">
-              {sourceNames[source]}
-            </api.Radio>
-          ))}
-        </fieldset>
+    <section aria-label="Words" className="stats-part">
+      <div className="stats-head">
+        <h2 className="type-module-title">Words</h2>
+        <div className={`${phone ? 'page-tools' : 'stats-fields'} ${known ? '' : 'invisible'}`}>
+          <RangeFields api={api} choices={choices} range={range} first={buckets[0]?.start ?? null} choose={choose} />
+          <api.Select label="Count" value={choices.count} options={wordCounts.map((count) => ({ value: count, label: countNames[count] }))} onChange={(count) => choose({ count })} />
+          <api.Select label="Texts of" value={choices.source} options={wordSources.map((source) => ({ value: source, label: sourceNames[source] }))} onChange={(source) => choose({ source })} />
+        </div>
       </div>
+      <api.DeviceLines answers={missing} missing="words" />
       {fill?.filling === true ? <api.Wait text={`Counting: ${whole(fill.done)} of ${whole(fill.total)} Sessions`} delay={0} /> : null}
-      <dl aria-label={`${countNames[choices.count]} of the range`} className="flex flex-wrap gap-6">
+      <dl aria-label={`${countNames[choices.count]} of the range`} className="flex flex-wrap gap-x-8 gap-y-2">
         {(['you', 'claude', 'all'] as const).map((who) => (
           <div key={who} className="flex flex-col">
-            <dt className="text-muted">{sourceNames[who]}</dt>
-            <dd className="text-2xl tabular-nums">{sums === null ? '…' : whole(who === 'all' ? totals.you + totals.claude : totals[who])}</dd>
+            <dt className="flex items-center gap-1.5 text-sm text-muted">
+              {who !== 'all' && shown.some((one) => one === who) && <Swatch color={colors[who]} />}
+              {names[who]}
+            </dt>
+            <dd className="text-xl tabular-nums">{sums === null ? (loading ? '…' : '–') : whole(who === 'all' ? totals.you + totals.claude : totals[who])}</dd>
           </div>
         ))}
       </dl>
-      <div className="relative flex flex-col gap-1" onMouseLeave={() => setHover(null)}>
-        <div data-testid="words-chart" className={`grid h-48 items-end border-b border-line2 ${loading ? waitingLook : ''}`} style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))` }}>
-          {columns.map((column, index) => (
-            <div key={column.start} className={`flex h-full items-end justify-center ${hover === index ? 'bg-hover' : ''}`} onMouseEnter={() => setHover(index)}>
-              {column.total > 0 ? (
-                <div data-testid="words-bar" aria-label={`${fullLabel(column.start, drawn.per)}: ${whole(column.total)} ${unit}`} className="flex w-4/5 max-w-16 flex-col-reverse gap-px" style={{ height: `${(column.total / highest) * 100}%` }}>
-                  {shown
-                    .filter((who) => column.parts[who] > 0)
-                    .map((who) => (
-                      <div key={who} className="last:rounded-t-sm" style={{ flexGrow: column.parts[who], backgroundColor: colors[who] }} />
-                    ))}
-                </div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-        {loading && fill?.filling !== true ? (
-          <div className="pointer-events-none absolute inset-x-0 top-0 grid h-48 place-items-center">
-            <api.Wait text="Counting the words…" />
-          </div>
-        ) : null}
-        <div ref={axisRef} className={`relative h-4 text-xs text-faint ${known ? '' : 'invisible'}`} aria-hidden="true">
-          <span ref={measureRef} className="invisible absolute whitespace-nowrap">
-            {longest}
-          </span>
-          {ticks.map((tick) => (
-            <span key={tick.index} className="absolute top-0 whitespace-nowrap" style={{ left: `${(tick.left / axis.width) * 100}%` }}>
-              {labels[tick.index]}
-            </span>
-          ))}
-        </div>
-        {hovered === undefined || hover === null ? null : (
-          <div
-            role="tooltip"
-            className="pointer-events-none absolute top-0 z-20 flex flex-col gap-0.5 rounded-[3px] border border-line2 bg-raised px-2 py-1 text-xs whitespace-nowrap shadow-(--shadow-float)"
-            style={{ left: `${((hover + 0.5) / columns.length) * 100}%`, transform: `translateX(${tipShift((hover + 0.5) / columns.length)})` }}
-          >
-            <span>{fullLabel(hovered.start, drawn.per)}</span>
-            {shown.map((who) => (
-              <span key={who} className="flex items-center gap-1 text-muted">
-                <span className="inline-block size-2 rounded-full" style={{ backgroundColor: colors[who] }} />
-                {sourceNames[who]}: {whole(hovered.parts[who])} {unit}
-              </span>
-            ))}
-            {shown.length > 1 ? (
-              <span>
-                All: {whole(hovered.total)} {unit}
-              </span>
-            ) : null}
-          </div>
-        )}
-      </div>
-      <ul aria-label="Legend" className="flex flex-wrap gap-3">
-        {shown.map((who) => (
-          <li key={who} className="flex items-center gap-1 text-muted">
-            <span className="inline-block size-2 rounded-full" style={{ backgroundColor: colors[who] }} />
-            {sourceNames[who]}
-          </li>
-        ))}
-      </ul>
+      <Bars
+        label={`${countNames[choices.count]} over time`}
+        prefix="words-"
+        columns={columns}
+        series={shown}
+        per={drawn.per}
+        known={known}
+        loading={loading && fill?.filling !== true}
+        wait={<api.Wait text="Counting the words…" />}
+        wholeSteps
+        colorOf={(who) => colors[who as keyof typeof colors]}
+        titleOf={(who) => names[who as keyof typeof names]}
+        axisText={(value) => compact.format(value)}
+        valueText={(value) => `${whole(value)} ${countNames[choices.count].toLowerCase()}`}
+        {...(sums === null ? { empty: 'No numbers' } : {})}
+      />
     </section>
   );
 }

@@ -20,22 +20,45 @@
       main {
         display: flex;
         flex-direction: column;
-        gap: 14px;
-        max-width: 560px;
+        gap: 12px;
+        box-sizing: border-box;
+        width: min(640px, 100vw - 32px);
+        padding: 24px;
+        border: 1px solid #242424;
+        border-radius: 4px;
+        background: #161616;
       }
       h1 {
         margin: 0;
         color: #ebebe8;
-        font-size: 16px;
+        font-size: 20px;
+        font-weight: 600;
       }
-      pre {
+      p {
+        margin: 0;
+        line-height: 20px;
+      }
+      #error {
+        color: #ebebe8;
+      }
+      #tail {
+        display: flex;
+        flex-direction: column-reverse;
         max-height: 40vh;
         overflow: auto;
-        white-space: pre-wrap;
-        font-size: 12px;
+        border: 1px solid #242424;
+        border-radius: 3px;
+        background: #0c0c0c;
       }
-      pre:empty {
+      #tail:has(pre:empty) {
         display: none;
+      }
+      pre {
+        margin: 0;
+        padding: 10px 12px;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        font: 12px/18px "Cascadia Mono", Consolas, monospace;
       }
       #drag {
         position: fixed;
@@ -45,14 +68,31 @@
       }
       nav {
         display: flex;
-        gap: 10px;
+        flex-direction: row-reverse;
+        gap: 8px;
+        padding-top: 8px;
       }
       a {
-        padding: 6px 14px;
+        display: inline-flex;
+        align-items: center;
+        height: 32px;
+        padding: 0 14px;
         border: 1px solid #2c2c2c;
         border-radius: 3px;
         color: #ebebe8;
         text-decoration: none;
+      }
+      a:hover {
+        background: #242424;
+      }
+      #retry {
+        border-color: transparent;
+        background: linear-gradient(90deg, #e6544f, #f5733b) border-box;
+        color: #1d130c;
+        font-weight: 650;
+      }
+      #retry:hover {
+        filter: brightness(1.08);
       }
     </style>
   </head>
@@ -61,8 +101,8 @@
     <main>
       <h1>{{title}}</h1>
       <p id="error">{{error}}</p>
-      <pre id="log">{{log}}</pre>
-      <p>Retry starts the failed part again. <span id="older">Roll back switches to build {{build}}, the last good build.</span></p>
+      <div id="tail"><pre id="log">{{log}}</pre></div>
+      <p>Retry starts it again. <span id="older">Roll back switches to build {{build}}, the last good build.</span></p>
       <nav>
         <a id="retry" href="#retry">Retry</a>
         <a id="roll-back" href="#roll-back">Roll back to build {{build}}</a>

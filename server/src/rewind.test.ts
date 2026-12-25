@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import type { TranscriptEvent } from '@harness/extension-api';
 import { migrations } from './migrations.ts';
-import { openRewindPoints, rewindTargets } from './rewind.ts';
+import { openRewindPoints, restoredText, rewindTargets } from './rewind.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 import { readSession } from './transcript/reader.ts';
 
@@ -77,6 +77,13 @@ test('a Fork offers only its own Prompts, not the Prompts that it copied from it
   const copied = { forkedFrom: { sessionId: 'source', messageUuid: 'x' } };
   const model = await modelOf([prompt('p1', null, 0, 'Copied.', copied), reply('r1', 'p1', 1, { type: 'text', text: 'Copied reply.' }, copied), prompt('p2', 'r1', 2, 'Its own.'), reply('r2', 'p2', 3, { type: 'text', text: 'Own reply.' })]);
   expect(rewindTargets(model).map((target) => target.uuid)).toEqual(['p2']);
+});
+
+test('a restore of the code says what it did, and which files it left as they are', () => {
+  expect(restoredText({ filesChanged: ['C:\\work\\demo\\src\\a.ts'] })).toBe('Restored a.ts.');
+  expect(restoredText({ filesChanged: ['C:\\work\\demo\\a.ts', 'C:\\work\\demo\\b.ts'], skippedLinks: 1 })).toBe('Restored 2 files. 1 file stays as it is, because Claude Code has no safe copy of it.');
+  expect(restoredText({ skippedLinks: 3 })).toBe('No file changed. 3 files stay as they are, because Claude Code has no safe copy of them.');
+  expect(restoredText({ filesChanged: [] })).toBe('No file changed. Each file has its text from before this Prompt already.');
 });
 
 test('the side store keeps the rewind point over a restart until a new Prompt line comes', () => {

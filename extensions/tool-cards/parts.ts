@@ -7,6 +7,8 @@ type Hunk = { oldStart: number; newStart: number; lines: string[] };
 const record = (value: unknown): Record<string, unknown> => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 
+const linesOf = (text: string): string[] => (text === '' ? [] : text.replace(/\r?\n$/, '').split(/\r?\n/));
+
 function hunksOf(meta: Record<string, unknown> | null): Hunk[] {
   const patch = meta?.structuredPatch;
   if (!Array.isArray(patch)) return [];
@@ -31,12 +33,12 @@ export function diffOf(name: string, detail: ToolDetail): { file: string; lines:
   const hunks = hunksOf(detail.meta);
   if (hunks.length > 0) return { file, lines: hunks.flatMap(linesOfHunk), created: false };
   if (name === 'Write') {
-    const lines = str(detail.input.content).split(/\r?\n/);
+    const lines = linesOf(str(detail.input.content));
     return { file, lines: lines.map((text, index) => ({ kind: 'add', text, old: null, new: index + 1 })), created: true };
   }
   if (name === 'Edit') {
-    const before = str(detail.input.old_string).split(/\r?\n/);
-    const after = str(detail.input.new_string).split(/\r?\n/);
+    const before = linesOf(str(detail.input.old_string));
+    const after = linesOf(str(detail.input.new_string));
     return {
       file,
       lines: [...before.map((text, index): DiffLine => ({ kind: 'remove', text, old: index + 1, new: null })), ...after.map((text, index): DiffLine => ({ kind: 'add', text, old: null, new: index + 1 }))],
@@ -51,7 +53,7 @@ export type Source = { title: string; url: string };
 export function sourcesOf(name: string, detail: ToolDetail): Source[] {
   if (name === 'WebFetch') {
     const url = str(detail.input.url);
-    return url === '' ? [] : [{ title: url, url }];
+    return url === '' ? [] : [{ title: 'Open the page', url }];
   }
   const text = (detail.result ?? []).flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n');
   const sources: Source[] = [];

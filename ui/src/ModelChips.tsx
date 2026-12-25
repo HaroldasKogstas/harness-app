@@ -23,7 +23,7 @@ export function ModelChips({ setting }: ModelChipsProps) {
       aria-expanded={open === menu}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => setOpen(open === menu ? null : menu)}
-      className="hover-lift h-6 max-w-full truncate rounded-[2px] border border-line2 px-2 font-mono text-[11px] text-muted"
+      className="hover-lift h-6 max-w-full truncate rounded-[2px] border border-line2 px-2 font-mono text-xs text-muted"
     >
       {shown}
     </button>

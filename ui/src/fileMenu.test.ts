@@ -1,11 +1,11 @@
 import { expect, test, vi } from 'vitest';
 import { fileMenuGroups, relativePath, type FileMenuRun } from './fileMenu.ts';
 
-const run = (): FileMenuRun => ({ copyImage: vi.fn(() => null), saveImage: vi.fn(() => null), open: vi.fn(() => null), editor: vi.fn(() => null), attach: vi.fn(), copy: vi.fn(), copyFile: vi.fn(() => null), show: vi.fn(() => null) });
+const run = (): FileMenuRun => ({ copyImage: vi.fn(() => null), saveImage: vi.fn(() => null), saveFile: vi.fn(() => null), open: vi.fn(() => null), editor: vi.fn(() => null), attach: vi.fn(), copy: vi.fn(), copyFile: vi.fn(() => null), show: vi.fn(() => null) });
 
 const labels = (groups: ReturnType<typeof fileMenuGroups>): string[][] => groups.map((group) => group.map((item) => (item.items === undefined ? item.label : `${item.label} ▸ ${item.items.map((sub) => sub.label).join(', ')}`)));
 
-const copy = 'Copy ▸ File, Absolute path, Relative path, Filename';
+const copy = 'Copy ▸ File, Absolute path, Relative path, File name';
 
 test('an image preview has Copy image and Save image, then Attach as context and Copy, then Open in, then Show in Explorer', () => {
   const groups = fileMenuGroups({ path: 'C:\\work\\out\\a.png', image: true, preview: true, sessionId: 's1', folder: 'C:\\work' }, run());
@@ -42,7 +42,7 @@ test('a file with a line opens Rider at the line, and a folder has no Rider item
   void lined.flat().flatMap((item) => item.items ?? []).find((item) => item.id === 'file.editor')?.run({ ctrlKey: false });
 
   expect(vi.mocked(calls.editor).mock.calls).toEqual([['C:\\work\\a.ts', 42]]);
-  expect(labels(fileMenuGroups({ path: 'C:\\work\\.playwright-mcp', image: false, preview: false, sessionId: 's1', folder: 'C:\\work', isFolder: true }, calls))).toEqual([['Attach as context', 'Copy ▸ Folder, Absolute path, Relative path, Filename'], ['Open in ▸ Default app'], ['Show in Explorer']]);
+  expect(labels(fileMenuGroups({ path: 'C:\\work\\.playwright-mcp', image: false, preview: false, sessionId: 's1', folder: 'C:\\work', isFolder: true }, calls))).toEqual([['Attach as context', 'Copy ▸ Folder, Absolute path, Relative path, File name'], ['Open in ▸ Default app'], ['Show in Explorer']]);
 });
 
 test('a relative path needs the same drive', () => {
@@ -52,12 +52,28 @@ test('a relative path needs the same drive', () => {
   expect(relativePath('C:\\a.png', null)).toBeNull();
 });
 
+test('a file in a shared folder of another PC opens and shows as a local one, and Copy copies its path', () => {
+  const calls = run();
+  const file = '\\\\desk-pc\\work\\a.png';
+  const groups = fileMenuGroups({ path: file, image: true, preview: true, sessionId: 's1', folder: 'C:\\work' }, calls);
+  void groups.flat().find((item) => item.id === 'file.copy')?.run({ ctrlKey: false });
+
+  expect(labels(groups)).toEqual([['Copy image', 'Save image'], ['Attach as context', 'Copy ▸ Absolute path, Relative path, File name'], ['Open in ▸ Default app, Rider'], ['Show in Explorer']]);
+  expect(vi.mocked(calls.copy).mock.calls).toEqual([[file]]);
+  expect(vi.mocked(calls.copyFile)).not.toHaveBeenCalled();
+});
+
 test('in a remote window, Copy copies the path, and one line names the PC that can open the file', () => {
   const calls = run();
   const groups = fileMenuGroups({ path: 'C:\\work\\a.png', image: true, preview: true, sessionId: 's1', folder: 'C:\\work' }, calls, 'desk-pc');
   void groups.flat().find((item) => item.id === 'file.copy')?.run({ ctrlKey: false });
 
-  expect(labels(groups)).toEqual([['Copy image', 'Save image'], ['Attach as context', 'Copy ▸ Absolute path, Relative path, Filename'], ['Opens only on desk-pc']]);
+  expect(labels(groups)).toEqual([['Copy image', 'Save image'], ['Attach as context', 'Copy ▸ Absolute path, Relative path, File name'], ['Opens only on desk-pc']]);
   expect(vi.mocked(calls.copy).mock.calls).toEqual([['C:\\work\\a.png']]);
   expect(vi.mocked(calls.copyFile)).not.toHaveBeenCalled();
+
+  const report = fileMenuGroups({ path: 'C:\\work\\report.pdf', image: false, preview: false, sessionId: 's1', folder: 'C:\\work' }, calls, 'desk-pc');
+  void report.flat().find((item) => item.id === 'file.save')?.run({ ctrlKey: false });
+  expect(labels(report)[0]).toEqual(['Save file']);
+  expect(vi.mocked(calls.saveFile).mock.calls).toEqual([['s1', 'C:\\work\\report.pdf']]);
 });

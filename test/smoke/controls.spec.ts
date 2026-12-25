@@ -36,8 +36,8 @@ test('the Stats page and the Inbox show the shared controls in the colors of the
     await page.keyboard.press('Escape');
     await expect(list).toBeHidden();
     await expect(range).toHaveAttribute('data-value', 'today');
-    await usage.getByRole('radio', { name: 'Cost' }).check();
-    expect(await usage.locator('.radio-mark[data-on]').count()).toBe(1);
+    await usage.getByRole('button', { name: 'Cost' }).click();
+    await expect(usage.getByRole('group', { name: 'The chart shows' }).locator('[aria-pressed="true"]')).toHaveText('Cost');
 
     await page.getByTestId('page-buttons').getByRole('button', { name: /^Inbox/ }).click();
     const unread = page.getByRole('checkbox', { name: 'Unread only' });

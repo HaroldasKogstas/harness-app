@@ -1,5 +1,5 @@
 import type { ClientMessage, ServerMessage } from './index.ts';
-import { shareClasses, type ShareClass, type ShareSet } from './devices.ts';
+import { shareClasses, type RemoteWindowView, type ShareClass, type ShareSet } from './devices.ts';
 import type { PageKey } from './settings.ts';
 
 export type Access = ShareClass | 'window' | 'never';
@@ -27,6 +27,7 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   answer: 'control',
   'tab-new': 'window',
   'engine-stop': 'control',
+  'incognito-end': 'control',
   fork: 'control',
   'ask-answer': 'control',
   'project-settings-load': 'sessions',
@@ -68,6 +69,7 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   'session-action': 'never',
   'path-action': 'never',
   'path-kind': 'files',
+  'path-moves': 'files',
   'command-definition': 'plugins',
   'attach-data': 'files',
   'attach-path': 'never',
@@ -100,11 +102,12 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   restart: 'never',
   'search-rebuild': 'search',
   'settings-change': 'settings',
+  ping: 'window',
   'window-shown': 'window',
   'window-view': 'window',
   'session-seen': 'sessions',
   'keep-going': 'control',
-  'admin-mode': 'never',
+  'admin-mode': 'terminal',
   'admin-log': 'never',
   'keep-warm': 'control',
   'remote-control': 'control',
@@ -157,7 +160,6 @@ export const remoteAccess: Record<ClientMessage['type'], Access> = {
   'device-update': 'devices',
   'devices-shares': 'never',
   'device-ticket': 'window',
-  'device-places': 'never',
   'peer-send': 'sessions',
   'agent-call': 'agents',
   'open-remote': 'window',
@@ -191,6 +193,7 @@ export type ExtensionAccess = { watch: Access; call: Access; actions?: Record<st
 const unknownExtension: ExtensionAccess = { watch: 'control', call: 'control' };
 
 export const extensionAccess: Record<string, ExtensionAccess> = {
+  'admin-rights': { watch: 'sessions', call: 'never' },
   agents: { watch: 'sessions', call: 'control' },
   'diff-review': { watch: 'sessions', call: 'control', data: { git: 'git' }, actions: { openInRider: 'never', rewindPreview: 'sessions' } },
   'export-import': { watch: 'sessions', call: 'never', actions: { content: 'sessions' } },
@@ -212,6 +215,7 @@ export const extensionAccess: Record<string, ExtensionAccess> = {
 
 export const settingAccess: Partial<Record<PageKey, Access>> = {
   devices: 'never',
+  deviceLooks: 'devices',
   riderPath: 'never',
   defaultPermissionMode: 'never',
   keepGoingPrompt: 'control',
@@ -287,9 +291,9 @@ export const extensionSettingAccess: Record<string, Record<string, Access>> = {
     repoScanDepth: view,
     avatarsFromWeb: 'control',
   },
-  inbox: { soundFolder: 'never', volume: view, sounds: view, notifications: view, soundPicks: view },
-  'pulse-line': { lines: view, overlap: view, legend: view, sessionColor: view, allColor: view, sessionScale: view, allScale: view },
-  stats: { monthlyPlanFee: view, modelColors: view },
+  inbox: { soundFolder: 'never', volume: view, sounds: view, notifications: view, soundPicks: view, agentSessions: view },
+  'pulse-line': { lines: view, overlap: view, legend: view, sessionColor: view, allColor: view, sessionScale: view, allScale: view, pcs: view },
+  stats: { monthlyPlanFee: view, modelColors: view, pcs: view },
   'status-line': { usageOff: view },
   'system-monitor': { bottom: view, rail: view, folded: view, cpuColor: view, memoryColor: view, gpuColor: view, networkColor: view, diskColor: view },
 };
@@ -352,6 +356,9 @@ export function accessOf(message: ClientMessage, extensionSettings?: unknown): A
     case 'settings-change':
       if (message.key === 'extensionSettings') return extensionSettingsAccess(extensionSettings, message.value);
       return Object.hasOwn(settingAccess, message.key) ? (settingAccess[message.key] ?? 'never') : remoteAccess['settings-change'];
+    case 'admin-mode':
+      if (message.sessionId === null && message.tab === undefined) return 'never';
+      return message.on ? remoteAccess['admin-mode'] : 'control';
     case 'device-update':
       return message.shares !== undefined || message.deviceId === 'self' ? 'never' : remoteAccess['device-update'];
     case 'dialog-run':
@@ -361,8 +368,15 @@ export function accessOf(message: ClientMessage, extensionSettings?: unknown): A
   }
 }
 
+export const givesAdmin = (message: ClientMessage): boolean => (message.type === 'admin-mode' && message.on) || (message.type === 'send-prompt' && message.admin === true);
+
+export const fromPc = (view: Pick<RemoteWindowView, 'via' | 'phone'>): boolean => view.via === null && view.phone !== true;
+
+export const mayGiveAdmin = (view: Pick<RemoteWindowView, 'via' | 'phone' | 'shares'>): boolean => fromPc(view) && allows(remoteAccess['admin-mode'], view.shares);
+
 export function needsOf(message: ClientMessage, extensionSettings?: unknown): Access[] {
   const access = accessOf(message, extensionSettings);
+  if (message.type === 'send-prompt' && message.admin === true) return [access, remoteAccess['admin-mode']];
   return message.type === 'agent-call' ? [access, Object.hasOwn(agentToolAccess, message.tool) ? (agentToolAccess[message.tool] ?? 'never') : 'never'] : [access];
 }
 
@@ -403,7 +417,7 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   presets: 'never',
   'preset-saved': 'never',
   'keep-going': 'sessions',
-  'admin-mode': 'never',
+  'admin-mode': 'sessions',
   'keep-warm': 'sessions',
   'remote-control': 'control',
   'compact-window': 'sessions',
@@ -446,6 +460,8 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   'session-action-result': 'sessions',
   'explorer-show': 'never',
   'path-kind': 'files',
+  'path-moves': 'files',
+  networks: 'files',
   attached: 'files',
   'session-rename-result': 'control',
   'settings-notice': 'settings',
@@ -459,6 +475,8 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   fallbacks: 'sessions',
   rail: 'window',
   pane: 'sessions',
+  pong: 'window',
+  got: 'window',
   'terminal-output': 'terminal',
   'terminal-busy': 'terminal',
   'recent-commands': 'terminal',
@@ -491,7 +509,6 @@ export const serverAccess: Record<ServerMessage['type'], Access> = {
   'agent-call-result': 'agents',
   'device-result': 'devices',
   'device-ticket-result': 'window',
-  'device-places-result': 'never',
   'remote-refused': 'window',
   'phone-files': 'never',
   'phone-transfers': 'never',

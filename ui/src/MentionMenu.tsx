@@ -1,5 +1,6 @@
 import type { Draft } from '@harness/protocol/draft';
 import type { MentionItem } from '@harness/protocol/mentions';
+import { Icon } from './icons.tsx';
 import { PromptMenu } from './PromptMenu.tsx';
 import { filled, unitText } from './units.ts';
 
@@ -72,12 +73,20 @@ export function MentionMenu({ rows, selected, soft, onPick, onHover }: { rows: r
       soft={soft}
       onPick={onPick}
       onHover={onHover}
-      row={(index) => (
-        <>
-          <span className="font-mono text-[11px] text-faint">{rows[index]?.kind === 'folder' ? 'dir' : 'file'}</span>
-          <span className="min-w-0 truncate font-mono text-[12.5px]">{rows[index]?.label}</span>
-        </>
-      )}
+      row={(index) => <MentionRow item={rows[index]} />}
     />
+  );
+}
+
+function MentionRow({ item }: { item: MentionItem | undefined }) {
+  if (item === undefined) return null;
+  const path = item.label.replace(/\/$/, '');
+  const name = path.lastIndexOf('/') + 1;
+  return (
+    <>
+      <Icon name={item.kind === 'folder' ? 'folder' : 'file'} className="size-3.5 flex-none self-center text-faint" />
+      <span className="min-w-12 flex-[0_1_auto] truncate font-mono text-base">{path.slice(name)}</span>
+      {name > 0 && <span className="min-w-0 flex-[0_1000_auto] truncate text-sm text-faint">{path.slice(0, name - 1)}</span>}
+    </>
   );
 }

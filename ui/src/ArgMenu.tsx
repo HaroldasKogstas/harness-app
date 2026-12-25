@@ -25,7 +25,7 @@ export function ArgMenu({ name, rows, selected, soft, word, onPick, onHover }: {
       soft={soft}
       onPick={onPick}
       onHover={onHover}
-      row={(index) => <span className="font-mono text-[12.5px]">{rows[index]}</span>}
+      row={(index) => <span className="font-mono text-base">{rows[index]}</span>}
       className="left-0 min-w-40"
     />
   );

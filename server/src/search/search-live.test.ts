@@ -272,6 +272,20 @@ test('when a transcript goes, as at a Delete, its rows leave the index, and then
   expect(indexBytes()).toBeLessThan(before / 4);
 });
 
+test('after a small Delete, the index does not compact, so no search waits for it', async () => {
+  fs.writeFileSync(transcript(), prompt('p1', null, 'Keep this large Session.') + largeReplies(24));
+  fs.writeFileSync(transcript(other), prompt('o1', null, 'Delete this small Session.'));
+  const index = await start();
+  const changed = changeOf(index, other);
+
+  moveSession(other, path.join(root, 'bin'));
+
+  await changed;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(rowsOf(other)).toEqual([]);
+  expect(logged.map(([event]) => event)).not.toContain('search-index-compacted');
+});
+
 test('a transcript that comes back, as after a restore from the Recycle Bin, comes back into the index with its Subagents through the file watcher', async () => {
   fs.writeFileSync(transcript(), prompt('p1', null, 'Restore this Session.'));
   fs.mkdirSync(path.dirname(subagent('a1')), { recursive: true });
@@ -411,4 +425,20 @@ test('the search call finds a live line, and no longer finds the Session after i
   await vi.waitFor(async () => expect(await index.search({ main: 'zebrafish', name: '', scope })).toEqual([]));
 
   expect(found).toEqual([{ session: sessionId, hits: 1 }]);
+});
+
+test('a change of the index tells whether it holds a Prompt', async () => {
+  fs.writeFileSync(transcript(), prompt('p1', null, 'Fix the build.'));
+  const index = await start();
+  const told: boolean[] = [];
+  const stop = index.onChange((change) => told.push(change.prompts));
+  const next = async (text: string): Promise<void> => {
+    const changed = changeOf(index, sessionId);
+    fs.appendFileSync(transcript(), text);
+    await changed;
+  };
+  await next(reply('r1', 'p1', 'The build runs.'));
+  await next(prompt('p2', 'r1', 'Run the tests.'));
+  stop();
+  expect(told).toEqual([false, true]);
 });

@@ -1,15 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { adminHelper, applyKeepRules, buildFolder, builtInSounds, engineCopy, harnessPlugin, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
+import { adminHelper, applyKeepRules, buildFolder, buildNumbers, builtInSounds, engineCopy, harnessPlugin, folderSizeHelper, gitHelper, processHelper, recycleBinHelper, readBuildInfo, systemStatsHelper, type BuildInfo } from '@harness/protocol/builds';
 import { clearWhatsNewRecord } from '@harness/protocol/changelog';
+import { isRemoteWindow, sharesFor } from '@harness/protocol/devices';
 import { childEnvironment } from '@harness/protocol/environment';
-import { isShell } from '@harness/protocol/draft';
+import { draftOwner, isShell } from '@harness/protocol/draft';
 import { ConfigError, defaultClaudeFolder, loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import type { LimitHitEvent } from '@harness/protocol';
 import { createLog, keepRunning } from '@harness/protocol/log';
+import type { Networks } from '@harness/protocol/network-paths';
 import { usageRunPrefix } from '@harness/protocol/pipe';
 import { readToken } from '@harness/protocol/pipe-client';
+import { raisePriority } from '@harness/protocol/priority';
 import { offExtensions } from '@harness/protocol/settings';
 import extensionEntries from 'virtual:harness-extensions';
 import { openAppRecords } from './app-data/app-records.ts';
@@ -25,13 +28,14 @@ import { chatRuns, openChats } from './chat/chats.ts';
 import { openContext } from './context.ts';
 import { openCompactWindows, startedCompact } from './compact-windows.ts';
 import { createChatAsks, createChatScrolls, createChatViews } from './chat/scrolls.ts';
+import { createDiskWatch, diskTickMs } from './disk-watch.ts';
 import { createDrafts } from './drafts.ts';
 import { createEngines } from './engines.ts';
 import { startExtensions } from './extensions.ts';
 import { createHarnessEvents } from './harness-events.ts';
 import { watchHarnessSources } from './harness-sources.ts';
 import { checkVersions } from './versions.ts';
-import { connectControl, hostCommands, hostKeepsCommands, hostKeepsWindows, hostOperations, hostProgram, hostRequest, hostSpawner, hostTerminals, listEngines, type ControlLink } from './host-link.ts';
+import { connectControl, hostCommands, hostEngineLines, hostKeepsCommands, hostKeepsIncognito, hostKeepsWindows, hostMemory, hostOperations, hostProgram, hostRequest, hostSpawner, hostTerminals, listEngines, type ControlLink } from './host-link.ts';
 import { createShells, shellOf } from './shells.ts';
 import { readEngineSettings } from './engine-defaults.ts';
 import { createTerminals } from './terminals.ts';
@@ -43,7 +47,7 @@ import { createFallbacks, type Fallbacks } from './fallbacks.ts';
 import { openRailState } from './rail.ts';
 import { openPanes } from './panes.ts';
 import { withNote } from '@harness/protocol/directives';
-import { fileLinkPrompt, permissionModes } from '@harness/protocol/launch';
+import { fileLinkPrompt, folderLabel, permissionModes } from '@harness/protocol/launch';
 import { frontMatter } from '@harness/protocol/slash';
 import { createEngineFacts } from './engine-facts.ts';
 import { createShutdown } from './shutdown.ts';
@@ -65,6 +69,10 @@ import { askEngineCommands, createCommandAsk } from './command-ask.ts';
 import { createHistory } from './history/history.ts';
 import { openChannels } from './devices/channel.ts';
 import { openPeerLink, type PeerLink } from './devices/link/link.ts';
+import { createNetworkFiles, testReads, type NetworkPeer } from './devices/network-files.ts';
+import { openNetworks, readDrives, readDrivesFile, readNamesFile } from './devices/networks.ts';
+import { openSharedFolders, readSharesFile, systemShares } from './devices/shared-folders.ts';
+import { createPathAsks, createPathLooks } from './path-moves.ts';
 import { createStashes } from './stashes.ts';
 import { createPromptRecords } from './prompts/prompt-records.ts';
 import { promptTabs } from './prompts/prompt-tabs.ts';
@@ -99,16 +107,22 @@ import { openPhoneFiles } from './devices/files/files.ts';
 import { createSettingsCopy } from './settings-copy.ts';
 import { openSettingsSync } from './settings-sync.ts';
 import { createTailscale, fakeTailscale } from './devices/tailscale.ts';
+import { shareLooks } from './devices/trust.ts';
 import { openDeviceSearch } from './devices/search.ts';
 import { openDevicePlaces } from './devices/places.ts';
 import { gitWorktrees } from './git/git-facts.ts';
 import { createProjectRepos } from './git/project-repos.ts';
 import { createProjectHomes, openProjectJoins } from './project-joins.ts';
-import { folderKey } from '@harness/protocol/project-join';
 import { copySideStore, openSideStore } from './side-store.ts';
+import { openIncognito } from './incognito/incognito.ts';
+import { findInModel } from './incognito/find.ts';
+import { joinSessions, joinTranscripts } from './incognito/joined.ts';
+import { joinUsage } from './incognito/usage.ts';
+import { isMemoryFile, memoryText } from './transcript/memory-files.ts';
+import { placeOf } from './sessions/places.ts';
 import { openExtensionStores } from './extension-stores.ts';
 import { harnessDataSizes } from './harness-data.ts';
-import { walkFolders } from './folder-sizes.ts';
+import { walkFolders, watchFolders } from './folder-sizes.ts';
 import { createSystemStats } from './system/stats.ts';
 import { openSessionStates } from './states/session-states.ts';
 import { readPastEvents } from './states/past-events.ts';
@@ -117,7 +131,7 @@ import { openMarks } from './marks.ts';
 import { createDeletes } from './deletes.ts';
 import { createMoves, followFolder, moveTargetOf } from './moves.ts';
 import { copiedPartOf } from './copied-part.ts';
-import { sessionGuard } from '@harness/protocol/sessions';
+import { sessionGuard, starterOf, turnRuns, type Project, type StartedBy } from '@harness/protocol/sessions';
 import { cacheMs } from '@harness/protocol/keep-warm';
 import { openRewindPoints, rewindTargets } from './rewind.ts';
 import { createSearchList } from './search/search-list.ts';
@@ -144,6 +158,7 @@ import { hostStartRunner, startCheck, startLimitMs, startShell } from './start-c
 import { runUsage } from './usage/usage-run.ts';
 
 const buildDir = path.join(import.meta.dirname, '..');
+raisePriority();
 let config: HarnessConfig;
 let build: BuildInfo;
 try {
@@ -167,10 +182,31 @@ const record = (dir: 'in' | 'out', line: string): void => {
   if (recording !== undefined) fs.appendFileSync(recording, `${JSON.stringify({ t: Date.now() - started, dir, line: JSON.parse(line) })}\n`);
 };
 
-const sideStore = openSideStore(config.dataDir, migrations, log);
+const storeFile = openSideStore(config.dataDir, migrations, log);
+const claudeConfig = claudeConfigFile(config.claudeFolder, defaultClaudeFolder());
+const hostSupported = await hostKeepsIncognito(config.pipeName, token);
+const [hostEntries, hostEngines] = await Promise.all([hostSupported ? hostMemory(config.pipeName, token) : [], listEngines(config.pipeName, token)]);
+const projectRepos = createProjectRepos();
+const folderPlace = (folder: string): { project: Project; worktree: string | null } => {
+  const { project, worktree } = placeOf(folder);
+  const repo = projectRepos.of(project);
+  return { project: { path: project, name: folderLabel(project), folderGone: !fs.existsSync(project), ...(repo === null ? {} : { repo }) }, worktree };
+};
+const incognito = await openIncognito({
+  db: storeFile.db,
+  host: { supported: hostSupported, entries: hostEntries, running: new Set(hostEngines.map((engine) => engine.session)), lines: (sessionId) => hostEngineLines(config.pipeName, token, sessionId) },
+  dataDir: config.dataDir,
+  claudeFolder: config.claudeFolder,
+  configFile: claudeConfig,
+  device: os.hostname(),
+  placeOf: folderPlace,
+  log,
+});
+const sideStore = { ...storeFile, db: incognito.rows.db };
 const sentPrompts = createSentPrompts(sideStore.db);
 const harnessEvents = createHarnessEvents(log, config.logsDir);
 const transcripts = watchTranscripts({ claudeFolder: config.claudeFolder, db: sideStore.db, sentPrompts });
+const allTranscripts = joinTranscripts(transcripts, incognito);
 const appRecords = openAppRecords({ env: process.env, events: harnessEvents, log });
 let rewound: ((moves: ReadonlyArray<{ from: string; to: string }>) => void) | null = null;
 let limitWaits: ReturnType<typeof openLimitWaits> | null = null;
@@ -186,8 +222,15 @@ const imports = createImports({
   skip: (file, size) => usageRecord.skip(file, size),
   listed: (sessionId) => listedSoon(sessionList, sessionId),
 });
-const projectRepos = createProjectRepos();
-const sessionList = openSessionList({ repos: projectRepos, claudeFolder: config.claudeFolder, db: sideStore.db, transcripts, device: os.hostname(), sentPrompts, appRecords, forkLinks: forkLinkReader(sideStore.db), imports, moved: (sessionId, folder) => followFolder(sideStore.db, sessionId, folder), log });
+const toolSessions = openToolSessions(sideStore.db);
+let peerNameOf = (_deviceId: string, _sessionId: string): string | null => null;
+const startedBy = (sessionId: string): StartedBy | null => {
+  const by = toolSessions.startedBy(sessionId);
+  const name = by?.device === undefined ? null : peerNameOf(by.device, by.sessionId);
+  return by === null || name === null ? by : { ...by, name };
+};
+const sessionList = openSessionList({ repos: projectRepos, claudeFolder: config.claudeFolder, db: sideStore.db, transcripts, device: os.hostname(), sentPrompts, appRecords, forkLinks: forkLinkReader(sideStore.db), imports, startedBy, moved: (sessionId, folder) => followFolder(sideStore.db, sessionId, folder), log });
+const allSessions = joinSessions(sessionList, incognito);
 const renames = createRenames({ claudeFolder: config.claudeFolder, sessions: sessionList });
 const usageRecord = openUsageRecord({
   db: sideStore.db,
@@ -198,9 +241,10 @@ const usageRecord = openUsageRecord({
   appDataFolder: appDataFolder(process.env),
   events: harnessEvents,
   sentPrompts,
-  running: (sessionId) => states.state(sessionId).state !== 'idle',
+  running: (sessionId) => turnRuns(states.state(sessionId)),
   log,
 });
+const usageOfAll = joinUsage(usageRecord, { db: storeFile.db, device: os.hostname(), incognito, running: (sessionId) => turnRuns(states.state(sessionId)) });
 const usageReads = openUsageReader({ file: path.join(config.dataDir, 'side-store.db'), version: usageRecord.version, log });
 void usageRecord.ready.then(() => log('usage-record-ready', { ...usageRecord.progress(), ms: Date.now() - started }));
 void transcripts.ready.then(() => log('transcripts-ready', { folder: path.join(config.claudeFolder, 'projects'), ms: Date.now() - started }));
@@ -228,7 +272,6 @@ const records = createTurnRecords(sideStore.db);
 const cuts = createCuts(records);
 const queueStore = createQueueStore(sideStore.db);
 const commandList = createCommandList(config.dataDir);
-const claudeConfig = claudeConfigFile(config.claudeFolder, defaultClaudeFolder());
 const newestFile = path.join(config.dataDir, 'newest-models.json');
 const modelList = openModelList(sideStore.db, () => announcedModels(claudeConfig), () => servedModels(config.claudeFolder, build.versions.engine), (newest) => saveNewest(newestFile, newest));
 setInterval(() => modelList.refresh(), newModelsMs).unref();
@@ -254,7 +297,6 @@ const taskStart = (sessionId: string, taskId: string): number => {
 const output = createOutput();
 const pluginFolder = [harnessPlugin(buildDir), path.join(buildDir, '..', 'plugin')].find((folder) => fs.existsSync(folder));
 const commandFiles = createCommandFiles({ claudeFolder: config.claudeFolder, managedFolder: path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'ClaudeCode'), harnessPlugin: () => pluginFolder });
-const toolSessions = openToolSessions(sideStore.db);
 const transcriptOf = (folder: string, sessionId: string): string => path.join(config.claudeFolder, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
 const findHere = (input: FindInput, on?: string): Promise<string> =>
   findSessions(
@@ -282,9 +324,15 @@ const agentToolDeps: Omit<AgentToolDeps, 'reach'> = {
   budget: (input) => budgets.request(input),
   admin: { run: (sessionId, input, signal) => adminMode.run(sessionId, input, signal), ask: (sessionId, request) => adminMode.ask(sessionId, request), folderOf: (sessionId) => sessionLaunch(launches, newSessions, sessionId).cwd, away: (input, caller, signal) => agentReach.runAsAdmin(input, caller, signal) },
 };
-const engines = createEngines(({ launch, attach, resume }) =>
+const incognitoOf = (sessionId: string | undefined): { env: Record<string, string>; over: boolean } | undefined => {
+  const env = sessionId === undefined ? null : incognito.environment(sessionId);
+  return sessionId === undefined || env === null ? undefined : { env, over: !incognito.running(sessionId) };
+};
+const engines = createEngines(({ id, launch, attach, resume }) =>
   createSession({
     enginePath,
+    id,
+    incognito: incognitoOf(id ?? attach?.sessionId ?? resume?.sessionId),
     cwd: attach?.cwd ?? launch?.cwd ?? config.scratchFolder,
     launch,
     attach: attach?.sessionId,
@@ -297,6 +345,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
       if (attach === undefined) return null;
       const last = sentPrompts.last(attach.sessionId);
       if (last === null || isShell(last.parts)) return null;
+      if (incognito.isSession(attach.sessionId)) return incognito.reached(attach.sessionId, last.uuid) ? null : { parts: last.parts };
       const file = sessionList.get(attach.sessionId)?.file ?? path.join(config.claudeFolder, 'projects', (attach.cwd ?? config.scratchFolder).replace(/[^a-zA-Z0-9]/g, '-'), `${attach.sessionId}.jsonl`);
       let transcript = '';
       try {
@@ -308,8 +357,9 @@ const engines = createEngines(({ launch, attach, resume }) =>
       return { parts: last.parts };
     },
     askedAt: (sessionId, toolUseId) => {
-      const file = sessionList.get(sessionId)?.file;
+      const file = allSessions.known.get(sessionId)?.file;
       if (file === undefined) return null;
+      if (isMemoryFile(file)) return toolUseTime(memoryText(file), toolUseId);
       try {
         const handle = fs.openSync(file, 'r');
         try {
@@ -330,17 +380,20 @@ const engines = createEngines(({ launch, attach, resume }) =>
     allowedTools: [...(resume?.allowedTools ?? []), ...(launch === undefined ? [] : folderTrust.allowRules(launch.cwd))],
     appendSystemPrompt: settings.current().fileLinkPrompt ? fileLinkPrompt : undefined,
     subagentLimit: settings.current().subagentLimit,
-    ...(settings.current().harnessCommands ? { plugin: pluginFolder, newestFile, tools: { server: (sessionId: string) => harnessServer({ ...agentToolDeps, reach: agentReach }, sessionId), quiet: quietTools } } : {}),
+    ...(settings.current().harnessCommands && incognitoOf(id ?? attach?.sessionId ?? resume?.sessionId) === undefined ? { plugin: pluginFolder, newestFile, tools: { server: (sessionId: string) => harnessServer({ ...agentToolDeps, reach: agentReach }, sessionId), quiet: quietTools } } : {}),
     cut: resume?.cut,
     records,
     onTurnEdge: (sessionId, edge) => {
       queues.edge(sessionId, edge);
+      if (incognito.isSession(sessionId)) return;
       keepGoing.edge(sessionId, edge);
       if (!keepWarm.quiet(sessionId)) madeNames.want(sessionId, edge === 'end' ? 'turn-end' : 'reply');
       keepWarm.edge(sessionId, edge);
     },
     onLaunchChange: (sessionId, change) => launches.save(sessionId, { ...sessionLaunch(launches, newSessions, sessionId), ...change }),
-    onCommands: (commands, cwd) => commandList.set(cwd, commands),
+    onCommands: (commands, cwd) => {
+      commandList.set(cwd, commands, incognitoOf(id ?? attach?.sessionId ?? resume?.sessionId) === undefined ? 'session' : 'incognito');
+    },
     onModels: (models) => {
       modelList.set(models);
       setTimeout(() => modelList.refresh(), announceMs).unref();
@@ -348,13 +401,18 @@ const engines = createEngines(({ launch, attach, resume }) =>
     onModel: (sessionId, model) => limitWaits?.model(sessionId, model),
     onAccount: (account) => engineFacts.seen(account),
     onShell: (sessionId, command, cwd) => shells.start(sessionId, command, cwd),
-    promptNote: (sessionId, text) => [budgets.prompt(sessionId, text), adminMode.note(sessionId, text)].filter((note) => note !== null).join('\n') || null,
+    promptNote: (sessionId, text) => incognito.isSession(sessionId) ? null : [budgets.prompt(sessionId, text), adminMode.note(sessionId, text)].filter((note) => note !== null).join('\n') || null,
     toolTarget: (tool, input) => (tool === sendPromptTool && typeof input.sessionId === 'string' ? agentReach.nameOf(input.sessionId) : null),
     onContextUsage: (sessionId, usage) => context.record(sessionId, usage),
     compactWindow: (sessionId) => compactWindows.of(sessionId),
     onCut: (sessionId) => {
       log('cut-off', { session: sessionId });
       cuts.add(sessionId, Date.now());
+    },
+    onWritesLost: (sessionId, transcript) => {
+      const detail = transcript ? 'Claude Code could not save the last part of this Session, because the drive was full. Free some space. Claude does not know that part when the Session goes on.' : 'Claude Code could not save its own settings, because the drive was full. Free some space.';
+      server.notice(sessionId, detail);
+      harnessEvents.emit({ kind: 'disk', detail: detail.replace('this Session', 'a Session') });
     },
     onGone: (sessionId) => void engines.stop(sessionId, false).then(() => limitWaits?.resume()),
     onLeft: (sessionId, messages) => shells.keep(sessionId, messages),
@@ -364,7 +422,7 @@ const engines = createEngines(({ launch, attach, resume }) =>
       if (listed.origin !== 'app') return ' "Move to Project" in the Session menu gives the Session another folder.';
       return listed.project !== null && fs.existsSync(listed.project.path) ? ` A Fork of the Session runs in ${listed.project.path}.` : '';
     },
-    onStuck: (sessionId) => server.notice(sessionId, 'Claude did not stop yet. If it does not stop soon, /stop ends the Engine and the Turn. The Session stays.'),
+    onStuck: (sessionId) => server.notice(sessionId, 'Claude did not stop yet. If it does not stop soon, type /stop. The Session stays.'),
     sentPrompts,
     grants,
     states: states.harness,
@@ -373,25 +431,33 @@ const engines = createEngines(({ launch, attach, resume }) =>
       const spawned = hostSpawner(
         config.pipeName,
         token,
-        record,
+        incognito.isSession(sessionId)
+          ? (dir, line) => {
+              record(dir, line);
+              incognito.take(sessionId, dir, line);
+            }
+          : record,
         (pid) => {
           letGo = ownedPids.own(pid);
           enginePids.set(sessionId, pid);
           refusedEngines.delete(sessionId);
         },
         (reason) => refusedEngines.set(sessionId, reason),
+        incognito.isSession(sessionId),
       )(options, sessionId, attach, cut);
       const known = attach === true ? enginePids.get(sessionId) : undefined;
       if (known !== undefined) letGo = ownedPids.own(known);
       spawned.once('exit', () => letGo());
       return spawned;
     },
-    lastWords: async (sessionId) => refusedEngines.get(sessionId) ?? readLastWords(path.join(config.logsDir, `engine-${sessionId}-${enginePids.get(sessionId)}.log`)),
-    onStart: (sessionId) => sessionList.recordOrigin(sessionId, 'harness'),
+    lastWords: async (sessionId) => refusedEngines.get(sessionId) ?? (incognito.isSession(sessionId) ? null : readLastWords(path.join(config.logsDir, `engine-${sessionId}-${enginePids.get(sessionId)}.log`))),
+    onStart: (sessionId) => {
+      if (!incognito.isSession(sessionId)) sessionList.recordOrigin(sessionId, 'harness');
+    },
     onMessage: (sessionId, message) => {
       output.message(sessionId, message);
       limitWaits?.message(sessionId, message);
-      if (message.type === 'result') keepWarm.result(sessionId, message.usage, message.is_error || message.subtype !== 'success');
+      if (message.type === 'result' && !incognito.isSession(sessionId)) keepWarm.result(sessionId, message.usage, message.is_error || message.subtype !== 'success');
       remoteControl.message(sessionId, message);
       if (message.type === 'system' && message.subtype === 'init') commandFiles.seen(message.plugins);
     },
@@ -409,10 +475,11 @@ let uiBuild: number | null = null;
 const shutdown = createShutdown({
   engines: {
     ids: () => [...new Set([...Object.keys(engines.states()), ...(fallbacks?.all() ?? [])])],
-    hold: (sessionId) => engines.get(sessionId)?.hold() ?? fallbacks?.busy(sessionId) ?? null,
+    hold: (sessionId) => engines.get(sessionId)?.hold() ?? (incognito.running(sessionId) ? 'incognito' : null) ?? fallbacks?.busy(sessionId) ?? null,
     waiting: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0,
     queued: (sessionId) => queues.pending(sessionId),
-    stop: (sessionId) => engines.stop(sessionId, false),
+    over: (sessionId) => engines.get(sessionId)?.view().state === 'stopped',
+    stop: (sessionId) => engines.stop(sessionId, false).then(() => limitWaits?.resume()),
     subscribe: (listener) => {
       const stopEngines = engines.subscribe((sessionId) => listener(sessionId));
       const stopRegistry = registry.subscribe(() => listener(''));
@@ -424,10 +491,13 @@ const shutdown = createShutdown({
   },
   commands: () => terminals.commands(),
   operations: gitOperations,
-  adminOn: () => Object.values(adminMode.views()).some((view) => view.state !== 'ended'),
+  lastInput: () => seen.lastInput(),
   toHost: (message) => {
     log('shutdown-done', { message: message.__host });
-    void Promise.race([devices.close().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 10_000))]).then(() => link?.send(message));
+    const cut = (message.__host === 'quit' || message.__host === 'full-restart') && message.cut !== undefined ? message.cut.filter((sessionId) => !incognito.isSession(sessionId)) : undefined;
+    const handedOver = adminMode.handOver().catch((error: unknown) => log('admin-handover-failed', { error: String(error) }));
+    const ended = Promise.all([devices.close().catch(() => {}), handedOver, incognito.endAll()]);
+    void Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 10_000))]).then(() => link?.send(cut === undefined ? message : { ...message, cut } as typeof message));
   },
 });
 const limits = openLimitReadings({
@@ -436,13 +506,13 @@ const limits = openLimitReadings({
   log,
 });
 hideGitStatusOnce(sideStore.db);
-const tabs = openTabs(sideStore.db, Date.now, (sessionId) => engines.get(sessionId) !== undefined || sessionList.list().some((session) => session.sessionId === sessionId));
+const tabs = openTabs(sideStore.db, Date.now, (sessionId) => engines.get(sessionId) !== undefined || incognito.isSession(sessionId) || sessionList.list().some((session) => session.sessionId === sessionId), incognito.holdsTab);
 sessionList.subscribe((event) => {
   if (event.type === 'session-removed') tabs.gone(event.sessionId);
 });
-const seen = openSeen({ db: sideStore.db, states, transcripts, sessions: sessionList, appRecords, tabs });
+const seen = openSeen({ db: sideStore.db, states, transcripts: allTranscripts, sessions: allSessions.known, appRecords, tabs, phoneWindow: (window) => isRemoteWindow(window) && devices.trust.get(window.split(':')[1] ?? '')?.kind === 'phone' });
 seen.subscribeAway((away) => limits.away(away));
-const marks = openMarks({ db: sideStore.db, transcripts });
+const marks = openMarks({ db: sideStore.db, transcripts: allTranscripts, mutedFromStart: () => (agentAlerts ? [] : [...toolSessions.all(), ...sessionList.list().flatMap((session) => (session.link?.kind === 'child' ? [session.sessionId] : []))]) });
 const dialogRun = sideStore.db.prepare('SELECT session_id FROM dialog_runs WHERE session_id = ?');
 const fileSize = (file: string): number => {
   try {
@@ -464,8 +534,18 @@ const unwatchIndex = searchIndex.subscribe((progress) => {
   unwatchIndex();
   log('search-index-built', { sessions: progress.total, ms: Date.now() - started });
 });
-const promptRecords = createPromptRecords({ db: sideStore.db, claudeFolder: config.claudeFolder, index: searchIndex, sessions: sessionList, tabs: () => promptTabs(tabs, (state) => newSessions.launchOf(state).cwd) });
+const promptRecords = createPromptRecords({ db: incognito.rows.apart, claudeFolder: config.claudeFolder, index: searchIndex, sessions: sessionList, tabs: () => promptTabs(tabs, (state) => newSessions.launchOf(state).cwd) });
 const settings = watchSettings(config.settingsFile);
+const agentAlertsNow = (): boolean => settings.current().extensionSettings.inbox?.agentSessions !== false;
+let agentAlerts = agentAlertsNow();
+settings.subscribe(() => {
+  if (agentAlerts === agentAlertsNow()) return;
+  agentAlerts = !agentAlerts;
+  marks.refresh();
+});
+sessionList.subscribe((event) => {
+  if (!agentAlerts && event.type === 'session-added' && starterOf(event.session) !== null) marks.refresh();
+});
 const devices = openDevices({ dataDir: config.dataDir, claudeFolder: config.claudeFolder, db: sideStore.db, settings, tailscale: process.env.HARNESS_DATA_DIR === undefined || process.env.HARNESS_DEV_REAL_TAILSCALE === '1' ? createTailscale() : fakeTailscale(), hostName: os.hostname(), log });
 const sideChat = openSideChat({ db: sideStore.db });
 const sideRun = createSideRun({ enginePath, claudeFolder: config.claudeFolder, spawn: hostSpawner(config.pipeName, token) });
@@ -480,6 +560,13 @@ const madeNames = openMadeNames({
   onMade: (sessionId, name) => searchIndex.madeName(sessionId, name),
   log,
 });
+const disk = createDiskWatch([config.claudeFolder, config.dataDir], (detail) => harnessEvents.emit({ kind: 'disk', detail }));
+void disk.check();
+if (storeFile.restored !== null) {
+  const day = /^side-store-(\d{4}-\d{2}-\d{2})/.exec(storeFile.restored)?.[1];
+  harnessEvents.emit({ kind: 'disk', detail: `The file with your Tabs, marks, and Drafts was damaged. ${day === undefined ? 'The Harness started with a new one' : `The Harness uses its copy from ${day}, so newer changes are gone`}. Your Sessions are complete.` });
+}
+setInterval(() => void disk.check(), diskTickMs).unref();
 watchHarnessSources({ emit: harnessEvents.emit, dataDir: config.dataDir, settings, watchBuilds, crash: process.env.HARNESS_SERVER_CRASH });
 recordOlderUpdate(config.dataDir);
 if (process.env.HARNESS_DATA_DIR === undefined) {
@@ -498,13 +585,13 @@ usageRecord.onHit((hit) => callEach(hitListeners, [{ type: 'limit-hit', hit }]))
 const context = openContext({
   db: sideStore.db,
   readSession: (file) => core.transcripts.readSession(file),
-  fileOf: (sessionId) => sessionList.list().find((session) => session.sessionId === sessionId)?.file ?? null,
+  fileOf: (sessionId) => allSessions.known.get(sessionId)?.file ?? null,
   launchOf: (sessionId) => {
     const stored = launches.row(sessionId);
     return stored === null ? null : { model: stored.options.model, effort: stored.options.effort, fastMode: stored.options.fastMode === true, savedAt: stored.savedAt };
   },
 });
-transcripts.subscribe((event) => {
+allTranscripts.subscribe((event) => {
   if (event.type === 'lines' && event.file.agentId === undefined) context.lines(event.file.sessionId, event.lines);
 });
 const worktreeRecord = openWorktreeRecord(sideStore.db);
@@ -516,11 +603,27 @@ const binHelper =
     : { command: process.execPath, args: [process.env.HARNESS_RECYCLE_BIN_HELPER, path.join(config.dataDir, 'fake-recycle-bin')] };
 const phoneFiles = openPhoneFiles({ devices, dataDir: config.dataDir, log });
 const projectJoins = openProjectJoins(sideStore.db);
-const projectHomes = createProjectHomes({ sessions: () => sessionList.list(), peers: () => peers.projects(), joins: projectJoins.all });
+const projectHomes = createProjectHomes({ sessions: () => sessionList.list(), peers: () => peers.projects(), joins: projectJoins.all, networks: () => networks.all() });
 devices.subscribe(() => projectJoins.forget((deviceId) => devices.trust.get(deviceId)?.state === 'removed'));
-const peers: PeerLink = openPeerLink({ onRepos: sessionList.onRepos, projectName: (deviceId, project) => projectHomes.of(deviceId, project)?.name ?? null, devices, files: phoneFiles.waits, db: sideStore.db, settings, sessions: sessionList, states: seen, lastInput: seen.lastInput, marks, waiting: { of: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0, subscribe: (listener) => engines.subscribe((sessionId) => listener(sessionId)) }, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
+const sharedFolders = openSharedFolders({ read: process.env.HARNESS_DATA_DIR === undefined ? systemShares(os.hostname()) : async () => readSharesFile(path.join(config.dataDir, 'shared-folders.json')) });
+void sharedFolders.refresh();
+const peers: PeerLink = openPeerLink({ sharedFolders, onRepos: sessionList.onRepos, projectName: (deviceId, project) => projectHomes.of(deviceId, project)?.name ?? null, devices, files: phoneFiles.waits, db: incognito.rows.apart, settings, sessions: sessionList, states: seen, lastInput: seen.lastInput, looks: seen, marks, waiting: { of: (sessionId) => (engines.get(sessionId)?.view().waits.length ?? 0) > 0, subscribe: (listener) => engines.subscribe((sessionId) => listener(sessionId)) }, ready: sessionList.ready, version: build.version ?? null, build: build.number, log });
+peerNameOf = (deviceId, sessionId) => peers.list(deviceId).sessions.find((session) => session.sessionId === sessionId)?.name ?? null;
 const channels = openChannels({ devices, log });
-const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEvents, registry, seen, { usage: usageRecord, reads: usageReads, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
+const networkPeers = (): NetworkPeer[] =>
+  devices.trust.list().flatMap((device) => {
+    const network = device.state === 'trusted' && device.kind === 'pc' ? peers.network(device.deviceId) : null;
+    return network === null ? [] : [{ device: device.deviceId, name: device.name, network, origin: device.origin, online: peers.online(device.deviceId) }];
+  });
+const networkFiles = createNetworkFiles({ own: sharedFolders.own, peers: networkPeers, ...(process.env.HARNESS_DATA_DIR === undefined ? {} : { proven: () => true, reads: testReads(() => networkPeers().map(({ network }) => network)) }) });
+const networks = openNetworks({ shares: sharedFolders, read: process.env.HARNESS_DATA_DIR === undefined ? readDrives : async () => readDrivesFile(path.join(config.dataDir, 'mapped-drives.json')), peers: networkPeers, onPeers: peers.subscribe, ...(process.env.HARNESS_DATA_DIR === undefined ? { tailnet: async () => (await devices.tailnet()).peers } : { tailnet: async () => readNamesFile(path.join(config.dataDir, 'tailnet-names.json')), proven: () => true }) });
+void networks.refresh();
+const seenNetworks = (sees: (device: string) => boolean): Networks => {
+  const all = networks.all();
+  return { ...all, pcs: networkPeers().flatMap(({ device, network }) => (sees(device) ? [all.pcs.find((pc) => pc.device === device) ?? { device, network }] : [])) };
+};
+const askPath = createPathAsks(channels);
+const core = createCoreServices(allTranscripts, allSessions.known, sentPrompts, harnessEvents, registry, seen, { usage: usageOfAll, reads: usageReads, limits, pageStates: createPageStates(sideStore.db), hits: limitHits, context }, {
   away: { get: seen.away, subscribe: seen.subscribeAway, focused: seen.focused, lastInput: seen.lastInput },
   elsewhere: { get: (sessionId) => elsewhere.get(sessionId) },
   claudeFolder: config.claudeFolder,
@@ -532,7 +635,7 @@ const core = createCoreServices(transcripts, sessionList, sentPrompts, harnessEv
   rewindPoint: rewindPoints.get,
   worktrees: { folders: worktreeFolders, made: async () => worktreeRecord.list() },
   harnessData: { sizes: () => harnessDataSizes(config.dataDir) },
-  folderSizes: { walk: (walk) => walkFolders({ command: folderSizeHelper(buildDir), args: [] }, walk) },
+  folderSizes: { walk: (walk) => walkFolders({ command: folderSizeHelper(buildDir), args: [] }, walk), watch: (watch) => watchFolders({ command: folderSizeHelper(buildDir), args: [] }, watch) },
   system: createSystemStats({ helper: { command: systemStatsHelper(buildDir), args: [] } }),
   recycleBin: recycleBinOf(binHelper),
   operations: gitOperations,
@@ -609,11 +712,12 @@ const agentDesk = createAgentDesk({
   db: sideStore.db,
   own: () => devices.summary(),
   sessions: sessionList,
-  engine: (sessionId) => engines.get(sessionId),
+  engine: (sessionId) => (incognito.isSession(sessionId) ? undefined : engines.get(sessionId)),
   state: (sessionId) => states.state(sessionId),
   launch: (sessionId) => sessionLaunch(launches, newSessions, sessionId),
   adminViews: () => adminMode.views(),
   runAsAdmin: (sessionId, input, signal) => adminMode.run(sessionId, input, signal),
+  leftAway: (id) => adminMode.leftAway(id),
   notice: (sessionId, text) => server.notice(sessionId, text),
   deleted: (sessionId) => deletes.deleted(sessionId),
   queue: (sessionId) => queueStore.list(sessionId),
@@ -646,6 +750,7 @@ const agentReach = createAgentReach({
     const found = moveTargetOf(value, sessionList.list());
     return 'error' in found || fs.existsSync(found.folder) ? found : { error: 'The folder does not exist on this PC.' };
   },
+  networks: () => networks.all(),
   openTab: (device, sessionId, near) => tabs.openBeside(sessionId, near, { device, view: 'session', sessionId }),
   tell: (sessionId, text) => {
     const engine = engines.get(sessionId);
@@ -659,21 +764,16 @@ const agentReach = createAgentReach({
     return 'sent';
   },
 });
-const devicePlaces = openDevicePlaces({
+openDevicePlaces({
   routes: devices.routes,
-  trust: devices.trust,
-  signer: devices.signer,
   settings: () => settings.current().devices,
-  on: () => devices.link().state === 'on',
   projects: () => [...new Set(sessionList.list().flatMap((session) => (session.project === null || session.project.folderGone ? [] : [session.project.path])))],
   worktrees: gitWorktrees,
-  knows: (deviceId, folder) => peers.projects().some((project) => project.device === deviceId && folderKey(project.path) === folderKey(folder)),
-  log,
 });
 const deviceSearch = openDeviceSearch({ homes: projectHomes, routes: devices.routes, trust: devices.trust, signer: devices.signer, settings: () => settings.current().devices, on: () => devices.link().state === 'on', list: (request) => core.search.list(request), log });
 const launches = openLaunchStore(sideStore.db);
 launches.subscribe((sessionId) => context.changed(sessionId));
-const history = createHistory({ db: sideStore.db, claudeFolder: config.claudeFolder, sessions: sessionList, devices: () => peers.prompts() });
+const history = createHistory({ db: incognito.rows.apart, claudeFolder: config.claudeFolder, sessions: sessionList, devices: () => peers.prompts() });
 const newSessions = createNewSessions({ claudeFolder: config.claudeFolder, scratchFolder: config.scratchFolder, sessions: sessionList, models: modelList.get });
 const folderTrust = openFolderTrust({ db: sideStore.db, configFile: claudeConfig });
 const commandAsk = createCommandAsk(
@@ -708,7 +808,7 @@ const dialogs = createDialogs({
   engines: { get: (sessionId) => engines.get(sessionId), ids: () => Object.keys(engines.states()) },
   onSignIn: () => engineFacts.changed(),
 });
-const attachments = createAttachments(config.dataDir);
+const attachments = createAttachments(config.dataDir, incognito.filesFolder);
 try {
   const named = ['SELECT data AS t FROM drafts', 'SELECT data AS t FROM sent_prompts', 'SELECT parts AS t FROM queued_prompts', 'SELECT parts AS t FROM unsent_drafts', 'SELECT parts AS t FROM stashes']
     .map((sql) => sideStore.db.prepare(sql).all().map((row) => String(row.t ?? '')).join('\n'))
@@ -796,7 +896,7 @@ const blockedNow = (sessionId: string): string | null => {
   if (held !== null) return held;
   const answer = sessionGuard(elsewhere.get(sessionId), fallbacks?.all().includes(sessionId) === true, imports.record(sessionId)?.resumeFailed ?? null)('engine');
   if (!answer.on) return answer.reason;
-  if (sessionList.get(sessionId) === undefined && engines.get(sessionId) === undefined) return 'The Session has no transcript yet';
+  if (incognito.isSession(sessionId) ? !incognito.running(sessionId) : sessionList.get(sessionId) === undefined && engines.get(sessionId) === undefined) return 'The Session has no transcript yet';
   return sessionWait((engines.get(sessionId)?.view().waits.length ?? 0) > 0, states.state(sessionId));
 };
 const keepGoing = openKeepGoing({
@@ -810,7 +910,7 @@ const keepGoing = openKeepGoing({
     server.resume(sessionId, note === null ? text : withNote(text, note), 'harness');
   },
   onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-going', sessionId, detail: stoppedText }),
-  known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
+  known: (sessionId) => sessionList.get(sessionId) !== undefined || (engines.get(sessionId) !== undefined && !incognito.isSession(sessionId)),
   nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
   findSession: async (pid, enginePid) => {
     const [table, running] = await Promise.all([readProcesses({ command: processHelper(buildDir), args: [] }), listEngines(config.pipeName, token)]);
@@ -823,6 +923,7 @@ const adminMode = openAdminMode({
   dataDir: config.dataDir,
   logsDir: config.logsDir,
   host: process.ppid,
+  build: build.number,
   start: adminStarter(adminHelper(buildDir)),
   needsRights: process.env.HARNESS_DATA_DIR === undefined,
   notice: (sessionId, text) => server.notice(sessionId, text),
@@ -832,6 +933,12 @@ const adminMode = openAdminMode({
   },
   toolsOn: () => settings.current().harnessCommands,
   nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
+  place: () => devices.card().name,
+  deviceName: (deviceId) => devices.trust.get(deviceId)?.name ?? null,
+  mayTurnOn: (deviceId) => {
+    const device = devices.trust.trusted(deviceId);
+    return device?.kind === 'pc' && sharesFor(device.kind, settings.current().devices.shares, device.shares).terminal;
+  },
   deleted: deletes.deleted,
   event: log,
 });
@@ -878,7 +985,7 @@ const keepWarm = openKeepWarm({
   },
   send: (sessionId, text) => server.resume(sessionId, text, 'harness'),
   onStopped: (sessionId) => harnessEvents.emit({ kind: 'keep-warm', sessionId, detail: keepWarmStoppedText }),
-  known: (sessionId) => sessionList.get(sessionId) !== undefined || engines.get(sessionId) !== undefined,
+  known: (sessionId) => sessionList.get(sessionId) !== undefined || (engines.get(sessionId) !== undefined && !incognito.isSession(sessionId)),
   nameOf: (sessionId) => sessionList.get(sessionId)?.name ?? null,
   recent: async () => {
     const at = Date.now();
@@ -903,7 +1010,7 @@ const compactWindows = openCompactWindows({
   global: () => settings.current().autoCompactWindow,
   engine: (sessionId) => engines.get(sessionId),
   running: () => Object.keys(engines.states()),
-  held: (sessionId) => remoteControl.ids().includes(sessionId),
+  held: (sessionId) => remoteControl.ids().includes(sessionId) || incognito.isSession(sessionId),
   retire: (sessionId) => engines.retire(sessionId, 'compact'),
   unretire: (sessionId) => engines.unretire(sessionId, 'compact'),
 });
@@ -916,15 +1023,17 @@ engines.subscribe((sessionId, engine) => {
   if (engine === null || engine.state === 'stopped') remoteControl.ended(sessionId);
 });
 engines.subscribe((sessionId) => queues.recheck(sessionId));
+engines.subscribe((sessionId) => adminMode.touch(sessionId));
 adminMode.subscribe(() => {
   for (const sessionId of Object.keys(queues.all())) queues.recheck(sessionId);
 });
 const riderFound = (): string | null => findRider({ programFiles: [process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'], localAppData: process.env.LOCALAPPDATA ?? '' });
 const projectViews = openProjectViews(sideStore.db);
-const extensionHost = startExtensions(extensionEntries, { isOn: (name) => !off.includes(name), core, settings, stores: openExtensionStores(sideStore.db, () => copySideStore(sideStore.db, path.join(config.dataDir, 'side-store-copies'), sideStore.version, log)), log });
+const extensionHost = startExtensions(extensionEntries, { isOn: (name) => !off.includes(name), core, settings, stores: openExtensionStores(sideStore.db, () => copySideStore(storeFile.db, path.join(config.dataDir, 'side-store-copies'), sideStore.version, log)), log });
 const settingsCopy = createSettingsCopy({ devices, settings, settingsFile: config.settingsFile, version: build.version ?? String(build.number), extensionSchema: (extension, name) => extensionHost.settingSchema?.(extension, name) });
-peers.follow({ keepGoing, keepWarm });
+peers.follow({ keepGoing, keepWarm, adminMode });
 const settingsSync = openSettingsSync({ db: sideStore.db, settings, self: () => devices.identity().deviceId, extensionSchema: (extension, name) => extensionHost.settingSchema?.(extension, name), log });
+shareLooks(devices.trust, settings);
 void Promise.resolve(extensionHost.ready).then(() => peers.sync(settingsSync));
 const server = await startEngineServer({
   log,
@@ -951,6 +1060,7 @@ const server = await startEngineServer({
   token,
   gitHelper: gitHelperRoute,
   uiDir: () => path.join(uiBuild === null ? buildDir : buildFolder(config.dataDir, uiBuild), 'ui'),
+  olderUi: () => buildNumbers(config.dataDir).map((build) => path.join(buildFolder(config.dataDir, build), 'ui')),
   engines,
   tabs,
   presets: openWindowPresets(sideStore.db),
@@ -958,7 +1068,6 @@ const server = await startEngineServer({
   projectGroups: openProjectGroups(sideStore.db, projectViews),
   projectJoins,
   onRepos: sessionList.onRepos,
-  devicePlaces,
   newSessions,
   launches,
   records,
@@ -971,9 +1080,12 @@ const server = await startEngineServer({
   history,
   peers,
   channels,
+  networkFiles,
+  networks,
+  pathLooks: ({ viewer, sees, allowed }) => createPathLooks({ networks: () => seenNetworks(sees), files: networkFiles, ask: (device, file) => (sees(device) ? askPath(device, viewer, file) : Promise.reject(new Error('This window does not see the other PC.'))), allowed }),
   phoneFiles,
   stashes: createStashes(sideStore.db, history),
-  onCutOff: (sessionId) => states.harness(sessionId).stopped('cut-off'),
+  onCutOff: (sessionId, told) => states.harness(sessionId).stopped('cut-off', undefined, told),
   grants,
   forks: createForks({ claudeFolder: config.claudeFolder, db: sideStore.db, sessions: sessionList, readSession: core.transcripts.readSession, launches, grants, newSessions, sentPrompts, compactWindows, sessionFolders }),
   renames,
@@ -1003,13 +1115,15 @@ const server = await startEngineServer({
   }),
   drafts: createDrafts(sideStore.db),
   settings,
+  disk,
   extensions: extensionHost,
-  sessions: sessionList,
+  sessions: allSessions.shown,
+  incognito,
   registry,
   states: seen,
   seen,
   marks,
-  words: (sessionId) => usageRecord.words(sessionId),
+  words: (sessionId) => usageOfAll.words(sessionId),
   sentPrompts,
   deletes,
   deleted: deletes.deleted,
@@ -1050,7 +1164,7 @@ const server = await startEngineServer({
     seen: () => clearWhatsNewRecord(config.dataDir),
   },
   chats: namingChats(openChats({
-    sessions: sessionList,
+    sessions: allSessions.known,
     transcripts: core.transcripts,
     scrolls: createChatScrolls(sideStore.db),
     views: createChatViews(sideStore.db),
@@ -1071,8 +1185,18 @@ const server = await startEngineServer({
       },
     },
     starting: (sessionId) => engines.get(sessionId) !== undefined,
+    projectOf: (sessionId) => {
+      const folder = launches.row(sessionId)?.options.cwd;
+      return folder === undefined ? null : folderPlace(folder).project;
+    },
+    network: networkFiles,
     listed: sessionList.ready,
-    search: searchIndex,
+    search: {
+      searchSession: async (sessionId, query) => {
+        const file = incognito.get(sessionId)?.file;
+        return file === undefined ? searchIndex.searchSession(sessionId, query) : findInModel(await core.transcripts.readSession(file), query);
+      },
+    },
     log,
     extraFolders: (sessionId) => sessionLaunch(launches, newSessions, sessionId).additionalDirectories,
     warm: keepWarm,
@@ -1091,22 +1215,50 @@ link = await connectControl(
     process.exit(0);
   },
   (message) => {
-    if (message.__host === 'ui-build') uiBuild = message.build;
+    if (message.__host === 'ui-build') {
+      uiBuild = message.build;
+      devices.remote.refresh();
+    }
     if (message.__host === 'part-crashed') harnessEvents.emit({ kind: 'crashed', part: message.part, detail: message.detail });
     if (message.__host !== 'shutdown-wait') return;
     log('shutdown-wait', { kind: message.kind, quiet: message.quiet });
     shutdown.start(message.kind, message.quiet);
   },
 );
+incognito.keepAt((message) => link?.send(message));
+engines.subscribe((sessionId, engine) => {
+  if (engine === null || engine.state === 'stopped') incognito.over(sessionId);
+});
+incognito.connect({
+  tabs,
+  stop: (sessionId) => engines.stop(sessionId),
+  ended: (names) => {
+    for (const name of names) {
+      shells.stop(name);
+      terminals.endOwner(name);
+    }
+  },
+  left: (folder) => {
+    const active = tabs.state().tabs.find((tab) => tab.id === tabs.state().active);
+    if (active !== undefined) server.notice(draftOwner(active), `One folder of an incognito Session is still there, because another program uses it: ${folder}. The Harness removes it at its next start.`);
+  },
+});
 const attached = new Set<string>();
 for (const running of (await listEngines(config.pipeName, token)).filter((engine) => !engine.session.startsWith(usageRunPrefix))) {
-  log('engine-reattach', { session: running.session, pid: running.pid });
+  const hidden = incognito.isSession(running.session);
+  if (running.incognito === true && !hidden) {
+    log('incognito-engine-loose', { pid: running.pid });
+    hostSpawner(config.pipeName, token)({ command: '', args: [], env: {}, signal: new AbortController().signal }, running.session, true).kill('SIGTERM');
+    continue;
+  }
+  log('engine-reattach', { session: hidden ? 'incognito' : running.session, pid: running.pid });
   attached.add(running.session);
   owned.add(running.pid);
   enginePids.set(running.session, running.pid);
   engines.attach(running.session, running.cwd, !records.open().some((turn) => turn.sessionId === running.session), startedCompact(running.command));
-  if (!running.command.some((part) => path.resolve(part).toLowerCase() === path.resolve(enginePath).toLowerCase())) engines.retire(running.session);
+  if (!hidden && !running.command.some((part) => path.resolve(part).toLowerCase() === path.resolve(enginePath).toLowerCase())) engines.retire(running.session);
 }
+for (const { sessionId } of incognito.list()) if (!attached.has(sessionId)) engines.resume(sessionId, sessionLaunch(launches, newSessions, sessionId), []);
 remoteControl.forget(attached);
 for (const sessionId of attached) {
   const session = engines.get(sessionId);
@@ -1121,7 +1273,7 @@ limitWaits = openLimitWaits({
   states,
   flush: (sessionId) => queues.flush(sessionId),
   onReset: (sessionId) => callEach(hitListeners, [{ type: 'limit-reset', sessionId }]),
-  ours: (sessionId) => originOf.get(sessionId)?.origin === 'harness' && !deletes.deleted(sessionId),
+  ours: (sessionId) => incognito.isSession(sessionId) || originOf.get(sessionId)?.origin === 'harness' && !deletes.deleted(sessionId),
   resolve: () => modelList.get().resolve,
   resume: (sessionId) => server.resume(sessionId, continueText),
 });
@@ -1136,7 +1288,7 @@ await shells.reattach();
 setInterval(() => {
   endLooseRuns(tabs.pages(), terminals);
   void terminals.sweep(new Set([...tabs.held(), ...tabs.all().map((tab) => `tab:${tab.id}`), ...shownRuns(tabs.all())]));
-  for (const sessionId of engines.sweep(Date.now(), new Set([...tabs.held(), ...remoteControl.ids()]))) engines.resume(sessionId, sessionLaunch(launches, newSessions, sessionId), allowedToolsOf(grants.of(sessionId)));
+  for (const sessionId of engines.sweep(Date.now(), new Set([...tabs.held(), ...remoteControl.ids(), ...incognito.list().map((session) => session.sessionId)]))) engines.resume(sessionId, sessionLaunch(launches, newSessions, sessionId), allowedToolsOf(grants.of(sessionId)));
 }, 60_000).unref();
 link.ready(server.port);
 void sessionList.ready.then(() => commandAsk.run());

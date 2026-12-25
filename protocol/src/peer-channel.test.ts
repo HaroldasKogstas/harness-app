@@ -15,7 +15,7 @@ test('each client message has a decision, travel or not, and each server message
 
 test('no kind travels that needs the window of the other PC, its Tabs, or its Devices, and only the engine server sends a call of an agent', () => {
   expect(travelling.filter((kind) => remoteAccess[kind] === 'never')).toEqual([]);
-  expect(travelling.filter((kind) => /^(tab|window|preset|chat|terminal|build|device|devices|phone|settings|admin|peer|restart|rail|pane)(-|$)/.test(kind))).toEqual(['terminal-end']);
+  expect(travelling.filter((kind) => /^(tab|window|preset|chat|terminal|build|device|devices|phone|settings|admin|peer|restart|rail|pane)(-|$)/.test(kind))).toEqual(['admin-mode', 'terminal-end']);
   expect(travelling.filter((kind) => remoteAccess[kind] === 'window')).toEqual(['ext-unwatch']);
   expect(travelling.filter((kind) => travels[kind] === 'server')).toEqual(['agent-call']);
   expect(Object.keys(comes).filter((kind) => comes[kind as ServerMessage['type']] !== 'no' && serverAccess[kind as ServerMessage['type']] === 'never')).toEqual([]);

@@ -85,11 +85,11 @@ test('the Prompts page lists the sent Prompts and the Drafts of all Projects, th
     await expect(draft).toContainText('in an open Tab');
     await expect(draft.getByTestId('prompt-session')).toHaveText('New Session');
     const fix = rowOf(page, 'Fix the made-up build');
-    await expect(fix).toContainText('First');
+    await expect(fix).toContainText('first Prompt');
     await expect(fix.getByTestId('prompt-project')).toHaveText('demo-alpha');
     const plan = rowOf(page, 'Plan the made-up release');
     await expect(plan.getByTestId('prompt-project')).toHaveText('demo-gamma');
-    await expect(plan.getByTestId('prompt-session')).toHaveText('Session 5ea4c000');
+    await expect(plan.getByTestId('prompt-session')).toHaveText('Deleted Session');
     await shot(harness, 'all');
 
     const show = page.getByRole('group', { name: 'Show' });
@@ -97,16 +97,19 @@ test('the Prompts page lists the sent Prompts and the Drafts of all Projects, th
     await expect.poll(() => texts(page)).toEqual(all.slice(1));
     await show.getByRole('button', { name: 'Drafts' }).click();
     await expect.poll(() => texts(page)).toEqual(['Write the made-up notes']);
-    await expect(page.getByTestId('count-line')).toHaveText('0 Prompts · 1 Draft');
+    await expect(page.getByTestId('count-line')).toHaveText('1 Draft');
     await shot(harness, 'drafts');
     await show.getByRole('button', { name: 'All' }).click();
 
+    const filters = page.getByRole('button', { name: 'Filters' });
+    await filters.click();
     await page.getByText('First Prompts only').click();
     await expect.poll(() => texts(page)).toEqual(['Fix the made-up build', 'Plan the made-up release', 'Draw the made-up map'].sort((a, b) => all.indexOf(a) - all.indexOf(b)));
     await page.getByText('First Prompts only').click();
     await page.getByText('Bare commands').click();
     await expect.poll(() => texts(page)).toEqual([all[0], all[1], '/compact', ...all.slice(2)]);
     await page.getByText('Bare commands').click();
+    await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'All Projects' }).click();
     await page.getByRole('dialog', { name: 'Projects' }).getByText('demo-alpha').click();
@@ -137,7 +140,7 @@ test('the Prompts page lists the sent Prompts and the Drafts of all Projects, th
     await expect(page.getByRole('tab').filter({ hasText: 'map' }).first()).toBeVisible();
 
     const tabs = await page.getByRole('tab').count();
-    await page.getByTestId('prompt-row').getByRole('button', { name: 'Use' }).click();
+    await page.getByTestId('prompt-row').getByRole('button', { name: 'Use again' }).click();
     await expect(page.getByRole('tab')).toHaveCount(tabs + 1);
     await expect(page.getByRole('textbox', { name: 'Prompt' })).toHaveText('Draw the made-up map');
     await expect(page.getByRole('region', { name: 'Launch options' }).getByRole('combobox', { name: 'Folder' })).toHaveAttribute('data-value', beta);

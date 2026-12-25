@@ -87,6 +87,47 @@ test('a Draft keeps the time of its last text change: a save with the same text,
   store.close();
 });
 
+test('a late save of a window that was away does not replace a text that another window typed after it, and a late save of a newer text does', () => {
+  const store = openSideStore(tmp, migrations);
+  const drafts = createDrafts(store.db);
+  const text = (value: string): Draft => ({ parts: [{ kind: 'text', text: value }], cursor: 0 });
+  vi.useFakeTimers({ now: 10_000 });
+  drafts.save('s1', text('Typed on the PC'));
+  vi.setSystemTime(20_000);
+
+  expect(drafts.saveLate('s1', text('Typed on the phone before'), 15_000)).toBe(false);
+  expect(drafts.load('s1')).toEqual(text('Typed on the PC'));
+  expect(drafts.saveLate('s1', text('Typed on the PC'), 15_000)).toBe(true);
+  expect(drafts.saveLate('s1', text('Typed on the phone after'), 5_000)).toBe(true);
+  expect(drafts.load('s1')).toEqual(text('Typed on the phone after'));
+  expect(drafts.saveLate('s1', text('Typed between the two'), 7_000)).toBe(false);
+  expect(drafts.saveLate('s2', text('The first text of this Session'), 7_000)).toBe(true);
+  drafts.save('s1', text(''));
+  expect(drafts.saveLate('s1', text('Typed after the send, before the send went out'), 7_000)).toBe(true);
+  expect(drafts.load('s1')).toEqual(text('Typed after the send, before the send went out'));
+  vi.useRealTimers();
+  store.close();
+});
+
+test('the newest text of a page stays, also when the saves of its old connection come late, before or after it', () => {
+  const store = openSideStore(tmp, migrations);
+  const drafts = createDrafts(store.db);
+  const text = (value: string): Draft => ({ parts: [{ kind: 'text', text: value }], cursor: 0 });
+  vi.useFakeTimers({ now: 20_000 });
+  drafts.save('s1', text('Fix'), { page: 'phone', n: 1 });
+  expect(drafts.saveLate('s1', text('Fix the build'), 6_000, { page: 'phone', n: 3 })).toBe(true);
+  drafts.save('s1', text('Fix the'), { page: 'phone', n: 2 });
+  expect(drafts.load('s1')).toEqual(text('Fix the build'));
+
+  drafts.save('s1', text('Typed on the PC'), { page: 'desk', n: 1 });
+  expect(drafts.saveLate('s1', text('Typed on the phone before'), 5_000, { page: 'phone', n: 4 })).toBe(false);
+  drafts.save('s1', text('Given back by the engine server'));
+  expect(drafts.saveLate('s1', text('Typed on the PC before'), 5_000, { page: 'desk', n: 2 })).toBe(false);
+  expect(drafts.load('s1')).toEqual(text('Given back by the engine server'));
+  vi.useRealTimers();
+  store.close();
+});
+
 test('the side store records each sent Prompt with its parts, so the chat view can show its paste chips', () => {
   const store = openSideStore(tmp, migrations);
   const sent = createSentPrompts(store.db);

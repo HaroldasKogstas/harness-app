@@ -9,7 +9,7 @@ import { commitMenu } from '../commit-menu.ts';
 import { openInDiffTool } from '../commands/actions.tsx';
 import { resetFiles } from '../patch/actions.tsx';
 import { Split, type Pane } from '../Split.tsx';
-import { AgeMark, ReadState, TimeLine, ViewHeader } from './parts.tsx';
+import { AgeMark, ReadState, TimeLine, useViewFocus, ViewHeader } from './parts.tsx';
 import { baseOf, closeFileView, closeFileViews, openFileView, timeRange, useJob } from './views.ts';
 
 type Row = z.infer<typeof HistoryRow>;
@@ -33,7 +33,7 @@ function FolderChanges({ region, spec, folder, options }: { region: RegionProps;
   }, [key]);
   const prefix = folder === '' ? '' : `${folder}/`;
   const files = state.key === key && state.files !== null ? state.files.filter((file) => file.path.startsWith(prefix) || (file.oldPath?.startsWith(prefix) ?? false)) : null;
-  if (state.key === key && state.error !== null) return <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{state.error}</p>;
+  if (state.key === key && state.error !== null) return <p role="alert" className="px-3 py-2 text-base text-red">{state.error}</p>;
   if (files === null) return <api.Wait text="Loading the files…" className="px-3 py-2" />;
   return <FileList api={api} label="Changed files in the folder" files={files} mode="combined" selected={selected} onSelect={(file) => setSelected(file.path)} onOpen={(file) => api.openPath(fullPath(top, file.path))} diff={{ repo, spec, options }} className="min-h-0 flex-1" testId="history-files" />;
 }
@@ -67,11 +67,13 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
     });
   };
   const keys = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
     const at = cursor ?? indexOf.get(shown[0] ?? '') ?? -1;
-    pick(Math.max(0, Math.min(rows.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))), false);
+    const to = event.key === 'ArrowDown' ? at + 1 : event.key === 'ArrowUp' ? at - 1 : event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : null;
+    if (to === null) return;
+    event.preventDefault();
+    pick(Math.max(0, Math.min(rows.length - 1, to)), false);
   };
+  useViewFocus(rows.length > 0);
   const showInList = (sha: string): void => {
     closeFileViews();
     closeLargeView();
@@ -85,8 +87,8 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
     const fileItems: MenuEntry[] = folder
       ? []
       : [
-          { id: 'blame', label: 'Blame this version', run: () => openFileView({ repo, kind: 'blame', path: row.path, rev: row.sha }) },
-          { id: 'reset-file', label: 'Reset the file to this commit…', run: () => resetFiles(region, [row.path], row.sha) },
+          { id: 'blame', label: 'Blame This Version', run: () => openFileView({ repo, kind: 'blame', path: row.path, rev: row.sha }) },
+          { id: 'reset-file', label: 'Reset the File to This Commit…', run: () => resetFiles(region, [row.path], row.sha) },
           {
             id: 'save-as',
             label: 'Save as…',
@@ -97,15 +99,14 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
               if (saved.error !== null) throw new Error(saved.error);
             },
           },
-          { id: 'diff-tool', label: 'Open in the diff tool', run: () => openInDiffTool(region, { kind: 'commit', sha: row.sha }, row.path, oldPath) },
+          { id: 'diff-tool', label: 'Open in the Diff Tool', run: () => openInDiffTool(region, { kind: 'commit', sha: row.sha }, row.path, oldPath) },
         ];
     api.openMenu({
       label: 'Commit menu',
       at: { x: event.clientX, y: event.clientY },
       groups: [
         [
-          { id: 'show', label: 'Show in the commit list', run: () => showInList(row.sha) },
-          { id: 'copy-sha', label: 'Copy the commit ID', run: () => api.copy(row.sha) },
+          { id: 'show', label: 'Show in the Commit List', run: () => showInList(row.sha) },
         ],
         fileItems,
         ...commitMenu(region, [row.sha]),
@@ -126,15 +127,15 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
         onClick={(event) => pick(index, event.ctrlKey || event.metaKey)}
         onDoubleClick={() => showInList(row.sha)}
         onContextMenu={(event) => rowMenu(row, event)}
-        className={`flex h-[46px] cursor-default items-stretch gap-2 pr-3 ${on ? 'edge' : cursor === index ? 'bg-hover' : 'hover:bg-hover'}`}
+        className={`flex h-[46px] cursor-default items-stretch gap-2 border border-transparent pr-3 ${on ? 'edge' : cursor === index ? 'bg-hover' : 'hover:bg-hover'}`}
       >
         <span className="relative flex w-5 flex-none justify-center">
-          <span className={`absolute w-px bg-line2 ${index === 0 ? 'top-1/2' : 'top-0'} ${index === rows.length - 1 ? 'bottom-1/2' : 'bottom-0'}`} />
+          <span className={`absolute w-px bg-line2 ${index === 0 ? 'top-1/2' : '-top-px'} ${index === rows.length - 1 ? 'bottom-1/2' : '-bottom-px'}`} />
           <AgeMark time={row.time} range={range} className="relative mt-[17px] size-2.5 rounded-full" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col justify-center">
-          <span className="truncate text-[12.5px] text-text">{row.subject}</span>
-          <span className="flex min-w-0 gap-2 text-[11px] text-faint">
+          <span className="truncate text-base text-text">{row.subject}</span>
+          <span className="flex min-w-0 items-baseline gap-2 text-xs text-faint">
             <span className="flex-none font-mono text-acc2">{row.sha.slice(0, 7)}</span>
             <span className="min-w-0 truncate">{row.author}</span>
             <span className="flex-none">{commitDate(row.time)}</span>
@@ -162,9 +163,9 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
   return (
     <div data-testid="history-view" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ViewHeader title={title} path={path === '' ? top : path} onClose={closeFileView}>
-        {from !== null && <span className="flex-none font-mono text-[12px] text-faint">{`from ${from.length === 40 ? from.slice(0, 8) : from}`}</span>}
+        {from !== null && <span className="flex-none font-mono text-sm text-faint">{`from ${from.length === 40 ? from.slice(0, 7) : from}`}</span>}
         <ReadState api={api} file={baseOf(path)} done={done} error={error} {...(rows.length === 0 ? {} : { count: `${rows.length.toLocaleString('en-US')} commits` })} onCancel={() => job !== null && void api.call('cancelJob', { job })} onAgain={again} />
-        {done && error === null && <span className="flex-none text-[12px] text-faint">{`${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'commit' : 'commits'}`}</span>}
+        {done && error === null && <span className="flex-none text-sm text-faint">{`${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'commit' : 'commits'}`}</span>}
         <TimeLine range={range} />
       </ViewHeader>
       <Split
@@ -174,9 +175,9 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
         className="flex-1"
         first={rows.length === 0 ? (
             done ? (
-              <p className={`px-3 py-2 text-[12.5px] ${error === null ? 'text-faint' : 'text-red'}`}>{error ?? 'No commit changed this path.'}</p>
+              <p className={`px-3 py-2 text-base ${error === null ? 'text-faint' : 'text-red'}`}>{error ?? 'No commit changed this path.'}</p>
             ) : (
-              <api.Wait text={`Reading the history of ${baseOf(path)}...`} className="px-3 py-2" />
+              <api.Wait text={`Reading the history of ${baseOf(path)}…`} className="px-3 py-2" />
             )
           ) : (
             <VirtualList label="Commits of the history" count={rows.length} keyOf={(index) => rows[index]?.sha ?? String(index)} estimate={() => 46} render={render} onKeyDown={keys} scrollTo={cursor} className="flex-1" testId="history-rows" />
@@ -185,14 +186,14 @@ export function HistoryView({ region, path, from, lines, folder }: { region: Reg
           <>
           <DiffToolbar api={api} options={options}>
             {top0 !== undefined && (
-              <span className="min-w-0 truncate font-mono text-[12px] text-text">{low === undefined ? `${top0.sha.slice(0, 8)} · ${top0.subject}` : `${low.sha.slice(0, 8)} → ${top0.sha.slice(0, 8)}`}</span>
+              <span className="min-w-0 truncate font-mono text-sm text-text">{low === undefined ? `${top0.sha.slice(0, 7)} · ${top0.subject}` : `${low.sha.slice(0, 7)} → ${top0.sha.slice(0, 7)}`}</span>
             )}
           </DiffToolbar>
           <div key={shown.join(' ')} className="flex min-h-0 flex-1 flex-col overflow-auto">
             {spec === null || file === null ? null : folder ? (
               <FolderChanges key={JSON.stringify(spec)} region={region} spec={spec} folder={path} options={options} />
             ) : (
-              <FileDiffView api={api} repo={repo} spec={spec} file={file} options={options} lineMenu={(line, at, extra = []) => line !== null && api.openMenu({ label: 'Diff line', at, groups: [...extra, [{ id: 'history-line', label: 'History of this line', run: () => openFileView({ repo, kind: 'history', path: file.path, from: top0?.sha ?? from, lines: [line, line], folder: false }) }]] })} />
+              <FileDiffView api={api} repo={repo} spec={spec} file={file} options={options} lineMenu={(line, at, extra = []) => line !== null && api.openMenu({ label: 'Diff line', at, groups: [...extra, [{ id: 'history-line', label: 'History of This Line', run: () => openFileView({ repo, kind: 'history', path: file.path, from: top0?.sha ?? from, lines: [line, line], folder: false }) }]] })} />
             )}
           </div>
           </>

@@ -8,12 +8,13 @@ import { fileMemo } from '../file-memo.ts';
 import { readCliHistory } from '../history/cli-history.ts';
 import { callEach } from '../listeners.ts';
 import type { PromptText } from '../search/prompt-rows.ts';
+import type { IndexChange } from '../search/search-index.ts';
 import { mergePrompts, type PromptTab } from './merge.ts';
 
 export type PromptRecordsOptions = {
   db: DatabaseSync;
   claudeFolder: string;
-  index: { prompts(sessions: readonly string[] | null): Promise<PromptText[] | null>; onChange(listener: (change: { sessions: readonly string[] }) => void): () => void };
+  index: { prompts(sessions: readonly string[] | null): Promise<PromptText[] | null>; onChange(listener: (change: IndexChange) => void): () => void };
   sessions: { list(): readonly ListedSession[]; olderFiles(sessionId: string): readonly string[] };
   tabs: () => ReadonlyMap<string, PromptTab>;
   waitMs?: number;
@@ -46,6 +47,7 @@ export function createPromptRecords(options: PromptRecordsOptions): PromptRecord
   const drafts = db.prepare("SELECT owner, text, data, saved_at FROM drafts WHERE trim(text) != ''");
   const stashes = db.prepare('SELECT owner, parts FROM stashes');
   const dialogRuns = db.prepare('SELECT session_id FROM dialog_runs');
+  const recorded = db.prepare('SELECT session_id, project FROM usage_sessions WHERE project IS NOT NULL');
   const cliMemo = fileMemo<Awaited<ReturnType<typeof readCliHistory>>>(1, []);
   const listeners = new Set<() => void>();
   let texts = new Map<string, PromptText[]>();
@@ -82,7 +84,8 @@ export function createPromptRecords(options: PromptRecordsOptions): PromptRecord
     if (changed) callEach(listeners, []);
   }
 
-  const stop = options.index.onChange(({ sessions }) => {
+  const stop = options.index.onChange(({ sessions, prompts }) => {
+    if (!prompts) return;
     for (const session of sessions) dirty.add(session);
     timer ??= setTimeout(() => {
       timer = undefined;
@@ -108,6 +111,7 @@ export function createPromptRecords(options: PromptRecordsOptions): PromptRecord
         drafts: drafts.all().map((row) => ({ owner: String(row.owner), parts: draftPartsOf(row.data, row.text), savedAt: row.saved_at === null ? null : Number(row.saved_at) })),
         stashes: stashes.all().map((row) => ({ owner: String(row.owner), parts: partsOf(row.parts) })),
         projects,
+        recorded: new Map(recorded.all().map((row) => [String(row.session_id), String(row.project)])),
         newest: (sessionId) => newest.get(sessionId),
         hidden: (sessionId) => dialogs.has(sessionId) && !projects.has(sessionId),
         tabs: options.tabs(),

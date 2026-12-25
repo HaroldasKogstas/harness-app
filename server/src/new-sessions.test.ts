@@ -69,6 +69,15 @@ test('the last main-thread reply is found behind a line of 1 MB, a sidechain rep
   expect(lastReplyOptionsOf(file)).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium' });
 });
 
+test('the time of the last reply is the time of its request, so a model that you pick while Claude writes stays picked', () => {
+  const file = path.join(root, 'pick-while-it-writes.jsonl');
+  const line = (value: Record<string, unknown>): string => `${JSON.stringify(value)}\n`;
+  fs.writeFileSync(file, line({ type: 'user', timestamp: '2026-11-10T11:59:50.000Z', message: { role: 'user', content: 'Go.' } }) + line({ type: 'user', isSidechain: true, timestamp: '2026-11-10T11:59:58.000Z', message: { role: 'user', content: 'Look.' } }) + replyLine('claude-sonnet-5-5', 'high'));
+  const reply = lastReplyOptionsOf(file);
+  expect(reply).toEqual({ model: 'claude-sonnet-5-5', effort: 'high', at: Date.parse('2026-11-10T11:59:50.000Z') });
+  expect(newerChoice({ model: 'opus', effort: 'high', savedAt: Date.parse('2026-11-10T11:59:55.000Z') }, reply)).toMatchObject({ model: 'opus' });
+});
+
 test('a reply that is newer than the stored launch gives the model and the effort, an older one does not, and a stored row with no time is older than any reply', () => {
   const reply = { model: 'claude-fable-5-2', effort: 'max', at: 1_000 };
   expect(newerChoice({ model: 'opus', effort: 'xhigh', savedAt: 500 }, reply)).toEqual({ model: 'claude-fable-5-2', effort: 'max' });

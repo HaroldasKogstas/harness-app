@@ -18,7 +18,7 @@ export type Presence = {
 
 type Trace = { used: number; written: number; online: boolean; timer: ReturnType<typeof setTimeout> | undefined };
 
-export function keptAlive(socket: PingSocket & { close(code?: number, reason?: string): void; terminate?(): void }): () => void {
+export function keptAlive(socket: PingSocket & { close(code?: number, reason?: string): void; terminate?(): void }, everyMs = pingMs): () => void {
   let alive = true;
   socket.on('pong', () => {
     alive = true;
@@ -27,7 +27,7 @@ export function keptAlive(socket: PingSocket & { close(code?: number, reason?: s
     if (!alive) return socket.terminate?.() ?? socket.close(1001, 'The other PC does not answer.');
     alive = false;
     socket.ping();
-  }, pingMs).unref();
+  }, everyMs).unref();
   return () => clearInterval(timer);
 }
 

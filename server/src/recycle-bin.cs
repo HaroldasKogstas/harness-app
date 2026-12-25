@@ -2,8 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+
+[assembly: AssemblyTitle("Harness Recycle Bin helper")]
+[assembly: AssemblyDescription("Moves files to the Recycle Bin and puts them back.")]
+[assembly: AssemblyProduct("Harness")]
+[assembly: AssemblyCompany("Harness")]
+[assembly: AssemblyVersion("1.0.0.0")]
 
 [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IShellItem

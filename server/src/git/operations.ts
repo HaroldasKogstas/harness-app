@@ -19,6 +19,8 @@ export type OperationsOptions = {
   limits?: Partial<OperationLimits>;
 };
 
+const startMs = (fileTime: string): number => Number(BigInt(fileTime) / 10_000n) - 11_644_473_600_000;
+
 const defaultLimits: OperationLimits = { all: 4, localMs: 600_000, networkMs: 6 * 3_600_000, quietMs: 300_000, lockTries: 3, lockGapMs: 500, publishMs: 200, lockAgeMs: 10_000 };
 
 const keptOutput = 200 * 1024;
@@ -35,14 +37,19 @@ const short = (sha: string | null | undefined): string => (sha == null ? 'nothin
 
 const keyOf = (folder: string): string => path.resolve(folder).toLowerCase();
 
+const stopped = /^CONFLICT \(|Automatic merge failed|could not apply [0-9a-f]+|after resolving the conflicts|Resolve all conflicts manually/im;
+
+const unresolved = /needs merge|resolve your current index first|you have unmerged files|is unmerged/i;
+
 const failureRules: ReadonlyArray<[NonNullable<GitOperationView['failure']>, RegExp]> = [
   ['locked', /\.lock'?: File exists|Unable to create '[^']*\.lock'|cannot lock ref|could not lock config file|could not write index|Another git process seems to be running/i],
-  ['conflict', /^CONFLICT \(|Automatic merge failed|could not apply [0-9a-f]+|after resolving the conflicts|you need to resolve your current index first|You have unmerged paths|is unmerged|needs merge|Resolve all conflicts manually/im],
+  ['conflict', stopped],
   ['rejected', /\[(?:remote )?rejected\]|failed to push some refs|Updates were rejected|pre-receive hook declined|protected branch hook declined/i],
   ['auth', /Authentication failed|could not read (?:Username|Password)|terminal prompts disabled|Permission denied \((?:publickey|password|keyboard-interactive)|HTTP Basic: Access denied|Invalid username or password|Host key verification failed|The requested URL returned error: 40[13]|Repository not found|fatal: unable to access '[^']*': The requested URL returned error: 403/i],
 ];
 
 export function failureOf(output: string): NonNullable<GitOperationView['failure']> {
+  if (unresolved.test(output) && !stopped.test(output)) return 'other';
   return failureRules.find(([, rule]) => rule.test(output))?.[0] ?? 'other';
 }
 
@@ -73,8 +80,8 @@ async function meta(folder: string, args: string[]): Promise<string | null> {
 }
 
 async function headOf(folder: string): Promise<{ head: string | null; branch: string | null }> {
-  const [head, branch] = await Promise.all([meta(folder, ['rev-parse', '--verify', '-q', 'HEAD']), meta(folder, ['symbolic-ref', '-q', '--short', 'HEAD'])]);
-  return { head, branch };
+  const [head, ref] = await Promise.all([meta(folder, ['rev-parse', '--verify', '-q', 'HEAD']), meta(folder, ['symbolic-ref', '-q', 'HEAD'])]);
+  return { head, branch: ref?.replace(/^refs\/heads\//, '') ?? null };
 }
 
 type Item = {
@@ -193,7 +200,7 @@ export function createOperations(options: OperationsOptions = {}): Operations {
       const output = item.view.output;
       if (item.canceled) return finish(item, { state: 'canceled', code });
       if (item.timedOut) return finish(item, { state: 'failed', failure: 'timeout', code, output: collapseOutput(`${output}\nGit ran longer than its time limit, and the Harness stopped it.\n`) });
-      if (lost) return finish(item, { state: 'unknown', code: null, output: collapseOutput(`${output}\nThe Session host stopped answering, so the result of the operation is not known.\n`) });
+      if (lost) return finish(item, { state: 'unknown', code: null, output: collapseOutput(`${output}\nThe Harness lost this operation, so its result is not known.\n`) });
       if (code === 0) return finish(item, { state: 'done', code, progress: null });
       const failure = failureOf(output);
       if (failure === 'locked' && item.start !== null && shortIndexKinds.has(item.view.kind) && item.tries < limits.lockTries) {
@@ -307,7 +314,7 @@ export function createOperations(options: OperationsOptions = {}): Operations {
         const view = viewOf(row);
         if (view.endedAt !== null) return view;
         if (view.state === 'waiting') {
-          const ended = { ...view, state: 'canceled' as const, endedAt: Date.now(), output: 'The engine server restarted before the operation started.\n' };
+          const ended = { ...view, state: 'canceled' as const, endedAt: Date.now(), output: 'The Harness restarted before the operation started.\n' };
           record(ended);
           return ended;
         }
@@ -327,7 +334,7 @@ export function createOperations(options: OperationsOptions = {}): Operations {
     const running = host === null ? [] : await host.list(true).catch(() => []);
     for (const item of open) {
       if (host === null || !running.some((command) => command.id === item.view.id)) {
-        finish(item, { state: 'unknown', output: collapseOutput(`${item.view.output}The engine server restarted while the operation ran, and the result is not known. The page reads the Repo again.\n`) });
+        finish(item, { state: 'unknown', output: collapseOutput(`${item.view.output}The Harness restarted while the operation ran, so its result is not known.\n`) });
         continue;
       }
       arm(item, true);
@@ -345,7 +352,7 @@ export function createOperations(options: OperationsOptions = {}): Operations {
     const lock = path.join(gitDir, 'index.lock');
     const stat = fs.statSync(lock, { throwIfNoEntry: false });
     if (stat === undefined) return null;
-    return { path: lock, age: Math.max(0, Date.now() - stat.mtimeMs), gitRuns: await gitRuns(folder) };
+    return { path: lock, age: Math.max(0, Date.now() - stat.mtimeMs), ...(await gitWork(folder, stat.mtimeMs)) };
   }
 
   return {
@@ -395,11 +402,11 @@ export function createOperations(options: OperationsOptions = {}): Operations {
     },
     locks: {
       check: checkLock,
-      async remove(folder) {
+      async remove(folder, sure = false) {
         const lock = await checkLock(folder);
         if (lock === null) return { error: 'The Repo has no index.lock file.' };
         if (lock.age < limits.lockAgeMs) return { error: 'The lock is newer than 10 s. Another git process may still work. Try again.' };
-        if (lock.gitRuns) return { error: 'A git process runs. Wait until it ends, then try again.' };
+        if (lock.gitRuns || (lock.older.length > 0 && !sure)) return { error: 'A git process runs. Wait until it ends, then try again.' };
         try {
           fs.rmSync(lock.path);
           return { error: null };
@@ -410,13 +417,15 @@ export function createOperations(options: OperationsOptions = {}): Operations {
     },
   };
 
-  async function gitRuns(folder: string): Promise<boolean> {
-    if ([...active.values()].some((item) => item.worktree === keyOf(folder))) return true;
-    if (options.processes === undefined) return true;
+  async function gitWork(folder: string, written: number): Promise<{ gitRuns: boolean; older: number[] }> {
+    if (options.processes === undefined || [...active.values()].some((item) => item.worktree === keyOf(folder))) return { gitRuns: true, older: [] };
     try {
-      return [...(await options.processes()).values()].some((fact) => /^git(?:-[\w.-]+)?\.exe$/i.test(fact.name));
+      const running = [...(await options.processes()).values()].filter((fact) => /^git(?:-[\w.-]+)?\.exe$/i.test(fact.name));
+      const later = running.some((fact) => fact.start === null) ? await options.processes() : null;
+      const starts = running.flatMap((fact) => (fact.start !== null ? [startMs(fact.start)] : later?.get(fact.pid)?.name === fact.name ? [0] : []));
+      return { gitRuns: false, older: starts.filter((start) => start <= written + 1000).sort((a, b) => a - b) };
     } catch {
-      return true;
+      return { gitRuns: true, older: [] };
     }
   }
 }

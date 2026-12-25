@@ -16,14 +16,14 @@ export const parts = ['cpu', 'memory', 'gpu', 'network', 'disk'] as const;
 
 export type Part = (typeof parts)[number];
 
-const View = z.object({ graph: z.boolean().optional(), range: z.number().int().positive().optional(), device: z.string().optional(), cores: z.enum(['bars', 'graphs', 'off']).optional(), scale: z.boolean().optional() });
+const View = z.object({ graph: z.boolean().optional(), range: z.number().int().positive().optional(), device: z.string().optional(), cores: z.enum(['bars', 'graphs', 'off']).optional(), scale: z.boolean().optional(), pcs: z.array(z.string()).optional() });
 
 export type View = z.output<typeof View>;
 
 export const shared = defineShared({
   about: { title: 'System monitor', adds: 'CPU, RAM, GPU, network, and disk in the rail and in the status line.' },
   data: {
-    state: { scope: 'key', schema: SystemStateSchema },
+    state: { scope: 'key', schema: SystemStateSchema, live: true },
   },
   actions: {
     history: { input: z.object({ keys: z.array(z.string()).max(200), range: z.number().positive().max(3600_000), points: z.number().int().positive().max(2000) }), output: SystemHistorySchema },

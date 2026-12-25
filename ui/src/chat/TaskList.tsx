@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatTask } from '@harness/protocol/chat';
+import { isPhone } from '../compact/mode.ts';
 import { Icon } from '../icons.tsx';
 import { Spinner } from '../Spinner.tsx';
 import { oneLine } from './format.ts';
 
 const folded = new Map<string, boolean>();
 
-const tightHeight = 360;
+const tightHeight = 560;
 
 function StateIcon({ status, running }: { status: string; running: boolean }) {
   if (status === 'in_progress') return running ? <Spinner /> : <span aria-hidden="true" data-testid="task-still" className="grid size-3.5 flex-none place-items-center"><i className="size-2 rounded-full bg-acc" /></span>;
@@ -23,7 +24,7 @@ function StateIcon({ status, running }: { status: string; running: boolean }) {
 const states: Readonly<Record<string, string>> = { completed: 'Completed', in_progress: 'In progress' };
 
 export function TaskList({ sessionId, tasks, running, docked = false }: { sessionId: string; tasks: readonly ChatTask[]; running: boolean; docked?: boolean }) {
-  const [closed, setClosed] = useState(() => folded.get(sessionId) ?? false);
+  const [closed, setClosed] = useState(() => folded.get(sessionId) ?? isPhone());
   const [peek, setPeek] = useState(false);
   const [tight, setTight] = useState(false);
   const squeezed = docked || tight;
@@ -63,10 +64,10 @@ export function TaskList({ sessionId, tasks, running, docked = false }: { sessio
   };
   return (
     <section ref={card} data-testid="task-card" aria-label="Task list" className="mb-2 rounded-[3px] border border-line bg-field">
-      <button type="button" aria-expanded={!shut} onClick={toggle} className="flex h-8 w-full min-w-0 items-center gap-2 px-3 text-left text-[12.5px] text-muted">
+      <button type="button" aria-expanded={!shut} data-now={(shut && now !== undefined) || undefined} onClick={toggle} className="flex h-8 w-full min-w-0 items-center gap-2 px-3 text-left text-base text-muted">
         <Icon name="right" className={`size-[13px] flex-none text-faint transition-transform ${shut ? '' : 'rotate-90'}`} />
         <b className="flex-none font-semibold text-text">Task list</b>
-        <span data-testid="task-count" className="flex-none font-mono text-[11px] text-faint tabular-nums">{`${done} / ${tasks.length}`}</span>
+        <span data-testid="task-count" className="flex-none font-mono text-xs text-faint tabular-nums">{`${done} / ${tasks.length}`}</span>
         {shut && now !== undefined && (
           <span data-testid="task-now" title={now.subject} className="min-w-0 flex-1 truncate text-text">
             {oneLine(now.subject)}
@@ -81,7 +82,7 @@ export function TaskList({ sessionId, tasks, running, docked = false }: { sessio
               ref={task === now ? current : undefined}
               data-status={task.status}
               title={`${states[task.status] ?? 'Pending'}: ${task.subject}`}
-              className={`flex h-6 min-w-0 items-center gap-2.5 px-3 text-[12.5px] ${task === now ? 'bg-tint text-text' : task.status === 'completed' ? 'text-faint' : 'text-muted'}`}
+              className={`flex h-6 min-w-0 items-center gap-2.5 px-3 text-base ${task === now ? 'bg-tint text-text' : task.status === 'completed' ? 'text-faint' : 'text-muted'}`}
             >
               <StateIcon status={task.status} running={running} />
               <span className="min-w-0 flex-1 truncate">{oneLine(task.subject)}</span>

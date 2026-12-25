@@ -22,7 +22,7 @@ export type SideChat = {
 
 export class SideRefused extends Error {}
 
-export const busyText = 'The Engine still answers another side question. Try again in a moment.';
+export const busyText = 'Claude still answers another side question. Try again in a moment.';
 export const lateText = 'No answer came in time. Try again, or ask in the main conversation.';
 export const noAnswerText = 'No answer came for this side question. Try again, or ask in the main conversation.';
 export const stoppedText = 'You stopped this side question.';
@@ -34,7 +34,7 @@ export function sideErrorText(error: unknown): string {
   if (code === 'side_question_busy' || /side_question_busy|\bbusy\b/i.test(message)) return busyText;
   if (/timed out/i.test(message)) return lateText;
   const line = message.split('\n').find((item) => item.trim() !== '')?.trim() ?? '';
-  return line === '' ? noAnswerText : `The Engine could not answer: ${line}`;
+  return line === '' ? noAnswerText : `Claude could not answer: ${line}`;
 }
 
 export const unknownText = 'The Harness has no Session with this ID.';

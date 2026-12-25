@@ -21,6 +21,7 @@ import {
   type PermissionUpdate,
   type Options,
   type Query,
+  type RewindFilesResult,
   type SDKMessage,
   type SDKUserMessage,
   type SpawnedProcess,
@@ -28,11 +29,13 @@ import {
 } from '@anthropic-ai/claude-agent-sdk/core';
 import { applySessionEvent, emptySession, type SessionEvent, type SessionView } from '@harness/protocol';
 import type { ChatLive, SendingPrompt } from '@harness/protocol/chat';
-import { liveOf, nextLive, startLive, type LiveState } from './chat/live-turn.ts';
+import { joinLive, liveOf, nextLive, startLive, type LiveState } from './chat/live-turn.ts';
 import { draftText, fileKind, isShell, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { mentionText } from '@harness/protocol/mentions';
+import { incognitoOver } from '@harness/protocol/incognito';
 import { isKeepWarmPing } from '@harness/protocol/keep-warm';
-import { permissionModes, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
+import { plainMarkdown } from '@harness/protocol/plain';
+import { permissionModes, signInStep, type LaunchChange, type LaunchOptions } from '@harness/protocol/launch';
 import type { FormField, PendingWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
 import type { ContextUsage } from './context.ts';
 import type { CompactWindow } from '@harness/protocol/compact';
@@ -45,6 +48,8 @@ import type { TurnRecords } from './turn-records.ts';
 import type { SlashCommand } from '@harness/protocol/slash';
 import { toolWaitKind, type HarnessStateInput, type WaitKind } from './states/session-states.ts';
 import { callEach } from './listeners.ts';
+import { apiErrorText } from './transcript/rules.ts';
+import { limitHitOf } from './usage/limits.ts';
 import { targetOf, waitText } from './wait-text.ts';
 import { harnessServerName } from './agent-tools.ts';
 import { noSideQuestions } from '@harness/protocol/side-chat';
@@ -81,9 +86,11 @@ export type SessionOptions = {
   enginePath: string;
   cwd: string;
   launch?: SessionLaunch;
-  sentPrompts: Pick<SentPrompts, 'record'>;
+  sentPrompts: Pick<SentPrompts, 'record' | 'takenBack'>;
   grants: Pick<Grants, 'add'>;
   spawn: (options: SpawnOptions, sessionId: string, attach?: boolean, cut?: () => boolean) => SpawnedProcess;
+  id?: string;
+  incognito?: { env: Record<string, string>; over: boolean };
   attach?: string;
   onLaunchChange?: (sessionId: string, change: LaunchChange) => void;
   attachIdle?: boolean;
@@ -105,6 +112,7 @@ export type SessionOptions = {
   records: Pick<TurnRecords, 'start' | 'tool' | 'end'>;
   onCut: (sessionId: string) => void;
   onGone?: (sessionId: string) => void;
+  onWritesLost?: (sessionId: string, transcript: boolean) => void;
   lastWords?: (sessionId: string) => Promise<string | null>;
   onStuck?: (sessionId: string) => void;
   goneHint?: (sessionId: string) => string;
@@ -148,7 +156,7 @@ export type Session = {
   untaken(): DraftPart[];
   takeUntaken(): DraftPart[];
   generateTitle(description: string): void;
-  rewindFiles(promptUuid: string): Promise<string | null>;
+  rewindFiles(promptUuid: string): Promise<RewindFilesResult>;
   askSide(question: string, history: readonly SidePair[], signal: AbortSignal): Promise<SideAnswer>;
   remoteControl(enabled: boolean, name?: string): Promise<string | null>;
   live(): ChatLive | null;
@@ -178,8 +186,6 @@ export function untoldOf(message: unknown): string | null {
 
 export const stuckMs = 10_000;
 
-const signIn = 'Sign in with `claude auth login`.';
-
 export const judgeMs = 30_000;
 const sentMs = 1500;
 
@@ -201,7 +207,7 @@ function outcomeOf(wait: PendingWait, answer: WaitAnswer): string {
 
 export function resultText(message: { result?: string; errors?: string[] }): string {
   const lines = message.errors === undefined ? [message.result ?? ''] : message.errors;
-  return lines.map(firstLine).find((line) => line !== '' && !line.startsWith('[ede_diagnostic]')) ?? (lines.some((line) => line.trim() !== '') ? 'The Engine stopped the turn and gave no reason.' : '');
+  return lines.map((line) => firstLine(apiErrorText(line))).find((line) => line !== '' && !line.startsWith('[ede_diagnostic]')) ?? (lines.some((line) => line.trim() !== '') ? 'Claude Code stopped the Turn and gave no reason.' : '');
 }
 
 type Pending = { wait: PendingWait; card: { kind: WaitKind; detail: string }; answer(answer: WaitAnswer): void };
@@ -212,7 +218,7 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 function questionsOf(input: Record<string, unknown>): WaitQuestion[] {
   return (Array.isArray(input.questions) ? input.questions : []).map((item) => {
     const question = record(item);
-    const options = (Array.isArray(question.options) ? question.options : []).map((option) => ({ label: text(record(option).label), description: text(record(option).description) }));
+    const options = (Array.isArray(question.options) ? question.options : []).map(record).map((option) => ({ label: text(option.label), description: text(option.description), ...(text(option.preview).trim() === '' ? {} : { preview: text(option.preview) }) }));
     return { question: text(question.question), header: text(question.header), options, multiSelect: question.multiSelect === true };
   });
 }
@@ -240,9 +246,9 @@ function fieldsOf(schema: Record<string, unknown> | undefined, order: readonly s
 
 function loginProblem(account: AccountInfo): string | null {
   if (account.apiKeySource !== undefined && account.apiKeySource !== 'none') {
-    return `The Engine uses an API key (${account.apiKeySource}), not the plan login. ${signIn}`;
+    return `Claude Code uses an API key (${account.apiKeySource}), not your Claude plan. ${signInStep}`;
   }
-  if (!account.subscriptionType) return `The Engine is not on the plan login. ${signIn}`;
+  if (!account.subscriptionType) return `You are not signed in to your Claude plan. ${signInStep}`;
   return null;
 }
 
@@ -278,7 +284,7 @@ export function hasTranscript(claudeFolder: string, sessionId: string): boolean 
 }
 
 export function createSession(options: SessionOptions): Session {
-  const sessionId = options.attach ?? options.resume ?? randomUUID();
+  const sessionId = options.attach ?? options.resume ?? options.id ?? randomUUID();
   const untaken = new Map<string, { parts: readonly DraftPart[]; back: boolean }>();
   const appended = new Map<string, ShellMessage>();
   const openCalls = new Set<string>();
@@ -302,9 +308,11 @@ export function createSession(options: SessionOptions): Session {
   let opened: () => void = () => {};
   const ready = new Promise<void>((resolve) => (opened = resolve));
   const readyMs = 30_000;
+  const goneMs = 1000;
   let ended = false;
   let wake: (() => void) | undefined;
   let engine: Query | undefined;
+  let reading: Promise<void> = Promise.resolve();
   let started: CompactWindow | null = null;
   let asking = 0;
   let judged = options.attach === undefined;
@@ -415,7 +423,8 @@ export function createSession(options: SessionOptions): Session {
     });
   }
 
-  function permission(tool: string, input: Record<string, unknown>, rules: PermissionUpdate[], answer: WaitAnswer): PermissionResult {
+  function permission(tool: string, input: Record<string, unknown>, rules: PermissionUpdate[], given: WaitAnswer): PermissionResult {
+    const answer = given === 'always' && options.incognito !== undefined ? 'session' : given;
     if (answer === 'deny' && toolWaitKind(tool) === 'plan') return { behavior: 'deny', message: 'The user wants to keep planning.' };
     if (answer === 'deny') {
       interrupted = true;
@@ -518,6 +527,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   function handle(message: SDKMessage): void {
+    if (message.type === 'system' && message.subtype === 'session_writes_lost') return options.onWritesLost?.(sessionId, message.lost.includes('transcript'));
     if (view.state === 'stopped') return;
     options.onMessage?.(sessionId, message);
     const untold = untoldOf(message);
@@ -532,12 +542,12 @@ export function createSession(options: SessionOptions): Session {
     if (message.type === 'result') engineRunning = false;
     if (message.type === 'system' && (message.subtype === 'task_notification' || (message.subtype === 'background_tasks_changed' && message.tasks.length < tasks)) && view.state !== 'running') wakeUntil = Date.now() + wakeMs;
     if (message.type === 'system' && message.subtype === 'init' && message.apiKeySource !== 'none') {
-      stop(`The Engine uses an API key (apiKeySource: ${message.apiKeySource}), not the plan login. ${signIn}`);
+      stop(`Claude Code uses an API key (${message.apiKeySource}), not your Claude plan. ${signInStep}`);
     } else if (message.type === 'stream_event' && message.parent_tool_use_id === null) {
       const event = message.event;
       if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') emit({ type: 'reply-delta', text: event.delta.text });
     } else if (message.type === 'rate_limit_event') {
-      if (message.rate_limit_info.status === 'rejected') limitHit = true;
+      if (limitHitOf(message.rate_limit_info, sessionId, 0) !== null) limitHit = true;
       options.onRateLimit(message.rate_limit_info, sessionId);
     } else if (message.type === 'system' && message.subtype === 'commands_changed') {
       options.onCommands?.(message.commands, options.cwd);
@@ -626,10 +636,13 @@ export function createSession(options: SessionOptions): Session {
         ...(options.allowedTools === undefined || options.allowedTools.length === 0 ? {} : { allowedTools: options.allowedTools }),
         ...engineSources(options.plugin),
         ...(tools === undefined ? {} : { mcpServers: { [harnessServerName]: tools } }),
-        ...(options.appendSystemPrompt === undefined ? {} : { extraArgs: { 'append-system-prompt': options.appendSystemPrompt } }),
-        env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }), ...(options.subagentLimit === undefined ? {} : { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(options.subagentLimit) }), ...(options.newestFile === undefined ? {} : { HARNESS_NEWEST_MODELS: options.newestFile }) },
+        ...(options.appendSystemPrompt === undefined && options.incognito === undefined ? {} : { extraArgs: { ...(options.appendSystemPrompt === undefined ? {} : { 'append-system-prompt': options.appendSystemPrompt }), ...(options.incognito === undefined ? {} : { 'replay-user-messages': null }) } }),
+        ...(options.incognito === undefined ? {} : { persistSession: false, forwardSubagentText: true }),
+        env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.cut === undefined ? {} : { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: String(options.cut) }), ...(options.subagentLimit === undefined ? {} : { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(options.subagentLimit) }), ...(options.newestFile === undefined ? {} : { HARNESS_NEWEST_MODELS: options.newestFile }), ...options.incognito?.env },
         includePartialMessages: true,
-        enableFileCheckpointing: true,
+        includeHookEvents: true,
+        enableFileCheckpointing: options.incognito === undefined,
+        toolConfig: { askUserQuestion: { previewFormat: 'markdown' } },
         ...(startMode === undefined ? {} : { permissionMode: startMode }),
         ...(options.launch?.model == null ? {} : { model: options.launch.model }),
         ...(options.launch?.effort == null ? {} : { effort: options.launch.effort }),
@@ -637,9 +650,10 @@ export function createSession(options: SessionOptions): Session {
         ...(options.launch?.title == null || resume !== undefined ? {} : { title: options.launch.title }),
         ...(compact === undefined ? {} : { settings: compactFlag(compact), settingsDelivery: 'argv' as const }),
         askWhenAutoModeCannotCheck: true,
+        allowDangerouslySkipPermissions: true,
         canUseTool: (tool, input, { signal, suggestions, decisionReason, toolUseID, autoModeUnchecked }) => {
           if (options.tools?.quiet.includes(tool) === true) return Promise.resolve({ behavior: 'allow', updatedInput: input });
-          const card: Pending['card'] = { kind: toolWaitKind(tool) ?? 'permission', detail: toolWaitKind(tool) === 'plan' ? firstLine(planOf(input, view.turns.at(-1)?.reply ?? '')) || tool : waitText(tool, input) };
+          const card: Pending['card'] = { kind: toolWaitKind(tool) ?? 'permission', detail: toolWaitKind(tool) === 'plan' ? plainMarkdown(firstLine(planOf(input, view.turns.at(-1)?.reply ?? ''))) || tool : waitText(tool, input) };
           state.waiting(card.kind, card.detail, toolUseID);
           const stopped: PermissionResult = { behavior: 'deny', message: 'The request stopped.' };
           const reason = autoModeUnchecked === true ? [uncheckedReason, decisionReason].filter((part) => part !== undefined && part !== '').join(' ') : decisionReason;
@@ -669,7 +683,7 @@ export function createSession(options: SessionOptions): Session {
       },
     });
     engine = current;
-    const reading = (async () => {
+    reading = (async () => {
       for await (const message of current) handle(message);
     })();
     reading.catch(() => {});
@@ -696,25 +710,38 @@ export function createSession(options: SessionOptions): Session {
         stop(problem);
       }
       await reading;
-      lost(view.state === 'running' ? 'The Engine ended during the turn.' : 'The Engine ended.');
+      lost(view.state === 'running' ? 'Claude Code stopped during the Turn.' : 'Claude Code stopped.');
     } catch (error) {
       const words = ended ? null : ((await options.lastWords?.(sessionId)) ?? null);
-      lost(`The Engine stopped: ${words ?? (error instanceof Error ? error.message : String(error))}`);
+      lost(`Claude Code stopped: ${words ?? (error instanceof Error ? error.message : String(error)).replace(/^Claude Code process /, 'its process ')}`);
     }
   }
 
   function lost(reason: string): void {
     if (ended) return;
+    if (options.incognito !== undefined) return stop(`${reason.replace(/[^.]$/, '$&.')} ${incognitoOver}`);
     if (view.state === 'running' && (open || options.attach !== undefined || options.cut !== undefined)) cutOff(reason);
     else if (!open) stop(reason);
     else if (tasks > 0) {
       const ran = tasks === 1 ? 'a background task ran, so the task stopped too' : `${tasks} background tasks ran, so they stopped too`;
       tasks = 0;
       state.tasks(0);
-      stop(`The Engine ended while ${ran}. Your next Prompt starts it again.`);
+      stop(`Claude Code stopped while ${ran}. Your next Prompt starts it again.`);
     } else {
       end();
       options.onGone?.(sessionId);
+    }
+  }
+
+  async function askEngine<T>(ask: (current: Query) => Promise<T>): Promise<T | null> {
+    if (engine === undefined || !open) return null;
+    const over = reading;
+    try {
+      return await ask(engine);
+    } catch (error) {
+      const gone = await Promise.race([over.then(() => true, () => true), new Promise<false>((resolve) => setTimeout(() => resolve(false), goneMs).unref())]);
+      if (gone) return null;
+      throw error;
     }
   }
 
@@ -764,14 +791,17 @@ export function createSession(options: SessionOptions): Session {
     return true;
   }
 
-  if (options.attach !== undefined && options.attachIdle === true) {
+  if (options.incognito?.over === true) {
+    ended = true;
+    view = { ...emptySession, state: 'stopped', stopReason: `Claude Code stopped. ${incognitoOver}` };
+  } else if (options.attach !== undefined && options.attachIdle === true) {
     view = { ...emptySession, state: 'idle' };
     running = run();
   } else if (options.attach !== undefined || options.cut !== undefined) {
     view = { ...emptySession, state: 'running', turns: [{ prompt: '', reply: '', done: false }] };
     state.prompt();
     if (options.cut !== undefined) options.records.start(sessionId);
-    setLive(startLive(Date.now()));
+    setLive(options.cut === undefined ? joinLive(Date.now()) : startLive(Date.now()));
     running = run();
   }
 
@@ -800,13 +830,11 @@ export function createSession(options: SessionOptions): Session {
     },
     cancel(uuid) {
       const waiting = prompts.findIndex((prompt) => prompt.uuid === uuid);
-      if (waiting >= 0) {
-        prompts.splice(waiting, 1);
-        untaken.delete(uuid);
-        settle([uuid], 0);
-        return;
-      }
-      cancelAsync(uuid);
+      if (waiting >= 0) prompts.splice(waiting, 1);
+      else cancelAsync(uuid);
+      untaken.delete(uuid);
+      options.sentPrompts.takenBack(sessionId, uuid);
+      settle([uuid], 0);
     },
     answer(id, answer) {
       const item = pending.get(id);
@@ -820,8 +848,9 @@ export function createSession(options: SessionOptions): Session {
     },
     change(change) {
       if (change.permissionMode != null) {
+        const before = view.mode;
         asked(change.permissionMode);
-        quiet(engine?.setPermissionMode(change.permissionMode));
+        quiet(engine?.setPermissionMode(change.permissionMode).catch(() => !ended && before !== undefined && reported(before)));
       }
       const { model } = change;
       const set = model == null ? undefined : engine?.setModel(model);
@@ -867,19 +896,19 @@ export function createSession(options: SessionOptions): Session {
     },
     async rewindFiles(promptUuid) {
       const current = await engineReady();
-      if (current === null) return 'The Engine did not start, so the code stays as it is.';
+      if (current === null) return { canRewind: false, error: 'Claude Code did not start, so the code stays as it is.' };
       try {
-        const result = await current.rewindFiles(promptUuid);
-        return result.canRewind ? null : (result.error ?? 'The Engine cannot restore the code of this Prompt.');
+        const { canRewind, error, filesChanged = [] } = await current.rewindFiles(promptUuid, { dryRun: true });
+        return canRewind ? { filesChanged, ...(await current.rewindFiles(promptUuid)) } : { canRewind, ...(error === undefined ? {} : { error }) };
       } catch (error) {
-        return error instanceof Error ? error.message : String(error);
+        return { canRewind: false, error: error instanceof Error ? error.message : String(error) };
       }
     },
     async askSide(question, history, signal) {
       asking++;
       try {
         const asker = (await engineReady()) as unknown as SideAsker | null;
-        if (asker === null) throw new SideRefused(view.stopReason ?? 'The Engine did not start, so it cannot answer.');
+        if (asker === null) throw new SideRefused(view.stopReason ?? 'Claude Code did not start, so it cannot answer.');
         if (typeof asker.askSideQuestion !== 'function') throw new SideRefused(noSideQuestions);
         return await asker.askSideQuestion(question, { history: [...history], signal });
       } finally {
@@ -888,9 +917,9 @@ export function createSession(options: SessionOptions): Session {
     },
     async remoteControl(enabled, name) {
       if (!enabled && (engine === undefined || !open)) return null;
-      if (view.state === 'stopped') throw new Error(view.stopReason ?? 'The Engine stopped.');
+      if (view.state === 'stopped') throw new Error(view.stopReason ?? 'Claude Code stopped.');
       const requester = (await engineReady()) as unknown as ControlRequester | null;
-      if (requester === null) throw new Error(view.stopReason ?? 'The Engine did not start.');
+      if (requester === null) throw new Error(view.stopReason ?? 'Claude Code did not start.');
       if (typeof requester.request !== 'function') throw new Error('This Engine has no Remote Control call.');
       const reply = await requester.request({ subtype: 'remote_control', enabled, ...(name === undefined ? {} : { name }) });
       return enabled ? text(record(reply.response).session_url) || null : null;
@@ -933,9 +962,7 @@ export function createSession(options: SessionOptions): Session {
       return text.slice(-taskOutputBytes);
     },
     async mcp() {
-      const current = engine;
-      if (current === undefined || !open) return null;
-      return (await current.mcpServerStatus()).map((server) => ({ name: server.name, status: server.status, tools: server.tools?.length ?? 0, error: server.error ?? null }));
+      return (await askEngine((current) => current.mcpServerStatus()))?.map((server) => ({ name: server.name, status: server.status, tools: server.tools?.length ?? 0, error: server.error ?? null })) ?? null;
     },
     async mcpReconnect(name) {
       if (engine !== undefined && open) await engine.reconnectMcpServer(name);
@@ -945,9 +972,8 @@ export function createSession(options: SessionOptions): Session {
       await engine.toggleMcpServer(name, enabled);
     },
     async contextDetail() {
-      const current = engine;
-      if (current === undefined || !open) return null;
-      const usage = (await current.getContextUsage({ detail: 'full' })) as unknown as Record<string, unknown>;
+      const usage = (await askEngine((current) => current.getContextUsage({ detail: 'full' }))) as unknown as Record<string, unknown> | null;
+      if (usage === null) return null;
       const { totalTokens, maxTokens, rawMaxTokens } = usage;
       if (typeof totalTokens !== 'number' || typeof maxTokens !== 'number' || typeof rawMaxTokens !== 'number' || rawMaxTokens <= 0) return null;
       const skills = (usage.skills as Record<string, unknown> | null | undefined)?.skillFrontmatter;

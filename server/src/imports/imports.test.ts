@@ -140,7 +140,7 @@ test('the import refuses a path in the zip that leaves the bundle, a newer forma
   await expect(imports.inspect(bundle({ 'manifest.json': manifest({ format: 2 }), [`transcript/${sourceId}.jsonl`]: transcript(sourceId) }, 'new.zip'))).rejects.toThrow('A newer Harness made this bundle');
   const long = path.join(tmp, 'x'.repeat(200));
   fs.mkdirSync(long);
-  await expect(imports.write({ file: bundle({ 'manifest.json': manifest(), [`transcript/${sourceId}.jsonl`]: transcript(sourceId) }, 'ok.zip'), folder: long, copy: false })).rejects.toThrow('200 characters');
+  await expect(imports.write({ file: bundle({ 'manifest.json': manifest(), [`transcript/${sourceId}.jsonl`]: transcript(sourceId) }, 'ok.zip'), folder: long, copy: false })).rejects.toThrow('too long');
   expect(fs.readdirSync(path.join(claude, 'projects'))).toEqual([]);
 });
 
@@ -207,9 +207,9 @@ test('the first Engine of an imported Session sets the cannot-resume flag only w
     for (const event of events) listener?.(event);
     return reports;
   };
-  expect(run([{ type: 'stopped', reason: 'The Engine stopped: Claude Code process exited with code 1' }])).toEqual(['This imported Session cannot resume here. Its transcript comes from Claude Code 2.1.400, and this Harness runs Claude Code 2.1.316. The Engine stopped: Claude Code process exited with code 1']);
+  expect(run([{ type: 'stopped', reason: 'Claude Code stopped: its process exited with code 1' }])).toEqual(['This imported Session cannot resume here. Its transcript comes from Claude Code 2.1.400, and this Harness runs Claude Code 2.1.316. Claude Code stopped: its process exited with code 1']);
   expect(run([{ type: 'stopped', reason: 'Sign in again: the login ran out.' }])).toEqual([]);
-  expect(run([{ type: 'ready' }, { type: 'prompt', text: 'x' }, { type: 'stopped', reason: 'The Engine stopped: network' }])).toEqual([]);
+  expect(run([{ type: 'ready' }, { type: 'prompt', text: 'x' }, { type: 'stopped', reason: 'Claude Code stopped: network' }])).toEqual([]);
   expect(run([{ type: 'ready' }], 'old reason')).toEqual([null]);
 });
 

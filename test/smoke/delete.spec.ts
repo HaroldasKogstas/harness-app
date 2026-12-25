@@ -34,7 +34,7 @@ test('Delete from the Session menu moves the Session files to the fake Recycle B
     await row.click({ button: 'right' });
     await page.getByRole('menu', { name: 'Session menu' }).getByRole('menuitem', { name: 'Delete' }).click();
     const confirm = page.getByRole('dialog', { name: 'Delete' });
-    await expect(confirm.getByRole('heading')).toContainText('Move 1 Session');
+    await expect(confirm.getByRole('heading')).toContainText('Delete “');
     await confirm.getByRole('button', { name: 'Delete' }).click();
     await expect(confirm).toBeHidden();
 

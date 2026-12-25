@@ -31,6 +31,7 @@ export default defineServer(shared, (api) => {
 
   const extensionOf = (format: Format): string => (format === 'markdown' ? '.md' : '.zip');
   const writeZip = async (session: ListedSession, target: string): Promise<void> => {
+    if (session.incognito === true) throw new Error('A bundle holds the transcript file, and an incognito Session has none. Export it as Markdown.');
     const source = session.link?.kind === 'fork' ? sessions.get(session.link.source) : undefined;
     const entries = await planBundle({
       session,

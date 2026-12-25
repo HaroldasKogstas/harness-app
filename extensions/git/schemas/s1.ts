@@ -8,7 +8,7 @@ const maybe = z.string().nullable();
 export const RepoId = z.string().min(1);
 export const InProgressKind = z.enum(['merge', 'rebase', 'cherry-pick', 'revert', 'bisect', 'am']);
 
-export const RepoTab = z.object({ id: RepoId, path: text, name: text, branch: maybe, commit: maybe, dirty: z.boolean(), state: InProgressKind.nullable(), color: maybe, missing: z.boolean(), signIn: z.boolean() });
+export const RepoTab = z.object({ id: RepoId, path: text, name: text, branch: maybe, commit: maybe, dirty: z.boolean(), changes: count.optional(), state: InProgressKind.nullable(), color: maybe, missing: z.boolean(), signIn: z.boolean() });
 export const Tabs = z.object({ tabs: z.array(RepoTab), closed: z.array(z.object({ id: RepoId, path: text, name: text })), active: RepoId.nullable() });
 
 export const Offer = z.object({ path: text, name: text, branch: maybe, source: z.enum(['project', 'worktree', 'fork-app']), parent: maybe });
@@ -23,7 +23,7 @@ export const Repo = z.object({
   main: z.boolean(),
   bare: z.boolean(),
   head: z.object({ branch: maybe, sha: maybe, detached: z.boolean(), unborn: z.boolean() }),
-  upstream: z.object({ ref: text, ahead: count, behind: count, gone: z.boolean() }).nullable(),
+  upstream: z.object({ ref: text, ahead: count, behind: count, gone: z.boolean(), rewritten: z.boolean().optional() }).nullable(),
   state: z.object({ kind: InProgressKind, step: count.nullable(), total: count.nullable(), onto: maybe, commit: maybe, edit: z.boolean().optional() }).nullable(),
   counts: z.object({ staged: count, unstaged: count, untracked: count, conflicted: count }),
   versions: z.object({ status: count, refs: count }),
@@ -183,25 +183,25 @@ export const s1 = {
   },
   actions: {
     setView: { input: withRepo({ patch: RepoView.partial() }), output: done },
-    openRepo: { input: z.object({ path: FullPath.min(1), activate: z.boolean() }), output: z.union([z.object({ repo: RepoId }), z.object({ error: text })]) },
-    sessionFolder: { input: z.object({ sessionId: text }), output: z.object({ folder: maybe }) },
+    openRepo: { input: z.object({ path: FullPath.min(1), activate: z.boolean() }), output: z.union([z.object({ repo: RepoId, dirty: z.boolean().optional() }), z.object({ error: text })]) },
+    sessionFolder: { input: z.object({ sessionId: text }), output: z.object({ folder: maybe }), read: true },
     closeRepos: { input: z.object({ repos: z.array(RepoId) }), output: done },
     reopenRepo: { input: z.object({}), output: done },
     moveRepo: { input: withRepo({ index: count }), output: done },
     activateRepo: { input: withRepo({}), output: done },
     refresh: { input: withRepo({}), output: done },
     showRepo: { input: z.object({ page: text.min(1), repo: RepoId.nullable() }), output: done },
-    logRows: { input: withRepo({ snapshot: text, from: count, count: z.number().int().min(1).max(500) }), output: z.union([z.object({ rows: z.array(LogRow) }), z.object({ stale: z.literal(true) })]) },
+    logRows: { input: withRepo({ snapshot: text, from: count, count: z.number().int().min(1).max(500) }), output: z.union([z.object({ rows: z.array(LogRow) }), z.object({ stale: z.literal(true) })]), read: true },
     logMore: { input: withRepo({}), output: done },
-    logFind: { input: withRepo({ sha: Revision }), output: z.object({ row: count.nullable() }) },
-    search: { input: withRepo({ kind: SearchKind, text: FreeText, scope: z.enum(['all', 'branch']) }), output: z.object({ job: text }) },
+    logFind: { input: withRepo({ sha: Revision }), output: z.object({ row: count.nullable(), merge: maybe.optional() }), read: true },
+    search: { input: withRepo({ kind: SearchKind, text: FreeText, scope: z.enum(['all', 'branch']) }), output: z.object({ job: text }), read: true },
     forgetSearch: { input: withRepo({ kind: SearchKind, text: FreeText }), output: done },
     cancelJob: { input: z.object({ job: text }), output: done },
-    commitDetails: { input: withRepo({ sha: Revision }), output: CommitDetails },
-    changedFiles: { input: withRepo({ spec: DiffSpec, from: count, count: z.number().int().min(1) }), output: z.object({ files: z.array(ChangedFile), total: count }) },
-    fileDiff: { input: withRepo({ spec: DiffSpec, path: RepoPath, oldPath: RepoPath.optional(), context: count, ignoreWhitespace: z.boolean(), entire: z.boolean() }), output: FileDiff },
-    tree: { input: withRepo({ rev: Revision, path: RepoPath }), output: z.object({ entries: z.array(TreeEntry) }) },
-    fileText: { input: withRepo({ rev: Revision, path: RepoPath, force: z.boolean() }), output: FileText },
+    commitDetails: { input: withRepo({ sha: Revision }), output: CommitDetails, read: true },
+    changedFiles: { input: withRepo({ spec: DiffSpec, from: count, count: z.number().int().min(1) }), output: z.object({ files: z.array(ChangedFile), total: count }), read: true },
+    fileDiff: { input: withRepo({ spec: DiffSpec, path: RepoPath, oldPath: RepoPath.optional(), context: count, ignoreWhitespace: z.boolean(), entire: z.boolean() }), output: FileDiff, read: true },
+    tree: { input: withRepo({ rev: Revision, path: RepoPath }), output: z.object({ entries: z.array(TreeEntry) }), read: true },
+    fileText: { input: withRepo({ rev: Revision, path: RepoPath, force: z.boolean() }), output: FileText, read: true },
     saveFile: { input: withRepo({ rev: Revision, path: RepoPath, to: SaveTarget.nullable() }), output: z.object({ path: maybe, error: maybe }) },
     cancelOperation: { input: z.object({ id: text }), output: done },
     setLayout: { input: Layout.omit({ panes: true }).partial(), output: done },

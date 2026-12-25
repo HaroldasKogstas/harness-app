@@ -9,3 +9,11 @@ test('a file with no changed line shows as plain text: no hunk header and one co
   expect(screen.queryByText(/@@/)).toBeNull();
   expect(screen.getAllByText('1')).toHaveLength(1);
 });
+
+test('lines that come in above move the row of a line and do not make it again, so the browser keeps the place of the reader', () => {
+  const file = (start: number, lines: string[]) => ({ path: 'a.txt', binary: false, hunks: [{ oldStart: start, oldLines: lines.length, newStart: start, newLines: lines.length, lines }] });
+  const { rerender } = render(<DiffView layout="unified" file={file(4, [' four', '-five', '+FIVE', ' six'])} />);
+  const row = screen.getByText('six').closest('[data-row]');
+  rerender(<DiffView layout="unified" file={file(1, ['+zero', ' one', ' two', ' three', ' four', '-five', '+FIVE', ' six'])} />);
+  expect(screen.getByText('six').closest('[data-row]')).toBe(row);
+});

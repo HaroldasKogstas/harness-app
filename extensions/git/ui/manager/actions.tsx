@@ -1,38 +1,42 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { z } from '@harness/extension-api';
 import type { ScanRow } from '../../shared.ts';
-import type { RegionProps } from '../Page.tsx';
+import type { GitUi, RegionProps } from '../Page.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { waitTexts } from '../dialog/texts.ts';
+import { Manager, type Scan } from '../phone/Manager.tsx';
 import { SidebarIcon } from '../sidebar/icons.tsx';
 
 type Row = z.infer<typeof ScanRow>;
 
 let lastJob: string | null = null;
 
-function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): void }) {
-  const { api } = region;
+function useScan(api: GitUi): Scan {
   const [job, setJob] = useState<string | null>(lastJob);
   const data = api.useData('scanRows', job ?? 'none');
+  const asked = useRef<string | null | undefined>(undefined);
+  const rescan = async (): Promise<void> => {
+    const answer = await api.call('scan', {});
+    lastJob = answer.job;
+    setJob(answer.job);
+  };
+  useEffect(() => {
+    if (data !== null || asked.current === job) return;
+    asked.current = job;
+    void rescan();
+  }, [job, data]);
+  return { data, rescan };
+}
+
+function ManagerDialog({ region, scan, onClose }: { region: RegionProps; scan: Scan; onClose(): void }) {
+  const { api } = region;
+  const { data, rescan } = scan;
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   api.usePopup(renaming === null ? null : () => setRenaming(null), () => [list.current]);
-  const asked = useRef<string | null | undefined>(undefined);
-
-  const rescan = async (): Promise<void> => {
-    const answer = await api.call('scan', {});
-    lastJob = answer.job;
-    setJob(answer.job);
-  };
-
-  useEffect(() => {
-    if (data !== null || asked.current === job) return;
-    asked.current = job;
-    void rescan();
-  }, [job, data]);
 
   useEffect(() => {
     list.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
@@ -132,7 +136,7 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
         ) : (
           <span className="w-[200px] flex-none truncate text-text">{row.name}</span>
         )}
-        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint">{row.path}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-faint">{row.path}</span>
       </div>
     );
   };
@@ -164,8 +168,17 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
         <api.BusyButton className="btn btn-secondary" busy={data != null && !data.done} busyText="Scanning…" onClick={rescan}>
           Rescan
         </api.BusyButton>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            onClose();
+            api.openSettings(api.name);
+          }}
+        >
+          Folders to scan…
+        </button>
       </div>
-      <p className="text-[12px] text-faint">The folders to scan and the scan depth are in the Git section of the Settings page.</p>
       <div ref={list} role="listbox" aria-label="Repositories" tabIndex={0} data-own-keys="" onKeyDown={onKey} className="h-[380px] min-h-0 overflow-y-auto rounded-[3px] border border-line p-1 outline-none focus-visible:border-acc">
         {data == null && <api.Wait text={waitTexts.scan} className="px-2 py-1" />}
         {recent.length > 0 && <p className="type-module-title px-2 pt-1 pb-1 text-faint">Recent</p>}
@@ -173,7 +186,7 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
         {data != null && <p className="type-module-title px-2 pt-2 pb-1 text-faint">Repositories ({rows.length})</p>}
         {rows.map((row) => rowView(row, 'all'))}
         {data != null && !data.done && <api.Wait text={waitTexts.scan} className="px-2 py-1" />}
-        {data?.done === true && rows.length === 0 && <p className="px-2 py-1 text-faint">{words.length > 0 ? 'No repository matches the filter.' : 'No repository found. Add folders to scan on the Settings page.'}</p>}
+        {data?.done === true && rows.length === 0 && <p className="px-2 py-1 text-faint">{words.length > 0 ? 'No repository matches the filter.' : 'No repository found. Pick the folders to scan with the button above.'}</p>}
       </div>
       {(error ?? data?.error ?? null) !== null && (
         <p role="alert" className="text-red">
@@ -184,6 +197,11 @@ function ManagerDialog({ region, onClose }: { region: RegionProps; onClose(): vo
   );
 }
 
+function RepoManager({ region, onClose }: { region: RegionProps; onClose(): void }) {
+  const scan = useScan(region.api);
+  return region.api.usePhone() ? <Manager region={region} scan={scan} onClose={onClose} /> : <ManagerDialog region={region} scan={scan} onClose={onClose} />;
+}
+
 export function openRepoManager(region: RegionProps): void {
-  openDialog((close) => <ManagerDialog region={region} onClose={close} />);
+  openDialog((close) => <RepoManager region={region} onClose={close} />);
 }

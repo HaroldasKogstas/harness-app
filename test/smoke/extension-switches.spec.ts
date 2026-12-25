@@ -29,8 +29,9 @@ test('the Extensions switch of stats hides its Sidebar button and its section af
 
     await openExtensions(harness.page);
     await harness.page.getByRole('switch', { name: 'Stats' }).click();
-    await expect(harness.page.getByTestId('page').getByRole('status')).toContainText('engine server');
-    await expect.poll(() => JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')).extensions).toEqual({ stats: false });
+    await expect(harness.page.getByTestId('page').getByRole('status')).toContainText('short restart');
+    const saved = () => JSON.parse(fs.readFileSync(path.join(instance.dataDir, 'settings.json'), 'utf8')).extensions;
+    await expect.poll(saved).toEqual({ stats: false });
 
     harness = await relaunch(harness, instance);
     await expect(harness.page.getByTestId('top-module').getByRole('button', { name: 'Settings' })).toBeVisible();
@@ -38,6 +39,7 @@ test('the Extensions switch of stats hides its Sidebar button and its section af
     await openExtensions(harness.page);
     await expect(harness.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Stats' })).toHaveCount(0);
     await harness.page.getByRole('switch', { name: 'Stats' }).click();
+    await expect.poll(saved).toBeUndefined();
 
     harness = await relaunch(harness, instance);
     await expect(stats(harness.page)).toBeVisible();

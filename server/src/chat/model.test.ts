@@ -4,9 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { agentPrompt } from '@harness/protocol/agent-message';
 import type { ChatModel, WorkItem } from '@harness/protocol/chat';
+import { atOnce } from '@harness/protocol/slices';
 import { longTranscriptLines } from '../../../test/helpers/long-transcript.ts';
 import { createSessionCache, readSession } from '../transcript/reader.ts';
-import { chatBuilder, chatOf } from './model.ts';
+import { apiErrorText } from '../transcript/rules.ts';
+import { chatBuilder, chatOf, laneTools, targetsOf } from './model.ts';
+import { reportOf } from './reports.ts';
 
 type Line = Record<string, unknown>;
 
@@ -84,6 +87,16 @@ test('a Prompt is its own row before its Turn, and a finished Turn holds the rep
       endLine: 'a1',
     },
   ]);
+});
+
+test('the last reply that a Fork copied shows no time of its own, because its line has the time of the Fork', async () => {
+  const copied = (line: Line): Line => ({ ...line, forkedFrom: { sessionId: 'source', messageUuid: line['uuid'] } });
+  const read = [copied(prompt('p1', null, 0, 'Read the file.')), copied(reply('a1', 'p1', 2, 'msg_1', call('t1', 'Read'))), copied(result('r1', 'a1', 3, 't1', 'done'))];
+  const times = async (lines: readonly Line[]): Promise<unknown> => (await chatOfLines(lines)).rows.flatMap((row) => (row.kind === 'turn' ? [[row.ms, row.finished]] : []));
+  const next = [prompt('p2', 'a2', 50, 'Go on.'), reply('a3', 'p2', 54, 'msg_3', text('Right.'), { stop: 'end_turn' })];
+
+  expect(await times([...read, copied(reply('a2', 'r1', 45, 'msg_2', text('Done.'), { stop: 'end_turn' })), ...next])).toEqual([[3000, null], [4000, at(54)]]);
+  expect(await times([copied(prompt('p1', null, 0, 'Say one thing.')), copied(reply('a2', 'p1', 45, 'msg_2', text('One thing.'), { stop: 'end_turn' })), ...next])).toEqual([[null, null], [4000, at(54)]]);
 });
 
 test('a Turn holds the effort and the fast mode of its reply line, and a Turn of an older transcript with no effort has none', async () => {
@@ -221,10 +234,12 @@ test('a user line with plain text and no origin is a Message row, and a system r
   const user = (uuid: string, parentUuid: string | null, second: number, content: string, extra: Line): Line =>
     message(uuid, parentUuid, second, { type: 'user', message: { role: 'user', content }, ...extra });
   const chat = await chatOfLines([
-    user('t1', null, 0, 'Do the made-up task.', { entrypoint: 'claude-desktop', promptSource: 'sdk', turnOrigin: 'sdk' }),
+    user('t1', null, 0, '<system-reminder>\nLinked sessions now.\n</system-reminder>\n\nDo the made-up task.', { entrypoint: 'claude-desktop', promptSource: 'sdk', turnOrigin: 'sdk' }),
     reply('a1', 't1', 1, 'msg_1', text('Done.'), { stop: 'end_turn' }),
     user('c1', 'a1', 2, '/compact', {}),
     user('s1', 'c1', 3, '<system-reminder>\n<side-sessions-event>Made-up event.</side-sessions-event>\n</system-reminder>', { entrypoint: 'claude-desktop', promptSource: 'sdk' }),
+    user('s2', 's1', 4, '<system-reminder>\nThe session "Demo" ended its turn.\n</system-reminder>\n\n<side-sessions-event>Made-up event.</side-sessions-event>', { entrypoint: 'claude-desktop', promptSource: 'sdk', turnOrigin: 'sdk' }),
+    user('s3', 's2', 5, '<system-reminder>\nLinked sessions now.\n</system-reminder>\n\n<side-sessions-event>None of the sessions works now.</side-sessions-event>', { entrypoint: 'claude-desktop', promptSource: 'sdk' }),
   ]);
 
   expect(chat.rows.map((row) => (row.kind === 'message' ? `message:${row.from}:${row.text}` : row.kind === 'line' ? `line:${row.line}` : row.kind))).toEqual([
@@ -232,6 +247,15 @@ test('a user line with plain text and no origin is a Message row, and a system r
     'turn',
     'message:Claude Code:/compact',
   ]);
+});
+
+test('a Prompt shows only the words of the user, not the system reminder that the Claude app put in front of them', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, '<system-reminder>\nThe session "Demo" ended its turn.\n</system-reminder>\n\nHow do I continue?', { entrypoint: 'claude-desktop' }),
+    reply('a1', 'p1', 1, 'msg_1', text('Send the next Prompt.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows.flatMap((row) => (row.kind === 'prompt' ? [row.text] : []))).toEqual(['How do I continue?']);
 });
 
 test('a Prompt that Claude reads in the middle of a Turn is a Prompt row at its place in the Turn, and a message of a subagent read there is a report row', async () => {
@@ -288,6 +312,27 @@ test('in a Session of the Harness with Remote Control on, a Prompt from the phon
   expect(chat.rows.map((row) => (row.kind === 'prompt' ? `prompt:${row.text}` : `${row.kind}:${row.id}`))).toEqual(['prompt:Fix the build.', 'turn:turn-p1', 'prompt:Run the tests.', 'turn:turn-p2', 'prompt:Also lint it.', 'turn:turn-q1']);
 });
 
+test('the work after a Prompt from the Queue counts from the moment when Claude read the Prompt, not from the moment when you sent it', async () => {
+  const queued = (uuid: string, parentUuid: string, second: number, text: string): Line =>
+    message(uuid, parentUuid, second, { type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', origin: { kind: 'human' } } });
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Fix the build.'),
+    reply('a1', 'p1', 2, 'msg_1', call('t1', 'Bash'), { stop: 'tool_use' }),
+    result('r1', 'a1', 602, 't1', 'exit 0'),
+    queued('q1', 'r1', 5, 'Also lint it.'),
+    queued('q2', 'q1', 8, 'Then run the tests.'),
+    reply('a2', 'q2', 605, 'msg_2', { type: 'thinking', thinking: 'The lint first.' }),
+    reply('a3', 'a2', 607, 'msg_2', text('All pass.'), { stop: 'end_turn' }),
+  ]);
+
+  const turns = chat.rows.filter((row) => row.kind === 'turn');
+  expect(turns.map((turn) => [turn.id, turn.ms])).toEqual([
+    ['turn-p1', 602_000],
+    ['turn-q2', 5_000],
+  ]);
+  expect(turns.at(-1)?.counts.thinkingMs).toBe(3_000);
+});
+
 test('a Prompt after a Turn that ends on a tool call starts a new Turn, and the first Turn ends at its last line with its footer', async () => {
   const chat = await chatOfLines([
     prompt('p1', null, 0, 'Fix the build.', { promptSource: 'sdk', entrypoint: 'claude-desktop' }),
@@ -329,10 +374,28 @@ test('the model has the start time and the version of the first line for the fir
   expect(chat).toMatchObject({ start: at(0), version: '2.1.280', branch: 'feature/chat-view' });
 });
 
-test('an API error that stops a Turn shows after its Work line, a retry counts as an error in the Work line, and a Turn that you stopped ends with its interrupt line in the Work line', async () => {
+test('the text of an API error is a sentence, also when the API answered with JSON', () => {
+  expect(apiErrorText('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}')).toBe('API Error: 529 Overloaded');
+  expect(apiErrorText('API Error: 500 {"message":"Internal server error"}')).toBe('API Error: 500 Internal server error');
+  expect(apiErrorText('API Error: 400 {"type":"error"}')).toBe('API Error: 400 {"type":"error"}');
+  expect(apiErrorText('API Error: the tool {name} is unknown')).toBe('API Error: the tool {name} is unknown');
+  expect(apiErrorText('API Error: Connection lost mid-response.')).toBe('API Error: Connection lost mid-response.');
+});
+
+test('the text of an API error holds no request ID, no name of a variable, and no words for an engineer', () => {
+  expect(apiErrorText("API Error: Claude's response exceeded the 32000 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable.")).toBe('The answer is cut, because it reached its maximum length. Ask Claude to go on.');
+  expect(apiErrorText('Failed to authenticate. API Error: 401 OAuth token has expired. Please obtain a new token or refresh your existing token.')).toBe('Your sign-in is no longer valid.');
+  expect(apiErrorText('Failed to authenticate: OAuth token revoked. Log in again.')).toBe('Your sign-in is no longer valid.');
+  expect(apiErrorText('Failed to authenticate. API Error: 403 Attention Required! | Cloudflare')).toBe('Failed to authenticate. API Error: 403 Attention Required! | Cloudflare');
+  expect(apiErrorText("API Error: Opus 5.6's safeguards flagged this message (https://www.anthropic.com/legal/aup). Claude Code can't respond to this message.\n\nTry rephrasing the request.\n\nRequest ID: req_demo1\n\nMessage ID: msg_demo1")).toBe("Opus 5.6's safeguards flagged this message (https://www.anthropic.com/legal/aup). Claude Code can't respond to this message.\n\nTry rephrasing the request.");
+  expect(apiErrorText('Agent terminated early due to an API error: API Error: 529 Overloaded. Try again in a moment. (error type overloaded_error, HTTP 529, request id req_demo1, model sent to the API: claude-opus-5-5)')).toBe('Overloaded. Try again in a moment.');
+});
+
+test('an API error that stops a Turn shows after its Work line, tries of the API in a row are one line of the Work line and no error, and a Turn that you stopped ends with its interrupt line in the Work line', async () => {
   const chat = await chatOfLines([
     prompt('p1', null, 0, 'Try it.'),
-    message('e1', 'p1', 5, { type: 'system', subtype: 'api_error', retryAttempt: 1, maxRetries: 10 }),
+    message('e0', 'p1', 4, { type: 'system', subtype: 'api_error', retryAttempt: 1, maxRetries: 10 }),
+    message('e1', 'e0', 5, { type: 'system', subtype: 'api_error', error: { status: 529, formatted: '529 Overloaded', connection: null }, retryAttempt: 2, maxRetries: 10 }),
     message('e2', 'e1', 30, {
       type: 'assistant',
       isApiErrorMessage: true,
@@ -346,11 +409,41 @@ test('an API error that stops a Turn shows after its Work line, a retry counts a
 
   expect(chat.rows).toMatchObject([
     { kind: 'prompt', id: 'p1' },
-    { kind: 'turn', work: [{ kind: 'notice', id: 'e1', tone: 'warn', text: 'API error · attempt 1 of 10' }], counts: { errors: 1 }, end: 'api-error', reply: '' },
+    { kind: 'turn', work: [{ kind: 'notice', id: 'e0', tone: 'warn', text: 'Claude is overloaded · try 2 of 10' }], counts: { errors: 0 }, end: 'api-error', reply: '' },
     { kind: 'notice', id: 'e2', tone: 'error', text: 'API Error: overloaded' },
     { kind: 'prompt', id: 'p2' },
     { kind: 'turn', work: [{ kind: 'tool', id: 't1' }, { kind: 'interrupt', id: 'i1', time: at(62) }], end: 'interrupt', reply: '' },
   ]);
+});
+
+test('a call that you refused in your own words is a refused call with your words, and no error of the Turn', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Add the numbers.'),
+    reply('a1', 'p1', 2, 'msg_1', call('t1', 'Bash', { command: 'echo 2' }), { stop: 'tool_use' }),
+    { ...result('r1', 'a1', 4, 't1', 'Use a calculator', true), toolDenialKind: 'permission-rule', permissionDecision: { decision: 'reject', source: 'user_reject', reasonCode: 'unknown' } },
+    reply('a2', 'r1', 6, 'msg_2', call('t2', 'Bash', { command: 'calc 2' }), { stop: 'tool_use' }),
+    result('r2', 'a2', 7, 't2', 'Use a calculator', true),
+    reply('a3', 'r2', 9, 'msg_3', text('I use one.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows.find((row) => row.kind === 'turn')).toMatchObject({
+    counts: { errors: 1, refused: 1 },
+    work: [
+      { kind: 'tool', id: 't1', error: false, result: 'refused', refused: 'You refused this call and said: Use a calculator' },
+      { kind: 'tool', id: 't2', error: true, errorText: 'Use a calculator' },
+    ],
+  });
+});
+
+test('a call that a deny rule of your own settings stopped names the rule, and not you', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Add the numbers.'),
+    reply('a1', 'p1', 2, 'msg_1', call('t1', 'Bash', { command: 'echo 2' }), { stop: 'tool_use' }),
+    { ...result('r1', 'a1', 4, 't1', 'Permission to use Bash with command echo 2 has been denied.', true), toolDenialKind: 'permission-rule', permissionDecision: { decision: 'reject', source: 'user_reject', reasonType: 'rule', ruleSource: 'localSettings', reasonCode: 'rule:localSettings' } },
+    reply('a2', 'r1', 6, 'msg_2', text('A rule denies it.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows.find((row) => row.kind === 'turn')).toMatchObject({ work: [{ kind: 'tool', id: 't1', error: false, result: 'refused', refused: 'A deny rule in your settings refused this call.' }] });
 });
 
 test('a Turn that ends with a synthetic line shows the model of its last real reply, or no model', async () => {
@@ -365,6 +458,65 @@ test('a Turn that ends with a synthetic line shows the model of its last real re
   ]);
 
   expect(chat.rows.flatMap((row) => (row.kind === 'turn' ? [row.model] : []))).toEqual(['claude-opus-5-5', null]);
+});
+
+test('a Turn that the end of its program cut has no reply, no time after its last line, and no tokens, also when the Engine wrote its own line for it', async () => {
+  const noResponse = (uuid: string, parentUuid: string, second: number): Line =>
+    message(uuid, parentUuid, second, { type: 'assistant', message: { id: `msg_${uuid}`, role: 'assistant', model: '<synthetic>', content: [text('No response requested.')], stop_reason: 'stop_sequence', usage: { input_tokens: 0, output_tokens: 0 } } });
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Try it.'),
+    noResponse('n1', 'p1', 50),
+    prompt('p2', 'n1', 51, 'Run it.'),
+    reply('a1', 'p2', 53, 'msg_1', call('t1', 'Bash', { command: 'ls' }), { stop: 'tool_use' }),
+    result('r1', 'a1', 54, 't1', 'a.ts'),
+    noResponse('n2', 'r1', 59),
+    prompt('p3', 'n2', 59, 'Go on.'),
+  ]);
+
+  expect(chat.rows).toMatchObject([
+    { kind: 'prompt' },
+    { kind: 'turn', cut: true, end: null, reply: '', ms: null, outputTokens: null, finished: null, work: [] },
+    { kind: 'prompt' },
+    { kind: 'turn', cut: true, end: null, reply: '', ms: 3000, work: [{ kind: 'tool', id: 't1' }] },
+    { kind: 'prompt' },
+  ]);
+});
+
+test('a Turn that the end of its program cut in a call counts no time until the resume, where the Engine writes the result of the call', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Run it.'),
+    reply('a1', 'p1', 3, 'msg_1', call('t1', 'Bash', { command: 'npm test' }), { stop: 'tool_use' }),
+    { ...result('r1', 'a1', 3600, 't1', "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown.]", true), toolDenialKind: 'interrupted', toolCallEnded: 'end_unknown' },
+    message('n1', 'r1', 3600, { type: 'assistant', message: { id: 'msg_n1', role: 'assistant', model: '<synthetic>', content: [text('No response requested.')], stop_reason: 'stop_sequence', usage: { input_tokens: 0, output_tokens: 0 } } }),
+    prompt('p2', 'n1', 3600, 'Go on.'),
+  ]);
+
+  expect(chat.rows).toMatchObject([{ kind: 'prompt' }, { kind: 'turn', cut: true, ms: 3000, work: [{ kind: 'tool', id: 't1' }] }, { kind: 'prompt' }]);
+});
+
+test('a cut Turn that goes on later counts no time of the pause, and the message that was cut off is a side path', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Run it.'),
+    reply('a1', 'p1', 3, 'msg_1', call('t1', 'Bash', { command: 'npm test' }), { stop: 'tool_use' }),
+    message('g1', 'p1', 3600, { type: 'user', isMeta: true, message: { role: 'user', content: [text('Continue from where you left off.')] } }),
+    reply('a2', 'g1', 3604, 'msg_2', text('Done.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows.find((row) => row.kind === 'turn')).toMatchObject({ ms: 4000, reply: 'Done.' });
+  expect(chat.rows.find((row) => row.kind === 'side-path')).toMatchObject({ count: 1, rows: [{ kind: 'turn' }] });
+});
+
+test('the line that the Engine writes for itself after a Turn that you stopped makes no Turn of its own', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Try it.'),
+    reply('a1', 'p1', 1, 'msg_1', text('I start.')),
+    message('i1', 'a1', 2, { type: 'user', message: { role: 'user', content: [text('[Request interrupted by user]')] } }),
+    message('n1', 'i1', 50, { type: 'assistant', message: { id: 'msg_n1', role: 'assistant', model: '<synthetic>', content: [text('No response requested.')], stop_reason: 'stop_sequence', usage: { input_tokens: 0, output_tokens: 0 } } }),
+    prompt('p2', 'n1', 51, 'Go on.'),
+    reply('a2', 'p2', 53, 'msg_2', text('Done.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows).toMatchObject([{ kind: 'prompt' }, { kind: 'turn', reply: 'I start.', end: 'interrupt' }, { kind: 'prompt' }, { kind: 'turn', reply: 'Done.', end: 'reply' }]);
 });
 
 test('an API error that needs a sign-in marks its notice for Sign in, and an API error of another kind does not', async () => {
@@ -463,7 +615,7 @@ test('a Prompt that has no reply yet has no Turn row', async () => {
   expect(chat.rows.map((row) => row.id)).toEqual(['p1', 'turn-p1', 'p2']);
 });
 
-async function chatWith(lines: readonly Line[], subagents: Record<string, { toolUseId: string; agentType: string; lines: readonly Line[] }>, children: Parameters<typeof chatOf>[1] = [], live = true): Promise<ChatModel> {
+async function chatWith(lines: readonly Line[], subagents: Record<string, { toolUseId: string; agentType: string; lines: readonly Line[] }>, children: Parameters<typeof chatOf>[1] = [], live = true): Promise<ReturnType<typeof chatOf>> {
   const sessionId = 'c4a7e000-0000-4000-8000-000000000002';
   const file = path.join(tmp, `${sessionId}.jsonl`);
   fs.writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
@@ -517,7 +669,7 @@ test('a new Turn that a task notification starts moves the Final reply to its re
   for (const line of lines) {
     fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
     const model = await cache.read(file);
-    const chat = build(model, [], false);
+    const chat = atOnce(build(model, [], false));
     expect(chat).toStrictEqual(chatOf(model, [], false));
     steps.push(replyKindsOf(chat));
   }
@@ -587,7 +739,7 @@ test('each tool call is one line with its label, its argument, and its result; a
     reply('a1', 'p1', 1, 'msg_1', call('t1', 'Read', { file_path: 'C:\\work\\demo\\src\\app.ts' }), { stop: 'tool_use' }),
     result('r1', 'a1', 2, 't1', '     1\tone\n     2\ttwo'),
     reply('a2', 'r1', 3, 'msg_2', call('t2', 'Bash', { command: 'npm test' }), { stop: 'tool_use' }),
-    result('r2', 'a2', 4, 't2', 'Exit code 1\nThe made-up test failed.', true),
+    result('r2', 'a2', 4, 't2', 'Exit code 1\n\x1b[31;1mThe made-up test failed.\x1b[0m', true),
     reply('a3', 'r2', 5, 'msg_3', call('t3', 'mcp__github__create_issue', { title: 'Made-up' }), { stop: 'tool_use' }),
     result('r3', 'a3', 6, 't3', 'Created.'),
     reply('a4', 'r3', 7, 'msg_4', call('t4', 'ToolSearch', { query: 'select:Read' }), { stop: 'tool_use' }),
@@ -598,12 +750,12 @@ test('each tool call is one line with its label, its argument, and its result; a
   expect(workOfTurn(chat)).toEqual([
     { kind: 'tool', id: 't1', name: 'Read', label: 'Read', argument: 'src/app.ts', result: '2 lines', error: false, errorText: null, quiet: false, subagent: null, details: null, time: at(1), outputFile: null, tail: null },
     { kind: 'tool', id: 't2', name: 'Bash', label: 'Bash', argument: 'npm test', result: 'exit 1', error: true, errorText: 'The made-up test failed.', quiet: false, subagent: null, details: null, time: at(3), outputFile: null, tail: null },
-    { kind: 'tool', id: 't3', name: 'mcp__github__create_issue', label: 'github', argument: 'create_issue', result: null, error: false, errorText: null, quiet: false, subagent: null, details: null, time: at(5), outputFile: null, tail: null },
+    { kind: 'tool', id: 't3', name: 'mcp__github__create_issue', label: 'github', argument: 'create issue: Made-up', result: null, error: false, errorText: null, quiet: false, subagent: null, details: null, time: at(5), outputFile: null, tail: null },
     { kind: 'tool', id: 't4', name: 'ToolSearch', label: 'ToolSearch', argument: 'select:Read', result: null, error: false, errorText: null, quiet: true, subagent: null, details: null, time: at(7), outputFile: null, tail: null },
   ]);
 });
 
-test('an Agent call holds the plain lines of the tool calls of its Subagent, from the Subagent file', async () => {
+test('an Agent call holds the facts of its Subagent, and the plain lines of the tool calls come from the Subagent file on demand', async () => {
   const chat = await chatWith(
     [
       prompt('p1', null, 0, 'Check the suites.'),
@@ -627,10 +779,16 @@ test('an Agent call holds the plain lines of the tool calls of its Subagent, fro
 
   const [agent] = workOfTurn(chat);
   expect(agent).toMatchObject({ kind: 'tool', label: 'Agent', argument: 'Check the suites', subagent: { agentId: 'x1', type: 'Explore' } });
-  expect(agent?.kind === 'tool' && agent.subagent?.tools.map((tool) => [tool.label, tool.argument, tool.result])).toEqual([
+  const session = await readSession(path.join(tmp, 'c4a7e000-0000-4000-8000-000000000002.jsonl'));
+  expect(laneTools(session, 't1', true)?.map((tool) => [tool.label, tool.argument, tool.result])).toEqual([
     ['Grep', 'setTimeout', '1 match'],
     ['Read', 'a.ts', null],
   ]);
+  expect(laneTools(session, 'st1', true)).toBeNull();
+  const targets = targetsOf(session, chat);
+  expect(targets.get('s3')).toEqual({ row: 'turn-p1', open: true, folds: ['t1'], mark: 't1' });
+  expect(targets.has('s3#0')).toBe(false);
+  expect(targets.get('a2')).toEqual(chat.targets.get('a2'));
 });
 
 const subagentLines = (second: number): Line[] => [
@@ -645,14 +803,20 @@ const agentCall = (second: number): Line => reply('a1', 'p1', second, 'msg_1', c
 const laneOfChat = (chat: ChatModel): unknown => {
   const [agent] = workOfTurn(chat);
   if (agent?.kind !== 'tool' || agent.subagent === null) return null;
-  const { tools: _tools, ...lane } = agent.subagent;
-  return lane;
+  return agent.subagent;
 };
 
 test('a running lane counts its tool uses, its tokens, and its time from the Subagent file, and names the tool call that runs now', async () => {
   const chat = await chatWith([prompt('p1', null, 0, 'Check the suites.'), agentCall(1)], { x1: { toolUseId: 't1', agentType: 'Explore', lines: subagentLines(2) } });
 
-  expect(laneOfChat(chat)).toEqual({ agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 2, tokens: 21, context: 25, ms: 3000, running: true, now: 'Read a.ts' });
+  expect(laneOfChat(chat)).toEqual({ agentId: 'x1', type: 'Explore', name: 'Check the suites', uses: 2, tokens: 21, context: 25, ms: 3000, running: true, now: 'Read a.ts', since: Date.parse(at(2)) });
+});
+
+test('a lane whose tool calls all ended says that its Subagent thinks, not the call before', async () => {
+  const lines = [...subagentLines(2), result('s5', 's4', 6, 'st2', 'export const a = 1;')];
+  const chat = await chatWith([prompt('p1', null, 0, 'Check the suites.'), agentCall(1)], { x1: { toolUseId: 't1', agentType: 'Explore', lines } });
+
+  expect(laneOfChat(chat)).toMatchObject({ running: true, now: 'Thinking' });
 });
 
 test('an Agent call with no result in a Session that is not live is not running', async () => {
@@ -691,6 +855,49 @@ test('a background lane counts its numbers from the Subagent file, and runs unti
 
   const notified = [...launched, user('n1', 'a2', 9, '<task-notification><task-id>x1</task-id><tool-use-id>t1</tool-use-id><status>completed</status><summary>Agent "Check the suites" completed</summary></task-notification>', { origin: { kind: 'task-notification' } })];
   expect(laneOfChat(await chatWith(notified, subagents))).toMatchObject({ uses: 2, tokens: 21, context: 25, ms: 3000, running: false, now: null });
+  expect(laneOfChat(await chatWith(notified, subagents))).not.toHaveProperty('ended');
+});
+
+test('a Subagent that you stop together with the Turn is a stopped lane, not a failed one', async () => {
+  const chat = await chatWith(
+    [
+      prompt('p1', null, 0, 'Check the suites.'),
+      agentCall(1),
+      result('r1', 'a1', 20, 't1', "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). Correction to the text above: this call was stopped while running, not refused before it ran.", true),
+      user('i1', 'r1', 21, '[Request interrupted by user for tool use]'),
+    ],
+    { x1: { toolUseId: 't1', agentType: 'Explore', lines: subagentLines(2) } },
+  );
+
+  expect(laneOfChat(chat)).toMatchObject({ running: false, ended: 'stopped' });
+  expect(chat.rows.at(-1)).toMatchObject({ agents: [{ state: 'stopped' }] });
+});
+
+test('a reply that a Stop cut has no token count, because Claude Code never got its real count', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Tell me about the timers.'),
+    reply('a1', 'p1', 2, 'msg_1', text('The timers are'), { out: 1 }),
+    user('i1', 'a1', 9, '[Request interrupted by user]'),
+  ]);
+
+  expect(chat.rows.at(-1)).toMatchObject({ kind: 'turn', end: 'interrupt', reply: 'The timers are', outputTokens: null });
+  expect(chat.rows.at(-1)).not.toHaveProperty('workTokens');
+});
+
+test('a background lane whose task notice says that it failed is no lane that is done, and its report gives the reason in plain words', async () => {
+  const chat = await chatWith(
+    [
+      prompt('p1', null, 0, 'Check the suites.'),
+      agentCall(1),
+      { ...result('r1', 'a1', 2, 't1', 'Async agent launched successfully.'), toolUseResult: { status: 'async_launched', isAsync: true, agentId: 'x1' } },
+      reply('a2', 'r1', 3, 'msg_2', text('It runs.'), { stop: 'end_turn' }),
+      user('n1', 'a2', 9, '<task-notification><task-id>x1</task-id><tool-use-id>t1</tool-use-id><status>failed</status><summary>Agent "Check the suites" failed: Agent terminated early due to an API error: API Error: 529 Overloaded. (error type overloaded_error, HTTP 529)</summary></task-notification>', { origin: { kind: 'task-notification' } }),
+    ],
+    { x1: { toolUseId: 't1', agentType: 'Explore', lines: subagentLines(2) } },
+  );
+
+  expect(laneOfChat(chat)).toMatchObject({ running: false, ended: 'failed' });
+  expect(chat.rows.at(-1)).toMatchObject({ kind: 'report', title: 'Check the suites failed: Overloaded.' });
 });
 
 test('a Turn lists its subagents with their facts, and its work tokens sum the output tokens of the main agent and of each subagent file', async () => {
@@ -880,6 +1087,32 @@ test('a slash command is a row with its output, a ! command is a row with its ou
   ]);
 });
 
+test('a /compact stands above its divider, also when Claude Code writes the command after the compaction', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Say hello.'),
+    reply('a1', 'p1', 2, 'msg_1', text('Hello.'), { stop: 'end_turn', out: 12 }),
+    message('k1', null, 60, { type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', logicalParentUuid: 'a1', compactMetadata: { trigger: 'manual', preTokens: 5200, postTokens: 900, durationMs: 50000 } }),
+    user('s1', 'k1', 60, 'This session is being continued.', { isCompactSummary: true }),
+    user('m1', 's1', 8, '<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>', { isMeta: true }),
+    user('c1', 'm1', 8, '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>Keep the jump</command-args>'),
+    user('o1', 'c1', 61, '<local-command-stdout>Compacted </local-command-stdout>'),
+    prompt('p2', 'o1', 70, 'Go on.'),
+  ]);
+
+  expect(chat.rows.map((row) => row.kind).filter((kind) => kind !== 'line')).toEqual(['prompt', 'turn', 'command', 'compaction', 'prompt']);
+  expect(chat.rows[2]).toEqual({ kind: 'command', id: 'c1', command: '/compact Keep the jump', output: '', time: at(8) });
+  expect(chat.rows[3]).toMatchObject({ id: 'k1', summary: 'This session is being continued.' });
+});
+
+test('a command that Claude Code does not run in the Harness is a row with its reason', async () => {
+  const chat = await chatOfLines([
+    message('c1', null, 0, { type: 'system', subtype: 'local_command', content: '/release-notes', level: 'info', isMeta: false }),
+    message('o1', 'c1', 0, { type: 'system', subtype: 'local_command', content: "<local-command-stdout>/release-notes isn't available in this environment.</local-command-stdout>", level: 'info', isMeta: false, commandOutcome: { kind: 'unavailable_headless' } }),
+  ]);
+
+  expect(chat.rows).toEqual([{ kind: 'command', id: 'c1', command: '/release-notes', output: "/release-notes isn't available in this environment.", time: at(0) }]);
+});
+
 test('a Subagent report and a task notification are report rows, a message from another Session names its sender, and a compaction divider holds its numbers and its summary', async () => {
   const chat = await chatOfLines([
     prompt('p1', null, 0, 'Start.'),
@@ -893,12 +1126,12 @@ test('a Subagent report and a task notification are report rows, a message from 
     user('x1', 'a3', 6, '<system-reminder>\n<cross-session-message from="local_1" from-name="Build manager">Made-up order.</cross-session-message>\n</system-reminder>', { turnOrigin: 'sdk' }),
     reply('a4', 'x1', 7, 'msg_4', text('On it.'), { stop: 'end_turn' }),
     message('k1', 'a4', 8, { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual', preTokens: 349100, postTokens: 19300, durationMs: 121000 } }),
-    user('k2', 'k1', 9, 'This session is being continued. Made-up summary.', { isCompactSummary: true }),
+    user('k2', 'k1', 9, 'This session is being continued. Made-up summary.\n\n<system-reminder>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n</system-reminder>', { isCompactSummary: true }),
   ]);
 
   expect(chat.rows.filter((row) => row.kind !== 'turn' && row.kind !== 'prompt')).toEqual([
-    { kind: 'report', id: 'h1', title: 'helper reported back', text: 'The made-up check passed.', time: at(2) },
-    { kind: 'report', id: 'n1', title: 'Background command "npm test" completed', text: 'All 12 made-up tests pass.', time: at(4) },
+    { kind: 'report', id: 'h1', title: 'helper reported back', text: 'The made-up check passed.', time: at(2), from: 'agent' },
+    { kind: 'report', id: 'n1', title: 'npm test finished', text: 'All 12 made-up tests pass.', time: at(4), from: 'command' },
     { kind: 'message', id: 'x1', from: 'Build manager', text: 'Made-up order.' },
     { kind: 'compaction', id: 'k1', preTokens: 349100, postTokens: 19300, ms: 121000, trigger: 'manual', summary: 'This session is being continued. Made-up summary.' },
   ]);
@@ -947,7 +1180,7 @@ test('each agent that ends has one report row with its name, also when the Engin
     user('h1', 'a2', 9, `<agent-message from="${agent}">\n${report}</agent-message>`, { origin: { kind: 'peer', handback: true } }),
   ]);
 
-  expect(both.rows.filter((row) => row.kind === 'report')).toEqual([{ kind: 'report', id: 'h1', title: 'Check the & pages reported back', text: 'All pages load.\n  - one', time: at(9) }]);
+  expect(both.rows.filter((row) => row.kind === 'report')).toEqual([{ kind: 'report', id: 'h1', title: 'Check the & pages reported back', text: 'All pages load.\n  - one', time: at(9), from: 'agent' }]);
   expect(lost.rows.flatMap((row) => (row.kind === 'report' ? [row.title] : []))).toEqual(['Check the & pages reported back']);
   expect(failed.rows.flatMap((row) => (row.kind === 'report' ? [row.title] : []))).toEqual(['Check the & pages failed: the API gave an error']);
 });
@@ -992,7 +1225,22 @@ test('a notice of a background command says where its output is, and never shows
     user('n1', 'a1', 4, '<task-notification>\n<task-id>b7x2k9</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>C:\\work\\out.txt</output-file>\n<status>completed</status>\n<summary>Background command "Run the tests" completed (exit code 0)</summary>\n</task-notification>', { origin: { kind: 'task-notification' } }),
   ]);
 
-  expect(chat.rows.at(-1)).toMatchObject({ kind: 'report', title: 'Background command "Run the tests" completed (exit code 0)', text: 'The output is in `C:\\work\\out.txt`.' });
+  expect(chat.rows.at(-1)).toMatchObject({ kind: 'report', title: 'Run the tests finished', text: 'The output is in `C:\\work\\out.txt`.' });
+});
+
+test('a report says in plain words what ended and how, and it knows a failure', () => {
+  const head = (summary: string): unknown => {
+    const { title, from, failed } = reportOf({ names: new Map(), handedBack: new Set() }, { kind: 'task-notification', text: `<task-notification><summary>${summary}</summary></task-notification>` }, { uuid: 'n1', timestamp: undefined }) ?? {};
+    return [title, from, failed];
+  };
+  expect(head('Background command "Run the tests" completed (exit code 0)')).toEqual(['Run the tests finished', 'command', undefined]);
+  expect(head('Background command "Find the clock" completed (exit code 1: No matches found)')).toEqual(['Find the clock finished: No matches found', 'command', undefined]);
+  expect(head('Background command "Run the tests" failed with exit code 2')).toEqual(['Run the tests failed (exit code 2)', 'command', true]);
+  expect(head('Background command "grep "a" b.txt" was stopped after reaching its background time limit')).toEqual(['grep "a" b.txt was stopped after reaching its background time limit', 'command', undefined]);
+  expect(head('Monitor event: "errors in the build log"')).toEqual(['Monitor: errors in the build log', 'monitor', undefined]);
+  expect(head('Monitor "errors in the build log" stream ended')).toEqual(['Monitor ended: errors in the build log', 'monitor', undefined]);
+  expect(head('Agent "Check the pages" failed: the API gave an error')).toEqual(['Check the pages failed: the API gave an error', 'agent', true]);
+  expect(head('A made-up task is done')).toEqual(['A made-up task is done', undefined, undefined]);
 });
 
 test('a command output shows no color codes, and the row of /compact does not repeat its divider', async () => {
@@ -1019,7 +1267,9 @@ test('a Limit hit shows its reset time, a notice of the Engine shows its text, a
     message('s1', 'e1', 2, { type: 'system', subtype: 'stop_hook_summary', content: '' }),
     message('s2', 's1', 3, { type: 'system', subtype: 'informational', content: 'Made-up notice of the Engine.' }),
     message('s3', 's2', 4, { type: 'system', subtype: 'made_up_kind', content: 'x', madeUpField: { deep: true } }),
-    { type: 'made-up-line-type', uuid: 'u1', parentUuid: 's3' },
+    message('s4', 's3', 5, { type: 'system', subtype: 'model_fallback', level: 'warning', trigger: 'model_not_found', originalModel: 'claude-opus-5-6', fallbackModel: 'claude-opus-5-5', content: 'Switched to Opus 5.5 because Opus 5.6 is not available' }),
+    message('s5', 's4', 6, { type: 'system', subtype: 'model_refusal_no_fallback', level: 'warning', content: '' }),
+    { type: 'made-up-line-type', uuid: 'u1', parentUuid: 's5' },
   ]);
 
   expect(chat.rows.slice(2)).toEqual([
@@ -1027,7 +1277,73 @@ test('a Limit hit shows its reset time, a notice of the Engine shows its text, a
     { kind: 'hooks', id: 's1', text: '' },
     { kind: 'notice', id: 's2', tone: 'info', text: 'Made-up notice of the Engine.', resetsAt: null },
     { kind: 'line', id: 's3', line: 'system' },
+    { kind: 'notice', id: 's4', tone: 'warn', text: 'Switched to Opus 5.5 because Opus 5.6 is not available', resetsAt: null },
+    { kind: 'line', id: 's5', line: 'system' },
   ]);
+});
+
+test('a switch of the model that Claude Code makes by itself stands under its Turn, before an error that ends the Turn', async () => {
+  const switched = (uuid: string, parentUuid: string, second: number, from: string, to: string) => message(uuid, parentUuid, second, { type: 'system', subtype: 'model_fallback', level: 'warning', trigger: 'model_not_found', content: `Switched to ${to} because ${from} is not available` });
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Fix the build.'),
+    switched('s1', 'p1', 1, 'Opus 5.6', 'Opus 5.5'),
+    reply('a1', 's1', 2, 'msg_1', text('Done.'), { stop: 'end_turn' }),
+    prompt('p2', 'a1', 3, 'Go on.'),
+    switched('s2', 'p2', 4, 'Opus 5.6', 'Opus 5.5'),
+    message('e1', 's2', 5, { type: 'assistant', isApiErrorMessage: true, message: { id: 'msg_e', role: 'assistant', model: '<synthetic>', content: [text('The model does not answer.')] } }),
+  ]);
+
+  expect(chat.rows.map((row) => (row.kind === 'turn' ? { work: row.work.length, reply: row.reply } : row.kind === 'notice' ? { tone: row.tone, text: row.text } : row.kind))).toEqual([
+    'prompt',
+    { work: 0, reply: 'Done.' },
+    { tone: 'warn', text: 'Switched to Opus 5.5 because Opus 5.6 is not available' },
+    'prompt',
+    { work: 0, reply: '' },
+    { tone: 'warn', text: 'Switched to Opus 5.5 because Opus 5.6 is not available' },
+    { tone: 'error', text: 'The model does not answer.' },
+  ]);
+});
+
+test('the words of a hook for you stand at their place: in the Work line at their call, or under the Turn that the hook ended or sent on; a Prompt that a hook stopped says why and keeps its text', async () => {
+  const hook = (uuid: string, parentUuid: string | null, second: number, attachment: Record<string, unknown>) => message(uuid, parentUuid, second, { type: 'attachment', attachment });
+  const command = '"C:\\tools\\node.exe" "C:\\work\\demo\\rule.mjs" post';
+  const chat = await chatOfLines([
+    hook('h0', null, 0, { type: 'hook_system_message', content: 'The start hook says hello.', hookName: 'SessionStart:startup', toolUseID: 'u0', hookEvent: 'SessionStart' }),
+    prompt('p1', 'h0', 1, 'Run it.'),
+    reply('a1', 'p1', 2, 'msg_1', call('t1', 'Bash', { command: 'echo one' }), { stop: 'tool_use' }),
+    hook('h1', 'a1', 3, { type: 'hook_non_blocking_error', hookName: 'PreToolUse:Bash', toolUseID: 't1', hookEvent: 'PreToolUse', stderr: 'Failed with non-blocking status code: The rule file is missing.', stdout: '', exitCode: 1 }),
+    hook('h2', 'a1', 3, { type: 'hook_cancelled', hookName: 'PreToolUse:Bash', toolUseID: 't1', hookEvent: 'PreToolUse', timedOut: true, timeoutMs: 3000 }),
+    hook('h3', 'a1', 3, { type: 'hook_success', hookName: 'PreToolUse:Bash', toolUseID: 't1', hookEvent: 'PreToolUse', content: '', stdout: 'ok', stderr: '', exitCode: 0 }),
+    result('r1', 'a1', 4, 't1', 'one'),
+    hook('h4', 'r1', 5, { type: 'hook_blocking_error', hookName: 'PostToolUse:Bash', toolUseID: 't1', hookEvent: 'PostToolUse', blockingError: { blockingError: `[${command}]: The new file has a fault.`, command } }),
+    hook('h5', 'h4', 6, { type: 'hook_stopped_continuation', message: 'The rule ends the Turn here.', hookName: 'PostToolUse:Bash', toolUseID: 't1', hookEvent: 'PostToolUse' }),
+    prompt('p2', 'h5', 7, 'Go on.'),
+    reply('a2', 'p2', 8, 'msg_2', text('Done.'), { stop: 'end_turn' }),
+    message('s1', 'a2', 9, { type: 'system', subtype: 'informational', level: 'warning', content: `UserPromptSubmit operation blocked by hook:\n[${command}]: This Prompt cannot go.\n\nOriginal prompt: Fix the build` }),
+  ]);
+
+  expect(chat.rows.map((row) => (row.kind === 'turn' ? row.work.map((item) => (item.kind === 'hooks' ? item.text : item.kind)) : row.kind === 'hooks' || row.kind === 'notice' ? row.text : row.kind))).toEqual([
+    'A hook says: The start hook says hello.',
+    'prompt',
+    ['tool', 'The hook PreToolUse:Bash failed: The rule file is missing.', 'The hook PreToolUse:Bash took too long, so Claude Code went on without it.', 'A hook told Claude: The new file has a fault.'],
+    'A hook ended this Turn: The rule ends the Turn here.',
+    'prompt',
+    [],
+    'A hook stopped this Prompt: This Prompt cannot go.\n\nFix the build',
+  ]);
+});
+
+test('an MCP server that did not connect is a notice under the Turn, with its reason', async () => {
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Go.'),
+    message('d1', 'p1', 1, { type: 'attachment', attachment: { type: 'deferred_tools_delta', addedNames: ['Monitor'], failedMcpServers: [{ name: 'docs', errorCode: 'CONNECT_TIMEOUT', error: 'Request timed out' }, { name: 'charts', errorCode: 'CONNECT_TIMEOUT', error: 'MCP server [redacted] connection timed out after 30000ms' }] } }),
+    reply('a1', 'd1', 2, 'msg_1', text('Done.'), { stop: 'end_turn' }),
+    prompt('p2', 'a1', 3, 'Go on.'),
+    message('d2', 'p2', 4, { type: 'attachment', attachment: { type: 'deferred_tools_delta', addedNames: ['WebFetch'], failedMcpServers: [] } }),
+    reply('a2', 'd2', 5, 'msg_2', text('Done.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows.map((row) => (row.kind === 'notice' ? row.text : row.kind))).toEqual(['prompt', 'turn', 'The MCP server docs did not connect: Request timed out.\nThe MCP server charts did not connect: Connection timed out after 30000ms.\nType /mcp to connect it again.', 'prompt', 'turn']);
 });
 
 test('a child Session shows where it started: in the Work line during a Turn, or as a row between the Turns', async () => {
@@ -1071,6 +1387,22 @@ test('the messages that a rewind left are a side path row at the point where the
   expect(chat.targets.get('a2')).toEqual({ row: 'side-p2', open: true, folds: [], mark: 'turn-p2' });
 });
 
+test('a side path stands at the point where it leaves the chat, also when it leaves at a line that shows nothing', async () => {
+  const snapshot = (uuid: string, parentUuid: string, second: number): Line => message(uuid, parentUuid, second, { type: 'attachment', attachment: { type: 'prompt_snapshot' } });
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Start.'),
+    reply('a1', 'p1', 1, 'msg_1', text('Started.'), { stop: 'end_turn' }),
+    duration('d1', 'a1', 2, 1000),
+    snapshot('s1', 'd1', 2),
+    prompt('p2', 's1', 10, 'Try the first idea.'),
+    reply('a2', 'p2', 11, 'msg_2', text('The first idea.'), { stop: 'end_turn' }),
+    prompt('p3', 's1', 60, 'Try the second idea.'),
+    reply('a3', 'p3', 61, 'msg_3', text('The second idea.'), { stop: 'end_turn' }),
+  ]);
+
+  expect(chat.rows.map((row) => row.id)).toEqual(['p1', 'turn-p1', 'side-p2', 'p3', 'turn-p3']);
+});
+
 test('the older transcript of an app rewind shows as a side path of its Session', async () => {
   const older = path.join(tmp, 'c4a7e000-0000-4000-8000-000000000009.jsonl');
   fs.writeFileSync(older, [prompt('o1', null, 0, 'The old start.'), reply('o2', 'o1', 1, 'msg_o', text('The old reply.'), { stop: 'end_turn' })].map((line) => `${JSON.stringify(line)}\n`).join(''));
@@ -1098,6 +1430,28 @@ test('a Turn that changed files holds the counts of its Turn diff, and a Turn wi
 
   const turns = chat.rows.filter((row) => row.kind === 'turn');
   expect(turns.map((row) => (row.kind === 'turn' ? row.changes : null))).toEqual([{ files: 1, added: 2, removed: 1 }, undefined]);
+});
+
+test('a Turn that took a Prompt in its middle holds the counts of its Turn diff at its end, with the ID of that diff', async () => {
+  const edit = (uuid: string, parentUuid: string, second: number, toolUseId: string): Line => ({
+    ...result(uuid, parentUuid, second, toolUseId, 'ok'),
+    toolUseResult: { filePath: `C:\\work\\demo\\${toolUseId}.ts`, oldString: 'b', newString: 'B', originalFile: 'a\nb\n', replaceAll: false, structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [' a', '-b', '+B'] }], userModified: false },
+  });
+  const chat = await chatOfLines([
+    prompt('p1', null, 0, 'Edit it.'),
+    reply('a1', 'p1', 1, 'msg_1', call('t1', 'Edit'), { stop: 'tool_use' }),
+    edit('r1', 'a1', 2, 't1'),
+    message('q1', 'r1', 3, { type: 'attachment', attachment: { type: 'queued_command', prompt: 'Edit the tests too.', commandMode: 'prompt', origin: { kind: 'human' } } }),
+    reply('a2', 'q1', 4, 'msg_2', call('t2', 'Edit'), { stop: 'tool_use' }),
+    edit('r2', 'a2', 5, 't2'),
+    reply('a3', 'r2', 6, 'msg_3', text('Done.'), { stop: 'end_turn' }),
+  ]);
+
+  const turns = chat.rows.flatMap((row) => (row.kind === 'turn' ? [{ id: row.id, changes: row.changes, diff: row.diff }] : []));
+  expect(turns).toEqual([
+    { id: 'turn-p1', changes: undefined, diff: undefined },
+    { id: 'turn-q1', changes: { files: 2, added: 2, removed: 2 }, diff: 'p1' },
+  ]);
 });
 
 const fixtureFolder = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'transcripts');
@@ -1131,7 +1485,7 @@ test('the rows built as a transcript and its Subagent files grow equal a full bu
         const model = await cache.read(file);
         const live = step < steps - 1;
         const children = step % 2 === 0 ? [] : [{ sessionId: 'c4a7e000-0000-4000-8000-0000000000c1', name: 'A child', created: Date.parse(at(step)) }];
-        expect(build(model, children, live), `${source} in ${count} pieces, step ${step}`).toStrictEqual(chatOf(model, children, live));
+        expect(atOnce(build(model, children, live)), `${source} in ${count} pieces, step ${step}`).toStrictEqual(chatOf(model, children, live));
       }
     }
   }
@@ -1171,7 +1525,7 @@ test('rows built line by line equal a full build when a finished Turn changes la
   for (const [step, [target, line]] of steps.entries()) {
     fs.appendFileSync(target, `${JSON.stringify(line)}\n`);
     const model = await cache.read(file);
-    expect(build(model), `step ${step}`).toStrictEqual(chatOf(model));
+    expect(atOnce(build(model)), `step ${step}`).toStrictEqual(chatOf(model));
   }
 });
 
@@ -1182,11 +1536,11 @@ test('a line added to the open Turn of a long Session reuses the rows of all fin
   fs.writeFileSync(file, lines.slice(0, cut).map((line) => `${JSON.stringify(line)}\n`).join(''));
   const cache = createSessionCache();
   const build = chatBuilder();
-  const before = build(await cache.read(file));
+  const before = atOnce(build(await cache.read(file)));
   for (const line of lines.slice(cut)) {
     fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
     const model = await cache.read(file);
-    const after = build(model);
+    const after = atOnce(build(model));
     const rebuilt = after.rows.filter((row) => !before.rows.includes(row));
     expect(after).toStrictEqual(chatOf(model));
     expect(rebuilt.map((row) => row.id)).toEqual(['L299-p', 'turn-L299-p']);

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { ago, defineUi, formSpans, fullTime, markParts, parseQuery, type ListSort, type PageProps, type PeerAnswer } from '@harness/extension-api';
+import { ago, defineUi, formSpans, fullTime, markParts, parseQuery, peerWaitMs, type ListSort, type PageProps, type PeerAnswer } from '@harness/extension-api';
 import { mergePrompts, ownRow, peerRow, type PlacedRow, type Source } from './merge.ts';
 import { defaultFilters, defaultSort, PageState, sessionLabel, shared, shows, type Filters, type Group, type ListAnswer, type Row } from './shared.ts';
 
 export const pageSize = 100;
 
 export const rowHeight = 76;
+
+export const phoneRowHeight = 82;
 
 export const groupHeight = 28;
 
@@ -59,9 +61,13 @@ export function previewFrom(text: string, terms: readonly string[]): number {
 
 export const isLong = (text: string): boolean => text.length > 200 || text.split('\n').length > 2;
 
-export function layout(total: number, groups: ReadonlyMap<number, Group>, extra: ReadonlyMap<number, number>): Float64Array {
+const previewLength = 1200;
+
+export const previewOf = (text: string, from: number): string => text.slice(from, from + previewLength).replace(/\s+/g, ' ').trim();
+
+export function layout(total: number, groups: ReadonlyMap<number, Group>, extra: ReadonlyMap<number, number>, size = rowHeight): Float64Array {
   const tops = new Float64Array(total + 1);
-  for (let index = 0; index < total; index++) tops[index + 1] = (tops[index] ?? 0) + rowHeight + (groups.has(index) ? groupHeight : 0) + (extra.get(index) ?? 0);
+  for (let index = 0; index < total; index++) tops[index + 1] = (tops[index] ?? 0) + size + (groups.has(index) ? groupHeight : 0) + (extra.get(index) ?? 0);
   return tops;
 }
 
@@ -105,6 +111,10 @@ function useThrottled<T>(value: T, ms: number): T {
 
 type Meta = Omit<ListAnswer, 'rows' | 'from'>;
 
+const amount = (count: number, name: string): string => `${count.toLocaleString('en-US')} ${name}${count === 1 ? '' : 's'}`;
+
+const countWords = ({ sent, drafts }: Meta, show: Filters['show']): string => [...(show === 'drafts' ? [] : [amount(sent, 'Prompt')]), ...(show === 'sent' ? [] : [amount(drafts, 'Draft')])].join(' · ');
+
 const longestPart = 500;
 
 export default defineUi(shared, (api) => {
@@ -116,56 +126,50 @@ export default defineUi(shared, (api) => {
 
   const useRow = (row: PlacedRow): void => api.openNewSessionPage({ ...(row.folder === null ? {} : { folder: row.folder }), text: row.text, newTab: true });
 
-  function Actions({ row }: { row: PlacedRow }) {
+  const useWords = (row: PlacedRow): string => (row.folder === null ? 'Open a new Tab with this text as its Draft' : `Open a new Tab with this text as its Draft, in ${row.folder}`);
+
+  function useCopy(row: PlacedRow): { copied: boolean; copy(): void } {
     const [copied, setCopied] = useState(false);
     useEffect(() => {
       if (!copied) return;
       const timer = setTimeout(() => setCopied(false), 1500);
       return () => clearTimeout(timer);
     }, [copied]);
-    const open = (event: MouseEvent, newTab: boolean): void => {
-      event.stopPropagation();
-      openRow(row, newTab);
+    return {
+      copied,
+      copy: () => {
+        api.copy(row.text);
+        setCopied(true);
+      },
     };
+  }
+
+  function Actions({ row, long, open, onToggle, onOpen }: { row: PlacedRow; long: boolean; open: boolean; onToggle(): void; onOpen(newTab: boolean): void }) {
+    const { copied, copy } = useCopy(row);
+    const look = 'btn btn-secondary h-6 bg-raised px-2 text-sm';
     return (
-      <span className="flex flex-none items-center gap-0.5">
-        <button
-          type="button"
-          title="Copy the text"
-          className="btn btn-plain h-6 w-[52px] px-1.5 text-[11.5px]"
-          onClick={(event) => {
-            event.stopPropagation();
-            api.copy(row.text);
-            setCopied(true);
-          }}
-        >
+      <span onClick={(event) => event.stopPropagation()} className="prompt-actions">
+        {long && (
+          <button type="button" aria-expanded={open} onClick={onToggle} className={look}>
+            {open ? 'Less' : 'More'}
+          </button>
+        )}
+        <button type="button" title="Copy the text" onClick={copy} className={`${look} min-w-14`}>
           {copied ? 'Copied' : 'Copy'}
         </button>
-        <button
-          type="button"
-          title={row.folder === null ? 'Open a new Tab with this text as its Draft' : `Open a new Tab with this text as its Draft, in ${row.folder}`}
-          className="btn btn-plain h-6 px-1.5 text-[11.5px]"
-          onClick={(event) => {
-            event.stopPropagation();
-            useRow(row);
-          }}
-        >
-          Use
+        <button type="button" title={useWords(row)} onClick={() => useRow(row)} className={look}>
+          Use again
         </button>
-        {row.sessionId === null ? (
-          <span aria-hidden="true" className="btn btn-plain invisible h-6 px-1.5 text-[11.5px]">
-            Open
-          </span>
-        ) : (
+        {row.sessionId !== null && (
           <button
             type="button"
             disabled={!row.listed}
             title={!row.listed ? 'The Session list does not hold this Session' : row.place === 'sent' ? 'Open the Session at this Prompt. Ctrl+click: in a new Tab.' : 'Open the Session. Ctrl+click: in a new Tab.'}
-            className="btn btn-plain h-6 px-1.5 text-[11.5px]"
-            onClick={(event) => open(event, event.ctrlKey)}
+            className={look}
+            onClick={(event) => onOpen(event.ctrlKey)}
             onMouseDown={(event) => event.button === 1 && event.preventDefault()}
             onAuxClick={(event) => {
-              if (event.button === 1) open(event, true);
+              if (event.button === 1) onOpen(true);
             }}
           >
             Open
@@ -175,13 +179,74 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function PromptRow({ row, index, total, top, group, open, active, terms, now, onPick, onToggle, onMeasure }: { row: PlacedRow; index: number; total: number; top: number; group: Group | undefined; open: boolean; active: boolean; terms: readonly string[]; now: number; onPick(): void; onToggle(): void; onMeasure(key: string, height: number | null): void }) {
-    const sent = row.place === 'sent';
+  function Facts({ row, titled = false }: { row: PlacedRow; titled?: boolean }) {
     const where = row.place === 'sent' ? null : whereNames[row.place];
+    return (
+      <>
+        {row.device !== null && <api.DeviceIcon device={row.device} />}
+        {where !== null && (
+          <>
+            {!titled && <span className="flair flair-harness flex-none">Draft</span>}
+            <span className="flex-none text-faint" title={where.hint}>
+              {where.text} ·
+            </span>
+          </>
+        )}
+        <span data-testid="prompt-project" className="max-w-[45%] flex-none truncate" title={row.project?.path}>
+          {row.project?.name ?? 'No Project'}
+        </span>
+        <span className="flex-none text-faint">·</span>
+        <span data-testid="prompt-session" className="min-w-0 truncate" title={row.listed || row.sessionId === null ? undefined : 'The transcript of this Session is gone'}>
+          {sessionLabel(row)}
+        </span>
+        {row.first && <span className="flex-none text-faint">· first Prompt</span>}
+      </>
+    );
+  }
+
+  function PromptSheet({ row, onOpen, onClose }: { row: PlacedRow; onOpen(newTab: boolean): void; onClose(): void }) {
+    const { copied, copy } = useCopy(row);
+    return (
+      <api.Sheet
+        label="Prompt"
+        title={row.place === 'sent' ? 'Prompt' : 'Draft'}
+        onClose={onClose}
+        footer={
+          <>
+            <button type="button" onClick={copy} className="btn btn-secondary">
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+            {row.sessionId !== null && row.listed && (
+              <button type="button" onClick={() => (onClose(), onOpen(false))} className="btn btn-secondary">
+                Open
+              </button>
+            )}
+            <button type="button" onClick={() => (onClose(), useRow(row))} className="btn btn-primary">
+              Use again
+            </button>
+          </>
+        }
+      >
+        <div className="sheet-content">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm text-muted">
+            <Facts row={row} titled />
+          </div>
+          {row.time !== null && <p className="mb-2 text-sm text-faint">{fullTime(row.time)}</p>}
+          {row.sessionId !== null && !row.listed && <p className="mb-2 text-sm text-faint">The transcript of this Session is gone, so it cannot open.</p>}
+          <p data-testid="prompt-sheet-text" className="break-words whitespace-pre-wrap select-text">
+            {row.text}
+          </p>
+        </div>
+      </api.Sheet>
+    );
+  }
+
+  function PromptRow({ row, index, total, top, size, group, open, active, terms, now, onPick, onToggle, onOpen, onMeasure }: { row: PlacedRow; index: number; total: number; top: number; size: number; group: Group | undefined; open: boolean; active: boolean; terms: readonly string[]; now: number; onPick(): void; onToggle(): void; onOpen(newTab: boolean): void; onMeasure(key: string, height: number | null): void }) {
+    const phone = api.usePhone();
     const measure = useCallback(
       (element: HTMLDivElement | null) => {
         if (element === null || !open) return;
-        const report = (): void => onMeasure(row.key, element.getBoundingClientRect().height);
+        const report = (): void => onMeasure(row.key, element.offsetHeight);
         report();
         if (typeof ResizeObserver === 'undefined') return;
         const observer = new ResizeObserver(report);
@@ -204,82 +269,61 @@ export default defineUi(shared, (api) => {
       observer.observe(element);
       return () => observer.disconnect();
     }, [open, row.text]);
-    const long = open || cut || from > 0;
+    const long = open || cut || from > 0 || isLong(row.text);
     return (
       <div role="listitem" aria-posinset={index + 1} aria-setsize={total} aria-current={active || undefined} data-testid="prompt-row" data-key={row.key} data-place={row.place} style={{ top }} className="absolute inset-x-0">
         {group !== undefined && (
-          <div data-testid="prompt-group" style={{ height: groupHeight }} className="flex items-end gap-2 px-2 pb-1 font-mono text-[11px] text-faint">
+          <div data-testid="prompt-group" style={{ height: groupHeight }} className="flex items-end gap-2 px-3 pb-1 text-sm text-faint">
             <span className="truncate text-muted">{group.label}</span>
-            <span className="flex-none">{group.count}</span>
+            <span className="flex-none tabular-nums">{group.count}</span>
           </div>
         )}
         <div
           ref={measure}
-          style={open ? undefined : { height: rowHeight }}
+          style={open ? undefined : { height: size }}
           onClick={() => {
             onPick();
-            if (long && !open && window.getSelection()?.isCollapsed !== false) onToggle();
+            if ((phone || long) && !open && window.getSelection()?.isCollapsed !== false) onToggle();
           }}
           onContextMenu={(event) => {
-            if (row.sessionId === null || !row.listed) return;
             event.preventDefault();
-            api.openSessionMenu(row.sessionId, { x: event.clientX, y: event.clientY }, { device: row.device });
+            const at = { x: event.clientX, y: event.clientY };
+            if (row.sessionId !== null && row.listed) api.openSessionMenu(row.sessionId, at, { device: row.device });
+            else
+              api.openMenu({
+                label: 'Prompt menu',
+                at,
+                groups: [
+                  [
+                    { id: 'copy', label: 'Copy', run: () => api.copy(row.text) },
+                    { id: 'again', label: 'Use again', run: () => useRow(row) },
+                  ],
+                ],
+              });
           }}
-          className={`flex cursor-default flex-col gap-1 border-b border-line px-2 py-2 ${active ? 'bg-hover shadow-[inset_2px_0_0_var(--acc)]' : 'hover:bg-hover'} ${open ? '' : 'overflow-hidden'}`}
+          data-open={open || undefined}
+          className="prompt-row"
         >
-          <div className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px]">
-            {row.device !== null && <api.DeviceIcon device={row.device} />}
-            <span className={`flair ${sent ? '' : 'flair-harness'}`}>{sent ? 'Sent' : 'Draft'}</span>
-            {row.first && (
-              <span className="flair" title="The first Prompt of its Session">
-                First
-              </span>
-            )}
-            {where !== null && (
-              <span className="flex-none text-[11.5px] text-faint" title={where.hint}>
-                {where.text}
-              </span>
-            )}
-            <span data-testid="prompt-project" className="min-w-0 flex-none truncate text-muted" title={row.project?.path}>
-              {row.project?.name ?? 'No Project'}
-            </span>
-            <span className="flex-none text-faint">·</span>
-            <span data-testid="prompt-session" className="min-w-0 truncate" title={row.listed || row.sessionId === null ? undefined : 'The Session list does not hold this Session'}>
-              {sessionLabel(row)}
-            </span>
-            <span className="ml-auto flex-none font-mono text-[11px] text-faint" title={row.time === null ? 'No time is known' : fullTime(row.time)}>
+          <div className="flex min-w-0 items-baseline gap-3">
+            <p ref={textBox} data-testid="prompt-text" className={`prompt-words ${open ? 'cursor-text whitespace-pre-wrap' : 'line-clamp-2'}`}>
+              {from > 0 && '… '}
+              {marked(open ? row.text : previewOf(row.text, from), terms)}
+            </p>
+            <span className="ml-auto flex-none text-sm text-faint tabular-nums" title={row.time === null ? 'No time is known' : fullTime(row.time)}>
               {row.time === null ? '–' : ago(row.time, now)}
             </span>
-            {long ? (
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggle();
-                }}
-                className="btn btn-plain h-6 w-[44px] px-1.5 text-[11.5px]"
-              >
-                {open ? 'Less' : 'More'}
-              </button>
-            ) : (
-              <span aria-hidden="true" className="w-[44px] flex-none" />
-            )}
-            <Actions row={row} />
           </div>
-          <p ref={textBox} data-testid="prompt-text" className={`cursor-text text-[12.5px] leading-[18px] break-words whitespace-pre-wrap ${open ? '' : 'line-clamp-2'}`}>
-            {from > 0 && '… '}
-            {marked(row.text.slice(from), terms)}
-          </p>
+          <div className="flex min-w-0 items-center gap-1.5 text-sm text-muted">
+            <Facts row={row} />
+          </div>
+          {!phone && <Actions row={row} long={long} open={open} onToggle={onToggle} onOpen={onOpen} />}
         </div>
       </div>
     );
   }
 
-  function Placeholder({ top, group }: { top: number; group: Group | undefined }) {
-    return (
-      <div data-testid="prompt-placeholder" aria-hidden="true" style={{ top, height: rowHeight + (group === undefined ? 0 : groupHeight) }} className="absolute inset-x-0 border-b border-line" />
-    );
+  function Placeholder({ top, size, group }: { top: number; size: number; group: Group | undefined }) {
+    return <div data-testid="prompt-placeholder" aria-hidden="true" style={{ top, height: size + (group === undefined ? 0 : groupHeight) }} className="absolute inset-x-0 border-b border-line" />;
   }
 
   function PromptsPage({ state, setState }: PageProps) {
@@ -287,6 +331,9 @@ export default defineUi(shared, (api) => {
     const page: PageState = parsed.success ? parsed.data : { ...defaultFilters, scroll: 0 };
     const latest = useRef(page);
     latest.current = page;
+    const phone = api.usePhone();
+    const size = phone ? phoneRowHeight : rowHeight;
+    const [sheet, setSheet] = useState<PlacedRow | null>(null);
     const sort: ListSort = api.useListSort(listId) ?? defaultSort;
     const [text, setText] = useState(page.text);
     const searchBox = api.useSearchBox();
@@ -329,7 +376,7 @@ export default defineUi(shared, (api) => {
     useEffect(() => {
       const opener = (): void => filterBox.current?.focus();
       openers.add(opener);
-      if (document.activeElement?.closest('input, textarea, [contenteditable="true"]') == null) filterBox.current?.focus({ preventScroll: true });
+      if (!phone && document.activeElement?.closest('input, textarea, [contenteditable="true"]') == null) filterBox.current?.focus({ preventScroll: true });
       return () => void openers.delete(opener);
     }, []);
 
@@ -379,7 +426,7 @@ export default defineUi(shared, (api) => {
 
     const topRow = (): { key: string; at: number } | null => {
       const element = scroller.current;
-      if (element === null || element.scrollTop < rowHeight) return null;
+      if (element === null || element.scrollTop < size) return null;
       const index = rowAt(topsNow.current, element.scrollTop);
       const row = pages.current.get(Math.floor(index / pageSize))?.[index % pageSize];
       return row === undefined ? null : { key: row.key, at: element.scrollTop - (topsNow.current[index] ?? 0) };
@@ -394,6 +441,15 @@ export default defineUi(shared, (api) => {
       setMeta({ ...rest, version: ++reads.current });
       setLoaded((count) => count + 1);
       setNow(Date.now());
+    };
+
+    const waits = useRef<{ places: Set<string>; over: boolean }>({ places: new Set(), over: false });
+    const silent = useRef(new Set<string>());
+    const arrived = (place: string): void => {
+      const { places, over } = waits.current;
+      places.delete(place);
+      silent.current.delete(place);
+      if (places.size === 0 || (over && !places.has(''))) publish();
     };
 
     const readPart = (device: string | null, from: number, count: number, mine: number): void => {
@@ -413,7 +469,7 @@ export default defineUi(shared, (api) => {
           const known = sources.current.get(place);
           if (!fresh && known?.version !== rest.version) return setRefresh((times) => times + 1);
           sources.current.set(place, { ...rest, device, total: rows.length === 0 ? (fresh ? 0 : (known?.rows.length ?? 0)) : rest.total, projects: rest.projects.map((project) => ({ ...project, ...(project.path === '' ? {} : { path: homeOf(project).path, name: homeOf(project).name }) })), rows: fresh ? placed : [...(known?.rows ?? []), ...placed] });
-          publish();
+          arrived(place);
         },
         (error: unknown) => {
           if (mine !== run.current) return;
@@ -422,10 +478,22 @@ export default defineUi(shared, (api) => {
           const text = error instanceof Error ? error.message : String(error);
           if (device === null) setProblem(`The Prompts could not be read: ${text}`);
           else failed.current.set(place, text);
-          publish();
+          arrived(place);
         },
       );
     };
+
+    const wanted = useRef(page.row ?? null);
+    useLayoutEffect(() => {
+      if (wanted.current === null) return;
+      for (const [number, rows] of pages.current) {
+        const at = rows.findIndex((row) => row.key === wanted.current);
+        if (at < 0) continue;
+        wanted.current = null;
+        setActive(number * pageSize + at);
+        return;
+      }
+    }, [loaded]);
 
     const viewKey = useRef(key);
     useEffect(() => {
@@ -435,13 +503,23 @@ export default defineUi(shared, (api) => {
       setProblem(null);
       setStale(false);
       if (viewKey.current !== key) {
+        wanted.current = null;
         setActive(0);
         if (scroller.current !== null) scroller.current.scrollTop = 0;
       }
       for (const place of sources.current.keys()) if (viewKey.current !== key || (place !== '' && !peers.includes(place))) sources.current.delete(place);
       viewKey.current = key;
-      if (joined) for (const device of [null, ...peers]) readPart(device, 0, pageSize, mine);
-      else fetchPage(0, mine, true);
+      if (!joined) return fetchPage(0, mine, true);
+      waits.current = { places: new Set(['', ...peers.filter((peer) => !silent.current.has(peer))]), over: false };
+      for (const device of [null, ...peers]) readPart(device, 0, pageSize, mine);
+      const timer = setTimeout(() => {
+        const { places } = waits.current;
+        if (places.size === 0) return;
+        waits.current.over = true;
+        for (const place of places) if (place !== '') silent.current.add(place);
+        if (!places.has('')) publish();
+      }, peerWaitMs);
+      return () => clearTimeout(timer);
     }, [key, online, refresh]);
 
     useEffect(() => {
@@ -456,7 +534,7 @@ export default defineUi(shared, (api) => {
       const first = seenChanges.current === undefined;
       seenChanges.current = changes;
       if (first) return;
-      if ((scroller.current?.scrollTop ?? 0) < rowHeight) setRefresh((count) => count + 1);
+      if ((scroller.current?.scrollTop ?? 0) < size) setRefresh((count) => count + 1);
       else setStale(true);
     }, [changes]);
 
@@ -472,7 +550,7 @@ export default defineUi(shared, (api) => {
         if ((before !== undefined && before !== value) || failed.current.has(device)) moved = true;
       }
       if (!moved) return;
-      if ((scroller.current?.scrollTop ?? 0) < rowHeight) setRefresh((count) => count + 1);
+      if ((scroller.current?.scrollTop ?? 0) < size) setRefresh((count) => count + 1);
       else setStale(true);
     }, [peerChanges]);
     const answers = pcs.map((peer): PeerAnswer<unknown> => {
@@ -490,12 +568,12 @@ export default defineUi(shared, (api) => {
       if (open.size === 0) return found;
       for (const [number, rows] of pages.current) {
         rows.forEach((row, offset) => {
-          if (open.has(row.key)) found.set(number * pageSize + offset, Math.max(0, (measured.get(row.key) ?? rowHeight) - rowHeight));
+          if (open.has(row.key)) found.set(number * pageSize + offset, Math.max(0, (measured.get(row.key) ?? size) - size));
         });
       }
       return found;
-    }, [open, measured, loaded]);
-    const tops = useMemo(() => layout(total, groups, extra), [total, groups, extra]);
+    }, [open, measured, loaded, size]);
+    const tops = useMemo(() => layout(total, groups, extra, size), [total, groups, extra, size]);
     topsNow.current = tops;
     const height = view.height > 0 ? view.height : fallbackHeight;
     const first = total === 0 ? 0 : Math.max(0, rowAt(tops, view.top) - overscan);
@@ -551,6 +629,14 @@ export default defineUi(shared, (api) => {
       });
     }, []);
 
+    const scrolled = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    useEffect(() => () => clearTimeout(scrolled.current), []);
+
+    const openAt = (row: PlacedRow, newTab: boolean): void => {
+      change({ row: row.key, scroll: scroller.current?.scrollTop ?? 0 });
+      openRow(row, newTab);
+    };
+
     const toggle = (rowKey: string): void => {
       const now = latest.current.open ?? [];
       change({ open: now.includes(rowKey) ? now.filter((item) => item !== rowKey) : [...now, rowKey] });
@@ -569,26 +655,20 @@ export default defineUi(shared, (api) => {
 
     const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
       const target = event.target as HTMLElement;
-      if (event.altKey || event.shiftKey || event.metaKey || (target !== filterBox.current && target.closest('button, input, [role="menu"], [role="listbox"]') !== null)) return;
+      if (phone || event.altKey || event.shiftKey || event.metaKey || (target !== filterBox.current && target.closest('input, [role="menu"], [role="listbox"]') !== null)) return;
       if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !event.ctrlKey) {
         event.preventDefault();
         move(active + (event.key === 'ArrowDown' ? 1 : -1));
-      } else if (event.key === 'Enter') {
+      } else if (event.key === 'Enter' && target.closest('button') === null) {
         const row = pages.current.get(Math.floor(active / pageSize))?.[active % pageSize];
         if (row === undefined || text !== page.text) return;
         event.preventDefault();
-        if (row.sessionId !== null && row.listed) openRow(row, event.ctrlKey);
+        if (row.sessionId !== null && row.listed) openAt(row, event.ctrlKey);
         else useRow(row);
       }
     };
 
     const pick = (next: Partial<PageState>): void => change({ ...next, scroll: 0 });
-
-    const filterChip = (label: string, title: string, on: boolean, set: (on: boolean) => void) => (
-      <api.Checkbox checked={on} onChange={set} title={title} className={`chip ${on ? 'bg-raised text-text' : 'text-faint'}`}>
-        {label}
-      </api.Checkbox>
-    );
 
     const narrowed = page.show !== 'all' || page.first || page.noProjects || page.offProjects.length > 0 || page.text.trim() !== '';
     const shown: ReactNode[] = [];
@@ -596,13 +676,27 @@ export default defineUi(shared, (api) => {
       const row = pages.current.get(Math.floor(index / pageSize))?.[index % pageSize];
       const top = tops[index] ?? 0;
       const group = groups.get(index);
-      if (row === undefined) shown.push(<Placeholder key={`wait ${index}`} top={top} group={group} />);
-      else shown.push(<PromptRow key={row.key} row={row} index={index} total={total} top={top} group={group} open={open.has(row.key)} active={index === active} terms={terms} now={now} onPick={() => setActive(index)} onToggle={() => toggle(row.key)} onMeasure={onMeasure} />);
+      if (row === undefined) shown.push(<Placeholder key={`wait ${index}`} top={top} size={size} group={group} />);
+      else shown.push(<PromptRow key={row.key} row={row} index={index} total={total} top={top} size={size} group={group} open={!phone && open.has(row.key)} active={!phone && index === active} terms={terms} now={now} onPick={() => setActive(index)} onToggle={() => (phone ? setSheet(row) : toggle(row.key))} onOpen={(newTab) => openAt(row, newTab)} onMeasure={onMeasure} />);
     }
 
-    return (
-      <div onKeyDown={onKeyDown} className="flex min-h-0 flex-1 flex-col gap-3 p-6">
-        <h1 className="text-xl">Prompts</h1>
+    const sortList = { list: listId, own: defaultSort, columns: sortColumns };
+    const sortEntries = api.useSortEntries(sortList);
+    const projectFilter = <api.ProjectFilter projects={meta?.projects ?? []} off={page.offProjects} none={page.noProjects} onChange={(off, none) => pick({ offProjects: off, noProjects: none })} />;
+    const placesOff = page.noProjects || page.offProjects.length > 0;
+    const filterGroups = [
+      {
+        items: [
+          { id: 'first', label: 'First Prompts only', hint: 'Only the first Prompt of each Session', on: page.first, set: (on: boolean) => pick({ first: on }) },
+          { id: 'commands', label: 'Bare commands', hint: 'Also slash commands with no text after them, such as /clear', on: page.commands, set: (on: boolean) => pick({ commands: on }) },
+        ],
+      },
+    ];
+    const changed = (page.first ? 1 : 0) + (page.commands ? 1 : 0);
+    const counts = meta === null ? '' : countWords(meta, page.show);
+    const field = (
+      <label className="page-find">
+        <api.Icon name="search" />
         <input
           ref={(element) => {
             filterBox.current = element;
@@ -610,47 +704,77 @@ export default defineUi(shared, (api) => {
           }}
           type="search"
           aria-label="Filter box"
-          placeholder={'Filter: word "exact phrase" -without'}
+          placeholder={phone ? 'Filter the Prompts' : 'Filter: word "exact phrase" -without'}
           value={text}
+          data-own-keys={phone || undefined}
+          enterKeyHint="search"
+          onKeyDown={(event) => phone && event.key === 'Enter' && event.currentTarget.blur()}
           onChange={(event) => setText(event.target.value)}
-          className="field"
         />
-        <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-1.5">
-          <div role="group" aria-label="Show" className="flex h-7 flex-none overflow-hidden rounded-[3px] border border-line2">
-            {shows.map((show) => (
-              <button key={show} type="button" aria-pressed={page.show === show} onClick={() => pick({ show })} className={`flex-none px-2.5 text-xs whitespace-nowrap ${page.show === show ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-muted hover:text-text'}`}>
-                {showNames[show]}
-              </button>
-            ))}
-          </div>
-          {filterChip('First Prompts only', 'Show only the first Prompt of each Session', page.first, (on) => pick({ first: on }))}
-          {filterChip('Bare commands', 'Show the slash commands with no text after them, such as /clear', page.commands, (on) => pick({ commands: on }))}
-          <api.ProjectFilter projects={meta?.projects ?? []} off={page.offProjects} none={page.noProjects} onChange={(off, none) => pick({ offProjects: off, noProjects: none })} />
-          <api.SortMenu list={listId} own={defaultSort} columns={sortColumns} />
-        </div>
-        <div className="flex items-start gap-3">
-          <div data-testid="count-line" className="min-h-5 min-w-0 flex-1 font-mono text-[11px] leading-5 text-faint">
-            {meta === null ? '' : `${meta.sent.toLocaleString('en-US')} ${meta.sent === 1 ? 'Prompt' : 'Prompts'} · ${meta.drafts.toLocaleString('en-US')} ${meta.drafts === 1 ? 'Draft' : 'Drafts'}`}
-          </div>
-          {stale && (
-            <button type="button" data-testid="changed-bar" onClick={() => setRefresh((count) => count + 1)} className="btn btn-secondary -my-1 h-7 flex-none">
-              The list changed · refresh
-            </button>
-          )}
-        </div>
+      </label>
+    );
+    const refreshButton = stale && (
+      <button type="button" data-testid="changed-bar" onClick={() => setRefresh((count) => count + 1)} className="btn btn-secondary h-7 flex-none">
+        The list changed · refresh
+      </button>
+    );
+
+    return (
+      <div onKeyDown={onKeyDown} className="page-frame">
+        {phone ? (
+          <>
+            <api.PhoneTitle title="Prompts" sub={counts || '\u00a0'} />
+            <api.PhoneMenu items={[[{ id: 'sort', label: 'Sort', groups: sortEntries }]]} />
+            <div className="page-tools">
+              {field}
+              <api.FilterMenu groups={filterGroups} count={changed + (placesOff ? 1 : 0)} onReset={() => pick({ first: false, commands: false, offProjects: [], noProjects: false })} className="filter-icon">
+                <div className="sheet-setting">Projects {projectFilter}</div>
+              </api.FilterMenu>
+            </div>
+            <div className="page-tools page-chips">
+              <div role="group" aria-label="Show" className="flex flex-none gap-2">
+                {shows.map((show) => (
+                  <button key={show} type="button" aria-pressed={page.show === show} onClick={() => pick({ show })} className="chip">
+                    {showNames[show]}
+                  </button>
+                ))}
+              </div>
+              {refreshButton}
+            </div>
+          </>
+        ) : (
+          <>
+            <header className="page-head">
+              <h1 className="text-xl">Prompts</h1>
+            </header>
+            <div className="flex flex-none">{field}</div>
+            <div role="group" aria-label="Filters" className="flex h-7 flex-none items-center gap-2">
+              <api.Segments label="Show" value={page.show} options={shows.map((show) => ({ value: show, label: showNames[show] }))} onChange={(show) => pick({ show })} />
+              {projectFilter}
+              <api.FilterMenu groups={filterGroups} count={changed} onReset={() => pick({ first: false, commands: false })} />
+            </div>
+            <div className="page-count">
+              <div data-testid="count-line" className="min-w-0 flex-1 truncate text-sm text-muted tabular-nums">
+                {counts}
+              </div>
+              {refreshButton}
+              <api.SortMenu {...sortList} />
+            </div>
+          </>
+        )}
         {problem !== null && (
-          <p role="alert" className="text-red">
+          <p role="alert" className="flex-none px-3 text-red">
             {problem}
           </p>
         )}
-        <api.DeviceLines answers={answers} missing="Prompts" />
+        <api.DeviceLines answers={answers} missing="Prompts" className={phone ? 'px-3 pt-1 pb-2' : ''} />
         {meta === null || (total === 0 && answers.some((answer) => answer.state === 'asking')) ? (
-          problem === null && <api.Wait text="Reading the Prompts…" />
+          problem === null && <api.Wait text="Reading the Prompts…" className="px-3" />
         ) : total === 0 ? (
           <div data-testid="no-prompts" className="relative grid min-h-40 flex-1 place-items-center overflow-hidden">
-            <api.GlyphWater still ring className="opacity-50" />
-            <div className="water-veil relative flex flex-col items-center gap-3 px-4 py-1 text-muted">
-              <p>{narrowed ? 'No Prompts match' : 'No Prompts'}</p>
+            {!phone && <api.GlyphWater still ring className="opacity-50" />}
+            <div className={`${phone ? '' : 'water-veil'} relative flex flex-col items-center gap-3 px-4 py-1 text-muted`}>
+              <p className="text-center">{narrowed ? 'No Prompt matches the filters.' : 'No Prompts yet. Each Prompt that you send or draft shows here.'}</p>
               {narrowed && (
                 <button
                   type="button"
@@ -658,7 +782,7 @@ export default defineUi(shared, (api) => {
                   onClick={() => {
                     setText('');
                     pick(defaultFilters);
-                    filterBox.current?.focus();
+                    if (!phone) filterBox.current?.focus();
                   }}
                 >
                   Turn all filters off
@@ -674,15 +798,17 @@ export default defineUi(shared, (api) => {
             onScroll={(event) => {
               const element = event.currentTarget;
               setView({ top: element.scrollTop, height: element.clientHeight });
-              change({ scroll: element.scrollTop });
+              clearTimeout(scrolled.current);
+              scrolled.current = setTimeout(() => change({ scroll: element.scrollTop }), 150);
             }}
-            className="min-h-0 flex-1 overflow-y-auto outline-none"
+            className="page-list"
           >
             <div role="list" aria-label="Prompts" style={{ height: tops[total] ?? 0 }} className="relative">
               {shown}
             </div>
           </div>
         )}
+        {sheet !== null && <PromptSheet row={sheet} onOpen={(newTab) => openAt(sheet, newTab)} onClose={() => setSheet(null)} />}
       </div>
     );
   }

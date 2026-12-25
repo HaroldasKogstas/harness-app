@@ -66,3 +66,12 @@ export function ticksOf(count: number, width: number, labelWidth: number, per: P
   }
   return ticks;
 }
+
+export function scaleOf(highest: number, whole = false, most = 5): number[] {
+  if (!(highest > 0)) return [];
+  const rough = highest / most;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const nice = ([1, 2, 5, 10].find((step) => step * power >= rough * (1 - 1e-9)) ?? 10) * power;
+  const step = whole ? Math.max(1, nice) : nice;
+  return Array.from({ length: Math.ceil(highest / step - 1e-9) }, (_, index) => Number(((index + 1) * step).toPrecision(6)));
+}

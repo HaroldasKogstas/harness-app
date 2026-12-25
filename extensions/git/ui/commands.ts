@@ -15,6 +15,14 @@ const activeCode = (name: string): CommandCode | undefined => (codes.get(name) ?
 
 export const commandApplies = (name: string): boolean => activeCode(name) !== undefined;
 
+const dialogKeys = /^(?:rebase-.*|next-change|previous-change|find|copy)$/;
+
+export function keyApplies(name: string): boolean {
+  const dialog = document.activeElement?.closest('[role="dialog"]') ?? null;
+  const reaches = dialog === null || (dialog.matches('[aria-modal="true"]') ? dialogKeys.test(name) : !name.startsWith('commit'));
+  return reaches && commandApplies(name);
+}
+
 export async function runRegistered(name: string, input: CommandInput = {}): Promise<void> {
   await activeCode(name)?.run(input);
 }
@@ -52,6 +60,7 @@ export const s1Commands: readonly GitCommand[] = [
   { name: 'expand', title: 'Open the selected folder', keys: page(['Right']) },
   { name: 'explorer', title: 'Show the Repo folder in Explorer', keys: page(['Ctrl+Alt+O']) },
   { name: 'console', title: 'Console: a Terminal Tab in the Repo folder', keys: page(['Ctrl+Alt+T']) },
+  { name: 'menu', title: 'Open the menu of the selected row', keys: page(['Shift+F10', 'Menu']) },
   { name: 'next-region', title: 'Move the focus to the next region: the Git sidebar, the main view, or the Details pane', keys: page(['Tab']) },
   { name: 'previous-region', title: 'Move the focus to the previous region', keys: page(['Shift+Tab']) },
 ];

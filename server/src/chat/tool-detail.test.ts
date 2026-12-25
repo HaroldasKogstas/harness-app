@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import type { SessionModel } from '@harness/extension-api';
+import type { ContentBlock, SessionModel } from '@harness/extension-api';
+import { createReading, readBuffer } from '../transcript/lines.ts';
 import { readSession } from '../transcript/reader.ts';
-import { toolDetail, toolFile, toolMedia } from './tool-detail.ts';
+import { promptMedia, toolDetail, toolFile, toolMedia } from './tool-detail.ts';
 
 let tmp: string;
 let model: SessionModel;
@@ -54,12 +55,52 @@ test('a SendUserFile call with file_path gives its file in the card, as in Outpu
   expect(toolFile(model, 'send-2', 0)).toBe(sent);
 });
 
-test('the media and file routes give only the images of that result and the files that the call names', () => {
-  expect(toolMedia(model, 'shot-1', 0)).toEqual({ mime: 'image/png', body: Buffer.from('made-up png') });
-  expect(toolMedia(model, 'shot-1', 1)).toBeNull();
+test('the media and file routes give only the images of that result and the files that the call names', async () => {
+  expect(await toolMedia(model, 'shot-1', 0)).toEqual({ mime: 'image/png', body: Buffer.from('made-up png') });
+  expect(await toolMedia(model, 'shot-1', 1)).toBeNull();
   expect(toolFile(model, 'send-1', 0)).toBe(sent);
   expect(toolFile(model, 'send-1', 1)).toBeNull();
   expect(toolFile(model, 'edit-1', 0)).toBeNull();
+});
+
+test('the lines hold no picture data: each picture comes from its place in the file, also after the file grows and after it is written again', async () => {
+  const file = path.join(tmp, 's2.jsonl');
+  const base = { isSidechain: false, sessionId: 's2', timestamp: '2026-10-14T09:00:00.000Z' };
+  const image = (text: string, first: boolean) => {
+    const data = Buffer.from(text).toString('base64');
+    return { type: 'image', source: first ? { type: 'base64', data, media_type: 'image/png' } : { type: 'base64', media_type: 'image/jpeg', data } };
+  };
+  const prompt = { ...base, type: 'user', uuid: 'p1', parentUuid: null, origin: { kind: 'human' }, message: { role: 'user', content: [image('ąone', false), { type: 'text', text: 'Say "data":"no picture" ąčę.' }, image('two', true)] } };
+  const thought = { ...base, type: 'assistant', uuid: 'a1', parentUuid: 'p1', message: { id: 'm1', role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'c2lnbmF0dXJl' }, { type: 'tool_use', id: 'shot-2', name: 'mcp__browser__shot', input: { data: 'plain' } }] } };
+  const result = { ...base, type: 'user', uuid: 'r1', parentUuid: 'a1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'shot-2', content: [image('three', true), image('four', true)] }] } };
+  const write = (lines: object[]) => fs.writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  const pictures = async () => {
+    const read = await readSession(file);
+    const bodies = [await promptMedia(read, 'p1', 0), await promptMedia(read, 'p1', 1), await toolMedia(read, 'shot-2', 0), await toolMedia(read, 'shot-2', 1)];
+    return { read, texts: bodies.map((media) => media?.body.toString() ?? null) };
+  };
+
+  write([prompt, thought]);
+  const first = await pictures();
+  expect(first.texts).toEqual(['ąone', 'two', null, null]);
+  expect((first.read.lines[0]?.content as ContentBlock[])[1]).toEqual({ type: 'text', text: 'Say "data":"no picture" ąčę.' });
+  expect(first.read.lines[1]?.content).toEqual([{ type: 'thinking', thinking: '', signature: '' }, { type: 'tool_use', id: 'shot-2', name: 'mcp__browser__shot', input: { data: 'plain' } }]);
+
+  fs.appendFileSync(file, `${JSON.stringify(result)}\n`);
+  const grown = await pictures();
+  expect(grown.texts).toEqual(['ąone', 'two', 'three', 'four']);
+  expect(JSON.stringify(grown.read.lines)).not.toContain(Buffer.from('three').toString('base64'));
+
+  write([{ ...prompt, uuid: 'p0' }, { ...prompt, parentUuid: 'p0' }, thought, result]);
+  expect((await pictures()).texts).toEqual(['ąone', 'two', 'three', 'four']);
+  fs.writeFileSync(file, 'gone\n');
+  expect(await toolMedia(grown.read, 'shot-2', 0)).toBeNull();
+});
+
+test('a line that ends in the middle of a picture is no line, and the read goes on', () => {
+  const read = createReading();
+  readBuffer(Buffer.from('{"type":"user","uuid":"u1","message":{"content":[{"type":"image","source":{"type":"base64","data":"AAAA\n{"type":"assistant","uuid":"a1","message":{"content":[{"type":"thinking","thinking":"","signature":"AAAA\n{"type":"user","uuid":"u2","message":{"content":"Fix the build."}}\n'), read);
+  expect(read.lines.map((line) => line.uuid)).toEqual(['u2']);
 });
 
 test('a sent file with a UNC path or no drive letter is never opened: no size in the card and no file for the route', async () => {

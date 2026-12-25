@@ -111,14 +111,16 @@ test('a [1m] model has a 1M window, and a Harness Session shows the model, effor
   expect(await context.get('s2')).toMatchObject({ model: 'claude-opus-5-5', effort: 'high', fast: false });
 });
 
-test('a stored launch older than the last reply gives way to the model and the effort of that reply, as the Engine start does', async () => {
-  write('s1', [prompt('p1', null, 1), reply('r1', 'p1', 5, { input: 0, write: 0, read: 10_000 }, { model: 'claude-fable-5-2', effort: 'max' })]);
+test('a stored launch older than the request of the last reply gives way to the model and the effort of that reply, as the Engine start does, and a pick while Claude writes stays', async () => {
+  write('s1', [prompt('p1', null, 3), reply('r1', 'p1', 5, { input: 0, write: 0, read: 10_000 }, { model: 'claude-fable-5-2', effort: 'max' })]);
   launches.s1 = { model: 'opus', effort: 'xhigh', fastMode: false, savedAt: Date.parse(at(2)) };
   const context = start();
 
   expect(await context.get('s1')).toMatchObject({ model: 'claude-fable-5-2', modelName: 'Fable 5.2', effort: 'max' });
   launches.s1 = { model: 'opus', effort: 'xhigh', fastMode: false, savedAt: null };
   expect(await context.get('s1')).toMatchObject({ model: 'claude-fable-5-2', effort: 'max' });
+  launches.s1 = { model: 'opus', effort: 'xhigh', fastMode: false, savedAt: Date.parse(at(4)) };
+  expect(await context.get('s1')).toMatchObject({ model: 'opus', effort: 'xhigh' });
   launches.s1 = { model: 'opus', effort: 'xhigh', fastMode: false, savedAt: Date.parse(at(9)) };
   expect(await context.get('s1')).toMatchObject({ model: 'opus', effort: 'xhigh' });
 });

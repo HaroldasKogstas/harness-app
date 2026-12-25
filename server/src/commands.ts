@@ -5,7 +5,8 @@ import { commandFolder, type SlashCommand } from '@harness/protocol/slash';
 import { callEach } from './listeners.ts';
 
 export type CommandList = {
-  set(folder: string, commands: readonly SlashCommand[]): void;
+  set(folder: string, commands: readonly SlashCommand[], from?: 'session' | 'incognito'): void;
+  hide(folder: string): void;
   all(): SlashCommand[];
   folders(): Record<string, SlashCommand[]>;
   has(folder: string): boolean;
@@ -45,17 +46,37 @@ export function createCommandList(dataDir?: string): CommandList {
   let commands = rowsOf(read(file));
   const stored = read(foldersFile);
   const byFolder = new Map(stored !== null && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).map(([key, rows]) => [key, rowsOf(rows)] as const) : []);
+  const hidden = new Set<string>();
   const listeners = new Set<(commands: SlashCommand[], folder: string) => void>();
+  const save = (): void => {
+    write(file, commands);
+    write(foldersFile, Object.fromEntries([...byFolder].filter(([key]) => !hidden.has(key))));
+  };
   return {
-    set(folder, next) {
-      commands = rowsOf(next);
+    set(folder, next, from) {
       const key = commandFolder(folder);
+      if (from === 'session') hidden.delete(key);
+      if (from === 'incognito' && !hidden.has(key)) {
+        if (byFolder.has(key)) return;
+        hidden.add(key);
+      }
+      const rows = rowsOf(next);
       byFolder.delete(key);
-      byFolder.set(key, commands);
+      byFolder.set(key, rows);
       for (const old of byFolder.keys()) if (byFolder.size > keptFolders) byFolder.delete(old);
-      write(file, commands);
-      write(foldersFile, Object.fromEntries(byFolder));
-      callEach(listeners, [commands, key]);
+      if (!hidden.has(key)) {
+        commands = rows;
+        save();
+      }
+      callEach(listeners, [rows, key]);
+    },
+    hide(folder) {
+      const key = commandFolder(folder);
+      if (hidden.has(key)) return;
+      hidden.add(key);
+      if (!byFolder.has(key)) return;
+      commands = [...byFolder].findLast(([other]) => !hidden.has(other))?.[1] ?? [];
+      save();
     },
     all: () => commands,
     folders: () => Object.fromEntries(byFolder),

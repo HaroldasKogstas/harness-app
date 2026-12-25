@@ -6,8 +6,10 @@ import type { LinesEvent, TranscriptEvent, TranscriptFile } from '@harness/exten
 import { compareText } from '@harness/protocol/list-sort';
 import { callEach } from '../listeners.ts';
 import type { SentPrompts } from '../sent-prompts.ts';
+import { watchFolder } from '../watch-tree.ts';
 import { createReading, readBuffer } from './lines.ts';
 import { chunkBytes } from './chunks.ts';
+import type { ReadHandle } from './memory-files.ts';
 
 export type WatchTree = (folder: string, onChange: (event: string, name: string | null) => void, onError: () => void) => { close(): void };
 
@@ -37,11 +39,7 @@ const errorCode = (error: unknown): string => String((error as NodeJS.ErrnoExcep
 
 const hasLines = (file: TranscriptFile): boolean => file.kind === 'transcript' || file.kind === 'subagent';
 
-const fsWatchTree: WatchTree = (folder, onChange, onError) => {
-  const watcher = fs.watch(folder, { recursive: true }, onChange);
-  watcher.on('error', onError);
-  return watcher;
-};
+const fsWatchTree: WatchTree = (folder, onChange, onError) => ({ close: watchFolder(folder, true, onChange, onError) });
 
 function classify(projects: string, full: string): TranscriptFile | null {
   const parts = path.relative(projects, full).split(path.sep);
@@ -97,7 +95,7 @@ async function statsOf(files: readonly string[]): Promise<Map<string, fs.Stats>>
 
 const under = (full: string, folder: string): boolean => full === folder || full.startsWith(folder + path.sep);
 
-export async function wholeLines(handle: fsp.FileHandle, from: number, size: number): Promise<Buffer> {
+export async function wholeLines(handle: Pick<ReadHandle, 'read'>, from: number, size: number): Promise<Buffer> {
   let length = Math.min(chunkBytes, size - from);
   for (;;) {
     const buffer = Buffer.alloc(length);
@@ -199,7 +197,7 @@ export function watchTranscripts(options: TranscriptWatcherOptions): TranscriptW
         const buffer = await wholeLines(handle, state.readPoint, size);
         if (buffer.length === 0) break;
         const read = createReading(new Map(Object.entries(state.openCalls)));
-        readBuffer(buffer, read, file.kind === 'transcript' ? options.sentPrompts?.of(file.sessionId) : undefined);
+        readBuffer(buffer, read, file.kind === 'transcript' ? options.sentPrompts?.of(file.sessionId) : undefined, { file: file.path, from: state.readPoint });
         const event: LinesEvent = {
           type: 'lines',
           file,

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="HarnessBase" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/back</item>
+    <item name="android:colorBackground">@color/back</item>
+    <item name="android:colorBackgroundFloating">@color/raised</item>
+    <item name="android:statusBarColor">@color/back</item>
+    <item name="android:navigationBarColor">@color/back</item>
+    <item name="android:colorAccent">@color/accent</item>
+    <item name="android:alertDialogTheme">@style/HarnessDialog</item>
+  </style>
+  <style name="Harness" parent="HarnessBase"/>
+  <style name="HarnessDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+    <item name="android:windowBackground">@drawable/dialog</item>
+    <item name="android:colorAccent">@color/accent</item>
+    <item name="android:textColorPrimary">@color/text</item>
+    <item name="android:textColorSecondary">@color/muted</item>
+    <item name="android:windowMinWidthMinor">88%</item>
+  </style>
+</resources>

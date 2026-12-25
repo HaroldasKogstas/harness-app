@@ -2,13 +2,14 @@ import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import type { PeerSession } from '@harness/protocol/devices';
 import { answersTo, canStillRun, travels } from '@harness/protocol/peer-channel';
 import type { KeepWarmView } from '@harness/protocol/keep-warm';
-import type { KeepGoingView } from '@harness/protocol/sessions';
+import type { SessionState } from '@harness/protocol/sessions';
+import { goingNow } from '../remote/undone.ts';
 import { olderDevices, parsePeerKey, peerKey } from './sidebar.ts';
 import type { DevicesState } from './state.ts';
 
 type Fields = Record<string, unknown>;
 
-export type PeerField = 'gone' | 'name' | 'pinned' | 'unimportant' | 'archived' | 'keepGoing' | 'keepWarm';
+export type PeerField = 'gone' | 'name' | 'pinned' | 'unimportant' | 'archived' | 'muted' | 'keepGoing' | 'keepWarm' | 'unread';
 
 export type Wish = { device: string; sessionId: string; field: PeerField; value: string | boolean; id: number; warm?: KeepWarmView };
 
@@ -29,16 +30,24 @@ const answerOf: Partial<Record<ClientMessage['type'], ServerMessage['type']>> = 
   'project-settings-load': 'project-settings',
   'project-settings-save': 'project-settings',
   'folder-facts': 'folder-facts',
+  'recent-commands': 'recent-commands',
+  'prompt-history': 'prompt-history',
+  'prompt-search': 'prompt-search',
+  mentions: 'mentions',
   fork: 'fork-result',
 };
 
 const slowKinds: ReadonlySet<ClientMessage['type']> = new Set(['move-run', 'delete-run', 'fork', 'start-command-run', 'fallback-move']);
 
-const quiet: ReadonlySet<ClientMessage['type']> = new Set(['folder-facts', 'project-settings-load']);
+const quiet: ReadonlySet<ClientMessage['type']> = new Set(['folder-facts', 'project-settings-load', 'recent-commands', 'recent-command-remove', 'prompt-history', 'prompt-search', 'mentions']);
 
 export const answerMs = 30_000;
 
 const slowMs = 180_000;
+
+const againMs = 500;
+
+const longestAgainMs = 8_000;
 
 export function peerMessageOf(message: ClientMessage): { device: string; message: ClientMessage } | null {
   let device: string | null = null;
@@ -69,13 +78,13 @@ export function wishOf(message: ClientMessage): Pick<Wish, 'sessionId' | 'field'
   if (message.type === 'set-mark' && 'session' in message.target) return { sessionId: message.target.session, field: message.mark, value: message.on };
   if (message.type === 'keep-going') return { sessionId: message.sessionId, field: 'keepGoing', value: message.on };
   if (message.type === 'keep-warm') return { sessionId: message.sessionId, field: 'keepWarm', value: message.on };
+  if (message.type === 'session-seen' && message.action !== 'completed') return { sessionId: message.sessionId, field: 'unread', value: message.action === 'unread' };
   return null;
 }
 
-const goingNow: KeepGoingView = { next: null, limit: null, blocked: null };
-
-function valueOf(session: PeerSession, field: PeerField): string | boolean | undefined {
+function valueOf(session: PeerSession, state: SessionState | undefined, field: PeerField): string | boolean | undefined {
   if (field === 'gone') return false;
+  if (field === 'unread') return state === undefined ? undefined : state.unread === true;
   if (field === 'name') return session.name ?? '';
   if (session.marks === undefined) return undefined;
   if (field === 'keepGoing' || field === 'keepWarm') return session[field] !== undefined;
@@ -83,7 +92,7 @@ function valueOf(session: PeerSession, field: PeerField): string | boolean | und
 }
 
 function wished(session: PeerSession, wish: Wish): PeerSession {
-  if (wish.field === 'gone') return session;
+  if (wish.field === 'gone' || wish.field === 'unread') return session;
   if (wish.field === 'name') return { ...session, name: String(wish.value) };
   if (wish.field === 'keepGoing' || wish.field === 'keepWarm') return (session[wish.field] !== undefined) === wish.value ? session : { ...session, [wish.field]: wish.value !== true ? undefined : wish.field === 'keepGoing' ? goingNow : wish.warm };
   const other = wish.value !== true ? null : wish.field === 'pinned' ? 'unimportant' : wish.field === 'unimportant' ? 'pinned' : null;
@@ -100,15 +109,19 @@ export function withWishes(state: DevicesState, wishes: readonly Wish[]): Device
     peers[device] = { ...peer, sessions: peer.sessions.flatMap((session) => {
       const list = own.get(session.sessionId) ?? [];
       return list.some((wish) => wish.field === 'gone') ? [] : [list.reduce(wished, session)];
-    }) };
+    }), states: wishes.reduce((states, wish) => {
+      const state = wish.device === device && wish.field === 'unread' ? states[wish.sessionId] : undefined;
+      return state === undefined ? states : { ...states, [wish.sessionId]: { ...state, unread: wish.value === true } };
+    }, peer.states) };
   }
   return { ...state, peers };
 }
 
 export function openWishes(state: DevicesState, wishes: readonly Wish[]): readonly Wish[] {
   const open = wishes.filter((wish) => {
-    const session = state.peers[wish.device]?.sessions.find((item) => item.sessionId === wish.sessionId);
-    return session !== undefined && valueOf(session, wish.field) !== wish.value;
+    const peer = state.peers[wish.device];
+    const session = peer?.sessions.find((item) => item.sessionId === wish.sessionId);
+    return session !== undefined && valueOf(session, peer?.states[wish.sessionId], wish.field) !== wish.value;
   });
   return open.length === wishes.length ? wishes : open;
 }
@@ -130,7 +143,7 @@ export function failedAnswer(message: ClientMessage, error: string): ServerMessa
   }
 }
 
-type Open = { device: string; message: ClientMessage; wish: Wish | null; confirmed: boolean; timer: ReturnType<typeof setTimeout>; done?: ((error: string | null) => void) | undefined };
+type Open = { device: string; message: ClientMessage; wish: Wish | null; confirmed: boolean; timer: ReturnType<typeof setTimeout>; done?: ((error: string | null) => void) | undefined; again?: ReturnType<typeof setTimeout>; wait?: number; lost?: string };
 
 export type PeerCommands = {
   take(message: ClientMessage): boolean;
@@ -145,7 +158,7 @@ export function createPeerCommands(options: {
   post(message: ClientMessage): void;
   deliver(message: ServerMessage): void;
   tell(session: string | null, error: string): void;
-  forked(device: string, sessionId: string, newTab: boolean): void;
+  forked(device: string, sessionId: string, fork: ClientMessage & { type: 'fork' }): void;
   unity(message: ClientMessage & { type: 'fork' }, device: string): void;
   nextId(): number;
   nameOf(device: string): string;
@@ -163,6 +176,7 @@ export function createPeerCommands(options: {
   };
   const end = (item: Open): void => {
     clearTimeout(item.timer);
+    clearTimeout(item.again);
     open = open.filter((other) => other !== item);
   };
   const sessionOf = (item: Open): string | null => {
@@ -179,8 +193,15 @@ export function createPeerCommands(options: {
     if (answer === null) options.tell(sessionOf(item), error);
     else options.deliver(fromPeer(item.device, answer));
   };
+  const sendAgain = (item: Open, error: string): void => {
+    item.lost = error;
+    item.wait = Math.min((item.wait ?? againMs / 2) * 2, longestAgainMs);
+    clearTimeout(item.again);
+    item.again = setTimeout(() => options.post({ type: 'peer-send', device: item.device, message: item.message }), item.wait);
+  };
   const late = (item: Open): void => {
-    if (item.confirmed || (item.wish === null && answerOf[item.message.type] === undefined)) {
+    if (item.lost !== undefined && !item.confirmed) return fail(item, item.lost);
+    if (item.confirmed || ((item.wish === null || item.wish.field === 'unread') && answerOf[item.message.type] === undefined)) {
       end(item);
       if (item.wish !== null) setWishes(wishes.filter((wish) => wish.id !== item.wish?.id));
       return;
@@ -227,7 +248,7 @@ export function createPeerCommands(options: {
     else end(item);
     if (message.type === 'fork-result') {
       if (item.message.type === 'fork' && message.ask === 'unity') options.unity({ ...item.message, unity: true, source: peerKey(item.device, item.message.source) }, item.device);
-      else if (message.sessionId !== null && item.message.type === 'fork' && item.message.tab !== 'none') options.forked(item.device, message.sessionId, item.message.tab === 'new');
+      else if (message.sessionId !== null && item.message.type === 'fork' && item.message.tab !== 'none') options.forked(item.device, message.sessionId, item.message);
       return item.done?.(null);
     }
     if (message.type === 'delete-result') for (const sessionId of message.result.moved) hide(item.device, sessionId);
@@ -242,7 +263,11 @@ export function createPeerCommands(options: {
       }),
     receive(message) {
       if (message.type === 'peer-channel' && message.state === 'failed') {
-        for (const item of open.filter((other) => other.device === message.device)) fail(item, message.error ?? `${options.nameOf(message.device)} did not answer.`);
+        for (const item of open.filter((other) => other.device === message.device)) {
+          const error = message.error ?? `${options.nameOf(message.device)} did not answer.`;
+          if (message.lost === true && item.wish !== null) sendAgain(item, error);
+          else fail(item, error);
+        }
         return;
       }
       if (message.type !== 'peer-message') return;
@@ -272,7 +297,7 @@ export function createPeerCommands(options: {
       for (const item of open) fail(item, error);
     },
     close() {
-      for (const item of open) clearTimeout(item.timer);
+      for (const item of open) for (const timer of [item.timer, item.again]) clearTimeout(timer);
       open = [];
     },
   };

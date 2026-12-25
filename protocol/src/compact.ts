@@ -21,7 +21,8 @@ export function parseCompactWindow(text: string): CompactWindow | null {
   if (value === 'auto') return 'auto';
   const found = /^(\d+(?:\.\d+)?)([km]?)$/.exec(value);
   if (found === null) return null;
-  const size = Math.round(Number(found[1]) * (found[2] === 'm' ? 1_000_000 : found[2] === 'k' ? 1000 : 1));
+  const count = Number(found[1]);
+  const size = Math.round(count * (found[2] === 'm' ? 1_000_000 : found[2] === 'k' || count <= 1000 ? 1000 : 1));
   return size >= compactLeast && size <= compactMost ? size : null;
 }
 

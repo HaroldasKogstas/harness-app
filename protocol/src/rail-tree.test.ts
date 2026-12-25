@@ -86,32 +86,32 @@ test('the side of a Module: the outer quarters give left and right, else the upp
 });
 
 test('the scroll bar choice of a column stays with the column through a move, a resize, a removal, and a save', () => {
-  const start = setBar(setBar(two ?? 'x', [0], 'hidden') ?? 'x', [1], 'hover');
+  const start = setBar(setBar(two ?? 'x', [0], 'hidden') ?? 'x', [1], 'shown');
   const bars = (tree: RailNode | null, ...ids: string[]) => ids.map((id) => barAt(tree, columnOf(tree, id) ?? []));
-  expect(bars(start, 'map', 'flame', 'context')).toEqual(['hidden', 'hidden', 'hover']);
+  expect(bars(start, 'map', 'flame', 'context')).toEqual(['hidden', 'hidden', 'shown']);
   expect(RailTree.parse(JSON.parse(JSON.stringify(start)))).toEqual(start);
-  expect(bars(resizePair(start ?? 'x', [], 0, 1, 0.3), 'map', 'mcp')).toEqual(['hidden', 'hover']);
+  expect(bars(resizePair(start ?? 'x', [], 0, 1, 0.3), 'map', 'mcp')).toEqual(['hidden', 'shown']);
   expect(bars(setSize(start ?? 'x', [0], 0, 200), 'map')).toEqual(['hidden']);
-  expect(bars(appendLeaf(start, 'new', [0]), 'new', 'mcp')).toEqual(['hidden', 'hover']);
+  expect(bars(appendLeaf(start, 'new', [0]), 'new', 'mcp')).toEqual(['hidden', 'shown']);
   expect(bars(placeLeaf(start, 'new', { id: 'map', side: 'bottom' }), 'new', 'flame')).toEqual(['hidden', 'hidden']);
-  expect(bars(placeLeaf(start, 'flame', { id: 'mcp', side: 'top' }), 'map', 'flame')).toEqual(['hidden', 'hover']);
-  expect(bars(placeLeaf(start, 'env', { edge: 'bottom' }), 'map', 'context', 'env')).toEqual(['hidden', 'hover', 'shown']);
+  expect(bars(placeLeaf(start, 'flame', { id: 'mcp', side: 'top' }), 'map', 'flame')).toEqual(['hidden', 'shown']);
+  expect(bars(placeLeaf(start, 'env', { edge: 'bottom' }), 'map', 'context', 'env')).toEqual(['hidden', 'shown', 'hover']);
   const alone = removeLeaf(start, 'flame');
-  expect(bars(alone, 'map', 'context')).toEqual(['hidden', 'hover']);
-  expect(bars(placeLeaf(alone, 'env', { id: 'map', side: 'left' }), 'env', 'map', 'context')).toEqual(['shown', 'hidden', 'hover']);
+  expect(bars(alone, 'map', 'context')).toEqual(['hidden', 'shown']);
+  expect(bars(placeLeaf(alone, 'env', { id: 'map', side: 'left' }), 'env', 'map', 'context')).toEqual(['hover', 'hidden', 'shown']);
   expect(placeLeaf(alone, 'env', { id: 'map', side: 'left' })).toMatchObject({ dir: 'row', items: ['env', { items: ['map'] }, { items: ['context', 'mcp'] }], sizes: [1.2, 1.2, 0.8] });
-  expect(bars(removeLeaf(removeLeaf(alone, 'context'), 'mcp'), 'map', 'env')).toEqual(['hidden', 'hover']);
+  expect(bars(removeLeaf(removeLeaf(alone, 'context'), 'mcp'), 'map', 'env')).toEqual(['hidden', 'shown']);
   expect(bars(placeLeaf(removeLeaf(removeLeaf(removeLeaf(alone, 'context'), 'mcp'), 'env'), 'map', { edge: 'top' }), 'map')).toEqual(['hidden']);
 });
 
-test('a column in a column follows the outer choice until it has its own, and the choice Shown leaves no mark on a rail with no other choice', () => {
+test('a column in a column follows the outer choice until it has its own, and the standard choice leaves no mark on a rail with no other choice', () => {
   const deep: RailNode = { dir: 'column', items: [{ dir: 'row', items: [col('a', 'b'), 'c'], sizes: [1, 1] }, 'd'], sizes: [null, null] };
   const outer = setBar(deep, [], 'hidden');
   expect([barAt(outer, [0, 0]), barAt(outer, [0, 1]), barAt(outer, [])]).toEqual(['hidden', 'hidden', 'hidden']);
-  const own = setBar(outer ?? 'x', [0, 1], 'shown');
-  expect([barAt(own, [0, 0]), barAt(own, [0, 1])]).toEqual(['hidden', 'shown']);
+  const own = setBar(outer ?? 'x', [0, 1], 'hover');
+  expect([barAt(own, [0, 0]), barAt(own, [0, 1])]).toEqual(['hidden', 'hover']);
   expect(setBar(own ?? 'x', [0, 1], 'hidden')).toEqual(outer);
-  expect(setBar(outer ?? 'x', [], 'shown')).toEqual(deep);
+  expect(setBar(outer ?? 'x', [], 'hover')).toEqual(deep);
   const split = removeLeaf(outer, 'd');
   expect([barAt(split, [0]), barAt(split, [1])]).toEqual(['hidden', 'hidden']);
   expect([barColumns(split), barColumns(deep), barColumns(null)]).toEqual([[[0], [1]], [[]], []]);

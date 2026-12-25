@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import type { GitOperationView, MenuEntry } from '@harness/extension-api';
 import type { RegionProps } from './Page.tsx';
+import type { RepoData } from './branch/state.ts';
 import { registerCommand } from './commands.ts';
 import { repoOf } from './Activity.tsx';
 import { SidebarIcon } from './sidebar/icons.tsx';
+import { followHead } from './CommitList.tsx';
 import { pushAfterCommit } from './remote/actions.tsx';
 import { openFixupCommit } from './rebase/actions.tsx';
+import { undoCommit } from './merge/actions.tsx';
+import { useMoves, withMoves } from './changes/moves.ts';
 import { ClaudeMessageButton } from './claude/actions.tsx';
 import { confirm, plans } from './confirm.tsx';
 
@@ -87,7 +91,20 @@ const same = (a: Draft, b: Draft): boolean => a.subject === b.subject && a.descr
 
 const saveDelay = 400;
 const descriptionMax = 240;
+
+function fitDescription(field: HTMLTextAreaElement): void {
+  field.style.height = 'auto';
+  field.style.height = `${Math.min(field.scrollHeight + 2, descriptionMax)}px`;
+}
+
 const shownOutput = 4000;
+
+const stepNames = { rebase: 'rebase', 'cherry-pick': 'cherry-pick', revert: 'revert', am: 'patch series' } as const;
+
+function stepsOf(repo: RepoData | null | undefined): string | null {
+  const state = repo?.state;
+  return state == null || state.edit === true || state.kind === 'merge' || state.kind === 'bisect' ? null : stepNames[state.kind];
+}
 
 function MessagesIcon() {
   return (
@@ -102,14 +119,14 @@ export function CommitBox(region: RegionProps) {
   return region.page.repo === null ? null : <Box key={region.page.repo} region={region} repo={region.page.repo} />;
 }
 
-export type LastCommit = { sha: string; subject: string; description: string; pushed: boolean };
+export type LastCommit = { sha: string; subject: string; description: string; pushed: boolean; first?: boolean };
 type Committed = { was: string | null; last: LastCommit };
 
 export function freshLast(read: LastCommit | null, committed: Committed | null): LastCommit | null {
   return committed !== null && (read?.sha ?? null) === committed.was ? committed.last : read;
 }
 
-function Box({ region, repo }: { region: RegionProps; repo: string }) {
+export function useCommitBox(region: RegionProps, repo: string) {
   const { api } = region;
   const box = api.useData('commitBox', repo);
   const repoData = api.useData('repo', repo);
@@ -129,6 +146,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const [caret, setCaret] = useState<number | null>(null);
   const [pick, setPick] = useState(0);
   const pending = useRef(false);
+  const committing = useRef(false);
   const peeked = useRef(box);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const subjectField = useRef<HTMLInputElement>(null);
@@ -136,9 +154,15 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (box == null || pending.current || saving.has(repo) || (box === peeked.current && lastSent.has(repo))) return;
-    setDraft({ subject: box.subject, description: box.description, amend: box.amend });
+    if (box == null || pending.current || committing.current || saving.has(repo) || (box === peeked.current && lastSent.has(repo))) return;
+    const read = { subject: box.subject, description: box.description, amend: box.amend };
+    lastSent.set(repo, read);
+    setDraft(read);
   }, [box]);
+
+  useEffect(() => {
+    if (committed !== null && box != null && (box.last?.sha ?? null) !== committed.was) setCommitted(null);
+  }, [box?.last?.sha]);
 
   const save = (next: Draft): void => {
     pending.current = false;
@@ -180,13 +204,23 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   };
 
   useLayoutEffect(() => {
-    const field = descriptionField.current;
-    if (field === null) return;
-    field.style.height = 'auto';
-    field.style.height = `${Math.min(field.scrollHeight + 2, descriptionMax)}px`;
+    if (descriptionField.current !== null) fitDescription(descriptionField.current);
   }, [draft.description]);
+  useLayoutEffect(() => {
+    const field = descriptionField.current;
+    if (field === null || typeof ResizeObserver === 'undefined') return;
+    let width = field.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.offsetWidth === width) return;
+      width = field.offsetWidth;
+      fitDescription(field);
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, []);
 
-  const staged = (status?.staged.length ?? 0) + (status?.more.staged ?? 0);
+  const moves = useMoves(repo);
+  const staged = withMoves({ unstaged: status?.unstaged ?? [], staged: status?.staged ?? [] }, moves).staged.length + (status?.more.staged ?? 0);
   const running = operations?.find((operation) => operation.kind === 'commit' && repoOf(operation.folder) === repo && (operation.state === 'running' || operation.state === 'waiting')) ?? null;
   const working = busy || running !== null;
   const last = freshLast(box?.last ?? null, committed);
@@ -225,26 +259,32 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
   const label = draft.amend ? (staged > 0 ? `Amend with ${fileText}` : 'Amend the last commit') : staged > 0 ? `Commit ${fileText}` : 'Commit';
 
   async function commit(push: boolean): Promise<void> {
+    if (working || committing.current) return;
     if (blocked !== null) {
       api.notice(blocked);
       return;
     }
     const sent = latestDraft.current;
-    if (sent.amend && last?.pushed === true && !(await confirm(plans.rewritePushed(repoData?.upstream?.ref ?? 'a remote', [{ sha: last.sha, subject: last.subject }], 'Amend')))) return;
+    const head = repoData?.head;
+    const rewrites = sent.amend && last?.pushed === true;
+    if (rewrites && !(await confirm(plans.rewritePushed(repoData?.upstream?.ref ?? 'a remote', [{ sha: last.sha, subject: last.subject }], 'Amend')))) return;
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
     pending.current = false;
+    committing.current = true;
     setBusy(true);
     setFailure(null);
     try {
-      const { operation } = await api.call('commit', { repo, subject: sent.subject, description: sent.description, amend: sent.amend, noVerify, fixup: null, expect: { head: repoData?.head.sha ?? null } });
+      const { operation } = await api.call('commit', { repo, subject: sent.subject, description: sent.description, amend: sent.amend, noVerify, fixup: null, expect: sent.amend || head?.branch == null ? { head: head?.sha ?? null } : { branch: head.branch } });
       if (operation.state !== 'done') {
         setFailure(operation);
         return;
       }
+      const own = sent.amend ? amending.get(repo)?.before : undefined;
       amending.delete(repo);
+      followHead(repo);
       const typed = latestDraft.current;
-      const next = same(typed, sent) ? { subject: '', description: '', amend: false } : { ...typed, amend: false };
+      const next = same(typed, sent) ? { subject: own?.subject ?? '', description: own?.description ?? '', amend: false } : { ...typed, amend: false };
       latestDraft.current = next;
       setDraft(next);
       if (written(next)) save(next);
@@ -254,10 +294,11 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
         lastSent.set(repo, next);
       }
       setCommitted({ was: last?.sha ?? null, last: { sha: '', subject: sent.subject, description: sent.description, pushed: push || pushOnCommit } });
-      if (push || pushOnCommit) await pushAfterCommit(region);
+      if (push || pushOnCommit) await pushAfterCommit(region, rewrites);
     } catch (error) {
       api.notice(error instanceof Error ? error.message : String(error));
     } finally {
+      committing.current = false;
       setBusy(false);
     }
   }
@@ -323,10 +364,11 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
       at: { x: rect.left, y: rect.bottom },
       groups: [
         [
-          { id: 'commit-push', label: draft.amend ? 'Amend and push' : 'Commit and push', hint: `${api.name}.commit-push`, ...(blocked === null ? {} : { off: blocked }), run: () => commit(true) },
-          { id: 'no-verify', label: 'Skip the hooks', checked: noVerify, run: () => setNoVerify(!noVerify) },
+          { id: 'commit-push', label: draft.amend ? 'Amend and Push' : 'Commit and Push', hint: `${api.name}.commit-push`, ...(blocked === null ? {} : { off: blocked }), run: () => commit(true) },
+          { id: 'no-verify', label: 'Skip the Hooks', checked: noVerify, run: () => setNoVerify(!noVerify) },
         ],
-        [{ id: 'fixup', label: 'Commit as a fixup of…', ...(staged === 0 ? { off: 'Stage the files to commit first.' } : {}), run: () => openFixupCommit(region) }],
+        [{ id: 'fixup', label: 'Commit as a Fixup of…', ...(staged === 0 ? { off: 'Stage the files to commit first.' } : {}), run: () => openFixupCommit(region) }],
+        repoData?.head.detached === true || merging ? [] : [{ id: 'undo-commit', label: 'Undo Last Commit', ...(last === null ? { off: 'The Repo has no commit yet.' } : last.first === true ? { off: 'This is the first commit of the Repo.' } : {}), run: () => undoCommit(region) }],
       ],
     });
   };
@@ -384,10 +426,17 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
 
   const output = (running?.output ?? '').slice(-shownOutput).trim();
 
+  return { root, subjectField, descriptionField, box, repoData, draft, change, staged, working, last, merging, blocked, label, commit, setAmend, openMessages, openOptions, replaceMessage, noVerify, setNoVerify, failure, setFailure, soft, hard, guide, spellCheck, length, countColor, authors, chosen, takeAuthor, setCaret, setPick, subjectKey, subjectPaste, descriptionKey, output };
+}
+
+function Box({ region, repo }: { region: RegionProps; repo: string }) {
+  const { api } = region;
+  const { root, subjectField, descriptionField, box, repoData, draft, change, working, last, merging, blocked, label, commit, setAmend, openMessages, openOptions, replaceMessage, noVerify, failure, setFailure, soft, hard, guide, spellCheck, length, countColor, authors, chosen, takeAuthor, setCaret, setPick, subjectKey, subjectPaste, descriptionKey, output } = useCommitBox(region, repo);
   return (
     <div ref={root} data-testid="commit-box" className="flex min-h-0 flex-auto flex-col gap-1.5 bg-raised px-3 py-2">
-      {repoData?.head.detached === true && (
-        <p className="flex items-center gap-1.5 text-[12px] text-acc2">
+      {stepsOf(repoData) !== null && <p className="text-sm text-faint">{`A ${stepsOf(repoData)} is in progress. "Continue" in the bar above makes the commit.`}</p>}
+      {repoData?.head.detached === true && (repoData.state === null || repoData.state.kind === 'bisect') && (
+        <p className="flex items-center gap-1.5 text-sm text-acc2">
           <SidebarIcon name="warning" className="size-3" />
           HEAD is detached. A commit here is on no branch.
         </p>
@@ -403,9 +452,9 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
             onChange={(event) => change({ subject: event.target.value })}
             onKeyDown={subjectKey}
             onPaste={subjectPaste}
-            className="field h-7 min-w-0 flex-1 pr-11 text-[12.5px]"
+            className="field h-7 min-w-0 flex-1 pr-11 text-base"
           />
-          <span data-testid="subject-count" title={`Muted up to ${soft} characters, a warning after ${soft}, an error after ${hard}`} className={`pointer-events-none absolute inset-y-0 right-2 flex items-center font-mono text-[11px] tabular-nums ${countColor}`}>
+          <span data-testid="subject-count" title={`Muted up to ${soft} characters, a warning after ${soft}, an error after ${hard}`} className={`pointer-events-none absolute inset-y-0 right-2 flex items-center font-mono text-xs tabular-nums ${countColor}`}>
             {length}
           </span>
         </div>
@@ -435,9 +484,9 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
             onBlur={() => setCaret(null)}
             onKeyDown={descriptionKey}
             data-keeps-esc={authors.length > 0 ? '' : undefined}
-            className="field block min-h-[38px] w-full flex-auto resize-none font-mono text-[12px] leading-[1.45]"
+            className="field block min-h-[38px] w-full flex-auto resize-none font-mono text-sm leading-[1.45]"
           />
-          <span aria-hidden="true" data-testid="page-guide" className="pointer-events-none absolute inset-y-0 w-px bg-line2 font-mono text-[12px]" style={{ left: `calc(${guide}ch + 10px)` }} />
+          <span aria-hidden="true" data-testid="page-guide" className="pointer-events-none absolute inset-y-0 w-px bg-line2 font-mono text-sm" style={{ left: `calc(${guide}ch + 10px)` }} />
         </div>
         {authors.length > 0 && (
           <ul role="listbox" aria-label="Co-authors" className="absolute inset-x-0 top-full z-20 mt-0.5 max-h-48 overflow-auto rounded-[3px] border border-line2 bg-raised py-1 shadow-lg">
@@ -450,7 +499,7 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
                   event.preventDefault();
                   takeAuthor(author);
                 }}
-                className={`cursor-default truncate px-2 py-0.5 font-mono text-[12px] ${index === chosen ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
+                className={`cursor-default truncate px-2 py-0.5 font-mono text-sm ${index === chosen ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
               >
                 {author}
               </li>
@@ -459,13 +508,13 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
         )}
       </div>
       {draft.amend && last?.pushed === true && (
-        <p className="flex items-center gap-1.5 text-[12px] text-acc2">
+        <p className="flex items-center gap-1.5 text-sm text-acc2">
           <SidebarIcon name="warning" className="size-3" />
           This commit is pushed. An amend needs a force push.
         </p>
       )}
-      {box?.prepareHook === true && <p className="text-[11.5px] text-faint">The prepare-commit-msg hook of this Repo adds its text when you commit.</p>}
-      <div className="flex flex-wrap items-center gap-2">
+      {box?.prepareHook === true && <p className="text-sm text-faint">The prepare-commit-msg hook of this Repo adds its text when you commit.</p>}
+      <div className="flex flex-wrap items-center gap-1.5">
         <api.Checkbox checked={draft.amend} onChange={setAmend} disabled={last === null || working || merging} title={last === null ? 'The Repo has no commit yet.' : merging ? 'A merge is in progress.' : 'Add the staged files to the last commit, and edit its message'}>
           Amend
         </api.Checkbox>
@@ -474,13 +523,13 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
           title={`Wrap the description at column ${guide}`}
           onClick={() => change({ description: wrapAt(draft.description, guide) })}
           disabled={draft.description.trim() === ''}
-          className="min-w-0 truncate rounded-[3px] px-1.5 py-0.5 text-[12px] whitespace-nowrap text-muted hover:bg-hover hover:text-text disabled:opacity-45"
+          className="min-w-0 truncate rounded-[3px] px-1.5 py-0.5 text-sm whitespace-nowrap text-muted hover:bg-hover hover:text-text disabled:opacity-45"
         >
-          Wrap at the guide
+          Wrap text
         </button>
-        {noVerify && <span className="text-[11.5px] text-acc2">Hooks skipped</span>}
+        {noVerify && <span className="text-sm text-acc2">Hooks skipped</span>}
         <div className="ml-auto flex flex-none items-stretch">
-          <api.BusyButton busy={working} busyText="Committing…" disabled={blocked !== null && !working} title={blocked ?? (draft.amend ? 'Ctrl+click or Alt+click: amend and push' : 'Ctrl+click or Alt+click: commit and push')} onClick={(event) => void commit(event.ctrlKey || event.altKey || event.metaKey)} className="btn btn-primary h-7 rounded-r-none px-3 text-[12.5px]">
+          <api.BusyButton busy={working} busyText="Committing…" disabled={blocked !== null && !working} title={blocked ?? (draft.amend ? 'Ctrl+click or Alt+click: amend and push' : 'Ctrl+click or Alt+click: commit and push')} onClick={(event) => void commit(event.ctrlKey || event.altKey || event.metaKey)} className="btn btn-primary h-7 rounded-r-none px-3 text-base">
             {label}
           </api.BusyButton>
           <button type="button" aria-label="Commit options" title="Commit options" onClick={openOptions} className="btn btn-primary h-7 rounded-l-none border-l border-l-black/20 px-1.5">
@@ -489,19 +538,19 @@ function Box({ region, repo }: { region: RegionProps; repo: string }) {
         </div>
       </div>
       {working && output !== '' && (
-        <pre aria-label="Hook output" className="max-h-32 overflow-auto rounded-[3px] bg-well px-2 py-1 font-mono text-[11px] whitespace-pre-wrap text-muted">
+        <pre aria-label="Hook output" className="max-h-32 overflow-auto rounded-[3px] bg-well px-2 py-1 font-mono text-xs whitespace-pre-wrap text-muted">
           {output}
         </pre>
       )}
       {failure !== null && !working && (
         <div role="alert" className="flex flex-col gap-1 rounded-[3px] border border-red/40 px-2 py-1.5">
-          <div className="flex items-center gap-2 text-[12px] text-red">
+          <div className="flex items-center gap-2 text-sm text-red">
             <span className="min-w-0 flex-1">The commit failed. The message stays in the box.</span>
             <button type="button" aria-label="Close the output" onClick={() => setFailure(null)} className="rounded-[3px] px-1 text-muted hover:bg-hover hover:text-text">
               ×
             </button>
           </div>
-          {failure.output.trim() !== '' && <pre className="max-h-40 overflow-auto font-mono text-[11px] whitespace-pre-wrap text-muted">{failure.output.slice(-shownOutput).trim()}</pre>}
+          {failure.output.trim() !== '' && <pre className="max-h-40 overflow-auto font-mono text-xs whitespace-pre-wrap text-muted">{failure.output.slice(-shownOutput).trim()}</pre>}
         </div>
       )}
     </div>

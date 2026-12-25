@@ -9,6 +9,8 @@ test('the remote parameters of a page give the view, and a bad view or ID falls 
   expect(remoteParams('?remote=1&window=remote:desk-pc:p-git&view=page&page=git')).toEqual({ view: 'page', page: 'git' });
   expect(remoteParams('?remote=1&view=page&page=git.main')).toEqual({ view: 'window' });
   expect(remoteParams('?window=remote:desk-pc:main')).toEqual({ view: 'window' });
+  expect(remoteParams('?remote=1&window=remote:pocket-phone:main&view=window&session=abc')).toEqual({ view: 'window', session: 'abc' });
+  expect(remoteParams('?remote=1&window=remote:pocket-phone:main&view=window&page=inbox')).toEqual({ view: 'window', page: 'inbox' });
   expect(remoteParams('?remote=1&view=session')).toEqual({ view: 'window' });
   expect(remoteParams('?remote=1&view=session&session=..%2Fx')).toEqual({ view: 'window' });
   expect(remoteParams('?remote=1&view=page&page=%3Cscript%3E')).toEqual({ view: 'window' });
@@ -20,13 +22,8 @@ test('the socket URL follows the page: wss on https, ws on http, with the window
   expect(socketUrl({ protocol: 'http:', host: '127.0.0.1:47800' }, 'second')).toBe('ws://127.0.0.1:47800/ws?window=second');
 });
 
-test('a remote window that fails to connect two times with no close code checks the page, and only a 401 or 403 answer ends it', () => {
-  expect(remoteSocketClose(4403, 0)).toEqual({ failures: 0, next: 'ended' });
-  expect(remoteSocketClose(4409, 1)).toEqual({ failures: 0, next: 'now' });
-  expect(remoteSocketClose(1006, 0)).toEqual({ failures: 1, next: 'later' });
-  expect(remoteSocketClose(1006, 1)).toEqual({ failures: 2, next: 'check' });
-  expect(remoteSocketClose(1006, 5)).toEqual({ failures: 6, next: 'check' });
-  expect(remoteSocketClose(1000, 1)).toEqual({ failures: 0, next: 'later' });
+test('only the close code of an ended window, or a 401 or 403 answer, ends a remote window, and a change of the shares connects it again at once', () => {
+  expect([4403, 4409, 1006, 1000].map(remoteSocketClose)).toEqual(['ended', 'now', 'later', 'later']);
   expect([checkEnds(401), checkEnds(403)]).toEqual([true, true]);
   expect([checkEnds(200), checkEnds(404), checkEnds(502), checkEnds(null)]).toEqual([false, false, false, false]);
 });
@@ -61,9 +58,13 @@ test('a frame of one Session or one page gives an open of another Session or pag
   const session = { view: 'session', session: 's1' } as const;
   expect(frameOpenOf(session, { type: 'open-session', sessionId: 's2' })).toEqual({ type: 'harness-remote-open', view: 'session', session: 's2' });
   expect(frameOpenOf(session, { type: 'open-session', sessionId: 's1', at: 'u1' })).toBeNull();
-  expect(frameOpenOf(session, { type: 'tab-page', page: { id: 'git.main', state: { folder: 'C:/work/demo' } } })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'git' });
+  expect(frameOpenOf(session, { type: 'tab-page', page: { id: 'git.main', state: { view: 'commits' } } })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'git', session: 's1' });
+  expect(frameOpenOf(session, { type: 'tab-page', page: { id: 'git.main', state: { view: 'changes' } }, newTab: true })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'git', session: 's1', at: 'changes', newTab: true });
+  expect(frameOpenOf(session, { type: 'tab-page', page: { id: 'devices' } })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'devices' });
+  expect(frameOpenOf({ view: 'page', page: 'git' }, { type: 'terminal-open', folder: 'C:/work/demo', newTab: true })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'new-session', folder: 'C:/work/demo', terminal: true });
+  expect(frameOpenOf({ view: 'page', page: 'new-session', terminal: 'f6e5d4c3b2' }, { type: 'terminal-open', folder: 'C:/work/demo' })).toBeNull();
   expect(frameOpenOf(session, { type: 'tab-page', page: { id: 'export-import.import' } })).toBeNull();
-  expect(frameOpenOf(session, { type: 'tab-new-session', folder: 'C:/work/demo' })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'new-session' });
+  expect(frameOpenOf({ view: 'page', page: 'git' }, { type: 'tab-new-session', folder: 'C:/work/demo', text: 'Review the commit' })).toEqual({ type: 'harness-remote-open', view: 'page', page: 'new-session', folder: 'C:/work/demo', text: 'Review the commit' });
   expect(frameOpenOf(session, { type: 'tab-new-session', mode: 'terminal' })).toBeNull();
   expect(frameOpenOf(session, { type: 'stop', sessionId: 's1' })).toBeNull();
   expect(frameOpenOf({ view: 'page', page: 'git' }, { type: 'tab-page', page: { id: 'git.main' } })).toBeNull();
@@ -78,6 +79,17 @@ test('a remote window opens its Session or page once when the active Tab does no
   expect(firstOpenOf({ view: 'page', page: 'new-session' }, { sessionId: null, page: null })).toBeNull();
   expect(firstOpenOf({ view: 'page', page: 'new-session' }, { sessionId: 's1', page: null })).toEqual({ type: 'tab-new-session' });
   expect(firstOpenOf({ view: 'window' }, undefined)).toBeNull();
+  expect(firstOpenOf({ view: 'window', session: 's1' }, { sessionId: 's2', page: null })).toEqual({ type: 'open-session', sessionId: 's1' });
+  expect(firstOpenOf({ view: 'window', session: 's1' }, { sessionId: 's1', page: null })).toBeNull();
+  expect(firstOpenOf({ view: 'window', page: 'inbox' }, { sessionId: 's1', page: null })).toEqual({ type: 'tab-page', page: { id: 'inbox.main' } });
+  expect(firstOpenOf({ view: 'window', page: 'inbox' }, { sessionId: 's1', page: { id: 'inbox.main' } })).toBeNull();
+});
+
+test('a Terminal that the frame of a page opens starts its shell at once, one time', () => {
+  const target = { view: 'page', page: 'new-session', folder: 'D:\\code\\demo', terminal: 'f6e5d4c3b2', fresh: true } as const;
+  expect(remoteParams(remotePath('remote:laptop-id:p-terminal-f6e5d4c3b2', target).slice(1))).toEqual(target);
+  expect(firstOpenOf(target, { sessionId: null, page: null })).toEqual({ type: 'terminal-open', folder: target.folder });
+  expect(firstOpenOf(target, { sessionId: null, page: { id: 'terminal', state: { owner: 'run:a1', folder: target.folder, project: null } } })).toBeNull();
 });
 
 test('a form of another PC has its own window, opens its worktree once, and keeps the folder that he picks in it later', () => {

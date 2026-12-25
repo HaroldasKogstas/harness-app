@@ -106,7 +106,7 @@ test('each empty spot of the top row drags the window and each control there tak
     const one = await layoutOf(instance);
     const tabs = (await snapshotOf(instance)).tabs.tabs.map((tab) => tab.id);
     await sendToServer(instance, { type: 'tab-place', tab: tabs.at(-1) ?? '', group: one.id, side: 'right' });
-    await expect(page.getByTestId('tab-group')).toHaveCount(2);
+    await expect.poll(async () => ({ server: (await layoutOf(instance)).kind, page: await page.getByTestId('tab-group').count() })).toEqual({ server: 'split', page: 2 });
     await check('two groups');
     for (const design of ['top-row', 'icon-row', 'one-line', 'marks-first', 'edge', 'classic']) {
       await sendToServer(instance, { type: 'settings-change', key: 'tabDesign', value: design });

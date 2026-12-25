@@ -7,15 +7,17 @@ import type { WarmSwitch } from './keep-warm.ts';
 
 export const endTarget = ':end';
 
+export const startTarget = ':start';
+
 export const finalReplyTarget = (direction: 'next' | 'previous', row: string): string => `:${direction}-final-reply:${row}`;
+
+export const promptOfTarget = (row: string): string => `:prompt-of:${row}`;
 
 export type ChatThinking = { kind: 'thinking'; id: string; text: string; ms: number | null };
 
 export type ChatNote = { kind: 'note'; id: string; text: string; forYou?: true };
 
-export type SubagentLane = { agentId: string; type: string | null; name: string; uses: number; tokens: number | null; context: number | null; ms: number | null; running: boolean; now: string | null };
-
-export type ChatSubagent = SubagentLane & { tools: ChatToolCall[] };
+export type SubagentLane = { agentId: string; type: string | null; name: string; uses: number; tokens: number | null; context: number | null; ms: number | null; running: boolean; now: string | null; since?: number; ended?: 'failed' | 'stopped' };
 
 export type ChatToolCall = {
   kind: 'tool';
@@ -28,7 +30,7 @@ export type ChatToolCall = {
   errorText: string | null;
   refused?: string;
   quiet: boolean;
-  subagent: ChatSubagent | null;
+  subagent: SubagentLane | null;
   details: string | null;
   time: string | null;
   outputFile: string | null;
@@ -52,11 +54,11 @@ export type ChatInterrupt = { kind: 'interrupt'; id: string; time: string | null
 
 export type ChatMessage = { kind: 'message'; id: string; from: string; text: string; session?: string; device?: string };
 
-export type ChatReport = { kind: 'report'; id: string; title: string; text: string; time: string | null };
+export type ChatReport = { kind: 'report'; id: string; title: string; text: string; time: string | null; from?: 'agent' | 'command' | 'monitor'; failed?: true };
 
 export type ChatChild = { kind: 'child'; id: string; sessionId: string; name: string };
 
-export type ChatHooks = { kind: 'hooks'; id: string; text: string };
+export type ChatHooks = { kind: 'hooks'; id: string; text: string; said?: true };
 
 export type ChatCompaction = { kind: 'compaction'; id: string; preTokens: number | null; postTokens: number | null; ms: number | null; trigger: string | null; summary: string };
 
@@ -127,16 +129,20 @@ export type ChatTurn = {
   fast?: true;
   finished: string | null;
   outputTokens: number | null;
+  cut?: true;
   workTokens?: WorkTokens;
   agents?: TurnAgent[];
   replyKind?: 'final' | 'only' | 'interim';
   endLine?: string;
   changes?: DiffCounts;
+  diff?: string;
   files?: ChatFile[];
   links?: Record<string, ChatLinkTarget>;
 };
 
-export type ChatPrompt = { kind: 'prompt'; id: string; text: string; time: string | null; pastes: string[]; files?: FilePart[]; images?: number; sending?: true };
+export const diffOfTurn = (turn: ChatTurn): string => turn.diff ?? turn.id.replace(/^turn-/, '');
+
+export type ChatPrompt = { kind: 'prompt'; id: string; text: string; time: string | null; pastes: string[]; files?: FilePart[]; images?: number; copied?: true; sending?: true };
 
 export type SendingPrompt = { id: string; parts: readonly DraftPart[]; at: number; steer?: true };
 
@@ -180,25 +186,25 @@ export type ChatHeader = { project: Project | null; branch: string | null; origi
 
 export type OpenQuestion = { target: string; lines: string[] };
 
-export type ChatUpdate = { header: ChatHeader | null; tasks?: ChatTask[]; background?: ChatBackgroundTask[]; rows: ChatRow[]; order: string[]; live: ChatLive | null; focus: ChatFocus | null; view: TranscriptView; width: ProseWidth; asked?: OpenQuestion };
+export type ChatUpdate = { header: ChatHeader | null; tasks?: ChatTask[]; background?: ChatBackgroundTask[]; rows: ChatRow[]; stays?: Record<string, number>; order: string[]; live: ChatLive | null; focus: ChatFocus | null; view: TranscriptView; width: ProseWidth; asked?: OpenQuestion; atRest?: true };
 
 export type ChatWaiting = { kind: PendingWait['kind']; text: string };
 
 export type ChatActivity = { text: string; since: number | null };
 
-export type ChatLive = { startedAt: number; outputTokens: number; now: string | null; reply: string; toolSeconds: number | null; waiting: ChatWaiting | null; activity: ChatActivity | null; compacting?: true };
+export type ChatLive = { startedAt: number; outputTokens: number; now: string | null; reply: string; said?: true; joined?: true; partial?: true; toolSeconds: number | null; waiting: ChatWaiting | null; activity: ChatActivity | null; hook?: ChatActivity; compacting?: true };
 
 export type OpenAt =
   | { kind: 'message' | 'prompt' | 'notice' | 'turn'; uuid: string }
   | { kind: 'tool'; toolUseId: string }
   | { kind: 'card' }
-  | { kind: 'hit'; query: string };
+  | { kind: 'hit'; query: string; uuid?: string };
 
-export function jumpOf(at: string | OpenAt): { target: string } | { find: string } {
+export function jumpOf(at: string | OpenAt): { target: string; find?: string } | { target?: undefined; find: string } {
   if (typeof at === 'string') return { target: at };
   switch (at.kind) {
     case 'hit':
-      return { find: at.query };
+      return at.uuid === undefined ? { find: at.query } : { find: at.query, target: at.uuid };
     case 'card':
       return { target: ':end' };
     case 'tool':
@@ -214,4 +220,4 @@ export type ToolResultPart = { kind: 'text'; text: string } | { kind: 'image'; m
 
 export type ToolFile = { path: string; name: string; size: number | null; mime: string; src: string };
 
-export type ToolDetail = { input: Record<string, unknown>; result: ToolResultPart[] | null; error: boolean; meta: Record<string, unknown> | null; files: ToolFile[] };
+export type ToolDetail = { input: Record<string, unknown>; result: ToolResultPart[] | null; error: boolean; meta: Record<string, unknown> | null; files: ToolFile[]; tools?: ChatToolCall[] };

@@ -93,9 +93,14 @@ test('a background Subagent with no end reply in its file stops running at its t
   applyEvent(state, { file: file('subagent', 'bg'), lines: [line('b0', 2, { kind: 'user', content: 'Build.' }), reply('b1', 3, 'bm1', [use('t-r', 'Read', { file_path: 'a.ts' })]), result('b2', 4, 't-r')] });
   const span = () => turnView(state, null, true)?.bars.find((bar) => bar.id === 'bg:span');
   expect(span()).toMatchObject({ status: 'run' });
+  applyEvent(state, { file: file('transcript'), lines: [reply('a2', 5, 'm2', [{ type: 'text', text: 'It builds in the background.' }], 'end_turn')] });
+  expect(turnView(state, null, true)).toMatchObject({ running: true });
+  expect(turnView(state, null, true)?.bars.filter((bar) => bar.status === 'run').map((bar) => bar.id)).toEqual(['bg:span']);
+  expect(turnView(state, null, false)).toMatchObject({ running: false, endedAt: t(5) });
   const before = structuredClone(state);
   applyEvent(state, { file: file('transcript'), lines: [line('n1', 9, { kind: 'task-notification', content: '<task-notification>\n<task-id>bg</task-id>\n<status>completed</status>\n</task-notification>' })] });
   expect(span()).toMatchObject({ status: 'ok', endedAt: t(4) });
+  expect(turnView(state, 1, true)).toMatchObject({ running: false });
   applyEvent(before, { file: file('transcript'), lines: [], queue: [{ operation: 'enqueue', timestamp: at(9), content: '<task-notification>\n<task-id>bg</task-id>\n<status>completed</status>\n</task-notification>' }] });
   expect(turnView(before, null, true)?.bars.find((bar) => bar.id === 'bg:span')).toMatchObject({ status: 'ok', endedAt: t(4) });
 });
@@ -195,4 +200,20 @@ test('a compaction in a Turn has its own block, and an interrupt just after a to
     ['compacting', 5000, 14000],
     ['step 2', 14000, 16000],
   ]);
+});
+
+test('a Turn that the end of its program cut ends at its last line, not at the line that the Engine writes for itself when the Session goes on', () => {
+  const lines = [prompt('p1', 0), reply('a1', 3, 'm1', [use('t-test', 'Bash', { command: 'npm test' })]), result('r1', 5, 't-test'), line('n1', 50, { type: 'assistant', kind: 'meta', messageId: 'm2' }), prompt('p2', 52)];
+  const state = buildFlame({ lines: lines.map((item) => ({ ...item, sidePath: false })), subagents: [] });
+  expect(turnView(state, 1, true)).toMatchObject({ startedAt: t(0), endedAt: t(5), running: false });
+});
+
+test('a cut Turn that goes on later ends at its last line, and the rest of it is a Turn of its own that starts when it goes on', () => {
+  const state = buildFlame({ lines: [], subagents: [] });
+  const file = { path: 'x.jsonl', kind: 'transcript', projectFolder: 'C--work', sessionId: 's1' } as const;
+  const lines = [prompt('p1', 0), reply('a1', 3, 'm1', [use('t-test', 'Bash', { command: 'npm test' })]), line('g1', 3600, { kind: 'meta', isMeta: true, goesOn: true, content: 'Continue from where you left off.' }), reply('a2', 3604, 'm2', [{ type: 'text', text: 'Done.' }], 'end_turn')];
+  applyEvent(state, { file, lines: lines.map((item) => ({ ...item, sidePath: false })) });
+  expect(turnView(state, 1, true)).toMatchObject({ startedAt: t(0), endedAt: t(3), running: false });
+  expect(turnView(state, 1, true)?.bars.map((bar) => [bar.row, (bar.endedAt ?? 0) - bar.startedAt])).toEqual([['model', 3000], ['shell', 0]]);
+  expect(turnView(state, 2, true)).toMatchObject({ startedAt: t(3600), endedAt: t(3604), running: false });
 });

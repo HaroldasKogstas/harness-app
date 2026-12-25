@@ -35,11 +35,13 @@ const read = (file: string): Record<string, string> => Object.fromEntries(Object
 test('a bundle holds the transcript, the files of the Session folder, the Markdown with the real images, and the manifest', async () => {
   const { dir, project } = tempClaude();
   const file = path.join(project, 's-1.jsonl');
-  write(file, '{"a":1}\n{"b":2}\n');
+  const jpeg = Buffer.from('JPEG!').toString('base64');
+  const lines = `{"a":1}\n{"b":"${jpeg}"}\n`;
+  write(file, lines);
   write(path.join(project, 's-1', 'subagents', 'agent-x.jsonl'), '{"agent":1}\n');
   write(path.join(project, 's-1', 'tool-results', 'out.txt'), 'full output');
   const model = modelOf('s-1', file, [
-    line('p1', 'prompt', [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from('PNG!').toString('base64') } }]),
+    line('p1', 'prompt', [{ type: 'text', text: 'Look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from('PNG!').toString('base64') } }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '', at: { file, from: lines.indexOf(jpeg), length: jpeg.length } } }]),
     line('r1', 'reply', 'Seen.', { version: '2.1.316' }),
   ]);
   const session = listed('s-1', file, { origin: 'harness', link: { kind: 'child', parent: 'p-0' } });
@@ -49,9 +51,10 @@ test('a bundle holds the transcript, the files of the Session folder, the Markdo
   const steps: number[] = [];
   await writeBundle(target, entries, (done) => steps.push(done));
   const zip = read(target);
-  expect(Object.keys(zip).sort()).toEqual(['export.md', 'images/1.png', 'manifest.json', 'session/s-1/subagents/agent-x.jsonl', 'session/s-1/tool-results/out.txt', 'transcript/s-1.jsonl']);
-  expect(zip['transcript/s-1.jsonl']).toBe('{"a":1}\n{"b":2}\n');
+  expect(Object.keys(zip).sort()).toEqual(['export.md', 'images/1.png', 'images/2.jpg', 'manifest.json', 'session/s-1/subagents/agent-x.jsonl', 'session/s-1/tool-results/out.txt', 'transcript/s-1.jsonl']);
+  expect(zip['transcript/s-1.jsonl']).toBe(lines);
   expect(zip['images/1.png']).toBe('PNG!');
+  expect(zip['images/2.jpg']).toBe('JPEG!');
   expect(zip['export.md']).toContain('![Image 1](images/1.png)');
   expect(JSON.parse(zip['manifest.json'] ?? '')).toEqual({ format: 1, sessionId: 's-1', name: 's-1 name', origin: 'harness', device: 'DESK-1', link: { kind: 'child', parent: 'p-0' }, exportedAt: '2026-11-08T00:00:00.000Z', engineVersion: '2.1.316' });
   expect(steps.at(-1)).toBeGreaterThan(0);

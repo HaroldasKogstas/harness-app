@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { PageProps, UiApi } from '@harness/extension-api';
+import type { PageProps, SegmentsProps, UiApi } from '@harness/extension-api';
 import type { Filters, Row, shared } from './shared.ts';
 import { forkTree, type Node } from './tree.ts';
 import definition, { defaultFilters } from './ui.tsx';
@@ -62,9 +62,21 @@ function fakeApi(overrides: Partial<UiApi<typeof shared>> = {}): UiApi<typeof sh
     openPage: vi.fn(),
     ProjectFilter: () => <button type="button">All Projects</button>,
     DateFilter: () => null,
+    StartedMark: () => null,
     Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
     SortMenu: () => null,
     useListSort: () => null,
+    useSortEntries: () => [],
+    usePhone: () => false,
+    Segments: ({ label, value, options, onChange }: SegmentsProps<string>) => (
+      <div role="group" aria-label={label}>
+        {options.map((option) => (
+          <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
+            {option.label}
+          </button>
+        ))}
+      </div>
+    ),
     ...overrides,
   } as unknown as UiApi<typeof shared>;
 }
@@ -84,10 +96,9 @@ test('the page shows each link with its line style, the fork point, and the miss
   expect(fork?.textContent).toContain('at “Try the other motor”');
   const child = screen.getAllByTestId('fork-tree-row').find((item) => item.dataset.session === 'child');
   expect(child?.dataset.link).toBe('child');
-  expect(child?.closest('li')?.className).toContain('border-dashed');
-  expect(fork?.closest('li')?.className).not.toContain('border-dashed');
-  screen.getByText('from a deleted Session');
-  screen.getByText('from a Session that is not here');
+  expect(child?.textContent).toContain('Child Session');
+  screen.getByText('Fork of a deleted Session');
+  screen.getByText('Child Session of a Session that is not on this PC');
   expect(within(screen.getByRole('region', { name: 'motor' })).getAllByTestId('fork-tree-family')).toHaveLength(2);
   expect(screen.queryByText('alone name')).toBeNull();
 });
@@ -105,6 +116,43 @@ test('a click opens the Session, Ctrl+click opens a new Tab, a right-click opens
   fireEvent.click(screen.getByRole('button', { name: 'All Sessions' }));
   expect(api.call).toHaveBeenCalledWith('remember', { ...defaultFilters, all: true });
   screen.getByText('alone name');
+});
+
+test('Up and Down move over the rows, and the row that you opened has the focus when you come back', () => {
+  const setState = vi.fn();
+  const api = fakeApi();
+  renderPage(api, { setState });
+  const focused = () => (document.activeElement as HTMLElement).dataset['session'];
+  const press = (key: string) => fireEvent.keyDown(document.activeElement as Element, { key });
+  screen.getByText('source name').closest('button')?.focus();
+  press('ArrowDown');
+  expect(focused()).toBe('app-fork');
+  press('ArrowDown');
+  expect(focused()).toBe('harness-fork');
+  press('ArrowUp');
+  expect(focused()).toBe('app-fork');
+  press('End');
+  expect(focused()).toBe('imported');
+  fireEvent.click(document.activeElement as Element);
+  expect(setState).toHaveBeenLastCalledWith({ focus: null, row: 'imported' });
+  cleanup();
+  renderPage(fakeApi(), { state: { focus: null, row: 'imported' } });
+  expect(focused()).toBe('imported');
+});
+
+test('an empty tree says why and has the button that helps', () => {
+  const alone = fakeApi({ useData: ((name: string) => (name === 'rows' ? rows.slice(-1) : null)) as UiApi<typeof shared>['useData'] });
+  renderPage(alone);
+  screen.getByText('No Forks yet. Fork a Session from its menu to try another way.');
+  fireEvent.click(screen.getByRole('button', { name: 'Show all Sessions' }));
+  screen.getByText('alone name');
+  cleanup();
+  const hidden = fakeApi({ useData: ((name: string) => (name === 'rows' ? rows : { ...defaultFilters, offProjects: ['P:/motor', 'P:/notes'] })) as UiApi<typeof shared>['useData'] });
+  renderPage(hidden);
+  screen.getByText('No Session matches the filters.');
+  fireEvent.click(screen.getByRole('button', { name: 'Turn all filters off' }));
+  expect(hidden.call).toHaveBeenCalledWith('remember', defaultFilters);
+  screen.getByText('source name');
 });
 
 test('Show in Fork tree opens the page at the family of the Session', () => {
@@ -128,5 +176,5 @@ test('the Fork tree shows a wait while the links load, and the empty state only 
   const Page = definition.setup(fakeApi({ useData: (() => undefined) as UiApi<typeof shared>['useData'] })).pages?.[0]?.component as (props: PageProps) => React.JSX.Element;
   render(<Page state={null} setState={() => {}} />);
   expect(screen.getByRole('status').textContent).toBe('Reading the Fork links…');
-  expect(screen.queryByText('No Forks or child Sessions match the filters.')).toBeNull();
+  expect(screen.queryByText(/^No Forks yet/)).toBeNull();
 });

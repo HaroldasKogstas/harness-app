@@ -72,7 +72,7 @@ test('Remote Control connects with the name, follows the bridge states, ends wit
 
   restarted.ended('s1');
   expect(restarted.views()).toEqual({});
-  expect(notices.at(-1)).toBe('Remote Control ended, because the Engine stopped.');
+  expect(notices.at(-1)).toBe('Remote Control ended, because the Session stopped.');
   const again = open();
   again.forget(new Set(['s1']));
   again.reattach('s1', engine());

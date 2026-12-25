@@ -38,9 +38,9 @@ test('/storage opens the Storage page; filter, select two Sessions, Delete, and 
     await expect(rows).toHaveCount(3);
     await rows.nth(0).getByRole('checkbox').check();
     await rows.nth(1).getByRole('checkbox').check();
-    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete 2 Sessions', exact: true }).click();
     const confirm = page.getByRole('dialog', { name: 'Delete' });
-    await expect(confirm.getByRole('heading')).toContainText('Move 2 Sessions');
+    await expect(confirm.getByRole('heading')).toHaveText('Delete 2 Sessions?');
     await confirm.getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByTestId('page').getByRole('status')).toContainText('Moved 2 Sessions');
     await expect(rows).toHaveCount(1, { timeout: 15000 });
@@ -73,12 +73,12 @@ test('the Disk use section shows the two sizes of a Project after Refresh, the r
     await page.getByRole('button', { name: 'Disk use', exact: true }).click();
 
     await page.getByRole('button', { name: 'Refresh' }).click();
-    await expect(page.getByTestId('last-walk')).toContainText('Last walk', { timeout: 15000 });
+    await expect(page.getByTestId('last-walk')).toContainText(/^Measured \d/, { timeout: 15000 });
     const row = page.getByTestId('disk-row').filter({ hasText: 'disk-project' });
     await expect(row.getByRole('cell').nth(1)).toHaveText('2.9 KB');
     await expect(row.getByRole('cell').nth(2)).not.toHaveText('0 B');
     await row.getByRole('button').click();
-    await expect(page.getByTestId('folder-row')).toContainText('main folder');
+    await expect(page.getByTestId('folder-row')).toContainText('Main folder');
 
     await page.getByRole('button', { name: 'Harness data' }).click();
     await expect(page.getByTestId('harness-part')).toHaveCount(7);

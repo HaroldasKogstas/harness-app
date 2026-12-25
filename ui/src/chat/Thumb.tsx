@@ -38,7 +38,7 @@ function useNear(canvas: { readonly current: HTMLCanvasElement | null }, eager: 
   useEffect(() => {
     const element = canvas.current;
     if (near || element === null) return;
-    const observer = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setNear(true), { rootMargin: nearBy });
+    const observer = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setNear(true), { rootMargin: nearBy, scrollMargin: nearBy });
     observer.observe(element);
     return () => observer.disconnect();
   }, [near]);
@@ -69,10 +69,12 @@ export function Thumb({
   const colors = useSyncExternalStore(onColors, colorsVersion);
   const ratio = usePixelRatio() * usePanelFactor();
   const natural = useSyncExternalStore(watchSizes, () => naturalSize(src));
+  const lastNatural = useRef(natural);
+  lastNatural.current = natural ?? lastNatural.current;
   const measured = useDeviceSize(canvas, height !== undefined);
   const near = useNear(canvas, eager);
   const high = height === undefined ? null : Math.round((height - border) * ratio);
-  const chip = high === null ? null : natural === undefined ? { width: high, height: high } : boxFor(natural, high, 1, widest);
+  const chip = high === null ? null : lastNatural.current === undefined ? { width: high, height: high } : boxFor(lastNatural.current, high, 1, widest);
   const size = chip ?? measured;
   const unknown = high !== null && natural === undefined;
 

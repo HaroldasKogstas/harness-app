@@ -40,4 +40,9 @@ test('in a remote window, a share that is off shows one plain line in the place 
   receiveRemote({ type: 'remote-refused', kind: 'terminal-tab', share: 'terminal', text: terminal }, notice);
   receiveRemote({ type: 'remote-refused', kind: 'terminal-new', share: 'terminal', text: terminal }, notice);
   expect(notices).toEqual([terminal]);
+  const files = 'desk-pc shares only the files of its Projects.';
+  receiveRemote({ type: 'remote-refused', kind: 'path-kind', share: 'files', text: files }, notice);
+  expect(notices).toEqual([terminal]);
+  receiveRemote({ type: 'remote-refused', kind: 'attach-mention', share: 'files', text: files }, notice);
+  expect(notices).toEqual([terminal, files]);
 });

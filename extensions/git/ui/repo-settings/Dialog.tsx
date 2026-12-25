@@ -1,17 +1,34 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { GitOperationView, z } from '@harness/extension-api';
 import type { RepoSettings, Tracker } from '../../shared.ts';
 import type { RegionProps } from '../Page.tsx';
 import { anyFile } from '../commands/RunDialog.tsx';
 import { confirm } from '../confirm.tsx';
-import { markFailureShown, OperationFailure, RefCombo } from '../dialog/parts.tsx';
+import { useEnterConfirm } from '../dialog/enter.ts';
+import { OperationFailure, RefCombo } from '../dialog/parts.tsx';
+import { markFailureShown } from '../failures.ts';
 import { plans3, plans4 } from '../dialog/plans.ts';
 import { openRemote } from '../remote/actions.tsx';
+import { useRowInView } from '../row-in-view.ts';
 import { openRepoSettings } from './actions.tsx';
 
 type Settings = z.infer<typeof RepoSettings>;
 type Field = Exclude<keyof Settings, 'lfs'>;
 type Row = z.infer<typeof Tracker>;
+
+export type SettingsDraft = { fields: Partial<Record<Field, string>>; trackers: Row[] | null; tracker: Row };
+
+const noTracker: Row = { pattern: '', url: '' };
+export const noDraft: SettingsDraft = { fields: {}, trackers: null, tracker: noTracker };
+
+function patternProblem(pattern: string): string | null {
+  try {
+    new RegExp(pattern);
+    return null;
+  } catch (error) {
+    return `This pattern is no regular expression: ${(error instanceof Error ? error.message : String(error)).split(': ').at(-1)}.`;
+  }
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -24,7 +41,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Line({ id, label, children }: { id?: string; label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-3">
+    <div data-git-field="" className="flex items-center gap-3">
       <label htmlFor={id} className="w-40 flex-none text-muted">
         {label}
       </label>
@@ -33,24 +50,35 @@ function Line({ id, label, children }: { id?: string; label: string; children: R
   );
 }
 
-export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; onClose(): void }) {
+type SettingsProps = { region: RegionProps; kept: { current: SettingsDraft }; onClose(): void };
+
+export function RepoSettingsDialog(props: SettingsProps) {
+  const { api, page } = props.region;
+  const settings = api.useData('repoSettings', page.repo ?? '');
+  if (settings != null) return <SettingsForm {...props} settings={settings} />;
+  return (
+    <api.Dialog title="Repository settings" onClose={props.onClose}>
+      <api.Wait text="Reading the settings…" />
+    </api.Dialog>
+  );
+}
+
+function SettingsForm({ region, kept, onClose, settings }: SettingsProps & { settings: Settings }) {
   const { api, page } = region;
   const repo = page.repo ?? '';
-  const settings = api.useData('repoSettings', repo);
   const refs = api.useData('refs', repo);
   const marks = api.useData('marks', repo);
-  const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
-  const [trackers, setTrackers] = useState<Row[] | null>(null);
-  const [tracker, setTracker] = useState<Row>({ pattern: '', url: '' });
+  const [draft, setDraft] = useState(kept.current.fields);
+  const [trackers, setTrackers] = useState(kept.current.trackers);
+  const [tracker, setTracker] = useState(kept.current.tracker);
+  const marker = useRef<HTMLSpanElement>(null);
   const [failure, setFailure] = useState<GitOperationView | null>(null);
   const [lfsError, setLfsError] = useState<string | null>(null);
+  useEnterConfirm(marker, true);
   useEffect(() => setFailure(null), [draft]);
-  if (settings == null)
-    return (
-      <api.Dialog title="Repository settings" onClose={onClose}>
-        <api.Wait text="Reading the settings…" />
-      </api.Dialog>
-    );
+  useEffect(() => {
+    kept.current = { fields: draft, trackers, tracker };
+  }, [kept, draft, trackers, tracker]);
   const value = (field: Field): string => draft[field] ?? settings[field] ?? '';
   const set = (field: Field) => (text: string) => setDraft((current) => ({ ...current, [field]: text }));
   const text = (field: Field, label: string, placeholder?: string) => (
@@ -61,6 +89,9 @@ export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; o
   const remotes = refs?.remotes ?? [];
   const branches = refs?.branches.map((branch) => branch.name) ?? [];
   const rows = trackers ?? marks?.trackers ?? [];
+  const typed = tracker.pattern.trim() !== '' && tracker.url.trim() !== '';
+  const withTyped = typed ? [...rows, { pattern: tracker.pattern.trim(), url: tracker.url.trim() }] : trackers;
+  const problem = patternProblem(tracker.pattern.trim());
   const reopenAfter = async (work: () => Promise<unknown>): Promise<void> => {
     onClose();
     try {
@@ -68,7 +99,7 @@ export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; o
     } catch (error) {
       api.notice(error instanceof Error ? error.message : String(error));
     }
-    openRepoSettings(region);
+    openRepoSettings(region, kept);
   };
   const removeRemote = (name: string, count: number) =>
     reopenAfter(async () => {
@@ -94,7 +125,7 @@ export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; o
   const save = async (): Promise<void> => {
     const patch: Partial<Record<Field, string | null>> = {};
     for (const [field, raw] of Object.entries(draft) as Array<[Field, string]>) if (raw !== (settings[field] ?? '')) patch[field] = raw.trim() === '' ? null : raw;
-    if (trackers !== null) await api.call('setMarks', { repo, trackers });
+    if (withTyped !== null) await api.call('setMarks', { repo, trackers: withTyped });
     if (Object.keys(patch).length > 0) {
       const { operation } = await api.call('setRepoSettings', { repo, ...patch });
       if (operation !== null && operation.state !== 'done') {
@@ -114,26 +145,29 @@ export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; o
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <api.BusyButton className="btn btn-primary" busyText="Saving…" onClick={save}>
+          <api.BusyButton data-git-confirm="" className="btn btn-primary" disabled={problem !== null} busyText="Saving…" onClick={save}>
             Save
           </api.BusyButton>
         </>
       }
     >
+      <span ref={marker} hidden />
       <Section title="This repository">
         {text('userName', 'User name', settings.globalName ?? '')}
         {text('userEmail', 'Email', settings.globalEmail ?? '')}
-        <p className="text-[12px] text-faint">An empty field uses the value of all repositories. All worktrees of this repository share these settings.</p>
+        <p className="text-sm text-faint">An empty field uses the value of all repositories. All worktrees of this repository share these settings.</p>
         <Line id="repo-settings-template" label="Commit template">
           <input id="repo-settings-template" className="field h-7 min-w-0 flex-1 font-mono" value={value('template')} placeholder="No template" onChange={(event) => set('template')(event.target.value)} />
-          <button type="button" className="btn btn-secondary h-7" onClick={() => void api.openDialog(anyFile).then((file) => file !== null && set('template')(file))}>
-            Browse…
-          </button>
+          {api.opensPaths() && (
+            <button type="button" className="btn btn-secondary h-7" onClick={() => void api.openDialog(anyFile).then((file) => file !== null && set('template')(file))}>
+              Browse…
+            </button>
+          )}
         </Line>
         <Line label="Default remote">
-          <api.Select label="Default remote" value={value('defaultRemote')} options={[{ value: '', label: 'Not set' }, ...remotes.map((remote) => ({ value: remote.name, label: remote.name }))]} onChange={set('defaultRemote')} />
+          <api.Select label="Default remote" value={value('defaultRemote')} options={[{ value: '', label: 'Not set' }, ...remotes.map((remote) => ({ value: remote.name, label: remote.name }))]} onChange={set('defaultRemote')} className="min-w-0 flex-1" />
         </Line>
-        <Line label="Lean branching main">
+        <Line label="Main branch (Lean)">
           <RefCombo api={api} label="Main branch of Lean branching" value={value('leanTarget')} options={[{ value: '', label: 'Not set' }, ...[...new Set([value('leanTarget'), ...branches])].filter((name) => name !== '').map((name) => ({ value: name, label: name }))]} onChange={set('leanTarget')} className="min-w-0 flex-1" />
         </Line>
       </Section>
@@ -145,14 +179,14 @@ export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; o
         <ul aria-label="Remotes" className="flex flex-col rounded-[3px] border border-line">
           {remotes.length === 0 && <li className="px-2 py-1 text-faint">No remotes</li>}
           {remotes.map((remote) => (
-            <li key={remote.name} className="flex items-center gap-3 border-b border-line px-2 py-1 last:border-b-0">
+            <li key={remote.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-2 py-1 last:border-b-0">
               <span className="w-32 flex-none truncate">{remote.name}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">{remote.url}</span>
+              <span className="min-w-40 flex-1 truncate font-mono text-sm text-muted">{remote.url}</span>
               <button type="button" className="btn btn-secondary h-6" onClick={() => openRemote(region, remote.name)}>
                 Edit…
               </button>
               <button type="button" className="btn btn-secondary h-6" onClick={() => void removeRemote(remote.name, remote.branches.length)}>
-                Remove
+                Remove…
               </button>
             </li>
           ))}
@@ -164,9 +198,9 @@ export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; o
         </div>
       </Section>
       <Section title="Issue tracker">
-        <p className="text-[12px] text-faint">A pattern is a regular expression for a commit message. The link uses $1 for its first group, such as #(\d+) and https://github.com/me/repo/issues/$1.</p>
+        <p className="text-sm text-faint">A pattern is a regular expression for a commit message. The link uses $1 for its first group, such as #(\d+) and https://github.com/me/repo/issues/$1.</p>
         {rows.map((row, index) => (
-          <div key={`${row.pattern}-${index}`} className="flex items-center gap-2 font-mono text-[12px]">
+          <div key={`${row.pattern}-${index}`} className="flex items-center gap-2 font-mono text-sm">
             <span className="w-48 truncate">{row.pattern}</span>
             <span className="min-w-0 flex-1 truncate text-muted">{row.url}</span>
             <button type="button" className="btn btn-secondary h-6" onClick={() => setTrackers(rows.filter((_, at) => at !== index))}>
@@ -174,21 +208,26 @@ export function RepoSettingsDialog({ region, onClose }: { region: RegionProps; o
             </button>
           </div>
         ))}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input aria-label="Issue pattern" placeholder="#(\d+)" className="field h-7 w-48 font-mono" value={tracker.pattern} onChange={(event) => setTracker({ ...tracker, pattern: event.target.value })} />
-          <input aria-label="Issue link" placeholder="https://github.com/me/repo/issues/$1" className="field h-7 min-w-0 flex-1 font-mono" value={tracker.url} onChange={(event) => setTracker({ ...tracker, url: event.target.value })} />
+          <input aria-label="Issue link" placeholder="https://github.com/me/repo/issues/$1" className="field h-7 min-w-48 flex-1 font-mono" value={tracker.url} onChange={(event) => setTracker({ ...tracker, url: event.target.value })} />
           <button
             type="button"
             className="btn btn-secondary h-7"
-            disabled={tracker.pattern.trim() === '' || tracker.url.trim() === ''}
+            disabled={!typed || problem !== null}
             onClick={() => {
-              setTrackers([...rows, { pattern: tracker.pattern.trim(), url: tracker.url.trim() }]);
-              setTracker({ pattern: '', url: '' });
+              setTrackers(withTyped);
+              setTracker(noTracker);
             }}
           >
             Add
           </button>
         </div>
+        {problem !== null && (
+          <p role="alert" className="text-red">
+            {problem}
+          </p>
+        )}
       </Section>
       <Section title="Git LFS">
         <p className="text-muted">
@@ -229,11 +268,23 @@ export function GitignoreDialog({ region, onClose }: { region: RegionProps; onCl
     };
   }, [api]);
   const shown = (names ?? []).filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()));
-  const add = async (): Promise<void> => {
-    if (picked === null) return;
-    const result = await api.call('gitignoreAdd', { repo, name: picked });
+  const chosen = picked !== null && shown.includes(picked) ? picked : filter.trim() === '' ? null : (shown[0] ?? null);
+  const list = useRowInView(shown.indexOf(chosen ?? ''));
+  const add = async (name: string | null): Promise<void> => {
+    if (name === null) return;
+    const result = await api.call('gitignoreAdd', { repo, name });
     if (result.error !== null) setError(result.error);
     else onClose();
+  };
+  const filterKey = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void add(chosen);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const at = shown.indexOf(chosen ?? '') + (event.key === 'ArrowDown' ? 1 : -1);
+      setPicked(shown[Math.max(0, Math.min(shown.length - 1, at))] ?? null);
+    }
   };
   return (
     <api.Dialog
@@ -244,25 +295,27 @@ export function GitignoreDialog({ region, onClose }: { region: RegionProps; onCl
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <api.BusyButton className="btn btn-primary" disabled={picked === null} busyText="Adding…" onClick={add}>
+          <api.BusyButton className="btn btn-primary" disabled={chosen === null} busyText="Adding…" onClick={() => add(chosen)}>
             Add
           </api.BusyButton>
         </>
       }
     >
       <p className="text-muted">The lines of the template go to the end of .gitignore.</p>
-      <input aria-label="Filter the templates" autoFocus className="field h-7" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
+      <input aria-label="Filter the templates" autoFocus className="field h-7" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} onKeyDown={filterKey} />
       {names === null ? (
         <api.Wait text="Reading the templates…" />
       ) : (
-        <ul role="listbox" aria-label="Templates" className="h-56 overflow-y-auto rounded-[3px] border border-line">
-          {shown.map((name) => (
-            <li key={name} role="option" aria-selected={name === picked} onClick={() => setPicked(name)} onDoubleClick={() => setPicked(name)} className={`cursor-default px-2 py-0.5 ${name === picked ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}>
-              {name}
-            </li>
-          ))}
-          {shown.length === 0 && <li className="px-2 py-0.5 text-faint">No match</li>}
-        </ul>
+        <div ref={list} className="h-56 overflow-y-auto rounded-[3px] border border-line">
+          <ul role="listbox" aria-label="Templates">
+            {shown.map((name) => (
+              <li key={name} role="option" aria-selected={name === chosen} onClick={() => setPicked(name)} onDoubleClick={() => void add(name)} className={`cursor-default px-2 py-0.5 ${name === chosen ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}>
+                {name}
+              </li>
+            ))}
+            {shown.length === 0 && <li className="px-2 py-0.5 text-faint">No match</li>}
+          </ul>
+        </div>
       )}
       {error !== null && (
         <p role="alert" className="text-red">

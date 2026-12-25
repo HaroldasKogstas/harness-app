@@ -103,6 +103,30 @@ test('Home and End go to the first and the last option, Space picks, Escape clos
   expect(screen.queryByRole('listbox')).toBeNull();
 });
 
+test('a list with a hint for its field, such as a list of Projects, has the field also with two options: it has the focus, finds by name and by path, and Enter picks', () => {
+  const onChange = vi.fn();
+  const two = [
+    { value: 'a', label: 'demo-game', title: 'C:\\work\\demo-game' },
+    { value: 'b', label: 'notes', title: 'D:\\papers' },
+  ];
+  const { rerender } = render(<Select label="Fruit" value="a" options={two} onChange={onChange} />);
+  fireEvent.click(combobox());
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  fireEvent.keyDown(combobox(), { key: 'Escape' });
+
+  rerender(<Select label="Fruit" value="a" options={two} findHint="Find a Project" onChange={onChange} />);
+  fireEvent.click(combobox());
+  const field = screen.getByRole('searchbox') as HTMLInputElement;
+  expect([document.activeElement === field, field.placeholder]).toEqual([true, 'Find a Project']);
+  fireEvent.change(field, { target: { value: 'note' } });
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['notes']);
+  fireEvent.change(field, { target: { value: 'papers' } });
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['notes']);
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onChange).toHaveBeenCalledWith('b');
+  expect(screen.queryByRole('listbox')).toBeNull();
+});
+
 test('typing moves to the next option that starts with the typed text, and a repeated letter steps through those options', () => {
   render(<Fruit start="apple" />);
   fireEvent.keyDown(combobox(), { key: 'b' });

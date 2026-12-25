@@ -86,18 +86,18 @@ export function createMoves(options: MovesOptions): Moves {
   function check(sessionId: string, folder: string | null, busyOk = false): string | null {
     const listed = options.sessions.get(sessionId);
     if (listed === undefined) return 'The Session is not in the Session list.';
-    if (listed.origin === 'app') return 'The Claude app keeps its own record of the folder of this Session, and the Harness does not change that record.';
-    if (listed.worktree !== null && (listed.folder === null || isFolder(listed.folder))) return 'The Session runs in a git worktree, and its work is on the branch of that worktree.';
+    if (listed.origin === 'app') return 'The Claude app keeps the folder of this Session, so the Harness does not move it.';
+    if (listed.worktree !== null && (listed.folder === null || isFolder(listed.folder))) return 'The Session runs in a git worktree, and its work stays on that branch.';
     const refused = options.refusal(sessionId) ?? (!busyOk && options.busy(sessionId) ? 'The Session is busy' : null);
     if (refused !== null) return refused;
     if (folder === null) return null;
     if (!isDrivePath(folder)) return 'Pick a folder on a drive of this PC.';
     if (!isFolder(folder)) return `The folder is not on this PC: ${folder}`;
     const name = projectFolderName(path.resolve(folder));
-    if (name.length > longFolder) return 'Claude Code gives a folder with a path of more than 200 characters a hashed project folder name. Pick a folder with a shorter path.';
+    if (name.length > longFolder) return 'The path of this folder is too long. Pick a folder with a shorter path.';
     if (listed.folder !== null && samePath(listed.folder, folder)) return 'The Session is already in this folder.';
     const target = path.join(projects, name);
-    if (samePath(path.dirname(listed.file), target)) return 'Claude Code keeps this folder and the folder of the Session in one project folder, so the Session cannot move there.';
+    if (samePath(path.dirname(listed.file), target)) return 'For Claude Code, this folder and the folder of the Session are the same.';
     const taken = [path.join(target, `${sessionId}.jsonl`), path.join(target, sessionId)].find((item) => fs.existsSync(item));
     if (taken !== undefined) return `A file of this Session is already in the target project folder: ${taken}`;
     return null;

@@ -5,6 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { loadConfig } from '@harness/protocol/config';
 import { restart } from '../../tools/restart.ts';
 import { createTestInstance, repo } from '../helpers/instance.ts';
+import { reconnects } from '../helpers/reconnect.ts';
 import { launchWindow } from '../helpers/window.ts';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -116,8 +117,7 @@ test('text typed in a Session right before a Tab switch stays in its Draft, also
     await expect(box).toHaveText('Kept over the switch and the restart');
     await page.keyboard.press('Control+t');
     await expect(tab(2)).toHaveAttribute('aria-selected', 'true');
-    await restart(loadConfig({ ...process.env, ...instance.env }), 'server');
-    await expect(page.getByTestId('reconnecting')).toBeVisible();
+    await reconnects(page, () => restart(loadConfig({ ...process.env, ...instance.env }), 'server'));
     await expect(page.getByTestId('reconnecting')).toHaveCount(0, { timeout: 15000 });
     await page.keyboard.press('Control+Tab');
     await expect(box).toHaveText('Kept over the switch and the restart');

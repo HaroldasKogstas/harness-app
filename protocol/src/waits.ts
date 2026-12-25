@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export type PermissionWait = { kind: 'permission'; id: string; tool: string; target: string | null; input: Record<string, unknown>; reason: string | null };
 
-export type WaitQuestion = { question: string; header: string; options: { label: string; description: string }[]; multiSelect: boolean };
+export type WaitQuestion = { question: string; header: string; options: { label: string; description: string; preview?: string }[]; multiSelect: boolean };
 
 export type QuestionWait = { kind: 'question'; id: string; questions: WaitQuestion[]; at?: string };
 

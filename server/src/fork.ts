@@ -10,11 +10,12 @@ import type { CompactWindows } from './compact-windows.ts';
 import type { Grants } from './grants.ts';
 import { sessionLaunch, type LaunchStore } from './launch-store.ts';
 import type { NewSessions } from './new-sessions.ts';
+import { withoutReminders } from './prompts/merge.ts';
 import type { SentPrompts } from './sent-prompts.ts';
 import type { DraftPart } from '@harness/protocol/draft';
 
 
-export type ForkResult = { kind: 'fork'; sessionId: string; draft: DraftPart[] | null } | { kind: 'first-prompt'; folder: string; draft: DraftPart[] };
+export type ForkResult = { kind: 'fork'; sessionId: string; draft: DraftPart[] | null; title: string | undefined } | { kind: 'first-prompt'; folder: string; draft: DraftPart[] };
 
 export type ForkLink = { source: string; forkPoint: string | null; lastCopied: string | null };
 
@@ -52,7 +53,7 @@ export function createForks(options: {
   launches: LaunchStore;
   grants: Pick<Grants, 'add' | 'of'>;
   newSessions: Pick<NewSessions, 'resumeLaunch' | 'lastReply'>;
-  sentPrompts?: Pick<SentPrompts, 'parts'>;
+  sentPrompts?: Pick<SentPrompts, 'parts' | 'of' | 'copied'>;
   compactWindows?: Pick<CompactWindows, 'own' | 'set'>;
   sessionFolders?: { record(sessionId: string, folder: string): void };
 }): Forks {
@@ -64,15 +65,15 @@ export function createForks(options: {
     return withClaudeFolder(options.claudeFolder, async () => (await forkSession(listed.sessionId, { ...(dir == null ? {} : { dir }), ...(upTo === undefined ? {} : { upToMessageId: upTo }), ...(title === undefined ? {} : { title }) })).sessionId);
   }
 
-  function lastCopiedOf(file: string): string | null {
-    const lines = fs.readFileSync(file, 'utf8').split('\n').flatMap((text) => {
+  function copiedIn(file: string): Array<{ uuid: string; from: string; prompt: string }> {
+    return fs.readFileSync(file, 'utf8').split('\n').flatMap((text) => {
       try {
-        return [JSON.parse(text) as { uuid?: string; forkedFrom?: unknown }];
+        const { uuid, forkedFrom, attachment } = JSON.parse(text) as { uuid?: string; forkedFrom?: { messageUuid?: string }; attachment?: { source_uuid?: string } };
+        return uuid === undefined || forkedFrom === undefined ? [] : [{ uuid, from: forkedFrom.messageUuid ?? '', prompt: attachment?.source_uuid ?? '' }];
       } catch {
         return [];
       }
     });
-    return lines.findLast((item) => item.forkedFrom !== undefined)?.uuid ?? null;
   }
 
   return {
@@ -85,18 +86,22 @@ export function createForks(options: {
       let draft: DraftPart[] | null = null;
       if (start.kind === 'prompt') {
         const prompt = byId.get(start.uuid);
-        draft = options.sentPrompts?.parts(source, start.uuid) ?? [{ kind: 'text', text: textOf(prompt) }];
+        draft = options.sentPrompts?.parts(source, start.uuid) ?? [{ kind: 'text', text: withoutReminders(textOf(prompt)) }];
         if (prompt?.parent == null) return { kind: 'first-prompt', folder: listed.folder ?? listed.project?.path ?? model.cwd ?? '', draft };
         upTo = prompt.parent;
       } else if (start.kind === 'latest' || start.kind === 'end') {
         upTo = model.turns.findLast((turn) => !turn.sidePath && turn.end !== null)?.end ?? undefined;
-        if (upTo === undefined) throw new Error('The Session has no finished turn yet, and a Fork never cuts a turn.');
+        if (upTo === undefined) throw new Error('The Session has no finished Turn yet. Fork it when the Turn ends.');
       } else {
         upTo = start.uuid;
       }
-      const sessionId = await copy(listed, upTo, title ?? (listed.name === null ? undefined : `${listed.name} (fork)`));
+      const name = title ?? (listed.name === null ? undefined : `${listed.name} (fork)`);
+      const sessionId = await copy(listed, upTo, name);
       const file = listed.file.replace(/[^\\/]+\.jsonl$/, `${sessionId}.jsonl`);
-      upsert.run(sessionId, source, upTo ?? null, fs.existsSync(file) ? lastCopiedOf(file) : null);
+      const copies = fs.existsSync(file) ? copiedIn(file) : [];
+      upsert.run(sessionId, source, upTo ?? null, copies.at(-1)?.uuid ?? null);
+      const sent = options.sentPrompts?.of(source) ?? new Set();
+      options.sentPrompts?.copied(sessionId, copies.flatMap(({ uuid, from, prompt }) => (sent.has(from) ? [uuid] : sent.has(prompt) ? [prompt] : [])));
       const launch = sessionLaunch(options.launches, options.newSessions, source);
       const home = listed.project?.path;
       const cwd = home !== undefined && !fs.existsSync(launch.cwd) && fs.existsSync(home) ? home : launch.cwd;
@@ -105,7 +110,7 @@ export function createForks(options: {
       options.grants.add(sessionId, options.grants.of(source));
       const compact = options.compactWindows?.own(source) ?? null;
       if (compact !== null) options.compactWindows?.set(sessionId, compact);
-      return { kind: 'fork', sessionId, draft };
+      return { kind: 'fork', sessionId, draft, title: name };
     },
     linkOf(sessionId) {
       const row = select.get(sessionId) as { source: string; fork_point: string | null; last_copied: string | null } | undefined;

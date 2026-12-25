@@ -52,7 +52,11 @@ export function writeJson(file: string, value: unknown): void {
   }
 }
 
-const WindowFile = WindowState.partial().extend({ autostartSet: z.boolean().optional(), closeNoticeShown: z.boolean().optional(), restartHidden: z.boolean().optional() });
+const WindowLook = z.enum(['front', 'behind', 'minimized', 'hidden']);
+
+export type WindowLook = z.infer<typeof WindowLook>;
+
+const WindowFile = WindowState.partial().extend({ autostartSet: z.boolean().optional(), closeNoticeShown: z.boolean().optional(), restartHidden: z.boolean().optional(), restart: z.record(z.string(), WindowLook).optional() });
 
 export type WindowFile = z.infer<typeof WindowFile>;
 
@@ -75,7 +79,9 @@ export function updateWindowFile(file: string, change: WindowFile): void {
 
 export const startsHidden = (argv: readonly string[], file: WindowFile): boolean => argv.includes('--hidden') || file.restartHidden === true;
 
-export const relaunchArgs = (argv: readonly string[]): string[] => argv.slice(1).filter((arg) => arg !== '--hidden');
+export const lookOf = (window: { isMinimized(): boolean; isVisible(): boolean; isFocused(): boolean }): WindowLook => (window.isMinimized() ? 'minimized' : !window.isVisible() ? 'hidden' : window.isFocused() ? 'front' : 'behind');
+
+export const relaunchArgs = (argv: readonly string[]): string[] => argv.slice(1).filter((arg) => arg !== '--hidden' && !arg.startsWith('--window='));
 
 export function saveLater(save: () => void, ms: number): { soon(): void; now(): void } {
   let timer: ReturnType<typeof setTimeout> | null = null;

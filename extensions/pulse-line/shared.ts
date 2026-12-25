@@ -15,8 +15,8 @@ const Legend = z.enum(['line', 'wrap', 'lines']);
 export const shared = defineShared({
   about: { title: 'Pulse', adds: 'Pulse in the rail, and the Pulse lines in the status line.' },
   data: {
-    pulse: { scope: 'session', schema: Series.nullable() },
-    all: { scope: 'all', schema: Series },
+    pulse: { scope: 'session', schema: Series.nullable(), live: true },
+    all: { scope: 'all', schema: Series, live: true },
   },
   settings: {
     lines: z.enum(['both', 'session', 'all']).optional(),
@@ -26,6 +26,7 @@ export const shared = defineShared({
     allColor: Color.optional(),
     sessionScale: z.boolean().optional(),
     allScale: z.boolean().optional(),
+    pcs: z.array(z.string()).optional(),
   },
 });
 

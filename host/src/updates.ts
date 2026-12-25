@@ -44,7 +44,7 @@ export function createUpdates(options: { dataDir: string; env: Record<string, st
     change({ checking: true });
     try {
       const from = source();
-      const found = from === null ? { available: false, error: 'The current build does not name its source checkout, so the Harness cannot look for updates.' } : await checkUpdate(from.checkout, from.commit);
+      const found = from === null ? { available: false, error: 'The Harness does not know the folder of its source code, so it cannot look for updates.' } : await checkUpdate(from.checkout, from.commit);
       change({ ...found, checking: false, checkedAt: new Date().toISOString() });
     } finally {
       checking = false;

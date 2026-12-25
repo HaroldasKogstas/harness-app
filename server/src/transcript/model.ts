@@ -109,6 +109,7 @@ function withParallelLines(chain: ReadonlySet<string>, lines: readonly Transcrip
         (line.kind === 'reply' && line.messageId !== undefined && messageIds.has(line.messageId) && !dropped.has(line.uuid)) ||
         (line.kind === 'tool-result' && results.length > 0 && results.every((id) => calls.has(id))) ||
         ((line.kind === 'attachment' || line.kind === 'queued-prompt' || line.kind === 'meta') && !chain.has(line.parent)) ||
+        (line.hook !== undefined && calls.has(line.hook.call)) ||
         ((line.kind === 'compaction' || line.kind === 'compact-summary') && summaryOnly(line));
       if (parallel) {
         take(line);
@@ -280,7 +281,14 @@ export function buildSession(file: string, options: ReadOptions = {}): SessionMo
   );
 }
 
-export function sessionOf(file: string, read: FileRead, olderReads: readonly FileRead[], agents: readonly AgentRead[], rewindPoint: string | undefined): SessionModel {
+export type MainPart = Omit<SessionModel, 'subagents'>;
+
+export const withSubagents = (main: MainPart, read: FileRead, agents: readonly AgentRead[]): SessionModel => ({ ...main, subagents: subagentsOf(agents, read) });
+
+export const sessionOf = (file: string, read: FileRead, olderReads: readonly FileRead[], agents: readonly AgentRead[], rewindPoint: string | undefined): SessionModel =>
+  withSubagents(mainOf(file, read, olderReads, rewindPoint), read, agents);
+
+export function mainOf(file: string, read: FileRead, olderReads: readonly FileRead[], rewindPoint: string | undefined): MainPart {
   const sessionId = path.basename(file, '.jsonl');
   const byUuid: Lookup = new Map(read.lines.map((line) => [line.uuid, line]));
   const mainLine = mainLineOf(read, byUuid, rewindPoint);
@@ -305,14 +313,13 @@ export function sessionOf(file: string, read: FileRead, olderReads: readonly Fil
   const sidePaths = [...sidePathsOf(read.lines, byUuid, onMain, droppedBlocksOf(read.lines, read.answered)), ...olderPaths].sort(
     (a, b) => (order.get(a.lines[0] ?? '') ?? 0) - (order.get(b.lines[0] ?? '') ?? 0),
   );
-  const model: SessionModel = {
+  const model: MainPart = {
     sessionId,
     file,
     lines,
     mainLine,
     sidePaths,
     turns: [...turnsOf(mainLine, byUuid, false), ...sidePaths.flatMap((sidePath) => turnsOf(sidePath.lines, byUuid, true))],
-    subagents: subagentsOf(agents, read),
     lastToolCall: lastToolCallOf(mainLine, byUuid, read.answered),
     customTitles: read.customTitles,
     aiTitles: read.aiTitles,

@@ -59,8 +59,8 @@ export function workspaceMenu(region: RegionProps, data: Data | undefined): Menu
       (name, label) => ({ id: `workspace:${name}`, label, checked: name === data?.current, run: () => switchWorkspace(region, name) }),
     ),
     [
-      { id: 'configure', label: 'Configure workspaces…', run: () => openWorkspaces(region) },
-      { id: 'manager', label: 'Repository manager…', run: () => openRepoManager(region) },
+      { id: 'configure', label: 'Configure Workspaces…', run: () => openWorkspaces(region) },
+      { id: 'manager', label: 'Repository Manager…', run: () => openRepoManager(region) },
     ],
   ];
 }
@@ -80,12 +80,17 @@ function WorkspacesDialog({ region, onClose }: { region: RegionProps; onClose():
   const [name, setName] = useState<string | null>(null);
   const [repos, setRepos] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [text, setText] = useState('');
   const isCurrent = !creating && row !== undefined && row.name === data?.current;
   const shownName = name ?? (creating ? '' : (row?.name ?? ''));
   const shownRepos = isCurrent ? (tabs?.tabs.map((tab) => tab.path) ?? []) : (repos ?? row?.repos ?? []);
 
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const foundRepos = shownRepos.filter((folder) => words.every((word) => folder.toLowerCase().includes(word)));
+
   const pick = (next: string | null, create = false): void => {
     setPicked(next);
+    setText('');
     setCreating(create);
     setName(null);
     setRepos(null);
@@ -166,7 +171,7 @@ function WorkspacesDialog({ region, onClose }: { region: RegionProps; onClose():
                 className={`flex cursor-default items-center gap-2 truncate rounded-[3px] px-2 py-1 ${!creating && item.name === picked ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
               >
                 <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                {item.name === data?.current && <span className="flex-none text-[10.5px] text-acc">current</span>}
+                {item.name === data?.current && <span className="flex-none text-xs text-acc">current</span>}
               </li>
             ))}
             {creating && (
@@ -189,12 +194,13 @@ function WorkspacesDialog({ region, onClose }: { region: RegionProps; onClose():
                 <input key={creating ? 'new' : 'was'} autoFocus className="field h-7" value={shownName} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && changed && shownName.trim() !== '' && void save()} placeholder="Work/Clients" />
               </label>
               <span className="text-muted">{isCurrent ? 'Repos: the open Repo tabs of this workspace' : 'Repos: they open when you switch to this workspace'}</span>
+              <input aria-label="Find a Repo of the workspace" placeholder="Find a Repo" className="field h-7 flex-none" value={text} onChange={(event) => setText(event.target.value)} />
               <ul aria-label="Repos of the workspace" className="min-h-0 flex-1 overflow-y-auto rounded-[3px] border border-line p-1">
-                {shownRepos.length === 0 && <li className="px-2 py-1 text-faint">No Repo yet.</li>}
-                {shownRepos.map((folder) => (
+                {foundRepos.length === 0 && <li className="px-2 py-1 text-faint">{shownRepos.length === 0 ? 'No Repo yet.' : 'No Repo fits this text.'}</li>}
+                {foundRepos.map((folder) => (
                   <li key={folder} title={folder} className="group flex items-center gap-2 rounded-[3px] px-2 py-0.5 hover:bg-hover">
                     <span className="flex-none text-text">{baseName(folder)}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint">{folder}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-faint">{folder}</span>
                     {!isCurrent && (
                       <button type="button" aria-label={`Remove ${baseName(folder)} from the workspace`} title="Remove from the workspace. The folder stays." className="flex-none text-faint opacity-0 group-hover:opacity-100 hover:text-text focus-visible:opacity-100" onClick={() => setRepos(shownRepos.filter((item) => item !== folder))}>
                         ×

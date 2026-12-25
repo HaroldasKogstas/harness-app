@@ -12,7 +12,7 @@ const rail: RailState = { hidden: false, collapsed: [], width: 400, sidebarWidth
 
 const settingsWith = (change: Partial<PageSettings>): PageSettings => ({ ...pageSettings(defaultSettings), ...change });
 
-const snapshot = (change: Partial<Snapshot> = {}): Snapshot => ({ type: 'snapshot', settings: settingsWith({}), settingsPicked: [], rail, terminals: emptyTerminals, projectViews: {}, projectGroups: [], panes: {}, zoom: 110, statusLine: [], spellCheck: true, ...change }) as Snapshot;
+const snapshot = (change: Partial<Snapshot> = {}): Snapshot => ({ type: 'snapshot', sessions: [], settings: settingsWith({}), settingsPicked: [], rail, terminals: emptyTerminals, projectViews: {}, projectGroups: [], panes: {}, zoom: 110, statusLine: [], spellCheck: true, ...change }) as Snapshot;
 
 const pane = (name: string): PaneState => ({ pane: name, width: null, fill: false, states: {} });
 
@@ -125,6 +125,16 @@ test('the places of this Device keep the newest entries only', () => {
   for (let index = 0; index < placeLimit + 5; index++) view.intercept({ type: 'pane', sessionId: `s${index}`, pane: 'diff' });
   const { entries } = storage.read(placesKey) as { entries: Array<[string, unknown]> };
   expect([entries.length, entries[0]?.[0], entries.at(-1)?.[0]]).toEqual([placeLimit, 'pane:s5', `pane:s${placeLimit + 4}`]);
+});
+
+test('the panel of an incognito Session stays in the memory of the page and never goes into its storage', () => {
+  const storage = memory();
+  const view = createOwnView(storage, null);
+  const sessions = [{ sessionId: 's1', incognito: true }, { sessionId: 's2' }] as unknown as Snapshot['sessions'];
+  view.incoming(snapshot({ sessions }));
+  for (const sessionId of ['s1', 's2']) view.intercept({ type: 'pane', sessionId, pane: 'diff' });
+  expect((view.incoming(snapshot({ sessions })) as Snapshot).panes?.s1?.pane).toBe('diff');
+  expect((storage.read(placesKey) as { entries: Array<[string, unknown]> }).entries.map(([id]) => id)).toEqual(['pane:s2']);
 });
 
 test('a bottom panel with no Terminal left is closed when the remote window loads again', () => {

@@ -1,4 +1,4 @@
-import { toolSummary, type LinesEvent, type QueueOperation, type SessionModel, type SessionState, type Subagent, type TranscriptLine } from '@harness/extension-api';
+import { toolSummary, turnRuns, type LinesEvent, type QueueOperation, type SessionModel, type SessionState, type Subagent, type TranscriptLine } from '@harness/extension-api';
 import { modelName, tickSpan, type Agent, type AgentState, type Call, type FlowSession, type Tick } from './shared.ts';
 
 type Line = Omit<TranscriptLine, 'sidePath'>;
@@ -54,11 +54,13 @@ export function newTrack(sessionId: string): SessionTrack {
 
 const refusedStart = /^\s*(?:<tool_use_error>)?(?:Error: )?Concurrent subagent limit reached/;
 
+const shortTools: Readonly<Record<string, string>> = { AskUserQuestion: 'Question', ExitPlanMode: 'Plan', WebSearch: 'Web search', WebFetch: 'Web page' };
+
 export function callOf(id: string, name: string, input: unknown, at: number, cwd?: string): Call {
   const summary = toolSummary(name, input, cwd);
   const split = /^([^(]*)\((.*)\)$/s.exec(summary);
   const label = (split?.[2] ?? '').replace(/\s+/g, ' ').trim();
-  return { id, tool: split?.[1] ?? summary, label: label.length > 120 ? `${label.slice(0, 119)}…` : label, at, took: null, status: 'run' };
+  return { id, tool: shortTools[name] ?? split?.[1] ?? summary, label: label.length > 120 ? `${label.slice(0, 119)}…` : label, at, took: null, status: 'run' };
 }
 
 function agentOf(track: SessionTrack, id: string | undefined, time: number): AgentTrack {
@@ -114,11 +116,12 @@ function settle(track: SessionTrack, agent: AgentTrack, time: number, status: Ca
 
 export function applyLine(track: SessionTrack, line: Line, agentId?: string): void {
   const time = timeOf(line, track.time);
-  track.time = Math.max(track.time, time);
   const agent = agentOf(track, agentId, time);
+  if (line.goesOn === true) settle(track, agent, track.time, 'err');
+  track.time = Math.max(track.time, time);
   if (agentId !== undefined) agent.lastAt = Math.max(agent.lastAt, time);
   const blocks = Array.isArray(line.content) ? line.content : [];
-  if (agentId === undefined && (line.kind === 'prompt' || (track.closed && turnOpeners.has(line.kind)))) {
+  if (agentId === undefined && (line.kind === 'prompt' || line.goesOn === true || (track.closed && turnOpeners.has(line.kind)))) {
     track.turnStart = time;
     track.closed = false;
     track.main.failed = false;
@@ -146,7 +149,7 @@ export function applyLine(track: SessionTrack, line: Line, agentId?: string): vo
       agent.open.set(block.id, { call, tick });
       agent.uses++;
       track.ticks.push(tick);
-      if (track.ticks.length > keepTicks) track.ticks.splice(0, track.ticks.length - keepTicks);
+      if (track.ticks.length > keepTicks) track.ticks.splice(Math.max(0, track.ticks.findIndex((item) => item.status !== 'run')), 1);
       if (name === 'Agent' || name === 'Task') {
         const input = (typeof block.input === 'object' && block.input !== null ? block.input : {}) as Record<string, unknown>;
         const asked = str(input.model);
@@ -227,13 +230,18 @@ const waits = new Set(['permission', 'question', 'plan']);
 
 export const isLive = (state: SessionState, process: boolean): boolean => process || state.state === 'running' || state.busy || (state.state === 'needs-you' && waits.has(state.needs?.kind ?? ''));
 
+export function workedAt(state: SessionState, lastActivity: number | null, now: number): number {
+  if (state.state === 'running') return 0;
+  return (state.state === 'needs-you' ? (lastActivity ?? state.turnEnd) : (state.turnEnd ?? lastActivity)) ?? now;
+}
+
 function mainState(state: SessionState): AgentState {
   if (state.state === 'running') return 'running';
   if (state.state === 'needs-you') return 'needs-you';
   return state.unread === true ? 'unread' : 'idle';
 }
 
-const needsWords: Record<string, string> = { permission: 'Waits for permission', question: 'Asks you a question', plan: 'Waits for plan approval', error: 'An error stopped the turn', 'cut-off': 'The turn was cut off' };
+const needsWords: Record<string, string> = { permission: 'Waits for permission', question: 'Asks you a question', plan: 'Waits for plan approval', error: 'An error stopped the Turn', 'cut-off': 'The Turn was cut off' };
 
 function spawnOf(track: SessionTrack, toolUseId: string | null): { owner: string; spawn: Spawn } | null {
   if (toolUseId === null) return null;
@@ -251,10 +259,10 @@ const latestOpen = (agent: AgentTrack): Call | null => [...agent.open.values()].
 export type Look = { model: string | null; effort: string | null };
 
 export function viewOf(track: SessionTrack, state: SessionState, name: string, project: string | null, now: number, look: Look | null = null): FlowSession {
-  const turnRuns = state.state !== 'idle';
-  const working = turnRuns || state.busy;
+  const open = turnRuns(state);
+  const working = open || state.busy;
   const runs = (agent: AgentTrack): boolean => !over(track, agent) && working;
-  const shown = [...track.agents.values()].filter((agent) => runs(agent) || (turnRuns && agent.startedAt >= track.turnStart));
+  const shown = [...track.agents.values()].filter((agent) => runs(agent) || (open && agent.startedAt >= track.turnStart));
   const ids = new Set([track.sessionId, ...shown.map((agent) => agent.id)]);
   const top = mainState(state);
   const needs = state.needs === null ? (top === 'running' || !state.busy ? null : 'Background work runs') : `${needsWords[state.needs.kind] ?? state.needs.kind}${state.needs.detail === null ? '' : `: ${state.needs.detail}`}`;
@@ -267,7 +275,7 @@ export function viewOf(track: SessionTrack, state: SessionState, name: string, p
     effort: look?.effort ?? track.main.effort,
     state: top,
     detail: needs,
-    now: top === 'running' || top === 'needs-you' ? latestOpen(track.main) : null,
+    now: open ? latestOpen(track.main) : null,
     tokens: track.main.tokens,
     uses: track.main.uses,
     calls: track.main.calls.map((call) => copy(call, working)),
@@ -295,6 +303,7 @@ export function viewOf(track: SessionTrack, state: SessionState, name: string, p
         startedAt: agent.startedAt,
       };
     });
-  const ticks = track.ticks.filter((tick) => tick.at >= now - tickSpan).map((tick) => copy(tick, working));
+  const endOf = (tick: Tick): number => (tick.status === 'run' && working ? now : tick.at + (tick.took ?? 0));
+  const ticks = track.ticks.filter((tick) => endOf(tick) >= now - tickSpan).map((tick) => copy(tick, working));
   return { sessionId: track.sessionId, name, project, state: top, agents: [main, ...subs], ticks, ...(track.refused === 0 ? {} : { refused: { calls: track.refused, limit: track.limit } }) };
 }

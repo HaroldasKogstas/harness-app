@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { LocalNotices } from './LocalNotices.tsx';
+import { LocalNotices, PageNotices } from './LocalNotices.tsx';
 
 afterEach(cleanup);
 
@@ -12,6 +12,15 @@ test('a notice with actions shows a button for each, and a click runs it and rep
   expect(copy).toHaveBeenCalled();
   expect(onAction).toHaveBeenCalledWith(7);
   expect(screen.getAllByRole('button')).toHaveLength(2);
+});
+
+test('a page shows only the notices that came while it is open, not those of the chat before it', () => {
+  const chat = { id: Date.now() - 5000, text: 'Copied the Markdown export to the clipboard.' };
+  const part = { onAction: () => {}, onClose: () => {} };
+  const { rerender } = render(<PageNotices notices={[chat]} {...part} />);
+  expect(screen.queryByRole('note')).toBeNull();
+  rerender(<PageNotices notices={[chat, { id: Date.now() + 1, text: 'Copied the Prompt.' }]} {...part} />);
+  expect(screen.getAllByRole('note').map((note) => note.textContent)).toEqual(['Copied the Prompt.×']);
 });
 
 test('a busy notice shows the spinner, and an action whose run gives a promise shows it until the promise ends', async () => {

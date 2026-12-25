@@ -20,7 +20,7 @@ test('the dialog starts with the view groups off and writes the verb for one set
   );
   expect(await screen.findByText('1 setting differs from desk-pc (version 0.6.0).')).toBeTruthy();
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Copy' }).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('switch', { name: 'Copy Sidebar and lists' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Copy Sidebar and lists' }));
   fireEvent.click(screen.getByRole('button', { name: 'Copy 1 setting' }));
   expect((await screen.findByRole('status')).textContent).toBe('1 setting of desk-pc is now in effect on this PC.');
 });

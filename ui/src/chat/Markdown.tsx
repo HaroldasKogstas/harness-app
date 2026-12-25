@@ -1,15 +1,20 @@
-import { memo, useContext, useMemo, type ComponentProps, type ReactNode } from 'react';
+import { isValidElement, memo, useContext, useMemo, type ComponentProps, type ReactNode } from 'react';
 import type { ChatLinkTarget } from '@harness/protocol/chat';
-import { bareRefsOf } from '@harness/protocol/file-refs';
+import { bareRefsOf, keepSlashes } from '@harness/protocol/file-refs';
+import { isNetworkPath } from '@harness/protocol/network-paths';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import { usePhone } from '../compact/mode.ts';
 import { Icon } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
+import { showsKind } from '../remote/access.ts';
 import { ChatContext, useSessionLink } from './context.ts';
 import { useOpenPicture } from './PictureGroup.tsx';
+import { imageFile } from './rowMenu.ts';
 import { Snippet } from './Snippet.tsx';
+import { previewUrl } from './PathPreview.tsx';
 import { chatFileUrl } from './TurnFiles.tsx';
 
 type HastText = { type: 'text' | 'raw'; value: string };
@@ -59,6 +64,21 @@ const issueLinks = () => (tree: HastNode) => linkIssues(tree);
 
 const isWebLink = (href: unknown): href is string => typeof href === 'string' && /^https?:\/\//i.test(href);
 
+const wholeAddress = /^https?:\/\/[^\s<>{}*$…]+$/i;
+
+function linkAddresses(node: HastNode): void {
+  if (!('children' in node) || node.children === undefined || (node.type === 'element' && (node.tagName === 'a' || node.tagName === 'pre'))) return;
+  node.children = node.children.map((child) => {
+    if (child.type !== 'element' || child.tagName !== 'code') return linkAddresses(child), child;
+    const address = textIn(child);
+    return wholeAddress.test(address) && URL.canParse(address) ? { type: 'element', tagName: 'a', properties: { href: address }, children: [child] } : child;
+  });
+}
+
+const addressLinks = () => (tree: HastNode) => linkAddresses(tree);
+
+const wordsOf = (node: ReactNode): string => (typeof node === 'string' ? node : Array.isArray(node) ? node.map(wordsOf).join('') : isValidElement<{ children?: ReactNode }>(node) ? wordsOf(node.props.children) : '');
+
 const fileMark = /#(?:user-content-)?harness-file-(\d+)$/;
 
 const sessionHref = /^harness:\/\/session\/([\w-]+)(?:\?at=([\w-]+))?$/;
@@ -67,7 +87,6 @@ const sessionMark = /#(?:user-content-)?harness-session-(\d+)$/;
 
 type SessionTarget = { sessionId: string; at?: string };
 
-const imageFile = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 
 function decoded(text: string): string {
   try {
@@ -97,12 +116,21 @@ function barePieces(value: string, links: Readonly<Record<string, ChatLinkTarget
   return nodes;
 }
 
+function linkOf(address: unknown, links: Readonly<Record<string, ChatLinkTarget>>): ChatLinkTarget | undefined {
+  const file = typeof address === 'string' ? decoded(address) : null;
+  return file === null ? undefined : (links[file] ?? (file.startsWith('\\') ? links[`\\${file}`] : undefined));
+}
+
 function markFiles(node: HastNode, links: Readonly<Record<string, ChatLinkTarget>>, found: ChatLinkTarget[]): void {
   if (!('children' in node) || node.children === undefined) return;
   if (node.type === 'element' && node.tagName === 'pre') return;
   node.children = node.children.flatMap((child): HastNode[] => {
+    if (child.type === 'element' && child.tagName === 'img') {
+      const target = linkOf(child.properties.src, links);
+      return [target === undefined ? child : fileAnchor(target, found, [{ type: 'text', value: String(child.properties.alt ?? '') || target.path }])];
+    }
     if (child.type === 'element' && child.tagName === 'a') {
-      const target = typeof child.properties.href === 'string' ? links[decoded(child.properties.href)] : undefined;
+      const target = linkOf(child.properties.href, links);
       if (target !== undefined) {
         child.properties.href = `#harness-file-${found.length}`;
         found.push(target);
@@ -147,6 +175,7 @@ function SessionLink({ target, children }: { target: SessionTarget; children: Co
 function FileLink({ target, children }: { target: ChatLinkTarget; children: ComponentProps<'a'>['children'] }) {
   const { files, sessionId } = useContext(ChatContext);
   const openPicture = useOpenPicture();
+  const phone = usePhone();
   const image = target.folder !== true && imageFile.test(target.path);
   const menu = (at: { x: number; y: number }): void => files?.menu(target.path, at, { image, preview: false, ...(target.folder === true ? { isFolder: true } : {}), ...(target.line === undefined ? {} : { line: target.line }) });
   const part = useKeyPart('Whole window', {
@@ -155,6 +184,21 @@ function FileLink({ target, children }: { target: ChatLinkTarget; children: Comp
       menu({ x: box?.left ?? 0, y: box?.bottom ?? 0 });
     },
   });
+  if (!target.exists && files !== undefined && phone) {
+    return (
+      <a
+        href={`#${encodeURIComponent(target.path)}`}
+        data-testid="file-link-missing"
+        className="file-link opacity-50"
+        onClick={(event) => {
+          event.preventDefault();
+          files.open(target.path);
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
   if (!target.exists || files === undefined) {
     return (
       <span data-testid="file-link-missing" title={`Not found: ${target.path}`} className="opacity-50">
@@ -162,10 +206,11 @@ function FileLink({ target, children }: { target: ChatLinkTarget; children: Comp
       </span>
     );
   }
-  const open = (): void => {
-    if (sessionId === undefined || !image) return files.open(target.path);
+  const open = (at: { x: number; y: number }): void => {
+    if (!showsKind('path-action') && (target.folder === true || isNetworkPath(target.path)) && !image) return menu(at);
+    if (sessionId === undefined || !image) return files.open(target.path, target.line);
     const name = target.path.split(/[\\/]/).at(-1) ?? target.path;
-    openPicture({ src: chatFileUrl(sessionId, target.path), name, path: target.path, open: () => files.open(target.path), show: () => files.show(target.path), menu: (at) => files.menu(target.path, at, { image: true, preview: true }) });
+    openPicture({ src: isNetworkPath(target.path) ? previewUrl(target.path) : chatFileUrl(sessionId, target.path), name, path: target.path, open: () => files.open(target.path), show: () => files.show(target.path), menu: (at) => files.menu(target.path, at, { image: true, preview: true }) });
   };
   return (
     <a
@@ -177,7 +222,7 @@ function FileLink({ target, children }: { target: ChatLinkTarget; children: Comp
       onMouseDown={(event) => event.detail > 1 && event.preventDefault()}
       onClick={(event) => {
         event.preventDefault();
-        if (event.detail <= 1) open();
+        if (event.detail <= 1) open({ x: event.clientX, y: event.clientY });
       }}
       onDoubleClick={(event) => event.preventDefault()}
       onContextMenu={(event) => {
@@ -207,7 +252,7 @@ function Link({ href, className, children, found, sessions }: ComponentProps<'a'
     );
   }
   return (
-    <a href={href} target="_blank" rel="noreferrer">
+    <a href={href} target="_blank" rel="noreferrer" title={wordsOf(children) === href ? undefined : href}>
       {children}
     </a>
   );
@@ -254,13 +299,27 @@ function markLines(node: HastNode): void {
 
 const codeLines = () => (tree: HastNode) => markLines(tree);
 
+const pathParts = /(?<=[\\/])(?=[^\\/\s])/;
+
+function breakPaths(node: HastNode, inside = false): void {
+  if (!('children' in node) || node.children === undefined || (node.type === 'element' && node.tagName === 'pre')) return;
+  const breaks = inside || (node.type === 'element' && (node.tagName === 'code' || (node.tagName === 'a' && fileMark.test(String(node.properties.href)))));
+  node.children = node.children.flatMap((child) => {
+    if (child.type !== 'text' || !breaks) return [child];
+    return child.value.split(pathParts).flatMap((value, index): HastNode[] => [...(index === 0 ? [] : [{ type: 'element', tagName: 'wbr', properties: {}, children: [] } satisfies HastElement]), { type: 'text', value }]);
+  });
+  for (const child of node.children) breakPaths(child, breaks);
+}
+
+const pathBreaks = () => (tree: HastNode) => breakPaths(tree);
+
 function CodeBlock({ node, children }: ComponentProps<'pre'> & { node?: unknown }) {
   const code = (node as HastElement | undefined)?.children.find((child): child is HastElement => child.type === 'element' && child.tagName === 'code');
   const classes = Array.isArray(code?.properties.className) ? code.properties.className.map(String) : [];
   const language = classes.find((name) => name.startsWith('language-'))?.slice('language-'.length) ?? 'text';
   const lines = code?.children ?? [];
   return (
-    <Snippet label={language} copy={lines.map(textIn).join('\n')} lines={lines.length}>
+    <Snippet label={language} bare={language === 'text'} copy={lines.map(textIn).join('\n')} lines={lines.length}>
       {children}
     </Snippet>
   );
@@ -292,8 +351,8 @@ function pipelineOf(links: Links, plain: boolean): (text: string) => ReactNode {
     markSessions(tree, sessions);
   };
   const components: Components = { a: (props) => <Link {...props} found={found} sessions={sessions} />, img: Image, input: TaskBox, pre: CodeBlock, table: Table };
-  const rehypePlugins = [rawAsText, fileLinks, sessionLinks, rehypeSanitize, issueLinks, ...(plain ? [] : [bigAsPlain, rehypeHighlight]), codeLines];
-  return (text) => ReactMarkdown({ remarkPlugins: [remarkGfm], rehypePlugins, components, children: text });
+  const rehypePlugins = [rawAsText, fileLinks, addressLinks, sessionLinks, rehypeSanitize, issueLinks, pathBreaks, ...(plain ? [] : [bigAsPlain, rehypeHighlight]), codeLines];
+  return (text) => ReactMarkdown({ remarkPlugins: [remarkGfm], rehypePlugins, components, children: keepSlashes(text) });
 }
 
 const keptTexts = 300;

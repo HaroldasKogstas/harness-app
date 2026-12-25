@@ -2,22 +2,31 @@ import { showsRunning, type NeedsKind, type SessionState } from '@harness/protoc
 import { useContext } from 'react';
 import type { DotLook, TaskbarLook } from '@harness/protocol/settings';
 import { Icon } from './icons.tsx';
-import { LiveLooks, liveClass } from './Spinner.tsx';
+import { LiveLooks, liveClass, stillOutOfView } from './Spinner.tsx';
 
 const needsText: Record<NeedsKind, string> = {
   permission: 'a permission prompt',
   question: 'a question',
   plan: 'a plan to approve',
-  error: 'an error stopped the turn',
-  'cut-off': 'a cut-off stopped the turn',
+  error: 'an error stopped the Turn',
+  'cut-off': 'a cut-off stopped the Turn',
 };
 
-export const isLive = (state: SessionState | undefined): boolean => state?.state === 'needs-you' || showsRunning(state) || state?.unread === true;
+const needsWords = (state: SessionState): string => `Needs you: ${state.needs === null ? 'it waits for you' : needsText[state.needs.kind]}`;
+
+export const stateWords = (state: SessionState | undefined): string[] => [
+  ...(state === undefined ? [] : state.state === 'needs-you' ? [needsWords(state)] : showsRunning(state) ? ['Running'] : state.unread === true ? ['Unread'] : []),
+  ...(state?.tasks === true ? ['Background tasks run'] : []),
+];
+
+export const isBusy = (state: SessionState | undefined): boolean => state?.state === 'needs-you' || showsRunning(state);
+
+export const isLive = (state: SessionState | undefined): boolean => isBusy(state) || state?.unread === true;
 
 export function RunningDot({ look }: { look?: DotLook }) {
   const chosen = useContext(LiveLooks).dot;
   const shown = look ?? chosen;
-  return <span data-testid="state-dot" data-look={shown} className={`dot dot-run ${liveClass(shown)}`} title="Running" />;
+  return <span ref={stillOutOfView} data-testid="state-dot" data-look={shown} className={`dot dot-run ${liveClass(shown)}`} title="Running" />;
 }
 
 export function LogoDot({ look }: { look: TaskbarLook }) {
@@ -35,7 +44,7 @@ export function TasksIcon() {
 export function StateDot({ state, tasks = true }: { state: SessionState | undefined; tasks?: boolean }) {
   const dot =
     state?.state === 'needs-you' ? (
-      <span data-testid="state-dot" className="dot dot-needs" title={`Needs you: ${state.needs === null ? 'it waits for you' : needsText[state.needs.kind]}`} />
+      <span data-testid="state-dot" className="dot dot-needs" title={needsWords(state)} />
     ) : showsRunning(state) ? (
       <RunningDot />
     ) : state?.unread === true ? (

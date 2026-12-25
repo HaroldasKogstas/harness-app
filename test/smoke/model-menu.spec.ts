@@ -24,13 +24,20 @@ test('the model menu shows the newest model of each family, More models opens th
       const current = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Record<string, unknown>;
       fs.writeFileSync(settingsFile, JSON.stringify({ ...current, panelZoom: percent === 100 ? {} : { main: percent } }));
       await expect.poll(() => page.locator('[data-panel="main"]').first().evaluate((element) => parseFloat((element as HTMLElement).style.zoom || '1'))).toBeCloseTo(percent / 100, 1);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
     };
     await size(1400, 800);
     const chip = page.getByRole('button', { name: /^Model:/ });
     const models = page.getByRole('listbox', { name: 'Models' });
     const menu = models.locator('xpath=..');
+    const options = page.getByRole('button', { name: /^Options:/ });
     const openMore = async (): Promise<void> => {
-      await chip.click();
+      await expect(chip.or(options)).toBeVisible();
+      if (await chip.isVisible()) await chip.click();
+      else {
+        await options.click();
+        await page.getByRole('menuitem', { name: /^Model:/ }).click();
+      }
       const more = models.getByRole('option', { name: /^More models/ });
       if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
       await expect(models.getByRole('option', { name: 'Fable 5.1' })).toHaveCount(1);
@@ -43,6 +50,8 @@ test('the model menu shows the newest model of each family, More models opens th
         await page.screenshot({ path: path.join(shots, `b8-model-menu-${place.replace(/ /g, '-').toLowerCase()}-zoom${percent}.png`) });
         await page.keyboard.press('Escape');
         await expect(models).toBeHidden();
+        if (await page.getByRole('menu', { name: 'Agent options' }).isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu', { name: 'Agent options' })).toBeHidden();
       }
       await zoom(100);
     };
@@ -88,7 +97,6 @@ test('the model menu shows the newest model of each family, More models opens th
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'New Session', exact: true }).click();
     await expect(chip).toHaveText('Opus 5.5');
-    await expect(page.getByTestId('engine-defaults')).toContainText('model Opus 5.5');
     await openMore();
     await expectItemsVisible(menu, 'Model menu with More models on the New Session page at 900x600');
     await page.screenshot({ path: path.join(shots, 'b8-model-menu-new-session.png') });

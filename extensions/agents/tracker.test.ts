@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { SessionState, TranscriptLine } from '@harness/extension-api';
-import { applyEvent, applyLine, buildTrack, describe, viewOf } from './tracker.ts';
+import { applyEvent, applyLine, buildTrack, describe, viewOf, workedAt } from './tracker.ts';
 
 type Line = TranscriptLine;
 
@@ -53,6 +53,27 @@ test('the view of a running Turn shows the main agent and its subagent tree, wit
   expect(finderView?.calls.map((call) => [call.tool, call.status, call.took])).toEqual([['Grep', 'ok', 1000]]);
   expect(deep?.now?.tool).toBe('Bash');
   expect(view.ticks).toHaveLength(6);
+});
+
+test('the timeline keeps a call that runs for more than 10 minutes, and one that ended in the last 10 minutes, also after 300 newer calls', () => {
+  const minute = 60;
+  const track = buildTrack('s1', { lines: [line('p1', 0, { kind: 'prompt', content: 'Go.' })], subagents: [] });
+  const call = (id: string, at: number) => applyLine(track, reply(`a-${id}`, at, [use(id, 'Bash', { command: 'npm test' })]));
+  const end = (id: string, at: number) => applyLine(track, result(`r-${id}`, at, id));
+  call('short', 1);
+  end('short', 2);
+  call('ended', 3);
+  end('ended', 6 * minute);
+  call('long', 4);
+  const starts = (at: number): number[] => viewOf(track, running, 'Fix', null, start + at * 1000).ticks.map((tick) => (tick.at - start) / 1000);
+  expect(starts(12 * minute)).toEqual([3, 4]);
+  expect(starts(17 * minute)).toEqual([4]);
+  expect(viewOf(track, idle, 'Fix', null, start + 17 * minute * 1000).ticks).toEqual([]);
+  for (let index = 0; index < 320; index++) {
+    call(`c${index}`, 17 * minute + index);
+    end(`c${index}`, 17 * minute + index);
+  }
+  expect(starts(23 * minute)[0]).toBe(4);
 });
 
 test('a subagent with no end reply in its file ends at the result of its call or at its task notification, and runs again when its file grows', () => {
@@ -138,9 +159,33 @@ test('the Agent calls that the Engine refused at its subagent limit count until 
   expect(viewOf(track, running, 'Fix', null, start + 31_000).refused).toBeUndefined();
 });
 
+test('a Session that asks after a long Turn stands on the radar at the time of its question, not at the end of the Turn before', () => {
+  const turnEnd = start;
+  const lastActivity = start + 7_200_000;
+  const now = lastActivity + 60_000;
+  expect(workedAt({ ...idle, turnEnd, state: 'needs-you', needs: { kind: 'question', detail: null } }, lastActivity, now)).toBe(lastActivity);
+  expect(workedAt({ ...idle, turnEnd }, lastActivity, now)).toBe(turnEnd);
+  expect(workedAt(idle, null, now)).toBe(now);
+  expect(workedAt(running, lastActivity, now)).toBe(0);
+});
+
 test('a task notification after the end of a Turn starts a new Turn, so the Subagents that ended before it leave the tree', () => {
   const track = buildTrack('s1', model);
   applyLine(track, reply('a3', 30, [{ type: 'text', text: 'Waiting.' }], 'end_turn'));
   applyLine(track, line('n1', 40, { kind: 'task-notification', content: '<task-notification>\n<task-id>other</task-id>\n<status>completed</status>\n</task-notification>' }));
   expect(viewOf(track, running, 'Fix', null, start + 41_000).agents.map((agent) => agent.id)).toEqual(['s1', 'writer', 'deep']);
+});
+
+test('a call that the end of its program cut does not last until the Turn goes on', () => {
+  const track = buildTrack('s1', { lines: [], subagents: [] });
+  for (const item of [line('p1', 0, { kind: 'prompt', content: 'Go' }), reply('a1', 3, [use('t1', 'Bash', { command: 'npm test' })]), line('g1', 3600, { kind: 'meta', isMeta: true, goesOn: true, content: 'Continue from where you left off.' })]) applyLine(track, item);
+
+  expect(track.main.calls).toMatchObject([{ id: 't1', status: 'err', took: 0 }]);
+  expect(track.turnStart).toBe(start + 3_600_000);
+});
+
+test('the main agent of a cut Turn does nothing now, while its Session waits for Continue', () => {
+  const track = buildTrack('s1', model);
+  expect(viewOf(track, { ...idle, state: 'needs-you', needs: { kind: 'permission', detail: null } }, 'Fix', 'demo', start).agents[0]?.now).toMatchObject({ status: 'run' });
+  expect(viewOf(track, { ...idle, state: 'needs-you', needs: { kind: 'cut-off', detail: null } }, 'Fix', 'demo', start).agents[0]?.now).toBeNull();
 });

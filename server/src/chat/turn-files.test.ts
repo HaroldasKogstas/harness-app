@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import type { ChatTurn } from '@harness/protocol/chat';
+import { atOnce } from '@harness/protocol/slices';
 import { solidPng } from '../../../test/helpers/png.ts';
 import { readSession } from '../transcript/reader.ts';
-import { chatOf } from './model.ts';
+import { chatBuilder, chatOf } from './model.ts';
 import { localPathOf, sessionFilesOf } from './turn-files.ts';
 
 let tmp: string;
@@ -142,6 +143,28 @@ test('a Session that works in a Repo outside its Session folder links a relative
   });
   const allowed = sessionFilesOf((await readSession(path.join(tmp, 'c4a7e000-0000-4000-8000-000000000001.jsonl'))).lines, tmp);
   for (const file of [path.join(samples, 'samples.md'), path.join(samples, 'sheet.txt'), path.join(repo, 'src', 'a.ts')]) expect(allowed.has(file.toLowerCase())).toBe(true);
+});
+
+test('a network path links to the local file when it is on this PC and to the path when a paired PC holds it, and the path of a stranger stays plain', async () => {
+  fs.writeFileSync(path.join(tmp, 'shot.png'), solidPng(64, 36, [217, 119, 87]));
+  const network = {
+    names: () => 'desk-pc|travel-laptop',
+    home: (text: string) => (text.startsWith('\\\\desk-pc\\work\\') ? path.join(tmp, text.slice('\\\\desk-pc\\work\\'.length)) : null),
+    peer: (text: string) => (text.startsWith('\\\\travel-laptop\\C\\') ? ({} as never) : null),
+  };
+  const file = path.join(tmp, 'c4a7e000-0000-4000-8000-000000000001.jsonl');
+  const text = 'See `\\\\desk-pc\\work\\shot.png`, `\\\\travel-laptop\\C\\notes.txt:12`, [the plan](\\\\travel-laptop\\C\\plan.md), and `\\\\nas\\C\\x.txt`.';
+  const lines = [line('p1', null, { type: 'user', message: { role: 'user', content: 'Look.' }, origin: { kind: 'human' } }), reply('r1', 'p1', 'msg_1', { type: 'text', text }, 'end_turn')];
+  fs.writeFileSync(file, lines.map((item) => `${JSON.stringify(item)}\n`).join(''));
+  const session = await readSession(file);
+  const turn = atOnce(chatBuilder(network)(session)).rows.find((row) => row.kind === 'turn') as ChatTurn;
+  expect(turn.links).toEqual({
+    '\\\\desk-pc\\work\\shot.png': { path: path.join(tmp, 'shot.png'), exists: true },
+    '\\\\travel-laptop\\C\\notes.txt:12': { path: '\\\\travel-laptop\\C\\notes.txt', exists: true, line: 12 },
+    '\\\\travel-laptop\\C\\plan.md': { path: '\\\\travel-laptop\\C\\plan.md', exists: true },
+  });
+  expect(turn.files?.map((item) => item.path)).toEqual([path.join(tmp, 'shot.png')]);
+  expect(sessionFilesOf(session.lines, tmp, [], network).has(path.join(tmp, 'shot.png').toLowerCase())).toBe(true);
 });
 
 test('a link resolves when it is relative, absolute, or a file URL, and a UNC or device path, a web link, or another scheme is no local file', () => {

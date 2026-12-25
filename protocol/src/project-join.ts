@@ -43,7 +43,7 @@ export function repoKeyOf(remoteUrl: string, inside = ''): string | null {
 
 export type ProjectJoin = { device: string; project: string; joined: string | null };
 
-export type OwnProject = { path: string; name: string; repo?: string | undefined; newest: number };
+export type OwnProject = { path: string; name: string; repo?: string | undefined; newest: number; on?: { device: string; path: string } | undefined };
 
 export type PeerProject = OwnProject & { device: string };
 
@@ -55,9 +55,11 @@ export const splitProjectKey = (device: string, project: string): string => `spl
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-type Place = { home: ProjectHome; folders: Set<string>; repos: Set<string>; devices: Set<string>; newest: number };
+type Place = { home: ProjectHome; folders: Set<string>; repos: Set<string>; devices: Set<string>; newest: number; on: string | null };
 
-const placeOf = (project: OwnProject, own: boolean, path = project.path): Place => ({ home: { path, name: project.name, own }, folders: new Set([folderKey(project.path)]), repos: new Set(project.repo === undefined ? [] : [project.repo]), devices: new Set(), newest: project.newest });
+const realFirst = (a: Place, b: Place): number => Number(a.on !== null) - Number(b.on !== null) || b.newest - a.newest;
+
+const placeOf = (project: OwnProject, own: boolean, path = project.path): Place => ({ home: { path, name: project.name, own }, folders: new Set([folderKey(project.path)]), repos: new Set(project.repo === undefined ? [] : [project.repo]), devices: new Set(), newest: project.newest, on: project.on === undefined ? null : peerProjectKey(project.on.device, project.on.path) });
 
 export function joinProjects(own: readonly OwnProject[], peers: readonly PeerProject[], joins: readonly ProjectJoin[], before: ReadonlyMap<string, ProjectHome> = new Map()): Map<string, ProjectHome> {
   const homes = new Map<string, ProjectHome>();
@@ -74,8 +76,9 @@ export function joinProjects(own: readonly OwnProject[], peers: readonly PeerPro
   const free = (project: PeerProject): Place[] => (project.repo === undefined ? [] : places.filter((place) => place.home.own && place.repos.has(project.repo as string) && !place.devices.has(project.device)));
   const tries: Array<(project: PeerProject) => Place | undefined> = [
     (project) => free(project).find((place) => before.get(peerProjectKey(project.device, project.path))?.path === place.home.path),
-    (project) => free(project).filter((place) => folderName(place.home.path) === folderName(project.path)).sort((a, b) => b.newest - a.newest)[0],
-    (project) => free(project).sort((a, b) => b.newest - a.newest)[0],
+    (project) => free(project).filter((place) => folderName(place.home.path) === folderName(project.path)).sort(realFirst)[0],
+    (project) => free(project).sort(realFirst)[0],
+    (project) => places.find((place) => place.on === peerProjectKey(project.device, project.path)),
   ];
   let left = [...rest].sort((a, b) => b.newest - a.newest || byText(a.path, b.path));
   for (const find of tries)

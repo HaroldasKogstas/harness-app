@@ -22,6 +22,8 @@ import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.util.Base64;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLException;
 import org.json.JSONArray;
@@ -32,13 +34,22 @@ public final class Link {
     public static final String KEY_ALIAS = "harness-device";
     private static final int MAX_JSON = 1024 * 1024;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Map<String, Long> CLOCKS = new ConcurrentHashMap<>();
+
+    public enum Kind { NAME, SILENT, ABSENT, UNKNOWN_PHONE, DOOR, OTHER }
 
     public static final class Failure extends Exception {
         public final int status;
         public final String address;
+        public final Kind kind;
 
         Failure(String address, int status, String message, Throwable cause) {
+            this(Kind.OTHER, address, status, message, cause);
+        }
+
+        Failure(Kind kind, String address, int status, String message, Throwable cause) {
             super(message, cause);
+            this.kind = kind;
             this.address = address;
             this.status = status;
         }
@@ -47,10 +58,14 @@ public final class Link {
     public static final class Reply {
         public final int status;
         public final String body;
+        final String time;
+        final String answer;
 
-        Reply(int status, String body) {
+        Reply(int status, String body, String time, String answer) {
             this.status = status;
             this.body = body;
+            this.time = time;
+            this.answer = answer;
         }
 
         public JSONObject json(String address) throws Failure {
@@ -145,7 +160,7 @@ public final class Link {
             }
             int status = c.getResponseCode();
             InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
-            return new Reply(status, in == null ? "" : new String(read(in), StandardCharsets.UTF_8));
+            return new Reply(status, in == null ? "" : new String(read(in), StandardCharsets.UTF_8), c.getHeaderField("x-harness-time"), c.getHeaderField("x-harness-answer"));
         } catch (IOException e) {
             throw failure(origin, address, e);
         } finally {
@@ -158,7 +173,7 @@ public final class Link {
         if (!(made instanceof HttpsURLConnection) && !(BuildFlags.DEBUG && made instanceof HttpURLConnection)) throw new IOException("The app talks only over HTTPS.");
         HttpURLConnection c = (HttpURLConnection) made;
         c.setInstanceFollowRedirects(false);
-        c.setConnectTimeout(10000);
+        c.setConnectTimeout(Math.min(10000, readTimeout));
         c.setReadTimeout(readTimeout);
         c.setRequestMethod(method);
         c.setRequestProperty("Accept", "application/json");
@@ -168,11 +183,26 @@ public final class Link {
     }
 
     private static Failure failure(String origin, String address, IOException e) {
-        if (e instanceof UnknownHostException) return new Failure(address, 0, "The phone cannot find " + Uri.parse(origin).getHost() + ". The Tailscale app on this phone is off, or the PC is not in your tailnet.", e);
-        if (e instanceof SocketTimeoutException) return new Failure(address, 0, "The PC did not answer in time. The PC is off or asleep, or a VPN program on the PC blocks Tailscale.", e);
-        if (e instanceof ConnectException) return new Failure(address, 0, "The PC refused the connection. The device link on the PC is off, or the Harness does not run there.", e);
-        if (e instanceof SSLException) return new Failure(address, 0, "The HTTPS certificate of the PC is not valid: " + e.getMessage(), e);
-        return new Failure(address, 0, e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+        if (e instanceof UnknownHostException) return noName(address, e);
+        if (e instanceof ConnectException) return absent(address, 0, e);
+        if (e instanceof SSLException) return new Failure(address, 0, "The HTTPS certificate of the PC is not valid. Check that HTTPS certificates are on in the Tailscale admin console.", e);
+        return silent(address, e);
+    }
+
+    public static Failure noName(String address, Throwable cause) {
+        return new Failure(Kind.NAME, address, 0, "Tailscale is probably off on this phone. Open Tailscale and turn it on.", cause);
+    }
+
+    public static Failure silent(String address, Throwable cause) {
+        return new Failure(Kind.SILENT, address, 0, "The PC is off or asleep, or Tailscale is off on the PC or on this phone.", cause);
+    }
+
+    public static Failure absent(String address, int status, Throwable cause) {
+        return new Failure(Kind.ABSENT, address, status, "The PC is on, but the Harness is not open there, or its device link is off.", cause);
+    }
+
+    public static Failure answered(String address, int status) {
+        return status == 404 || status >= 500 ? absent(address, status, null) : new Failure(address, status, "The PC gave an answer that the app does not know (" + status + ").", null);
     }
 
     private static byte[] read(InputStream in) throws IOException {
@@ -193,7 +223,22 @@ public final class Link {
     }
 
     public Reply signed(Store.Pc pc, String method, String path, String json, int readTimeout) throws Failure {
-        return call(pc.origin, method, path, json, sign(pc, method, path, json == null ? new byte[0] : json.getBytes(StandardCharsets.UTF_8)).headers, readTimeout);
+        byte[] body = json == null ? new byte[0] : json.getBytes(StandardCharsets.UTF_8);
+        Signed signed = sign(pc, method, path, body);
+        Reply reply = call(pc.origin, method, path, json, signed.headers, readTimeout);
+        if (reply.status != 401 || !learnClock(pc, signed.nonce, reply)) return reply;
+        return call(pc.origin, method, path, json, sign(pc, method, path, body).headers, readTimeout);
+    }
+
+    private boolean learnClock(Store.Pc pc, String nonce, Reply reply) {
+        long time = Wire.pcTime(pc.publicKey, store.deviceId(), nonce, reply.time, reply.answer);
+        if (time >= 0) CLOCKS.put(pc.deviceId, time - System.currentTimeMillis());
+        return time >= 0;
+    }
+
+    public static long ahead(String deviceId) {
+        Long ahead = CLOCKS.get(deviceId);
+        return ahead == null ? 0 : ahead;
     }
 
     private Signed sign(Store.Pc pc, String method, String path, byte[] body) throws Failure {
@@ -201,7 +246,7 @@ public final class Link {
             byte[] random = new byte[16];
             RANDOM.nextBytes(random);
             String nonce = Wire.requestNonce(random);
-            long time = System.currentTimeMillis();
+            long time = System.currentTimeMillis() + ahead(pc.deviceId);
             String text = body == null ? Wire.signedStream(method, path, time, nonce, pc.deviceId) : Wire.signedText(method, path, time, nonce, body, pc.deviceId);
             return new Signed(nonce, new String[] {
                     "x-harness-device", store.deviceId(),
@@ -282,8 +327,18 @@ public final class Link {
     }
 
     public static JSONObject hello(String origin) throws Failure {
-        Reply reply = call(origin, "GET", "/device/hello", null, new String[0]);
-        if (reply.status != 200) throw new Failure(origin + "/device/hello", reply.status, "The PC answered " + reply.status + " to hello. Is this the address of a Harness?", null);
+        return hello(origin, 20000);
+    }
+
+    public static JSONObject hello(Store.Pc pc, int wait) throws Failure {
+        JSONObject hello = hello(pc.origin, wait);
+        if (!pc.deviceId.equals(hello.optString("deviceId"))) throw new Failure(Kind.UNKNOWN_PHONE, pc.origin + "/device/hello", 200, "The Harness at this address has another Device ID than the PC that this phone paired with. Pair the phone again.", null);
+        return hello;
+    }
+
+    private static JSONObject hello(String origin, int wait) throws Failure {
+        Reply reply = call(origin, "GET", "/device/hello", null, new String[0], wait);
+        if (reply.status != 200) throw answered(origin + "/device/hello", reply.status);
         JSONObject hello = reply.json(origin + "/device/hello");
         if (!"harness".equals(hello.optString("app")) || hello.optInt("v") != Wire.VERSION) {
             throw new Failure(origin + "/device/hello", reply.status, "This address is not a Harness that speaks pairing version " + Wire.VERSION + ".", null);
@@ -302,15 +357,15 @@ public final class Link {
             String publicKey = publicKey();
             Reply start = call(origin, "POST", "/device/pair/start", "{\"v\":1}", new String[0]);
             if (start.status == 429) throw new Failure(origin + "/device/pair/start", 429, "Too many tries. Wait a minute, then show a new code on the PC.", null);
-            if (start.status != 200) throw new Failure(origin + "/device/pair/start", start.status, "The PC has no open pairing offer (" + start.status + "). Show a new code on the Devices page of the PC.", null);
+            if (start.status != 200) throw new Failure(origin + "/device/pair/start", start.status, "The PC shows no code now, or this code was used already. Open the Devices page of the PC and click \"Code for a phone\".", null);
             String nonce = start.json(origin + "/device/pair/start").getString("nonce");
             byte[] key = Wire.pairKey(code, nonce);
             String phone = Wire.canonical(store.deviceId(), deviceName, "phone", "phone", publicKey, null);
             String body = "{\"v\":1,\"nonce\":" + Wire.json(nonce) + ",\"device\":" + phone + ",\"proof\":" + Wire.json(Wire.proof(key, phone)) + "}";
             Reply finish = call(origin, "POST", "/device/pair/finish", body, new String[0]);
-            if (finish.status == 403) throw new Failure(address, 403, "The PC refused the code. The code is wrong or expired. Show a new code on the Devices page of the PC.", null);
+            if (finish.status == 403) throw new Failure(address, 403, "The code is wrong or too old. Open the Devices page of the PC and click \"Code for a phone\".", null);
             if (finish.status == 429) throw new Failure(address, 429, "Too many tries. Wait a minute, then show a new code on the PC.", null);
-            if (finish.status != 200) throw new Failure(address, finish.status, "The PC refused the pairing (" + finish.status + "): " + finish.body, null);
+            if (finish.status != 200) throw new Failure(address, finish.status, "The PC refused the pairing. " + reason(finish), null);
             JSONObject answer = finish.json(address);
             JSONObject pc = answer.getJSONObject("device");
             String pcCanonical = Wire.canonical(field(pc, "deviceId"), field(pc, "name"), field(pc, "kind"), field(pc, "icon"), field(pc, "publicKey"), field(pc, "origin"));
@@ -330,13 +385,27 @@ public final class Link {
         }
     }
 
+    private static String reason(Reply reply) {
+        try {
+            return new JSONObject(reply.body).optString("error");
+        } catch (JSONException e) {
+            return "";
+        }
+    }
+
+    private static Failure refused(String address, Reply reply) {
+        String why = reason(reply);
+        if (why.equals("The device is not trusted.")) return new Failure(Kind.UNKNOWN_PHONE, address, reply.status, "This phone is not on the Devices page of the PC any more, or the PC did not approve it yet.", null);
+        if (why.contains("share")) return new Failure(Kind.DOOR, address, reply.status, "The share Sessions is off for this phone. Turn it on: Devices page of the PC, card of this phone.", null);
+        if (why.contains("time")) return new Failure(Kind.DOOR, address, reply.status, "The clocks of this phone and of the PC are more than two minutes apart. Set both to the automatic time.", null);
+        return new Failure(Kind.UNKNOWN_PHONE, address, reply.status, why.isEmpty() ? "The PC refused this phone (" + reply.status + ")." : why, null);
+    }
+
     public String ticket(Store.Pc pc, String window) throws Failure {
         String path = "/device/ticket";
-        Reply reply = signed(pc, "POST", path, "{\"window\":" + Wire.json(window) + ",\"hostOrigin\":null}");
-        if (reply.status == 401 || reply.status == 403) {
-            throw new Failure(pc.origin + path, reply.status, "The PC does not accept this phone (" + reply.status + "). The phone was removed on the PC, the PC was not approved, the share \"sessions\" is off for this phone, or the clock of the phone is wrong.", null);
-        }
-        if (reply.status != 200) throw new Failure(pc.origin + path, reply.status, "The PC answered " + reply.status + " to the ticket request: " + reply.body, null);
+        Reply reply = signed(pc, "POST", path, "{\"window\":" + Wire.json(window) + ",\"hostOrigin\":null}", 8000);
+        if (reply.status == 401 || reply.status == 403) throw refused(pc.origin + path, reply);
+        if (reply.status != 200) throw answered(pc.origin + path, reply.status);
         try {
             return reply.json(pc.origin + path).getString("ticket");
         } catch (JSONException e) {

@@ -27,7 +27,7 @@ function warmSwitchText(row: ChatWarmSwitch): string {
 
 export function WarmSwitch({ row }: { row: ChatWarmSwitch }) {
   return (
-    <div data-testid="warm-switch-row" className={`flex items-center gap-1.5 font-mono text-[11.5px] ${row.on ? 'text-muted' : 'text-faint'}`}>
+    <div data-testid="warm-switch-row" className={`flex items-center gap-1.5 font-mono text-sm ${row.on ? 'text-muted' : 'text-faint'}`}>
       <Icon name="flame" className={`size-[11px] ${row.on ? 'text-acc' : 'text-faint'}`} />
       <span>{warmSwitchText(row)}</span>
     </div>

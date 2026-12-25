@@ -2,6 +2,8 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent
 import { showCommit } from './CommitList.tsx';
 import { commandApplies, registerCommand, runRegistered } from './commands.ts';
 import type { RegionProps } from './Page.tsx';
+import type { RepoData } from './branch/state.ts';
+import { dropLook } from './drop-mark.ts';
 import { keepLast } from './kept.ts';
 import { filterMemory } from './sidebar/filter.ts';
 import { SidebarIcon, type HostMark, type SidebarIconName } from './sidebar/icons.tsx';
@@ -12,7 +14,7 @@ import { openSubmodule, submoduleMenu, submodulesMenu } from './submodule/action
 import { openRenameRepo } from './RepoTabs.tsx';
 import { openGitignoreTemplates, openRepoSettings } from './repo-settings/actions.tsx';
 import { openStats } from './stats/actions.tsx';
-import { customCommandsMenu } from './commands/actions.tsx';
+import { customCommands } from './commands/actions.tsx';
 import { GitHubSections } from './github/Sections.tsx';
 import { worktreeMenu, worktreesMenu } from './worktree/actions.tsx';
 import { defaultView, gearMenu, manyStashesMenu, refCommands, refDrag, rowMenu, toggleHidden, toggleSolo, type DragProps, type MenuContext, type SidebarSettings, type View } from './sidebar/menus.ts';
@@ -60,9 +62,34 @@ function pointOf(row: Row): { sha: string; time: number } | null {
   return null;
 }
 
+const changeCountOf = (info: RepoData | null | undefined): number | null => (info == null ? null : info.counts.staged + info.counts.unstaged + info.counts.untracked + info.counts.conflicted);
+
+const pickedLook = 'bg-tint in-data-behind:bg-active';
+
+const viewNames = [
+  ['changes', 'Local Changes'],
+  ['commits', 'All Commits'],
+] as const;
+
+export function ViewSwitch({ api, page, setPage }: RegionProps) {
+  const info = api.useData('repo', page.repo);
+  const changes = changeCountOf(info);
+  if (page.repo === null || info?.bare === true) return null;
+  return (
+    <div role="tablist" aria-label="Git views" className="flex h-8 flex-none items-stretch border-b border-line px-2">
+      {viewNames.map(([view, name]) => (
+        <button key={view} type="button" role="tab" tabIndex={-1} aria-selected={page.view === view} onMouseDown={(event) => event.preventDefault()} onClick={() => setPage({ view })} className={`relative truncate px-3 text-base ${page.view === view ? 'font-semibold text-text' : 'text-muted hover:text-text'}`}>
+          {name}
+          {view === 'changes' && changes !== null && changes > 0 && ` (${changes.toLocaleString('en-US')})`}
+          {page.view === view && <span aria-hidden="true" className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-acc" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function GitSidebar(region: RegionProps) {
-  const tabs = region.api.useData('tabs')?.tabs;
-  if (region.page.repo === null) return <p className="m-auto p-3 text-center text-faint">{tabs === undefined || (tabs.length > 0 && region.page.view !== 'open') ? '' : 'No Repo is open'}</p>;
+  if (region.page.repo === null) return null;
   return <Sidebar key={region.page.repo} region={region} repo={region.page.repo} />;
 }
 
@@ -251,7 +278,6 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
       }),
       registerCommand('delete', { when: () => onList() && stashesPicked().length > 0, run: () => dropStashes(region, stashesPicked()) }),
       ...refCommands(context, onList),
-      registerCommand('statistics', { run: () => openStats(region) }),
       registerCommand('collapse', {
         when: () => onList() && current() !== undefined,
         run: () => {
@@ -337,7 +363,7 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
     requestAnimationFrame(open);
   };
 
-  const changes = info == null ? null : info.counts.staged + info.counts.unstaged + info.counts.untracked + info.counts.conflicted;
+  const changes = changeCountOf(info);
   const menuAt = (event: MouseEvent): { x: number; y: number } => ({ x: event.clientX, y: event.clientY });
 
   return (
@@ -364,7 +390,7 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
                   { id: 'stats', label: 'Repository Statistics…', run: () => openStats(region) },
                   { id: 'gitignore', label: '.gitignore Templates…', run: () => openGitignoreTemplates(region) },
                 ],
-                ...customCommandsMenu(region, { kind: 'repo' }),
+                Object.values(customCommands(region, { kind: 'repo' })).flat(),
               ],
             })
           }
@@ -376,7 +402,7 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
       <div className="flex flex-none flex-col gap-0.5 px-1.5 pb-2">
         {info?.bare !== true && (
           <NavRow icon="changes" label="Local Changes" active={page.view === 'changes'} onClick={() => region.setPage({ view: 'changes' })}>
-            {changes !== null && changes > 0 && <span className="flex-none">({changes})</span>}
+            {changes !== null && changes > 0 && <span className="flex-none">({changes.toLocaleString('en-US')})</span>}
           </NavRow>
         )}
         <NavRow
@@ -431,7 +457,7 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
               step(1);
             }
           }}
-          className="field h-7 w-full pl-7 text-[12.5px]"
+          className="field h-7 w-full pl-7 text-base"
         />
       </div>
       {refs === undefined ? (
@@ -439,7 +465,7 @@ function Sidebar({ region, repo }: { region: RegionProps; repo: string }) {
       ) : refs === null ? (
         <p className="px-3 py-2 text-faint">The refs could not be read.</p>
       ) : (
-        <div role="tree" aria-label="Refs" aria-multiselectable="true" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 text-[13px]">
+        <div role="tree" aria-label="Refs" aria-multiselectable="true" data-behind={page.view === 'changes' || undefined} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 text-base">
           {rows.length === 0 && query !== '' && <p className="px-2 py-2 text-faint">No ref matches the filter.</p>}
           {rows.map((row) => (
             <RowView
@@ -582,7 +608,7 @@ function RowView({ row, host, view, selected, onClick, onDoubleClick, onMenu, on
         data-key={row.key}
         onClick={onClick}
         onContextMenu={onMenu}
-        className={`flex h-[22px] cursor-default items-center gap-1 rounded-[3px] pl-[3px] font-bold text-text select-none ${selected ? 'bg-tint' : ''}`}
+        className={`flex h-[22px] cursor-default items-center gap-1 rounded-[3px] pl-[3px] font-bold text-text select-none ${dropLook} ${selected ? pickedLook : ''}`}
       >
         <span className={`flex w-3 flex-none justify-center text-faint ${row.open ? '' : '-rotate-90'}`}>
           <SidebarIcon name="down" className="size-3" />
@@ -678,7 +704,7 @@ function RowView({ row, host, view, selected, onClick, onDoubleClick, onMenu, on
       tail = (
         <>
           {!row.worktree.missing && (
-            <span className="min-w-0 shrink-[100000] truncate text-[11.5px] text-faint">
+            <span className="min-w-0 shrink-[100000] truncate text-sm text-faint">
               {row.worktree.branch ?? 'detached'}
               {row.worktree.sha !== null && <span className="ml-1.5 font-mono">{row.worktree.sha.slice(0, 7)}</span>}
             </span>
@@ -707,7 +733,7 @@ function RowView({ row, host, view, selected, onClick, onDoubleClick, onMenu, on
       onDoubleClick={onDoubleClick}
       onContextMenu={onMenu}
       style={{ paddingLeft: 12 + depth * 10 }}
-      className={`group flex h-[22px] cursor-default items-center gap-1 rounded-[3px] pr-1 select-none ${selected ? 'bg-tint' : 'hover:bg-hover'} ${dim ? 'text-faint' : 'text-text'}`}
+      className={`group flex h-[22px] cursor-default items-center gap-1 rounded-[3px] pr-1 select-none ${dropLook} ${selected ? pickedLook : 'hover:bg-hover'} ${dim ? 'text-faint' : 'text-text'}`}
     >
       <span
         onClick={

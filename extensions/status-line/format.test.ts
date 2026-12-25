@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { formatCost, formatDuration, formatPercent, formatTokens } from './format.ts';
+import { formatCost, formatDuration, formatPercent, formatTokens, formatWords } from './format.ts';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -22,4 +22,8 @@ test('times use Nd Nh Nm, rounded down, with the zero parts left out', () => {
   expect(formatDuration(3 * hour)).toBe('3h');
   expect(formatDuration(59_000)).toBe('0m');
   expect(formatDuration(-5)).toBe('0m');
+});
+
+test('one word and one character have no s', () => {
+  expect(formatWords({ you: { words: 1, chars: 1 }, claude: { words: 0, chars: 0 } })).toBe('You: 1 word, 1 character\nClaude: 0 words, 0 characters\nTotal: 1 word, 1 character');
 });

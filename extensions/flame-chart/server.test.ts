@@ -23,21 +23,21 @@ function memoryStore(): ExtensionStore {
 function setup() {
   const listeners: Record<string, (event: never) => void> = {};
   const on = (name: string) => (listener: (event: never) => void) => ((listeners[name] = listener), () => {});
-  let state: 'running' | 'idle' = 'idle';
+  let state: Record<string, unknown> = { state: 'idle' };
   const changed = vi.fn();
   const lines = [line('p1', 0, { content: 'Fix it.' }), line('a1', 3, { type: 'assistant', kind: 'reply', messageId: 'm1', content: [{ type: 'text', text: 'Done.' }], stopReason: 'end_turn' })];
   const core = {
     transcripts: { readSession: async () => ({ lines, subagents: [] }), subscribe: on('transcripts') },
-    states: { state: () => ({ state }), subscribe: on('states') },
+    states: { state: () => state, subscribe: on('states') },
     sessions: { get: () => ({ file: 'C:\\claude\\s1.jsonl' }), subscribe: on('sessions') },
     liveEvents: { subscribe: on('live') },
     output: { subscribe: on('output') },
   };
   const api = { name: 'flame-chart', core, store: memoryStore(), changed } as unknown as ServerApi<typeof shared>;
   const emit = (name: string, event: unknown) => listeners[name]?.(event as never);
-  const run = () => {
-    state = 'running';
-    emit('states', { type: 'session-state', sessionId: 's1', state: { state } });
+  const run = (next: Record<string, unknown> = { state: 'running' }) => {
+    state = next;
+    emit('states', { type: 'session-state', sessionId: 's1', state });
   };
   return { api, changed, emit, run };
 }
@@ -69,4 +69,24 @@ test('a Prompt sent in the Harness shows its new Turn at once, before its transc
     ['wait', t(10), t(74), 'ok'],
     ['model', t(74), null, 'run'],
   ]);
+});
+
+test('a Turn that the end of its program cut ends at its last line, while the Session waits for Continue', async () => {
+  vi.useFakeTimers();
+  const { api, changed, emit, run } = setup();
+  const half = await definition.setup(api);
+  run();
+  await half.data.turn('s1');
+  const lines = [line('p2', 10, { content: 'Next.' }), line('a2', 12, { type: 'assistant', kind: 'reply', messageId: 'm2', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }], stopReason: 'tool_use' })];
+  emit('transcripts', { type: 'lines', file: { path: 'x', kind: 'transcript', projectFolder: 'p', sessionId: 's1' }, from: 0, to: 1, lines, customTitles: [], aiTitles: [], queue: [] });
+  expect(await half.data.turn('s1')).toMatchObject({ turn: { index: 2, running: true } });
+
+  vi.advanceTimersByTime(400);
+  changed.mockClear();
+  run({ state: 'needs-you', needs: { kind: 'cut-off', detail: null }, tasks: false });
+  vi.advanceTimersByTime(400);
+  expect(changed).toHaveBeenCalledWith('turn', 's1');
+  const cut = await half.data.turn('s1');
+  expect(cut).toMatchObject({ turn: { index: 2, running: false, endedAt: t(12) } });
+  expect(cut?.turn?.bars.some((bar) => bar.status === 'run')).toBe(false);
 });

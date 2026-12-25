@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import type { TerminalView } from '@harness/protocol/terminals';
 import { KeyMap, useKeyPart } from './keys.tsx';
-import { TerminalPane, terminalStartMs, type TerminalPaneProps } from './TerminalPane.tsx';
+import { programOf, TerminalPane, terminalStartMs, type TerminalPaneProps } from './TerminalPane.tsx';
 import { createTerminalOutputs } from './terminalOutputs.ts';
 import type { XtermProps } from './XtermView.tsx';
 
@@ -114,10 +114,16 @@ test('in a Terminal, Ctrl+F4 closes it, Ctrl+` hides the pane, Ctrl+Tab keeps it
   expect(toProgram).toBe(true);
 });
 
-test('a Terminal whose program ended with another code than 0 shows the code', () => {
-  renderPane([terminal('t1', 'cmd', 3)]);
+test('a Terminal whose program ended with another code than 0 shows the code, and "Start again" starts the same shell in its place and waits only until the new Terminal comes', async () => {
+  const { props, again } = renderPane([{ ...terminal('t1', 'cmd', 3), shell: 'cmd' }]);
 
   expect(screen.getByRole('status').textContent).toBe('The program ended with code 3.');
+  fireEvent.click(screen.getByRole('button', { name: 'Start again' }));
+  expect(props.onNew).toHaveBeenCalledWith('cmd');
+  expect(props.onClose).toHaveBeenCalledWith('t1');
+  expect(await screen.findByText('Starting the Terminal…')).toBeTruthy();
+  again([terminal('t2', 'cmd')]);
+  expect(screen.queryByText('Starting the Terminal…')).toBeNull();
 });
 
 test('the fill button and the drag of the top edge set the shared fill state and height', () => {
@@ -201,4 +207,38 @@ test('a new Terminal is the shown one in the first render that lists it, so no f
   expect(renders[0]).toBe('t1:hidden');
   expect(renders.filter((entry) => entry.startsWith('t2'))[0]).toBe('t2:shown');
   expect(renders).not.toContain('t1:shown');
+});
+
+test('the name of a Terminal is short: the program, the command that it runs, or the folder of a Git Bash, and a second one with the same name gets a number', () => {
+  const names: Array<[string, string]> = [
+    ['C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', 'powershell'],
+    ['C:\\WINDOWS\\System32\\cmd.exe - ping  localhost -t', 'cmd · ping localhost -t'],
+    ['MINGW64:/c/work/demo-game', 'bash · demo-game'],
+    ['MINGW64:/', 'bash · /'],
+    ['npm run dev', 'npm run dev'],
+  ];
+  for (const [title, name] of names) expect(programOf(title)).toBe(name);
+
+  renderPane([terminal('t1', 'MINGW64:/c/work/demo-game'), terminal('t2', 'MINGW64:/c/work/demo-game')]);
+  expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['bash · demo-game', 'bash · demo-game 2']);
+});
+
+test('the keyboard goes back to the Terminal after a click on Fill or on × of another Terminal, and a double-click on + starts one Terminal', () => {
+  const focus: number[] = [];
+  function RecordingView(props: XtermProps) {
+    if (props.shown) focus.push(props.focus);
+    return <FakeView {...props} />;
+  }
+  const { props } = renderPane([terminal('t1', 'Windows PowerShell'), terminal('t2', 'Git Bash')], { View: RecordingView });
+  const first = focus.at(-1) ?? 0;
+
+  fireEvent.click(screen.getByRole('button', { name: 'Fill the chat column' }));
+  expect(focus.at(-1)).toBe(first + 1);
+  fireEvent.click(screen.getByRole('button', { name: 'Close Windows PowerShell' }));
+  expect(focus.at(-1)).toBe(first + 2);
+
+  const plus = screen.getByRole('button', { name: 'New Terminal' });
+  fireEvent.click(plus, { detail: 1 });
+  fireEvent.click(plus, { detail: 2 });
+  expect(props.onNew).toHaveBeenCalledTimes(1);
 });

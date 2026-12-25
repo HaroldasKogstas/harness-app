@@ -48,7 +48,7 @@ test('a drag of the rail edge sets its width, Ctrl+Shift+[ and the Sidebar butto
   }
 });
 
-test('in a 1600 px window the Sidebar edge drags to 1000 px and the rail edge to 900 px, each keeps 360 px for the main area, and a narrow window cuts the shown width but keeps the stored one', async () => {
+test('in a 1600 px window the Sidebar edge drags to 1000 px and the rail edge to 900 px, each keeps 360 px for the main area, and a narrow window gives the main area its 640 px but keeps the stored width', async () => {
   const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
@@ -90,7 +90,8 @@ test('in a 1600 px window the Sidebar edge drags to 1000 px and the rail edge to
     await page.reload();
     await expect.poll(() => width('main-area')).toBe(360);
     await size(1200);
-    await expect.poll(() => width('sidebar')).toBe(814);
+    await expect.poll(() => width('main-area')).toBe(640);
+    expect(await width('sidebar')).toBe(534);
     await size(1600);
     await expect.poll(() => width('sidebar')).toBe(1214);
     await page.getByRole('separator', { name: 'Sidebar width' }).dblclick();

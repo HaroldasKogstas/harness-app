@@ -17,6 +17,33 @@ test('the last command list of an Engine stays in the data folder, so the next s
   }
 });
 
+test('the command list of a folder that only incognito Sessions use stays in memory, until a normal Session uses the folder', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-commands-'));
+  try {
+    const list = createCommandList(dir);
+    const stored = () => createCommandList(dir);
+    list.set('C:\\work\\demo', [command('code-review')], 'session');
+    list.set('C:\\work\\secret-form', [command('own-step')]);
+    expect(stored().all()).toEqual([command('own-step')]);
+    list.hide('C:/work/secret-form');
+    expect(Object.keys(stored().folders())).toEqual(['c:\\work\\demo']);
+    expect(stored().all()).toEqual([command('code-review')]);
+    list.hide('C:\\work\\secret-late');
+    list.set('C:\\work\\secret-late', [command('late-step')]);
+    list.set('C:\\work\\secret-session', [command('session-step')], 'incognito');
+    list.set('C:\\work\\demo', [command('other')], 'incognito');
+    expect(list.folders()['c:\\work\\secret-session']).toEqual([command('session-step')]);
+    expect(list.has('C:\\work\\secret-late')).toBe(true);
+    expect(list.all()).toEqual([command('code-review')]);
+    expect(fs.readdirSync(dir).map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('')).not.toContain('secret');
+    expect(stored().folders()).toEqual({ 'c:\\work\\demo': [command('code-review')] });
+    list.set('C:\\work\\secret-session', [command('session-step')], 'session');
+    expect(Object.keys(stored().folders())).toEqual(['c:\\work\\demo', 'c:\\work\\secret-session']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('each folder keeps the command list of its own Engine, also after a restart, so the menu of a Session shows the commands of its Project', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-commands-'));
   try {

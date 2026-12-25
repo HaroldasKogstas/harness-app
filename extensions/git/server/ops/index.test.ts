@@ -115,6 +115,48 @@ test('a discard asks with the plan, and then touches only the files that the pla
   expect(ran.every((args) => args[0] === '--literal-pathspecs')).toBe(true);
 });
 
+test('a discard leaves a folder that is a Repo of its own, such as a worktree in this folder, and says why', async () => {
+  fixture.git('worktree', 'add', '-q', '-b', 'side', at('trees/side'));
+  write('trees/side/not saved.txt', 'work\n');
+  write('loose.txt', 'loose\n');
+  const left = [{ path: 'trees/side/', reason: 'The folder is a repository of its own. Open it as a Repo to discard its changes.' }];
+  const plan = await changes.actions.discardPlan({ repo: 'r', all: true, staged: false });
+  expect(plan.files.map((file) => file.path)).toEqual(['loose.txt']);
+  expect(plan.refused).toEqual(left);
+  expect((await changes.actions.discard({ repo: 'r', all: true, staged: false })).refused).toEqual(left);
+  expect(fs.existsSync(at('trees/side/not saved.txt'))).toBe(true);
+  expect(fs.existsSync(at('loose.txt'))).toBe(false);
+});
+
+test('a discard leaves the files behind a link to a folder outside the Repo, and says why', async () => {
+  const outside = path.join(fixture.root, 'outside');
+  fs.mkdirSync(path.join(outside, 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'deep', 'work.txt'), 'made-up work\n');
+  fs.symlinkSync(outside, at('shared'), 'junction');
+  write('new.txt', 'untracked\n');
+  const repo = fixture.path;
+  const refused = [{ path: 'shared/deep/work.txt', reason: 'shared is a link to another folder, so its files stay.' }];
+  const plan = await changes.actions.discardPlan({ repo, all: true, staged: false });
+  expect(plan).toEqual({ files: [{ path: 'new.txt', added: 0, removed: 0, untracked: true }], refused });
+  expect((await changes.actions.discard({ repo, all: true, staged: false })).refused).toEqual(refused);
+  expect(text('new.txt')).toBeNull();
+  expect(fs.readFileSync(path.join(outside, 'deep', 'work.txt'), 'utf8')).toBe('made-up work\n');
+});
+
+test('Stage leaves a folder that is a Repo of its own, such as a worktree in this folder, and says why when nothing else is there', async () => {
+  const repo = fixture.path;
+  fixture.git('worktree', 'add', '-q', '-b', 'side', at('trees/side'));
+  fixture.git('init', '-q', at('empty clone'));
+  write('loose.txt', 'loose\n');
+  await changes.actions.stage({ repo, all: true });
+  expect(await staged()).toEqual(['loose.txt']);
+  await expect(changes.actions.stage({ repo, all: true })).rejects.toThrow('These 2 folders are repositories of their own');
+  await expect(changes.actions.stage({ repo, paths: ['trees/side/'] })).rejects.toThrow('trees/side is a repository of its own');
+  write('a.txt', 'changed\n');
+  await changes.actions.stage({ repo, paths: ['a.txt', 'trees/side/'] });
+  expect(await staged()).toEqual(['a.txt', 'loose.txt']);
+});
+
 test('a discard of staged files gives HEAD back, sends a new file to the Recycle Bin, and leaves the files that it does not name', async () => {
   fixture.git('mv', 'old name.txt', 'new name.txt');
   write('added.txt', 'added\n');

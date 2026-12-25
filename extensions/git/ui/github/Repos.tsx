@@ -40,8 +40,8 @@ export function GitHubRepoList({ api, picked, onPick }: { api: GitUi; picked: st
             onClick={() => onPick(row.url, row.name.split('/').pop() ?? row.name)}
             className={`flex cursor-default items-baseline gap-2 truncate px-2 py-0.5 ${row.url === picked ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
           >
-            <span className="flex-none font-mono text-[12px]">{row.name}</span>
-            {row.description !== null && <span className="min-w-0 truncate text-[11.5px] text-faint">{row.description}</span>}
+            <span className="flex-none font-mono text-sm">{row.name}</span>
+            {row.description !== null && <span className="min-w-0 truncate text-sm text-faint">{row.description}</span>}
           </li>
         ))}
         {rows.length === 0 && <li className="px-2 py-0.5 text-faint">No repository fits the filter.</li>}

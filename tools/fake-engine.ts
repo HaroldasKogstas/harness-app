@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
 type Line = Record<string, unknown>;
-type RunRecord = { t?: number; dir: 'in' | 'out' | 'transcript' | 'pause' | 'hold' | 'exit'; line: Line; ms?: number };
+type RunRecord = { t?: number; dir: 'in' | 'out' | 'transcript' | 'pause' | 'hold' | 'exit' | 'file'; line: Line; ms?: number; temp?: boolean; path?: string; text?: string };
 
 const claudeDir = process.env.CLAUDE_CONFIG_DIR;
 if (claudeDir === undefined) {
@@ -44,11 +45,13 @@ if (process.argv.some((arg) => arg.startsWith('--resume')) && fs.existsSync(path
   process.exit(1);
 }
 const usageRun = path.join(claudeDir, 'fake-usage-run.jsonl');
-const engineRun = path.join(claudeDir, 'fake-engine-run.jsonl');
-const answerOnly = ephemeral && !fs.existsSync(usageRun);
+const loginDir = process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? claudeDir;
+const incognito = ephemeral && loginDir !== claudeDir;
+const engineRun = path.join(loginDir, incognito ? 'fake-engine-incognito-run.jsonl' : 'fake-engine-run.jsonl');
+const answerOnly = ephemeral && !incognito && !fs.existsSync(usageRun);
 if (answerOnly && !fs.existsSync(engineRun)) process.exit(0);
 const records = fs
-  .readFileSync(ephemeral && !answerOnly ? usageRun : engineRun, 'utf8')
+  .readFileSync(ephemeral && !incognito && !answerOnly ? usageRun : engineRun, 'utf8')
   .split('\n')
   .filter((line) => line.trim() !== '')
   .map((line) => JSON.parse(line) as RunRecord);
@@ -133,8 +136,10 @@ function answer(line: Line): void {
     if (subtypeOf(line) === 'side_question') return sideAnswer(line);
     const model = subtypeOf(line) === 'set_model' ? (line.request as Line).model : undefined;
     if (model !== undefined && fs.existsSync(path.join(claudeDir as string, `fake-no-model-${String(model)}`))) return write({ type: 'control_response', response: { subtype: 'error', request_id: line.request_id, error: `Model '${String(model)}' not found` } });
+    if (subtypeOf(line) === 'set_permission_mode' && (line.request as Line).mode === 'bypassPermissions' && !['--allow-dangerously-skip-permissions', '--permission-mode=bypassPermissions'].some((arg) => process.argv.includes(arg))) return write({ type: 'control_response', response: { subtype: 'error', request_id: line.request_id, error: 'Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions' } });
+    if (subtypeOf(line) === 'set_permission_mode' && fs.existsSync(path.join(claudeDir as string, `fake-no-mode-${String((line.request as Line).mode)}`))) return write({ type: 'control_response', response: { subtype: 'error', request_id: line.request_id, error: `Cannot set permission mode to ${String((line.request as Line).mode)} because it is disabled by settings or configuration` } });
     if (subtypeOf(line) === 'rewind_files') fs.appendFileSync(path.join(claudeDir as string, 'fake-rewinds.jsonl'), `${JSON.stringify(line.request)}\n`);
-    const recorded = subtypeOf(line) === 'rewind_files' ? { canRewind: true, filesChanged: [] } : subtypeOf(line) === 'initialize' ? { ...(((initRecord?.line.response as Line | undefined)?.response as Line | undefined) ?? {}), models: engineModels } : subtypeOf(line) === 'get_context_usage' ? contextUsage() : subtypeOf(line) === 'mcp_status' ? mcpStatus() : subtypeOf(line) === 'get_task_output' ? taskOutput() : {};
+    const recorded = subtypeOf(line) === 'rewind_files' ? { canRewind: true, ...((line.request as Line).dry_run === true ? { filesChanged: ['C:\\work\\demo\\a.ts'] } : {}) } : subtypeOf(line) === 'initialize' ? { ...(((initRecord?.line.response as Line | undefined)?.response as Line | undefined) ?? {}), models: engineModels } : subtypeOf(line) === 'get_context_usage' ? contextUsage() : subtypeOf(line) === 'mcp_status' ? mcpStatus() : subtypeOf(line) === 'get_task_output' ? taskOutput() : {};
     const redelivery = subtypeOf(line) === 'initialize' ? { pending_permission_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'can_use_tool'), pending_user_dialog_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'request_user_dialog'), pending_elicitation_requests: [...pending.values()].filter((item) => subtypeOf(item) === 'elicitation') } : {};
     write({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: recorded, ...redelivery } });
     if (subtypeOf(line) === 'initialize') write({ type: 'system', subtype: 'background_tasks_changed', tasks: [], uuid: randomUUID(), session_id: sessionId });
@@ -233,13 +238,33 @@ if (answerOnly) {
   await new Promise(() => {});
 }
 
+const replaysPrompts = process.argv.includes('--replay-user-messages');
+let word = '';
+
+function lastWord(content: unknown): string {
+  const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((block) => String((block as Line).text ?? '')).join(' ') : '';
+  return text.trim().split(/\s+/).at(-1) ?? '';
+}
+
+function withWord(record: RunRecord): RunRecord {
+  const text = JSON.stringify(record);
+  return text.includes('%WORD%') ? (JSON.parse(text.replaceAll('%WORD%', word)) as RunRecord) : record;
+}
+
+function writeOwnFile(record: RunRecord): void {
+  const file = path.join(record.temp === true ? (process.env.CLAUDE_CODE_TMPDIR ?? os.tmpdir()) : (claudeDir as string), record.path ?? '');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, record.text ?? '');
+}
+
 const continuing = process.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN === '1';
 fs.appendFileSync(path.join(claudeDir, 'fake-engine-continue.jsonl'), `${JSON.stringify({ args: process.argv.slice(2), continuing, maxAge: process.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS ?? null })}\n`);
 
 async function replay(): Promise<void> {
   let last = 0;
   let skipPrompt = continuing;
-  for (const record of records) {
+  for (const item of records) {
+    const record = withWord(item);
     if (record.dir === 'in' && skipPrompt && record.line.type === 'user') {
       skipPrompt = false;
       continue;
@@ -254,6 +279,10 @@ async function replay(): Promise<void> {
           if (line.type === 'user' && typeof line.uuid === 'string') {
             promptUuid = line.uuid;
             promptContent = (line.message as Line | undefined)?.content;
+          }
+          if (line.type === 'user') {
+            word = lastWord((line.message as Line | undefined)?.content);
+            if (replaysPrompts) write({ ...line, session_id: sessionId, parent_tool_use_id: null, uuid: line.uuid ?? randomUUID(), timestamp: new Date().toISOString(), isReplay: true });
           }
           break;
         }
@@ -276,6 +305,8 @@ async function replay(): Promise<void> {
       const line = rewrite(record.line);
       if (line.type === 'control_request' && ['can_use_tool', 'request_user_dialog', 'elicitation'].includes(String(subtypeOf(line)))) pending.set(line.request_id, line);
       write(line);
+    } else if (record.dir === 'file') {
+      writeOwnFile(record);
     } else {
       appendTranscript(record.line);
     }

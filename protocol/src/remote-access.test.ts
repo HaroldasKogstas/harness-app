@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { sharesFor, shareClasses } from './devices.ts';
 import { ClientMessage } from './index.ts';
-import { accessOf, allows, needsOf, remoteAccess, sendsTo } from './remote-access.ts';
+import { accessOf, allows, fromPc, givesAdmin, mayGiveAdmin, needsOf, remoteAccess, sendsTo } from './remote-access.ts';
 
 const all = sharesFor('pc', {}, null);
 
@@ -40,10 +40,28 @@ test('the access of a message reads its Extension action, its setting key, and i
   expect(access({ type: 'device-update', id: 1, deviceId: '00000000-0000-4000-8000-000000000000', name: 'desk-pc' })).toBe('devices');
   expect(access({ type: 'device-update', id: 1, deviceId: '00000000-0000-4000-8000-000000000000', shares: { terminal: true } })).toBe('never');
   expect(access({ type: 'dialog-run', kind: 'login', sessionId: null })).toBe('never');
-  expect(access({ type: 'admin-mode', sessionId: 's1', on: true })).toBe('never');
+  expect(access({ type: 'admin-mode', sessionId: 's1', on: true })).toBe('terminal');
+  expect(access({ type: 'admin-mode', sessionId: 's1', on: false })).toBe('control');
   expect(access({ type: 'admin-mode', sessionId: null, on: false })).toBe('never');
-  expect(access({ type: 'admin-mode', sessionId: null, tab: 't1', on: true })).toBe('never');
+  expect(access({ type: 'admin-mode', sessionId: null, tab: 't1', on: true })).toBe('terminal');
+  expect(access({ type: 'admin-log', id: 1 })).toBe('never');
   expect(access({ type: 'dialog-run', kind: 'skills', sessionId: null })).toBe('terminal');
+});
+
+test('only a PC that looks with no PC between turns on Admin mode, and only with the share Terminal; a Prompt that starts a Session with it needs that share too', () => {
+  const draft = { parts: [{ kind: 'text', text: 'Fix the build' }], cursor: 13 };
+  const plain = ClientMessage.parse({ type: 'send-prompt', tab: 't1', draft });
+  const asks = ClientMessage.parse({ type: 'send-prompt', tab: 't1', admin: true, draft });
+  expect([needsOf(plain), needsOf(asks)]).toEqual([['control'], ['control', 'terminal']]);
+  expect([plain, asks, ClientMessage.parse({ type: 'admin-mode', sessionId: 's1', on: false })].map(givesAdmin)).toEqual([false, true, false]);
+  expect(ClientMessage.safeParse({ type: 'send-prompt', tab: 't1', admin: 'yes', draft }).success).toBe(false);
+  const phone = sharesFor('phone', {}, Object.fromEntries(shareClasses.map((share) => [share, true])));
+  expect(phone.terminal).toBe(true);
+  expect(mayGiveAdmin({ via: null, shares: all })).toBe(true);
+  expect(mayGiveAdmin({ via: null, phone: true, shares: phone })).toBe(false);
+  expect(mayGiveAdmin({ via: 'travel-laptop', shares: all })).toBe(false);
+  for (const share of ['terminal', 'sessions'] as const) expect(mayGiveAdmin({ via: null, shares: { ...all, [share]: false } }), share).toBe(false);
+  expect([fromPc({ via: null }), fromPc({ via: null, phone: true }), fromPc({ via: 'desk-pc' })]).toEqual([true, false, false]);
 });
 
 test('a change of the Extension settings takes the share of each changed key: a view key is settings, a program, a path, or a folder is never, and a key with no row is never', () => {

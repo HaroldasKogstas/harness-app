@@ -14,7 +14,7 @@ export type Filters = z.infer<typeof Filters>;
 
 export const defaultFilters: Filters = { show: 'all', first: false, commands: false, offProjects: [], noProjects: false, text: '' };
 
-export const PageState = Filters.extend({ scroll: z.number(), open: z.array(z.string()).optional() });
+export const PageState = Filters.extend({ scroll: z.number(), open: z.array(z.string()).optional(), row: z.string().optional() });
 
 export type PageState = z.infer<typeof PageState>;
 
@@ -35,7 +35,7 @@ export const Row = z.object({
 
 export type Row = z.infer<typeof Row>;
 
-export const sessionLabel = (row: Pick<Row, 'sessionId' | 'session' | 'listed'>): string => (row.sessionId === null ? 'New Session' : row.listed ? (row.session ?? row.sessionId.slice(0, 8)) : `Session ${row.sessionId.slice(0, 8)}`);
+export const sessionLabel = (row: Pick<Row, 'sessionId' | 'session' | 'listed'>): string => (row.sessionId === null ? 'New Session' : row.listed ? (row.session ?? row.sessionId.slice(0, 8)) : 'Deleted Session');
 
 export const Group = z.object({ at: z.number().int(), label: z.string(), count: z.number().int(), newest: z.number().optional() });
 
@@ -64,6 +64,6 @@ export const shared = defineShared({
     changes: { scope: 'all', schema: z.number() },
   },
   actions: {
-    list: { input: ListRequest, output: ListAnswer },
+    list: { input: ListRequest, output: ListAnswer, read: true },
   },
 });

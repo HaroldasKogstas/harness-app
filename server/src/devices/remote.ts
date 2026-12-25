@@ -13,6 +13,8 @@ export const remoteIdleMs = 30 * 24 * 60 * 60_000;
 
 export const remoteCookie = 'harness_remote';
 
+export const notSharedText = 'This PC does not share its Sessions with the Device.';
+
 const ticketLimit = 200;
 
 const touchMs = 60 * 60_000;
@@ -29,6 +31,7 @@ export type RemoteSessions = {
   find(req: http.IncomingMessage): RemoteSession | null;
   track(session: RemoteSession, socket: Closable): () => void;
   check(): void;
+  refresh(): void;
   endAll(): void;
 };
 
@@ -118,6 +121,10 @@ export function openRemoteSessions(options: {
     }
   };
   return {
+    refresh() {
+      for (const socket of sockets.keys()) socket.close(4409, 'The page is new.');
+      sockets.clear();
+    },
     ticket(asker, input) {
       const parsed = TicketRequest.safeParse(input);
       if (!parsed.success) return { status: 400, body: { error: 'The request has a wrong form.' } };
@@ -127,7 +134,7 @@ export function openRemoteSessions(options: {
       if (device === null) return { status: 403, body: { error: 'The Device is not trusted here.' } };
       const via = onBehalfOf === undefined ? null : asker.deviceId;
       if (via === device.deviceId) return { status: 400, body: { error: 'A Device cannot ask for itself on behalf of itself.' } };
-      if (live(device.deviceId, via) === null) return { status: 403, body: { error: 'This PC does not share its Sessions with the Device.' } };
+      if (live(device.deviceId, via) === null) return { status: 403, body: { error: notSharedText } };
       if (hostOrigin !== null && (deviceOrigin(hostOrigin) === null || !hostAllowed(hostOrigin))) return { status: 403, body: { error: 'The frame address is not allowed.' } };
       const at = now();
       for (const [ticket, held] of tickets) if (held.expires <= at) tickets.delete(ticket);
@@ -144,7 +151,7 @@ export function openRemoteSessions(options: {
       const next = safeNext(url.searchParams.get('next'));
       if (held === undefined || held.expires <= now()) return sendJson(res, 403, { error: 'The ticket is unknown, used, or too old.' });
       if (next === null) return sendJson(res, 400, { error: 'The next path is not allowed.' });
-      if (live(held.deviceId, held.via) === null) return sendJson(res, 403, { error: 'This PC does not share its Sessions with the Device.' });
+      if (live(held.deviceId, held.via) === null) return sendJson(res, 403, { error: notSharedText });
       const current = cookieRow(req);
       if (current !== null && sessionOf(current) !== null && current.device_id === held.deviceId && current.via_device === held.via && current.host_origin === held.hostOrigin) {
         touch(current);
@@ -179,7 +186,7 @@ export function openRemoteSessions(options: {
     endAll() {
       tickets.clear();
       options.db.prepare('DELETE FROM remote_sessions').run();
-      for (const socket of sockets.keys()) socket.close(4403, 'The device link is off.');
+      for (const socket of sockets.keys()) socket.close(4403, 'The Device link is off.');
       sockets.clear();
     },
   };

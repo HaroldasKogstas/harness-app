@@ -14,6 +14,7 @@ export type Target = { folder: string; tail: string };
 export const defaultSize = { width: 1100, height: 750 };
 const smallest = { width: 400, height: 300 };
 const helperMs = 15_000;
+const notCopied = 'Windows did not take the file on the clipboard.';
 
 const inside = (point: Point, area: Rect): boolean => point.x >= area.x && point.x < area.x + area.width && point.y >= area.y && point.y < area.y + area.height;
 
@@ -71,9 +72,9 @@ export function copyFile(file: unknown, helper: string | null, devClipboardFile:
     return Promise.resolve(null);
   }
   if (helper === null || !fs.existsSync(helper)) return Promise.resolve('Copy needs the Explorer window helper of the current build.');
-  return new Promise((resolve) => {
-    execFile(helper, ['copy', file], { windowsHide: true, timeout: helperMs }, (error) => resolve(error === null ? null : 'Windows did not take the file on the clipboard.'));
-  });
+  return new Promise<string | null>((resolve) => {
+    execFile(helper, ['copy', file], { windowsHide: true, timeout: helperMs }, (error) => resolve(error === null ? null : notCopied));
+  }).catch(() => notCopied);
 }
 
 export type ShowOptions = {
@@ -87,6 +88,8 @@ export type ShowOptions = {
 
 const opening = new Set<string>();
 
+const openPlain = (explorer: string, tail: string): void => void spawn(explorer, [tail], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).on('error', () => {}).unref();
+
 export function showInExplorer(options: ShowOptions): void {
   const target = explorerTarget(options.request);
   if (typeof target === 'string') {
@@ -95,7 +98,7 @@ export function showInExplorer(options: ShowOptions): void {
   }
   if (options.helper === null || !fs.existsSync(options.helper)) {
     options.log('explorer-no-helper', { folder: target.folder });
-    spawn(options.explorer, [target.tail], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).on('error', () => {}).unref();
+    openPlain(options.explorer, target.tail);
     return;
   }
   const key = target.tail.toLowerCase();
@@ -104,12 +107,21 @@ export function showInExplorer(options: ShowOptions): void {
     return;
   }
   opening.add(key);
-  const child = spawn(options.helper, [target.folder, target.tail, options.front ? 'front' : 'back'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-  const timer = setTimeout(() => child.kill(), helperMs);
-  child.on('error', (error) => {
+  const failed = (error: unknown): void => {
     opening.delete(key);
-    options.log('explorer-failed', { error: error.message });
-  });
+    options.log('explorer-failed', { error: error instanceof Error ? error.message : String(error) });
+    openPlain(options.explorer, target.tail);
+  };
+  const start = (file: string) => spawn(file, [target.folder, target.tail, options.front ? 'front' : 'back'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  let child: ReturnType<typeof start>;
+  try {
+    child = start(options.helper);
+  } catch (error) {
+    failed(error);
+    return;
+  }
+  const timer = setTimeout(() => child.kill(), helperMs);
+  child.on('error', failed);
   child.on('exit', (code, signal) => {
     clearTimeout(timer);
     opening.delete(key);

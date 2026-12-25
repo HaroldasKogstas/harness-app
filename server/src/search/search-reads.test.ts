@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vitest';
 import { searchKinds } from '@harness/protocol/search';
 import { openSearchIndex, type SearchIndex } from './search-index.ts';
@@ -63,6 +64,24 @@ test('a hit after the rewind point of a Session is on a side path', async () => 
 
   expect(await search.searchSession('r1', { main: 'alpha', name: '', scope: [...searchKinds] })).toEqual([expect.objectContaining({ uuid: 'p1', sidePath: true })]);
   expect(await search.snippets(['r1'], { main: 'alpha', name: '', scope: [...searchKinds] })).toEqual({ r1: [expect.objectContaining({ sidePath: true })] });
+});
+
+test('the side path marks of a transcript stay in the index file for the next start, and a change of the transcript reads them again', async () => {
+  const at = setup();
+  const file = at.write('r1', [user('p0', null, 'start the work'), reply('r0', 'p0', 'Started.'), user('p1', 'r0', 'go further alpha'), reply('r1', 'p1', 'Further.')]);
+  const sidePath = async (): Promise<boolean | undefined> => {
+    const search = await at.open({ readOptions: () => ({ sentPrompts: [], olderFiles: [], rewindPoint: 'r0' }) });
+    const found = await search.snippets(['r1'], { main: 'alpha', name: '', scope: [...searchKinds] });
+    await search.close();
+    return found.r1?.[0]?.sidePath;
+  };
+  expect(await sidePath()).toBe(true);
+  const db = new DatabaseSync(path.join(root, 'data', 'search-index.db'));
+  db.exec("UPDATE sides SET main = '[]'");
+  db.close();
+  expect(await sidePath()).toBe(false);
+  fs.appendFileSync(file, `${JSON.stringify(reply('r2', 'r0', 'Again.'))}\n`);
+  expect(await sidePath()).toBe(true);
 });
 
 test('Find in a rewound Claude app Session finds a word that only its older transcript holds', async () => {

@@ -1,4 +1,4 @@
-import type { LinesEvent, QueueOperation, SessionModel, TranscriptLine } from '@harness/extension-api';
+import { inSlices, type LinesEvent, type QueueOperation, type SessionModel, type TranscriptLine } from '@harness/extension-api';
 import { shortModel, type Board, type Entry, type StationId } from './shared.ts';
 
 type Line = Omit<TranscriptLine, 'sidePath'>;
@@ -61,6 +61,7 @@ export function classify(tool: string, input: Record<string, unknown>): Classifi
     case 'Glob':
       return { station: 'files', label: tool };
     case 'Bash':
+    case 'PowerShell':
       return classifyBash(str(input.command), str(input.description));
     case 'WebFetch':
       return { station: 'web', label: hostOf(str(input.url)) };
@@ -80,6 +81,16 @@ export function classify(tool: string, input: Record<string, unknown>): Classifi
       return { station: 'skills', label: str(input.skill) || 'skill' };
     case 'ToolSearch':
       return { station: 'skills', label: 'loading tools' };
+    case 'TodoWrite':
+    case 'TaskCreate':
+    case 'TaskUpdate':
+    case 'TaskGet':
+    case 'TaskList':
+      return { station: 'model', label: 'task list' };
+    case 'EnterPlanMode':
+      return { station: 'model', label: 'plan mode' };
+    case 'ExitPlanMode':
+      return { station: 'you', label: 'plan for you' };
     case 'AskUserQuestion':
       return { station: 'you', label: 'question for you' };
     case 'SendUserFile':
@@ -148,9 +159,9 @@ function settle(state: BoardState, time: number, match: (entry: Entry) => boolea
   for (const stream of state.streams.values()) if (stream.open?.status !== 'run') stream.open = null;
 }
 
-export function settleAll(state: BoardState): void {
-  settle(state, state.time, () => true);
-  state.board.agents = [];
+export function settleAll(state: BoardState, tasks = false): void {
+  settle(state, state.time, (entry) => !tasks || entry.agentId === undefined);
+  if (!tasks) state.board.agents = [];
 }
 
 function textOf(content: unknown): string {
@@ -185,7 +196,9 @@ const stepLabel = (model: string | null, step: number, agent: string | undefined
 export function applyLine(state: BoardState, line: Line, agent?: string): void {
   const { board } = state;
   const parsed = line.timestamp === undefined ? Number.NaN : Date.parse(line.timestamp);
-  const time = Number.isNaN(parsed) ? state.time : parsed;
+  const before = state.time;
+  const time = Number.isNaN(parsed) ? before : parsed;
+  if (line.type === 'assistant' && line.kind === 'meta') return;
   state.time = time;
   const key = agent ?? '';
   const stream = state.streams.get(key) ?? { step: 0, model: null, message: null, open: null, answered: null };
@@ -202,6 +215,18 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
     stream.open = add(state, { id: `${line.uuid}:model`, station: 'model', label, from, startedAt: time, status: 'run', ...who }, false);
   };
 
+  const cut = (at: number): void => {
+    if (stream.open !== null) {
+      const { open } = stream;
+      if (at - open.startedAt < shortestStepMs) board.entries = board.entries.filter((entry) => entry !== open);
+      else open.label = `${open.label} · interrupted`;
+      stream.open = null;
+    }
+    settle(state, at, mine);
+  };
+
+  if (agent === undefined && (line.goesOn === true || (line.kind === 'prompt' && stream.open !== null))) cut(before);
+  if (line.goesOn === true) startModel();
   if (line.kind === 'prompt' || line.kind === 'queued-prompt' || (line.kind === 'user' && agent !== undefined)) {
     if (agent === undefined) {
       board.faults = {};
@@ -210,13 +235,7 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
     startModel();
   } else if (line.kind === 'interrupt' && agent === undefined) {
     add(state, { id: `${line.uuid}:you`, station: 'you', label: 'turn interrupted', from: 'core', startedAt: time, endedAt: time, status: 'err' });
-    if (stream.open !== null) {
-      const { open } = stream;
-      if (time - open.startedAt < shortestStepMs) board.entries = board.entries.filter((entry) => entry !== open);
-      else open.label = `${open.label} · interrupted`;
-      stream.open = null;
-    }
-    settle(state, time, mine);
+    cut(time);
   } else if (line.kind === 'reply') {
     const model = line.model !== undefined && line.model !== '<synthetic>' ? line.model : undefined;
     if (model !== undefined) stream.model = model;
@@ -245,7 +264,8 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
       if (block.type !== 'tool_use' || typeof block.id !== 'string') continue;
       const tool = str(block.name);
       const input = typeof block.input === 'object' && block.input !== null ? (block.input as Record<string, unknown>) : {};
-      const entry = add(state, { id: block.id, ...classify(tool, input), from, startedAt: time, status: 'run', ...who });
+      const place = classify(tool, input);
+      const entry = add(state, { id: block.id, ...place, from, startedAt: time, status: 'run', ...who }, place.station !== 'model');
       state.calls.set(block.id, { entry, tool });
     }
     const answered = line.messageId !== undefined && line.messageId === stream.answered;
@@ -268,7 +288,7 @@ export function applyLine(state: BoardState, line: Line, agent?: string): void {
       if (block.type !== 'tool_result' || call === undefined) continue;
       state.calls.delete(id);
       const text = textOf(block.content);
-      const status = block.is_error !== true ? 'ok' : denied.test(text) ? 'block' : 'err';
+      const status = block.is_error !== true ? 'ok' : line.refusedByUser === true || denied.test(text) ? 'block' : 'err';
       finish(state, call.entry, status, time);
       if (status === 'block' && /hook/i.test(text)) add(state, { id: `${id}:hook`, station: 'hooks', label: `stopped ${call.tool}`, from: 'core', startedAt: time, endedAt: time, status: 'block' });
     }
@@ -295,7 +315,9 @@ export function applyEvent(state: BoardState, event: LinesEvent): void {
   for (const line of event.lines) applyLine(state, line, event.file.kind === 'subagent' ? event.file.agentId : line.isSidechain === true ? line.agentId : undefined);
 }
 
-export function buildBoard(model: Pick<SessionModel, 'lines' | 'subagents'> & { queue?: SessionModel['queue'] }): BoardState {
+type BoardModel = Pick<SessionModel, 'lines' | 'subagents'> & { queue?: SessionModel['queue'] };
+
+function* stepsOf(state: BoardState, model: BoardModel): Generator<void> {
   const timed = (lines: readonly Line[], agent: (line: Line) => string | undefined) => {
     let last = 0;
     return lines.map((line) => {
@@ -305,9 +327,22 @@ export function buildBoard(model: Pick<SessionModel, 'lines' | 'subagents'> & { 
     });
   };
   const all = [timed(model.lines, (line) => (line.isSidechain === true ? line.agentId : undefined)), ...model.subagents.map((sub) => timed(sub.lines, () => sub.agentId))].flat();
-  const state = newBoard();
   applyQueue(state, model.queue);
-  for (const item of all.sort((a, b) => a.time - b.time)) applyLine(state, item.line, item.agent);
+  for (const item of all.sort((a, b) => a.time - b.time)) {
+    applyLine(state, item.line, item.agent);
+    yield;
+  }
+}
+
+export function buildBoard(model: BoardModel): BoardState {
+  const state = newBoard();
+  for (const _step of stepsOf(state, model)) continue;
+  return state;
+}
+
+export async function readBoard(model: BoardModel): Promise<BoardState> {
+  const state = newBoard();
+  await inSlices(stepsOf(state, model));
   return state;
 }
 

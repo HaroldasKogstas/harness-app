@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { noNetworks, withPlaces, type Networks } from '@harness/protocol/network-paths';
 import type { ListedSession } from '@harness/protocol/sessions';
 import { folderKey, joinProjects, peerProjectKey, projectsOf, type PeerProject, type ProjectHome, type ProjectJoin } from '@harness/protocol/project-join';
 import { callEach } from './listeners.ts';
@@ -43,12 +44,12 @@ const homesMs = 1_000;
 
 export type ProjectHomes = { of(device: string, project: string): ProjectHome | null; on(device: string, own: readonly string[]): string[] };
 
-export function createProjectHomes(options: { sessions: () => readonly ListedSession[]; peers: () => readonly PeerProject[]; joins: () => readonly ProjectJoin[] }): ProjectHomes {
+export function createProjectHomes(options: { sessions: () => readonly ListedSession[]; peers: () => readonly PeerProject[]; joins: () => readonly ProjectJoin[]; networks?: () => Networks }): ProjectHomes {
   let kept: { at: number; peers: readonly PeerProject[]; homes: ReadonlyMap<string, ProjectHome> } | null = null;
   const read = () => {
     if (kept !== null && Date.now() - kept.at < homesMs) return kept;
     const peers = options.peers();
-    kept = { at: Date.now(), peers, homes: joinProjects(projectsOf(options.sessions()), peers, options.joins(), kept?.homes) };
+    kept = { at: Date.now(), peers, homes: joinProjects(withPlaces(projectsOf(options.sessions()), options.networks?.() ?? noNetworks), peers, options.joins(), kept?.homes) };
     return kept;
   };
   return {

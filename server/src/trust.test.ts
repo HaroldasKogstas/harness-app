@@ -66,6 +66,18 @@ test('the Harness gives the Engine the allow rules of a Project only when you tr
   for (const folder of [repo, worktree]) expect(trust.allowRules(folder)).toEqual([]);
 });
 
+test('the trust that you give in an incognito Session holds until the engine server ends, and no file keeps it', () => {
+  const configFile = path.join(tmp, '.claude.json');
+  const folder = folderWith('secret', path.join('.claude', 'settings.json'));
+  fs.writeFileSync(path.join(folder, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(npm test:*)'] } }));
+  const trust = openFolderTrust({ db: store.db, configFile });
+  trust.trust(folder, false);
+  expect(trust.needsAsk(folder, folder)).toBe(false);
+  expect(trust.allowRules(folder)).toEqual(['Bash(npm test:*)']);
+  expect(store.db.prepare('SELECT * FROM trusted_projects').all()).toEqual([]);
+  expect(openFolderTrust({ db: store.db, configFile }).needsAsk(folder, folder)).toBe(true);
+});
+
 test('no question when .claude.json trusts the folder or its main repo folder, or when the side store trusts the Project, also after a restart', () => {
   const configFile = path.join(tmp, '.claude.json');
   const repo = folderWith('repo', '.mcp.json');

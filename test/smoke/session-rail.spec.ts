@@ -35,7 +35,7 @@ test('Ctrl+Shift+] hides and shows the Session rail, a narrow window hides it, a
     const rail = page.getByTestId('rail');
     const outputs = rail.getByRole('region', { name: 'Outputs' });
     await expect(outputs.getByRole('button', { name: 'report.md' })).toBeVisible({ timeout: 15000 });
-    await expect(outputs.getByRole('button', { name: /Outputs/ })).toContainText('1');
+    await expect(outputs.getByRole('button', { name: /Outputs(?! menu)/ })).toContainText('1');
     await expect(rail.getByRole('region', { name: 'Environment' })).toContainText('PC');
     await outputs.getByRole('button', { name: 'report.md' }).click({ button: 'right' });
     await expect(page.getByRole('menu')).toBeVisible();

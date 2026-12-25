@@ -49,11 +49,11 @@ export function createTurnRecords(db: DatabaseSync, now: () => number = Date.now
   };
 }
 
-export function cutOffRule(open: readonly OpenTurn[], attached: ReadonlySet<string>, now: number): { continue: string[]; banner: Array<{ sessionId: string; cutAt: number }> } {
+export function cutOffRule(open: readonly OpenTurn[], attached: ReadonlySet<string>, now: number): { continue: string[]; banner: Array<{ sessionId: string; cutAt: number; told: boolean }> } {
   const cuts = open.filter((turn) => !attached.has(turn.sessionId));
   const safe = (turn: OpenTurn): boolean => turn.cutAt === null && now - turn.updatedAt < maxCutAgeMs && !Object.values(turn.tools).includes('runs');
   return {
     continue: cuts.filter(safe).map((turn) => turn.sessionId),
-    banner: cuts.filter((turn) => !safe(turn)).map((turn) => ({ sessionId: turn.sessionId, cutAt: turn.cutAt ?? turn.updatedAt })),
+    banner: cuts.filter((turn) => !safe(turn)).map((turn) => ({ sessionId: turn.sessionId, cutAt: turn.cutAt ?? turn.updatedAt, told: turn.cutAt !== null })),
   };
 }

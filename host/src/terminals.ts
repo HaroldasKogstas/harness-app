@@ -12,7 +12,7 @@ type SpawnTerminal = Extract<PipeMessage, { __host: 'spawn-terminal' }>;
 
 type Listed = Extract<PipeMessage, { __host: 'terminals' }>['terminals'][number];
 
-type Terminal = { pty: IPty; session: string; command: string; client: net.Socket | null; tail: OutputTail; code: number | null; stopped: boolean; keep: boolean; closed: Promise<void>; frame: string; timer: NodeJS.Timeout | null; paused: boolean; console: ConsoleHost | null; ended: boolean; done(): void };
+type Terminal = { pty: IPty; session: string; command: string; client: net.Socket | null; tail: OutputTail; code: number | null; stopped: boolean; keep: boolean; closed: Promise<void>; frame: string; timer: NodeJS.Timeout | null; paused: boolean; console: ConsoleHost | null; ended: boolean; startedAt: number | null; done(): void };
 
 export type TerminalDeps = {
   outputDir: string;
@@ -100,7 +100,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
   const saveAll = (): void => {
     for (const [id, terminal] of terminals) save(id, terminal);
   };
-  setInterval(saveAll, deps.saveEveryMs).unref();
+  const saving = setInterval(saveAll, deps.saveEveryMs).unref();
   const endAll = (terminal: Terminal, pids: readonly number[], waited: number): void => {
     if (pids.length === 0) return;
     deps.log('terminal-survivors', { session: terminal.session, pids, waited });
@@ -113,7 +113,9 @@ export function createTerminals(deps: TerminalDeps): Terminals {
   const endPrograms = async (terminal: Terminal, stoppedAt: number): Promise<void> => {
     const shell = (): number[] => {
       const startedAt = terminal.ended ? null : consoles.startedAt(terminal.pty.pid);
-      return startedAt !== null && startedAt <= stoppedAt ? [terminal.pty.pid] : [];
+      if (startedAt === null || startedAt > stoppedAt) return [];
+      terminal.startedAt ??= startedAt;
+      return startedAt === terminal.startedAt ? [terminal.pty.pid] : [];
     };
     let idleSince: number | null = null;
     let lateOnes = '';
@@ -217,13 +219,14 @@ export function createTerminals(deps: TerminalDeps): Terminals {
         return null;
       }
       let closed!: () => void;
-      const terminal: Terminal = { pty, session: message.session, command: message.command, client: socket, tail: createOutputTail(), code: null, stopped: false, keep: false, closed: new Promise((resolve) => (closed = resolve)), ended: false, done: () => closed(), frame: '', timer: null, paused: false, console: null };
+      const terminal: Terminal = { pty, session: message.session, command: message.command, client: socket, tail: createOutputTail(), code: null, stopped: false, keep: false, closed: new Promise((resolve) => (closed = resolve)), ended: false, startedAt: null, done: () => closed(), frame: '', timer: null, paused: false, console: null };
       if (message.kept !== undefined) terminal.tail.append(message.kept);
       terminals.set(message.terminal, terminal);
       let announced = false;
       const announce = (): void => {
         if (announced) return;
         announced = true;
+        if (!terminal.ended) terminal.startedAt = consoles.startedAt(pty.pid);
         findConsole(terminal);
         deps.log('terminal-started', { terminal: message.terminal, session: message.session, pid: pty.pid });
         if (terminal.client !== null) greet(terminal.client, terminal);
@@ -278,7 +281,10 @@ export function createTerminals(deps: TerminalDeps): Terminals {
     },
     resize(id, cols, rows) {
       const terminal = terminals.get(id);
-      if (terminal !== undefined && terminal.code === null) terminal.pty.resize(cols, rows);
+      if (terminal === undefined || terminal.code !== null) return;
+      try {
+        terminal.pty.resize(cols, rows);
+      } catch {}
     },
     stop(id) {
       const terminal = terminals.get(id);
@@ -325,6 +331,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
         kill(terminal);
       }
       await Promise.all([...running.map((terminal) => terminal.closed), ...closings]);
+      clearInterval(saving);
     },
   };
 }

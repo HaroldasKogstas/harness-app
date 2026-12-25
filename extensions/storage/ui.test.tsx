@@ -1,16 +1,17 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { stamp, type BusyButtonProps, type PageProps, type UiApi, type SelectProps, type SelectValue, type CheckProps } from '@harness/extension-api';
+import { stamp, type BusyButtonProps, type PageProps, type UiApi, type SelectProps, type SelectValue, type SegmentsProps, type FilterMenuProps, type CheckProps } from '@harness/extension-api';
 import { defaultFilters, type DiskView, type Row, type shared } from './shared.ts';
-import definition, { hiddenText, shownRows } from './ui.tsx';
+import definition, { hiddenText, resultText, shownRows } from './ui.tsx';
 
 afterEach(cleanup);
 
-function FakeSelect<V extends SelectValue>({ label, value, options, onChange, disabled }: SelectProps<V>) {
+function FakeSelect<V extends SelectValue>({ label, value, options, onChange, disabled, shown }: SelectProps<V>) {
   return (
     <select
       aria-label={label}
+      title={typeof shown === 'string' ? shown : undefined}
       value={String(value)}
       disabled={disabled}
       onChange={(event) => {
@@ -29,7 +30,7 @@ function FakeSelect<V extends SelectValue>({ label, value, options, onChange, di
 
 const noPeers: never[] = [];
 
-const peerParts = { usePeerDevices: () => noPeers, usePeerData: () => noPeers, DeviceFilter: () => null, DeviceLines: () => null };
+const peerParts = { usePeerDevices: () => noPeers, usePeerData: () => noPeers, DeviceFilter: () => null, DeviceLines: () => null, usePhone: () => false, useSortEntries: () => [] };
 
 const fakeCheck = (type: 'checkbox' | 'radio') =>
   function FakeCheck({ checked, onChange, label, name, children }: CheckProps) {
@@ -41,7 +42,25 @@ const fakeCheck = (type: 'checkbox' | 'radio') =>
     );
   };
 
-const controls = { Select: FakeSelect, Checkbox: fakeCheck('checkbox'), SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
+const FakeFilterMenu = ({ groups, count }: FilterMenuProps) => (
+  <div role="group" aria-label={count === 0 ? 'Filters' : `Filters, ${count} on`}>
+    {groups.flatMap(({ items }) => items).map((item) => (
+      <input key={item.id} type="checkbox" aria-label={item.label} checked={item.on} onChange={(event) => item.set(event.target.checked)} />
+    ))}
+  </div>
+);
+
+const FakeSegments = ({ label, value, options, onChange }: SegmentsProps<SelectValue>) => (
+  <div role="group" aria-label={label}>
+    {options.map((option) => (
+      <button key={String(option.value)} type="button" aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
+        {option.label}
+      </button>
+    ))}
+  </div>
+);
+
+const controls = { FilterMenu: FakeFilterMenu, Segments: FakeSegments, Select: FakeSelect, Checkbox: fakeCheck('checkbox'), SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
 
 const day = 24 * 60 * 60 * 1000;
 const now = Date.UTC(2026, 10, 8, 12);
@@ -92,8 +111,8 @@ test('the list leaves out protected Sessions, sorts largest first, and applies e
 });
 
 test('the page tells how many Sessions are not in the list, and why', () => {
-  expect(hiddenText(rows, defaultFilters, now)).toBe('Not in the list: 1 with activity in the last 30 days, 1 that is in a Tab, pinned, or in use.');
-  expect(hiddenText(rows, { ...defaultFilters, inactiveDays: null, origins: ['app'] }, now)).toBe('Not in the list: 3 by the other filters, 1 that is in a Tab, pinned, or in use.');
+  expect(hiddenText(rows, defaultFilters, now)).toBe('Not shown: 1 used in the last 30 days, 1 in a Tab, pinned, or in use');
+  expect(hiddenText(rows, { ...defaultFilters, inactiveDays: null, origins: ['app'] }, now)).toBe('Not shown: 3 by the filters, 1 in a Tab, pinned, or in use');
   expect(hiddenText(rows.slice(0, 1), defaultFilters, now)).toBe('');
 });
 
@@ -125,8 +144,8 @@ test('Select all shown and Delete run the plan and the confirm, and the page tel
     render(<Page state={null} setState={() => {}} />);
     await act(async () => {});
     expect(screen.getAllByTestId('storage-row').map((item) => item.dataset.session)).toEqual(['big', 'gone', 'old-app']);
-    fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete 3 Sessions' }));
     await act(async () => {});
     expect(calls.find(([action]) => action === 'plan')?.[1]).toEqual({ sessionIds: ['big', 'gone', 'old-app'] });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm the Delete' }));
@@ -134,9 +153,72 @@ test('Select all shown and Delete run the plan and the confirm, and the page tel
     expect(calls.find(([action]) => action === 'run')?.[1]).toEqual({ sessionIds: ['big', 'gone', 'old-app'] });
     expect(screen.getByRole('status').textContent).toBe('Moved 2 Sessions (9.8 KB) to the Recycle Bin.\nKept old-app-: It is pinned');
     expect(screen.getAllByTestId('storage-row').map((item) => item.dataset.session)).toEqual(['old-app']);
-    fireEvent.change(screen.getByRole('combobox', { name: 'Mark' }), { target: { value: 'archived' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Archived Sessions' }));
+    expect(screen.getByRole('group', { name: 'Filters, 1 on' })).toBeTruthy();
     expect(within(screen.getByRole('table')).getAllByTestId('storage-row').map((item) => item.dataset.session)).toEqual(['old-app']);
     expect(calls.at(-1)).toEqual(['remember', { ...defaultFilters, mark: 'archived' }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('on the phone, Back ends the selection first, and the result of a Delete shows at the lower edge until its time is over or until OK', async () => {
+  const kept: Array<{ sessionId: string; reason: string }> = [];
+  const api = {
+    ...parts,
+    name: 'storage',
+    ...peerParts,
+    usePhone: () => true,
+    PhoneMenu: () => null,
+    PhoneTitle: ({ title, back }: { title: string; back?(): void }) => (
+      <button type="button" aria-label="Back" disabled={back === undefined} onClick={back}>
+        {title}
+      </button>
+    ),
+    useData: () => null,
+    call: async (action: string) => {
+      if (action === 'list') return rows;
+      if (action === 'plan') return { sessions: [], count: 1, size: 9000 };
+      return action === 'run' ? { moved: ['big'], kept, size: 9000 } : {};
+    },
+    DeleteConfirm: ({ onConfirm }: { onConfirm(): void }) => (
+      <button type="button" onClick={onConfirm}>
+        Confirm the Delete
+      </button>
+    ),
+    ...controls,
+  } as unknown as UiApi<typeof shared>;
+  const back = (): HTMLButtonElement => screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement;
+  const deleteFirst = async (): Promise<void> => {
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select big' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm the Delete' }));
+    await act(async () => {});
+  };
+  vi.useFakeTimers({ now, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    const Page = definition.setup(api).pages?.[0]?.component as (props: PageProps) => React.JSX.Element;
+    render(<Page state={null} setState={() => {}} />);
+    await act(async () => {});
+    expect(back().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select big' }));
+    fireEvent.click(back());
+    expect((screen.getByRole('checkbox', { name: 'Select big' }) as HTMLInputElement).checked).toBe(false);
+    expect(back().disabled).toBe(true);
+    await deleteFirst();
+    expect(screen.getByRole('status').textContent).toBe('Moved 1 Session (8.8 KB) to the Recycle Bin.OK');
+    act(() => vi.advanceTimersByTime(8000));
+    expect(screen.queryByRole('status')).toBeNull();
+    cleanup();
+    kept.push({ sessionId: 'gone', reason: 'It is pinned' });
+    render(<Page state={null} setState={() => {}} />);
+    await act(async () => {});
+    await deleteFirst();
+    act(() => vi.advanceTimersByTime(8000));
+    expect(screen.getByRole('status').textContent).toContain('Kept gone: It is pinned');
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(screen.queryByRole('status')).toBeNull();
   } finally {
     vi.useRealTimers();
   }
@@ -190,12 +272,12 @@ test('the Disk use section shows the two sizes of each Project with totals and t
     ['▸ small', '2.0 KB', '100 B'],
   ]);
   expect(cells(screen.getByTestId('disk-total'))).toEqual(['Total', '5.0 MB', '2.1 KB']);
-  expect(screen.getByTestId('last-walk').textContent).toBe(`Last walk: ${stamp(now)}`);
+  expect(screen.getByTestId('last-walk').textContent).toBe(`Measured ${stamp(now)}`);
 
   fireEvent.click(screen.getByRole('button', { name: '▸ repo' }));
   expect(screen.getAllByTestId('folder-row').map(cells)).toEqual([
-    ['P:/repomaster · main folder', '4.0 MB', ''],
-    ['P:/repo/.claude/worktrees/fix-a1b2c3claude/fix-a1b2c3 · made by the Harness', '1.0 MB', ''],
+    ['Main foldermaster', '4.0 MB', ''],
+    ['fix-a1b2c3claude/fix-a1b2c3 · made by the Harness', '1.0 MB', ''],
   ]);
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -204,9 +286,100 @@ test('the Disk use section shows the two sizes of each Project with totals and t
   fireEvent.click(screen.getByRole('button', { name: 'Harness data' }));
   await act(async () => {});
   expect(screen.getAllByTestId('harness-part').map(cells)).toEqual([
-    ['Side store', '3.0 KB'],
-    ['Logs', '1.0 KB'],
+    ['Session factsWhat the Harness keeps for your Sessions, such as Tabs, Marks, and usage', '3.0 KB'],
+    ['LogsWhat the Harness did, to find a fault', '1.0 KB'],
   ]);
+});
+
+const many = Array.from({ length: 12 }, (_, at) => row(`s${String(at).padStart(2, '0')}`, { size: 1000 - at }));
+
+function deletePage(run: (sessionIds: string[]) => Promise<unknown>, list: () => Promise<Row[]> = async () => many, project: string | null = null) {
+  const api = {
+    ...parts,
+    ...controls,
+    name: 'storage',
+    ...peerParts,
+    useData: () => ({ ...defaultFilters, inactiveDays: null, project }),
+    call: (action: string, input: { sessionIds: string[] }) => {
+      if (action === 'list') return list();
+      if (action === 'plan') return Promise.resolve({ sessions: [], count: input.sessionIds.length, size: 0 });
+      return action === 'run' ? run(input.sessionIds) : Promise.resolve({});
+    },
+    openPage: vi.fn(),
+    DeleteConfirm: ({ onConfirm }: { onConfirm(): void }) => (
+      <button type="button" onClick={onConfirm}>
+        Confirm the Delete
+      </button>
+    ),
+  } as unknown as UiApi<typeof shared>;
+  return definition.setup(api).pages?.[0]?.component as (props: PageProps) => React.JSX.Element;
+}
+
+const deleteAll = async (): Promise<void> => {
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete 12 Sessions' }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm the Delete' }));
+};
+
+test('a Delete of many Sessions counts, its rows leave the list part by part, also after you leave the page and come back, and Stop keeps the rest', async () => {
+  const asked: string[][] = [];
+  let answer: () => void = () => {};
+  const Page = deletePage(
+    (sessionIds) =>
+      new Promise((resolve) => {
+        asked.push(sessionIds);
+        answer = () => resolve({ moved: sessionIds, kept: [], size: 1024 });
+      }),
+    async () => many.filter((item) => !asked.slice(0, -1).flat().includes(item.sessionId)),
+  );
+  const first = render(<Page state={null} setState={() => {}} />);
+  await deleteAll();
+  expect((screen.getByRole('button', { name: 'Moving 0 of 12…' }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => answer());
+  expect(screen.getByRole('button', { name: 'Moving 5 of 12…' })).toBeTruthy();
+  expect(screen.getAllByTestId('storage-row')).toHaveLength(7);
+  first.unmount();
+  render(<Page state={null} setState={() => {}} />);
+  await act(async () => {});
+  expect(screen.getByRole('button', { name: 'Moving 5 of 12…' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect((screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => answer());
+  expect(asked.map((part) => part.length)).toEqual([5, 5]);
+  expect(screen.getByRole('status').textContent).toBe('Moved 10 Sessions (2.0 KB) to the Recycle Bin. You stopped the Delete, so 2 Sessions stayed.');
+  expect(screen.getAllByTestId('storage-row').map((item) => item.dataset.session)).toEqual(['s10', 's11']);
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+test('a Delete that breaks in the middle tells what moved and why it stopped, and both texts stay when the list is there again', async () => {
+  let parts = 0;
+  const Page = deletePage(async (sessionIds) => {
+    if (parts++ > 0) throw new Error('The connection broke. Try again.');
+    return { moved: sessionIds, kept: [], size: 1024 };
+  });
+  render(<Page state={null} setState={() => {}} />);
+  await deleteAll();
+  await act(async () => {});
+  await act(async () => {});
+  expect(screen.getByRole('alert').textContent).toBe('The Delete stopped: The connection broke. Try again.');
+  expect(screen.getByRole('status').textContent).toBe('Moved 5 Sessions (1.0 KB) to the Recycle Bin.');
+});
+
+test('the Project filter names its Project before the list is there and after its last Session is gone', async () => {
+  const Page = deletePage(async () => ({}), undefined, 'P:\\old-game');
+  render(<Page state={null} setState={() => {}} />);
+  expect(screen.getByRole('combobox', { name: 'Project' }).title).toBe('old-game');
+  await act(async () => {});
+  expect(screen.getByRole('combobox', { name: 'Project' }).title).toBe('old-game');
+  expect(screen.getByText('No Session matches the filters.')).toBeTruthy();
+});
+
+test('the result of a Delete names up to three Sessions with the same reason, and counts more of them', () => {
+  const kept = (count: number) => Array.from({ length: count }, (_, at) => ({ name: `Session ${at}`, reason: 'It is pinned' }));
+  expect(resultText({ moved: 1, bytes: 1024, kept: kept(2), rest: 0 }, ' of travel-laptop')).toBe('Moved 1 Session (1.0 KB) to the Recycle Bin of travel-laptop.\nKept Session 0, Session 1: It is pinned');
+  expect(resultText({ moved: 0, bytes: 0, kept: kept(40), rest: 0 })).toBe('Moved 0 Sessions (0 B) to the Recycle Bin.\nKept 40 Sessions: It is pinned');
 });
 
 test('each section of the Storage page shows a wait while its data loads, the Session list never shows its count before the list, and Delete shows the move to the Recycle Bin', async () => {
@@ -239,8 +412,8 @@ test('each section of the Storage page shows a wait while its data loads, the Se
   expect(screen.getByTestId('storage-count').textContent).toBe('');
   await act(async () => list([row('big', { size: 9000 })]));
   expect(screen.queryByRole('status')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete 1 Session' }));
   await act(async () => {});
   fireEvent.click(screen.getByRole('button', { name: 'Confirm the Delete' }));
   const busy = screen.getByRole('button', { name: 'Moving to the Recycle Bin…' }) as HTMLButtonElement;

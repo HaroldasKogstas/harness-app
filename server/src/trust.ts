@@ -6,7 +6,7 @@ import { projectOf } from './sessions/places.ts';
 
 export type FolderTrust = {
   needsAsk(folder: string, project: string): boolean;
-  trust(project: string): void;
+  trust(project: string, kept?: boolean): void;
   allowRules(folder: string): string[];
 };
 
@@ -41,22 +41,25 @@ export function openFolderTrust(options: { db: DatabaseSync; configFile: string;
   const select = options.db.prepare('SELECT project FROM trusted_projects WHERE project = ?');
   const upsert = options.db.prepare('INSERT INTO trusted_projects (project, trusted_at) VALUES (?, ?) ON CONFLICT (project) DO NOTHING');
   let claude = new Set<string>();
+  const forNow = new Set<string>();
+  const trusted = (project: string): boolean => forNow.has(keyOf(project)) || select.get(keyOf(project)) !== undefined;
   return {
     needsAsk(folder, project) {
       if (!settingsFiles.some((file) => fs.existsSync(path.join(folder, file)))) return false;
       claude = trustedByClaude(options.configFile, claude);
       if (claude.has(keyOf(folder)) || claude.has(keyOf(project))) return false;
-      return select.get(keyOf(project)) === undefined;
+      return !trusted(project);
     },
     allowRules(folder) {
       const rules = ruleFiles.flatMap((file) => allowRulesIn(path.join(folder, file)));
       const project = projectOf(folder);
-      if (rules.length === 0 || select.get(keyOf(project)) === undefined) return [];
+      if (rules.length === 0 || !trusted(project)) return [];
       claude = trustedByClaude(options.configFile, claude);
       return claude.has(keyOf(folder)) || claude.has(keyOf(project)) ? [] : [...new Set(rules)];
     },
-    trust(project) {
-      upsert.run(keyOf(project), (options.now ?? Date.now)());
+    trust(project, kept = true) {
+      if (kept) upsert.run(keyOf(project), (options.now ?? Date.now)());
+      else forNow.add(keyOf(project));
     },
   };
 }

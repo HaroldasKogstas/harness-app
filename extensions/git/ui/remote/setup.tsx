@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { GitUi } from '../Page.tsx';
 import { GitDialog } from '../dialog/GitDialog.tsx';
 import { waitTexts } from '../dialog/texts.ts';
-import { Field } from './field.tsx';
+import { Field, PlaceNote } from './field.tsx';
 import { GitHubRepoList } from '../github/Repos.tsx';
 
 export function nameFromUrl(url: string): string {
@@ -48,24 +48,30 @@ function TestConnection({ api, url, repo }: { api: GitUi; url: string; repo: str
 
 function FolderField({ api, label, value, onChange }: { api: GitUi; label: string; value: string; onChange(value: string): void }) {
   return (
-    <Field label={label}>
-      <input aria-label={label} className="field h-7 min-w-0 flex-1 font-mono text-[12px]" value={value} onChange={(event) => onChange(event.target.value)} />
-      <button
-        type="button"
-        className="btn btn-secondary h-7 flex-none px-3"
-        onClick={async () => {
-          const picked = await api.pickFolder(value);
-          if (picked !== null) onChange(picked);
-        }}
-      >
-        Browse…
-      </button>
-    </Field>
+    <>
+      <Field label={label}>
+        <input aria-label={label} className="field h-7 min-w-0 flex-1 font-mono text-sm" value={value} onChange={(event) => onChange(event.target.value)} />
+        {api.opensPaths() && (
+          <button
+            type="button"
+            className="btn btn-secondary h-7 flex-none px-3"
+            onClick={async () => {
+              const picked = await api.pickFolder(value);
+              if (picked !== null) onChange(picked);
+            }}
+          >
+            Browse…
+          </button>
+        )}
+      </Field>
+      <PlaceNote api={api} className="pl-[132px]" />
+    </>
   );
 }
 
 export function CloneDialog({ api, onClose, onOpened }: { api: GitUi; onClose(): void; onOpened(repo: string, name: string): void }) {
   const memory = api.useData('dialogMemory');
+  const phone = api.usePhone();
   const [url, setUrl] = useState('');
   const [parent, setParent] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
@@ -77,7 +83,8 @@ export function CloneDialog({ api, onClose, onOpened }: { api: GitUi; onClose():
   return (
     <GitDialog
       api={api}
-      repo={folderParent.trim() === '' ? 'clone' : folderParent.trim()}
+      repo={null}
+      folder={folderParent.trim()}
       title="Clone a repository"
       command={`git clone --progress -- ${url.trim() || '<url>'} ${target || '<folder>'}`}
       confirm="Clone"
@@ -92,7 +99,7 @@ export function CloneDialog({ api, onClose, onOpened }: { api: GitUi; onClose():
       onClose={onClose}
     >
       <Field label="URL">
-        <input autoFocus aria-label="URL" placeholder="https://github.com/owner/repository.git" className="field h-7 min-w-0 flex-1 font-mono text-[12px]" value={url} onChange={(event) => setUrl(event.target.value)} />
+        <input autoFocus aria-label="URL" placeholder="https://github.com/owner/name.git" className="field h-7 min-w-0 flex-1 font-mono text-sm" value={url} onChange={(event) => setUrl(event.target.value)} />
       </Field>
       <TestConnection api={api} url={url} repo={null} />
       <GitHubRepoList
@@ -105,9 +112,9 @@ export function CloneDialog({ api, onClose, onOpened }: { api: GitUi; onClose():
       />
       <FolderField api={api} label="Parent folder" value={folderParent} onChange={setParent} />
       <Field label="Name">
-        <input aria-label="Name" className="field h-7 min-w-0 flex-1 font-mono text-[12px]" value={folderName} onChange={(event) => setName(event.target.value)} />
+        <input aria-label="Name" className="field h-7 min-w-0 flex-1 font-mono text-sm" value={folderName} onChange={(event) => setName(event.target.value)} />
       </Field>
-      {opened === null && target !== '' && <p className="truncate text-[12px] text-faint">The repository goes to {target}. It opens as a Repo tab when the clone ends.</p>}
+      {opened === null && target !== '' && <p className="truncate text-sm text-faint">{`The repository goes to ${target}. It opens ${phone ? '' : 'as a Repo tab '}when the clone ends.`}</p>}
     </GitDialog>
   );
 }
@@ -118,7 +125,8 @@ export function InitDialog({ api, folder: asked, onClose, onOpened }: { api: Git
   return (
     <GitDialog
       api={api}
-      repo={target === '' ? 'init' : target}
+      repo={null}
+      folder={target}
       title="Initialize a repository"
       command="git init"
       confirm="Initialize"
@@ -131,7 +139,7 @@ export function InitDialog({ api, folder: asked, onClose, onOpened }: { api: Git
       onClose={onClose}
     >
       <FolderField api={api} label="Folder" value={folder} onChange={setFolder} />
-      <p className="text-[12px] text-faint">git makes a new repository in this folder. The page makes the folder when it is not there.</p>
+      <p className="text-sm text-faint">git makes a new repository in this folder. The page makes the folder when it is not there.</p>
     </GitDialog>
   );
 }
@@ -150,10 +158,10 @@ export function RemoteDialog({ api, repo, was, onClose }: { api: GitUi; repo: st
   return (
     <GitDialog api={api} repo={repo} title={was === null ? 'Add a remote' : `Edit the remote ${was.name}`} command={command} confirm={was === null ? 'Add' : 'Save'} off={off} onRun={() => api.call('remoteSave', { repo, name: cleanName, url: url.trim(), was: was?.name ?? null })} onClose={onClose}>
       <Field label="Name">
-        <input autoFocus aria-label="Name" className="field h-7 min-w-0 flex-1 font-mono text-[12px]" value={name} onChange={(event) => setName(event.target.value)} />
+        <input autoFocus aria-label="Name" className="field h-7 min-w-0 flex-1 font-mono text-sm" value={name} onChange={(event) => setName(event.target.value)} />
       </Field>
       <Field label="URL">
-        <input aria-label="URL" placeholder="https://github.com/owner/repository.git" className="field h-7 min-w-0 flex-1 font-mono text-[12px]" value={url} onChange={(event) => setUrl(event.target.value)} />
+        <input aria-label="URL" placeholder="https://github.com/owner/name.git" className="field h-7 min-w-0 flex-1 font-mono text-sm" value={url} onChange={(event) => setUrl(event.target.value)} />
       </Field>
       <TestConnection api={api} url={url} repo={repo} />
     </GitDialog>

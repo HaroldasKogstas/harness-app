@@ -1,7 +1,7 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import { sharesFor, type Shares } from '@harness/protocol/devices';
-import { openWindowPeers, type Channel, type Channels } from './channel.ts';
+import { openChannels, openWindowPeers, type Channel, type Channels, type ChannelsOptions } from './channel.ts';
 import type { RemoteSocket } from './gate.ts';
 
 const laptop = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -23,7 +23,7 @@ function setup(remote?: { viewer: string; via: string | null }, older = false, o
     error: () => null,
     release: () => void (released += 1),
   };
-  const channels: Channels = { open: (device, name, viewer) => (opened.push([device, name, viewer]), channel), closeAll: () => {} };
+  const channels: Channels = { open: (device, name, viewer) => (opened.push([device, name, viewer]), channel), window: () => Promise.reject(new Error('no window')), closeAll: () => {} };
   const socket = remote === undefined ? undefined : ({ windowId: '', via: remote.via, view: () => ({ viewer: remote.viewer }), homeName: () => 'desk-pc', shares: () => sharesFor('phone', {}, own) } as unknown as RemoteSocket);
   const peers = openWindowPeers({ channels, window: remote === undefined ? 'main' : `remote:${remote.viewer}:window`, remote: socket, nameOf: () => 'travel-laptop', older: () => older, sees: () => sees, send: (message) => void sent.push(message) });
   const send = (message: unknown) => peers.handle({ type: 'peer-send', device: laptop, message });
@@ -102,4 +102,40 @@ test('a command of a phone needs its own share here too, and a PC that the phone
   const blind = setup({ viewer: phone, via: null }, false, null, false);
   blind.send({ type: 'stop', sessionId: 's1' });
   expect([refusals(blind), blind.opened]).toEqual([['The other PC is off, or it does not share its Sessions with this Device.'], []]);
+});
+
+test('a command waits while the Device link of this PC starts, and a link that cannot start ends it with that reason', async () => {
+  let link: { state: string; error: string | null } = { state: 'starting', error: null };
+  const listeners = new Set<() => void>();
+  const asked: string[] = [];
+  const turn = (state: string, error: string | null = null): void => {
+    link = { state, error };
+    for (const listener of [...listeners]) listener();
+  };
+  const other = { deviceId: laptop, name: 'travel-laptop', kind: 'pc', publicKey: 'made-up', origin: 'https://travel-laptop.demo-net.ts.net' };
+  const devices = {
+    link: () => link,
+    subscribe: (listener: () => void) => (listeners.add(listener), () => listeners.delete(listener)),
+    trust: { get: () => other, trusted: () => other },
+    signer: () => ({ signedFetch: (_device: unknown, _method: string, route: string) => (asked.push(route), Promise.reject(new Error('made up'))) }),
+  } as unknown as ChannelsOptions['devices'];
+  const channels = openChannels({ devices });
+  const states: Array<[string, string | null]> = [];
+  const channel = channels.open(laptop, 'main', null);
+  channel.onState((state, error) => states.push([state, error]));
+  const command: ClientMessage = { type: 'session-rename', sessionId: 's1', name: 'New name' };
+  channel.send(command);
+  turn('starting');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect([states, asked]).toEqual([[], []]);
+  turn('on');
+  await vi.waitFor(() => expect(asked).toEqual(['/device/ticket']));
+  await vi.waitFor(() => expect(states).toHaveLength(1));
+  turn('starting');
+  channel.send(command);
+  turn('error', 'Tailscale does not run.');
+  expect(states.at(-1)).toEqual(['failed', 'Tailscale does not run.']);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect([states.length, asked.length]).toEqual([2, 1]);
+  channels.closeAll();
 });

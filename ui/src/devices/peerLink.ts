@@ -1,5 +1,5 @@
 import type { ExtensionLink } from '../extensions.tsx';
-import type { PeerData, PeerUpdate } from './peerData.ts';
+import { notShared, type PeerData, type PeerUpdate } from './peerData.ts';
 import { parsePeerKey } from './sidebar.ts';
 
 export type PeerLink = ExtensionLink & { reach(devices: readonly string[]): void };
@@ -12,7 +12,12 @@ const keptValues = 60;
 
 const noValue: PeerUpdate = { value: null };
 
-export function withPeerData(link: ExtensionLink, peers: Pick<PeerData, 'watch'>, waitMs = dashMs): PeerLink {
+function onOwnClock(update: PeerUpdate, ahead: number): PeerUpdate {
+  const value = update.value as { at?: unknown } | null | undefined;
+  return ahead === 0 || typeof value?.at !== 'number' ? update : { value: { ...value, at: value.at - ahead } };
+}
+
+export function withPeerData(link: ExtensionLink, peers: Pick<PeerData, 'watch'>, aheadOf: (device: string) => number, waitMs = dashMs): PeerLink {
   const entries = new Map<string, Entry>();
   const seen = new Map<string, PeerUpdate>();
   let reached: ReadonlySet<string> = new Set();
@@ -27,7 +32,8 @@ export function withPeerData(link: ExtensionLink, peers: Pick<PeerData, 'watch'>
 
   const start = (entry: Entry): void => {
     if (entry.stop !== null) return;
-    entry.stop = peers.watch(entry.device, entry.extension, entry.data, entry.sessionId, (update) => {
+    entry.stop = peers.watch(entry.device, entry.extension, entry.data, entry.sessionId, (given) => {
+      const update = onOwnClock(given, aheadOf(entry.device));
       if (update.error === undefined) {
         seen.delete(entry.name);
         seen.set(entry.name, update);
@@ -36,7 +42,10 @@ export function withPeerData(link: ExtensionLink, peers: Pick<PeerData, 'watch'>
           seen.delete(old);
         }
         tell(entry, update);
-      } else if (entry.update === undefined) tell(entry, noValue);
+      } else if (entry.update === undefined || notShared(update)) {
+        seen.delete(entry.name);
+        tell(entry, noValue);
+      }
     });
   };
 
@@ -47,9 +56,9 @@ export function withPeerData(link: ExtensionLink, peers: Pick<PeerData, 'watch'>
 
   return {
     ...link,
-    watch(extension, data, sessionId, listener) {
+    watch(extension, data, sessionId, listener, live) {
       const peer = sessionId === undefined ? null : parsePeerKey(sessionId);
-      if (sessionId === undefined || peer === null) return link.watch(extension, data, sessionId, listener);
+      if (sessionId === undefined || peer === null) return link.watch(extension, data, sessionId, listener, live);
       const name = nameOf(extension, data, sessionId);
       const known = entries.get(name);
       const entry: Entry = known ?? { name, device: peer.device, sessionId: peer.sessionId, extension, data, update: seen.get(name), listeners: new Set(), stop: null, timer: undefined };

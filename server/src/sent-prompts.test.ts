@@ -58,3 +58,15 @@ test('a Prompt is lost when the transcript has nothing of it: an older Prompt wi
   expect(reachedEngine(queued('enqueue', '2026-10-02T12:40:10.000Z', '<task-notification>\n<task-id>t1</task-id>'), { ...sent, text: '' })).toBe(false);
   expect(reachedEngine('{ cut "queue-operation" "enqueue"\n', sent)).toBe(false);
 });
+
+test('a Prompt that the user takes back is no longer the last sent one and has no text, and its uuid stays known', () => {
+  const sent = createSentPrompts(store.db);
+  sent.record('s1', 'u1', [{ kind: 'text', text: 'first' }]);
+  sent.record('s1', 'u2', [{ kind: 'text', text: 'second' }]);
+
+  sent.takenBack('s1', 'u2');
+
+  expect(sent.last('s1')?.uuid).toBe('u1');
+  expect(sent.parts('s1', 'u2')).toBeNull();
+  expect([...sent.of('s1')]).toEqual(['u1', 'u2']);
+});

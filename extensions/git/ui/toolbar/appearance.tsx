@@ -3,14 +3,14 @@ import type { SidebarToggle } from '../Toolbar.tsx';
 import { commandApplies, runRegistered } from '../commands.ts';
 import { setDetailsCollapsed, useDetailsCollapsed } from '../Details.tsx';
 import { defaultView, type View } from '../sidebar/menus.ts';
-import { ToolbarButton } from './button.tsx';
+import { noRepo, ToolbarButton } from './button.tsx';
 
 export function AppearanceButton(props: RegionProps & { sidebar: SidebarToggle }) {
   const { api, page, sidebar } = props;
   const repo = page.repo;
   const view = api.useData('view', repo);
   const side = api.useSetting('layout') === 'side-by-side';
-  const collapsed = useDetailsCollapsed();
+  const collapsed = useDetailsCollapsed(api);
   const compact = api.useSetting('compactBranchLabels');
   const order = api.useSetting('commitOrder');
   const logView: View['log'] = view?.log ?? { ...defaultView.log, order };
@@ -22,7 +22,7 @@ export function AppearanceButton(props: RegionProps & { sidebar: SidebarToggle }
     <ToolbarButton
       label="Appearance"
       icon="appearance"
-      {...(repo === null ? { off: 'Open a Repo first.' } : {})}
+      {...(repo === null ? { off: noRepo } : {})}
       onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         api.openMenu({
@@ -31,7 +31,7 @@ export function AppearanceButton(props: RegionProps & { sidebar: SidebarToggle }
           groups: [
             [
               { id: 'sidebar', label: 'Show Sidebar', checked: !sidebar.hidden, run: sidebar.toggle },
-              { id: 'details', label: 'Show Commit Details', checked: !collapsed, run: () => setDetailsCollapsed(!collapsed) },
+              { id: 'details', label: 'Show Commit Details', checked: !collapsed, run: () => setDetailsCollapsed(api, !collapsed) },
             ],
             [
               { id: 'layout-top', label: 'Details Below the Commit List', checked: !side, run: () => api.setSetting('layout', 'top-bottom') },

@@ -36,7 +36,7 @@ One code module, `server/src/git/runner.ts`, starts every git process of the Har
 | Same read twice | The calls during a read share one read after it, as `oneRunAtATime` does | Does not apply. Each operation runs once, in the order of the queue. |
 | Queue | 64 reads for one Repo. A background read gives way to a read that the user waits for. When the queue is full, the oldest background read fails with `busy`. | The queue of the worktree. The Activity log shows what each operation waits for. |
 | Time limit | By kind: 10 s for a config or rev-parse read, 30 s for status, refs, diff, and blob, 120 s for log, blame, and file history, 10 min for a search in diffs | 10 min for a local operation. A network operation has no limit, the Activity log says "No output for 5 minutes" after that time, and 6 hours end it. |
-| At the limit or a cancel | `taskkill /PID <pid> /T /F`: the whole process tree stops | The Session host stops the whole tree of the command |
+| At the limit or a cancel | Windows ends the Job of the read with all its processes, also with one that git starts in that moment (`server/src/process-tree.ts`) | The Session host stops the whole tree of the command |
 | Output | Kept in memory up to a limit by kind (4 MiB for a diff, 20 MiB for a blob). Over the limit, the read stops and the result says "cut". A log and a search give their output in parts. | Sent in parts to the Activity log. The record keeps the last 200 KB. |
 | An engine server restart | The read ends. The UI asks again. | The operation continues. The new engine server attaches to it and reads its result. |
 
@@ -60,6 +60,7 @@ One code module, `server/src/git/runner.ts`, starts every git process of the Har
   - A refresh starts 300 ms after the last event, and at most 2 s after the first one.
   - The next event-driven refresh starts no sooner than 2 s, or 4 times the duration of the last refresh, after that refresh ended. The largest gap is 60 s.
   - When 3 event-driven refreshes in a row give the same result as before, the gap doubles each time, up to 60 s. A new result or an action of the user sets the gap back.
+  - An event of a file that did not change a result before also sets the gap back. The pace remembers the files whose events gave the same result, and in a folder with 5 of them it takes each file as one of them. So a build that writes into an ignored folder makes the gap longer, and a commit, a stage, or a change of a source file in that time is still read after at most 2 s.
   - A refresh that the user asks for (F5, a click, the end of an own operation) starts at once, but it still waits for the one that runs.
   - Only a Repo that a visible Git page shows gets event-driven refreshes. The other open Repo tabs get one status read every 60 s (the `statusRefreshSeconds` setting) while a Git page shows. While no Git page shows, the page starts no git process at all.
   - A watch that fails closes. The 60 s read is the fallback, and the watch starts again after 30 s.

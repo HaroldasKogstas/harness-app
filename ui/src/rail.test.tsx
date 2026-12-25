@@ -40,17 +40,58 @@ test('the rail shows the Modules of its layout in that order, skips an unknown I
 
 test('a click on a title collapses or opens its Module, and Alt+click collapses all, or opens all when all are collapsed', () => {
   const open = renderRail();
-  fireEvent.click(screen.getByRole('button', { name: /Outputs/ }));
-  fireEvent.click(screen.getByRole('button', { name: /Environment/ }), { altKey: true });
+  fireEvent.click(screen.getByRole('button', { name: /^Outputs(?! menu)/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Environment(?! menu)/ }), { altKey: true });
   expect(open.onCollapsed.mock.calls).toEqual([[['rail.out']], [['rail.out', 'rail.env']]]);
   cleanup();
 
   const closed = renderRail(['rail.out', 'rail.env']);
   expect(screen.queryByText('plan.md')).toBeNull();
-  expect(screen.getByRole('button', { name: /Outputs/ }).getAttribute('aria-expanded')).toBe('false');
-  fireEvent.click(screen.getByRole('button', { name: /Environment/ }), { altKey: true });
-  fireEvent.click(screen.getByRole('button', { name: /Outputs/ }));
+  expect(screen.getByRole('button', { name: /^Outputs(?! menu)/ }).getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(screen.getByRole('button', { name: /^Environment(?! menu)/ }), { altKey: true });
+  fireEvent.click(screen.getByRole('button', { name: /^Outputs(?! menu)/ }));
   expect(closed.onCollapsed.mock.calls).toEqual([[[]], [['rail.env']]]);
+});
+
+test('a Module that a command asks for comes into view one time, also when it joins the layout later, a rail that opens again keeps its place, and on a phone the Module stands at the top', () => {
+  const went: unknown[] = [];
+  Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
+    went.push([this.getAttribute('aria-label'), options]);
+  };
+  const width = window.innerWidth;
+  const rail = (tree: RailNode, at: number) => <RailPlace extensions={extensions} tree={tree} sessionId="s1" collapsed={[]} onCollapsed={vi.fn()} focus={{ id: 'rail.env', at }} onTree={vi.fn()} />;
+  try {
+    const { rerender } = render(rail(col('rail.out', 'rail.other'), 10));
+    expect(went).toEqual([]);
+    rerender(rail(col('rail.out', 'rail.other', 'rail.env'), 10));
+    expect(went).toEqual([['Environment', { block: 'nearest' }]]);
+    cleanup();
+    render(rail(col('rail.out', 'rail.env'), 10));
+    expect(went).toHaveLength(1);
+    cleanup();
+    window.innerWidth = 400;
+    render(rail(col('rail.out', 'rail.env'), 20));
+    expect(went.slice(1)).toEqual([['Environment', { block: 'start' }]]);
+  } finally {
+    window.innerWidth = width;
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});
+
+test('the menu button of a head opens the menu of its Module, and a second press closes it', () => {
+  renderRail();
+  const button = screen.getByRole('button', { name: 'Outputs menu' });
+  const press = (): void => {
+    fireEvent.pointerDown(button);
+    fireEvent.mouseDown(button);
+    fireEvent.click(button);
+  };
+  press();
+  expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeTruthy();
+  press();
+  expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull();
+  press();
+  expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeTruthy();
 });
 
 test('a right-click on a Module opens its menu with Remove, and "Add module" at the end of the stack lists the removed Modules', () => {
@@ -139,7 +180,7 @@ const release = (at: { x: number; y: number }): void => {
   fireEvent.pointerUp(window, { pointerId: 1, clientX: at.x, clientY: at.y });
 };
 
-const title = (name: string): HTMLElement => within(screen.getByRole('region', { name })).getByRole('button', { name: new RegExp(name) });
+const title = (name: string): HTMLElement => within(screen.getByRole('region', { name })).getByRole('button', { name: new RegExp(`${name}(?! menu)`) });
 
 const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 

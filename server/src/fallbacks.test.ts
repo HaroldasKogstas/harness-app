@@ -83,7 +83,7 @@ describe('the Terminal fallback', () => {
   }
 
   test('Move to terminal is off while the Session is busy or open elsewhere, and says why', () => {
-    expect(setup({ hold: 'turn' }).fallbacks.offReason('s1')).toBe('A turn runs.');
+    expect(setup({ hold: 'turn' }).fallbacks.offReason('s1')).toBe('A Turn runs.');
     expect(setup({ hold: 'task' }).fallbacks.offReason('s1')).toBe('A background task runs.');
     expect(setup({ waiting: true }).fallbacks.offReason('s1')).toBe('The Session waits for you.');
     expect(setup({ elsewhere: true }).fallbacks.offReason('s1')).toBe('Another program has this Session open.');

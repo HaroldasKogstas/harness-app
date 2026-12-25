@@ -25,6 +25,18 @@ test('the view menu takes the focus, Esc closes it, and its button closes it too
   expect(screen.queryByRole('dialog', { name: 'View menu' })).toBeNull();
 });
 
+test('the arrow next to the Session sort turns the order around and names it', () => {
+  const changes: unknown[] = [];
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <ViewMenu settings={{ ...pageSettings(defaultSettings), sessionSort: { by: 'length', direction: 'desc' } }} change={(...all) => changes.push(all)} devices />
+    </KeyMap>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'View menu' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Session sort direction: Longest first' }));
+  expect(changes).toEqual([['sessionSort', { by: 'length', direction: 'asc' }]]);
+});
+
 test('the Device entries of the view menu show only while they can work, and a stored Device choice stays', () => {
   const entries = (settings: PageSettings, devices: boolean): string[] => {
     render(
@@ -33,7 +45,7 @@ test('the Device entries of the view menu show only while they can work, and a s
       </KeyMap>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'View menu' }));
-    const found = [screen.queryByRole('switch', { name: 'Device flair' }) === null ? '' : 'flair', screen.queryByRole('combobox', { name: 'Sessions of' }) === null ? '' : 'sessions of'];
+    const found = [screen.queryByRole('switch', { name: 'Device' }) === null ? '' : 'flair', screen.queryByRole('combobox', { name: 'Sessions of' }) === null ? '' : 'sessions of'];
     for (const select of ['Grouping', 'Session sort']) {
       fireEvent.click(screen.getByRole('combobox', { name: select }));
       found.push(...within(screen.getByRole('listbox', { name: select })).getAllByRole('option').map((option) => `${select}: ${option.textContent ?? ''}`).filter((text) => text.includes('Device')));

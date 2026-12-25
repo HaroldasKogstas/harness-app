@@ -101,6 +101,16 @@ test('the keep rules keep a build whose UI the engine server shows, which runnin
   expect(folders(path.join(dataDir, 'builds'))).toEqual(['1', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', 'current.json', 'running.json']);
 });
 
+test('the keep rules keep the build whose Admin helper runs, which admin.json names', () => {
+  for (let number = 1; number <= 12; number++) writeBuild(number);
+  writeCurrentJson(12, 12);
+  fs.writeFileSync(path.join(dataDir, 'admin.json'), JSON.stringify({ build: 2 }));
+
+  applyKeepRules(dataDir);
+
+  expect(folders(path.join(dataDir, 'builds'))).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', 'current.json']);
+});
+
 function writeCopy(file: string, from?: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   if (from === undefined) fs.writeFileSync(file, 'copy');
@@ -296,7 +306,7 @@ test('a failed swap keeps the old window folder and the stage', async () => {
   expect(fs.existsSync(path.join(windowStage(dataDir, 2), 'Harness.exe'))).toBe(true);
 });
 
-const applied = (build: number, ok = true): ApplyResult => ({ build, ok, running: ok ? build : 1, parts: ['server'], error: ok ? null : 'The engine server did not answer in time.', log: ok ? '' : 'tail', time: '2026-11-01T10:00:00.000Z' });
+const applied = (build: number, ok = true): ApplyResult => ({ build, ok, running: ok ? build : 1, parts: ['server'], error: ok ? null : 'The new build did not answer in time.', log: ok ? '' : 'tail', time: '2026-11-01T10:00:00.000Z' });
 
 test('a window app install retries a move of the new app that Windows refuses for a moment, and keeps the old app when the move stays refused', () => {
   const build = writeBuild(2);
@@ -366,4 +376,14 @@ test('current.json is written again when Windows refuses the rename for a moment
   }
   expect(refused).toBe(3);
   expect(readCurrent(dataDir)).toEqual({ current: 5, lastGood: 4 });
+});
+
+test('a broken current.json, as after a power cut, does not lock you out: the build of the last apply runs, else the newest build', () => {
+  for (const number of [4, 5, 6]) writeBuild(number);
+  fs.writeFileSync(path.join(dataDir, 'builds', 'current.json'), Buffer.alloc(30));
+  expect(readCurrent(dataDir)).toEqual({ current: 6, lastGood: 5 });
+  appendApply(dataDir, { build: 6, ok: false, running: 5, parts: ['ui'], error: 'made-up', log: '', time: '2026-10-31T20:00:00.000Z' });
+  expect(readCurrent(dataDir)).toEqual({ current: 5, lastGood: 4 });
+  for (const number of [4, 5, 6]) fs.rmSync(path.join(dataDir, 'builds', String(number)), { recursive: true });
+  expect(() => readCurrent(dataDir)).toThrow('current.json');
 });

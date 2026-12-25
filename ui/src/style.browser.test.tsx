@@ -84,21 +84,21 @@ test('shows the window background with the dot grid of 22 px', () => {
   expect(background.backgroundSize).toBe('22px 22px');
 });
 
-test('writes UI text in Segoe UI at 13.5 px', () => {
+test('writes UI text in Segoe UI at 14 px', () => {
   const text = getComputedStyle(document.body);
 
   expect(text.fontFamily).toBe('"Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif');
-  expect(text.fontSize).toBe('13.5px');
-  expect(text.lineHeight).toBe('20.25px');
-  expect(text.letterSpacing).toBe('-0.135px');
+  expect(text.fontSize).toBe('14px');
+  expect(text.lineHeight).toBe('21px');
+  expect(text.letterSpacing).toBe('-0.14px');
   expect(text.color).toBe('rgb(235, 235, 232)');
 });
 
 test.each([
   ['font-mono', { fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace' }],
-  ['type-module-title', { fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace', fontWeight: '600', fontSize: '10.5px', letterSpacing: '0.735px', textTransform: 'uppercase' }],
-  ['type-status-label', { fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace', fontWeight: '600', fontSize: '9.5px', lineHeight: '12px', letterSpacing: '0.76px', textTransform: 'uppercase', color: 'rgb(109, 109, 104)' }],
-  ['type-status-value', { fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace', fontWeight: '500', fontSize: '12.5px', lineHeight: '16px' }],
+  ['type-module-title', { fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace', fontWeight: '600', fontSize: '11px', letterSpacing: '0.77px', textTransform: 'uppercase' }],
+  ['type-status-label', { fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace', fontWeight: '600', fontSize: '10px', lineHeight: '12px', letterSpacing: '0.8px', textTransform: 'uppercase', color: 'rgb(109, 109, 104)' }],
+  ['type-status-value', { fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace', fontWeight: '500', fontSize: '13px', lineHeight: '16px' }],
   ['type-prose', { fontFamily: '"Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif', fontSize: '14px' }],
 ])('writes %s in its H12 type', (className, expected) => {
   expect(styleOf(className)).toMatchObject(expected);
@@ -112,8 +112,8 @@ test.each([
   ['btn btn-primary', { backgroundImage: gradient, color: 'rgb(29, 19, 12)', fontWeight: '650', borderRadius: '3px', boxShadow: 'rgba(245, 115, 59, 0.46) 0px 0px 18px -6px' }],
   ['btn btn-secondary', { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'rgb(44, 44, 44)', borderRadius: '3px', opacity: '1' }],
   ['btn btn-plain', { color: 'rgb(163, 163, 158)', borderRadius: '3px' }],
-  ['chip', { height: '28px', paddingLeft: '10px', paddingRight: '10px', borderTopWidth: '1px', borderTopColor: 'rgb(44, 44, 44)', borderRadius: '3px', fontSize: '12.5px', color: 'rgb(163, 163, 158)' }],
-  ['key-hint', { fontFamily: mono, fontWeight: '500', fontSize: '10.5px', padding: '3px 5px', borderTopWidth: '1px', borderTopColor: 'rgb(44, 44, 44)', borderRadius: '2px', color: 'rgb(109, 109, 104)' }],
+  ['chip', { height: '28px', paddingLeft: '10px', paddingRight: '10px', borderTopWidth: '1px', borderTopColor: 'rgb(44, 44, 44)', borderRadius: '3px', fontSize: '13px', color: 'rgb(163, 163, 158)' }],
+  ['key-hint', { fontFamily: mono, fontWeight: '500', fontSize: '11px', padding: '3px 5px', borderTopWidth: '1px', borderTopColor: 'rgb(44, 44, 44)', borderRadius: '2px', color: 'rgb(109, 109, 104)' }],
   ['count', { height: '16px', minWidth: '16px', backgroundImage: gradient, fontFamily: mono, fontWeight: '700', fontSize: '10px', color: 'rgb(29, 19, 12)', boxShadow: 'rgba(245, 115, 59, 0.33) 0px 0px 10px 0px' }],
   [
     'edge',

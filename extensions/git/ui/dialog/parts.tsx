@@ -1,10 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { GitOperationView, SettingName, SettingValue } from '@harness/extension-api';
 import type { shared } from '../../shared.ts';
+import { SessionsHere } from '../confirm.tsx';
+import { markFailureShown } from '../failures.ts';
 import type { GitUi } from '../Page.tsx';
 import { writeSetting } from '../Settings.tsx';
-import { failureHint, waitTexts } from './texts.ts';
+import { failureHint, inTheWay, waitTexts } from './texts.ts';
 import { useKnownInfo, useKnownRefs } from '../branch/state.ts';
+import { RefPick, type RefComboProps } from '../phone/RefPick.tsx';
 
 type Name = SettingName<typeof shared>;
 type Value<N extends Name> = SettingValue<typeof shared, N>;
@@ -38,7 +41,7 @@ export const sameFolder = (folder: string, repo: string): boolean => folder.repl
 
 export function CommandLine({ command }: { command: string }) {
   return (
-    <code data-testid="git-command" title={command} className="block truncate rounded-[3px] bg-well px-2 py-1 font-mono text-[11px] text-muted">
+    <code data-testid="git-command" title={command} className="block truncate rounded-[3px] bg-well px-2 py-1 font-mono text-xs text-muted">
       $ {command}
     </code>
   );
@@ -50,47 +53,15 @@ const shownRefs = 300;
 
 export function BranchPicker({ api, repo, label, value, onChange, kinds = ['local', 'remote'], exclude = [] }: { api: GitUi; repo: string; label: string; value: string | null; onChange(name: string): void; kinds?: readonly RefKind[]; exclude?: readonly string[] }) {
   const refs = useKnownRefs(api, repo);
-  const [filter, setFilter] = useState('');
-  const list = useRef<HTMLUListElement>(null);
-  const names = useMemo(() => {
-    if (refs == null) return [];
-    const all = [
-      ...(kinds.includes('local') ? refs.branches.map((branch) => branch.name) : []),
-      ...(kinds.includes('remote') ? refs.remotes.flatMap((remote) => remote.branches.map((branch) => (branch.name.startsWith(`${remote.name}/`) ? branch.name : `${remote.name}/${branch.name}`))) : []),
-      ...(kinds.includes('tag') ? refs.tags.map((tag) => tag.name) : []),
-    ];
-    const needle = filter.trim().toLowerCase();
-    return all.filter((name) => !exclude.includes(name) && name.toLowerCase().includes(needle));
-  }, [refs, kinds, exclude, filter]);
-  const move = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
-    const index = value === null ? -1 : names.indexOf(value);
-    const target = names[Math.max(0, Math.min(names.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))];
-    if (target === undefined) return;
-    onChange(target);
-    list.current?.querySelector(`[data-ref="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' });
-  };
+  const names = [
+    ...(kinds.includes('local') ? (refs?.branches ?? []).map((branch) => branch.name) : []),
+    ...(kinds.includes('remote') ? (refs?.remotes ?? []).flatMap((remote) => remote.branches.map((branch) => (branch.name.startsWith(`${remote.name}/`) ? branch.name : `${remote.name}/${branch.name}`))) : []),
+    ...(kinds.includes('tag') ? (refs?.tags ?? []).map((tag) => tag.name) : []),
+  ].filter((name) => !exclude.includes(name));
   return (
     <div className="flex flex-col gap-1">
       <span className="text-muted">{label}</span>
-      <input aria-label={`Filter: ${label}`} className="field h-7" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} onKeyDown={move} />
-      <ul ref={list} role="listbox" aria-label={label} className="h-44 overflow-y-auto rounded-[3px] border border-line">
-        {names.slice(0, shownRefs).map((name) => (
-          <li
-            key={name}
-            role="option"
-            data-ref={name}
-            aria-selected={name === value}
-            onClick={() => onChange(name)}
-            className={`cursor-default truncate px-2 py-0.5 font-mono text-[12px] ${name === value ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
-          >
-            {name}
-          </li>
-        ))}
-        {names.length > shownRefs && <li className="px-2 py-0.5 text-faint">and {names.length - shownRefs} more. Type to filter.</li>}
-        {refs != null && names.length === 0 && <li className="px-2 py-0.5 text-faint">No match</li>}
-      </ul>
+      <RefCombo api={api} label={label} value={value ?? ''} options={names.map((name) => ({ value: name, label: name }))} onChange={onChange} placeholder="Pick a branch" />
     </div>
   );
 }
@@ -105,7 +76,9 @@ export function refMatches(options: readonly RefOption[], typed: string | null):
   return [...hits.filter(starts), ...hits.filter((option) => !starts(option))];
 }
 
-export function RefCombo({ api, id, label, value, options, onChange, free = false, disabled = false, placeholder, className = '' }: { api: GitUi; id?: string; label: string; value: string; options: readonly RefOption[]; onChange(value: string): void; free?: boolean; disabled?: boolean; placeholder?: string; className?: string }) {
+export const RefCombo = (props: RefComboProps) => (props.api.usePhone() ? <RefPick {...props} /> : <WindowRefCombo {...props} />);
+
+function WindowRefCombo({ api, id, label, value, options, onChange, free = false, disabled = false, placeholder, className = '' }: RefComboProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -155,7 +128,7 @@ export function RefCombo({ api, id, label, value, options, onChange, free = fals
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
-        className="field h-7 min-w-0 flex-1 pr-7 font-mono text-[12px]"
+        className={`field h-7 min-w-0 flex-1 pr-7 text-ellipsis ${text === '' || (!free && value === '' && typed === null) ? '' : 'font-mono text-sm'}`}
         value={text}
         placeholder={placeholder ?? 'Type to filter'}
         disabled={disabled}
@@ -168,6 +141,7 @@ export function RefCombo({ api, id, label, value, options, onChange, free = fals
           if (free) onChange(event.target.value);
         }}
         onFocus={(event) => !free && event.target.select()}
+        onClick={() => !free && !open && show()}
         onKeyDown={key}
       />
       <button type="button" tabIndex={-1} aria-label={`The list: ${label}`} disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => (open ? close() : (field.current?.focus(), show()))} className="absolute inset-y-0 right-0 grid w-7 place-items-center text-faint hover:text-text">
@@ -188,7 +162,7 @@ export function RefCombo({ api, id, label, value, options, onChange, free = fals
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseMove={() => index !== active && setActive(index)}
                 onClick={() => pick(option)}
-                className="option font-mono text-[12px]"
+                className={`option ${option.value === '' ? '' : 'font-mono text-sm'}`}
               >
                 <span className="min-w-0 truncate">{option.label}</span>
               </div>
@@ -202,6 +176,27 @@ export function RefCombo({ api, id, label, value, options, onChange, free = fals
   );
 }
 
+export const endAtConflict = async (run: Promise<{ operation: GitOperationView }>): Promise<{ operation: GitOperationView } | null> => {
+  const answer = await run;
+  return answer.operation.failure === 'conflict' ? null : answer;
+};
+
+export const stashHelp =
+  (label: string, on: boolean, turnOn: () => void) =>
+  (failed: GitOperationView, again: () => void): ReactNode =>
+    on || !inTheWay(failed) ? null : (
+      <button
+        type="button"
+        className="btn btn-secondary h-7 flex-none"
+        onClick={() => {
+          turnOn();
+          again();
+        }}
+      >
+        {label}
+      </button>
+    );
+
 export type ChangesChoice = 'keep' | 'stash' | 'discard';
 
 const changesLabels: ReadonlyArray<[ChangesChoice, string]> = [
@@ -214,7 +209,7 @@ export function ChangesChoicePicker({ api, repo, value, onChange, choices = ['ke
   const counts = useKnownInfo(api, repo)?.counts;
   if (counts === undefined || counts === null || counts.staged + counts.unstaged + counts.conflicted === 0) return null;
   return (
-    <fieldset className="flex flex-col gap-1">
+    <fieldset className="flex flex-col gap-1.5">
       <legend className="pb-1 text-muted">Uncommitted changes</legend>
       {changesLabels
         .filter(([choice]) => choices.includes(choice))
@@ -276,18 +271,10 @@ export function SessionNote({ api, repo }: { api: GitUi; repo: string }) {
       live = false;
     };
   }, [api, repo]);
-  return (
-    <>
-      {names.map((name) => (
-        <p key={name} className="text-acc2">
-          A Session runs in this folder: {name}
-        </p>
-      ))}
-    </>
-  );
+  return <SessionsHere names={names} />;
 }
 
-export function RepoChangedNote({ api, repo }: { api: GitUi; repo: string }) {
+export function RepoChangedNote({ api, repo }: { api: GitUi; repo: string | null }) {
   const head = api.useData('repo', repo)?.head.sha;
   const first = useRef<string | null | undefined>(undefined);
   if (first.current === undefined && head !== undefined) first.current = head;
@@ -295,26 +282,11 @@ export function RepoChangedNote({ api, repo }: { api: GitUi; repo: string }) {
   return <p className="text-acc2">The Repo changed. Check the values.</p>;
 }
 
-export function OperationProgress({ api, repo, since }: { api: GitUi; repo: string; since: number }) {
-  const folder = api.useData('repo', repo)?.path ?? repo;
-  const view = api.useData('operations')?.find((item) => item.startedAt >= since - 1000 && (sameFolder(item.folder, folder) || sameFolder(item.folder, repo)));
-  if (view === undefined || view.endedAt !== null) return <api.Wait text={waitTexts.running('Starting')} />;
-  const text = view.state === 'waiting' ? waitTexts.waitsFor(view.waitsFor ?? 'another operation') : view.progress === null ? waitTexts.running(view.title) : `${view.title}: ${view.progress.phase}${view.progress.percent === null ? '' : ` ${view.progress.percent}%`}`;
-  return (
-    <div className="flex items-center gap-2">
-      <api.Wait text={text} delay={0} className="flex-1" />
-      <button type="button" className="btn btn-secondary" onClick={() => void api.call('cancelOperation', { id: view.id })}>
-        Cancel
-      </button>
-    </div>
-  );
+export function useRunning(api: GitUi, repo: string | null, since: number | null, folder = repo ?? ''): GitOperationView | null {
+  const path = api.useData('repo', repo)?.path ?? folder;
+  const view = api.useData('operations')?.find((item) => since !== null && item.startedAt >= since - 1000 && (sameFolder(item.folder, path) || sameFolder(item.folder, folder)));
+  return view === undefined || view.endedAt !== null ? null : view;
 }
-
-const shownFailures = new Set<string>();
-
-export const failureShown = (id: string): boolean => shownFailures.has(id);
-
-export const markFailureShown = (id: string): void => void shownFailures.add(id);
 
 const shownOutput = 20_000;
 
@@ -327,20 +299,23 @@ export function OutputText({ output, className = 'max-h-48' }: { output: string;
   }, [shown]);
   if (shown === '') return null;
   return (
-    <pre ref={box} data-testid="git-failure-output" className={`overflow-auto rounded-[3px] bg-well p-2 font-mono text-[11px] break-words whitespace-pre-wrap text-muted select-text ${className}`}>
+    <pre ref={box} data-testid="git-failure-output" className={`overflow-auto rounded-[3px] bg-well p-2 font-mono text-xs break-words whitespace-pre-wrap text-muted select-text ${className}`}>
       {shown}
     </pre>
   );
 }
 
-export function OperationFailure({ view }: { view: GitOperationView }) {
+export function OperationFailure({ view, children }: { view: GitOperationView; children?: ReactNode }) {
   const text = view.state === 'canceled' ? 'The operation was canceled.' : failureHint(view) || 'git failed.';
   useEffect(() => {
-    shownFailures.add(view.id);
+    markFailureShown(view.id);
   }, [view.id]);
   return (
     <div role="alert" className="flex flex-col gap-1">
-      <p className="text-red">{text}</p>
+      <div className="flex items-center gap-3">
+        <p className="min-w-0 flex-1 text-red">{text}</p>
+        {children}
+      </div>
       <OutputText output={view.output} />
     </div>
   );

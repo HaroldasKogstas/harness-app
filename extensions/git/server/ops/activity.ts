@@ -23,8 +23,8 @@ export function createActivity(git: GitServer): ActivityPart {
   return {
     data: {},
     actions: {
-      removeLock: async ({ repo }) => {
-        const result = await git.api.core.repoLocks.remove(folderOf(repo));
+      removeLock: async ({ repo, sure }) => {
+        const result = await git.api.core.repoLocks.remove(folderOf(repo), sure === true);
         if (result.error === null) await Promise.resolve(git.refresh.actions.refresh({ repo })).catch(() => null);
         return result;
       },

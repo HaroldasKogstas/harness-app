@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
-import { compareText, defineServer, type LinesEvent, type ListedSession, type SessionState } from '@harness/extension-api';
-import { applyEvent, buildTrack, describe, isLive, viewOf, type Look, type Meta, type SessionTrack } from './tracker.ts';
+import { compareText, defineServer, linesAfter, type LinesEvent, type ListedSession, type SessionState } from '@harness/extension-api';
+import { applyEvent, buildTrack, describe, isLive, viewOf, workedAt, type Look, type Meta, type SessionTrack } from './tracker.ts';
 import { modelName, shared, type Blip } from './shared.ts';
 
 const pause = 300;
@@ -8,7 +8,7 @@ const radarPause = 1000;
 const closedAfter = 30_000;
 const radarSpan = 2 * 60 * 60_000;
 
-type Kept = { ready: Promise<SessionTrack>; track: SessionTrack | null; waiting: LinesEvent[] };
+type Kept = { ready: Promise<SessionTrack>; track: SessionTrack | null; waiting: LinesEvent[]; after(event: LinesEvent): LinesEvent };
 
 const nameOf = (listed: ListedSession): string => listed.name ?? listed.sessionId.slice(0, 8);
 
@@ -33,6 +33,8 @@ export default defineServer(shared, (api) => {
   const tracks = new Map<string, Kept>();
   const keys = new Map<string, number | null>();
   const dirty = new Set<string>();
+  const lively = new Set<string>();
+  let counted = false;
   let everything = false;
   let open = false;
   let askedAt: number | null = null;
@@ -89,7 +91,7 @@ export default defineServer(shared, (api) => {
 
   const liveSessions = (): ListedSession[] => {
     const running = processes();
-    const ids = new Set([...running, ...Object.keys(core.states.all())]);
+    const ids = new Set([...running, ...(counted ? lively : Object.keys(core.states.all()))]);
     return [...ids]
       .filter((id) => isLive(core.states.state(id), running.has(id)))
       .flatMap((id) => core.sessions.get(id) ?? [])
@@ -99,12 +101,12 @@ export default defineServer(shared, (api) => {
   const load = (listed: ListedSession): Kept => {
     const known = tracks.get(listed.sessionId);
     if (known !== undefined) return known;
-    const kept = { track: null, waiting: [] } as Omit<Kept, 'ready'> as Kept;
+    const kept = { track: null, waiting: [] } as unknown as Kept;
     kept.ready = core.transcripts.readSession(listed.file).then(
       (model) => {
         const track = buildTrack(listed.sessionId, model);
-        const seen = new Set([...model.lines, ...model.subagents.flatMap((sub) => sub.lines)].map((line) => line.uuid));
-        for (const event of kept.waiting) applyEvent(track, { ...event, lines: event.lines.filter((line) => !seen.has(line.uuid)) });
+        kept.after = linesAfter(model);
+        for (const event of kept.waiting) applyEvent(track, kept.after(event));
         kept.waiting = [];
         kept.track = track;
         return track;
@@ -130,7 +132,7 @@ export default defineServer(shared, (api) => {
     else {
       const agentId = event.file.agentId;
       const fresh = event.file.kind === 'subagent' && agentId !== undefined && kept.track.agents.get(agentId)?.described !== true;
-      applyEvent(kept.track, event);
+      applyEvent(kept.track, kept.after(event));
       if (fresh) {
         const track = kept.track;
         void metaOf(event.file.path).then((meta) => {
@@ -141,7 +143,16 @@ export default defineServer(shared, (api) => {
     }
     soon(id);
   });
+  const note = (sessionId: string, state: SessionState): void => void (isLive(state, false) ? lively.add(sessionId) : lively.delete(sessionId));
+  core.states.ready?.then(
+    () => {
+      for (const [sessionId, state] of Object.entries(core.states.all())) note(sessionId, state);
+      counted = true;
+    },
+    () => {},
+  );
   core.states.subscribe((event) => {
+    if (event.type === 'session-state') note(event.sessionId, event.state);
     soon(event.sessionId);
     radarSoon();
   });
@@ -190,8 +201,7 @@ export default defineServer(shared, (api) => {
           const state = core.states.state(listed.sessionId);
           const recent = (listed.lastActivity ?? 0) > now - radarSpan;
           if (!recent && !isLive(state, running.has(listed.sessionId))) continue;
-          const kind = blipState(state);
-          blips.push({ sessionId: listed.sessionId, name: nameOf(listed), state: kind, since: kind === 'running' ? 0 : (state.turnEnd ?? listed.lastActivity ?? now) });
+          blips.push({ sessionId: listed.sessionId, name: nameOf(listed), state: blipState(state), since: workedAt(state, listed.lastActivity, now) });
         }
         return { blips };
       },

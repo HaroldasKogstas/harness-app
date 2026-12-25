@@ -1,5 +1,6 @@
 import type { GitServer } from '../../server.ts';
 import type { GitPart } from '../../shared.ts';
+import { nothingDeleted } from './restore.ts';
 
 export type StashPart = GitPart<never, 'stashSave' | 'stashApply' | 'stashDrop' | 'stashRename'>;
 
@@ -96,7 +97,11 @@ export function createStash(git: GitServer): StashPart {
         if (first.operation.state === 'done' || !/Try without --index/i.test(first.operation.output)) return first;
         return run(repo, title, steps(false));
       },
-      stashDrop: async ({ repo, shas }) => run(repo, shas.length === 1 ? 'Delete stash' : 'Delete stashes', dropSteps(await list(repo), shas)),
+      stashDrop: async ({ repo, shas }) => {
+        const entries = await list(repo);
+        const { operation } = await run(repo, shas.length === 1 ? 'Delete stash' : 'Delete stashes', dropSteps(entries, shas));
+        return { operation, deleted: { ...nothingDeleted, stashes: entries.filter(({ sha }) => shas.includes(sha)) } };
+      },
       stashRename: async ({ repo, sha, message }) => {
         const text = message.trim();
         if (text === '') throw new Error('The message is empty.');

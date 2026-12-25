@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { commandApplies, registerCommand, runRegistered, s3Commands, s4Commands } from './commands.ts';
+import { commandApplies, registerCommand, runRegistered, s1Commands, s2Commands, s3Commands, s4Commands } from './commands.ts';
 import { showCommit } from './CommitList.tsx';
+import { launchScore } from './launch-rank.ts';
 import { folderName, messageOf, openRepoAt } from './OpenPage.tsx';
 import type { RegionProps } from './Page.tsx';
 import { showRepoTab } from './RepoTabs.tsx';
@@ -14,6 +15,7 @@ type Item = { id: string; kind: string; label: string; detail: string; run(): Pr
 export type QuickLaunchMode = 'all' | 'branches';
 
 const shownMost = 60;
+const alsoListed = new Set(['stash-save', 'explorer', 'console', 'refresh', 'git-settings']);
 const notListed = new Set(['quick-checkout', 'paste-patch', 'commit-push', 'rebase-pick', 'rebase-reword', 'rebase-edit', 'rebase-squash', 'rebase-fixup', 'rebase-drop', 'rebase-move-up', 'rebase-move-down', 'go-to-line']);
 
 let shown: QuickLaunchMode | null = null;
@@ -34,34 +36,6 @@ function firstOfEachKind(items: readonly Item[]): Item[] {
     counts.set(item.kind, count);
     return count <= ofEachKind;
   });
-}
-
-export function fuzzyScore(query: string, text: string): number | null {
-  const needle = query.toLowerCase().replace(/\s+/g, '');
-  if (needle === '') return 0;
-  const hay = text.toLowerCase();
-  const at = hay.indexOf(needle);
-  if (at >= 0) return 1000 - at + (at === 0 || /[\\/ _.:-]/.test(hay[at - 1] ?? '') ? 200 : 0);
-  let score = 0;
-  let from = 0;
-  let last = -2;
-  for (const char of needle) {
-    const found = hay.indexOf(char, from);
-    if (found < 0) return null;
-    score += found === last + 1 ? 8 : 1;
-    if (found === 0 || /[\\/ _.:-]/.test(hay[found - 1] ?? '')) score += 6;
-    last = found;
-    from = found + 1;
-  }
-  return score - hay.length / 100;
-}
-
-function itemScore(query: string, item: Item): number | null {
-  const label = fuzzyScore(query, item.label);
-  if (label !== null) return label + 2000;
-  const needle = query.trim().toLowerCase();
-  const at = item.detail.toLowerCase().indexOf(needle);
-  return at < 0 ? null : 500 - at;
 }
 
 export function QuickLaunch(region: RegionProps) {
@@ -102,13 +76,13 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
     [before],
   );
   const view = page.view === 'open' ? 'commits' : page.view;
-  const short = (sha: string): string => sha.slice(0, 8);
+  const short = (sha: string): string => sha.slice(0, 7);
   const show = (sha: string) => () => {
     showCommit(region, sha);
     return null;
   };
 
-  const commands = [...s3Commands, ...s4Commands]
+  const commands = [...s3Commands, ...s4Commands, ...[...s1Commands, ...s2Commands].filter((command) => alsoListed.has(command.name))]
     .filter((command) => !notListed.has(command.name) && commandApplies(command.name))
     .map(
       (command): Item => ({
@@ -164,10 +138,10 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
         },
       }),
     ),
+    ...commands,
     ...branchItems,
     ...(refs?.tags ?? []).map((tag): Item => ({ id: `tag:${tag.name}`, kind: 'Tag', label: tag.name, detail: short(tag.sha), run: show(tag.sha) })),
     ...(refs?.stashes ?? []).map((stash): Item => ({ id: `stash:${stash.index}`, kind: 'Stash', label: stash.message, detail: `stash@{${stash.index}}`, run: show(stash.sha) })),
-    ...commands,
     ...quickLaunchCommands(region).map(
       (command): Item => ({
         id: `custom:${command.id}`,
@@ -187,7 +161,7 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
     query.trim() === ''
       ? (mode === 'branches' ? items : firstOfEachKind(items)).slice(0, shownMost)
       : items
-          .map((item) => ({ item, score: itemScore(query, item) }))
+          .map((item) => ({ item, score: launchScore(query, item) }))
           .filter((entry): entry is { item: Item; score: number } => entry.score !== null)
           .sort((one, two) => two.score - one.score)
           .slice(0, shownMost)
@@ -222,7 +196,7 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
   }
 
   return (
-    <div ref={box} role="dialog" aria-label="Quick Launch" className="absolute top-14 left-1/2 z-40 flex max-h-[min(480px,70%)] w-[min(600px,90%)] -translate-x-1/2 flex-col rounded-[3px] border border-line2 bg-raised shadow-[var(--shadow-find)]">
+    <div ref={box} role="dialog" data-quick-launch="" aria-label="Quick Launch" className="absolute top-14 left-1/2 z-40 flex max-h-[min(480px,70%)] w-[min(600px,90%)] -translate-x-1/2 flex-col rounded-[3px] border border-line2 bg-raised shadow-[var(--shadow-find)]">
       <input
         autoFocus
         aria-label={mode === 'branches' ? 'Quick checkout: a branch' : 'Quick Launch: a Repo, a branch, a tag, a Git stash, or a command'}
@@ -233,9 +207,9 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
           setSelected(0);
         }}
         onKeyDown={onKey}
-        className="field m-2 h-8 flex-none px-2 text-[13px]"
+        className="field m-2 h-8 flex-none px-2 text-base"
       />
-      {error !== null && <p className="px-3 pb-2 text-[12px] text-red">{error}</p>}
+      {error !== null && <p className="px-3 pb-2 text-sm text-red">{error}</p>}
       <div ref={list} role="listbox" aria-label="Quick Launch items" onMouseDown={(event) => event.preventDefault()} className="min-h-0 flex-1 overflow-y-auto pb-1">
         {ranked.length === 0 ? (
           <p className="px-3 py-2 text-faint">{tabs === undefined || offers === undefined ? 'Looking for repositories…' : 'Nothing matches.'}</p>
@@ -253,10 +227,10 @@ function QuickLaunchBox({ onClose, mode, ...region }: RegionProps & { mode: Quic
               onClick={() => void run(item)}
               className={`flex h-8 cursor-pointer items-center gap-3 px-3 ${index === current ? 'bg-tint text-text' : 'text-muted'}`}
             >
-              <span className="w-14 flex-none text-[11px] text-faint">{item.kind}</span>
-              <span title={item.label} className="max-w-[70%] min-w-0 flex-none truncate font-mono text-[12.5px] text-text">{item.label}</span>
-              <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint">{item.detail}</span>
-              {busy === item.id && <api.Wait text={item.kind === 'Open' ? `Opening ${item.label}...` : 'Opening…'} className="flex-none text-[11.5px]" />}
+              <span className="w-14 flex-none text-xs text-faint">{item.kind}</span>
+              <span title={item.label} className={`${item.kind === 'Command' ? 'max-w-[80%]' : 'max-w-[70%] font-mono'} min-w-0 flex-none truncate text-base text-text`}>{item.label}</span>
+              <span title={item.kind === 'Command' ? undefined : item.detail} className={`min-w-0 flex-1 truncate text-sm text-faint ${item.kind === 'Command' ? 'text-right' : ''}`}>{item.detail}</span>
+              {busy === item.id && <api.Wait text={item.kind === 'Open' ? `Opening ${item.label}…` : 'Opening…'} className="flex-none text-sm" />}
             </div>
           ))
         )}

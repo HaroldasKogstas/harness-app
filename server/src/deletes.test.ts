@@ -137,12 +137,12 @@ test('the Session files are the transcript, its Session folder, its parts in the
 test('the plan gives the count, the size, the list, and the warnings: an app Session, a Session with Forks, and a refused Session with its reason', async () => {
   sessions.push(listed('5e55a0f1-0000-4000-8000-00000000de09', { origin: 'app' }));
   write(path.join(project, '5e55a0f1-0000-4000-8000-00000000de09.jsonl'), 'z');
-  refusals[fork] = 'A turn runs';
+  refusals[fork] = 'A Turn runs';
   const plan = await deletes.plan([source, fork, '5e55a0f1-0000-4000-8000-00000000de09']);
   expect(plan.sessions.map((item) => [item.sessionId, item.refused, item.warnings])).toEqual([
-    [source, null, ['Its Forks keep their copied files: the Delete copies them into each Fork first.']],
-    [fork, 'A turn runs', []],
-    ['5e55a0f1-0000-4000-8000-00000000de09', null, ['The Claude app still lists it.']],
+    [source, null, ['The Forks stay: they get their own copy of the files first.']],
+    [fork, 'A Turn runs', []],
+    ['5e55a0f1-0000-4000-8000-00000000de09', null, ['Stays in the list of the Claude app.']],
   ]);
   expect([plan.count, plan.size]).toEqual([2, 225 + 1]);
 });

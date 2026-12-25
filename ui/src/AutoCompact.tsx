@@ -2,16 +2,15 @@ import { createContext, use, useEffect, useState, type MouseEvent } from 'react'
 import type { AutoCompactProps } from '@harness/extension-api';
 import { compactChoices, compactLabel, compactSize, defaultCompactWindow, parseCompactWindow, type CompactView, type CompactWindow } from '@harness/protocol/compact';
 import { choiceName, compactFace } from './compactFace.ts';
-import { Frame, rowLook } from './PromptRow.tsx';
+import { Frame } from './PromptRow.tsx';
 import { Icon } from './icons.tsx';
+import { OptionRow, PickRow, SizeText, toggleClass, ToggleSize, useRowLook } from './rowLook.tsx';
 
 type Compact = { views: Readonly<Record<string, CompactView>>; global: CompactWindow; set(sessionId: string, value: CompactWindow | null): void; setDefault(value: CompactWindow): void };
 
 export const CompactContext = createContext<Compact>({ views: {}, global: defaultCompactWindow, set: () => {}, setDefault: () => {} });
 
 const keepFocus = (event: MouseEvent): void => event.preventDefault();
-
-const plain = (on: boolean, inner = false): string => `cursor-pointer px-3 py-1 text-[12.5px] ${rowLook(on)} ${inner ? 'pl-6' : ''}`;
 
 function SizeField({ onPick }: { onPick(value: CompactWindow): void }) {
   const [text, setText] = useState('');
@@ -41,10 +40,10 @@ function SizeField({ onPick }: { onPick(value: CompactWindow): void }) {
           if (value === null) setBad(true);
           else onPick(value);
         }}
-        className="mx-3 my-1 h-6 rounded-[2px] border border-line2 bg-field px-1.5 font-mono text-[12px] text-text outline-none"
+        className="pick-field mx-3 my-1 h-6 rounded-[2px] border border-line2 bg-field px-1.5 font-mono text-sm text-text outline-none"
       />
       {bad && (
-        <p role="alert" className="px-3 text-[11.5px] text-red">
+        <p role="alert" className="pick-note px-3 text-sm text-red">
           A size from 100k to 1M, such as 450k
         </p>
       )}
@@ -58,58 +57,47 @@ function Choices({ current, inner, tagged, onPick }: { current: CompactWindow; i
   return (
     <>
       {compactChoices.map((choice) => (
-        <div key={String(choice)} role="option" tabIndex={-1} aria-selected={choice === current} onMouseDown={keepFocus} onClick={() => onPick(choice)} className={plain(choice === current, inner)}>
-          {choiceName(choice)}
-          {choice === tagged && <span className="ml-1.5 text-faint">default</span>}
-        </div>
+        <PickRow key={String(choice)} label={choiceName(choice)} value={choice === tagged ? 'default' : ''} on={choice === current} inner={inner} onSelect={() => onPick(choice)} />
       ))}
-      <div role="option" tabIndex={-1} aria-selected={!listed} onMouseDown={keepFocus} onClick={() => setCustom(true)} className={plain(!listed, inner)}>
-        Custom…
-        {!listed && <span className="ml-1.5 text-faint">{compactLabel(current)}</span>}
-      </div>
+      <PickRow label="Custom…" value={listed ? '' : compactLabel(current)} on={!listed} inner={inner} stay onSelect={() => setCustom(true)} />
       {custom && <SizeField onPick={onPick} />}
     </>
   );
 }
 
-function CompactMenu({ own, global, onPick, onDefault, onClose }: { own: CompactWindow | null; global: CompactWindow; onPick(value: CompactWindow | null): void; onDefault(value: CompactWindow): void; onClose(): void }) {
+type CompactPicks = { own: CompactWindow | null; global: CompactWindow; onPick(value: CompactWindow | null): void; onDefault(value: CompactWindow): void };
+
+function CompactList({ own, global, onPick, onDefault }: CompactPicks) {
   const [more, setMore] = useState(false);
   return (
-    <Frame title="Auto-compact window" wide onClose={onClose}>
+    <>
       <div role="listbox" aria-label="Auto-compact windows">
-        {own !== null && (
-          <div role="option" tabIndex={-1} aria-selected={false} onMouseDown={keepFocus} onClick={() => onPick(null)} className={plain(false)}>
-            Follow the default
-            <span className="ml-1.5 text-faint">{compactLabel(global)}</span>
-          </div>
-        )}
+        {own !== null && <PickRow label="Follow the default" value={compactLabel(global)} onSelect={() => onPick(null)} />}
         <Choices current={own ?? global} inner={false} tagged={global} onPick={onPick} />
-        <div role="option" tabIndex={-1} aria-selected={false} aria-expanded={more} onMouseDown={keepFocus} onClick={() => setMore(!more)} className={`${plain(false)} flex items-center justify-between border-t border-line`}>
-          Default for all Sessions
-          <span aria-hidden="true" className="text-faint">{`${compactLabel(global)} ${more ? '▾' : '▸'}`}</span>
-        </div>
+        <PickRow label="Default for all Sessions" value={compactLabel(global)} opened={more} line onSelect={() => setMore(!more)} />
         {more && <Choices current={global} inner onPick={onDefault} />}
       </div>
-      <p className="border-t border-line px-3 pt-1.5 text-[11.5px] text-faint">The Session compacts near this size, or near the window of its model when that is smaller.</p>
-    </Frame>
+      <p className="pick-note border-t border-line px-3 pt-1.5 text-sm text-faint">The Session compacts near this size, or earlier when its model holds less.</p>
+    </>
   );
 }
 
 export function AutoCompact({ sessionId, look }: AutoCompactProps) {
   const { views, global, set, setDefault } = use(CompactContext);
+  const rowLook = useRowLook();
   const [open, setOpen] = useState(false);
   const view = views[sessionId];
   const own = view?.own ?? null;
   const point = view?.point ?? null;
   const { value, face, next, title } = compactFace(view, global);
-  const close = (): void => setOpen(false);
+  const close = (): void => (rowLook.kind === 'row' ? rowLook.go(null) : setOpen(false));
   const pick = (next: CompactWindow | null): void => {
     close();
     if (next === own || (own === null && next === global)) return;
     set(sessionId, next);
   };
-  const menu = open && (
-    <CompactMenu
+  const list = (
+    <CompactList
       own={own}
       global={global}
       onPick={pick}
@@ -117,26 +105,42 @@ export function AutoCompact({ sessionId, look }: AutoCompactProps) {
         close();
         if (next !== global) setDefault(next);
       }}
-      onClose={close}
     />
+  );
+  const menu = open && (
+    <Frame title="Auto-compact window" width="w-64" onClose={close}>
+      {list}
+    </Frame>
   );
   if (look === 'row') {
     return (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span className="text-muted">Auto-compact window</span>
-        <span className="relative">
-          <button type="button" aria-label="Auto-compact window" aria-expanded={open} title={title} onMouseDown={keepFocus} onClick={() => setOpen(!open)} className="hover-lift h-6 rounded-[2px] border border-line2 px-1.5 font-mono text-[11px] text-muted">
+        <span className="text-muted">{point === null ? 'Auto-compact window' : `Compacts at ${compactSize(point)}`}</span>
+        <span className="relative ml-auto">
+          <button type="button" aria-label="Auto-compact window" aria-expanded={open} title={title} onMouseDown={keepFocus} onClick={() => setOpen(!open)} className="reach hover-lift h-6 rounded-[2px] border border-line2 px-1.5 font-mono text-xs text-muted">
             {`${compactLabel(value)} · ${own === null ? 'default' : 'this Session'}`}
           </button>
           {menu}
         </span>
-        {point !== null && <span className="text-muted">{`compacts at ${compactSize(point)}`}</span>}
         {next !== null && <span className="basis-full text-faint">{next}</span>}
       </div>
     );
   }
+  if (rowLook.kind === 'mark') return null;
+  if (rowLook.kind === 'size') {
+    return (
+      <ToggleSize icon="compact">
+        {face !== null && <SizeText text={face} className="pl-1 font-mono text-xs" />}
+        {next !== null && <span className="ml-1 size-1.5 flex-none" />}
+      </ToggleSize>
+    );
+  }
+  if (rowLook.kind === 'row') {
+    if (rowLook.page === 'compact') return list;
+    return rowLook.page === null ? <OptionRow icon="compact" label="Auto-compact" detail={next ?? (point === null ? 'The size at which the Session compacts' : `The Session compacts at ${compactSize(point)} tokens`)} value={compactLabel(value)} opens title={title} testId="compact-option" onSelect={() => rowLook.go('compact')}>{list}</OptionRow> : null;
+  }
   return (
-    <span className="relative flex-none @max-[28rem]/prompt:hidden">
+    <span className="relative flex-none">
       <button
         type="button"
         data-testid="compact-chip"
@@ -145,11 +149,11 @@ export function AutoCompact({ sessionId, look }: AutoCompactProps) {
         title={title}
         onMouseDown={keepFocus}
         onClick={() => setOpen(!open)}
-        className="hover-lift flex h-6 items-center gap-1 rounded-[2px] border border-line2 px-1.5 font-mono text-[11px] text-muted"
+        className={`${toggleClass} border-line2 font-mono text-xs text-muted`}
       >
         <Icon name="compact" className="size-3.5 flex-none" />
-        {face}
-        {next !== null && <span data-testid="compact-pending" className="size-1.5 flex-none rounded-full bg-acc" />}
+        {face !== null && <span className="pl-1">{face}</span>}
+        {next !== null && <span data-testid="compact-pending" className="ml-1 size-1.5 flex-none rounded-full bg-acc" />}
       </button>
       {menu}
     </span>

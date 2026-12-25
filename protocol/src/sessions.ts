@@ -12,6 +12,8 @@ export type Project = { path: string; name: string; folderGone: boolean; repo?: 
 
 export type SessionLink = { kind: 'fork'; source: string; forkPoint: string | null } | { kind: 'child'; parent: string };
 
+export type StartedBy = { sessionId: string; device?: string; name?: string };
+
 export type ListedSession = {
   sessionId: string;
   file: string;
@@ -26,8 +28,12 @@ export type ListedSession = {
   lastActivity: number | null;
   length: number;
   link: SessionLink | null;
+  startedBy?: StartedBy;
   imported?: ImportedRecord | null;
+  incognito?: true;
 };
+
+export const starterOf = ({ startedBy, link }: Pick<ListedSession, 'startedBy' | 'link'>): StartedBy | null => startedBy ?? (link?.kind === 'child' ? { sessionId: link.parent } : null);
 
 export type ProjectView = { collapsed: boolean; more: boolean; position?: number; fold?: boolean; opened?: boolean; group?: string };
 
@@ -91,6 +97,8 @@ export type SessionState = {
 
 export const showsRunning = (state: SessionState | undefined): boolean => state?.state === 'running' || (state?.state === 'idle' && state.busy);
 
+export const turnRuns = ({ state, needs }: Pick<SessionState, 'state' | 'needs'>): boolean => state === 'running' || (state === 'needs-you' && needs?.kind !== 'error' && needs?.kind !== 'cut-off');
+
 export type SeenAction = 'read' | 'unread' | 'completed';
 
 export type SessionFiles = { files: Array<{ path: string; size: number }>; size: number };
@@ -103,13 +111,13 @@ export type RewindTarget = { uuid: string; text: string; time: string | null; po
 
 export type RewindRestore = 'both' | 'conversation' | 'code';
 
-export type SessionMarks = { pinned: boolean; unimportant: boolean; archived: boolean; position?: number };
+export type SessionMarks = { pinned: boolean; unimportant: boolean; archived: boolean; muted?: boolean; position?: number };
 
 export type ProjectMarks = { pinned: boolean; unimportant: boolean };
 
 export type MarksView = { sessions: Record<string, SessionMarks>; projects: Record<string, ProjectMarks> };
 
-export type MarkName = 'pinned' | 'unimportant' | 'archived';
+export type MarkName = 'pinned' | 'unimportant' | 'archived' | 'muted';
 
 export type MarkTarget = { session: string } | { project: string };
 
@@ -142,14 +150,20 @@ export function sessionGuard(elsewhere: Elsewhere | null, terminal: boolean, can
 
 export type KeepGoingView = { next: number | null; limit: string | null; blocked: string | null };
 
-export type AdminView = { state: 'asking' | 'on' | 'ended'; since: number };
+export type AdminView = { state: 'planned' | 'asking' | 'on' | 'ended'; since: number; by?: string | undefined; last?: { command: string; at: number; ended: number | null } | undefined };
 
-export function adminText(view: AdminView | undefined, planned = false): string {
-  if (view === undefined) return 'Admin mode is off. Turn it on and answer one question of Windows, and the agent of this Session can run commands with administrator rights and press the dialogs that its work opens. An agent on another PC of yours can run such commands here too, while its own Session has Admin mode on.';
-  if (view.state === 'asking') return 'Admin mode waits for Windows: answer the question of Windows with Yes. Click to stop the wait.';
-  if (view.state === 'ended') return 'Admin mode lost its administrator rights: its helper ended, because the PC or the Harness restarted. Click, and Windows asks you again.';
-  return planned ? 'Admin mode starts with this Session: its agent can run commands with administrator rights. Click to turn it off.' : 'Admin mode is on: the agent of this Session can run commands with administrator rights. Click to turn it off.';
+export function adminText(view: AdminView | undefined, planned = false, place: string | null = null): string {
+  const screen = place === null ? '' : ` on the screen of ${place}`;
+  const from = view?.by === undefined ? '' : ` ${view.by} turned it on.`;
+  if (view === undefined) return `Admin mode is off. Click, and the agent of this Session can run commands as administrator${place === null ? '' : ` on ${place}`}. Windows asks ${place === null ? 'you one time. An agent on another PC of yours can use it too, while Admin mode is on there.' : `one time${screen}, and only a person there can answer.`}`;
+  if (view.state === 'asking') return `Admin mode waits for Windows: answer the question of Windows${screen} with Yes. Click to stop the wait.`;
+  if (view.state === 'ended') return `Admin mode lost its administrator rights: its helper ended, because the PC restarted or the Harness was off for more than 10 minutes. Click, and Windows asks you again${screen}.`;
+  return `${planned ? 'Admin mode starts with this Session: its agent' : 'Admin mode is on: the agent of this Session'} can run commands with administrator rights${place === null ? '' : ` on ${place}`}.${from} Click to turn it off.`;
 }
+
+export const adminLine = (place: string): string => `Windows asks for administrator rights. Approve it on the screen of ${place}.`;
+
+export const adminPlanLine = (place: string): string => `Admin mode starts with this Session. Windows asks when you send, and you approve it on the screen of ${place}.`;
 
 export function keepGoingText(view: KeepGoingView | undefined): string {
   if (view === undefined) return 'Keep going is off.';

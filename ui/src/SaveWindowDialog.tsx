@@ -7,6 +7,8 @@ import { BusyButton } from './Wait.tsx';
 
 export type ShortcutResult = { file: string } | { error: string };
 
+const namedTabs = 5;
+
 export function SaveWindowDialog({
   title = 'Save window as shortcut',
   fixedName = false,
@@ -47,6 +49,7 @@ export function SaveWindowDialog({
   }, [firstFolder]);
   const same = fixedName ? undefined : presets.find((preset) => preset.name.trim().toLowerCase() === name.trim().toLowerCase());
   const icon = picked ?? same?.icon ?? firstIcon;
+  const others = tabs.length > namedTabs + 1 ? tabs.length - namedTabs : 0;
   const save = async (): Promise<void> => {
     if (folder === null || name.trim() === '') return;
     setBusy(true);
@@ -84,7 +87,7 @@ export function SaveWindowDialog({
     >
       {done !== null ? (
         <p data-testid="shortcut-done">
-          The shortcut is at <span className="font-mono text-[12px] text-text">{done}</span>. It opens a window with these Tabs.
+          The shortcut is at <span className="font-mono text-sm text-text">{done}</span>. It opens a window with these Tabs.
         </p>
       ) : (
         <form
@@ -110,7 +113,12 @@ export function SaveWindowDialog({
             </p>
           )}
           <p className="text-muted">
-            {fixedName ? 'It opens' : 'It saves'} {tabs.length === 1 ? '1 Tab' : `${tabs.length} Tabs`}: <span className="text-text">{tabs.join(', ')}</span>, with the Tab groups and the panels that show.
+            {fixedName ? 'It opens' : 'It saves'} {tabs.length === 1 ? '1 Tab' : `${tabs.length} Tabs`}:{' '}
+            <span title={others === 0 ? undefined : tabs.join('\n')}>
+              <span className="text-text">{(others === 0 ? tabs : tabs.slice(0, namedTabs)).join(', ')}</span>
+              {others === 0 ? '' : ` and ${others} more`}
+            </span>
+            , with the Tab groups and the panels that show.
           </p>
           <div className="flex items-center gap-2">
             <span className="w-[96px] flex-none text-muted">Icon</span>
@@ -118,7 +126,7 @@ export function SaveWindowDialog({
           </div>
           <div className="flex items-center gap-2">
             <span className="w-[96px] flex-none text-muted">Place</span>
-            <span data-testid="shortcut-folder" className="min-w-0 flex-1 truncate font-mono text-[12px]" title={folder ?? ''}>
+            <span data-testid="shortcut-folder" className="min-w-0 flex-1 truncate font-mono text-sm" title={folder ?? ''}>
               {folder ?? '…'}
             </span>
             {onPickFolder !== undefined && (

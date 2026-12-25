@@ -1,4 +1,4 @@
-import type { LineKind, LinesEvent, OutputEvent, QueueOperation, SessionModel, TranscriptLine } from '@harness/extension-api';
+import { inSlices, type LineKind, type LinesEvent, type OutputEvent, type QueueOperation, type SessionModel, type TranscriptLine } from '@harness/extension-api';
 import { laneIds, type Bar, type LaneId, type Row, type Turn } from './shared.ts';
 
 type Line = Omit<TranscriptLine, 'sidePath'>;
@@ -70,6 +70,10 @@ export function classify(tool: string, input: Record<string, unknown>): { lane: 
       return { lane: 'agents', label: tool };
     case 'Skill':
       return { lane: 'other', label: str(input.skill) || tool };
+    case 'AskUserQuestion':
+      return { lane: 'you', label: 'question for you' };
+    case 'ExitPlanMode':
+      return { lane: 'you', label: 'plan for you' };
   }
   const mcp = /^mcp__([^_].*?)__(.+)$/.exec(tool);
   if (mcp === null) return { lane: 'other', label: tool };
@@ -239,9 +243,11 @@ export function applyLine(state: FlameState, line: Line, agent?: string): number
   const parsed = line.timestamp === undefined ? Number.NaN : Date.parse(line.timestamp);
   const time = Number.isNaN(parsed) ? state.time : parsed;
   state.time = time;
+  if (line.type === 'assistant' && line.kind === 'meta') return null;
   if (agent !== undefined) return applyAgentLine(state, line, agent, time);
   noteStops(state, line, time);
-  if (state.open && line.kind === 'prompt') closeTurn(state, state.turns.at(-1)?.lastAt ?? time);
+  const starts = turnStarts.has(line.kind) || line.goesOn === true;
+  if (state.open && (line.kind === 'prompt' || line.goesOn === true)) closeTurn(state, state.turns.at(-1)?.lastAt ?? time);
   if (!state.open) {
     const last = state.turns.at(-1);
     if (line.kind === 'reply' && line.messageId !== undefined && line.messageId === state.lastEnd && last !== undefined) {
@@ -249,19 +255,19 @@ export function applyLine(state: FlameState, line: Line, agent?: string): number
       last.endedAt = last.lastAt;
       return last.index;
     }
-    if (!turnStarts.has(line.kind) && line.kind !== 'reply' && line.kind !== 'api-error' && !(line.kind === 'interrupt' && state.pending !== null)) {
+    if (!starts && line.kind !== 'reply' && line.kind !== 'api-error' && !(line.kind === 'interrupt' && state.pending !== null)) {
       if (line.kind === 'command' || (line.kind === 'task-notification' && state.pending === null)) state.pending = time;
       else if (line.kind === 'command-output') state.pending = null;
       return null;
     }
-    const startedAt = Math.min(turnStarts.has(line.kind) ? time : (state.pending ?? time), state.early ?? Infinity);
+    const startedAt = Math.min(starts ? time : (state.pending ?? time), state.early ?? Infinity);
     state.pending = null;
     state.early = null;
     state.turns.push({ index: state.turns.length + 1, startedAt, lastAt: time, open: true, bars: [], agents: [] });
     state.open = true;
     state.lastEnd = undefined;
     state.model = { bar: null, message: null, step: 0, thinking: false, text: false };
-    if (turnStarts.has(line.kind) || startedAt < time) openModel(state, state.turns.at(-1) as TurnState, line.uuid, startedAt);
+    if (starts || startedAt < time) openModel(state, state.turns.at(-1) as TurnState, line.uuid, startedAt);
   }
   const turn = state.turns.at(-1) as TurnState;
   turn.lastAt = Math.max(turn.lastAt, time);
@@ -320,8 +326,9 @@ export function applyEvent(state: FlameState, event: Pick<LinesEvent, 'file' | '
   return touched;
 }
 
-export function buildFlame(model: Pick<SessionModel, 'lines' | 'subagents'> & { queue?: SessionModel['queue'] }): FlameState {
-  const state = newFlame();
+type FlameModel = Pick<SessionModel, 'lines' | 'subagents'> & { queue?: SessionModel['queue'] };
+
+function* stepsOf(state: FlameState, model: FlameModel): Generator<void> {
   applyQueue(state, model.queue);
   for (const sub of model.subagents) if (sub.toolUseId !== null) state.known.set(sub.agentId, sub.toolUseId);
   const timed = (lines: readonly Line[], agent: (line: Line) => string | undefined) => {
@@ -334,11 +341,25 @@ export function buildFlame(model: Pick<SessionModel, 'lines' | 'subagents'> & { 
   };
   const main = model.lines.filter((line) => line.sidePath !== true);
   const all = [timed(main, (line) => (line.isSidechain === true ? line.agentId : undefined)), ...model.subagents.map((sub) => timed(sub.lines, () => sub.agentId))].flat();
-  for (const item of all.sort((a, b) => a.time - b.time)) applyLine(state, item.line, item.agent);
+  for (const item of all.sort((a, b) => a.time - b.time)) {
+    applyLine(state, item.line, item.agent);
+    yield;
+  }
+}
+
+export function buildFlame(model: FlameModel): FlameState {
+  const state = newFlame();
+  for (const _step of stepsOf(state, model)) continue;
   return state;
 }
 
-const laneTitles: Record<LaneId, string> = { wait: 'Waiting', model: 'Model', files: 'Files', shell: 'Shell', web: 'Web', other: 'Other', agents: 'Agents' };
+export async function readFlame(model: FlameModel): Promise<FlameState> {
+  const state = newFlame();
+  await inSlices(stepsOf(state, model));
+  return state;
+}
+
+const laneTitles: Record<LaneId, string> = { wait: 'Waiting', model: 'Model', files: 'Files', shell: 'Shell', web: 'Web', other: 'Other', you: 'You', agents: 'Agents' };
 
 export const laneTitle = (lane: LaneId): string => laneTitles[lane];
 
@@ -386,12 +407,14 @@ export function turnView(state: FlameState, index: number | null, live: boolean,
   }
   const turn = index === null ? state.turns.at(-1) : state.turns[index - 1];
   if (turn === undefined) return null;
-  const running = live && turn.open;
+  const open = live && turn.open;
   const agents = turn.agents.map((id) => state.agents.get(id)).filter((agent): agent is AgentState => agent !== undefined && agent.turn === turn.index);
+  const works = (agent: AgentState): boolean => live && !agent.done && (state.stops.get(agent.id) ?? -Infinity) < agent.lastAt;
+  const running = open || agents.some(works);
   const lastAt = Math.max(turn.lastAt, ...agents.map((agent) => agent.lastAt));
   const settle = (bar: Bar, until: number, keep: boolean): Bar => (bar.status === 'run' && !keep ? { ...bar, status: 'ok', endedAt: Math.max(bar.startedAt, until) } : { ...bar });
   const bars: Bar[] = turn.bars.flatMap((bar) => {
-    const settled = settle(bar, turn.endedAt ?? turn.lastAt, running);
+    const settled = settle(bar, turn.endedAt ?? turn.lastAt, open);
     return bar.row === 'model' ? split(settled) : [settled];
   });
   const rows: Row[] = laneIds.filter((lane) => bars.some((bar) => bar.row === lane)).map((lane) => ({ id: lane, lane, title: laneTitles[lane], depth: 0 }));
@@ -403,7 +426,7 @@ export function turnView(state: FlameState, index: number | null, live: boolean,
   };
   const place = (agent: AgentState, depth: number): void => {
     const call = agent.call === null ? undefined : state.calls.get(agent.call);
-    const keep = live && !agent.done && (state.stops.get(agent.id) ?? -Infinity) < agent.lastAt;
+    const keep = works(agent);
     const jump = rootOf(agent).call ?? undefined;
     const startedAt = Math.min(agent.firstAt, call?.bar.startedAt ?? agent.firstAt);
     const done = !keep && (call === undefined || call.bar.status !== 'run');

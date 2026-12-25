@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { cacheMs, type WarmCandidate } from '@harness/protocol/keep-warm';
 import type { ListedSession } from '@harness/protocol/sessions';
+import { usePhone } from './compact/mode.ts';
 import { Checkbox } from './controls.tsx';
 import { Dialog } from './Dialog.tsx';
 import { tokens } from './PromptRow.tsx';
@@ -32,6 +33,7 @@ export function KeepWarmMenu({ at, list, warmCount, onDialog, onAllOff, onSettin
 
 export function KeepWarmDialog({ list, sessions, hours, minutes, onKeep, onClose }: { list: readonly WarmCandidate[] | null; sessions: ReadonlyMap<string, ListedSession>; hours: number; minutes: number; onKeep(sessionIds: string[]): void; onClose(): void }) {
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const phone = usePhone();
   const now = Date.now();
   const picked = (list ?? []).filter((item) => !left.has(item.sessionId));
   const sum = picked.reduce((total, item) => total + item.size, 0);
@@ -73,10 +75,19 @@ export function KeepWarmDialog({ list, sessions, hours, minutes, onKeep, onClose
               return (
                 <li key={item.sessionId} data-testid="keep-warm-row">
                   <Checkbox label={name} checked={!left.has(item.sessionId)} onChange={(on) => setLeft((current) => (on ? new Set([...current].filter((id) => id !== item.sessionId)) : new Set([...current, item.sessionId])))} className="flex w-full items-center gap-2 rounded-[3px] px-1 py-1 hover:bg-hover">
-                    <span className="w-40 flex-none truncate font-mono text-[11px] text-faint">{session === undefined ? '' : projectName(session)}</span>
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    <span className="flex-none font-mono text-[11px] text-muted">{many(item.size)} tokens</span>
-                    <span className="w-24 flex-none text-right font-mono text-[11px] text-muted">{minutesLeft} min left</span>
+                    {phone ? (
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">{name}</span>
+                        <span className="truncate text-sm text-faint">{[...(session === undefined ? [] : [projectName(session)]), `${many(item.size)} tokens`, `${minutesLeft} min left`].join(' · ')}</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="w-40 flex-none truncate font-mono text-xs text-faint">{session === undefined ? '' : projectName(session)}</span>
+                        <span className="min-w-0 flex-1 truncate">{name}</span>
+                        <span className="flex-none font-mono text-xs text-muted">{many(item.size)} tokens</span>
+                        <span className="w-24 flex-none text-right font-mono text-xs text-muted">{minutesLeft} min left</span>
+                      </>
+                    )}
                   </Checkbox>
                 </li>
               );

@@ -9,7 +9,9 @@ import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +27,7 @@ public class WireTest {
         for (Object item : list(root.get("requests"))) request(object(item));
         for (Object item : list(root.get("streams"))) stream(object(item));
         for (Object item : list(root.get("answers"))) answer(object(item));
+        for (Object item : list(root.get("clocks"))) clock(object(item));
         for (Object item : list(root.get("names"))) {
             Map<String, Object> v = object(item);
             same("device name of " + v.get("raw"), v.get("name"), Wire.deviceName((String) v.get("raw")));
@@ -94,9 +97,12 @@ public class WireTest {
         same("a card in another tailnet", null, Wire.otherPc(desk, id, "pc", "MFkwEw==", foreign[0], false));
         same("a loopback card in the release app", null, Wire.otherPc(desk, id, "pc", "MFkwEw==", "http://127.0.0.1:47931", false));
         same("a loopback card in the debug app", "http://127.0.0.1:47932", Wire.otherPc("http://127.0.0.1:47931", id, "pc", "MFkwEw==", "http://127.0.0.1:47932", true));
-        same("a poll for alerts and files", "/device/alerts?cursor=7&files=1", Wire.pollPath(true, 7, Wire.FILES_ON));
-        same("a first poll", "/device/alerts?files=0", Wire.pollPath(true, -1, Wire.FILES_OFF));
-        same("a poll for files only", "/device/alerts?alerts=0&files=1", Wire.pollPath(false, 7, Wire.FILES_ON));
+        List<Long> none = Collections.emptyList();
+        List<Long> two = Arrays.asList(5L, 7L);
+        same("a poll for alerts and files", "/device/alerts?cursor=7&files=1", Wire.pollPath(true, 7, none, Wire.FILES_ON));
+        same("a poll that names the notifications that show", "/device/alerts?cursor=7&shown=5,7&files=0", Wire.pollPath(true, 7, two, Wire.FILES_OFF));
+        same("a first poll", "/device/alerts?files=0", Wire.pollPath(true, -1, two, Wire.FILES_OFF));
+        same("a poll for files only", "/device/alerts?alerts=0&files=1", Wire.pollPath(false, 7, two, Wire.FILES_ON));
         same("no poll with all off", false, Wire.pollNeeded(false, Wire.FILES_OFF));
         same("no poll for files that Android does not allow", false, Wire.pollNeeded(false, Wire.FILES_NOT_ALLOWED));
         same("a debug start url", "http://127.0.0.1:47931", Wire.debugOrigin("http://127.0.0.1:47931/measure?x=1"));
@@ -153,6 +159,19 @@ public class WireTest {
         String text = Wire.signedStream((String) v.get("method"), (String) v.get("path"), ((Number) v.get("time")).longValue(), (String) v.get("nonce"), (String) v.get("receiver"));
         same("signed text of a stream", v.get("text"), text);
         same("signature of a stream", true, Wire.signedBy((String) v.get("publicKey"), text, (String) v.get("signature")));
+    }
+
+    private static void clock(Map<String, Object> v) throws Exception {
+        String receiver = (String) v.get("receiver");
+        String nonce = (String) v.get("nonce");
+        String time = (String) v.get("time");
+        String key = (String) v.get("publicKey");
+        String signature = (String) v.get("signature");
+        same("the phone takes the time of its PC", Long.parseLong(time), Wire.pcTime(key, receiver, nonce, time, signature));
+        same("the phone refuses a changed time", -1L, Wire.pcTime(key, receiver, nonce, time.substring(1), signature));
+        same("the phone refuses a time for another request", -1L, Wire.pcTime(key, receiver, "AAAAAAAAAAAAAAAAAAAAAA", time, signature));
+        for (String bad : new String[] {null, "", "x", "-1", "12345678901234567"}) same("the phone refuses the time " + bad, -1L, Wire.pcTime(key, receiver, nonce, bad, signature));
+        same("an older PC signs no time", -1L, Wire.pcTime(key, receiver, nonce, time, null));
     }
 
     private static void answer(Map<String, Object> v) throws Exception {

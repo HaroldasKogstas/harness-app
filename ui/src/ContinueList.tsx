@@ -57,10 +57,10 @@ export function ContinueList({ sessions, states, now, deviceOf = () => null, onO
     },
   });
   useEffect(() => {
-    if (!searches || touchFirst()) box.current?.focus();
+    if (!searches && !touchFirst()) box.current?.focus();
   }, []);
   useEffect(() => {
-    box.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    if (!touchFirst()) box.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [at]);
   if (sessions.length === 0) return <div className="field flex h-[34px] min-w-0 flex-1 items-center text-faint">No Sessions in this Project yet</div>;
   return (
@@ -91,7 +91,7 @@ export function ContinueList({ sessions, states, now, deviceOf = () => null, onO
               aria-selected={index === at}
               data-session={session.sessionId}
               onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => setSelected(index)}
+              onMouseMove={() => index !== at && setSelected(index)}
               onClick={() => open(session)}
               className={`flex h-[30px] cursor-default items-center gap-2.5 rounded-[3px] border px-[9px] ${index === at ? 'edge bg-hover' : 'border-transparent'} ${offline ? 'opacity-55' : ''} ${isLive(states[session.sessionId]) || index === at ? 'text-text' : 'text-muted'}`}
             >
@@ -105,7 +105,7 @@ export function ContinueList({ sessions, states, now, deviceOf = () => null, onO
                   {lastPart(session.worktree)}
                 </span>
               )}
-              {session.lastActivity !== null && <span title={fullTime(session.lastActivity)} className="w-7 flex-none text-right font-mono text-[11px] text-faint">{ago(session.lastActivity, now)}</span>}
+              {session.lastActivity !== null && <span title={fullTime(session.lastActivity)} className="w-7 flex-none text-right font-mono text-xs text-faint">{ago(session.lastActivity, now)}</span>}
             </div>
           );
         })}
@@ -117,7 +117,7 @@ export function ContinueList({ sessions, states, now, deviceOf = () => null, onO
             setCount(count + step);
             box.current?.focus();
           }}
-          className="self-start pt-0.5 pl-[9px] font-mono text-[11px] text-faint hover:text-muted">
+          className="self-start pt-0.5 pl-[9px] font-mono text-xs text-faint hover:text-muted">
           Show {Math.min(step, found.length - count)} more
         </button>
       )}

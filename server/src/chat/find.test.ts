@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import type { ChatUpdate, FindHit } from '@harness/protocol/chat';
+import type { ChatRow, ChatUpdate, FindHit } from '@harness/protocol/chat';
+import type { SearchHit } from '@harness/protocol/search';
 import { migrations } from '../migrations.ts';
 import { openSearchIndex, type SearchIndex } from '../search/search-index.ts';
 import { openSessionList, type CoreSessionList } from '../sessions/session-list.ts';
@@ -10,6 +11,7 @@ import { openSideStore, type SideStore } from '../side-store.ts';
 import { readSession } from '../transcript/reader.ts';
 import { watchTranscripts, type TranscriptWatcher } from '../transcript/watcher.ts';
 import { openChats, type ChatHandle, type Chats } from './chats.ts';
+import { findInChat } from './find.ts';
 import { chatFakes } from '../../../test/helpers/chat-fakes.ts';
 
 const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'transcripts', 'search');
@@ -126,6 +128,14 @@ test('a jump to turn:<uuid> goes to the Turn row of that Prompt with its Work li
 
   expect(await focusOf('turn:p3')).toMatchObject({ row: 'turn-p3', open: false, folds: [] });
   expect(await focusOf('item:toolu_13')).toMatchObject({ row: 'turn-p3', open: true, folds: ['toolu_13'] });
+});
+
+test('a hit in the text of a Prompt that the chat does not show, such as the reminder of a program, does not count', async () => {
+  const prompt = (id: string, text: string, pastes: string[] = []): ChatRow => ({ kind: 'prompt', id, text, time: null, pastes });
+  const rows = [prompt('p1', 'Fix the build.'), prompt('p2', 'Where is the lantern?'), prompt('p3', 'Read this.', ['a lantern on a boat'])];
+  const hits = ['p1', 'p2', 'p3'].map((uuid): SearchHit => ({ uuid, block: 0, kind: 'prompt', turn: null, sidePath: false }));
+
+  expect(marks(await findInChat({ searchSession: async () => hits }, sessionId, rows, new Map(rows.map((row) => [row.id, { row: row.id, open: false }])), 'lantern'))).toEqual(['p2', 'p3']);
 });
 
 test('Find on a chat that is not read yet waits for the read', async () => {

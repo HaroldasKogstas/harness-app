@@ -14,6 +14,7 @@ export type PromptSources = {
   drafts: ReadonlyArray<{ owner: string; parts: readonly DraftPart[]; savedAt: number | null }>;
   stashes: ReadonlyArray<{ owner: string; parts: readonly DraftPart[] }>;
   projects: ReadonlyMap<string, string | null>;
+  recorded: ReadonlyMap<string, string>;
   newest(sessionId: string): string | undefined;
   hidden(sessionId: string): boolean;
   tabs: ReadonlyMap<string, PromptTab>;
@@ -25,13 +26,13 @@ export const normalText = (text: string): string => text.replace(/\s+/g, ' ').tr
 
 export const isBareCommand = (text: string): boolean => /^\/\S+$/.test(text.trim());
 
-const reminders = /\s*<system-reminder>[\s\S]*?<\/system-reminder>\s*/g;
+const reminders = /\s*<(system-reminder|side-sessions-event)>[\s\S]*?<\/\1>\s*/g;
 
-export const withoutReminders = (text: string): string => (text.includes('<system-reminder>') ? text.replace(reminders, '\n').trim() : text);
+export const withoutReminders = (text: string): string => (/<(?:system-reminder|side-sessions-event)>/.test(text) ? text.replace(reminders, '\n').trim() : text);
 
 export function mergePrompts(sources: PromptSources): PromptRecord[] {
   const ownerOf = (sessionId: string): string => (sources.projects.has(sessionId) ? sessionId : (sources.newest(sessionId) ?? sessionId));
-  const projectOf = (sessionId: string | null): string | null => (sessionId === null ? null : (sources.projects.get(sessionId) ?? null));
+  const projectOf = (sessionId: string | null): string | null => (sessionId === null ? null : (sources.projects.get(sessionId) ?? sources.recorded.get(sessionId) ?? null));
   const timeOf = new Map<string, number>();
   const anyTime = new Map<string, number>();
   for (const row of sources.times) {

@@ -47,6 +47,15 @@ test('the list holds the files and folders of the Project and its extra folders,
   expect(extraPath).toBe(path.join(extra, 'util.ts').replaceAll(path.sep, '/'));
 });
 
+test('a Project in a folder that the Repo around it ignores lists its files', async () => {
+  const project = path.join(tmp, 'app', 'play', 'demo');
+  write(path.join(tmp, 'app', '.gitignore'), 'play/\n');
+  write(path.join(project, 'src', 'main.ts'));
+  execFileSync('git', ['init', '-q'], { cwd: path.join(tmp, 'app'), env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_'))), windowsHide: true });
+
+  expect((await createMentions().list({ cwd: project, folders: [project] })).map((item) => item.label)).toEqual(['src/', 'src/main.ts']);
+});
+
 test('a git file list that runs past its 30 s limit ends with its whole process tree, and the folder is walked instead', async () => {
   const project = path.join(tmp, 'app');
   write(path.join(project, 'a.txt'));

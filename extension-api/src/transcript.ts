@@ -1,5 +1,7 @@
 export type ContentBlock = Readonly<{ type: string } & Record<string, unknown>>;
 
+export type DataPlace = Readonly<{ file: string; from: number; length: number }>;
+
 export type LineKind =
   | 'prompt'
   | 'queued-prompt'
@@ -24,6 +26,8 @@ export type LineKind =
   | 'system'
   | 'attachment';
 
+export type HookWords = Readonly<{ kind: 'says' | 'failed' | 'late' | 'objected' | 'again' | 'ended'; name: string; text: string; call: string }>;
+
 export type TranscriptLine = {
   uuid: string;
   parent: string | null;
@@ -45,7 +49,10 @@ export type TranscriptLine = {
   origin?: Readonly<Record<string, unknown>>;
   isMeta?: boolean;
   subtype?: string;
+  level?: string;
   attachmentType?: string;
+  hook?: HookWords;
+  lostServers?: ReadonlyArray<Readonly<{ name: string; reason: string }>>;
   arrival?: Readonly<{ kind: 'peer' | 'task-notification'; text: string }>;
   content?: string | readonly ContentBlock[];
   messageId?: string;
@@ -63,6 +70,8 @@ export type TranscriptLine = {
   maxRetries?: number;
   toolName?: string;
   toolUseResult?: Readonly<Record<string, unknown>>;
+  refusedByUser?: true;
+  goesOn?: true;
   pastes?: readonly string[];
 };
 
@@ -127,6 +136,7 @@ export type ReadOptions = {
   sentPrompts?: ReadonlySet<string>;
   olderFiles?: readonly string[];
   subagentFolders?: readonly string[];
+  onMain?: (session: SessionModel) => void;
 };
 
 export type TranscriptFileKind = 'transcript' | 'subagent' | 'tool-output' | 'session-file';

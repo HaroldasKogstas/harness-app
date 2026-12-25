@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <color name="icon_back">#FF151515</color>
+  <color name="back">#FF0F0F0F</color>
+  <color name="raised">#FF1B1B1B</color>
+  <color name="line">#FF2C2C2C</color>
+  <color name="text">#FFEBEBE8</color>
+  <color name="muted">#FFA3A39E</color>
+  <color name="accent">#FFF5733B</color>
 </resources>

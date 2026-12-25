@@ -136,6 +136,19 @@ test('a question comes back after a reattach, and its answer reaches the Engine'
   expect(answered('q-1')).toMatchObject({ behavior: 'allow', updatedInput: { answers: { 'Which file?': 'b.ts' } } });
 });
 
+test('an open form of an MCP server comes back after a reattach, and its answer reaches the Engine', async () => {
+  writeRun(request('form-1', { subtype: 'elicitation', mcp_server_name: 'docs', message: 'Where does the page go?', requested_schema: { type: 'object', properties: { title: { type: 'string', title: 'Title' } } } }));
+  const sessionId = await startAndKill((event) => event.event === 'view' && event.waits === 1);
+
+  const current = await attach(sessionId);
+  await until(current, () => current.view().waits.length > 0);
+  expect(current.view().waits).toMatchObject([{ kind: 'form', id: 'form-1', server: 'docs', message: 'Where does the page go?' }]);
+  current.answer('form-1', { content: { title: 'Start' } });
+
+  await until(current, () => current.view().state === 'idle');
+  expect(answered('form-1')).toMatchObject({ action: 'accept', content: { title: 'Start' } });
+});
+
 test('a running tool call and the reply go on after a reattach, and the turn ends', async () => {
   writeRun([
     out({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_b', name: 'Bash', input: { command: 'npm run build' } }] } }),

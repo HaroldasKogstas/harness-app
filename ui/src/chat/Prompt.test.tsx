@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commentsPrompt } from '@harness/protocol/diff-comments';
-import { ChatContext } from './context.ts';
+import { ChatContext, noChat } from './context.ts';
 import { LargeViewHost } from './previews.tsx';
 import { Prompt } from './Prompt.tsx';
 
@@ -29,6 +29,21 @@ test('a Prompt is a bubble with its text as you wrote it, and its hover row has 
   fireEvent.click(within(actions).getByRole('button', { name: 'Copy' }));
 
   expect(writeText).toHaveBeenCalledWith(text);
+});
+
+test('a Prompt that a Fork copied from its source offers no Rewind, because only the Prompts of the Session itself have one', () => {
+  const rewind = vi.fn();
+  const openMenu = vi.fn();
+  render(
+    <ChatContext.Provider value={{ ...noChat, rewind, openMenu }}>
+      <Prompt prompt={{ kind: 'prompt', id: 'p1', text: 'From the source', time: null, pastes: [], copied: true }} />
+      <Prompt prompt={{ kind: 'prompt', id: 'p2', text: 'Of the Fork', time: null, pastes: [] }} />
+    </ChatContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Rewind' }));
+  expect(rewind.mock.calls).toEqual([['p2']]);
+  for (const text of ['From the source', 'Of the Fork']) fireEvent.contextMenu(screen.getByText(text));
+  expect(openMenu.mock.calls.map(([, , groups]) => (groups as Array<Array<{ id: string }>>).flat().some((entry) => entry.id === 'rewind'))).toEqual([false, true]);
 });
 
 test('a Prompt always shows its time: the 24-hour time for today, the month and day before it for another day, and the full date with seconds on hover', () => {

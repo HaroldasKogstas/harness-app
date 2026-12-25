@@ -9,7 +9,7 @@ import { callEach } from '../listeners.ts';
 
 export type IndexProgress = { building: boolean; done: number; total: number; down?: boolean };
 
-export type IndexChange = { sessions: readonly string[] };
+export type IndexChange = { sessions: readonly string[]; prompts: boolean };
 
 export type SearchIndex = {
   progress(): IndexProgress;
@@ -36,8 +36,9 @@ export type WorkerData = { dataDir: string; claudeFolder: string; compactMs: num
 export type FromWorker =
   | { type: 'progress'; progress: IndexProgress }
   | { type: 'skipped'; file: string; error: string }
-  | { type: 'changed'; sessions: string[] }
+  | { type: 'changed'; sessions: string[]; prompts: boolean }
   | { type: 'compacted'; before: number; after: number }
+  | { type: 'wants-reads'; sessions: string[] }
   | { type: 'result'; id: number; result: SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | Ranked | PromptText[] | null }
   | { type: 'failed'; id: number; error: string };
 export type ToWorker =
@@ -45,6 +46,7 @@ export type ToWorker =
   | { type: 'refresh'; file: TranscriptFile; sent: string[] }
   | { type: 'rebuild' }
   | { type: 'made-name'; session: string; name: string }
+  | { type: 'reads'; reads: Record<string, SessionReads> }
   | { type: 'search'; id: number; query: SearchQuery; lane?: string | undefined }
   | { type: 'rank'; id: number; query: SearchQuery; lane?: string | undefined }
   | { type: 'search-session'; id: number; session: string; query: SearchQuery; read: SessionReads; lane?: undefined }
@@ -54,6 +56,7 @@ export type ToWorker =
 
 export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
   const readsOf = (session: string): SessionReads => options.readOptions?.(session) ?? { sentPrompts: [], olderFiles: [] };
+  const allReads = (sessions: readonly string[]): Record<string, SessionReads> => Object.fromEntries(sessions.map((session) => [session, readsOf(session)]));
   const listeners = new Set<(progress: IndexProgress) => void>();
   const changeListeners = new Set<(change: IndexChange) => void>();
   const pending = new Map<number, (result: SessionMatch[] | SearchHit[] | Record<string, Snippet[]> | string[] | Ranked | PromptText[] | null) => void>();
@@ -66,7 +69,7 @@ export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
   let worker = startWorker();
 
   function startWorker(): Worker {
-    const workerData: WorkerData = { dataDir: options.dataDir, claudeFolder: options.claudeFolder, compactMs: options.compactMs ?? 10_000, sentPrompts: options.sentPrompts?.() ?? [], madeNames: options.madeNames?.() ?? {} };
+    const workerData: WorkerData = { dataDir: options.dataDir, claudeFolder: options.claudeFolder, compactMs: options.compactMs ?? 60_000, sentPrompts: options.sentPrompts?.() ?? [], madeNames: options.madeNames?.() ?? {} };
     const started = new Worker(new URL('./worker.ts', import.meta.url), { workerData });
     gone = false;
     exited = new Promise<void>((resolve) =>
@@ -102,7 +105,11 @@ export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
       return;
     }
     if (message.type === 'changed') {
-      callEach(changeListeners, [{ sessions: message.sessions }]);
+      callEach(changeListeners, [{ sessions: message.sessions, prompts: message.prompts }]);
+      return;
+    }
+    if (message.type === 'wants-reads') {
+      worker.postMessage({ type: 'reads', reads: allReads(message.sessions) } satisfies ToWorker);
       return;
     }
     if (message.type === 'compacted') {
@@ -151,7 +158,7 @@ export function openSearchIndex(options: SearchIndexOptions): SearchIndex {
     searchSession: async (session, query) => ((await ask((id) => ({ type: 'search-session', id, session, query, read: readsOf(session) }))) ?? []) as SearchHit[],
     copiedOnly: async (sessions, query) => (sessions.length === 0 ? [] : (((await ask((id) => ({ type: 'copied-only', id, sessions: [...sessions], query }))) ?? []) as string[])),
     prompts: async (sessions) => (await ask((id) => ({ type: 'prompts', id, sessions: sessions === null ? null : [...sessions] }))) as PromptText[] | null,
-    snippets: async (sessions, query, lane) => ((await ask((id) => ({ type: 'snippets', id, sessions: [...sessions], query, reads: Object.fromEntries(sessions.map((session) => [session, readsOf(session)])), lane }))) ?? {}) as Record<string, Snippet[]>,
+    snippets: async (sessions, query, lane) => ((await ask((id) => ({ type: 'snippets', id, sessions: [...sessions], query, reads: allReads(sessions), lane }))) ?? {}) as Record<string, Snippet[]>,
     rebuild() {
       report({ building: true, done: 0, total: 0 });
       worker.postMessage({ type: 'rebuild' } satisfies ToWorker);

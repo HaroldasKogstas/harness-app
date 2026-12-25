@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { coAuthorAt, freshLast, wrapAt } from './CommitBox.tsx';
 
-test('Wrap at the guide fills each paragraph and bullet to the column, and keeps code, trailers, and blank lines', () => {
+test('Wrap text fills each paragraph and bullet to the column, and keeps code, trailers, and blank lines', () => {
   const text = [
     'This paragraph is long enough that it must wrap at the guide of twenty',
     'and this line joins it.',

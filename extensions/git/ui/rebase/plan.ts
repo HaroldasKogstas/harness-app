@@ -14,6 +14,15 @@ export const actionNames: ReadonlyArray<[Action, string]> = [
   ['drop', 'Drop'],
 ];
 
+export const actionLooks: Record<Action, string> = {
+  pick: 'text-muted',
+  reword: 'text-acc',
+  edit: 'text-acc2',
+  squash: 'text-lane-3',
+  fixup: 'text-lane-5',
+  drop: 'text-red',
+};
+
 export const joins = (action: Action): boolean => action === 'squash' || action === 'fixup';
 
 export const fullMessage = (row: { subject: string; body: string }): string => (row.body === '' ? row.subject : `${row.subject}\n\n${row.body}`);

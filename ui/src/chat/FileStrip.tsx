@@ -1,5 +1,6 @@
 import { fileKind, type FilePart } from '@harness/protocol/draft';
 import type { ReactNode } from 'react';
+import { useHandheld } from '../compact/mode.ts';
 import { Icon } from '../icons.tsx';
 import { AudioPlayer } from './AudioPlayer.tsx';
 import { PictureGroup } from './PictureGroup.tsx';
@@ -13,17 +14,18 @@ export function sizeText(bytes: number): string {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function FileThumb({ file, place, remove }: { file: FilePart; place: number; remove: ReactNode }) {
+function FileThumb({ file, place, height, remove }: { file: FilePart; place: number; height: number; remove: ReactNode }) {
   return (
     <span data-testid="file-thumb" title={file.name} className="relative flex">
-      <GroupedThumb src={attachmentUrl(file.path)} name={file.name} height={56} path={file.path} />
-      <span className="absolute top-0.5 left-0.5 rounded-[2px] bg-bubble px-1 font-mono text-[10px] text-muted">{place}</span>
+      <GroupedThumb src={attachmentUrl(file.path)} name={file.name} height={height} path={file.path} />
+      <span className="absolute top-0.5 left-0.5 rounded-[2px] bg-bubble px-1 font-mono text-2xs text-muted">{place}</span>
       {remove !== null && <span className="absolute top-0.5 right-0.5 rounded-[2px] bg-bubble">{remove}</span>}
     </span>
   );
 }
 
 export function FileStrip({ files, onRemove, row = false }: { files: readonly FilePart[]; onRemove?(index: number): void; row?: boolean }) {
+  const large = useHandheld() && onRemove !== undefined;
   if (files.length === 0) return null;
   const images = files.filter((file) => fileKind(file) === 'image');
   const remove = (index: number, name: string) =>
@@ -34,14 +36,14 @@ export function FileStrip({ files, onRemove, row = false }: { files: readonly Fi
     );
   const chips = files.map((file, index) =>
         fileKind(file) === 'image' ? (
-          <FileThumb key={file.path} file={file} place={images.indexOf(file) + 1} remove={remove(index, file.name)} />
+          <FileThumb key={file.path} file={file} place={images.indexOf(file) + 1} height={large ? 72 : 56} remove={remove(index, file.name)} />
         ) : fileKind(file) === 'audio' ? (
           <span key={file.path} className="flex items-center gap-1">
             <AudioPlayer src={attachmentUrl(file.path)} name={file.name} full={onRemove === undefined} named />
             {remove(index, file.name)}
           </span>
         ) : (
-          <span key={file.path} data-testid="file-chip" title={file.path} className="flex items-center gap-1.5 rounded-[3px] border border-line2 bg-raised px-2 py-1 font-mono text-[11.5px] text-muted">
+          <span key={file.path} data-testid="file-chip" title={file.path} className="flex items-center gap-1.5 rounded-[3px] border border-line2 bg-raised px-2 py-1 font-mono text-sm text-muted">
             <Icon name="file" className="size-3" />
             <span className="max-w-48 truncate text-text">{file.name}</span>
             {file.size > 0 && <span className="text-faint">{sizeText(file.size)}</span>}

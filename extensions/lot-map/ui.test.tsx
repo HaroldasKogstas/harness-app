@@ -22,7 +22,7 @@ afterEach(() => {
 const hour = 3_600_000;
 
 function show(board: Board | null | undefined, sessionId: string | null = 's1') {
-  const api = { name: 'lot-map', useData: () => board, Wait: ({ text }: { text: string }) => <p role="status">{text}</p> } as unknown as UiApi<typeof shared>;
+  const api = { name: 'lot-map', useData: () => board, usePhone: () => false, Wait: ({ text }: { text: string }) => <p role="status">{text}</p> } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
   const Map = half.railParts?.[0]?.component as (props: ModuleProps) => React.JSX.Element;
   return { half, view: render(<Map sessionId={sessionId} />) };
@@ -33,7 +33,7 @@ const entry = (id: string, fields: Partial<Entry>): Entry => ({ id, station: 'fi
 test('the Extension gives one rail tab, Map, and with no Session it shows a quiet hint', () => {
   const { half } = show(undefined, null);
   expect(half.railParts?.map((tab) => [tab.id, tab.title])).toEqual([['map', 'Map']]);
-  expect(screen.getByText('No Session is open')).toBeTruthy();
+  expect(screen.getByText('no Session').hasAttribute('data-none')).toBe(true);
 });
 
 test('the map draws each station, the calls at once, the fault badge, the core, and the feed rows', async () => {
@@ -56,13 +56,13 @@ test('the map draws each station, the calls at once, the fault badge, the core, 
   const station = (id: string) => view.container.querySelector(`[data-station="${id}"]`);
 
   expect(view.container.querySelectorAll('[data-station]')).toHaveLength(10);
-  expect(screen.getByRole('img').textContent).toContain('Network');
+  expect(screen.getByRole('group').textContent).toContain('Network');
   expect(station('files')?.getAttribute('data-running')).toBe('2');
   expect(station('files')?.textContent).toContain('×2');
   expect(station('shell')?.getAttribute('data-faults')).toBe('1');
   expect(screen.getByTestId('map-core-name').textContent).toBe('Opus 4.5');
   expect(screen.queryByTestId('map-core-effort')).toBeNull();
-  expect(screen.getByRole('img').textContent).toContain('74%');
+  expect(screen.getByRole('group').textContent).toContain('74%');
   expect(screen.getByText('Files: auth/session.ts and 1 more · context 74%')).toBeTruthy();
   const rows = within(screen.getByRole('list', { name: 'Feed' })).getAllByRole('listitem').map((row) => row.textContent);
   expect(rows).toEqual(['●Filesauth/session.ts2s', '●Filesauth/tokens.ts2s', '✕ShellRun the tests300ms', '·FilesGlob  +1400ms', '·Younew message300ms']);

@@ -17,7 +17,7 @@ export type HarnessStateInput = {
   answered(outcome?: string | null, next?: { kind: WaitKind; detail: string | null }, target?: string): void;
   result(outcome: 'done' | 'error' | 'limit' | 'stopped', at: number, text?: string): void;
   tasks(count: number): void;
-  stopped(kind: 'error' | 'cut-off', reason?: string): void;
+  stopped(kind: 'error' | 'cut-off', reason?: string, told?: boolean): void;
   limitWait(resetsAt: number | null, name?: string | null): void;
   detach(): void;
 };
@@ -35,7 +35,7 @@ export type SessionStatesOptions = {
 
 const lateLineMs = 5000;
 
-export const cutOffShownMs = 7 * 24 * 60 * 60 * 1000;
+export const stopShownMs = 7 * 24 * 60 * 60 * 1000;
 
 type Tail = {
   file: string;
@@ -55,9 +55,11 @@ type Tail = {
   quiet: boolean;
 };
 
-type Harness = { running: boolean; wait: { kind: WaitKind; detail: string | null } | null; error: boolean; cutOff: boolean; tasks: number; turnEnd: number | null; limitWait: number | null; limitName: string | null; quiet: boolean };
+type Harness = { running: boolean; wait: { kind: WaitKind; detail: string | null } | null; error: boolean | null; cutOff: boolean; tasks: number; turnEnd: number | null; limitWait: number | null; limitName: string | null; quiet: boolean };
 
 const tailBytes = 256 * 1024;
+const idleTailBytes = 32 * 1024;
+const startLanes = 16;
 const mostTailBytes = 16 * 1024 * 1024;
 
 const idleState = (turnEnd: number | null): SessionState => ({ state: 'idle', needs: null, tasks: false, busy: false, turnEnd });
@@ -77,10 +79,22 @@ type ReadLines = { lines: Array<Omit<TranscriptLine, 'sidePath'>>; to: number };
 
 const tellsTurn = (line: Omit<TranscriptLine, 'sidePath'>): boolean => line.isSidechain !== true && (turnStarts.has(line.kind) || line.kind === 'reply' || line.kind === 'api-error');
 
-async function readTail(file: string): Promise<ReadLines> {
-  for (let bytes = tailBytes; ; bytes *= 8) {
+function holdsTurnEnd(lines: ReadLines['lines']): boolean {
+  const stepper = createTurnStepper();
+  const messages = new Set<string>();
+  let quiet = false;
+  return lines.some((line) => {
+    const moves = stepper.step(line).map((step) => step.move);
+    if (moves.includes('open')) quiet = isPingLine(line);
+    if (tellsTurn(line)) messages.add(line.messageId ?? line.uuid);
+    return moves.includes('end') && !quiet && messages.size > 1;
+  });
+}
+
+async function readTail(file: string, first: number): Promise<ReadLines> {
+  for (let bytes = first; ; bytes *= 8) {
     const read = await readFrom(file, bytes, true);
-    if (read.whole || bytes >= mostTailBytes || read.lines.some(tellsTurn)) return read;
+    if (read.whole || bytes >= mostTailBytes || (bytes < tailBytes ? holdsTurnEnd(read.lines) : read.lines.some(tellsTurn))) return read;
   }
 }
 
@@ -145,15 +159,18 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     }
   }
 
+  const aged = (tail: Tail | undefined): boolean => tail?.lastLineAt != null && now() - tail.lastLineAt > stopShownMs;
+
   function stateOf(sessionId: string): SessionState {
     const harness = harnesses.get(sessionId);
+    const tail = tails.get(sessionId);
     if (harness !== undefined) {
-      const needs = harness.wait ?? (harness.error ? { kind: 'error' as const, detail: null } : harness.cutOff ? { kind: 'cut-off' as const, detail: null } : null);
+      const error = harness.error ?? (tail?.error === true && !aged(tail));
+      const needs = harness.wait ?? (error ? { kind: 'error' as const, detail: null } : harness.cutOff ? { kind: 'cut-off' as const, detail: null } : null);
       const state = needs !== null ? 'needs-you' : harness.running ? 'running' : 'idle';
-      const base: SessionState = { state, needs, tasks: harness.tasks > 0 && !harness.running, busy: (harness.running && harness.wait === null) || harness.tasks > 0, turnEnd: harness.turnEnd ?? tails.get(sessionId)?.turnEnd ?? null };
+      const base: SessionState = { state, needs, tasks: harness.tasks > 0 && !harness.running, busy: (harness.running && harness.wait === null) || harness.tasks > 0, turnEnd: harness.turnEnd ?? tail?.turnEnd ?? null };
       return harness.limitWait === null ? base : { ...base, limitWait: harness.limitWait, ...(harness.limitName === null ? {} : { limitName: harness.limitName }) };
     }
-    const tail = tails.get(sessionId);
     const processes = live.get(sessionId) ?? [];
     const turnEnd = tail?.turnEnd ?? null;
     const open = tail?.stepper.isOpen() === true;
@@ -162,9 +179,10 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     if (waiting !== undefined) {
       return { state: 'needs-you', needs: { kind: waitKindOf(waiting.waitingFor, [...(tail?.unanswered.values() ?? [])].at(-1)), detail: null }, tasks: false, busy, turnEnd };
     }
-    const old = processes.length === 0 && tail?.lastLineAt != null && now() - tail.lastLineAt > cutOffShownMs;
+    const old = processes.length === 0 && aged(tail);
     const cutOff = tail !== undefined && tail.reads === 0 && open && !old && (tail.cutOff || processes.length === 0);
-    if (tail?.error === true || cutOff) return { state: 'needs-you', needs: { kind: tail?.error === true ? 'error' : 'cut-off', detail: null }, tasks: false, busy, turnEnd };
+    const error = tail?.error === true && !old;
+    if (error || cutOff) return { state: 'needs-you', needs: { kind: error ? 'error' : 'cut-off', detail: null }, tasks: false, busy, turnEnd };
     const running = processes.length > 0 && (tail === undefined ? busy : open);
     return { state: running ? 'running' : 'idle', needs: null, tasks: busy && !running, busy, turnEnd };
   }
@@ -231,7 +249,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
       if (step.move !== 'end') continue;
       if (step.endedBy === 'api-error' && !tail.quiet) tail.error = true;
       tail.unanswered.clear();
-      if (tail.quiet) continue;
+      if (tail.quiet || line.forkedFrom !== undefined) continue;
       tail.turnEnd = Number.isFinite(time) ? time : Date.now();
       emit({ type: 'turn-finished', sessionId, at: tail.turnEnd });
     }
@@ -256,15 +274,15 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     quiet: false,
   });
 
-  function readMore(sessionId: string, tail: Tail, start = false): Promise<void> {
+  function readMore(sessionId: string, tail: Tail, first?: number): Promise<void> {
     tail.reads++;
-    tail.work = tail.work.then(() => readRest(sessionId, tail, start));
+    tail.work = tail.work.then(() => readRest(sessionId, tail, first));
     return tail.work;
   }
 
-  async function readRest(sessionId: string, tail: Tail, start: boolean): Promise<void> {
+  async function readRest(sessionId: string, tail: Tail, first?: number): Promise<void> {
     try {
-      const read = await (start ? readTail(tail.file) : readFrom(tail.file, tail.to));
+      const read = await (first === undefined ? readFrom(tail.file, tail.to) : readTail(tail.file, first));
       for (const line of read.lines) {
         tail.recent.add(line.uuid);
         feed(sessionId, tail, line);
@@ -295,7 +313,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
       tails.set(sessionId, tail);
       if (event.from > 0) {
         tail.waiting.push(event);
-        void readMore(sessionId, tail, true).then(() => changed(sessionId));
+        void readMore(sessionId, tail, tailBytes).then(() => changed(sessionId));
         return;
       }
     }
@@ -356,12 +374,17 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
   async function start(): Promise<void> {
     await Promise.all([options.transcripts.ready, options.sessions.ready, options.registry.ready]);
     onRegistry(options.registry.processes());
-    for (const { sessionId, file } of options.sessions.list()) {
-      if (closed || tails.has(sessionId)) continue;
-      const tail = newTail(file);
-      tails.set(sessionId, tail);
-      await readMore(sessionId, tail, true);
-    }
+    const unread = [...options.sessions.list()];
+    const readSome = async (): Promise<void> => {
+      for (let next = unread.shift(); next !== undefined && !closed; next = unread.shift()) {
+        const { sessionId, file } = next;
+        if (tails.has(sessionId)) continue;
+        const tail = newTail(file);
+        tails.set(sessionId, tail);
+        await readMore(sessionId, tail, live.has(sessionId) || harnesses.has(sessionId) ? tailBytes : idleTailBytes);
+      }
+    };
+    await Promise.all(Array.from({ length: startLanes }, readSome));
     onAppRecords(new Set(tails.keys()));
     for (const [sessionId, tail] of tails) {
       settle(sessionId, tail);
@@ -379,7 +402,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
     const update = (change: (state: Harness) => void): void => {
       let state = harnesses.get(sessionId);
       if (state === undefined) {
-        state = { running: false, wait: null, error: false, cutOff: false, tasks: 0, turnEnd: tails.get(sessionId)?.turnEnd ?? null, limitWait: null, limitName: null, quiet: false };
+        state = { running: false, wait: null, error: null, cutOff: false, tasks: 0, turnEnd: tails.get(sessionId)?.turnEnd ?? null, limitWait: null, limitName: null, quiet: false };
         harnesses.set(sessionId, state);
       }
       change(state);
@@ -404,10 +427,11 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
           state.wait = next ?? null;
         });
       },
-      result: (outcome, at, text = '') => {
+      result: (end, at, text = '') => {
+        const outcome = end !== 'stopped' && harnesses.get(sessionId)?.limitWait != null ? 'limit' : end;
         const quiet = harnesses.get(sessionId)?.quiet === true;
         if (outcome === 'done' && !quiet) tell({ type: 'finished', sessionId, at, text, tasks: harnesses.get(sessionId)?.tasks ?? 0, start: tails.get(sessionId)?.events.start() ?? 'unknown', ...(tails.get(sessionId)?.events.turn() == null ? {} : { target: tails.get(sessionId)?.events.turn() as string }) });
-        if (outcome === 'error' && !quiet) tell({ type: 'error', sessionId, at, text: text === '' ? 'The turn ended with an error.' : text });
+        if (outcome === 'error' && !quiet) tell({ type: 'error', sessionId, at, text: text === '' ? 'The Turn ended with an error.' : text });
         update((state) => {
           Object.assign(state, { running: false, wait: null, error: outcome === 'error' && !quiet, quiet: false });
           if (quiet) return;
@@ -419,8 +443,8 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
         update((state) => {
           state.tasks = count;
         }),
-      stopped: (kind, reason) => {
-        tell({ type: 'error', sessionId, at: now(), text: reason ?? (kind === 'cut-off' ? 'The turn was cut off.' : 'The Session stopped.') });
+      stopped: (kind, reason, told = false) => {
+        if (!told) tell({ type: 'error', sessionId, at: now(), text: reason ?? (kind === 'cut-off' ? 'The Turn was cut off.' : 'The Session stopped.') });
         update((state) => {
           Object.assign(state, { running: false, wait: null, error: kind === 'error', cutOff: kind === 'cut-off' });
         });
@@ -428,6 +452,7 @@ export function openSessionStates(options: SessionStatesOptions): CoreSessionSta
       limitWait: (resetsAt, name = null) =>
         update((state) => {
           state.limitWait = resetsAt;
+          if (resetsAt !== null) state.error ??= false;
           state.limitName = resetsAt === null ? null : name;
         }),
       detach: () => {

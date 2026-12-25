@@ -6,7 +6,7 @@ import { registerCommand } from '../commands.ts';
 import { commitDate, showCommit } from '../CommitList.tsx';
 import { closeLargeView } from '../Details.tsx';
 import { useDiffOptions } from '../FileList.tsx';
-import { AgeMark, ReadState, selectedLines, TimeLine, ViewHeader } from '../history/parts.tsx';
+import { AgeMark, ReadState, selectedLines, TimeLine, useViewFocus, ViewHeader } from '../history/parts.tsx';
 import { baseOf, closeFileView, closeFileViews, openFileView, timeRange, useJob } from '../history/views.ts';
 
 type Band = z.infer<typeof BlameBand>;
@@ -42,6 +42,7 @@ export function BlameView({ region, path, rev }: { region: RegionProps; path: st
   }, [data]);
   const range = useMemo(() => timeRange(bands.map((band) => band.time)), [data]);
   const chosen = picked === null ? null : (bands.find((band) => band.sha === picked) ?? null);
+  useViewFocus(file !== null);
 
   useEffect(() => {
     setPicked(null);
@@ -83,18 +84,18 @@ export function BlameView({ region, path, rev }: { region: RegionProps; path: st
     return (
       <span
         role={band === undefined ? undefined : 'button'}
-        title={band === undefined ? undefined : `${band.sha.slice(0, 8)} · ${band.author} · ${commitDate(band.time)}\n${band.subject}`}
+        title={band === undefined ? undefined : `${band.sha.slice(0, 7)} · ${band.author} · ${commitDate(band.time)}\n${band.subject}`}
         onClick={band === undefined ? undefined : () => setPicked(band.sha === picked ? null : band.sha)}
         style={{ width: gutterWidth }}
-        className={`flex h-full min-w-0 cursor-default items-stretch gap-2 border-r border-line font-sans text-[11.5px] ${first && index > 0 ? 'border-t' : ''} ${lit ? 'bg-tint' : band === undefined ? '' : 'hover:bg-hover'} ${mark === index + 1 ? 'shadow-[inset_0_0_0_1px_var(--acc2)]' : ''}`}
+        className={`flex h-full min-w-0 cursor-default items-stretch gap-2 border-r border-line font-sans text-sm ${first && index > 0 ? 'border-t' : ''} ${lit ? 'bg-tint' : band === undefined ? '' : 'hover:bg-hover'} ${mark === index + 1 ? 'shadow-[inset_0_0_0_1px_var(--acc2)]' : ''}`}
       >
         {band === undefined ? <span className="w-[3px] flex-none" /> : <AgeMark time={band.time} range={range} className="w-[3px] flex-none" />}
         {first && (
-          <>
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span className="flex-none font-mono text-acc2">{band.sha.slice(0, 7)}</span>
             <span className="min-w-0 flex-1 truncate text-muted">{band.author}</span>
             <span className="flex-none pr-2 text-faint">{commitDate(band.time).split(' ').slice(0, 3).join(' ')}</span>
-          </>
+          </span>
         )}
       </span>
     );
@@ -109,15 +110,15 @@ export function BlameView({ region, path, rev }: { region: RegionProps; path: st
       at,
       groups: [
         [
-          { id: 'history-lines', label: lines[0] === lines[1] ? 'History of this line' : `History of lines ${lines[0]}–${lines[1]}`, run: () => openFileView({ repo, kind: 'history', path: step.path, from: step.rev, lines, folder: false }) },
+          { id: 'history-lines', label: lines[0] === lines[1] ? 'History of This Line' : `History of Lines ${lines[0]}–${lines[1]}`, run: () => openFileView({ repo, kind: 'history', path: step.path, from: step.rev, lines, folder: false }) },
           { id: 'copy', label: 'Copy', ...(window.getSelection()?.isCollapsed !== false ? { off: 'No text is selected.' } : {}), run: () => api.copy(window.getSelection()?.toString() ?? '') },
         ],
         band === undefined
           ? []
           : [
-              { id: 'show', label: 'Show in the commit list', run: () => showInList(band.sha) },
-              { id: 'before', label: 'Blame the commit before', ...(band.previous === null ? { off: 'This commit added these lines.' } : {}), run: () => before(band) },
-              { id: 'copy-sha', label: 'Copy the commit ID', run: () => api.copy(band.sha) },
+              { id: 'show', label: 'Show in the Commit List', run: () => showInList(band.sha) },
+              { id: 'before', label: 'Blame the Commit Before', ...(band.previous === null ? { off: 'This commit added these lines.' } : {}), run: () => before(band) },
+              { id: 'copy-sha', label: 'Copy Commit SHA', run: () => api.copy(band.sha) },
             ],
       ],
     });
@@ -143,7 +144,7 @@ export function BlameView({ region, path, rev }: { region: RegionProps; path: st
   return (
     <div data-testid="blame-view" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ViewHeader title="Blame" path={step.path} onClose={closeFileView}>
-        <span className="flex-none font-mono text-[12px] text-faint">{step.rev.length === 40 ? step.rev.slice(0, 8) : step.rev}</span>
+        <span className="flex-none font-mono text-sm text-faint">{step.rev.length === 40 ? step.rev.slice(0, 7) : step.rev}</span>
         <ReadState api={api} file={baseOf(step.path)} done={done} error={error} {...(text === null ? {} : { count: `${known.toLocaleString('en-US')} of ${text.length.toLocaleString('en-US')} lines` })} onCancel={() => job !== null && void api.call('cancelJob', { job })} onAgain={again} />
         <TimeLine range={range} />
         <span className="flex flex-none items-center gap-1">
@@ -159,29 +160,29 @@ export function BlameView({ region, path, rev }: { region: RegionProps; path: st
             Go to line
           </button>
         ) : (
-          <input ref={goBox} aria-label="Go to line" placeholder={`Line, 1 to ${text?.length ?? 1}`} inputMode="numeric" value={goTo} onChange={(event) => setGoTo(event.target.value.replace(/\D/g, ''))} onKeyDown={onGoKey} onBlur={() => setGoTo(null)} data-keeps-esc="" className="field h-7 w-[130px] flex-none px-2 text-[12px]" />
+          <input ref={goBox} aria-label="Go to line" placeholder={`Line, 1 to ${text?.length ?? 1}`} inputMode="numeric" value={goTo} onChange={(event) => setGoTo(event.target.value.replace(/\D/g, ''))} onKeyDown={onGoKey} onBlur={() => setGoTo(null)} data-keeps-esc="" className="field h-7 w-[130px] flex-none px-2 text-sm" />
         )}
       </ViewHeader>
-      <div ref={scroller} tabIndex={-1} data-testid="blame-lines" className="min-h-0 flex-1 overflow-auto outline-none">
+      <div ref={scroller} tabIndex={-1} data-view-main="" data-testid="blame-lines" className="min-h-0 flex-1 overflow-auto outline-none">
         {file !== null ? (
-          <api.DiffView file={file} layout="unified" syntax={options.syntax} fontSize={options.fontSize} showWhitespace={options.showWhitespace} gutter={gutter} onLineMenu={lineMenu} />
+          <api.DiffView file={file} layout="unified" syntax={options.syntax} fontSize={options.fontSize} tabWidth={options.tabWidth} showWhitespace={options.showWhitespace} gutter={gutter} onLineMenu={lineMenu} />
         ) : done ? (
-          <p className={`px-3 py-2 text-[12.5px] ${error === null ? 'text-faint' : 'text-red'}`}>{error ?? 'The file is empty.'}</p>
+          <p className={`px-3 py-2 text-base ${error === null ? 'text-faint' : 'text-red'}`}>{error ?? 'The file is empty.'}</p>
         ) : (
-          <api.Wait text={`Reading the history of ${baseOf(step.path)}...`} className="px-3 py-2" />
+          <api.Wait text={`Reading the history of ${baseOf(step.path)}…`} className="px-3 py-2" />
         )}
       </div>
       {chosen !== null && (
         <div data-testid="blame-commit" className="flex flex-none items-center gap-3 border-t border-line bg-tint px-3 py-2">
           <AgeMark time={chosen.time} range={range} className="h-8 w-1 flex-none rounded-[2px]" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[12.5px] font-semibold text-text">{chosen.subject}</p>
-            <p className="truncate font-mono text-[11.5px] text-muted">{`${chosen.sha.slice(0, 10)} · ${chosen.author} · ${commitDate(chosen.time)}`}</p>
+            <p className="truncate text-base font-semibold text-text">{chosen.subject}</p>
+            <p className="truncate font-mono text-sm text-muted">{`${chosen.sha.slice(0, 7)} · ${chosen.author} · ${commitDate(chosen.time)}`}</p>
           </div>
           <button type="button" onClick={() => showInList(chosen.sha)} className="btn btn-secondary h-7 flex-none">
             Show in the commit list
           </button>
-          <button type="button" disabled={chosen.previous === null} title={chosen.previous === null ? 'This commit added these lines.' : `Blame ${chosen.previous.sha.slice(0, 8)}`} onClick={() => before(chosen)} className="btn btn-secondary h-7 flex-none disabled:opacity-50">
+          <button type="button" disabled={chosen.previous === null} title={chosen.previous === null ? 'This commit added these lines.' : `Blame ${chosen.previous.sha.slice(0, 7)}`} onClick={() => before(chosen)} className="btn btn-secondary h-7 flex-none disabled:opacity-50">
             Blame the commit before
           </button>
           <button type="button" onClick={() => openFileView({ repo, kind: 'history', path: step.path, from: step.rev, lines: null, folder: false })} className="btn btn-secondary h-7 flex-none">

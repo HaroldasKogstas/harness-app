@@ -26,12 +26,13 @@ export function localImage(file: unknown): file is string {
 export function createImageJobs(deps: ImageDeps) {
   return {
     copyImage(file: unknown, png?: unknown): boolean {
-      if (!localImage(file)) return false;
+      const given = typeof png === 'string' && png.startsWith('data:image/png;base64,');
+      if (typeof file !== 'string' || (!localImage(file) && !(given && isRemotePath(file)))) return false;
       if (deps.devClipboardFile !== null) {
         fs.writeFileSync(deps.devClipboardFile, `[image] ${file}`);
         return true;
       }
-      const image = typeof png === 'string' && png.startsWith('data:image/png;base64,') ? deps.fromPng(png) : deps.fromPath(file);
+      const image = given ? deps.fromPng(png) : deps.fromPath(file);
       if (image.isEmpty()) return false;
       deps.writeImage(image);
       return true;

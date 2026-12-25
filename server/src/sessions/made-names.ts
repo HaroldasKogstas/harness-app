@@ -170,8 +170,8 @@ export const madeNameList = (db: DatabaseSync): Record<string, string> =>
 
 export const namingChats = (chats: Chats, names: MadeNames): Chats => ({
   ...chats,
-  open(sessionId, listener, own, ahead) {
+  open(sessionId, listener, own, ahead, newSteps) {
     if (ahead !== true) names.want(sessionId);
-    return chats.open(sessionId, listener, own, ahead);
+    return chats.open(sessionId, listener, own, ahead, newSteps);
   },
 });

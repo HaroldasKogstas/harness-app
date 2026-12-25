@@ -18,6 +18,7 @@ export default defineServer(
     made: async () => (await worktrees.made()).map((row) => row.path),
     changed: () => api.changed('disk'),
     walk: (walk) => folderSizes.walk(walk),
+    watch: (watch) => folderSizes.watch(watch),
   });
   sessions.subscribe((event) => {
     if (event.type !== 'session-removed') return disk.sessionChanged(event.session.sessionId);

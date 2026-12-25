@@ -21,11 +21,11 @@ An Inbox event is one thing that happened in a Session or in the Harness. Each e
 | Limit reached | Alert | A Limit is reached. There is one event for the Limit, not one for each Session. | "5-hour limit reached · resets 14:05", and the Sessions that it stopped |
 | Prompt | List | You sent a Prompt, or a slash command that goes to the Engine, from the Harness, a CLI, or the Claude app. | The first line of the Prompt, or the command |
 | Limit forecast | List | The burn forecast of a Limit goes over 100% for the first time in a Limit window. | "5-hour limit: at this pace you reach it at 13:20" |
-| Harness | List | The daily check finds a new SDK (and so Engine), Electron, or Node 26 version, with one event for each new version. A build failed and rolled back. A part crashed and restarted. The Harness `settings.json` had a bad edit. A reader found a changed file format. | The notice |
+| Harness | List | The daily check finds a new SDK (and so Engine), Electron, or Node 26 version, with one event for each new version. A build failed and rolled back. A part crashed and restarted. The Harness `settings.json` had a bad edit. A drive is almost full, or Claude Code lost lines of a transcript on a full drive ([Full drive](architecture.md#full-drive)). A reader found a changed file format. | The notice |
 
 - The Prompt events keep the "where I have written something" part of item 19.
 - The "3 files +40 −2" counts are the counts of the Turn diff ([Diff pane](session-view.md#diff-pane)). The Inbox keeps them with the Finished event when the turn ends. An older event that has no counts gets them in the background when its row first shows: the Inbox reads each Session one time in a run, one Session at a time.
-- **Row text:** the text of a Finished, Prompt, Question, or Plan event shows with no Markdown marks. This is so on the page, in the Inbox preview, and in the Windows notification. A command of a Permission event shows as typed. A diagnostic line of the Engine (`[ede_diagnostic] …`) shows as "The Engine stopped the turn and gave no reason." A Finished event of a turn with no reply text shows the Prompt of the turn: "Finished: Fix the build".
+- **Row text:** the text of a Finished, Prompt, Question, or Plan event shows with no Markdown marks. This is so on the page, in the Inbox preview, and in the Windows notification. A command of a Permission event shows as typed. A diagnostic line of the Engine (`[ede_diagnostic] …`) shows as "Claude Code stopped the Turn and gave no reason." A Finished event of a turn with no reply text shows the Prompt of the turn: "Finished: Fix the build".
 - **Old Limit rows:** a Limit or forecast row of an earlier day does not say "today" or "tomorrow".
 - **One forecast:** the reset time that the Engine gives moves by some milliseconds between two readings. So the Inbox rounds it to the minute when it tells the Limit windows apart. At its start it removes the extra forecast events that an older build made.
 - A Limit row uses the name of the Limit that the Stats page uses ([Kinds](search-and-stats.md#kinds)).
@@ -54,7 +54,7 @@ An Error event comes from one of these:
 - A stop by the login guard ([Engine](architecture.md#engine)).
 - An Engine that ended during a turn.
 
-A cut-off turn that continued by itself makes no event. A turn that ends with an Error event makes no Finished event, so one Alert plays for it ([Finished turns](sessions.md#finished-turns)).
+The Prompts and the turns that a Fork copies from its source make no event, no Alert, and no Unread mark. A cut-off turn that continued by itself makes no event. A cut-off turn makes one Error event, not one more at each start of the engine server while its Continue banner shows. A turn that ends with an Error event makes no Finished event, so one Alert plays for it ([Finished turns](sessions.md#finished-turns)).
 
 ### Limits
 
@@ -110,6 +110,7 @@ The Session state rules tell each wait, turn end, and error, and its kind ([Need
 ### Missed events
 
 - At start, and after the engine server was down, the Harness adds the events that it missed from the transcripts, with their real times.
+- The read of the missed events can take many seconds on a busy PC. The live events do not wait for it: a wait that you answer in that time closes at once.
 - An event that is more than 2 minutes old when the Harness finds it does not alert.
 - The engine server keeps the last Alert that the UI decided. When the UI starts again (a reload, a restart of the window shell, or a part of the UI that failed and came back), it plays the Alerts that the UI before it did not decide, if they are at most 2 minutes old. So an Alert that comes while the UI reloads still plays, and an Alert that played does not play again.
 - At the first start, the Inbox fills the last 30 days from the transcripts, because it keeps events for 30 days. None of these events alerts. The events of the first-start fill start read.
@@ -129,49 +130,56 @@ Sources: [#21](https://github.com/HaroldasKogstas/Harness/issues/21) points 3 to
 ### Place
 
 - The Inbox is a page in a Tab, as the Search and Stats pages are ([Tabs](window.md#tabs)).
-- The Inbox button in the top Module of the Sidebar opens it. The button shows the number of Sessions with unread Alert events, plus each unread Limit event. So one Session counts one time, also with more unread events ([Top Module](window.md#top-module)).
-- The Tab label shows "Inbox", with the active chip below it.
-- **Inbox preview:** a right-click on the Inbox button opens a popup next to it. Shift+F10 and the Menu key do the same with the focus on the button. A click on the button still opens the Inbox page. The popup lists the unread events as the page does with "Unread only" on: one row for each Session, with its most urgent unread event, the Project, the Session name, the time, the row text, and "+N". The rows of the "Waiting for you" block come first. A Limit row keeps its own row.
+- The Inbox button in the top Module of the Sidebar opens it. The button shows the number of Sessions with unread Alert events, plus each unread Limit event. So one Session counts one time, also with more unread events ([Top Module](window.md#top-module)). An unread Session of another PC counts only while the Inbox can show it: its last Turn ended in the last 30 days.
+- The Tab label shows "Inbox", with the active chip below it, also when the page opens with the last filter.
+- **Inbox preview:** a right-click on the Inbox button opens a popup next to it. Shift+F10 and the Menu key do the same with the focus on the button. A click on the button still opens the Inbox page. The popup lists the events as the page does with "Unread only" on: one row for each Session, with its most urgent event, the Project, the Session name, the time, the row text, and "+N". The rows of the "Waiting for you" block come first, also a wait that you saw. A Limit row keeps its own row.
   - A click on a row opens its event as a row click on the page does ([Clicks](#clicks)), so the Tab rules and the Locked Tab rule apply, and it marks the Session read. Ctrl+click opens it in a new Tab.
-  - Each row has "Mark as read". It marks the Session read, and the popup stays open.
+  - Each unread row has "Mark as read". It marks the Session read, and the popup stays open.
   - The foot of the popup has "Mark all as read" and "Open the Inbox".
-  - With nothing unread, the popup says "Nothing new needs you."
-  - The popup updates live. Esc and a click outside it close it.
+  - With nothing unread and no wait, the popup says "Nothing new needs you."
+  - The popup updates live. Up and Down move in its rows, and Enter opens the row. Esc and a click outside it close it, and the focus goes back to where it was.
   - The Inbox Extension gives the popup through the contract: a page button can have a preview ([Contract kinds](architecture.md#contract-kinds)).
 - No key opens the Inbox in v1 ([Key map](settings-and-keys.md#key-map)).
 - With another PC paired, the page, the preview, and the count hold the events of all PCs ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)).
 
 ### Header
 
-The header holds the filter chips, the Project filter, "Mark all as read", and "Mute sounds".
+- The header row holds the title, "Mark all as read", and "Mute sounds" (an icon button). "Mark all as read" is off while nothing is unread.
+- One toolbar row holds the kind of the events, "Unread only", the Project filter, and the sort menu. It never wraps. On a page less than 610 px wide, the kinds are a list ("All events"). On a page less than 760 px wide, the sort menu is an icon button.
+- The header and the toolbar stand still, and only the list scrolls.
+- On the phone, the phone bar holds the title and "Mark all as read". Its ⋯ menu holds "Mute sounds", "Sort", and "Alert settings". The toolbar row holds the kind, "Unread", and the Project filter. After "Mark all as read", a bar at the bottom shows "3 marked as read" and "Undo" for 12 s.
 
 ### List
 
-- A top block, "Waiting for you", holds the open Permission, Question, Plan, and Error events, oldest first.
-- Below it come all other events, newest first, with day lines: Today, Yesterday, then dates ("17 December", with the year when it is not this year).
-- The list loads more as you scroll. The Tab keeps the scroll position, so Back and a change of the Tab bring you to the same place.
-- **One row for each Session with "Unread only":** each Session shows one row, its most urgent unread event. The events of the "Waiting for you" block (Permission, Question, Plan, and Error) come first, then Finished, then the other kinds. Among events of the same rank, the newest wins. The row shows "+1", "+2", and so on when the Session has more unread events. A Limit row is not a Session row, so each unread Limit event keeps its row.
+- A top block, "Waiting for you", holds the open Permission, Question, Plan, and Error events, oldest first, with their count. Its rows show their time, and also their date while one of them is not from today. While the block is out of view, a button at the top of the list, such as "4 wait for you", goes back to it.
+- **A wait stays until its answer:** a Permission, a Question, or a Plan stays in the block while its Session waits, also after you saw it and with "Unread only" on. After you saw it, its row is not bold, and it does not count on the Inbox button.
+- Below it come all other events, newest first, with day lines: Today, Yesterday, then dates ("17 December", with the year when it is not this year). The line of the day stays at the top while its rows scroll.
+- The list loads more as you scroll. The Tab keeps the scroll position and the row that you opened, so Back and a change of the Tab bring you to the same place, with the focus on that row.
+- **One row for each Session with "Unread only":** each Session shows one row, its open wait or else its most urgent unread event. The events of the "Waiting for you" block (Permission, Question, Plan, and Error) come first, then Finished, then the other kinds. Among events of the same rank, the newest wins. The row shows "+1", "+2", and so on when the Session has more unread events. A Limit row is not a Session row, so each unread Limit event keeps its row.
 - With "Unread only" off, the list is a full log: each event has its row.
 - **List sort:** a sort menu sorts the list by Time (the default: newest first), Session, Project, or Kind. The arrow next to it inverts the order. The engine server sorts all events before it sends the first part, so the order never covers only the loaded part. A sort by Time keeps the day lines. Another sort shows one list with no day lines, and each row shows its date with its time. The "Waiting for you" block keeps its order: it is a queue, oldest first ([Lists](window.md#lists)).
 
 ### Row
 
-- A row shows the kind icon in its color, the time, the Project label over the Session name (as in a Tab label), the row text, and the Session state dot as it is now. The name column takes up to a quarter of the width.
-- Unread rows are bold, with a dot at the left. The state dot at the right shows only that the Session runs or needs you.
+- A row has two lines. The first line is the Session name. The second line is the Project and the row text. The kind icon in its color and the time stand at the left. "+N", the count of files, the outcome, and the Session state dot stand at the right.
+- The name of an unread row is bold, with a dot at the left. The state dot shows only that the Session runs or needs you.
+- The row under the pointer, and the row with the focus, shows the button "Mark as read" or "Mark as unread" over the end of its text, and in the block also "Mark as completed". So nothing in the row moves.
+- When the row with the focus leaves the list, the focus goes to the row that takes its place.
+- On the phone, the time stands at the right of the name. An unread row has the button "Mark as read" ("Mark as completed" on an open Error). A long press opens the menu of the row.
 - Limit and Harness rows show "Limits" or "Harness" in place of a Session.
 
 ### Filters
 
 - One chip is on at a time: All (the default), Needs you (only open events: a live to-do list), Finished, Errors, Prompts, and Other (Limit and Harness events).
 - The chip filters the "Waiting for you" block and the list below it. So with Needs you, only the block shows.
-- The "Unread only" switch works with every chip. The chip filters the events first, and the one-row rule then applies to the events that are left. So with Finished, a Session shows its newest unread Finished event, and "+N" counts only its other unread Finished events.
+- The "Unread only" switch works with every chip, and it never hides an open wait of the block. The chip filters the events first, and the one-row rule then applies to the events that are left. So with Finished, a Session shows its newest unread Finished event, and "+N" counts only its other unread Finished events.
 - There is no text search, because the Search page does that.
 - The side store keeps the last filters of the page ([Settings stores](settings-and-keys.md#settings-stores)).
 
 ### Read state
 
 - An Alert event is unread until you see its Session after the event ([When an Alert plays](#when-an-alert-plays)). So the Inbox and the Sidebar's Unread state are one state ([Menu actions](sessions.md#menu-actions)).
-- "Mark as read" on a row marks its whole Session read, as the Session menu does. "Mark all as read" marks every Session read. For 12 s, its button shows "Undo: 3 marked as read". A click makes these Sessions and Limit events unread again.
+- "Mark as read" on a row marks its whole Session read, as the Session menu does. "Mark all as read" marks every Session read, also an unread Session with no event in the list. For 12 s, its button shows "Undo: 3 marked as read", with the count of the Inbox button of before. A click gives these Sessions and Limit events their state of before: each unread event is unread again, and an error waits for you again. A Session that you looked at since then stays as it is. The second click of a double-click does not count, because this button has the place of the first one.
 - "Mark as unread" on a row marks its Session Unread, and the newest Alert event of that Session becomes unread.
 - "Mark as completed" marks the events of the Session read. An open wait stays open, because the Session still waits. An open Error event closes.
 - An Error event of a Session that you saw and left closes too, because the Session no longer needs you ([Menu actions](sessions.md#menu-actions)).
@@ -249,11 +257,27 @@ An Alert is the sound and the Windows notification that call you to an Alert eve
 - Its events still show in the Inbox, and a Session with unread Alert events counts on the Inbox button.
 - Its Session state still shows in the Sidebar, the Tabs, and the tray.
 
+### Muted Session
+
+- "Mute notifications" in the Session menu and in the Tab menu mutes one Session, and a second click turns its notifications on again. It works for each Session, also for a Session of another PC. A Harness before 0.12.0 has no Mute for a Session: for a Session of such a PC, the item is off and says to update that PC.
+- A muted Session makes no sound and no Windows notification, on this PC and on each other PC, and no notification on the phone. It has no reminder. It does not count on the Inbox button, on the taskbar badge, or in the tray.
+- Its events still show in the Inbox, and its Session state still shows in the Sidebar and in the Tabs. So nothing is lost.
+- A crossed bell shows in its Sidebar row and in its Tab.
+- **Sessions that an agent started:** the setting "Notifications of Sessions that an agent started" (Settings > Audio) is on by default. While it is off, each such Session is muted from its start ([Sessions that an agent started](sessions.md#sessions-that-an-agent-started)). Its menu item shows the check, and a click turns the notifications of that one Session on. Your own choice for a Session stays when the setting changes.
+- The setting is the same on all PCs ([Same on all PCs](settings-and-keys.md#same-on-all-pcs)). The PC that owns the Session decides, so a muted Session sends no Alert to any place.
+- The sounds of all Sessions together have their own switch ([Mute](#mute)).
+
+Source: user feedback, 2026-12-24.
+
+### Incognito Session
+
+An [incognito Session](sessions.md#incognito-session) alerts with a neutral text only: "An incognito Session needs you", "An incognito Session finished", or "An incognito Session stopped with an error". The Windows notification shows no name, no Project, and no text of it. The Alert goes to no other PC and to no phone. Its Inbox rows go away when it ends.
+
 ### Mute
 
 - "Mute sounds" is in the tray menu, on the Inbox page, and as the Mute button in the top row of each window. Each plain mute action (a click on the Mute button, the tray item, the button of the Inbox page, the Audio section of the Settings page, and the key `sounds.mute`) mutes the sounds until you turn them on. Only the right-click menu of the Mute button gives a time.
 - The Mute button is a speaker, left of the status line button. A click mutes the sounds until you turn them on: the button shows the crossed speaker with no time, and its hint says "Sounds are muted. Click to turn sounds on." While sounds are muted for a time, it shows the crossed speaker and the time left in short form ("58m", "4h", "30h"), and its hint says until when, for example "Sounds muted until 22:47. Click to turn sounds on." (with the date when the end is not today). A click while sounds are muted turns them on at once.
-- A right-click on the Mute button, or the menu key, gives the times: 15 minutes, 1 hour, 4 hours, "Mute for [ ] hours", and "Until I turn them on". While sounds are muted, the menu also has "Turn sounds on".
+- A right-click on the Mute button, or the menu key, gives the times: "Mute for 15 minutes", "Mute for 1 hour", "Mute for 4 hours", "Mute for [ ] hours", and "Mute until I turn them on". While sounds are muted, the menu also has "Turn sounds on".
 - "Mute for [ ] hours" has a small field "Hours" and a Mute button. Enter or Mute mutes for that number of hours. It takes a number above 0 up to 999, also a part of an hour with a point or a comma ("1.5", "0,5"). A bad value gets a red border and mutes nothing. The menu stays open while you type, and Up, Down, and Esc still work in it.
 - The key row "Mute sounds" (`sounds.mute`) has no default key. Its key mutes the sounds until you turn them on, or turns them on.
 - The Mute button, the tray item, the mute mark, and the Inbox page show the same state, in each window. When the time ends, all of them change by themselves.
@@ -270,7 +294,7 @@ An Alert is the sound and the Windows notification that call you to an Alert eve
 
 ### The Alert log
 
-The server log records each Alert, so a sound that you did not hear can be traced. The line `alert` gives the Alert (its number, the event, the kind, and the Session). The line `alert-sound` gives the decision of the UI: `queued`, `merged` (a waiting Alert of the same kind plays the sound), or the reason that no sound plays (`seen`, `muted`, `off`, `late`, `stale`, `unimportant`, `quiet`). After the sound, a second `alert-sound` line gives `played` with the file, `failed`, or `no-file`. Problems of the hidden player window go to the window log (`sound-player`).
+The server log records each Alert, so a sound that you did not hear can be traced. The line `alert` gives the Alert (its number, the event, the kind, and the Session). The line `alert-sound` gives the decision of the UI: `queued`, `merged` (a waiting Alert of the same kind plays the sound), or the reason that no sound plays (`seen`, `muted`, `off`, `late`, `stale`, `unimportant`, `session-muted`, `quiet`). After the sound, a second `alert-sound` line gives `played` with the file, `failed`, or `no-file`. Problems of the hidden player window go to the window log (`sound-player`).
 
 ### Reminder
 
@@ -294,7 +318,7 @@ A Sound set is the audio files that the Harness picks from for one kind of Alert
 - **Pick:** Random takes a random file of the set, never the same file twice in a row. A file that does not play is skipped.
 - **Formats:** wav, mp3, ogg, flac, and m4a. Other files in the folder are not part of a set.
 - **Volume:** one volume setting for all sounds. The default is 100%.
-- **Settings:** the "Audio" section of the Settings page has the sound folder, the volume, and Mute sounds. For each Alert kind, it has the sound switch, the sound of the kind, Play, Open folder, and the Windows notification switch ([Settings](settings-and-keys.md#settings)). The list of the sound of a kind has Random with its file count, each built-in sound, each file of the folder of the kind and of the top of the sound folder, and "Choose a file…". "Choose a file…" opens a file dialog for wav, mp3, ogg, flac, and m4a files. Play plays the sound of the row: a random file of the set for Random.
+- **Settings:** the "Audio" section of the Settings page has the sound folder, the volume, Mute sounds, and "Notifications of Sessions that an agent started" ([Muted Session](#muted-session)). For each Alert kind, it has the sound switch, the sound of the kind, Play, Open folder, and the Windows notification switch ([Settings](settings-and-keys.md#settings)). The list of the sound of a kind has Random with its file count, each built-in sound, each file of the folder of the kind and of the top of the sound folder, and "Choose a file…". "Choose a file…" opens a file dialog for wav, mp3, ogg, flac, and m4a files. Play plays the sound of the row: a random file of the set for Random.
 - **Open folder:** when the subfolder of the kind is missing, Open folder makes it, then opens it.
 - **No Project sounds in v1.** The trained voice (Later) can say the Project and what it needs.
 

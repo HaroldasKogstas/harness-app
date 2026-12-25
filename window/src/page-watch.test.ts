@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { againMs, createFaultReport, pageRule, watchPage, type PageWatchOptions } from './page-watch.ts';
+import { againMs, createFaultReport, hiddenMs, pageRule, watchPage, type PageWatchOptions } from './page-watch.ts';
 
 afterEach(() => void vi.useRealTimers());
 
@@ -38,6 +38,7 @@ function watched(change: Partial<PageWatchOptions> = {}) {
     skip: () => false,
     inView: () => true,
     shown: () => true,
+    front: () => true,
     report: (fault) => calls.push(`report ${fault.kind}`),
     offer: (signal) => {
       calls.push('offer');
@@ -51,11 +52,11 @@ function watched(change: Partial<PageWatchOptions> = {}) {
   return { watch, calls, signals, answers };
 }
 
-test('a frozen window in view gets one offer to reload after 8 seconds: Wait asks again after 30 seconds, and the offer goes away when the page answers', async () => {
+test('a frozen window in view gets one offer to reload after 15 seconds: Wait asks again after 30 seconds, and the offer goes away at the moment when the page answers', async () => {
   vi.useFakeTimers();
   const { watch, calls, signals, answers } = watched();
   watch.answer({ frame: true });
-  await vi.advanceTimersByTimeAsync(7000);
+  await vi.advanceTimersByTimeAsync(14_000);
   expect(calls).toEqual(['report silent']);
   await vi.advanceTimersByTimeAsync(5000);
   expect(calls).toEqual(['report silent', 'offer']);
@@ -66,19 +67,50 @@ test('a frozen window in view gets one offer to reload after 8 seconds: Wait ask
   expect(calls.filter((call) => call === 'offer')).toHaveLength(2);
   expect(signals[1]?.aborted).toBe(false);
   watch.answer({ frame: true });
-  await vi.advanceTimersByTimeAsync(1000);
+  expect(watch.frozen()).toBe(false);
   expect(signals[1]?.aborted).toBe(true);
   expect(calls.at(-1)).toBe('back');
   expect(calls).not.toContain('reload');
   watch.stop();
 });
 
-test('a frozen window that is hidden reloads with no question', async () => {
+test('a page that answers with no new picture is no longer silent, and the count of its picture goes on', async () => {
+  vi.useFakeTimers();
+  const { watch, calls } = watched();
+  watch.answer({ frame: true });
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(watch.frozen()).toBe(true);
+  watch.answer({ frame: false });
+  expect(watch.frozen()).toBe(false);
+  for (let second = 0; second < 6; second++) {
+    await vi.advanceTimersByTimeAsync(1000);
+    watch.answer({ frame: false });
+  }
+  expect(calls).toEqual(['report silent', 'back', 'report still']);
+  watch.stop();
+});
+
+test('a frozen window that is hidden reloads with no question after 30 seconds', async () => {
   vi.useFakeTimers();
   const { watch, calls } = watched({ shown: () => false, inView: () => false });
   watch.answer({ frame: true });
-  await vi.advanceTimersByTimeAsync(9000);
+  await vi.advanceTimersByTimeAsync(hiddenMs - 2000);
+  expect(calls).toEqual(['report silent']);
+  await vi.advanceTimersByTimeAsync(4000);
   expect(calls).toEqual(['report silent', 'reload']);
+  watch.stop();
+});
+
+test('a frozen window without the focus asks nothing, so no dialog takes the focus of other work, and it asks when you click on it', async () => {
+  vi.useFakeTimers();
+  let front = false;
+  const { watch, calls } = watched({ front: () => front });
+  watch.answer({ frame: true });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(calls).toEqual(['report silent']);
+  front = true;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(calls).toEqual(['report silent', 'offer']);
   watch.stop();
 });
 
@@ -117,3 +149,21 @@ test('a page that waits gets a new graphics process, one for all windows and at 
   await still();
   expect(killed).toEqual([100, 101]);
 }, 20_000);
+
+test('on a PC with no free processor time, a page that waits keeps its graphics process until the second report, because it can wait for its turn', async () => {
+  const killed: number[] = [];
+  const report = createFaultReport({
+    metrics: () => [
+      { pid: 100, type: 'GPU', cpu: { percentCPUUsage: 0 }, memory: { workingSetSize: 2048 } },
+      { pid: 8, type: 'Tab', cpu: { percentCPUUsage: 0, cumulativeCPUUsage: 3 }, memory: { workingSetSize: 4096 } },
+    ],
+    kill: (pid) => killed.push(pid),
+    facts: () => Promise.resolve({ shutdown: null, system: { t: Date.now(), cpu: { use: 100 } } } as unknown as Awaited<ReturnType<Parameters<typeof createFaultReport>[0]['facts']>>),
+    log: () => {},
+  });
+  const page = { window: 'main', pid: 8, stack: () => Promise.resolve(''), frozen: () => true };
+  await report(page, { kind: 'silent', ms: 5000 }, '');
+  expect(killed).toEqual([]);
+  await report(page, { kind: 'silent', ms: 35_000 }, '');
+  expect(killed).toEqual([100]);
+});

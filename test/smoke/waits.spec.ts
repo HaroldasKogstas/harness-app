@@ -39,7 +39,8 @@ test('with a slow engine server, the Storage page, the Stats page, and the Searc
     await expect(main.getByRole('region', { name: 'Totals' })).not.toContainText('No data');
     await expect(main.getByRole('region', { name: 'Usage and Cost' }).getByRole('status')).toHaveCount(0, { timeout: 15000 });
 
-    await page.getByRole('searchbox', { name: 'Search Sessions' }).fill('made');
+    await page.getByRole('textbox', { name: 'Filter Sessions' }).fill('made');
+    await page.keyboard.press('Control+Enter');
     await expect(main.getByTestId('searching')).toBeVisible();
     await expect(main.getByTestId('searching').getByTestId('spinner')).toBeVisible();
     await expect(main).not.toContainText('No matches');

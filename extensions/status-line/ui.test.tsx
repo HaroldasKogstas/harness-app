@@ -32,6 +32,7 @@ function setup(data: Record<string, unknown>, commandFound: boolean | ((name: st
     openPathMenu,
     renameSession,
     useGuard: () => () => guard,
+    useSetting: () => undefined,
     useSearchBox: () => () => {},
   } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
@@ -41,6 +42,20 @@ function setup(data: Record<string, unknown>, commandFound: boolean | ((name: st
   };
   return { half, show, runCommand, openSession, renameSession, openPathMenu };
 }
+
+test('the Usage part has one line while no Limit has a reading, and a row for each view from the first reading on', () => {
+  const part = (data: Record<string, unknown>): string => {
+    const Part = setup(data).half.railParts?.[0]?.component as (props: { sessionId: string | null }) => React.JSX.Element;
+    const { container, unmount } = render(<Part sessionId={null} />);
+    const text = container.textContent ?? '';
+    unmount();
+    return text;
+  };
+  expect(part({ limits: [] })).toBe('No Limits yet. Claude Code gives them after you sign in.');
+  expect(part({ limits: [], usageRun: { failedAt: Date.now() } })).toMatch(/^No Limits yet\. The last try failed at .+, and the Harness tries again\.$/);
+  expect(part({ limits: [{ limit: 'seven_day', percent: 12, asOf: Date.now(), resetsAt: null, forecast: null }] })).toMatch(/Weekly.*12%/);
+  expect(part({ limits: [{ limit: 'seven_day', percent: 12, asOf: Date.now(), resetsAt: null, forecast: null }] })).toContain('5-hourNot known yet');
+});
 
 test('the Extension gives its Modules in the status line, each one cell by default', () => {
   const { half } = setup({});
@@ -197,7 +212,7 @@ test('the Session Module shows the name, the rename pen, and the label with the 
   setup({ session: { name: long, folder: 'C:\\work\\demo' } }).show('session');
 
   expect(document.querySelector('.type-status-label')?.textContent).toBe('Session · C:\\work\\demo');
-  expect(screen.getByText('C:\\work\\demo').className).toContain('normal-case');
+  expect(screen.getByText('C:\\work\\demo').parentElement?.className).toContain('normal-case');
   const name = screen.getByText(long);
   expect(name.className).toContain('truncate');
   expect(name.closest('[data-hover]')?.getAttribute('data-hover')).toBe(`${long}\nC:\\work\\demo`);
@@ -329,6 +344,16 @@ test('the Context Module shows a meter and the percent with one decimal, the len
 
   setup({ context: contextOf({ length: null, percent: null, usable: null }) }).show('context');
   expect(screen.getAllByText('—')).toHaveLength(1);
+});
+
+test('in the low status line, the Context of a Session with no reply yet keeps its place with a dash, and a Tab with no Session does not show it', () => {
+  const { half } = setup({ context: contextOf({ length: null, percent: null, usable: null }) });
+  const Context = half.modules?.find((module) => module.id === 'context')?.component as (props: ModuleProps) => React.JSX.Element;
+  const low = { width: 1, height: 1, low: true } as const;
+  const { container, rerender } = render(<Context sessionId="s1" size={low} />);
+  expect([container.textContent, container.querySelector('[data-none]')]).toEqual(['Context—', null]);
+  rerender(<Context sessionId={null} size={low} />);
+  expect(container.querySelector('[data-none]')).not.toBeNull();
 });
 
 test('a click on the Context Module runs the Context command of session-rail and shows the Session view, and it does nothing while that command does not exist', async () => {

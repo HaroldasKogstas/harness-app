@@ -52,6 +52,27 @@ test('an attached file of the Project keeps its own path; a file from outside, a
   expect(await attachments.fromPath('s1', path.join(tmp, 'gone.pdf'), []).catch(attachError)).toBe('the file is gone');
 });
 
+test('a Draft that comes late, with a file of the form before it changed to or from incognito, names the file at its new place', () => {
+  const data = path.join(tmp, 'data');
+  let own: string | null = path.join(data, 'incognito', 't9', 'files');
+  const attachments = createAttachments(data, () => own);
+  const image = attachments.save('tab:t9', 'shot.png', 'image/png', Buffer.from('png'));
+  const late: DraftPart[] = [{ kind: 'text', text: 'Look at this' }, image];
+  attachments.carry('tab:t9', () => void (own = null));
+  expect(fs.existsSync(image.path)).toBe(false);
+
+  const held = attachments.follow('tab:t9', late);
+  const now = path.join(data, 'attachments', 'new-t9', path.basename(image.path));
+  expect(held).toEqual([late[0], { ...image, path: now }]);
+  expect(fs.readFileSync(now, 'utf8')).toBe('png');
+  expect(attachments.follow('tab:t9', held)).toBe(held);
+
+  attachments.carry('tab:t9', () => void (own = path.join(data, 'incognito', 't9', 'files')));
+  expect(attachments.follow('tab:t9', held)).toEqual(late);
+  const outside: DraftPart[] = [{ ...image, path: path.join(tmp, path.basename(image.path)) }];
+  expect(attachments.follow('tab:t9', outside)).toBe(outside);
+});
+
 test('the sweep keeps each copy that something names and deletes the rest, and the file URL serves only copies', () => {
   const attachments = createAttachments(path.join(tmp, 'data'));
   const kept = attachments.save('s1', 'a.png', 'image/png', Buffer.from('a'));

@@ -33,9 +33,11 @@ test('a Fork folds under its source, the fold opens and closes, an Unread Fork o
     await expect(sidebar.locator(`[data-session="${sourceId}"]`)).toBeVisible();
     await expect(forkRow).toHaveCount(0);
 
-    await sidebar.getByRole('button', { name: '▸ 1 nested' }).click();
+    const fold = sidebar.getByRole('button', { name: '1 Fork' });
+    await fold.click();
     await expect(forkRow.getByTestId('nest-arrow')).toBeVisible();
-    await sidebar.getByRole('button', { name: '▾ 1 nested' }).click();
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await fold.click();
     await expect(forkRow).toHaveCount(0);
 
     const now = Date.now();

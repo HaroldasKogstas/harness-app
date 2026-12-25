@@ -314,3 +314,15 @@ test('a take back and a Queue Edit number the paste chips of each Prompt and of 
   const draft = backIntoDraft({ load: (owner) => drafts.get(owner) ?? emptyDraft, save: (owner, next) => void drafts.set(owner, next) }, 's1', taken);
   expect(draft.parts.flatMap((part) => (part.kind === 'paste' ? [`${part.id} ${part.text.split(' ')[0]}`] : []))).toEqual(['1 one', '2 two', '3 draft']);
 });
+
+test('a Prompt that you take back has the cursor at its end, and a Prompt that comes back by itself leaves the cursor at its place in the text that you write', () => {
+  const back = (current: Draft, asked: boolean): string => {
+    const draft = backIntoDraft({ load: () => current, save: () => {} }, 's1', [{ kind: 'text', text: 'Fix ' }, { kind: 'paste', id: 1, text: 'the log' }, { kind: 'file', path: 'C:\\work\\plan.png', name: 'plan.png', mime: 'image/png', size: 1, text: '' }], asked);
+    const units = draft.parts.map((part) => (part.kind === 'text' ? part.text : part.kind === 'paste' ? '#' : '')).join('');
+    return `${units.slice(0, draft.cursor)}|${units.slice(draft.cursor)}`;
+  };
+  const typed: Draft = { parts: [{ kind: 'text', text: 'Then test' }], cursor: 4 };
+
+  expect([back(emptyDraft, true), back(typed, true)]).toEqual(['Fix #|', 'Fix #|\nThen test']);
+  expect([back(emptyDraft, false), back(typed, false)]).toEqual(['Fix #|', 'Fix #\nThen| test']);
+});

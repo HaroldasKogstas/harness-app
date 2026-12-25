@@ -4,7 +4,7 @@ A Windows desktop app that runs and manages [Claude Code](https://github.com/ant
 
 ![A Session that runs three Subagents](docs/media/hero.gif)
 
-The Harness shows every Session of your PC in one Sidebar: the Sessions of the Claude Code app, of the CLI, and of the Harness itself. Each Session runs in a Tab, on the Engine of the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) and on your own Claude login. All data stays on your PC and on the Devices that you pair.
+The Harness shows every Session of your PC in one Sidebar: the Sessions of the Claude Code app, of the CLI, and of the Harness itself. Each Session runs in a Tab, on the Engine of the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) and on your own Claude login. The Harness has no cloud server and collects nothing: its data stays on your PC and on the Devices that you pair. What Claude works with in your Sessions, such as your Prompts and the files that it reads, goes to Anthropic, the same as in Claude Code.
 
 ## What it does
 
@@ -16,20 +16,21 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Side chat** | A question to the agent while it works, answered from the Session, with no stop of the Turn. |
 | **Keep warm** | A ping keeps the prompt cache of a Session warm, with a flame toggle in the Prompt box and on each Tab. |
 | **Keep going** | A switch that sends a Prompt to an idle Session, so long work goes on with nobody at the PC, with a toggle in the Prompt box. |
-| **Admin mode** | A shield button gives the agent of one Session administrator rights after one question of Windows, so it does not stand still at an administrator step. A log shows each command. |
+| **Admin mode** | A shield button gives the agent of one Session administrator rights after one question of Windows, so it does not stand still at an administrator step. A shield in the top row lists the Sessions that have these rights, and a restart of the Harness keeps them. A log shows each command. |
 | **Auto-compact window** | The size at which a Session compacts by itself, for one Session or for all, with a chip in the Prompt box. |
 | **Remote Control** | A Session goes on in the Claude app on your phone: `/rc` connects it, and a chip shows the state and the link. |
 | **Session rail** | The Map, the Timeline, and Modules for the context, the environment, MCP servers, background tasks, and outputs. |
+| **Incognito** | A Session that leaves nothing on the PC: when you close its Tab, there is no transcript, no row in a list, and no search hit. |
 | **Search** | A search of the names and the text of all Sessions, with a Best match order, a typo fix, and the results of your other PCs. |
 | **Prompts** | One list of all your sent Prompts and Drafts of all Projects, with filters and sorts. Up on a New Session page also shows the unsent Drafts of every folder. |
 | **Forks** | A Fork from any Prompt, a rewind, and a Fork tree of all Sessions. |
 | **Inbox** | The events of all Sessions, with Alert sounds for a question or a finished Turn. |
-| **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them. |
+| **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them, on one PC, on some, or on all your PCs. |
 | **Git page** | A full Git client next to the Sessions. |
 | **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
 | **Devices** | Your PCs work as one: the Sessions of all your PCs are in one Sidebar with the same menu, and the pages show them together. A repo that is on more than one PC is one Project, and a new Session starts on the PC that you pick. The settings of your work are the same on each PC, and each Device keeps its own layout. A share switch for each kind of data. |
 | **Agents on each PC** | Claude finds, reads, starts, and instructs your other Sessions, also on another PC, and the answer comes back by itself. |
-| **Phone** | An Android app that shows the Harness of your PC, with a layout for a narrow screen and for the inner screen of a fold phone. Your PCs open the files of the phone: copy, send, rename, and delete. |
+| **Phone** | An Android app that shows the Harness of your PC, with a layout of its own for a narrow screen and for the inner screen of a fold phone. With no connection, your Prompts and your taps wait and go out one time when the PC is back. Your PCs open the files of the phone: copy, send, rename, and delete. |
 | **Your look** | A custom color scheme, a scroll bar choice for each section, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
 
 ## A closer look
@@ -181,6 +182,7 @@ How access works:
 - The share Control gives full access to the PC: an agent that gets a Prompt can read each file and run each command. Give it only to your own Devices.
 - A command for a Session of another PC passes the same checks there as a remote Tab: the signature, the shares, and the paths.
 - The share Agents lets the agents of another PC reach the Sessions here. A message of an agent is never your approval, and an agent gets no wider rights through another Session: a Prompt to a Session with a wider permission mode is refused, and only a Session with Admin mode can send a Prompt to another Session with Admin mode.
+- You can turn on Admin mode for a Session on another PC when that PC shares Terminal with your PC. Windows still asks on the screen of that PC, and only a person there can answer. A phone cannot turn it on, but it can turn it off.
 - An agent on another PC can run a command with administrator rights here only while you have Admin mode on in its Session and in a Session here, and while this PC shares Agents and Terminal with that PC. This PC checks both itself, and its log names each command and who asked.
 - The phone app locks with your fingerprint or your screen lock.
 - The phone opens no port for its files. It asks its paired PCs for work, checks the signature of each answer, and allows only paths in its shared storage. You turn it on for each PC in the menu of the app.

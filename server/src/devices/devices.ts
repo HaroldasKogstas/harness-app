@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { DeviceCard, deviceColor, DeviceHello, DeviceName, devicePublicPort, remoteWindowId, type DeviceSummary, type LinkView } from '@harness/protocol/devices';
+import { DeviceCard, deviceColor, DeviceHello, DeviceName, devicePublicPort, remoteWindowId, type DeviceLook, type DeviceSummary, type LinkView } from '@harness/protocol/devices';
 import type { Log } from '@harness/protocol/log';
 import { channelPrefix } from '@harness/protocol/peer-channel';
 import type { Settings } from '@harness/protocol/settings';
@@ -36,6 +36,8 @@ export type Devices = {
   pairing: Pairing;
   remote: RemoteSessions;
   remoteSocket(session: RemoteSession, name: string): RemoteSocket;
+  name(): string;
+  look(): { deviceId: string; look: DeviceLook } | null;
   summary(): DeviceSummary;
   frameOrigins(): string[];
   places(): { dataDir: string; claudeFolder: string; home: string };
@@ -56,6 +58,22 @@ const statusMs = 10_000;
 
 export const warmMs = 120_000;
 
+const linkWaitMs = 12_000;
+
+export function linkStarted(devices: Pick<Devices, 'link' | 'subscribe'>, ms = linkWaitMs): Promise<void> {
+  if (devices.link().state !== 'starting') return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref();
+    const unsubscribe = devices.subscribe(() => (devices.link().state === 'starting' ? undefined : done()));
+  });
+}
+
 const warmStepMs = 3_000;
 
 export const warmNote = 'Tailscale gets the certificate of this PC. The first time can take a minute.';
@@ -70,7 +88,8 @@ const jsonOf = (body: Buffer): unknown => {
 
 export function openDevices(options: DevicesOptions): Devices {
   const now = options.now ?? Date.now;
-  const trust = openTrustStore(options.db);
+  const looks = () => options.settings.current().deviceLooks;
+  const trust = openTrustStore(options.db, looks);
   const routes = createDeviceRoutes();
   const listeners = new Set<() => void>();
   let identity: Identity | null = null;
@@ -99,15 +118,16 @@ export function openDevices(options: DevicesOptions): Devices {
     },
   });
   const settings = () => options.settings.current().devices;
+  const ownLook = () => (Object.keys(looks()).length === 0 ? undefined : looks()[ownIdentity().deviceId]);
+  const ownName = (): string => ownLook()?.name ?? settings().name ?? (DeviceName.safeParse(options.hostName).success ? options.hostName.trim() : 'PC');
   const card = (): DeviceCard => {
     const own = ownIdentity();
-    const name = settings().name ?? (DeviceName.safeParse(options.hostName).success ? options.hostName.trim() : 'PC');
-    return DeviceCard.parse({ deviceId: own.deviceId, name, kind: 'pc', icon: settings().icon, publicKey: own.publicKey, origin: publicOrigin });
+    return DeviceCard.parse({ deviceId: own.deviceId, name: ownName(), kind: 'pc', icon: ownLook()?.icon ?? settings().icon, publicKey: own.publicKey, origin: publicOrigin });
   };
   const pairing = createPairing({ self: card, trust, now, paired: (device) => options.log('device-paired', { device: device.deviceId, kind: device.kind }) });
   const summary = (): DeviceSummary => {
     const own = card();
-    return { deviceId: own.deviceId, name: own.name, icon: own.icon, color: settings().color ?? deviceColor(own.deviceId), kind: own.kind };
+    return { deviceId: own.deviceId, name: own.name, icon: own.icon, color: (ownLook() ?? settings()).color ?? deviceColor(own.deviceId), kind: own.kind };
   };
   const remote = openRemoteSessions({ db: options.db, trust, settings, on: () => listener !== null, publicHost: () => (publicOrigin?.startsWith('https://') === true ? new URL(publicOrigin).host : null), now });
   pairing.subscribe(changed);
@@ -259,8 +279,14 @@ export function openDevices(options: DevicesOptions): Devices {
     return turn;
   };
   let wanted = settings().enabled;
+  let shownLooks = JSON.stringify(looks());
   const unsubscribe = options.settings.subscribe(() => {
     remote.check();
+    const nextLooks = JSON.stringify(looks());
+    if (nextLooks !== shownLooks) {
+      shownLooks = nextLooks;
+      trust.looksChanged();
+    }
     if (settings().enabled === wanted) return;
     wanted = settings().enabled;
     void follow(wanted);
@@ -297,6 +323,8 @@ export function openDevices(options: DevicesOptions): Devices {
         };
       },
     }),
+    name: ownName,
+    look: () => (settings().enabled || identity !== null ? { deviceId: ownIdentity().deviceId, look: { name: ownName(), icon: card().icon, color: (ownLook() ?? settings()).color } } : null),
     summary,
     places: () => ({ dataDir: options.dataDir, claudeFolder: options.claudeFolder ?? path.join(os.homedir(), '.claude'), home: options.home ?? os.homedir() }),
     frameOrigins: () => trust.list().flatMap((device) => (device.state === 'trusted' && device.kind === 'pc' && device.origin !== null ? [device.origin] : [])),

@@ -20,6 +20,7 @@ import { createWeb, type WebPart } from './server/ops/web.ts';
 import { createAutoFetch, type AutoFetch } from './server/ops/auto-fetch.ts';
 import { createBranch, type BranchPart } from './server/ops/branch.ts';
 import { createTag, type TagPart } from './server/ops/tag.ts';
+import { createRestore, type RestorePart } from './server/ops/restore.ts';
 import { createMerge, type MergePart } from './server/ops/merge.ts';
 import { createRebase, type RebasePart } from './server/ops/rebase.ts';
 import { createPick, type PickPart } from './server/ops/pick.ts';
@@ -52,6 +53,7 @@ export type GitServer = { api: GitServerApi; repos: Repos; state: State; refresh
     autoFetch: AutoFetch;
     branch: BranchPart;
     tag: TagPart;
+    restore: RestorePart;
     merge: MergePart;
     rebase: RebasePart;
     pick: PickPart;
@@ -109,6 +111,7 @@ export default defineServer(
     git.autoFetch = createAutoFetch(git);
     git.branch = createBranch(git);
     git.tag = createTag(git);
+    git.restore = createRestore(git);
     git.merge = createMerge(git);
     git.rebase = createRebase(git);
     git.pick = createPick(git);
@@ -221,7 +224,10 @@ export default defineServer(
         sessionsHere: ({ repo }) => ({
           names: api.core.sessions
             .list()
-            .filter((session) => session.folder !== null && path.resolve(session.folder).toLowerCase() === repo && api.core.states.state(session.sessionId).state !== 'idle')
+            .filter((session) => {
+              const now = api.core.states.state(session.sessionId);
+              return session.folder !== null && path.resolve(session.folder).toLowerCase() === repo && (now.state !== 'idle' || now.tasks);
+            })
             .map((session) => session.name ?? session.sessionId.slice(0, 8)),
         }),
 
@@ -229,6 +235,7 @@ export default defineServer(
         ...git.web.actions,
         ...git.branch.actions,
         ...git.tag.actions,
+        ...git.restore.actions,
         ...git.merge.actions,
         ...git.rebase.actions,
         ...git.pick.actions,

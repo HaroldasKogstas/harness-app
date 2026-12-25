@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { createPathRule, innerForm, inside, networkUrl, pathForm, pathsOf, pathsOfUrl, realOf, type FileLinks, type MessagePaths } from './paths.ts';
+import { createPathRule, innerForm, inside, networkUrl, pathForm, pathsOf, pathsOfUrl, previewPaths, realOf, type FileLinks, type MessagePaths } from './paths.ts';
 
 let tmp: string;
 
@@ -82,10 +82,36 @@ test('the path table names the path fields of the messages, the Extension action
   expect(pathsOf({ type: 'ext-call', call: 1, extension: 'inbox', action: 'soundFiles', input: { folder: null, kind: 'done', pick: '\\\\100.64.0.2\\x.wav' } }).read).toEqual(['\\\\100.64.0.2\\x.wav']);
   expect(pathsOf({ type: 'ext-call', call: 1, extension: 'inbox', action: 'soundFiles', input: { folder: null, kind: 'done', pick: 'soft bell' } }).read).toEqual([]);
   expect(pathsOf({ type: 'ext-call', call: 1, extension: 'git', action: 'ignore', input: { repo: 'c:\\work\\demo', pattern: '*.log', file: 'gitignore', untrack: ['.git/config'] } }).inner).toEqual(['.git/config']);
+  const top = (action: string, input: object) => pathsOf({ type: 'ext-call', call: 1, extension: 'git', action, input: { repo: 'c:\\work\\demo', path: '', ...input } }).inner;
+  expect(top('tree', { rev: 'HEAD' })).toEqual([]);
+  expect(top('history', { kind: 'folder' })).toEqual([]);
+  expect(top('submoduleRun', { step: 'update', all: true })).toEqual([]);
+  expect(top('submoduleRun', { step: 'move', path: 'lib', to: '../lib' })).toEqual(['lib', '../lib']);
+  expect(top('saveFile', { rev: 'HEAD', to: 'C:\\x' })).toEqual(['']);
   expect(pathsOf({ type: 'tab-page-state', tab: 't1', state: { folder: 'C:\\a', worktreeFolder: null, extraFolders: ['C:\\b'] } }).place).toEqual(['C:\\a', 'C:\\b']);
   expect(pathsOfUrl('/path-preview?path=C%3A%5Cx.png')).toEqual(paths({ read: ['C:\\x.png'] }));
   expect(pathsOfUrl('/git-blob?folder=C%3A%5Cwork&file=a.png')).toEqual(paths({ repos: ['C:\\work'], inner: ['a.png'] }));
   expect(pathsOfUrl('/assets/index.js')).toEqual(paths({}));
+});
+
+test('a remote window shows a picture of its own PC through its network path, a network path of this PC counts as its local path, and each other path keeps the rule', () => {
+  const network = {
+    home: (text: string) => (text.startsWith('\\\\desk-pc\\C\\') ? text.replace('\\\\desk-pc\\C\\', 'C:\\') : null),
+    peer: (text: string) => (text.startsWith('\\\\travel-laptop\\') ? { device: 'laptop-id' } : text.startsWith('\\\\third-pc\\') ? { device: 'third-id' } : null),
+    there: (device: string, file: string) => (file.startsWith('C:\\') ? `\\\\${device === 'laptop-id' ? 'travel-laptop' : 'third-pc'}\\C\\${file.slice(3)}` : null),
+  };
+  const read = (file: string, viewer: string | null, route = '/path-preview') => previewPaths(`${route}?path=${encodeURIComponent(file)}`, network, viewer).read;
+  expect(read('\\\\travel-laptop\\C\\shot.png', 'laptop-id')).toEqual([]);
+  expect(read('\\\\travel-laptop\\C\\shot.png', null)).toEqual(['\\\\travel-laptop\\C\\shot.png']);
+  expect(read('\\\\third-pc\\C\\shot.png', 'laptop-id')).toEqual(['\\\\third-pc\\C\\shot.png']);
+  expect(read('\\\\nas\\C\\shot.png', 'laptop-id')).toEqual(['\\\\nas\\C\\shot.png']);
+  expect(read('\\\\desk-pc\\C\\work\\shot.png', 'laptop-id')).toEqual(['C:\\work\\shot.png']);
+  expect(read('\\\\travel-laptop\\C\\shot.png', 'laptop-id', '/chat-file')).toEqual(['\\\\travel-laptop\\C\\shot.png']);
+  expect(previewPaths('/path-preview?path=%5C%5Ctravel-laptop%5CC%5Ca.png&path=C%3A%5Csecret.png', network, 'laptop-id').read).toEqual(['C:\\secret.png']);
+  const there = (device: string, file: string) => previewPaths(`/path-preview?${new URLSearchParams({ path: file, device }).toString()}`, network, 'laptop-id').read;
+  expect(there('laptop-id', 'C:\\shot.png')).toEqual([]);
+  expect(there('third-id', 'C:\\shot.png')).toEqual(['\\\\third-pc\\C\\shot.png']);
+  expect(there('laptop-id', 'E:\\shot.png')).toEqual(['']);
 });
 
 test('a network path from a remote window reaches no file system call, and control widens only the place of a new Session', async () => {

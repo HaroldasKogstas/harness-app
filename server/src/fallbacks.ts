@@ -120,7 +120,7 @@ export function createFallbacks(options: FallbackOptions): Fallbacks {
     if (terminalOf(sessionId) !== null) return 'The Session already runs in the terminal pane.';
     if (options.elsewhere(sessionId)) return 'Another program has this Session open.';
     const hold = options.engines.hold(sessionId);
-    if (hold === 'turn') return 'A turn runs.';
+    if (hold === 'turn') return 'A Turn runs.';
     if (hold === 'task') return 'A background task runs.';
     if (options.engines.waiting(sessionId)) return 'The Session waits for you.';
     return null;

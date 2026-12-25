@@ -5,6 +5,7 @@ import { readEngineDefaults } from './engine-defaults.ts';
 
 const tailChunk = 256 * 1024;
 const assistantMark = Buffer.from('"type":"assistant"');
+const userMark = Buffer.from('"type":"user"');
 
 export type LastReply = { model: string; effort: string | null; at: number | null };
 
@@ -23,7 +24,18 @@ function replyOf(line: Buffer): LastReply | null {
   }
 }
 
-function readLastReply(handle: number, size: number): LastReply | null {
+function askedAt(line: Buffer): number | null {
+  if (!line.includes(userMark)) return null;
+  try {
+    const parsed = JSON.parse(line.toString('utf8')) as { type?: unknown; isSidechain?: unknown; timestamp?: unknown };
+    const at = parsed.type === 'user' && parsed.isSidechain !== true && typeof parsed.timestamp === 'string' ? Date.parse(parsed.timestamp) : Number.NaN;
+    return Number.isNaN(at) ? null : at;
+  } catch {
+    return null;
+  }
+}
+
+function* linesFromEnd(handle: number, size: number): Generator<Buffer> {
   let tail: Buffer[] = [];
   for (let end = size; end > 0; ) {
     const start = Math.max(0, end - tailChunk);
@@ -31,15 +43,26 @@ function readLastReply(handle: number, size: number): LastReply | null {
     fs.readSync(handle, chunk, 0, chunk.length, start);
     let stop = chunk.length;
     for (let at = chunk.lastIndexOf(10, stop - 1); stop > 0 && at !== -1; at = stop > 0 ? chunk.lastIndexOf(10, stop - 1) : -1) {
-      const reply = replyOf(Buffer.concat([chunk.subarray(at + 1, stop), ...tail]));
-      if (reply !== null) return reply;
+      yield Buffer.concat([chunk.subarray(at + 1, stop), ...tail]);
       tail = [];
       stop = at;
     }
     tail = [chunk.subarray(0, stop), ...tail];
     end = start;
   }
-  return replyOf(Buffer.concat(tail));
+  yield Buffer.concat(tail);
+}
+
+function readLastReply(handle: number, size: number): LastReply | null {
+  let reply: LastReply | null = null;
+  for (const line of linesFromEnd(handle, size)) {
+    if (reply === null) reply = replyOf(line);
+    else {
+      const at = askedAt(line);
+      if (at !== null) return { ...reply, at };
+    }
+  }
+  return reply;
 }
 
 export function lastReplyOptionsOf(file: string): LastReply | null {

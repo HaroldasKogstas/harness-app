@@ -1,10 +1,10 @@
 import type { ChatRow, FindHit, WorkItem } from '@harness/protocol/chat';
 import { formSpans, queryTerms, searchKinds, type QueryTerm, type SearchHit, type SearchQuery } from '@harness/protocol/search';
-import type { ChatTarget } from './model.ts';
+import type { ChatTargets } from './model.ts';
 
 export type FindSearch = { searchSession(session: string, query: SearchQuery): Promise<SearchHit[]> };
 
-type Seen = { mark: string; target: string; row: string; text: string | null; you: boolean };
+type Seen = { mark: string; target: string; row: string; text: string | null; you: boolean; shown?: string };
 
 function skippedText(item: ChatRow | WorkItem): string | null {
   switch (item.kind) {
@@ -29,11 +29,11 @@ function skippedText(item: ChatRow | WorkItem): string | null {
   }
 }
 
-function walk(rows: readonly ChatRow[], targets: ReadonlyMap<string, ChatTarget>, top: string | null, seen: Seen[]): void {
+function walk(rows: readonly ChatRow[], targets: ChatTargets, top: string | null, seen: Seen[]): void {
   for (const row of rows) {
     const at = top ?? row.id;
     const item = `item:${row.id}`;
-    seen.push({ mark: row.id, row: at, target: targets.has(item) ? item : row.id, text: skippedText(row), you: row.kind === 'prompt' });
+    seen.push({ mark: row.id, row: at, target: targets.has(item) ? item : row.id, text: skippedText(row), you: row.kind === 'prompt', ...(row.kind === 'prompt' ? { shown: [row.text, ...row.pastes].join('\n') } : {}) });
     if (row.kind === 'side-path') walk(row.rows, targets, at, seen);
     if (row.kind !== 'turn') continue;
     for (const work of row.work) seen.push({ mark: work.id, row: at, target: `item:${work.id}`, text: skippedText(work), you: false });
@@ -43,7 +43,7 @@ function walk(rows: readonly ChatRow[], targets: ReadonlyMap<string, ChatTarget>
 
 const termQuery = (term: string): string => (/\s/.test(term) || term.startsWith('-') ? `"${term}"` : term);
 
-export async function findInChat(search: FindSearch, sessionId: string, rows: readonly ChatRow[], targets: ReadonlyMap<string, ChatTarget>, query: string): Promise<FindHit[]> {
+export async function findInChat(search: FindSearch, sessionId: string, rows: readonly ChatRow[], targets: ChatTargets, query: string): Promise<FindHit[]> {
   const parsed = queryTerms(query);
   const terms = { include: parsed.include, exclude: parsed.exclude.map((text): QueryTerm => ({ text, stem: null, quoted: true })) };
   if (terms.include.length === 0) return [];
@@ -63,6 +63,7 @@ export async function findInChat(search: FindSearch, sessionId: string, rows: re
     const at = mark === undefined ? undefined : order.get(mark);
     const spot = at === undefined ? undefined : seen[at];
     if (target === undefined || mark === undefined || at === undefined || spot === undefined) continue;
+    if (spot.shown !== undefined && !terms.include.some((term) => has(spot.shown ?? null, term))) continue;
     placed.set(`${hit.uuid}#${hit.block}#${hit.kind}`, { hit: { target: key, row: spot.row, mark, ...(spot.you ? { you: true as const } : {}) }, at });
   }
   const marked = new Set([...placed.values()].map(({ hit }) => hit.mark));

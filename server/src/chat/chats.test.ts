@@ -3,8 +3,9 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { finalReplyTarget, type ChatLive, type ChatRow, type ChatUpdate } from '@harness/protocol/chat';
+import { endTarget, finalReplyTarget, promptOfTarget, startTarget, type ChatLive, type ChatRow, type ChatTurn, type ChatUpdate, type SendingPrompt } from '@harness/protocol/chat';
 import type { RunningTask } from '@harness/extension-api';
+import type { Project } from '@harness/protocol/sessions';
 import type { ProseWidth, TranscriptView } from '@harness/protocol/settings';
 import { migrations } from '../migrations.ts';
 import { namingChats, type MadeNames } from '../sessions/made-names.ts';
@@ -42,10 +43,10 @@ afterEach(async () => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
-async function start(live?: LiveTurns, scrolls?: ChatScrolls, starting?: (sessionId: string) => boolean, running = true): Promise<void> {
+async function start(live?: LiveTurns, scrolls?: ChatScrolls, starting?: (sessionId: string) => boolean, running = true, projectOf?: () => Project): Promise<void> {
   watcher = watchTranscripts({ claudeFolder, db: store.db });
   list = openSessionList({ claudeFolder, db: store.db, transcripts: watcher, device: 'PC-1' });
-  chats = openChats({ ...chatFakes(), states: { running: () => running, subscribe: () => () => {} }, sessions: list, transcripts: { readSession, subscribe: watcher.subscribe }, ...(live === undefined ? {} : { live }), ...(scrolls === undefined ? {} : { scrolls }), ...(starting === undefined ? {} : { starting }) });
+  chats = openChats({ ...chatFakes(), states: { running: () => running, subscribe: () => () => {} }, sessions: list, transcripts: { readSession, subscribe: watcher.subscribe }, ...(live === undefined ? {} : { live }), ...(scrolls === undefined ? {} : { scrolls }), ...(starting === undefined ? {} : { starting }), ...(projectOf === undefined ? {} : { projectOf }) });
   await watcher.ready;
   await list.ready;
 }
@@ -91,6 +92,55 @@ test('a chat gets the header and every row of its Session, then a new line of th
   expect(updates[1]?.order.slice(-2)).toEqual(['turn-c-p4', 'c-p5']);
 });
 
+test('in a long Turn, a remote window gets only the new steps, and they make the same Turn', async () => {
+  const base = { entrypoint: 'cli', cwd: 'C:\\work\\demo', timestamp: '2026-10-02T12:40:00.000Z' };
+  const step = (at: number): string =>
+    line({ ...base, type: 'assistant', uuid: `a${at}`, parentUuid: at === 1 ? 'p1' : `r${at - 1}`, message: { id: `m${at}`, role: 'assistant', content: [{ type: 'tool_use', id: `t${at}`, name: 'Bash', input: { command: `npm test -- part${at}` } }], stop_reason: 'tool_use' } }) +
+    line({ ...base, type: 'user', uuid: `r${at}`, parentUuid: `a${at}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${at}`, content: 'ok' }] } });
+  fs.writeFileSync(transcript(), line({ ...base, type: 'user', uuid: 'p1', parentUuid: null, origin: { kind: 'human' }, message: { role: 'user', content: 'Run all parts.' } }) + Array.from({ length: 300 }, (_, index) => step(index + 1)).join(''));
+  await start();
+  const whole: ChatUpdate[] = [];
+  const parts: ChatUpdate[] = [];
+  chats.open(sessionId, (update) => whole.push(update));
+  namingChats(chats, { want: () => {} } as unknown as MadeNames).open(sessionId, (update) => parts.push(update), undefined, false, true);
+  const turnOf = (update: ChatUpdate | undefined): ChatTurn => {
+    const row = update?.rows.find((item) => item.kind === 'turn');
+    if (row?.kind !== 'turn') throw new Error('No Turn.');
+    return row;
+  };
+  await vi.waitFor(() => expect([whole.length, parts.length]).toEqual([1, 1]));
+  expect(turnOf(parts[0])).toEqual(turnOf(whole[0]));
+
+  fs.appendFileSync(transcript(), step(301));
+  await vi.waitFor(() => expect([whole.length, parts.length]).toEqual([2, 2]), { timeout: 5000 });
+  const next = turnOf(parts[1]);
+  expect(next.work.length).toBeLessThan(3);
+  expect({ ...next, work: [...turnOf(parts[0]).work.slice(0, parts[1]?.stays?.[next.id]), ...next.work] }).toEqual(turnOf(whole[1]));
+  expect(JSON.stringify(parts[1]).length).toBeLessThan(JSON.stringify(whole[1]).length / 20);
+});
+
+test('the last reply stays the final reply while the next Prompt is on its way to the transcript', async () => {
+  fs.copyFileSync(fixture, transcript());
+  let sending: SendingPrompt[] = [];
+  await start();
+  chats.close();
+  chats = openChats({ ...chatFakes(), states: { running: () => true, subscribe: () => () => {} }, sessions: list, transcripts: { readSession, subscribe: watcher.subscribe }, sending: () => sending });
+  const kindOfLast = async (): Promise<string | undefined> => {
+    const updates: ChatUpdate[] = [];
+    const chat = chats.open(sessionId, (update) => updates.push(update));
+    await vi.waitFor(() => expect(updates).toHaveLength(1));
+    chat.close();
+    const last = updates[0]?.rows.findLast((row) => row.kind === 'turn');
+    return last?.kind === 'turn' ? last.replyKind : undefined;
+  };
+
+  expect(await kindOfLast()).toBe('interim');
+  sending = [{ id: 'c-p5', parts: [{ kind: 'text', text: 'One more question.' }], at: Date.now() }];
+  expect(await kindOfLast()).toBe('only');
+  sending = [{ id: 'c-p5', parts: [{ kind: 'text', text: 'Read this too.' }], at: Date.now(), steer: true }];
+  expect(await kindOfLast()).toBe('interim');
+});
+
 test('a lane follows its Subagent file live, and an update holds the latest task list of the Session', async () => {
   const base = { entrypoint: 'cli', cwd: 'C:\\work\\demo', sessionId, isSidechain: false };
   const assistant = (uuid: string, parentUuid: string | null, time: string, content: unknown[]): Record<string, unknown> => ({ ...base, type: 'assistant', uuid, parentUuid, timestamp: time, message: { id: `m-${uuid}`, role: 'assistant', content, usage: { input_tokens: 10, output_tokens: 2 } } });
@@ -120,11 +170,66 @@ test('a lane follows its Subagent file live, and an update holds the latest task
     return agent?.kind === 'tool' ? agent.subagent : null;
   };
 
-  await vi.waitFor(() => expect(lane()).toMatchObject({ uses: 1, running: true, now: 'Grep Grep' }));
+  await vi.waitFor(() => expect(lane()).toMatchObject({ uses: 1, running: true, now: 'Search for Grep' }));
   expect(updates.at(-1)?.tasks).toEqual([{ subject: 'Check', active: 'Checking', status: 'in_progress' }]);
 
   fs.appendFileSync(path.join(folder, 'agent-x1.jsonl'), sub('s2', 's1', '2026-10-02T12:40:09.000Z', 'st2', 'Glob'));
-  await vi.waitFor(() => expect(lane()).toMatchObject({ uses: 2, ms: 5000, running: true, now: 'Glob Glob' }), { timeout: 5000 });
+  await vi.waitFor(() => expect(lane()).toMatchObject({ uses: 2, ms: 5000, running: true, now: 'Find Glob' }), { timeout: 5000 });
+  expect((await chats.detail(sessionId, 't2'))?.tools?.map((tool) => tool.name)).toEqual(['Grep', 'Glob']);
+  expect(await chats.detail(sessionId, 't1')).not.toHaveProperty('tools');
+});
+
+test('a chat keeps the rows of the main transcript when the read of the Subagents fails, and a find that waits gets its answer', async () => {
+  fs.copyFileSync(fixture, transcript());
+  await start();
+  chats.close();
+  let fail = (): void => {};
+  const read = new Promise<void>((_resolve, reject) => (fail = () => reject(new Error('The file is locked.'))));
+  const broken: typeof readSession = async (file, how = {}) => {
+    how.onMain?.(await readSession(file));
+    await read;
+    return readSession(file);
+  };
+  chats = openChats({ ...chatFakes(), sessions: list, transcripts: { readSession: broken, subscribe: watcher.subscribe } });
+  const updates: ChatUpdate[] = [];
+  const chat = chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+  const found = vi.fn();
+  void chat.find('build').then(found);
+
+  fail();
+  await vi.waitFor(() => expect(found).toHaveBeenCalled());
+  expect(updates.at(-1)?.order).toEqual(updates[0]?.order);
+});
+
+test('a chat shows the rows of the main transcript before the Subagents are read, and a find and a jump wait for the whole Session', async () => {
+  fs.copyFileSync(fixture, transcript());
+  await start();
+  chats.close();
+  let whole = (): void => {};
+  const read = new Promise<void>((resolve) => (whole = resolve));
+  const slow: typeof readSession = async (file, how = {}) => {
+    const model = await readSession(file, { ...how, onMain: () => {} });
+    how.onMain?.({ ...model, subagents: [] });
+    await read;
+    return model;
+  };
+  chats = openChats({ ...chatFakes(), sessions: list, transcripts: { readSession: slow, subscribe: watcher.subscribe } });
+  const updates: ChatUpdate[] = [];
+  const chat = chats.open(sessionId, (update) => updates.push(update));
+
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+  expect(updates[0]?.rows.at(-1)?.id).toBe('turn-c-p4');
+  const found = vi.fn();
+  void chat.find('build').then(found);
+  chat.jump('c-p1');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(found).not.toHaveBeenCalled();
+  expect(updates).toHaveLength(1);
+
+  whole();
+  await vi.waitFor(() => expect(found).toHaveBeenCalled());
+  expect(updates.at(-1)?.focus).toMatchObject({ row: 'c-p1' });
 });
 
 test('an open chat goes on when the transcript moves to another Project folder: it keeps its rows, gets no empty update, and shows the lines of the moved file', async () => {
@@ -154,11 +259,12 @@ test('an open chat goes on when the transcript moves to another Project folder: 
   expect(updates.at(-1)?.header?.project?.path).toBe('C:\\work\\demo-worktree-02');
 });
 
-test('a new Harness Session that has no transcript lines yet gets a Harness header with no rows, not the notice of an unknown Session', async () => {
-  await start(undefined, undefined, (id) => id === sessionId);
+test('a new Harness Session that has no transcript lines yet gets a Harness header with its Project and no rows, not the notice of an unknown Session', async () => {
+  const project: Project = { path: 'C:\\work\\demo', name: 'demo', folderGone: false };
+  await start(undefined, undefined, (id) => id === sessionId, true, () => project);
   const updates: ChatUpdate[] = [];
   chats.open(sessionId, (update) => updates.push(update));
-  await vi.waitFor(() => expect(updates).toEqual([{ header: { project: null, branch: null, origin: 'harness', start: null, version: null }, tasks: [], background: [], rows: [], order: [], live: null, focus: null, view: 'normal', width: 'text' }]));
+  await vi.waitFor(() => expect(updates).toEqual([{ header: { project, branch: null, origin: 'harness', start: null, version: null }, tasks: [], background: [], rows: [], order: [], live: null, focus: null, view: 'normal', width: 'text' }]));
 });
 
 test('a chat of a Session that the list does not hold yet has no header, and it gets the rows when the transcript comes; a closed chat gets no more updates', async () => {
@@ -233,7 +339,7 @@ test('the raw output of a tool call opens from its result, and a tool output in 
     [
       { ...base, type: 'user', uuid: 'p1', origin: { kind: 'human' }, message: { role: 'user', content: 'List it.' } },
       callOf('a1', 'p1', 't1'),
-      resultOf('r1', 'a1', 't1', 'a.ts\nb.ts'),
+      resultOf('r1', 'a1', 't1', '\x1b[31ma.ts\x1b[0m\n\x1b[1;38;5;12mb.ts\x1b[0m'),
       callOf('a2', 'r1', 't2'),
       resultOf('r2', 'a2', 't2', `<persisted-output>\nOutput too large (2KB). Full output saved to: ${kept}\n\nPreview (first 2KB):\nThe whole</persisted-output>`),
       callOf('a3', 'r2', 't3'),
@@ -257,7 +363,7 @@ test('the raw output of a tool call opens from its result, and a tool output in 
   expect(await chats.output(sessionId, 'no-such-call')).toBeNull();
 });
 
-test('the live Turn of a Harness Session comes as an update with no rows, and a background call shows the last 5 lines of its output file until its task reports back', async () => {
+test('the live Turn of a Harness Session comes as an update with no rows and writes no row again, and a background call shows the last 5 lines of its output file until its task reports back', async () => {
   const outputFile = path.join(tmp, 'bg1.output');
   fs.writeFileSync(outputFile, ['one', 'two', 'three', 'four', 'five', 'six'].join('\n'));
   const base = { entrypoint: 'cli', cwd: 'C:\\work\\demo', timestamp: '2026-10-02T12:40:00.000Z' };
@@ -281,13 +387,93 @@ test('the live Turn of a Harness Session comes as an update with no rows, and a 
   expect(turn?.kind === 'turn' && turn.work[0]).toMatchObject({ kind: 'tool', outputFile, tail: ['two', 'three', 'four', 'five', 'six'] });
 
   current = { startedAt: 1, outputTokens: 120, now: 'Bash(npm run build)', reply: '', toolSeconds: 4, waiting: null, activity: null };
+  const written = vi.spyOn(JSON, 'stringify');
   for (const listener of listeners) listener(sessionId);
 
   await vi.waitFor(() => expect(updates.at(-1)?.live).toEqual(current));
   expect(updates.at(-1)?.rows).toEqual([]);
+  expect(written.mock.calls.filter(([value]) => value === turn)).toEqual([]);
+  written.mockRestore();
 
   fs.appendFileSync(outputFile, '\nseven');
   await vi.waitFor(() => expect(JSON.stringify(updates.at(-1)?.rows)).toContain('seven'), { timeout: 5000 });
+});
+
+test('the last streamed words of a Turn stay in the live Turn after its end until the transcript has the reply, and for one second at most', async () => {
+  const base = { entrypoint: 'cli', cwd: 'C:\\work\\demo', timestamp: '2026-10-02T12:40:00.000Z' };
+  fs.writeFileSync(transcript(), line({ ...base, type: 'user', uuid: 'p1', parentUuid: null, origin: { kind: 'human' }, message: { role: 'user', content: 'Build it.' } }) + line({ ...base, type: 'assistant', uuid: 'a1', parentUuid: 'p1', message: { id: 'm1', role: 'assistant', content: [{ type: 'thinking', thinking: '' }], stop_reason: null } }));
+  const words: ChatLive = { startedAt: 1, outputTokens: 4, now: null, reply: 'The build runs.', toolSeconds: null, waiting: null, activity: null };
+  let current: ChatLive | null = words;
+  const listeners = new Set<(sessionId: string) => void>();
+  await start({ get: () => current, subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)) });
+  const updates: ChatUpdate[] = [];
+  chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates.at(-1)?.live).toEqual(words));
+  const tell = (live: ChatLive | null): void => {
+    current = live;
+    for (const listener of listeners) listener(sessionId);
+  };
+
+  tell(null);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(updates.at(-1)?.live).toEqual(words);
+  await vi.waitFor(() => expect(updates.at(-1)?.live).toBeNull(), { timeout: 3000 });
+
+  tell(words);
+  await vi.waitFor(() => expect(updates.at(-1)?.live).toEqual(words));
+  tell(null);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const from = updates.length;
+  fs.appendFileSync(transcript(), line({ ...base, type: 'assistant', uuid: 'a2', parentUuid: 'a1', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'The build runs.' }], stop_reason: 'end_turn' } }));
+  await vi.waitFor(() => expect(updates.at(-1)?.live).toBeNull());
+  const shown = updates.slice(from).filter((update) => update.live === null)[0];
+  expect(shown?.rows.find((row) => row.kind === 'turn')).toMatchObject({ reply: 'The build runs.', end: 'reply' });
+});
+
+test('a Turn whose Session does not run any more and that has no answer is at rest, and a Turn that runs or has its answer is not', async () => {
+  const base = { entrypoint: 'cli', cwd: 'C:\\work\\demo', timestamp: '2026-10-02T12:40:00.000Z' };
+  const nudge = { ...base, type: 'user', uuid: 'n1', parentUuid: 'p1', isMeta: true, message: { role: 'user', content: '[Your previous response had no visible output. Please continue and produce a user-visible response.]' } };
+  const answer = { ...base, type: 'assistant', uuid: 'a1', parentUuid: 'n1', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'It builds.' }], stop_reason: 'end_turn' } };
+  fs.writeFileSync(transcript(), line({ ...base, type: 'user', uuid: 'p1', parentUuid: null, origin: { kind: 'human' }, message: { role: 'user', content: 'Build it.' } }) + line(nudge));
+  let running = true;
+  const listeners = new Set<(sessionId: string) => void>();
+  await start();
+  chats.close();
+  chats = openChats({ ...chatFakes(), states: { running: () => running, subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)) }, sessions: list, transcripts: { readSession, subscribe: watcher.subscribe } });
+  const updates: ChatUpdate[] = [];
+  chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+  expect(updates[0]).not.toHaveProperty('atRest');
+
+  running = false;
+  for (const listener of listeners) listener(sessionId);
+  await vi.waitFor(() => expect(updates.at(-1)?.atRest).toBe(true));
+
+  fs.appendFileSync(transcript(), line(answer));
+  await vi.waitFor(() => expect(updates.at(-1)).not.toHaveProperty('atRest'), { timeout: 5000 });
+});
+
+test('the last streamed words of a Turn that is one message stay after its end until the transcript has the reply, also after an older Turn that ended', async () => {
+  const base = { entrypoint: 'cli', cwd: 'C:\\work\\demo', timestamp: '2026-10-02T12:40:00.000Z' };
+  const prompt = (uuid: string, parentUuid: string | null, content: string): string => line({ ...base, type: 'user', uuid, parentUuid, origin: { kind: 'human' }, message: { role: 'user', content } });
+  const reply = (uuid: string, parentUuid: string, text: string): string => line({ ...base, type: 'assistant', uuid, parentUuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } });
+  fs.writeFileSync(transcript(), prompt('p1', null, 'Build it.') + reply('a1', 'p1', 'The build runs.') + prompt('p2', 'a1', 'Is it done?'));
+  const words: ChatLive = { startedAt: 1, outputTokens: 4, now: null, reply: 'It is done.', toolSeconds: null, waiting: null, activity: null };
+  let current: ChatLive | null = words;
+  const listeners = new Set<(sessionId: string) => void>();
+  await start({ get: () => current, subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)) });
+  const updates: ChatUpdate[] = [];
+  chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates.at(-1)?.live).toEqual(words));
+
+  current = null;
+  for (const listener of listeners) listener(sessionId);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(updates.at(-1)?.live).toEqual(words);
+  const from = updates.length;
+  fs.appendFileSync(transcript(), reply('a2', 'p2', 'It is done.'));
+  await vi.waitFor(() => expect(updates.at(-1)?.live).toBeNull());
+  expect(updates.slice(from).filter((update) => update.live === null)[0]?.order).toContain('turn-p2');
 });
 
 test('an update counts the background tasks after the Turn ended from the rows, or takes the count of the Engine, and a state event sends a new count', async () => {
@@ -397,6 +583,44 @@ test('a long Session opens with its newest Turns and a placeholder row for the o
   expect(shownOf(updates).some((row) => row.id === 'turn-L3-p')).toBe(true);
 });
 
+test('a jump to the start of a long Session loads its first part and goes to its first row', async () => {
+  writeLongTranscript(transcript(), 258, sessionId);
+  await start();
+  const updates: ChatUpdate[] = [];
+  const chat = chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+
+  chat.jump(startTarget);
+  expect(shownOf(updates)[0]?.id).toBe('L0-p');
+  expect(updates.at(-1)?.focus).toMatchObject({ row: 'L0-p', offset: null });
+});
+
+test('a jump to the end gets an answer also when the end shows already, so the chat does not wait for a message that never comes', async () => {
+  writeLongTranscript(transcript(), 258, sessionId);
+  await start();
+  const updates: ChatUpdate[] = [];
+  const chat = chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+
+  chat.jump(endTarget);
+  expect(updates).toHaveLength(2);
+  expect(shownOf(updates).at(-1)?.id).toBe('turn-L257-p');
+});
+
+test('a load of a part that does not touch the shown parts does nothing, so a late load cannot move the chat away from its end after a jump there', async () => {
+  writeLongTranscript(transcript(), 258, sessionId);
+  await start();
+  const updates: ChatUpdate[] = [];
+  const chat = chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+
+  chat.jump('L3-c');
+  expect(shownOf(updates).at(-1)).toMatchObject({ kind: 'gap', id: 'gap-below', part: 1 });
+  chat.jump(endTarget);
+  chat.load(1);
+  expect(shownOf(updates).at(-1)?.id).toBe('turn-L257-p');
+});
+
 test('a jump to the next or the previous Final reply goes from a row to the nearest Turn with a final reply, skips the interim replies, and loads its part first', async () => {
   writeLongTranscript(transcript(), 258, sessionId);
   await start();
@@ -413,6 +637,23 @@ test('a jump to the next or the previous Final reply goes from a row to the near
   expect(updates.at(-1)?.focus).toMatchObject({ row: 'turn-L9-p' });
   const last = updates.length;
   chat.jump(finalReplyTarget('next', 'turn-L256-p'));
+  expect(updates).toHaveLength(last);
+});
+
+test('a jump to the Prompt of a reply goes to the last Prompt before that reply, and loads its part first', async () => {
+  writeLongTranscript(transcript(), 258, sessionId);
+  await start();
+  const updates: ChatUpdate[] = [];
+  const chat = chats.open(sessionId, (update) => updates.push(update));
+  await vi.waitFor(() => expect(updates).toHaveLength(1));
+
+  chat.jump(promptOfTarget('turn-L10-h'));
+  expect(updates.at(-1)?.focus).toMatchObject({ row: 'L10-p', open: false });
+  expect(shownOf(updates).some((row) => row.id === 'L10-p')).toBe(true);
+  chat.jump(promptOfTarget('turn-L9-p'));
+  expect(updates.at(-1)?.focus).toMatchObject({ row: 'L9-p' });
+  const last = updates.length;
+  chat.jump(promptOfTarget('no-such-row'));
   expect(updates).toHaveLength(last);
 });
 
@@ -550,6 +791,7 @@ test('a Fork of a Fork finds the Subagent files of the first source', async () =
   const turn = updates[0]?.rows.find((row) => row.kind === 'turn');
   const agent = turn?.kind === 'turn' ? turn.work.find((item) => item.kind === 'tool' && item.name === 'Agent') : undefined;
   expect(agent?.kind === 'tool' ? agent.subagent?.agentId : null).toBe('x1');
+  expect(updates[0]?.rows.find((row) => row.kind === 'prompt')).toMatchObject({ id: 'p1', copied: true });
 });
 
 test('the lines of a running Subagent read the Session at most a few times each second', async () => {

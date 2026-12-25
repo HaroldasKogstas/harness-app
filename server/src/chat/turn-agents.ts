@@ -1,5 +1,7 @@
 import type { ContentBlock, Subagent, TranscriptLine } from '@harness/extension-api';
 import type { TurnAgent, TurnAgentState, WorkTokens } from '@harness/protocol/chat';
+import { perLines } from '../transcript/per-lines.ts';
+import { toolErrorOf } from './tool-errors.ts';
 
 export type Notified = { uuid: string; status: string | null; tokens: number | null; uses: number | null; ms: number | null };
 
@@ -43,16 +45,16 @@ function perMessage(lines: readonly TranscriptLine[], key: string): number | nul
   return counts.size === 0 ? null : [...counts.values()].reduce((sum, count) => sum + count, 0);
 }
 
-export const outputTokensOf = (lines: readonly TranscriptLine[]): number | null => perMessage(lines, 'output_tokens');
+export const outputTokensOf = perLines((lines) => perMessage(lines.filter((line) => line.stopReason !== null && line.model !== '<synthetic>'), 'output_tokens'));
 
-export const cacheReadsOf = (lines: readonly TranscriptLine[]): number | null => perMessage(lines, 'cache_read_input_tokens');
+export const cacheReadsOf = perLines((lines) => perMessage(lines, 'cache_read_input_tokens'));
 
 const sumOf = (counts: ReadonlyArray<number | null>): number | null => (counts.every((count) => count === null) ? null : counts.reduce<number>((sum, count) => sum + (count ?? 0), 0));
 
-function msOf(lines: readonly TranscriptLine[]): number | null {
+const msOf = perLines((lines) => {
   const times = lines.flatMap((line) => (line.timestamp === undefined ? [] : [Date.parse(line.timestamp)])).filter((time) => !Number.isNaN(time));
   return times.length < 2 ? null : times.reduce((a, b) => Math.max(a, b)) - times.reduce((a, b) => Math.min(a, b));
-}
+});
 
 function contextOf(lines: readonly TranscriptLine[]): number | null {
   const usage = lines.findLast((line) => line.kind === 'reply' && line.usage !== undefined)?.usage;
@@ -60,16 +62,14 @@ function contextOf(lines: readonly TranscriptLine[]): number | null {
   return ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].reduce((sum, key) => sum + (num(usage[key]) ?? 0), 0);
 }
 
-function usesOf(lines: readonly TranscriptLine[]): number {
-  return lines.reduce((sum, line) => sum + (line.kind === 'reply' && Array.isArray(line.content) ? line.content.filter((block: ContentBlock) => block.type === 'tool_use').length : 0), 0);
-}
+const usesOf = perLines((lines) => lines.reduce((sum, line) => sum + (line.kind === 'reply' && Array.isArray(line.content) ? line.content.filter((block: ContentBlock) => block.type === 'tool_use').length : 0), 0));
 
 function stateOf(call: AgentCall): TurnAgentState {
   if (call.running) return 'running';
   const status = call.notified?.status ?? null;
   if (call.result?.meta?.status === 'async_launched' || status !== null) return status === 'completed' ? 'done' : status === 'failed' ? 'failed' : 'stopped';
   if (call.result === undefined) return 'stopped';
-  if (call.result.error) return /interrupt/i.test(call.result.text) ? 'stopped' : 'failed';
+  if (call.result.error) return /interrupt/i.test(call.result.text) || toolErrorOf(call.result.text).kind !== 'error' ? 'stopped' : 'failed';
   return 'done';
 }
 

@@ -106,7 +106,7 @@ export function AudioPlayer({ src, name, full, named = false }: { src: string; n
 
   const done = length === null || length === 0 ? 0 : Math.min(1, at / length);
   return (
-    <span data-testid="audio-player" title={name} className="flex items-center gap-2 rounded-[3px] border border-line2 bg-raised px-2 py-1 font-mono text-[11.5px] text-muted">
+    <span data-testid="audio-player" title={name} className="flex items-center gap-2 rounded-[3px] border border-line2 bg-raised px-2 py-1 font-mono text-sm text-muted">
       <audio
         ref={audio}
         src={src}

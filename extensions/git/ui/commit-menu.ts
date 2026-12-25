@@ -6,12 +6,13 @@ import { openNewBranch, openNewTag } from './branch/actions.tsx';
 import { knownOf } from './branch/state.ts';
 import { openInteractiveRebase, quickRebase } from './rebase/actions.tsx';
 import { checkoutCommit, openCherryPick, openMerge, openRebase, openReset, openRevert, undoCommit } from './merge/actions.tsx';
-import { repoFacts } from './merge/facts.ts';
+import { hasRemote, repoFacts } from './merge/facts.ts';
 import { compareToLocal, copyPatch, savePatch } from './patch/actions.tsx';
 import { openOnWeb, openPush } from './remote/actions.tsx';
 import { bisectMenu } from './bisect/actions.tsx';
 import { claudeCommitEntries } from './claude/actions.tsx';
-import { customCommandsMenu } from './commands/actions.tsx';
+import { customCommands } from './commands/actions.tsx';
+import { moreMenu } from './more.ts';
 import { stashMenu } from './stash/actions.tsx';
 import { defaultView, refMenu, type View } from './sidebar/menus.ts';
 
@@ -38,7 +39,7 @@ export function refRows(region: RegionProps, row: LogRow | undefined): MenuEntry
   return rows.length > refsInMenu ? [{ id: 'refs', label: `${rows.length} Branches and Tags`, items: rows }] : rows;
 }
 
-export function commitMenu(region: RegionProps, shas: readonly string[], row?: LogRow): MenuEntry[][] {
+export function commitMenu(region: RegionProps, shas: readonly string[], row?: LogRow, extra: MenuEntry[][] = []): MenuEntry[][] {
   const { api, page } = region;
   const repo = page.repo;
   const sha = row?.sha ?? page.commit ?? shas[0];
@@ -52,9 +53,9 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
   ];
   if (row?.kind === 'stash') {
     const [first = [], second = [], ...rest] = stashMenu(region, sha);
-    return [first, second, [{ id: 'compare-local', label: 'Compare to Local Changes', run: () => compareToLocal(region, sha) }], copies, ...rest];
+    return [first, second, [{ id: 'compare-local', label: 'Compare to Local Changes', run: () => compareToLocal(region, sha) }], copies, ...rest, moreMenu(extra)];
   }
-  if (all.length > 1) return manyMenu(region, oldestFirst, copies);
+  if (all.length > 1) return manyMenu(region, oldestFirst, copies, extra);
   const data = repoFacts(repo);
   const current = data?.head.branch ?? null;
   const branch = `'${current ?? 'HEAD'}'`;
@@ -63,7 +64,7 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
   const onBranch = { off: `The commit is on ${branch} already.` };
   const named = row?.refs.find((label) => label.kind === 'branch' && !label.current)?.name ?? row?.refs.find((label) => label.kind === 'tag')?.name ?? row?.refs.find((label) => label.kind === 'remote')?.name ?? sha;
   const root = row?.parents.length === 0 ? { off: 'The commit has no parent.' } : {};
-  const bisect = bisectMenu(region, sha);
+  const custom = customCommands(region, { kind: 'commit', sha });
   const claude = claudeCommitEntries(region, [sha]);
   const rebase: MenuEntry[] =
     onHead
@@ -79,7 +80,7 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
                 { id: 'edit', label: 'Edit…', run: () => quickRebase(region, 'edit', [sha]) },
                 { id: 'squash', label: 'Squash into Parent…', ...root, run: () => quickRebase(region, 'squash', [sha]) },
                 { id: 'fixup', label: 'Fixup into Parent…', ...root, run: () => quickRebase(region, 'fixup', [sha]) },
-                { id: 'drop', label: 'Drop…', run: () => quickRebase(region, 'drop', [sha]) },
+                { id: 'drop', label: 'Drop…', danger: true, run: () => quickRebase(region, 'drop', [sha]) },
               ],
             ],
           },
@@ -105,28 +106,35 @@ export function commitMenu(region: RegionProps, shas: readonly string[], row?: L
     ],
     [{ id: 'compare-local', label: 'Compare to Local Changes', run: () => compareToLocal(region, sha) }],
     copies,
+    current !== null && isHead && row?.parents.length !== 0 ? [{ id: 'undo-commit', label: 'Undo Last Commit', run: () => undoCommit(region) }] : [],
     [
-      ...(current !== null && isHead && row?.parents.length !== 0 ? [{ id: 'undo-commit', label: 'Undo Last Commit', run: () => undoCommit(region) }] : []),
-      ...(onHead && current !== null && row?.ahead === true ? [{ id: 'push-here', label: `Push ${branch} up to Here…`, run: () => openPush(region, { branches: [current], upTo: sha }) }] : []),
-      { id: 'copy-patch', label: 'Copy as Patch', run: () => copyPatch(region, { shas: [sha] }) },
-      { id: 'open-web', label: 'Open on the Web', run: () => openOnWeb(region, { commit: sha }) },
+      ...(claude.length === 0 ? [] : [{ id: 'claude', label: 'Claude', items: claude }]),
+      ...custom.own,
+      ...moreMenu([
+        [
+          ...(onHead && current !== null && row?.ahead === true ? [{ id: 'push-here', label: `Push ${branch} up to Here…`, run: () => openPush(region, { branches: [current], upTo: sha }) }] : []),
+          { id: 'copy-patch', label: 'Copy as Patch', run: () => copyPatch(region, { shas: [sha] }) },
+          { id: 'open-web', label: 'Open on the Web', ...(hasRemote(repo) ? {} : { off: 'The Repo has no remote.' }), run: () => openOnWeb(region, { commit: sha }) },
+        ],
+        bisectMenu(region, sha),
+        ...extra,
+        custom.more,
+      ]),
     ],
-    [...(claude.length === 0 ? [] : [{ id: 'claude', label: 'Claude', items: claude }]), ...bisect],
-    ...customCommandsMenu(region, { kind: 'commit', sha }),
   ];
 }
 
-function manyMenu(region: RegionProps, oldestFirst: readonly string[], copies: MenuEntry[]): MenuEntry[][] {
+function manyMenu(region: RegionProps, oldestFirst: readonly string[], copies: MenuEntry[], extra: MenuEntry[][]): MenuEntry[][] {
   const claude = claudeCommitEntries(region, oldestFirst);
   return [
     [{ id: 'cherry-pick', label: 'Cherry-pick…', run: () => openCherryPick(region, oldestFirst) }],
     [
       { id: 'squash', label: 'Squash into Parent…', run: () => quickRebase(region, 'squash', oldestFirst) },
-      { id: 'drop', label: 'Drop…', run: () => quickRebase(region, 'drop', oldestFirst) },
+      { id: 'drop', label: 'Drop…', danger: true, run: () => quickRebase(region, 'drop', oldestFirst) },
     ],
     [{ id: 'save-patch', label: 'Save Commit Range as Patch…', run: () => savePatch(region, { shas: [...oldestFirst] }) }],
     claude.length === 0 ? [] : [{ id: 'claude', label: 'Claude', items: claude }],
     copies,
-    [{ id: 'copy-patch', label: 'Copy as Patch', run: () => copyPatch(region, { shas: [...oldestFirst] }) }],
+    moreMenu([[{ id: 'copy-patch', label: 'Copy as Patch', run: () => copyPatch(region, { shas: [...oldestFirst] }) }], ...extra]),
   ];
 }

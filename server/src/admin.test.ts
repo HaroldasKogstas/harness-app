@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vi
 import { adminHelperReferences, compileHelper } from '@harness/protocol/builds';
 import { compareTextLoose } from '@harness/protocol/list-sort';
 import { openAdminLink, type AdminLink, type HelperAnswer } from './admin-link.ts';
-import { agentNote, endedText, offText, openAdminMode, refusedText, type AdminMode, type AdminOptions, type AdminRun } from './admin.ts';
+import { agentNote, askMs, endedText, nobodyText, noRightText, noToolsText, offText, openAdminMode, refusedText, type AdminMode, type AdminOptions, type AdminRun } from './admin.ts';
 import { adminTools, promptsText } from './admin-tools.ts';
 
 let folder: string;
@@ -243,6 +243,98 @@ test('a refusal of the user keeps the mode off, says so, and leaves no key', asy
   await vi.waitFor(() => expect(mode.views()).toEqual({}), 10_000);
   expect(notices).toEqual([refusedText]);
   expect(fs.existsSync(path.join(dir, 'admin.json'))).toBe(false);
+});
+
+const logText = (): string => fs.readdirSync(path.join(dir, 'logs')).map((name) => fs.readFileSync(path.join(dir, 'logs', name), 'utf8')).join('');
+
+const fromLaptop: Partial<AdminOptions> = { place: () => 'desk-pc', deviceName: (id) => (id === 'laptop-id' ? 'travel-laptop' : null), mayTurnOn: (id) => id === 'laptop-id' };
+
+test('an ask from another PC names that PC in the view and in the log, also after a restart of the engine server', async () => {
+  const first = open(fromLaptop);
+  first.mode.set('demo', true, 'laptop-id');
+  expect(first.mode.views()).toEqual({ demo: { state: 'asking', since: expect.any(Number), by: 'travel-laptop' } });
+  await vi.waitFor(() => expect(stateOf(first.mode, 'demo')).toBe('on'), 15_000);
+  first.mode.set('own', true);
+  expect(first.mode.views()).toEqual({ demo: { state: 'on', since: expect.any(Number), by: 'travel-laptop' }, own: { state: 'on', since: expect.any(Number) } });
+  modes.splice(0);
+  first.mode.close();
+  const next = open({ ...fromLaptop, start: async () => ({ ok: false, reason: 'not again' }) });
+  expect(next.mode.views().demo).toMatchObject({ state: 'on', by: 'travel-laptop' });
+  expect(await next.mode.run('demo', command('Write-Output again'))).toMatchObject({ code: 0 });
+  next.mode.set('demo', false, 'laptop-id');
+  const text = logText();
+  expect(text).toContain('Windows asks for administrator rights for demo, asked from travel-laptop');
+  expect(text).toContain('Admin mode on: demo, turned on from travel-laptop');
+  expect(text).toMatch(/Admin mode on: own\r?\n/);
+  expect(text).toContain('Admin mode off: demo, turned off from travel-laptop');
+});
+
+test('an ask from another PC that nobody approves goes off with one line that names the screen, and a window that opens a moment later still gets the line', async () => {
+  let time = 1_000_000;
+  const { mode, notices } = open({ ...fromLaptop, now: () => time, start: async () => ({ ok: false, reason: refusedText, unanswered: true }) });
+  mode.set('demo', true, 'laptop-id');
+  await vi.waitFor(() => expect(mode.views()).toEqual({}), 10_000);
+  expect(notices).toEqual([nobodyText('desk-pc')]);
+  expect(mode.recent()).toEqual([{ sessionId: 'demo', text: nobodyText('desk-pc') }]);
+  expect(logText()).toContain('Admin mode stays off: demo, asked from travel-laptop');
+  time += 61_000;
+  expect(mode.recent()).toEqual([]);
+  mode.set('own', true);
+  await vi.waitFor(() => expect(notices).toEqual([nobodyText('desk-pc'), refusedText]), 10_000);
+  expect(mode.recent()).toEqual([]);
+});
+
+test('an ask from another PC ends after its time also when Windows still waits, and a Yes after that gives no rights to anything', async () => {
+  let time = 1_000_000;
+  const answer = Promise.withResolvers<void>();
+  const late: ChildProcess[] = [];
+  const { mode, notices } = open({ ...fromLaptop, now: () => time, start: async (run, file) => (await answer.promise, late.push(serve(run, file)), { ok: true }) });
+  mode.set('demo', true, 'laptop-id');
+  time += askMs;
+  mode.tick();
+  expect(stateOf(mode, 'demo')).toBe('asking');
+  time += 1;
+  mode.tick();
+  expect(mode.views()).toEqual({});
+  answer.resolve();
+  await vi.waitFor(() => expect(late).toHaveLength(1));
+  expect(await ended(late[0]!)).toBe(0);
+  expect([mode.views(), notices]).toEqual([{}, [nobodyText('desk-pc')]]);
+});
+
+test('a Device that lost its trust or its share while Windows asked gets nothing, and one with no right at all makes no question', async () => {
+  let may = true;
+  const answer = Promise.withResolvers<void>();
+  const late: ChildProcess[] = [];
+  const { mode, notices, told } = open({ ...fromLaptop, mayTurnOn: () => may, start: async (run, file) => (await answer.promise, late.push(serve(run, file)), { ok: true }) });
+  mode.set('demo', true, 'laptop-id');
+  expect(stateOf(mode, 'demo')).toBe('asking');
+  may = false;
+  answer.resolve();
+  await vi.waitFor(() => expect(mode.views()).toEqual({}), 15_000);
+  expect([notices, told]).toEqual([[noRightText('travel-laptop')], []]);
+  expect(await ended(late[0]!)).toBe(0);
+  mode.set('demo', true, 'laptop-id');
+  expect([mode.views(), notices.length, late.length]).toEqual([{}, 2, 1]);
+  const closed = open({ ...fromLaptop, toolsOn: () => false });
+  closed.mode.set('demo', true, 'laptop-id');
+  expect([closed.mode.views(), closed.notices]).toEqual([{}, [noToolsText]]);
+});
+
+test('after a No, a Session whose helper ended still shows that, and it has no rights', async () => {
+  let yes = true;
+  const helper: ChildProcess[] = [];
+  const { mode, notices } = open({ times: { lost: 200 }, start: async (run, file) => (yes ? (helper.push(serve(run, file)), { ok: true }) : { ok: false, reason: refusedText, unanswered: true }) });
+  mode.set('demo', true);
+  await vi.waitFor(() => expect(stateOf(mode, 'demo')).toBe('on'), 15_000);
+  yes = false;
+  helper[0]?.kill();
+  await vi.waitFor(() => expect(stateOf(mode, 'demo')).toBe('ended'), 10_000);
+  mode.set('demo', true);
+  expect(stateOf(mode, 'demo')).toBe('asking');
+  await vi.waitFor(() => expect(notices).toEqual([refusedText]), 10_000);
+  expect(stateOf(mode, 'demo')).toBe('ended');
+  expect(await mode.run('demo', command('Write-Output ok'))).toBe(endedText);
 });
 
 test('a helper with no administrator rights does not count in the real app', async () => {

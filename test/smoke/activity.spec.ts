@@ -129,10 +129,8 @@ test('while Claude works, the Normal view folds the Work line with the newest no
 
     const permission = chat.getByRole('region', { name: 'Permission prompt' });
     await expect(permission).toContainText('git push', { timeout: 40000 });
-    await expect(line).toHaveAttribute('data-state', 'waiting');
-    await expect(line).toContainText('Waiting for you');
-    await expect(chat.getByTestId('activity-text')).toHaveText('allow git push?');
-    await expect(chat.getByTestId('activity-phrase')).toHaveCount(0);
+    await expect(chat.getByRole('button', { name: /^Waiting for you/ })).toBeVisible();
+    await expect(line).toHaveCount(0);
     await page.screenshot({ path: path.join(shots, 'waiting-for-you.png') });
     await box.press('1');
 

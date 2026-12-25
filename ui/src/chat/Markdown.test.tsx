@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { ChatContext } from './context.ts';
+import { ChatContext, noChat } from './context.ts';
 import { Markdown } from './Markdown.tsx';
 import { numberedLines, readParts, SnippetContext } from './Snippet.tsx';
 
@@ -22,6 +22,15 @@ test('a web link opens in the default browser, and a link to another scheme or a
     ['the guide', 'https://vitest.dev/guide/mocking', '_blank', 'noreferrer'],
   ]);
   expect(container.textContent).toContain('the guide, bad, and a file');
+});
+
+test('an address in a code span is a link, a pattern of an address is not, and a link with other words shows its address on hover', () => {
+  render(<Markdown text={'Open `http://localhost:5173/demo/` now, not `https://example.com/<name>/{id}` and not `curl http://localhost:5173`. See [the docs](https://example.com/docs).'} />);
+  const links = screen.getAllByRole('link');
+  expect(links.map((link) => [link.textContent, link.getAttribute('href'), link.getAttribute('title')])).toEqual([
+    ['http://localhost:5173/demo/', 'http://localhost:5173/demo/', null],
+    ['the docs', 'https://example.com/docs', 'https://example.com/docs'],
+  ]);
 });
 
 test('a harness://session link is a chip that opens the Session at its line, Ctrl+click opens a new Tab, and any other harness link or a link in code is only text', () => {
@@ -52,6 +61,16 @@ test('owner/repo#123 is a chip that opens the issue in the default browser, but 
     ['octo/demo#7', 'https://github.com/octo/demo/issues/7', 'issue-link', '_blank'],
   ]);
   expect(screen.getByText('octo/demo#9').tagName).toBe('CODE');
+});
+
+test('a path in a code span can break only after a folder, and its text stays the same', () => {
+  const { container } = render(<Markdown text={'Open `C:\\work\\demo\\main clock.png` or `src/clock.ts`.\n\n```\nC:\\work\\demo\n```'} />);
+
+  expect([...container.querySelectorAll('p code')].map((code) => [code.textContent, code.innerHTML])).toEqual([
+    ['C:\\work\\demo\\main clock.png', 'C:\\<wbr>work\\<wbr>demo\\<wbr>main clock.png'],
+    ['src/clock.ts', 'src/<wbr>clock.ts'],
+  ]);
+  expect(container.querySelector('pre wbr')).toBeNull();
 });
 
 test('Markdown renders GitHub tables, lists, and code blocks', () => {
@@ -139,4 +158,28 @@ test('a Read result that starts or ends with a system reminder gives the reminde
   expect(readParts('5\ta\n6\tb\n\n<system-reminder>Check for malware.</system-reminder>\n')).toEqual({ notes: ['Check for malware.'], start: 5, lines: ['a', 'b'] });
   expect(readParts('1\ta')).toEqual({ notes: [], start: 1, lines: ['a'] });
   expect(readParts('<system-reminder>x</system-reminder>\nplain text')).toBeNull();
+});
+
+test('a bare path keeps the backslash before a folder such as .demo, and is a link', () => {
+  const path = 'C:\\work\\.demo\\notes.md';
+  const files = { previewHeight: 0, resize: vi.fn(), open: vi.fn(), show: vi.fn(), menu: vi.fn() };
+  render(
+    <ChatContext value={{ ...noChat, files }}>
+      <Markdown text={`The notes are in ${path}.`} links={{ [path]: { path, exists: true } }} />
+    </ChatContext>,
+  );
+  expect(screen.getByTestId('file-link').textContent).toBe(path);
+});
+
+test('the name of a picture in the text is a link to its file', () => {
+  const path = 'C:\\work\\demo\\docs\\clock.png';
+  const files = { previewHeight: 0, resize: vi.fn(), open: vi.fn(), show: vi.fn(), menu: vi.fn() };
+  render(
+    <ChatContext value={{ ...noChat, files }}>
+      <Markdown text="![The clock](docs/clock.png) and ![Gone](docs/gone.png)" links={{ 'docs/clock.png': { path, exists: true } }} />
+    </ChatContext>,
+  );
+  expect(screen.getByTestId('file-link').textContent).toBe('The clock');
+  expect(screen.getByTestId('file-link').title).toBe(path);
+  expect(screen.getByText('Gone').tagName).toBe('SPAN');
 });

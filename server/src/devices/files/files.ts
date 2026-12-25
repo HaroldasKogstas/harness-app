@@ -71,7 +71,7 @@ export function openPhoneFiles(options: PhoneFilesOptions): PhoneFiles {
   });
 
   async function act(device: string, action: PhoneFilesAction): Promise<PhoneFilesAnswer> {
-    if (options.devices.link().state !== 'on') return { ok: false, fault: 'failed', error: 'Turn on the device link of this PC first.' };
+    if (options.devices.link().state !== 'on') return { ok: false, fault: 'failed', error: 'Turn on the Device link of this PC first.' };
     if (trust.trusted(device)?.kind !== 'phone') return { ok: false, fault: 'failed', error: 'This phone is not paired with this PC.' };
     const files = phones.get(device);
     if (files !== undefined && files !== 'on') throw new PhoneError(files);

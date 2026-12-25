@@ -115,6 +115,14 @@ function reachOf(own: Pc, other: Pc, given: { on?: boolean; online?: () => boole
     start: async (input, caller) => (own.started.push({ input, caller }), { sessionId: 'fresh-here', name: null, folder: 'C:\\work', worktree: null, notes: [] }),
     transcriptOf: () => 'x.jsonl',
     folderOf: (value) => (value === 'demo-game' ? { folder: 'C:\\work\\demo-game' } : { error: 'No Project has the name.' }),
+    networks: () => ({
+      own: { computer: 'desk-pc', folders: [{ name: 'C', path: 'C:\\' }] },
+      drives: [
+        { letter: 'Q', target: '\\\\travel-laptop\\D' },
+        { letter: 'R', target: '\\\\100.64.0.1\\D' },
+      ],
+      pcs: [{ device: other.deviceId, network: { computer: 'travel-laptop', folders: [{ name: 'D', path: 'D:\\' }] }, names: ['100.64.0.1'] }],
+    }),
     openTab: () => {},
     tell: (id, text) => {
       const answer = given.tell?.(id, text) ?? 'sent';
@@ -426,10 +434,29 @@ test('new_session goes to the other PC when only that PC knows the Project, with
   const { reach } = reachOf(own, other);
   const answer = await reach.start({ prompt: 'Test it.', folder: 'demo-shader' }, 'lead');
   expect(answer.text).toContain('desk-pc does not know the Project demo-shader, so the Session started on travel-laptop.');
-  expect(other.started).toEqual([{ input: { prompt: 'Test it.', folder: 'demo-shader' }, caller: { sessionId: 'lead', mode: 'plan', fromTool: false } }]);
+  expect(other.started).toEqual([{ input: { prompt: 'Test it.', folder: 'demo-shader' }, caller: { sessionId: 'lead', mode: 'plan', fromTool: false, device: deskId, name: 'lead' } }]);
   await reach.start({ prompt: 'Test it.', folder: 'demo-game' }, 'lead');
   expect(own.started).toHaveLength(1);
   expect((await reach.find({ query: 'shader', device: 'travel-laptop' }, 'lead')).text).toBe('On travel-laptop: 1 hits\n\n2026-12-22 10:00  demo-game  s  "s"  on travel-laptop\n  user u1: shader');
+});
+
+test('new_session with a folder on a drive of the other PC starts there with the path that the folder has there, and on this PC only when the agent names it', async () => {
+  const { own, other } = pair({ lead: {} }, { frames: {} });
+  let online = true;
+  const { reach } = reachOf(own, other, { online: () => online });
+  const folders = (pc: Pc): unknown[] => pc.started.map(({ input }) => (input as { folder?: string }).folder);
+  for (const letter of ['Q', 'R']) expect((await reach.start({ prompt: 'Test it.', folder: `${letter}:\\code\\fresh` }, 'lead')).text).toContain(`${letter}:\\code\\fresh is the folder D:\\code\\fresh of travel-laptop, so the Session started there.`);
+  await reach.start({ prompt: 'Test it.', folder: '\\\\travel-laptop\\D\\code\\fresh', device: 'travel-laptop' }, 'lead');
+  await reach.start({ prompt: 'Test it.', folder: '\\\\desk-pc\\C\\work\\art', device: 'travel-laptop' }, 'lead');
+  await reach.start({ prompt: 'Test it.', folder: 'C:\\work\\art', device: 'travel-laptop' }, 'lead');
+  expect(folders(other)).toEqual(['D:\\code\\fresh', 'D:\\code\\fresh', 'D:\\code\\fresh', '\\\\desk-pc\\C\\work\\art', 'C:\\work\\art']);
+  expect(own.started).toEqual([]);
+  await reach.start({ prompt: 'Test it.', folder: 'Q:\\code\\fresh', device: 'this' }, 'lead');
+  await reach.start({ prompt: 'Test it.' }, 'lead');
+  expect(folders(own)).toEqual(['Q:\\code\\fresh', undefined]);
+  online = false;
+  const answer = await reach.start({ prompt: 'Test it.', folder: 'Q:\\code\\fresh' }, 'lead');
+  expect([answer.error, answer.text]).toEqual([true, 'Q:\\code\\fresh is the folder D:\\code\\fresh of travel-laptop, so the Session starts there. travel-laptop is off, or it has no connection to this PC now. With device "this", it starts on desk-pc.']);
 });
 
 test('the name of a new Session on the other PC never becomes the Session that this PC opens and waits for', async () => {

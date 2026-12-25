@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { defineUi } from '@harness/extension-api';
 import { keyConflicts, keyMap, type KeyRow } from '@harness/protocol/keys';
@@ -305,6 +306,40 @@ test('while popups are open, Esc closes the last one opened and runs no key acti
   fireEvent.keyDown(box, { code: 'Escape', key: 'Escape' });
   expect(closed).toEqual(['second', 'first']);
   expect(stop).toHaveBeenCalledTimes(1);
+});
+
+function Drawer({ onClose, clear }: { onClose(): void; clear(): boolean | void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const part = useKeyPart('Sidebar filter', { 'filter.clear': clear });
+  usePopup(onClose, undefined, onClose, () => box.current);
+  return (
+    <div ref={box}>
+      <div ref={part}>
+        <input aria-label="Filter" />
+      </div>
+      <input aria-label="Name" data-own-keys="" />
+    </div>
+  );
+}
+
+test('Esc in the Sidebar overlay goes to the part with the focus first, as when the Sidebar is in its place, and then closes the overlay', () => {
+  const onClose = vi.fn();
+  let text = 'fix';
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox handlers={{}} />
+      <Drawer onClose={onClose} clear={() => (text === '' ? false : void (text = ''))} />
+    </KeyMap>,
+  );
+  const esc = (name: string): boolean => fireEvent.keyDown(screen.getByRole('textbox', { name }), { code: 'Escape', key: 'Escape' });
+
+  expect(esc('Filter')).toBe(false);
+  expect([text, onClose.mock.calls.length]).toEqual(['', 0]);
+  expect(esc('Name')).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(esc('Filter')).toBe(false);
+  expect(esc('Prompt')).toBe(false);
+  expect(onClose).toHaveBeenCalledTimes(2);
 });
 
 test('Esc in a part that keeps Esc, such as the Large view of the Git page, does not go Back', () => {

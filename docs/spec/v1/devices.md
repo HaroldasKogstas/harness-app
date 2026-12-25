@@ -28,7 +28,7 @@ Sources: the request of the user that his PCs and his phone see and control the 
 
 - The trust store gets an ID with its key only from a pairing that proved the pairing code, or from `device-added` of a trusted PC, which waits as `pending` for the yes of the user. The proof of a pairing covers the whole card, so it covers the ID and the key together.
 - Each check after the pairing reads the key from the trust store by the ID. A signed request names only the ID, and the receiver checks the signature with the stored key, never with a key that the request carries. So an ID alone gives nothing. `/device/hello` gives it to each node of the tailnet.
-- The trust store never changes the key of a known ID while that Device is `trusted` or `pending` ([Known ID with another key](#known-id-with-another-key)). `device-added` never changes a known Device.
+- The trust store never changes the key of a known ID while that Device is `trusted` or `pending` ([Known ID with another key](#known-id-with-another-key)). `device-added` never changes a known Device, but a removed Device that you pair again on another PC waits for your yes again ([Trust messages](device-link.md#trust-messages)).
 - The ID and the key are made together, and they are lost together: a new key file has a new ID. So a hash of the key would add no check that the store does not make already. The random ID keeps one short form (a UUID) in each message, table, and window ID.
 
 ## Network
@@ -88,7 +88,7 @@ An upgrade gets the Host, Origin, and Owner checks first, then its route and its
 | `POST /device/files/upload/<job ID>` | A signed stream, a phone only | The content of a file of the phone |
 | `GET /device/files/download/<job ID>` | Signed, a phone only | The content of a file of this PC for the phone |
 | `POST /device/search` | Signed | A search in the Sessions of this PC ([Search across Devices](search-and-stats.md#search-across-devices)) |
-| `POST /device/places` | Signed | The branch of a Project folder, its worktrees, and their branches ([New Session on another PC](window.md#new-session-on-another-pc)). It needs the shares `sessions` and `control`. The folder must be a Project of the Session list of this PC, else 404. The git runner reads the list. |
+| `POST /device/places` | Signed | The branch of a Project folder, its worktrees, and their branches, for the New Session form of a PC with an older Harness. This version reads the same facts over the [channel](#channel-between-two-pcs). The route needs the shares `sessions` and `control`. The folder must be a Project of the Session list of this PC, else 404. The git runner reads the list. |
 | `GET /device/settings` | Signed | The settings for a copy to another PC ([Copy settings from another PC](settings-and-keys.md#copy-settings-from-another-pc)) |
 | The UI, `/ws/<name>`, and the media routes | Remote session | [What a remote session gets](#what-a-remote-session-gets) |
 
@@ -140,7 +140,8 @@ Version 1. The device link between PCs, the ticket call, and the phone app use t
   5. the nonce
   6. the SHA-256 of the body bytes in lower case hex (of an empty body for GET and for an upgrade)
   7. the Device ID of the receiver
-- **Checks of the receiver, in this order:** the four headers (401); their forms (401); a `trusted` Device (403); a time within 120 seconds of its own clock (401); a signature that fits the stored key (403); a new nonce for this Device (403).
+- **Checks of the receiver, in this order:** the four headers (401); their forms (401); a `trusted` Device (403); a signature that fits the stored key (403); a time within 120 seconds of its own clock (401); a new nonce for this Device (403).
+- **Another clock:** the 401 for the time gives the time of the receiver in `x-harness-time`. Its signature is in `x-harness-answer`, for these lines: `harness-answer-v1`, the Device ID of the sender, the nonce of the request, and `clock:` with the time. The engine server that sent the request checks the signature. Then it sends the request one time more with the time of the receiver, and it uses this time for the next requests to that PC. The device link does the same with its next dial, and the phone app does the same. So two PCs work together while the clock of one PC is wrong. The Devices page says how far the clock of the other PC is off, and what to do. An older Harness gives no such time. Then the two PCs do not connect, and the Devices page says that the clock is off.
 - The receiver keeps each used nonce for 5 minutes, at most 100,000, and it refuses each request while the store is full (403). It stores a nonce only after the signature holds, so nobody fills the store with no key.
 - A WebSocket upgrade sends the same headers.
 - Each request of the engine server to another Device has `redirect: 'error'` and a time limit, and it reads the answer with a size limit ([Limits](#limits)).
@@ -195,8 +196,9 @@ A remote session is the login of a remote window: a cookie that lets one Device 
 
 ### End
 
-- A remote session ends when its Device is removed, when the share `sessions` goes off for it or for its `via` Device, when the device link goes off, and after 30 days with no use. Its sockets close with 4403 "The remote session ended." At a turn-off of the link, the text is "The device link is off."
+- A remote session ends when its Device is removed, when the share `sessions` goes off for it or for its `via` Device, when the device link goes off, and after 30 days with no use. Its sockets close with 4403 "The remote session ended." At a turn-off of the link, the text is "The Device link is off."
 - Each socket keeps the shares of its connect. When the shares in effect change, the engine server closes the socket with 4409 "The shares changed.", and the UI connects again with the new shares.
+- **The Tab of an ended window** asks for a new ticket at once. When the other PC gives none, the Tab shows the reason, for example "travel-laptop does not share its Sessions with desk-pc. Turn on Sessions for desk-pc on the Devices page of travel-laptop." While you see the Tab, it asks again every 10 seconds, and it asks at once when you go back to it. So it opens by itself when the other PC shares its Sessions again. A window that ends two times in 10 seconds waits for the next 10 seconds.
 - A remote session stays over a restart of the engine server and during the warm-up.
 
 ## Files of a phone
@@ -271,7 +273,7 @@ A phone pairs with one PC. The other PCs of the user learn the phone from that P
 |---|---|
 | `sessions` | See the Sessions, the Projects, and the chats. A remote window needs it: with `sessions` off, a Device gets nothing. |
 | `control` | Send Prompts and answers; start, stop, rename, fork, and delete Sessions; and each Claude run with no Session. This is full access to the PC: an agent that gets a Prompt can read each file and run each command. |
-| `terminal` | Terminal Tabs, shell commands, the Start command of a Project, and the custom commands of the Git page. |
+| `terminal` | Terminal Tabs, shell commands, the Start command of a Project, and the custom commands of the Git page. For a PC also [Admin mode](session-view.md#admin-mode): Windows asks on the screen of this PC. |
 | `git` | The Git page, with its changes to the Projects, such as checkout, pull, and discard. It also shows the GitHub notices and the GitHub facts of the account of the user, for all his Repos. |
 | `files` | File and picture previews, attachments, and the Storage page. |
 | `search` | The Search page. |
@@ -313,13 +315,14 @@ The [device link](device-link.md) brings the lists of the other PC to this PC. T
 - **To the window:** `peer-message {device, message}` for each answer, and `peer-channel {device, state, error}` when the channel opens (`on`) or ends (`failed`).
 - **A phone, or another PC, that looks at this PC** gets only what both PCs give it: this PC checks its shares here, and the ticket has `onBehalfOf`. A remote window with a `via` gets no channel (one hop).
 - **No sign of a person:** a channel makes no Tab, it does not count as a look at a Session, and it does not make a phone online.
+- **The start of a Session:** a New Session form that runs on another PC uses the same way, with a form window (`p-new-session-<ID>`) in place of a channel window ([New Session on another PC](window.md#new-session-on-another-pc)). A Terminal uses its own window. The other PC checks each message there with the rules of a remote window.
 
 ### What travels
 
 `travels` has a decision for each client message: `window` (a window can send it), `server` (only the engine server itself: `agent-call`), or `no`. `comes` has a decision for each server message: `answer`, `named` (only for a Session that a command of this channel named, such as a `notice`), or `no`. The compiler and a test demand a row for each new kind.
 
-- **Travel:** the commands of a Session, its queue, its Drafts, its Side chat, and its marks; the settings and the Start command of a Project; and `ext-call`, `ext-watch`, and `ext-unwatch`.
-- **Do not travel:** what belongs to a window (Tabs, windows, panels, presets), the streams of a chat and of a Terminal, the settings, the builds, the Devices, Admin mode, and what opens a program or a window on the PC.
+- **Travel:** the commands of a Session, also its Admin mode, its queue, its Drafts, its Side chat, and its marks; the settings and the Start command of a Project; and `ext-call`, `ext-watch`, and `ext-unwatch`.
+- **Do not travel:** what belongs to a window (Tabs, windows, panels, presets), the streams of a chat and of a Terminal, the settings, the builds, the Devices, the log of Admin mode, and what opens a program or a window on the PC.
 
 The home PC sends a channel no snapshot and no broadcast. It sends only the answers and the `named` kinds. So a channel to a PC with 1000 Sessions costs less than 1 KB to open. An older Harness (0.8.0) sends a full window, and this PC drops the rest.
 
@@ -327,8 +330,8 @@ The home PC sends a channel no snapshot and no broadcast. It sends only the answ
 
 - The channel opens at the first command. It stays open while a watch or a call of an agent is open. Else it closes 60 seconds after the last message, with no sign to the window.
 - The cookie of the channel stays in the memory of the engine server. The next channel to the same PC uses it again.
-- A failed channel tries again only at the next command.
-- **Each command ends:** the channel has 12 seconds to open. After each command, the other PC has 15 seconds to answer a ping. The UI ends a call after 30 seconds. When a channel fails, each open call ends with its text:
+- A failed channel tries again only at the next command. `peer-channel` has `lost: true` when the connection broke, and not when the other PC refused. After a lost channel, the UI sends the commands that only set a value again, after 0.5, 1, 2, 4, and 8 seconds ([At once](devices-ui.md)).
+- **Each command ends:** the channel has 12 seconds to open. In that time, it waits for a PC whose Harness still starts. After each command, the other PC has 15 seconds to answer a ping. The UI ends a call after 30 seconds. When a channel fails, each open call ends with its text:
 
 | Cause | Text |
 |---|---|
@@ -337,6 +340,7 @@ The home PC sends a channel no snapshot and no broadcast. It sends only the answ
 | The share `sessions` is off | travel-laptop does not share its Sessions with this Device. |
 | A share changed | travel-laptop changed what it shares. Try again. |
 | The other PC removed this PC | travel-laptop does not trust this PC now. Pair the two again. |
+| The clocks are too far apart, and the other PC has an older Harness | The clock of travel-laptop is more than two minutes off the clock of this PC. Turn on "Set time automatically" in the Windows settings of both. |
 | The other PC does not know the command | travel-laptop runs an older Harness. Update it there. |
 | The engine server of the other PC restarted | The connection to travel-laptop ended. Try again. |
 
@@ -370,8 +374,9 @@ An agent of this PC uses the Sessions of another PC with `agent-call {id, tool, 
 - **Before the handler:** the device listener checks each client message of a remote socket against the table, with the shares in effect at that moment. It checks each route the same way.
 - **Out:** each server message passes `serverAccess`. The snapshot of a remote window has empty values for what is off, and `remote: {device, viewer, shares}`, so the UI hides what is off.
 - **Refused:** the message gets `remote-refused {kind, share, text}`. The text names the share with its label: "<name of the home Device> does not share Git with this Device." A message that no share allows gets "This needs the Harness window on <name of the home Device>." A call or a watch of an Extension also gets its error, so the UI does not wait. The socket stays.
-- **Never from a remote window:** the share switches, the device link switch, and pairing; the actions that open a program or a window on the PC (Explorer, Rider, a merge tool); `attach-path`; windows and presets; builds and updates; Quit and shutdown; the sign-in dialogs; [Admin mode](session-view.md#admin-mode) and its log; the settings keys that the first question makes `never`; and a program, a path, or a folder in the [Extension settings](#extension-settings).
+- **Never from a remote window:** the share switches, the device link switch, and pairing; the actions that open a program or a window on the PC (Explorer, Rider, a merge tool); `attach-path`; windows and presets; builds and updates; Quit and shutdown; the sign-in dialogs; the log of [Admin mode](session-view.md#admin-mode) and its "Turn off for all"; the settings keys that the first question makes `never`; and a program, a path, or a folder in the [Extension settings](#extension-settings).
 - **Tabs:** a message that names a Tab must name a Tab of its own window.
+- **Admin mode:** an `admin-mode` that turns it on needs `terminal`, and a `send-prompt` that asks for the mode (`admin`) needs `control` and `terminal`. Both come only from a PC that looks with no PC between: a phone and a remote window with a `via` get the refusal of `never`, with each share on. An `admin-mode` that turns it off needs only `control`, because it takes rights away. The kind of a Device comes from the trust store, never from its messages. A Session that is not in the Session list gets a refusal too. The state of the mode goes to a PC that may turn it on, and to a phone, so that its list shows the Sessions.
 
 ### Three questions
 
@@ -406,7 +411,7 @@ A remote window can name a file or a folder in a client message, in an Extension
 | Read | The files and folders that a handler reads, writes, lists, or probes: `/attachment`, `/chat-file`, `/path-preview`, the file parts of a Draft, the places of the Git page actions (such as save, clone, init, worktree, patch, and the commit template), and the sound folders of the Inbox | The full rule, also with `control` |
 | Place | The folder of a new Session, also when the form reads its facts (git or not, the worktrees, the defaults), of launch options, of an added directory, of a move, of a Terminal, and of a Start command; the Project keys; and the three folder keys of a page state (`folder`, `worktreeFolder`, `extraFolders`) | With no `control`, the full rule. With `control`, the form, a real drive path, and no closed place. |
 | Repos | The Repo of each Git page action and watch, and `folder` of `/git-blob` | The Repo rule |
-| Inner | A path inside the Repo | The inner form |
+| Inner | A path inside the Repo | The inner form. For the files of a commit, the history of a folder, and the update of the submodules, an empty path means the Repo itself. |
 | URLs | A remote URL of the Git page | The URL form |
 | Named | The sound pick of the Inbox actions that list the sounds | A full path gets the full rule. A name passes as a name. |
 
@@ -427,6 +432,20 @@ A remote window can name a file or a folder in a client message, in an Extension
 - **Walk test:** `tools/device-path-tables.test.ts` reads the schema of each client message, Extension action, and keyed watch. Each field with a place-like name is in a table, or in the exemption list with its reason.
 - A refused message gets `remote-refused` with "<name of the home Device> shares only the files of its Projects." A refused route gets 403.
 
+### Network paths
+
+A PC can share a folder in Windows. When `desk-pc` shares `C:\work` as `work`, its file `C:\work\demo\shot.png` is also `\\desk-pc\work\demo\shot.png` for the other PCs. The Prompt box uses this when a Session runs on another PC ([Paths in the Prompt](window.md#paths-in-the-prompt)). A read of a network path has a risk: Windows signs in to the computer that the path names, with the account of the user. So a path from a stranger must never be read. The code: `protocol/src/network-paths.ts`, `server/src/path-moves.ts`, `server/src/devices/shared-folders.ts`, `server/src/devices/networks.ts`, and `server/src/devices/network-files.ts`.
+
+1. **The facts:** each PC reads its own shared folders from the registry with `reg.exe` (`HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Shares`), at the start and each 10 minutes. It only reads. A share counts when it is a folder on a drive and its name does not end with `$`. The PC tells its computer name and this list over the [device link](device-link.md#messages), and only to a PC that has the share `files`. Each PC also reads its own network drives with `reg.exe` (`HKCU\Network`), such as `Q:` for `\\desk-pc\D`, at the start, when a window connects, and when a New Session form opens, at most each 2 seconds. It tells them to no other PC.
+2. **A change of a text** uses these facts and the answer to one question over the channel (`path-kind`: is there a file or a folder?). It changes only the text. It opens no file.
+3. **A read** is a picture preview, Open, or a look at a file of a PC that did not answer the question. The engine server reads a network path only when all of this is true: exactly one paired PC has the computer name of the path, that PC is online, the name is the first part of its tailnet address, and one of its shared folders holds the file. It refuses each other network path before a file system call. A path with `..`, an IP address, `localhost`, `pipe`, `mailslot`, and a share with `$` never pass.
+4. **A network path of this PC** is a file of this PC. The engine server finds the local path in its own list and reads the file there, so Windows signs in to nothing.
+5. **One read at a time,** for all PCs together, because a PC that is gone blocks a file thread of Node. The limits are in [Limits](#limits). A PC that fails rests for some minutes, because some wrong sign-ins can lock an account of Windows.
+6. **A remote window** can read a network path only with `/path-preview`, only of the PC that shows the window, and only when it does not come through a third PC. In each other field and route, a network path fails the form.
+7. **A frame that asks for paths** ([Frame messages](remote-window.md#frame-messages)) gets an answer only while its Tab is active and it has the keyboard, one question at a time. The answer holds only the paths that change. It does not say which other files this PC has.
+8. **The home of a folder** (`homeOf`): a path on a network drive, or a network path of a paired PC, is a folder of that PC. The rule needs the proof of point 3: exactly one paired PC has the name, and one of its shared folders holds the path. Here the name can be the computer name, the full tailnet name (`desk-pc.demo-net.ts.net`), or a tailnet address (`100.64.0.1`) of that PC, because Windows can map a drive to each of them. The engine server gets the addresses from `tailscale status`, one time for each paired PC. The rule only compares texts and opens no file. The New Session form ([A folder on a drive of another PC](window.md#new-session-on-another-pc)), the tool `new_session`, and the joined Projects use it.
+9. **Nothing in Windows changes:** the Harness makes no shared folder, changes no right, and keeps no password. The rights of Windows decide who can open a file in a shared folder.
+
 ## Limits
 
 | What | Limit |
@@ -442,6 +461,9 @@ A remote window can name a file or a folder in a client message, in an Extension
 | Wrong proofs of an offer | 5 |
 | Used nonces of signed requests | 100,000, each kept for 5 minutes (a copy of many small files uses 1 or 2 for each file) |
 | Clock difference of a signed request | 120 seconds |
+| A read of a network path | One at a time; 3 seconds, and 20 seconds for the content of a picture; at most 5 seconds in the queue. A PC that fails rests for 1 minute, then 5, then 15. |
+| Paths that one change of a text can change | 40, in a text of at most 200,000 characters |
+| Shared folders that a PC tells | 50 |
 | Open tickets | 200, each for 60 seconds |
 | A message on a remote socket | 32 MB |
 | An answer of `/device/hello` (the probe and the warm-up) | 4 KB |
@@ -459,7 +481,7 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
   - `devices`: `device_id`, `name`, `kind`, `icon`, `color`, `public_key`, `origin`, `address`, `state`, `added_at`, `added_by`, `last_seen`, `version`, and `shares`.
   - `remote_sessions`: `token_hash`, `device_id`, `via_device`, `host_origin`, `created_at`, and `used_at`.
   - Migration 81 adds the column `used_at` of `tab_windows` for the remote windows ([Remote window](remote-window.md#tabs-of-a-remote-window)). The device link adds migrations 82 and 83 ([Device link](device-link.md)). Migration 88 adds the column `share_agents` of `devices`.
-- **Settings:** the key `devices` with `enabled` (false), `name` (null: the host name), `icon` (`desktop`), `color` (null: a color from the Device ID), `shares` (`{}`), `promptsFromDevices` (true), `alertsFromDevices` (true), `agentsReach` (true), `sync` (`{}`: the groups that differ in [Same on all PCs](settings-and-keys.md#same-on-all-pcs)), and `ownView` (`{}`: the groups of the [own view](remote-window.md#own-view-of-each-device) that are off). The hand-edit key `devicePort` (47810).
+- **Settings:** the key `devices` with `enabled` (false), `name` (null: the host name), `icon` (`desktop`), `color` (null: a color from the Device ID), `shares` (`{}`), `promptsFromDevices` (true), `alertsFromDevices` (true), `agentsReach` (true), `sync` (`{}`: the groups that differ in [Same on all PCs](settings-and-keys.md#same-on-all-pcs)), and `ownView` (`{}`: the groups of the [own view](remote-window.md#own-view-of-each-device) that are off). The key `deviceLooks` (`{}`): the name, the icon, and the color of each Device ID, [the same on all PCs](devices-ui.md#icons-and-colors). The hand-edit key `devicePort` (47810).
 - **Files:** `device-key` of the data folder. No key, token, pairing code, cookie, or ticket goes into the repo or into a log. A remote window never gets the pairing code.
 
 ## Threats
@@ -478,6 +500,8 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
 | A local process sends Tailscale headers | The headers are never a proof. |
 | A paired Device takes more than its shares | The access tables for each message, route, setting, action, field, and named data. A new message kind has no default. The shares change only at the Device itself. 4409 at each change. One hop, with the shares of both Devices. |
 | A paired Device reads files outside the Projects, sends the NTLM hash through a UNC path, or writes a git hook | The path rule: the form before any file system call, the denied names, the closed places, and the real path. |
+| A text of a stranger, such as a reply or a pasted page, names a network path, so Windows signs in to the computer of the stranger | [Network paths](#network-paths): a read goes only to a paired PC that is online, with its proven name, and only into a folder that this paired PC shares. |
+| A paired PC claims the computer name of another computer | The name must be the first part of its tailnet address. Two paired PCs with one name get no read. |
 | A paired Device runs a program through git (`ext::` or an option-like value) | The URL form. The Git page puts each client value after `--end-of-options` and refuses a bare Repo ([Git page](git.md)). |
 | A paired Device spends the plan usage | Each Claude run needs `control`. |
 | A paired Device changes what the Harness later sends or runs by itself, or gives it a program or a folder | Such settings keys and Extension settings keys need `control`, or they are `never`. |
@@ -501,6 +525,7 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
 - **Remote session rows:** each enter with no valid cookie makes a row, with no cap. A row ends after 30 days with no use.
 - **First certificate:** a join to a PC whose link turned on less than a minute ago can time out.
 - **Network drives:** a Project on a network drive or a UNC path has a real path that is not a drive path, so a remote window cannot read its files.
+- **Names of shared folders:** a paired PC with the share `files` learns the names and the paths of the shared folders of this PC.
 - **The phone trusts its PCs with its files.** With the switch on, each local program that runs as the user on that PC can use the token of the Harness, and so it can read, change, and delete the files of the phone.
 - **Login with non-ASCII characters:** Node gives the `Tailscale-User-Login` header as Latin-1, so the owner check refuses such a login. It fails closed.
 

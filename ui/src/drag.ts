@@ -58,7 +58,7 @@ export function useDrag<P>(placeAt: (id: string, x: number, y: number) => P | nu
   const grip = (id: string) => ({
     onDragStart: (event: DragEvent) => event.preventDefault(),
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
-      if (event.button !== 0 || stop.current !== null) return;
+      if (event.button !== 0 || event.pointerType === 'touch' || stop.current !== null) return;
       if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]') !== null) return;
       const handle = event.currentTarget;
       const source = handle.closest<HTMLElement>('[data-drag-item]') ?? handle;
@@ -108,6 +108,7 @@ export function useDrag<P>(placeAt: (id: string, x: number, y: number) => P | nu
         window.removeEventListener('pointercancel', end);
         window.removeEventListener('blur', end);
         window.removeEventListener('keydown', key, true);
+        window.removeEventListener('contextmenu', menu, true);
         cancelAnimationFrame(frame);
         if (handle.hasPointerCapture?.(pointer)) handle.releasePointerCapture(pointer);
         delete document.documentElement.dataset.dragging;
@@ -133,19 +134,23 @@ export function useDrag<P>(placeAt: (id: string, x: number, y: number) => P | nu
         swallowClick();
         if (dropped !== null) latest.current.onDrop(id, dropped);
       };
-      const key = (pressed: KeyboardEvent): void => {
-        if (pressed.key !== 'Escape') return;
-        if (ghost !== null) {
-          pressed.preventDefault();
-          pressed.stopImmediatePropagation();
-        }
+      const cancel = (event: Event): void => {
+        if (ghost === null) return end();
+        event.preventDefault();
+        event.stopImmediatePropagation();
         end();
+        window.addEventListener('pointerup', swallowClick, { capture: true, once: true });
       };
+      const key = (pressed: KeyboardEvent): void => {
+        if (pressed.key === 'Escape') cancel(pressed);
+      };
+      const menu = (opened: MouseEvent): void => cancel(opened);
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
       window.addEventListener('pointercancel', end);
       window.addEventListener('blur', end);
       window.addEventListener('keydown', key, true);
+      window.addEventListener('contextmenu', menu, true);
       stop.current = end;
     },
   });

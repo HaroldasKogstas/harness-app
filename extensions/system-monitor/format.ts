@@ -75,6 +75,12 @@ export function formatSpeed(bitsPerSecond: number | undefined): string {
   return `${Math.round(bitsPerSecond / 1e3)} Kbps`;
 }
 
+export function spaceTone(free: number | undefined, total: number | undefined): '--red' | '--chart-4' | null {
+  if (free === undefined || total === undefined || total <= 0) return null;
+  if (free < Math.min(total * 0.05, 20 * gib)) return '--red';
+  return free < Math.min(total * 0.1, 100 * gib) ? '--chart-4' : null;
+}
+
 export function niceTop(value: number, least: number): number {
   const top = Math.max(least, value);
   const power = 10 ** Math.floor(Math.log10(top));

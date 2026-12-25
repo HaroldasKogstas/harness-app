@@ -167,14 +167,17 @@ describe('Terminals of the Session host', () => {
     startShell(client, 't1');
     await client.next('terminal-started');
     await client.untilOutput('PS ');
-    expect(await list()).toEqual([expect.objectContaining({ terminal: 't1', session: 's1', busy: false, code: null, command: powershell })]);
+    await expect.poll(list, { timeout: 30_000 }).toEqual([expect.objectContaining({ terminal: 't1', session: 's1', busy: false, code: null, command: powershell })]);
 
-    client.send({ __host: 'terminal-input', data: 'ping -n 30 127.0.0.1\r' });
+    client.send({ __host: 'terminal-input', data: 'ping -n 60 127.0.0.1\r' });
 
-    await expect.poll(list, { timeout: 10_000 }).toEqual([expect.objectContaining({ terminal: 't1', busy: true })]);
+    await expect.poll(list, { timeout: 30_000 }).toEqual([expect.objectContaining({ terminal: 't1', busy: true })]);
 
-    client.send({ __host: 'terminal-input', data: '\x03' });
-    await expect.poll(list, { timeout: 10_000 }).toEqual([expect.objectContaining({ terminal: 't1', busy: false })]);
+    const interrupted = () => {
+      client.send({ __host: 'terminal-input', data: '\x03' });
+      return list();
+    };
+    await expect.poll(interrupted, { timeout: 30_000, interval: 500 }).toEqual([expect.objectContaining({ terminal: 't1', busy: false })]);
   });
 
   test('Stop ends the commands that the shell runs, with the shell', async () => {

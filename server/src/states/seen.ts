@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { TranscriptEvent } from '@harness/extension-api';
 import type { SeenAction, SessionState, SessionStateEvent } from '@harness/protocol/sessions';
-import type { TabsState } from '@harness/protocol/tabs';
+import { mainWindow, type TabsState } from '@harness/protocol/tabs';
 import { groupsOf, layoutOf } from '@harness/protocol/tab-groups';
 import type { AppRecords } from '../app-data/app-records.ts';
 import { callEach } from '../listeners.ts';
@@ -16,7 +16,9 @@ export type Seen = CoreSessionStates & {
   focused(): boolean;
   lastInput(): number;
   subscribeAway(listener: (away: boolean) => void): () => void;
-  mark(sessionId: string, action: SeenAction): void;
+  mark(sessionId: string, action: SeenAction): () => void;
+  lookedAt(sessionId: string): number;
+  viewers(sessionId: string): string[];
 };
 
 export type SeenOptions = {
@@ -26,6 +28,7 @@ export type SeenOptions = {
   sessions: { ready: Promise<void>; list(): ReadonlyArray<{ sessionId: string }> };
   appRecords?: Pick<AppRecords, 'facts' | 'subscribe'>;
   tabs: { state(window?: string): TabsState; subscribe(listener: (state: TabsState) => void): () => void };
+  phoneWindow?: (window: string) => boolean;
   now?: () => number;
 };
 
@@ -43,11 +46,13 @@ export function openSeen(options: SeenOptions): Seen {
   const listeners = new Set<(event: SessionStateEvent) => void>();
   const awayListeners = new Set<(away: boolean) => void>();
   const windows = new Map<object, WindowView>();
+  const lookTimes = new Map<string, number>();
   const shown = new Map<string, string>();
   let viewing: ReadonlySet<string> = new Set();
   let away = false;
   let started = false;
   let firstStart = 0;
+  let input = 0;
 
   const rows = new Map<string, Row>();
 
@@ -93,16 +98,28 @@ export function openSeen(options: SeenOptions): Seen {
     callEach(listeners, [{ type: 'session-state', sessionId, state }]);
   }
 
+  function inView(): Array<{ window: string; input: number; sessions: string[] }> {
+    return [...windows.values()].flatMap(({ focused, away: gone, window, input }) => {
+      if (!focused || gone) return [];
+      const tabsState = options.tabs.state(window);
+      const shownTabs = new Set(groupsOf(layoutOf(tabsState)).map((group) => group.active));
+      return [{ window: window ?? mainWindow, input: input ?? 0, sessions: tabsState.tabs.flatMap((tab) => (shownTabs.has(tab.id) && tab.page === null && tab.sessionId !== null ? [tab.sessionId] : [])) }];
+    });
+  }
+
+  function lookedAt(sessionId: string): number {
+    const row = rowOf(sessionId);
+    return Math.max(lookTimes.get(sessionId) ?? row.viewed_at ?? 0, row.read_at ?? 0, options.appRecords?.facts(sessionId)?.lastFocusedAt ?? 0);
+  }
+
   function look(): void {
-    const views = [...windows.values()];
-    const nextAway = views.some((view) => view.away);
-    const next = new Set(
-      [...new Set(views.filter((view) => view.focused && !view.away).map((view) => view.window))].flatMap((window) => {
-        const tabsState = options.tabs.state(window);
-        const shownTabs = new Set(groupsOf(layoutOf(tabsState)).map((group) => group.active));
-        return tabsState.tabs.flatMap((tab) => (shownTabs.has(tab.id) && tab.page === null && tab.sessionId !== null ? [tab.sessionId] : []));
-      }),
-    );
+    const nextAway = [...windows.values()].some((view) => view.away);
+    const views = inView();
+    for (const { window, input, sessions } of views) {
+      const at = options.phoneWindow?.(window) === true ? now() : input;
+      for (const id of sessions) lookTimes.set(id, Math.max(lookedAt(id), at));
+    }
+    const next = new Set(views.flatMap((view) => view.sessions));
     if (nextAway !== away) {
       away = nextAway;
       callEach(awayListeners, [away]);
@@ -189,22 +206,33 @@ export function openSeen(options: SeenOptions): Seen {
     view(window, view) {
       if (view === null) windows.delete(window);
       else windows.set(window, view);
+      input = Math.max(input, view?.input ?? 0);
       look();
     },
     reload: load,
     away: () => away,
     focused: () => [...windows.values()].some((view) => view.focused),
-    lastInput: () => Math.max(0, ...[...windows.values()].map((view) => view.input ?? 0)),
+    lastInput: () => input,
+    lookedAt,
+    viewers: (sessionId) => inView().flatMap(({ window, sessions }) => (sessions.includes(sessionId) ? [window] : [])),
     subscribeAway(listener) {
       awayListeners.add(listener);
       return () => awayListeners.delete(listener);
     },
     mark(sessionId, action) {
       const time = now();
+      const before = rowOf(sessionId);
       if (action === 'read') write(sessionId, { read_at: time, unread_at: null, ...(stopped(sessionId) ? { completed: 1 } : {}) });
       else if (action === 'unread') write(sessionId, { unread_at: time });
       else if (states.state(sessionId).state === 'needs-you') write(sessionId, { completed: 1, read_at: time, unread_at: null });
+      const after = rowOf(sessionId);
       changed(sessionId);
+      return () => {
+        const row = rowOf(sessionId);
+        if (row.viewed_at !== after.viewed_at || row.read_at !== after.read_at || row.unread_at !== after.unread_at) return;
+        write(sessionId, { ...before, completed: row.completed === after.completed ? before.completed : row.completed });
+        changed(sessionId);
+      };
     },
     close() {
       for (const unsubscribe of unsubscribers) unsubscribe();

@@ -47,6 +47,8 @@ export const FrameDraft = z.object({
 
 export type FrameDraft = z.infer<typeof FrameDraft>;
 
+const FramePath = z.string().min(1).max(4000);
+
 const FormOptions = z.object({ name: z.string().max(500), model: z.string().max(200).nullable(), effort: z.string().max(40).nullable(), permissionMode: z.string().max(40).nullable(), ...StartChoices.shape });
 
 export type FormOptions = z.infer<typeof FormOptions>;
@@ -56,35 +58,51 @@ const LeftFile = z.object({ key: FileKey, name: z.string().max(300), why: z.stri
 export type LeftFile = z.infer<typeof LeftFile>;
 
 export const FrameMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('harness-remote-ready'), draft: z.boolean().optional().catch(undefined), rail: z.boolean().optional().catch(undefined), status: z.boolean().optional().catch(undefined), typed: z.boolean().optional().catch(undefined) }),
-  z.object({ type: z.literal('harness-remote-box') }),
+  z.object({ type: z.literal('harness-remote-ready'), draft: z.boolean().optional().catch(undefined), rail: z.boolean().optional().catch(undefined), status: z.boolean().optional().catch(undefined), typed: z.boolean().optional().catch(undefined), line: z.boolean().optional().catch(undefined), places: z.boolean().optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-remote-shown'), n: z.number().int() }),
+  z.object({ type: z.literal('harness-remote-box'), session: PeerSessionId.optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-remote-typed'), session: PeerSessionId }),
+  z.object({ type: z.literal('harness-remote-letters'), text: z.string().min(1).max(1000) }),
   z.object({ type: z.literal('harness-remote-pressed') }),
   z.object({ type: z.literal('harness-remote-draft'), at: z.number().int(), draft: FrameDraft, left: z.array(LeftFile).max(1000) }),
   z.object({ type: z.literal('harness-remote-file'), key: FileKey, name: z.string().min(1).max(300), mime: z.string().max(200), data: FileData }),
   z.object({ type: z.literal('harness-remote-back') }),
+  z.object({ type: z.literal('harness-remote-forward') }),
+  z.object({ type: z.literal('harness-remote-menu'), session: PeerSessionId, x: z.number(), y: z.number() }),
   z.object({ type: z.literal('harness-remote-ended') }),
   z.object({ type: z.literal('harness-remote-closed') }),
-  z.object({ type: z.literal('harness-remote-title'), title: z.string().max(300), state: FrameState.nullable(), project: z.string().max(300).optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-remote-title'), title: z.string().max(300), state: FrameState.nullable(), project: z.string().max(300).optional().catch(undefined), session: PeerSessionId.optional().catch(undefined) }),
   z.object({ type: z.literal('harness-remote-key'), code: KeyName, ctrlKey: z.boolean(), altKey: z.boolean(), shiftKey: z.boolean(), metaKey: z.boolean() }),
-  z.object({ type: z.literal('harness-remote-open'), view: z.enum(['session', 'page']), session: PeerSessionId.optional(), at: RemoteAt.optional().catch(undefined), page: RemotePage.optional() }),
+  z.object({ type: z.literal('harness-remote-open'), view: z.enum(['session', 'page']), session: PeerSessionId.optional(), at: RemoteAt.optional().catch(undefined), page: RemotePage.optional(), newTab: z.boolean().optional().catch(undefined), folder: RemoteFolder.optional().catch(undefined), text: z.string().max(5_000_000).optional().catch(undefined), terminal: z.boolean().optional().catch(undefined) }),
   z.object({ type: z.literal('harness-remote-follow'), session: PeerSessionId }),
   z.object({ type: z.literal('harness-remote-view'), values: ViewValues }),
+  z.object({ type: z.literal('harness-remote-phone'), do: z.enum(['ready', 'shown', 'lead', 'tabs']) }),
+  z.object({ type: z.literal('harness-remote-paths'), id: z.number().int().min(1), text: z.string().min(1).max(200_000) }),
+  z.object({ type: z.literal('harness-remote-depth'), depth: z.number().int().min(0).max(1000) }),
 ]);
 
 export type FrameMessage = z.infer<typeof FrameMessage>;
 
+const FoundText = z.object({ query: z.string().max(1000), at: RemoteAt.optional().catch(undefined) });
+
 export const HostMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('harness-host-keys'), combos: z.array(KeyName).max(200), inTerminal: z.array(KeyName).max(200) }),
+  z.object({ type: z.literal('harness-host-keys'), combos: z.array(KeyName).max(200), inTerminal: z.array(KeyName).max(200), menus: z.boolean().optional().catch(undefined), back: z.boolean().optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-host-place'), n: z.number().int(), session: PeerSessionId.optional(), at: RemoteAt.optional().catch(undefined), folder: RemoteFolder.optional().catch(undefined), find: FoundText.optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-host-ahead'), session: PeerSessionId }),
   z.object({ type: z.literal('harness-remote-focus') }),
   z.object({ type: z.literal('harness-host-draft'), draft: FrameDraft, options: FormOptions.optional().catch(undefined) }),
   z.object({ type: z.literal('harness-host-file'), key: FileKey, data: FileData.nullable() }),
   z.object({ type: z.literal('harness-host-kept'), at: z.number().int() }),
-  z.object({ type: z.literal('harness-host-typed'), text: z.string().max(5_000_000), rest: z.boolean().optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-host-typed'), text: z.string().max(5_000_000), rest: z.boolean().optional().catch(undefined), session: PeerSessionId.optional().catch(undefined) }),
   z.object({ type: z.literal('harness-host-back') }),
+  z.object({ type: z.literal('harness-host-pop') }),
   z.object({ type: z.literal('harness-host-rail') }),
   z.object({ type: z.literal('harness-host-rail-part'), part: z.string().min(1).max(200) }),
   z.object({ type: z.literal('harness-host-status') }),
   z.object({ type: z.literal('harness-host-view'), groups: z.array(z.string().max(40)).max(100), values: ViewValues }),
+  z.object({ type: z.literal('harness-host-network'), there: z.boolean() }),
+  z.object({ type: z.literal('harness-host-phone'), tabs: z.number().int().min(0), lead: z.enum(['back', 'list', 'none']), list: z.boolean().optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-host-moves'), id: z.number().int().min(0), moves: z.array(z.object({ index: z.number().int().min(0), path: FramePath, to: FramePath })).max(100) }),
 ]);
 
 export type HostMessage = z.infer<typeof HostMessage>;
@@ -106,9 +124,12 @@ const hostActions: ReadonlySet<string> = new Set([
   'tab.7',
   'tab.8',
   'tab.last',
+  'tab.lock',
+  'tab.newTerminal',
   'window.new',
   'window.save',
   'settings.open',
+  'devices.open',
   'session.nextNeedsYou',
   'sidebar.focus',
   'sidebar.toggle',
@@ -141,9 +162,11 @@ type FormPlace = { folder?: string; place?: string; fresh?: boolean; form?: stri
 
 type PagePlace = FormPlace & { session?: string; at?: string };
 
-export type RemoteTarget = { view: 'window' } | { view: 'session'; session: string; at?: string } | ({ view: 'page'; page: string } & PagePlace);
+export type RemoteTarget = { view: 'window'; session?: string; page?: string } | { view: 'session'; session: string; at?: string } | ({ view: 'page'; page: string } & PagePlace);
 
-const ownPages: ReadonlySet<string> = new Set(['settings', 'new-session']);
+const ownPages: ReadonlySet<string> = new Set(['settings', 'new-session', 'devices']);
+
+export const joinedPages: ReadonlySet<string> = new Set(['agents', 'devices', 'inbox', 'prompts', 'search', 'stats']);
 
 export const pageIdOf = (name: string): string => (ownPages.has(name) ? name : `${name}.main`);
 
@@ -155,6 +178,8 @@ export function pageNameOf(id: string): string | null {
 type GivenPlace = { [K in keyof PagePlace]?: PagePlace[K] | null | undefined };
 
 const changesView = 'changes';
+
+const viewIn = (state: unknown): string | null => (typeof state === 'object' && state !== null && 'view' in state && typeof state.view === 'string' ? state.view : null);
 
 const pageCommands: Readonly<Record<string, { session: string; folder?: string }>> = { git: { session: 'git.open-session', folder: 'git.open-folder' }, 'fork-tree': { session: 'fork-tree.show-in-fork-tree' } };
 
@@ -186,7 +211,7 @@ export function remoteParams(search: string): RemoteTarget | null {
   const page = params.get('page') ?? '';
   if (params.get('view') === 'session' && PeerSessionId.safeParse(session).success) return { view: 'session', session, ...atOf(params.get('at')) };
   if (params.get('view') === 'page' && RemotePage.safeParse(page).success) return { view: 'page', page, ...placeOf(page, { session: params.get('session'), at: params.get('at'), folder: params.get('folder'), place: params.get('place'), fresh: params.get('fresh') === '1', form: params.get('form'), terminal: params.get('terminal') }) };
-  return { view: 'window' };
+  return { view: 'window', ...(PeerSessionId.safeParse(session).success ? { session } : params.get('view') === 'window' && RemotePage.safeParse(page).success ? { page } : {}) };
 }
 
 export function remoteWindowName(target: RemoteTarget): string {
@@ -216,12 +241,17 @@ export function frameOpenOf(target: RemoteTarget, message: ClientMessage): Frame
   if (target.view === 'window') return null;
   const own = (open: Omit<FrameOpen, 'type'>): FrameOpen | null =>
     (open.view === 'session' && target.view === 'session' && open.session === target.session) || (open.view === 'page' && target.view === 'page' && open.page === target.page) ? null : { type: 'harness-remote-open', ...open };
-  if (message.type === 'open-session') return own({ view: 'session', session: message.sessionId, ...atOf(message.at) });
+  const place = message.type === 'tab-new' ? { newTab: true } : 'newTab' in message && message.newTab !== undefined ? { newTab: message.newTab } : {};
+  if (message.type === 'open-session') return own({ view: 'session', session: message.sessionId, ...atOf(message.at), ...place });
   if (message.type === 'tab-page') {
     const page = pageNameOf(message.page.id);
-    return page === null ? null : own({ view: 'page', page });
+    if (page === null) return null;
+    const { session, at }: PagePlace = target.view === 'session' ? placeOf(page, { session: target.session, at: viewIn(message.page.state) }) : {};
+    return own({ view: 'page', page, ...(session === undefined ? {} : { session }), ...atOf(at), ...place });
   }
-  if (message.type === 'tab-new' || (message.type === 'tab-new-session' && message.mode !== 'terminal')) return own({ view: 'page', page: 'new-session' });
+  if (message.type === 'terminal-open' && !(target.view === 'page' && target.terminal !== undefined)) return { type: 'harness-remote-open', view: 'page', page: 'new-session', folder: message.folder, terminal: true };
+  if (message.type === 'tab-new') return own({ view: 'page', page: 'new-session', ...place });
+  if (message.type === 'tab-new-session' && message.mode !== 'terminal') return own({ view: 'page', page: 'new-session', ...(message.folder === undefined ? {} : { folder: message.folder }), ...(message.text === undefined ? {} : { text: message.text }), ...place });
   return null;
 }
 
@@ -231,7 +261,9 @@ function heldFolder(active: Pick<Tab, 'page'>, target: FormPlace): string | null
 }
 
 export function firstOpenOf(target: RemoteTarget, active: Pick<Tab, 'sessionId' | 'page'> | undefined): ClientMessage | null {
-  if (target.view === 'session') return active?.sessionId === target.session && active.page === null ? null : { type: 'open-session', sessionId: target.session };
+  if (target.view === 'window' && target.page !== undefined) return active?.page?.id === pageIdOf(target.page) ? null : { type: 'tab-page', page: { id: pageIdOf(target.page) } };
+  if (target.view !== 'page') return target.session === undefined || (active?.sessionId === target.session && active.page === null) ? null : { type: 'open-session', sessionId: target.session };
+  if (target.view === 'page' && target.terminal !== undefined && target.fresh === true && target.folder !== undefined) return terminalPageOf(active?.page) !== null ? null : { type: 'terminal-open', folder: target.folder };
   if (target.view === 'page' && target.terminal !== undefined) return terminalPageOf(active?.page) !== null || (active !== undefined && tabKind(active) === 'new-session' && newSessionStateOf(active.page?.state).mode === 'terminal') ? null : { type: 'tab-new-session', mode: 'terminal', ...(target.folder === undefined ? {} : { folder: target.folder }) };
   if (target.view === 'page' && target.page === 'new-session')
     return active !== undefined && tabKind(active) === 'new-session' && (target.folder === undefined || heldFolder(active, target) !== null) ? null : { type: 'tab-new-session', ...(target.folder === undefined ? {} : { folder: target.folder }), ...(target.fresh === true ? { worktree: true } : target.place === undefined ? {} : { worktreeFolder: target.place }) };
@@ -249,16 +281,12 @@ export const remoteEndedCode = 4403;
 
 export const remoteSharesCode = 4409;
 
-const noCloseCode = 1006;
-
-export function remoteSocketClose(code: number, failures: number): { failures: number; next: 'ended' | 'now' | 'later' | 'check' } {
-  if (code === remoteEndedCode) return { failures: 0, next: 'ended' };
-  if (code === remoteSharesCode) return { failures: 0, next: 'now' };
-  const count = code === noCloseCode ? failures + 1 : 0;
-  return { failures: count, next: count >= 2 ? 'check' : 'later' };
+export function remoteSocketClose(code: number): 'ended' | 'now' | 'later' {
+  if (code === remoteEndedCode) return 'ended';
+  return code === remoteSharesCode ? 'now' : 'later';
 }
 
 export const checkEnds = (status: number | null): boolean => status === 401 || status === 403;
 
-export const socketUrl = (place: { protocol: string; host: string }, window: string): string =>
-  `${place.protocol === 'https:' ? 'wss' : 'ws'}://${place.host}/ws${isRemoteWindow(window) ? `/${encodeURIComponent(window.split(':')[2] ?? '')}` : window === mainWindow ? '' : `?window=${encodeURIComponent(window)}`}`;
+export const socketUrl = (place: { protocol: string; host: string }, window: string, session?: string): string =>
+  `${place.protocol === 'https:' ? 'wss' : 'ws'}://${place.host}/ws${isRemoteWindow(window) ? `/${encodeURIComponent(window.split(':')[2] ?? '')}${session === undefined ? '' : `?session=${session}`}` : window === mainWindow ? '' : `?window=${encodeURIComponent(window)}`}`;

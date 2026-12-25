@@ -80,11 +80,14 @@ export function createHistory(options: HistoryOptions): History {
   const now = options.now ?? Date.now;
   const sent = options.db.prepare('SELECT session_id, sent_at, data FROM sent_prompts WHERE data IS NOT NULL');
   const unsentRows = options.db.prepare('SELECT id, project, session_id, time, parts FROM unsent_drafts');
+  const sentOf = options.db.prepare('SELECT session_id, sent_at, data FROM sent_prompts WHERE session_id = ? AND data IS NOT NULL');
+  const unsentOf = options.db.prepare('SELECT id, project, session_id, time, parts FROM unsent_drafts WHERE session_id = ?');
   const insert = options.db.prepare('INSERT INTO unsent_drafts (id, project, session_id, time, parts, owner) VALUES (?, ?, ?, ?, ?, ?)');
   const ofProject = options.db.prepare('SELECT id, project FROM unsent_drafts ORDER BY time DESC');
   const remove = options.db.prepare('DELETE FROM unsent_drafts WHERE id = ?');
   const removeOwner = options.db.prepare('DELETE FROM unsent_drafts WHERE owner = ?');
   const releaseOwner = options.db.prepare('UPDATE unsent_drafts SET owner = NULL WHERE owner = ?');
+  const withOwn = <T extends Record<string, unknown>>(rows: T[], sessionId: string | null, own: (sessionId: string) => T[]): T[] => (sessionId === null || rows.some((row) => row.session_id === sessionId) ? rows : [...rows, ...own(sessionId)]);
   const memo = fileMemo<HistoryEntry[]>(filesKept, []);
   const cliMemo = fileMemo<Awaited<ReturnType<typeof readCliHistory>>>(1, []);
 
@@ -103,7 +106,7 @@ export function createHistory(options: HistoryOptions): History {
       if (!entry.unsent) sentAt.set(text, Math.max(entry.time, sentAt.get(text) ?? entry.time));
       if (everything || anyFolder || scope !== 'all') all.push({ ...entry, scope });
     };
-    for (const row of sent.all()) {
+    for (const row of withOwn(sent.all(), sessionId, (id) => sentOf.all(id))) {
       const id = String(row.session_id);
       add({ parts: partsOf(row.data), sessionId: id, time: Number(row.sent_at), unsent: false }, projectOf.get(id));
     }
@@ -117,7 +120,7 @@ export function createHistory(options: HistoryOptions): History {
     }
     const remote = (options.devices?.() ?? []).map((entry) => ({ ...entry, key: entry.text.trim() })).sort((a, b) => b.at - a.at);
     for (const entry of remote) if (entry.kind === 'sent') sentAt.set(entry.key, Math.max(entry.at, sentAt.get(entry.key) ?? entry.at));
-    for (const row of unsentRows.all()) {
+    for (const row of withOwn(unsentRows.all(), sessionId, (id) => unsentOf.all(id))) {
       const parts = partsOf(row.parts);
       const time = Number(row.time);
       if ((sentAt.get(textOf(parts)) ?? -1) >= time) continue;

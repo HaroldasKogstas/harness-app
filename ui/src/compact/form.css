@@ -1,0 +1,169 @@
+[data-phone] [data-testid='new-session-page'] {
+  container: launch / inline-size;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+[data-phone] [data-testid='new-session-page'] > div,
+[data-phone] [data-testid='new-session'] {
+  max-width: none;
+}
+
+[data-phone] [data-testid='new-session'] {
+  padding: 8px var(--phone-pad) 24px;
+}
+
+[data-phone] [data-testid='summary-area']:empty {
+  display: none;
+}
+
+[data-phone] .launch-options {
+  gap: 14px 16px;
+}
+
+[data-phone] .launch-row {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 6px;
+}
+
+[data-phone] .launch-label {
+  padding-top: 0;
+  font-size: var(--t-sm);
+  line-height: 1.35;
+}
+
+[data-phone] .launch-row > :last-child {
+  gap: 6px;
+}
+
+[data-phone] .launch-row :is(.field:not([role='listbox']), .select-box, .select, .btn) {
+  height: var(--phone-hit);
+  border-radius: 8px;
+  font-size: var(--t-md);
+}
+
+[data-phone] .launch-row .btn.phone-hit {
+  margin-right: -7px;
+  font-size: var(--t-xl);
+}
+
+[data-phone] .launch-row [role='listbox'] {
+  border-radius: 8px;
+}
+
+[data-phone] .launch-choices {
+  flex-wrap: wrap;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+[data-phone] .launch-choices > button {
+  flex: 1 1 0;
+  min-width: fit-content;
+  height: calc(var(--phone-hit) - 2px);
+  padding-inline: 8px;
+  font-size: var(--t-md);
+}
+
+[data-phone] .launch-adds {
+  gap: 8px;
+  margin-left: -10px;
+  padding-left: 0;
+}
+
+[data-phone] .launch-adds > .btn {
+  height: var(--phone-hit);
+  margin-left: 0;
+  font-size: var(--t-md);
+}
+
+[data-phone] .launch-adds > p {
+  padding-left: 10px;
+}
+
+[data-phone] .launch-row .toggle-label {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  min-height: var(--phone-hit);
+}
+
+@container launch (min-width: 560px) {
+  [data-phone] .launch-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  [data-phone] .launch-row[data-wide] {
+    grid-column: 1 / -1;
+  }
+
+  [data-phone] .launch-adds {
+    align-self: end;
+  }
+}
+
+[data-phone] .form-dock {
+  container: foot / inline-size;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 75%;
+}
+
+[data-phone] .form-dock > :has(> [data-testid='command-box']) {
+  gap: 0;
+}
+
+[data-phone] .form-dock [data-testid='command-box'] {
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 8px 8px 8px var(--phone-pad);
+  border: 0;
+  border-top: 1px solid var(--line2);
+  border-radius: 0;
+  background: var(--raised);
+}
+
+[data-phone] [data-testid='command-shell'] {
+  flex: 1 1 100%;
+  order: -1;
+}
+
+[data-phone] [data-testid='command-box'] .btn {
+  min-width: 72px;
+  height: var(--phone-hit);
+  border-radius: 8px;
+}
+
+[data-phone] .recent-commands {
+  flex-wrap: nowrap;
+  order: -1;
+  padding: 8px var(--phone-pad);
+  overflow: auto hidden;
+  border-top: 1px solid var(--line);
+}
+
+[data-phone] .recent-commands > li {
+  flex: none;
+  height: 40px;
+  border-radius: 8px;
+}
+
+[data-phone] .recent-commands > li > button {
+  padding-inline: 12px;
+}
+
+@media (pointer: coarse) {
+  [data-phone] .launch-row [role='option'][aria-selected='true'] {
+    border-color: transparent;
+    background: none;
+    box-shadow: none;
+  }
+
+  [data-phone] .launch-row [role='option']:active {
+    background: var(--hover);
+  }
+}

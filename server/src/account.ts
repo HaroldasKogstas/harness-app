@@ -10,10 +10,10 @@ export function accountOf(output: string): AccountStatus {
   try {
     parsed = JSON.parse(output);
   } catch {
-    return { signedIn: null, email: null, organization: null, plan: null, error: `claude auth status gave no JSON: ${output.trim().slice(0, 200)}` };
+    return { signedIn: null, email: null, organization: null, plan: null, error: `Claude Code gave an answer that the Harness cannot read: ${output.trim().slice(0, 200)}` };
   }
   const fields = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
-  if (typeof fields.loggedIn !== 'boolean') return { signedIn: null, email: null, organization: null, plan: null, error: 'claude auth status gave no sign-in state.' };
+  if (typeof fields.loggedIn !== 'boolean') return { signedIn: null, email: null, organization: null, plan: null, error: 'Claude Code gave no sign-in state.' };
   return { signedIn: fields.loggedIn, email: text(fields.email), organization: text(fields.orgName), plan: text(fields.subscriptionType), error: null };
 }
 

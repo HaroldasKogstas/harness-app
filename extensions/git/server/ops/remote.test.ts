@@ -59,7 +59,7 @@ function setup(made: Fixture) {
     }
     return { id: 'op', folder: start.folder, kind: start.kind, title: start.title, command: start.steps.map((step) => ['git', ...step.args].join(' ')).join(' && '), state: ok ? 'done' : 'failed', waitsFor: null, failure: ok ? null : 'other', startedAt: 0, endedAt: 1, code: ok ? 0 : 1, progress: null, output, automatic: false, survives: false };
   };
-  const git = { api: { core: { repos: { read, run } }, settings: { get: () => undefined } }, repos: { pathOf: () => made.repo }, refresh: { actions: { refresh: async () => null } }, autoFetch: { note: () => {} } } as unknown as GitServer;
+  const git = { api: { core: { repos: { read, run } }, settings: { get: () => undefined } }, repos: { pathOf: () => made.repo }, refresh: { versionsOf: () => ({ status: 0, refs: 0 }), actions: { refresh: async () => null } }, autoFetch: { note: () => {} } } as unknown as GitServer;
   git.queue = createQueue(git);
   return createRemote(git).actions;
 }
@@ -73,7 +73,7 @@ test('a force push names the commits that the remote loses, and it pushes with a
   const seen = made.git(made.repo, 'rev-parse', 'origin/main').trim();
 
   const plan = await actions.pushPlan({ repo: 'repo', branches: main });
-  expect(plan.rows[0]).toMatchObject({ exists: true, ahead: 1, behind: 2 });
+  expect(plan.rows[0]).toMatchObject({ seen, ahead: 1, behind: 2 });
   expect(plan.rows[0]?.removes.map((commit) => commit.subject)).toEqual(['Remote commit 2', 'Remote commit 1']);
 
   const plain = await actions.push({ ...push, force: false });
@@ -98,6 +98,19 @@ test('a force push stops when the remote branch moved after the last fetch, so i
   expect(made.git(made.remote, 'rev-parse', 'main').trim()).toBe(theirs);
 });
 
+test('a force push after its question stops when a fetch brought newer commits in the meantime, because the question did not name them', async () => {
+  const made = makeFixture(1);
+  const actions = setup(made);
+  const plan = await actions.pushPlan({ repo: 'repo', branches: main });
+  made.git(made.other, 'commit', '-q', '--allow-empty', '-m', 'Pushed by someone else');
+  made.git(made.other, 'push', '-q', 'origin', 'main');
+  made.git(made.repo, 'fetch', '-q', 'origin');
+  const theirs = made.git(made.remote, 'rev-parse', 'main').trim();
+  const forced = await actions.push({ ...push, branches: [{ ...main[0]!, seen: plan.rows[0]?.seen ?? null }], force: true });
+  expect(forced.operation.state).toBe('failed');
+  expect(made.git(made.remote, 'rev-parse', 'main').trim()).toBe(theirs);
+});
+
 test('a pull with merge makes the message of the Fork app, the one of its Pull dialog and of its Quick Pull', async () => {
   const made = makeFixture(1);
   const remote = setup(made);
@@ -114,6 +127,21 @@ test('a pull with merge makes the message of the Fork app, the one of its Pull d
     made.git(made.repo, ...fork);
     expect(subject()).toBe(harness);
   }
+});
+
+test('a new repository in a place where no folder can be says why in plain words', async () => {
+  const made = makeFixture(0);
+  const actions = setup(made);
+  const file = path.join(made.root, 'notes.txt');
+  fs.writeFileSync(file, '');
+  const said = async (folder: string): Promise<string> => {
+    const words: string[] = [];
+    for (const make of [() => actions.init({ folder }), () => actions.clone({ url: made.remote, folder })]) await Promise.resolve().then(make).catch((error: Error) => words.push(error.message));
+    return [...new Set(words)].join(' | ');
+  };
+
+  expect(await said(path.parse(made.root).root)).toBe('Pick a folder for the new repository, not a whole drive.');
+  expect(await said(path.join(file, 'demo', 'game'))).toBe(`The folder ${path.join(file, 'demo', 'game')} could not be made: a file has the name of a folder in this path. | The folder ${path.join(file, 'demo')} could not be made: a file has the name of a folder in this path.`);
 });
 
 test('an option-like remote or a transport form of a URL in a remote action starts no program', async () => {

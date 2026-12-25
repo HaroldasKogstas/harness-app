@@ -1,5 +1,6 @@
 import { common, createLowlight } from 'lowlight';
 import type { DiffLine } from '@harness/extension-api';
+import { longLine } from './model.ts';
 
 export type Token = { start: number; end: number; className: string };
 
@@ -111,6 +112,24 @@ export function highlightLines(language: string, lines: readonly string[]): Toke
 export const plainText = (text: string): string => (text.endsWith('\r') ? text.slice(0, -1) : text);
 
 const blockSize = 2000;
+const blockText = 100_000;
+
+function blocksOf(side: readonly number[], sizeOf: (index: number) => number): number[][] {
+  const blocks: number[][] = [];
+  let size = blockText;
+  for (const index of side) {
+    const more = sizeOf(index);
+    const last = blocks.at(-1);
+    if (last === undefined || last.length === blockSize || size + more > blockText) {
+      blocks.push([index]);
+      size = more;
+    } else {
+      last.push(index);
+      size += more;
+    }
+  }
+  return blocks;
+}
 
 export function syntaxJobs(lines: readonly DiffLine[], language: string, into: Array<Token[] | undefined>): Array<() => void> {
   const jobs: Array<() => void> = [];
@@ -128,16 +147,16 @@ export function syntaxJobs(lines: readonly DiffLine[], language: string, into: A
     if (line.kind !== '-') now.push(index);
   });
   flush();
+  const codeOf = (index: number): string => {
+    const text = plainText(lines[index]?.text ?? '');
+    return text.length > longLine ? '' : text;
+  };
   sides.forEach((side, at) => {
     const keep = at % 2 === 1 ? (kind: string) => kind !== '-' : (kind: string) => kind === '-';
     if (!side.some((index) => keep(lines[index]?.kind ?? ' '))) return;
-    for (let from = 0; from < side.length; from += blockSize) {
-      const block = side.slice(from, from + blockSize);
+    for (const block of blocksOf(side, (index) => codeOf(index).length)) {
       jobs.push(() => {
-        const tokens = highlightLines(
-          language,
-          block.map((index) => plainText(lines[index]?.text ?? '')),
-        );
+        const tokens = highlightLines(language, block.map(codeOf));
         block.forEach((index, row) => {
           if (keep(lines[index]?.kind ?? ' ')) into[index] = tokens[row];
         });

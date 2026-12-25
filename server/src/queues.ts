@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { QueueRow } from '@harness/protocol';
 import { agentPartsOf, agentRowText, type AgentMessage } from '@harness/protocol/agent-message';
-import { draftText, fileNames, isCommand, type Draft, type DraftPart } from '@harness/protocol/draft';
+import { draftAtEnd, draftText, fileNames, isCommand, type Draft, type DraftPart } from '@harness/protocol/draft';
 import type { Drafts } from './drafts.ts';
 import { callEach } from './listeners.ts';
 import type { Queued, QueueStore } from './queue.ts';
@@ -16,7 +16,7 @@ export type QueueSession = {
 
 export type Queues = {
   add(sessionId: string, parts: readonly DraftPart[], id?: string): void;
-  remove(uuid: string): void;
+  remove(uuid: string): { sessionId: string; parts: DraftPart[] } | null;
   edit(uuid: string): DraftPart[] | null;
   move(sessionId: string, order: readonly string[]): void;
   sendNow(sessionId: string, uuid?: string, draft?: readonly DraftPart[]): void;
@@ -91,10 +91,11 @@ export function createQueues(options: { store: QueueStore; sessions: { get(sessi
     },
     remove(uuid) {
       const item = store.find(uuid);
-      if (item === null) return;
+      if (item === null) return null;
       letGo(item.sessionId, item);
       store.remove(uuid);
       changed(item.sessionId);
+      return agentPartsOf(item.parts) === null ? { sessionId: item.sessionId, parts: item.parts } : null;
     },
     edit(uuid) {
       const item = store.find(uuid);
@@ -178,9 +179,10 @@ export function createQueues(options: { store: QueueStore; sessions: { get(sessi
   };
 }
 
-export function backIntoDraft(drafts: Pick<Drafts, 'load' | 'save'>, owner: string, parts: readonly DraftPart[]): Draft {
+export function backIntoDraft(drafts: Pick<Drafts, 'load' | 'save'>, owner: string, parts: readonly DraftPart[], asked = false): Draft {
   const current = drafts.load(owner);
-  const draft = { parts: joined([parts, current.parts], '\n'), cursor: 0 };
+  const end = draftAtEnd(parts.filter((part) => part.kind !== 'file')).cursor;
+  const draft = { parts: joined([parts, current.parts], '\n'), cursor: asked || current.parts.length === 0 ? end : end + 1 + current.cursor };
   drafts.save(owner, draft);
   return draft;
 }

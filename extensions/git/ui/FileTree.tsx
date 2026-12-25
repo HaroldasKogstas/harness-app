@@ -3,10 +3,11 @@ import type { z } from '@harness/extension-api';
 import type { FileText, TreeEntry } from '../shared.ts';
 import type { RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
-import { DiffBody, errorText, fullPath, imageFile, repoPathOf, sizeText, useDiffOptions, VirtualList, type Changed } from './FileList.tsx';
+import { DiffBody, errorText, fullPath, imageFile, repoPathOf, sizeText, useDiffOptions, VirtualList, type Changed, type DiffOptions } from './FileList.tsx';
 import { ImageDiff } from './ImageDiff.tsx';
-import { Split, type Pane } from './Split.tsx';
+import { Split, useTall, type Pane } from './Split.tsx';
 import { folderMenu, treeFileMenu } from './changes/file-menu.ts';
+import { FileIcon, FolderIcon } from './changes/icons.tsx';
 
 type Entry = z.infer<typeof TreeEntry>;
 type Text = z.infer<typeof FileText>;
@@ -24,21 +25,16 @@ export function selectInTree(repo: string, file: string): void {
 type Row = { entry: Entry; depth: number } | { loading: string; depth: number };
 
 function TreeIcon({ entry, open }: { entry: Entry; open: boolean }) {
-  if (entry.type !== 'blob') {
-    return (
-      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" className="size-3.5 flex-none text-faint">
-        {entry.type === 'commit' ? <path d="M3 3h10v10H3ZM6 6h4v4H6Z" /> : open ? <path d="M2 4.5h4l1.5 1.5H13v1.5H5L3 12.5H2ZM5 7.5h9.5L12 12.5H3" /> : <path d="M2 4.5h4l1.5 1.5H14v6.5H2Z" />}
-      </svg>
-    );
-  }
+  if (entry.type === 'blob') return <FileIcon path={entry.path} />;
+  if (entry.type === 'tree') return <FolderIcon open={open} />;
   return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" className="size-3.5 flex-none text-faint">
-      <path d="M4 2h5l3 3v9H4ZM9 2v3h3" />
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" className="size-4 flex-none text-muted">
+      <path d="M3 3h10v10H3ZM6 6h4v4H6Z" />
     </svg>
   );
 }
 
-export function FileView({ region, rev, path }: { region: RegionProps; rev: string; path: string }) {
+export function FileView({ region, rev, path, look }: { region: RegionProps; rev: string; path: string; look?: Partial<DiffOptions> }) {
   const { api, page } = region;
   const repo = page.repo ?? '';
   const options = useDiffOptions(api, 'details');
@@ -57,43 +53,45 @@ export function FileView({ region, rev, path }: { region: RegionProps; rev: stri
     };
   }, [key]);
   if (state.key !== key) return <api.Wait text="Loading the file…" className="px-3 py-2" />;
-  if (state.error !== null) return <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{/not exist|does not exist|exists on disk/i.test(state.error) ? 'This file is not in this commit.' : state.error}</p>;
+  if (state.error !== null) return <p role="alert" className="px-3 py-2 text-base text-red">{/not exist|does not exist|exists on disk/i.test(state.error) ? 'This file is not in this commit.' : state.error}</p>;
   const text = state.text as Text;
   const lfs = text.blob.lfs;
   const facts = [lfs === null ? null : 'Git LFS', sizeText(text.size), lfs === null ? null : lfs.oid.slice(0, 8), lfs !== null && !lfs.here ? 'Not downloaded' : null].filter((part) => part !== null).join(' · ');
   let body: ReactNode;
-  if (imageFile(path) && (lfs === null || lfs.here)) body = <ImageDiff api={api} path={path} old={null} now={text.blob} />;
+  if (imageFile(path) && (lfs === null || lfs.here)) body = <ImageDiff api={api} path={path} old={null} now={text.blob} names={{ old: '', now: '' }} />;
   else if (text.large) {
     body = (
-      <div className="flex items-center gap-3 px-3 py-3 text-[12.5px] text-muted">
+      <div className="flex items-center gap-3 px-3 py-3 text-base text-muted">
         <span>{`This file is ${sizeText(text.size)}.`}</span>
         <button type="button" onClick={() => setForce(true)} className="btn btn-secondary h-7">
           Show anyway
         </button>
       </div>
     );
-  } else if (lfs !== null && !lfs.here) body = <p className="px-3 py-3 text-[12.5px] text-muted">The Git LFS object of this file is not on this PC.</p>;
-  else if (text.binary || text.text === null) body = <p className="px-3 py-3 text-[12.5px] text-muted">{`Binary file · ${sizeText(text.size)}`}</p>;
+  } else if (lfs !== null && !lfs.here) body = <p className="px-3 py-3 text-base text-muted">The Git LFS object of this file is not on this PC.</p>;
+  else if (text.binary || text.text === null) body = <p className="px-3 py-3 text-base text-muted">{`Binary file · ${sizeText(text.size)}`}</p>;
   else {
     const lines = text.text.split('\n');
     if (lines.at(-1) === '') lines.pop();
     const file: Changed = { path, oldPath: null, status: 'M', submodule: false, mode: null };
-    body = <DiffBody api={api} file={file} diff={{ kind: 'text', hunks: [{ oldStart: 1, oldLines: lines.length, newStart: 1, newLines: lines.length, lines: lines.map((line) => ` ${line.replace(/\r$/, '')}`) }], added: 0, removed: 0, cut: false, old: null, new: text.blob, mode: null, language: text.language, stamp: '' }} options={{ ...options, layout: 'unified', changeMarks: false }} />;
+    body = <DiffBody api={api} file={file} diff={{ kind: 'text', hunks: [{ oldStart: 1, oldLines: lines.length, newStart: 1, newLines: lines.length, lines: lines.map((line) => ` ${line.replace(/\r$/, '')}`) }], added: 0, removed: 0, cut: false, old: null, new: text.blob, mode: null, language: text.language, stamp: '' }} options={{ ...options, ...look, layout: 'unified', changeMarks: false }} />;
   }
   return (
     <div data-testid="file-view" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-1">
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-text" title={path}>
+        <span className="min-w-0 flex-1 truncate font-mono text-sm text-text" title={path}>
           {path}
         </span>
-        <span className="flex-none font-mono text-[11px] text-faint">{facts}</span>
+        <span className="flex-none font-mono text-xs text-faint">{facts}</span>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">{body}</div>
     </div>
   );
 }
 
-const treePane: Pane = { key: 'tree.files', label: 'Width of the file tree', sized: 'first', unit: 'px', initial: 300, least: 200, restLeast: 240 };
+const treePane: Pane = { key: 'tree.files', label: 'Width of the file tree', sized: 'first', unit: 'px', initial: 300, least: 200, restLeast: 360 };
+const stackedTreePane: Pane = { key: 'tree.filesTop', label: 'Height of the file tree', sized: 'first', unit: 'share', initial: 0.4, least: 96, restLeast: 160 };
+const stackBelow = 560;
 
 export function FileTree(region: RegionProps & { rev: string }) {
   const { api, page, rev } = region;
@@ -108,6 +106,8 @@ export function FileTree(region: RegionProps & { rev: string }) {
     return new Set(parts.map((_, index) => parts.slice(0, index + 1).join('/')));
   });
   const [cursor, setCursor] = useState<number | null>(null);
+  const outer = useRef<HTMLDivElement>(null);
+  const stacked = useTall(outer, stackBelow);
   const box = useRef<HTMLDivElement>(null);
   const asked = useRef(new Set<string>());
   const idOf = (folder: string): string => `${repo}\0${rev}\0${folder}`;
@@ -172,9 +172,17 @@ export function FileTree(region: RegionProps & { rev: string }) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       choose(Math.min(rows.length - 1, Math.max(0, (focused ?? -1) + (event.key === 'ArrowDown' ? 1 : -1))));
-    } else if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Enter') && row !== undefined && 'entry' in row && row.entry.type === 'tree') {
+    } else if (event.key === 'Enter' && row !== undefined && 'entry' in row && row.entry.type === 'tree') {
       event.preventDefault();
-      toggle(row.entry.path, event.key === 'Enter' ? undefined : event.key === 'ArrowRight');
+      toggle(row.entry.path);
+    } else if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && row !== undefined && 'entry' in row) {
+      event.preventDefault();
+      const right = event.key === 'ArrowRight';
+      const here = focused ?? 0;
+      const folder = row.entry.type === 'tree';
+      if (folder && open.has(row.entry.path) !== right) toggle(row.entry.path, right);
+      else if (folder && right) choose(here + 1);
+      else if (!right && row.depth > 0) choose(rows.findLastIndex((item, index) => index < here && 'entry' in item && item.entry.type === 'tree' && item.depth < row.depth));
     }
   };
   const render = (index: number): ReactNode => {
@@ -182,10 +190,10 @@ export function FileTree(region: RegionProps & { rev: string }) {
     if (!('entry' in row)) {
       return row.loading === '' ? (
         <div style={{ paddingLeft: 8 + row.depth * 14 }} className="h-6">
-          <api.Wait text="Loading the files…" className="text-[12px]" />
+          <api.Wait text="Loading the files…" className="text-sm" />
         </div>
       ) : (
-        <p role="alert" style={{ paddingLeft: 8 + row.depth * 14 }} className="truncate py-1 text-[12px] text-red">
+        <p role="alert" style={{ paddingLeft: 8 + row.depth * 14 }} className="truncate py-1 text-sm text-red">
           {row.loading}
         </p>
       );
@@ -209,8 +217,8 @@ export function FileTree(region: RegionProps & { rev: string }) {
           choose(index);
           api.openMenu({ label: 'File menu', at: { x: event.clientX, y: event.clientY }, groups: treeFileMenu({ region, top }, rev, entry.path) });
         }}
-        style={{ paddingLeft: 8 + row.depth * 14 + (entry.type === 'tree' ? 0 : 16) }}
-        className={`flex h-6 cursor-default items-center gap-1.5 pr-2 text-[12.5px] ${chosen ? 'edge' : focused === index ? 'bg-hover' : 'hover:bg-hover'}`}
+        style={{ paddingLeft: 8 + row.depth * 14 + (entry.type === 'tree' ? 0 : 18) }}
+        className={`flex h-6 cursor-default items-center gap-1.5 border border-transparent pr-2 text-base ${chosen ? 'edge' : focused === index ? 'bg-hover' : 'hover:bg-hover'}`}
       >
         {entry.type === 'tree' && (
           <svg aria-hidden="true" viewBox="0 0 16 16" className={`size-3 flex-none text-faint motion-safe:transition-transform ${isOpen ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -219,17 +227,17 @@ export function FileTree(region: RegionProps & { rev: string }) {
         )}
         <TreeIcon entry={entry} open={isOpen} />
         <span className={`truncate ${entry.type === 'blob' ? 'text-text' : 'text-muted'}`}>{entry.name}</span>
-        {entry.lfs && <span className="flex-none rounded-[2px] border border-line2 px-1 font-mono text-[9.5px] text-faint">LFS</span>}
-        {entry.size !== null && !entry.lfs && <span className="ml-auto flex-none font-mono text-[10.5px] text-faint">{sizeText(entry.size)}</span>}
+        {entry.lfs && <span className="flex-none rounded-[2px] border border-line2 px-1 font-mono text-2xs text-faint">LFS</span>}
+        {entry.size !== null && !entry.lfs && <span className="ml-auto flex-none font-mono text-xs text-faint">{sizeText(entry.size)}</span>}
       </div>
     );
   };
   return (
-    <div data-testid="file-tree" className="flex min-h-0 flex-1">
+    <div ref={outer} data-testid="file-tree" className="flex min-h-0 flex-1">
       <Split
         api={api}
-        pane={treePane}
-        row
+        pane={stacked ? stackedTreePane : treePane}
+        row={!stacked}
         className="flex-1"
         first={
           <div ref={box} className="flex min-h-0 flex-1 flex-col">
@@ -239,7 +247,7 @@ export function FileTree(region: RegionProps & { rev: string }) {
             }} estimate={() => 24} render={render} onKeyDown={keys} scrollTo={focused} className="flex-1 py-0.5" />
           </div>
         }
-        second={selected === null ? <p className="m-auto text-[12.5px] text-faint">Select a file</p> : <FileView region={region} rev={rev} path={selected} />}
+        second={selected === null ? <p className="m-auto text-base text-faint">Select a file</p> : <FileView region={region} rev={rev} path={selected} />}
       />
     </div>
   );

@@ -58,6 +58,6 @@ export const shared = defineShared({
     reconnect: { input: z.object({ sessionId: z.string(), name: z.string() }), output: z.object({}) },
     toggle: { input: z.object({ sessionId: z.string(), name: z.string(), enabled: z.boolean() }), output: z.object({}) },
     stop: { input: z.object({ sessionId: z.string(), taskId: z.string() }), output: z.object({}) },
-    output: { input: z.object({ sessionId: z.string(), taskId: z.string() }), output: z.object({ text: z.string() }) },
+    output: { input: z.object({ sessionId: z.string(), taskId: z.string() }), output: z.object({ text: z.string() }), read: true },
   },
 });

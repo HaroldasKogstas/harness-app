@@ -16,6 +16,7 @@ const sources = (fields: Partial<PromptSources> = {}): PromptSources => ({
     ['s1', 'C:\\work\\demo'],
     ['s2', 'C:\\work\\demo-game'],
   ]),
+  recorded: new Map(),
   newest: () => undefined,
   hidden: () => false,
   tabs: new Map(),
@@ -60,6 +61,11 @@ test('a Prompt that the Harness sent and the transcript also holds shows once, b
     { key: 'sent:s1:u1', place: 'sent', text: 'Fix the build', sessionId: 's1', time: 90, first: true },
     { key: 'harness:s1:u3', place: 'sent', text: '/compact', sessionId: 's1', time: 300, first: false },
   ]);
+});
+
+test('a Prompt of a deleted Session keeps its Project from the usage record', () => {
+  const records = mergePrompts(sources({ sent: [{ sessionId: 'gone', uuid: 'u1', time: 90, parts: text('Fix the build') }], recorded: new Map([['gone', 'C:\\work\\old']]) }));
+  expect(records.map(({ sessionId, project }) => ({ sessionId, project }))).toEqual([{ sessionId: 'gone', project: 'C:\\work\\old' }]);
 });
 
 test('a CLI Prompt shows when no transcript holds it, takes the Project of history.jsonl for a Session that is gone, and the first Prompt of a Session skips a bare slash command', () => {

@@ -29,6 +29,10 @@ export const Draft = z.object({ parts: z.array(DraftPart), cursor: z.number().in
 
 export type Draft = z.infer<typeof Draft>;
 
+export const DraftBy = z.object({ page: z.string().min(1).max(80), n: z.number().int() });
+
+export type DraftBy = z.infer<typeof DraftBy>;
+
 export const emptyDraft: Draft = { parts: [], cursor: 0 };
 
 export const draftOwner = (tab: { id: string; sessionId: string | null; page: { id: string } | null }): string => (tab.sessionId === null || tabOwnsDraft(tab) ? `tab:${tab.id}` : tab.sessionId);

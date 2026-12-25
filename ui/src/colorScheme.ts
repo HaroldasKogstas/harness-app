@@ -9,7 +9,7 @@ export type SchemeColor = { key: string; group: string; name: string; uses: stri
 type Scheme = Pick<ColorScheme, 'hue' | 'colors'>;
 
 const tokenPattern = /#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|rgba?\(([^)]*)\)/gi;
-const fixedMeaning = /^--(?:red|green|(?:chart|lane|graph|model|context)-.*)$/;
+const fixedMeaning = /^--(?:red|green|(?:chart|lane|graph|model|context|term)-.*)$/;
 
 export function colorTokens(value: string): ColorToken[] {
   return [...value.matchAll(tokenPattern)].flatMap((match): ColorToken[] => {
@@ -108,7 +108,7 @@ export function schemeValues(variables: readonly ThemeVariable[], scheme: Scheme
   return values;
 }
 
-const longWords: Partial<Record<string, string>> = { bg: 'background', acc: 'accent', acc2: 'accent 2', arg: 'argument', grad: 'gradient', line2: 'line 2' };
+const longWords: Partial<Record<string, string>> = { bg: 'background', acc: 'accent', acc2: 'accent 2', arg: 'argument', grad: 'gradient', line2: 'line 2', term: 'terminal' };
 
 export const readableName = (name: string): string => {
   const words = name

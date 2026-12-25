@@ -9,7 +9,7 @@ import { openSideStore, type SideStore } from '../side-store.ts';
 import { openDevices, type Devices } from './devices.ts';
 import { loadIdentity } from './identity.ts';
 import { joinOffer } from './pairing.ts';
-import { DeviceSearchRequest, deviceSearchPath, listRequest, openDeviceSearch, readAnswer, wireRequest, type DeviceSearchLink } from './search.ts';
+import { answerOf, DeviceSearchRequest, deviceSearchPath, listRequest, openDeviceSearch, readAnswer, wireRequest, type DeviceSearchLink } from './search.ts';
 import { createSigner } from './signed.ts';
 import { fakeTailscale } from './tailscale.ts';
 
@@ -115,8 +115,17 @@ describe('POST /device/search', () => {
     desk.settings.devices = { ...desk.settings.devices, shares: { search: false } };
     expect(await laptop.search?.ask(deskId, request('build'))).toEqual({ state: 'refused' });
     desk.settings.devices = { ...desk.settings.devices, shares: {} };
-    desk.devices.trust.update(laptop.devices.identity().deviceId, { shares: { sessions: false } });
+    desk.devices.trust.setShares(laptop.devices.identity().deviceId, { sessions: false });
     expect(await laptop.search?.ask(deskId, request('build'))).toEqual({ state: 'refused' });
+  });
+
+  test('a snippet of the other PC keeps the place of its message, and a place of a wrong form is dropped alone', async () => {
+    const place = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const placed: SearchResult = { ...session('77777777-8888-4999-8aaa-bbbbbbbbbbbb', 'Fix the lamp'), snippets: [{ kind: 'reply', text: 'The lamp is on', marks: [[4, 8]], sidePath: false, uuid: place }] };
+    const list: SearchList = { results: [placed], total: 1, weak: 0, near: 0, resultProjects: 1, part: 0, projects: [] };
+    expect(readAnswer(JSON.parse(JSON.stringify(answerOf(list))))?.results[0]?.snippets).toEqual(placed.snippets);
+    const bad = readAnswer({ v: 1, total: 1, results: [{ sessionId: 's1', snippets: [{ kind: 'reply', text: 'The lamp', uuid: '../etc' }] }] });
+    expect(bad?.results[0]?.snippets).toEqual([{ kind: 'reply', text: 'The lamp', marks: [], sidePath: false }]);
   });
 
   test('a body of a wrong form gets 400, a request with no signature 401, and a device that is not trusted 403', async () => {

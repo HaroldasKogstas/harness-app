@@ -47,16 +47,17 @@ test('the source shows "N Forks from here" with a list, and each Fork of the lis
   expect(calls).toEqual([['open', 'fork-b', { newTab: true }]]);
 });
 
-test('a child Session link follows the same mouse rules, and Ctrl+click on "Fork from here" forks into a new Tab', () => {
+test('a child Session link follows the same mouse rules, and Ctrl+click on "Fork from here" forks into a new Tab, and a double-click makes one Fork', () => {
   const calls = renderWith(
     <>
       <Child item={{ kind: 'child', id: 'child-c', sessionId: 'c', name: 'Helper' }} />
-      <ForkHere start={{ kind: 'turn', uuid: 'end-1' }} label="Fork from here" />
+      <ForkHere start={{ kind: 'turn', uuid: 'end-1' }} />
     </>,
   );
   fireEvent(screen.getByRole('button', { name: 'Open' }), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
   fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }), { ctrlKey: true });
-  fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }), { detail: 1 });
+  fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }), { detail: 2 });
   expect(calls).toEqual([
     ['open', 'c', { newTab: true }],
     ['fork', { kind: 'turn', uuid: 'end-1' }, true],

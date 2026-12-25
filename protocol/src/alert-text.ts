@@ -9,7 +9,7 @@ export const noText = /^Finished(?= · |$)/;
 
 export function alertText(kind: string, text: string, at: number, prompt: string | undefined, now: number): string {
   if (kind === 'limit' || kind === 'forecast') return sameDay(at, now) ? text : text.replace(/\b(today|tomorrow) (?=\d\d:\d\d)/, (_whole, word: string) => (word === 'today' ? '' : `${day(at + dayMs, now)} `));
-  if (kind === 'error' && text.startsWith('[ede_diagnostic]')) return 'The Engine stopped the turn and gave no reason.';
+  if (kind === 'error' && text.startsWith('[ede_diagnostic]')) return 'Claude Code stopped the Turn and gave no reason.';
   if (!plainKinds.includes(kind)) return text;
   const plain = plainMarkdown(text).trim() || (kind === 'finished' ? 'Finished' : text);
   return kind === 'finished' && prompt !== undefined && prompt !== '' ? plain.replace(noText, () => `Finished: ${plainMarkdown(prompt)}`) : plain;

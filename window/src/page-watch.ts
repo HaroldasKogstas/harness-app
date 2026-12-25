@@ -4,12 +4,14 @@ import type { WindowFacts } from '@harness/protocol';
 import type { Log } from '@harness/protocol/log';
 
 export const frozenMs = 5000;
-export const offerMs = 8000;
+export const offerMs = 15_000;
 export const againMs = 30_000;
+export const hiddenMs = 30_000;
 const tickMs = 1000;
 const lateMs = 3000;
 const measureMs = 1000;
 const workShare = 0.2;
+const busyPc = 95;
 const graphicsEnds = 2;
 const graphicsWindowMs = 10 * 60_000;
 
@@ -44,6 +46,7 @@ export type PageWatchOptions = {
   skip(): boolean;
   inView(): boolean;
   shown(): boolean;
+  front(): boolean;
   report(fault: PageFault, view: string): void;
   offer(signal: AbortSignal): Promise<boolean>;
   reload(): void;
@@ -68,16 +71,17 @@ export function watchPage(options: PageWatchOptions): PageWatch {
     rule.leave();
     end();
   };
+  const back = (now: number): void => {
+    if (since === null) return;
+    options.back(Math.round((now - since) / 1000));
+    end();
+  };
   const tick = (): void => {
     const now = Date.now();
     if (options.skip()) leave();
     const fault = rule.tick(now, options.inView());
     options.ask();
-    if (fault === null) {
-      if (since === null) return;
-      options.back(Math.round((now - since) / 1000));
-      return end();
-    }
+    if (fault === null) return back(now);
     if (since === null) {
       since = now - fault.ms;
       reportAt = now;
@@ -88,8 +92,10 @@ export function watchPage(options: PageWatchOptions): PageWatch {
       options.report(fault, view);
     }
     if (fault.kind !== 'silent' || asking !== null || now < offerAt) return;
+    const shown = options.shown();
+    if (shown ? !options.front() : fault.ms < hiddenMs) return;
     offerAt = now + againMs;
-    if (!options.shown()) return options.reload();
+    if (!shown) return options.reload();
     const asked = (asking = new AbortController());
     void options.offer(asked.signal).then((reload) => {
       if (asking !== asked) return;
@@ -103,7 +109,9 @@ export function watchPage(options: PageWatchOptions): PageWatch {
     frozen: () => since !== null,
     answer(value) {
       const { frame, view: next } = (value ?? {}) as { frame?: unknown; view?: unknown };
-      rule.answer(Date.now(), frame === true);
+      const now = Date.now();
+      rule.answer(now, frame === true);
+      if (since !== null && rule.tick(now, options.inView()) === null) back(now);
       if (typeof next === 'string') view = next.slice(0, 2000);
     },
     leave,
@@ -148,6 +156,7 @@ export function createFaultReport(options: { metrics(): Metric[]; kill(pid: numb
     const pid = graphicsOf(list);
     const now = Date.now();
     ends = ends.filter((at) => now - at < graphicsWindowMs);
+    if (cause === 'waits' && (sample?.cpu?.use ?? 0) >= busyPc && fault.ms < againMs) return;
     if (cause === 'works' || !page.frozen() || pid === undefined || pid !== graphicsOf(before) || pid === ended || ends.length >= graphicsEnds) return;
     ends.push(now);
     ended = pid;

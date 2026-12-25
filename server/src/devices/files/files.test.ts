@@ -37,7 +37,7 @@ async function start(limits: Partial<JobLimits> = {}, holdMs = 600): Promise<voi
   settings = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name: 'desk-pc' } };
   devices = openDevices({ dataDir: path.join(tmp, 'pc'), db: store.db, settings: { current: () => settings, subscribe: () => () => {} }, tailscale: fakeTailscale(), hostName: 'desk-pc', log: () => {}, protect: noProtect });
   phoneFiles = openPhoneFiles({ devices, dataDir: tmp, log: () => {}, limits: { waitMs: 20_000, quickMs: 20_000, idleMs: 20_000, cutMs: 50, ...limits } });
-  devices.routes.add(alertsRoute({ reader: { newest: () => 7, since: (cursor) => ({ cursor, alerts: [] }) }, trust: devices.trust, shares: (device) => sharesFor(device.kind, settings.devices.shares, device.shares), files: phoneFiles.waits, holdMs, tickMs: 20 }));
+  devices.routes.add(alertsRoute({ reader: { newest: () => 7, since: (cursor) => ({ cursor, alerts: [] }), done: () => [] }, trust: devices.trust, shares: (device) => sharesFor(device.kind, settings.devices.shares, device.shares), files: phoneFiles.waits, holdMs, tickMs: 20 }));
   phoneFiles.attach((message) => {
     if (message.type === 'phone-transfers') transfers = message.transfers;
   });

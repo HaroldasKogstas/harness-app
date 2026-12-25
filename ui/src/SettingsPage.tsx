@@ -20,31 +20,39 @@ import { useSearchBox } from './keys.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 import { SortHeader, useListSort } from './sortable.tsx';
 import { Range, Select as Choice, Switch as Toggle } from './controls.tsx';
+import { Icon, type IconName } from './icons.tsx';
+import { useHandheld, usePhone } from './compact/mode.ts';
+import { PhoneTitle } from './compact/screen.tsx';
+import { SheetRow } from './compact/Sheet.tsx';
 import { colorRows } from './ColorScheme.tsx';
-import { matchesFilter, SettingRow, SettingsFilter, SyncSwitches } from './SettingRow.tsx';
+import { matchesFilter, ResetUndo, SettingRow, SettingsFilter, SettingWords, SyncSwitches, wordsLeft, type OtherWords, type Undoable, useFocusBack } from './SettingRow.tsx';
 import { arrived, templateError } from './promptTemplates.ts';
 import { useTaps } from './compact/ScreenFacts.tsx';
 import type { SlashCommand } from '@harness/protocol/slash';
 import { day, fullTime, stamp } from '@harness/protocol/when';
 import type { ExtensionAbout } from '@harness/extension-api';
-import { deviceSettingNames } from './devices/shares.ts';
+import { deviceSettingNames, deviceSettingWords } from './devices/shares.ts';
 import { remote } from './bridge.ts';
+import { homeName, mayRun, maySet } from './remote/access.ts';
 import { barAt, barColumns, setBar, type RailNode } from '@harness/protocol/rail-tree';
-import { ScrollBarRows } from './scrollBars.tsx';
+import { standardBar } from '@harness/protocol/scroll-bars';
+import { AllScrollBars, ScrollBarRows } from './scrollBars.tsx';
 
 export type Change = (key: PageKey, value?: unknown) => void;
 
-export type Row = { name: string; words?: string; changed: boolean; reset?(): void; control: ReactNode; note?: ReactNode; setting?: PageKey; restore?(): void };
+export type Row = { name: string; words?: string; part?: string; changed: boolean; reset?(): void; control?: ReactNode; note?: ReactNode; below?: ReactNode; setting?: PageKey; desk?: true };
 
 const PickedSettings = createContext<readonly string[] | null>(null);
 
-export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider?: (() => void) | undefined; onRebuildIndex?(): void; models?: ModelList; commands?: readonly SlashCommand[]; adminSessions?: ReactNode; adminLog?: ReactNode };
+export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider?: (() => void) | undefined; onRebuildIndex?(): void; models?: ModelList; commands?: readonly SlashCommand[]; adminSessions?: ReactNode; adminLog?: ReactNode; restartWaits?: ReactNode };
 
 const noGeneral: GeneralFacts = { autostart: null, onAutostart: () => {}, riderFound: null, onPickRider: () => {} };
 
 type Group = 'top' | 'look' | 'work' | 'panels' | 'pages' | 'app';
 
-type Section = { id: string; name: string; group: Group; names?: readonly string[]; rows?(settings: PageSettings, change: Change, general: GeneralFacts): Row[]; extension?: Extensions['settingsSections'][number] };
+type Part = { id: string; name: string | null; names?: readonly string[]; words?: OtherWords; rows?(settings: PageSettings, change: Change, general: GeneralFacts): Row[]; extension?: Extensions['settingsSections'][number] };
+
+type Section = { id: string; name: string; phoneName?: string; words?: string; line: string; phoneLine?: string; icon: IconName; group: Group; parts: readonly Part[] };
 
 const groups: Array<[Group, string | null]> = [
   ['top', null],
@@ -59,7 +67,7 @@ const contexts: KeyContext[] = ['Whole window', 'Prompt box', 'Card', 'Session v
 
 const pictureZoomNames: Record<PictureZoomSpeed, string> = { 10: 'Slow', 25: 'Normal', 40: 'Fast', 60: 'Very fast' };
 
-const flairLabels: Record<Flair, string> = { origin: 'Origin', activity: 'Last activity', project: 'Project', worktree: 'Worktree', created: 'Created', device: 'Device', imported: 'Imported' };
+export const flairLabels: Record<Flair, string> = { origin: 'Origin', activity: 'Last activity', project: 'Project', worktree: 'Worktree', created: 'Created', device: 'Device', imported: 'Imported' };
 
 const sortLabels: Record<SessionSort['by'], string> = { activity: 'Last activity', created: 'Created', viewed: 'Last viewed', length: 'Length', name: 'Name', device: 'Device' };
 
@@ -70,37 +78,88 @@ function directions(by: SessionSort['by']): [SessionSort['direction'], string][]
   return [['desc', 'Newest first'], ['asc', 'Oldest first']];
 }
 
+function DirectionButton({ value, onChange }: { value: SessionSort; onChange(value: SessionSort): void }) {
+  const word = directions(value.by).find(([direction]) => direction === value.direction)?.[1];
+  return (
+    <button type="button" aria-label={`Session sort direction: ${word}`} title={word} onClick={() => onChange({ ...value, direction: value.direction === 'asc' ? 'desc' : 'asc' })} className="btn btn-secondary h-7 w-7 px-0">
+      <Icon name={value.direction === 'asc' ? 'arrowUp' : 'arrowDown'} />
+    </button>
+  );
+}
+
 function Select<T extends string | number>({ name, value, choices, disabled, onChange }: { name: string; value: T; choices: [T, string][]; disabled?: boolean; onChange(value: T): void }) {
   return <Choice label={name} value={value} options={choices.map(([choice, label]) => ({ value: choice, label }))} disabled={disabled} onChange={onChange} />;
 }
 
-function CompactSizeField({ onPick }: { onPick(value: CompactWindow): void }) {
-  const [text, setText] = useState('');
+function CompactWindowChoice({ value, onChange }: { value: CompactWindow; onChange(value: CompactWindow): void }) {
+  const [text, setText] = useState<string | null>(null);
   const [bad, setBad] = useState(false);
-  const save = (): void => {
-    const value = parseCompactWindow(text);
-    if (value === null) return setBad(true);
-    onPick(value);
-    setText('');
+  const [place, focusBack] = useFocusBack();
+  const close = (): void => {
+    focusBack();
+    setText(null);
+    setBad(false);
   };
+  const save = (): void => {
+    if (text === null || text.trim() === '') return close();
+    const size = parseCompactWindow(text);
+    if (size === null) return setBad(true);
+    onChange(size);
+    close();
+  };
+  const choices = [...compactChoices, ...(compactChoices.includes(value) ? [] : [value])].map((choice) => ({ value: String(choice), label: choice === compactMost ? '1M · full window' : compactLabel(choice) }));
   return (
-    <>
-      <input
-        aria-label="Custom Auto-compact window"
-        placeholder="Custom, such as 450k"
-        className="chip w-44"
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
+    <span ref={place} className="contents">
+      {bad && (
+        <span role="alert" className="text-sm text-red">
+          A size from 100k to 1M
+        </span>
+      )}
+      {text !== null && (
+        <input
+          autoFocus
+          aria-label="Custom Auto-compact window"
+          placeholder="Such as 450k"
+          className="chip w-32"
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            setBad(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') save();
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            close();
+          }}
+          onBlur={(event) => event.target.isConnected && text.trim() !== '' && save()}
+        />
+      )}
+      <Choice
+        label="Auto-compact window"
+        value={text === null ? String(value) : 'other'}
+        options={[...choices, { value: 'other', label: 'Other size…', line: true }]}
+        onChange={(next) => {
           setBad(false);
+          if (next === 'other') return setText('');
+          setText(null);
+          const picked = parseCompactWindow(next);
+          if (picked !== null) onChange(picked);
         }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') save();
-        }}
-        onBlur={() => text.trim() !== '' && save()}
       />
-      {bad && <span role="alert" className="text-red">A size from 100k to 1M</span>}
-    </>
+    </span>
+  );
+}
+
+function More({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="setting-more">
+      <summary>
+        <Icon name="right" className="size-3" />
+        {label}
+      </summary>
+      <div className="flex max-w-[36rem] flex-col gap-1.5 pt-1.5 pb-1 pl-[18px] text-sm text-muted">{children}</div>
+    </details>
   );
 }
 
@@ -158,13 +217,13 @@ function PhraseList({ value, onChange }: { value: readonly string[]; onChange(va
   const lines = numberedLines(typed.value);
   const gutter = `${String(Math.max(lines.count, 1)).length}ch`;
   return (
-    <span className="flex">
-      <span className="relative flex" style={{ '--gutter': gutter } as CSSProperties}>
+    <span className="flex max-w-[28rem]">
+      <span className="relative flex min-w-0 flex-1" style={{ '--gutter': gutter } as CSSProperties}>
         <textarea
           ref={area}
           aria-label="Activity phrases"
           spellCheck={false}
-          className="numbered-area h-48 w-72 resize-y rounded-[3px] border border-line2 bg-well py-1.5 pr-2.5 font-mono text-[12px] leading-[18px] text-text outline-none focus:border-acc-line"
+          className="numbered-area h-48 w-full resize-y rounded-[3px] border border-line2 bg-well py-1.5 pr-2.5 font-mono text-sm leading-[18px] text-text outline-none focus:border-acc-line"
           {...typed}
           onScroll={measure}
           onChange={(event) => {
@@ -173,7 +232,7 @@ function PhraseList({ value, onChange }: { value: readonly string[]; onChange(va
             onChange(phrasesOf(event.target.value));
           }}
         />
-        <div aria-hidden="true" className="numbered-lines font-mono text-[12px] leading-[18px]" style={{ width: box.width, height: box.height }}>
+        <div aria-hidden="true" className="numbered-lines font-mono text-sm leading-[18px]" style={{ width: box.width, height: box.height }}>
           <div style={{ transform: `translateY(${-box.top}px)` }}>
             {lines.rows.map(({ line, number }, index) => (
               <div key={index} data-number={number ?? undefined}>
@@ -192,7 +251,7 @@ function KeepGoingPrompt({ value, onChange }: { value: string; onChange(value: s
   return (
     <textarea
       aria-label="Keep-going Prompt"
-      className="h-28 w-[520px] resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 text-[12.5px] leading-[18px] text-text outline-none focus:border-acc-line"
+      className="h-28 w-full resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 text-base leading-[18px] text-text outline-none focus:border-acc-line"
       {...typed}
       onChange={(event) => {
         setText(event.target.value);
@@ -205,14 +264,16 @@ function KeepGoingPrompt({ value, onChange }: { value: string; onChange(value: s
 function DeleteTemplate({ name, ask, onDelete }: { name: string; ask: boolean; onDelete(): void }) {
   const [asked, setAsked] = useState(false);
   return (
-    <button type="button" aria-label={asked ? undefined : `Delete /${name}`} className={`btn btn-plain ${asked ? 'text-red' : 'text-muted'}`} onBlur={() => setAsked(false)} onClick={() => (ask && !asked ? setAsked(true) : (setAsked(false), onDelete()))}>
+    <button type="button" aria-label={asked ? undefined : `Delete /${name}`} className={`btn btn-plain h-7 ${asked ? 'text-red' : 'text-muted'}`} onBlur={() => setAsked(false)} onClick={() => (ask && !asked ? setAsked(true) : (setAsked(false), onDelete()))}>
       {asked ? 'Delete it?' : 'Delete'}
     </button>
   );
 }
 
+let unsavedTemplates: readonly PromptTemplate[] | null = null;
+
 function PromptTemplates({ value, commands, onChange }: { value: readonly PromptTemplate[]; commands: readonly SlashCommand[]; onChange(value: PromptTemplate[]): void }) {
-  const [list, setList] = useState<PromptTemplate[]>([...value]);
+  const [list, setList] = useState<PromptTemplate[]>(() => [...(unsavedTemplates ?? value)]);
   const typing = useRef(false);
   const saved = useRef({ list: value, sent: new Set<string>() });
   const added = useRef(false);
@@ -222,11 +283,13 @@ function PromptTemplates({ value, commands, onChange }: { value: readonly Prompt
     saved.current = { list: value, sent };
     if (typing.current && sent.has(stored)) return;
     sent.clear();
-    setList((current) => (typing.current ? arrived(current, before, value) : [...value]));
+    setList((current) => (typing.current || unsavedTemplates !== null ? arrived(current, before, value) : [...value]));
   }, [stored]);
   const update = (next: PromptTemplate[]): void => {
     setList(next);
-    if (!next.every((_, index) => templateError(next, index, commands) === null)) return;
+    const right = next.every((_, index) => templateError(next, index, commands) === null);
+    unsavedTemplates = right ? null : next;
+    if (!right) return;
     saved.current.sent.add(JSON.stringify(next));
     onChange(next);
   };
@@ -247,7 +310,8 @@ function PromptTemplates({ value, commands, onChange }: { value: readonly Prompt
           <span key={index} role="group" aria-label={`Prompt template ${index + 1}`} className="flex flex-col gap-1.5 rounded-[3px] border border-line p-2.5">
             <span className="flex items-center gap-2">
               <span className="font-mono text-acc2">/</span>
-              <input aria-label="Template name" autoFocus={added.current && index === list.length - 1} placeholder="name" aria-invalid={error !== null} spellCheck={false} className="field h-7 w-56 px-2 font-mono text-[12.5px]" value={item.name} onChange={(event) => edit(index, { name: event.target.value })} />
+              <input aria-label="Template name" autoFocus={added.current && index === list.length - 1} placeholder="name" aria-invalid={error !== null} spellCheck={false} className="field h-7 w-56 min-w-0 px-2 font-mono text-base" value={item.name} onChange={(event) => edit(index, { name: event.target.value })} />
+              <span className="flex-1" />
               <DeleteTemplate name={item.name} ask={item.text.trim() !== ''} onDelete={() => update(list.filter((_, place) => place !== index))} />
             </span>
             {error !== null && (
@@ -258,7 +322,8 @@ function PromptTemplates({ value, commands, onChange }: { value: readonly Prompt
             <textarea
               aria-label="Template text"
               spellCheck={false}
-              className="h-40 w-[520px] max-w-full resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 font-mono text-[12px] leading-[18px] text-text outline-none focus:border-acc-line"
+              rows={Math.min(14, Math.max(3, item.text.split('\n').length))}
+              className="w-full resize-y rounded-[3px] border border-line2 bg-well px-2.5 py-1.5 font-mono text-sm leading-[18px] text-text outline-none focus:border-acc-line"
               value={item.text}
               onChange={(event) => edit(index, { text: event.target.value })}
             />
@@ -267,7 +332,7 @@ function PromptTemplates({ value, commands, onChange }: { value: readonly Prompt
       })}
       <button
         type="button"
-        className="btn btn-secondary self-start"
+        className="btn btn-secondary h-7 self-start"
         onClick={() => {
           added.current = true;
           update([...list, { name: '', text: '' }]);
@@ -285,11 +350,12 @@ function SubagentLimit({ value, onChange }: { value: number | undefined; onChang
   const { setText, ...typed } = useTypedText(value === undefined ? '' : String(value), (text) => limitOf(text) === value);
   return (
     <>
+    {limitOf(typed.value) === null && <span role="alert" className="text-sm text-red">A number from 1</span>}
     <input
       aria-label="Subagent limit"
       inputMode="numeric"
       placeholder={String(engineSubagentLimit)}
-      className="field h-7 w-24 px-2"
+      className="field h-7 w-20 px-2 text-right"
       {...typed}
       onChange={(event) => {
         const text = event.target.value.replace(/\D/g, '');
@@ -298,7 +364,6 @@ function SubagentLimit({ value, onChange }: { value: number | undefined; onChang
         if (next !== null) onChange(next);
       }}
     />
-    {limitOf(typed.value) === null && <span role="alert" className="text-red">A number from 1</span>}
     </>
   );
 }
@@ -345,7 +410,7 @@ function LookGallery<T extends LiveLook | 'none'>({ name, looks, value, kind, on
     if (next >= 0 && next < looks.length) pick(next);
   };
   return (
-    <div role="radiogroup" aria-label={name} onKeyDown={key} className="flex max-w-[37.5rem] flex-wrap gap-2">
+    <div role="radiogroup" aria-label={name} onKeyDown={key} className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
       {looks.map((look, index) => (
         <button
           key={look}
@@ -359,7 +424,7 @@ function LookGallery<T extends LiveLook | 'none'>({ name, looks, value, kind, on
           tabIndex={look === value ? 0 : -1}
           data-on={look === value || undefined}
           onClick={() => pick(index)}
-          className="answer w-36 flex-col items-stretch gap-2.5"
+          className="answer flex-col items-stretch gap-2.5"
         >
           <span className={`flex items-center justify-center gap-4 ${kind === 'taskbar' ? 'h-12' : 'h-6'}`}>
             {kind === 'taskbar' ? (
@@ -370,7 +435,7 @@ function LookGallery<T extends LiveLook | 'none'>({ name, looks, value, kind, on
               ['size-2', 'size-3', 'size-3.5', 'size-5'].map((size) => <Spinner key={size} look={look as LiveLook} className={size} />)
             )}
           </span>
-          <span className="flex items-center gap-2 text-[12.5px]">
+          <span className="flex items-center gap-2 text-base">
             <span className="radio-mark" data-on={look === value || undefined} />
             {lookNames[look]}
           </span>
@@ -428,7 +493,7 @@ function TabDesignGallery({ value, onChange }: { value: TabDesign; onChange(desi
     pick(next);
   };
   return (
-    <div role="radiogroup" aria-label="Tab design" onKeyDown={key} className="flex min-w-0 flex-wrap gap-2">
+    <div role="radiogroup" aria-label="Tab design" onKeyDown={key} className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(20rem,100%),1fr))] gap-2">
       {tabDesigns.map((design, index) => (
         <button
           key={design}
@@ -442,13 +507,13 @@ function TabDesignGallery({ value, onChange }: { value: TabDesign; onChange(desi
           tabIndex={design === value ? 0 : -1}
           data-on={design === value || undefined}
           onClick={() => pick(index)}
-          className="answer w-[440px] max-w-full flex-col items-stretch gap-2.5"
+          className="answer min-w-0 flex-col items-stretch gap-2.5"
         >
           <span aria-hidden="true" className="flex flex-col gap-2 overflow-hidden">
             <TabSample design={design} form="expanded" />
             <TabSample design={design} form="squished" />
           </span>
-          <span className="flex items-center gap-2 text-[12.5px]">
+          <span className="flex items-center gap-2 text-base">
             <span className="radio-mark" data-on={design === value || undefined} />
             {designNames[design]}
           </span>
@@ -488,109 +553,97 @@ const waterHints: Record<WaterLook, string> = {
   lava: 'A lava lamp. A click adds a hot blob',
 };
 
-function WaterPicker({ value, onChange }: { value: WaterLook; onChange(look: WaterLook): void }) {
-  const cells = useRef<Array<HTMLButtonElement | null>>([]);
-  const pick = (index: number): void => {
-    const look = waterLooks[index];
-    if (look === undefined) return;
-    onChange(look);
-    cells.current[index]?.focus();
-  };
-  const key = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const at = waterLooks.indexOf(value);
-    const moves: Record<string, number> = { ArrowLeft: at - 1, ArrowUp: at - 1, ArrowRight: at + 1, ArrowDown: at + 1, Home: 0, End: waterLooks.length - 1 };
-    const next = moves[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    pick(next);
-  };
-  return (
-    <div role="radiogroup" aria-label="Background animation look" onKeyDown={key} className="flex max-w-[37.5rem] flex-wrap gap-2">
-      {waterLooks.map((look, index) => (
-        <button
-          key={look}
-          ref={(element) => {
-            cells.current[index] = element;
-          }}
-          type="button"
-          role="radio"
-          aria-checked={look === value}
-          aria-label={waterNames[look]}
-          title={waterHints[look]}
-          tabIndex={look === value ? 0 : -1}
-          data-on={look === value || undefined}
-          onClick={() => pick(index)}
-          className="answer gap-2 text-[12.5px]"
-        >
-          <span className="radio-mark" data-on={look === value || undefined} />
-          {waterNames[look]}
-        </button>
-      ))}
-    </div>
-  );
-}
+const otherWords: Partial<Record<PageKey, string>> = {
+  zoom: 'text font size bigger smaller larger scale',
+  panelZoom: 'text font size',
+  listSorts: 'order columns',
+  defaultShell: 'terminal powershell pwsh bash cmd console',
+  riderPath: 'editor ide open files in vs code',
+  tabDesign: 'theme style',
+  mergeTopBar: 'title bar header',
+  spinnerAnimation: 'motion loading performance',
+  runningDotAnimation: 'motion performance',
+  taskbarAnimation: 'motion icon performance',
+  glyphWater: 'motion water performance',
+  glyphWaterLook: 'water rain ripples fire life warp magnet storm lava',
+  thinkingVideo: 'motion performance',
+  defaultTranscriptView: 'thinking verbose tool calls',
+  proseWidth: 'text column line length wide',
+  chatWrap: 'lines',
+  spellCheck: 'language dictionary spelling',
+  snippetWrap: 'code block word',
+  snippetLineNumbers: 'code block',
+  fileLinkPrompt: 'system links paths',
+  harnessCommands: 'tools skills mcp plugin agents',
+  activityPhrases: 'words thinking',
+  defaultModel: 'opus sonnet haiku fable',
+  defaultEffort: 'thinking reasoning',
+  defaultPermissionMode: 'plan auto accept edits bypass ask allow',
+  autoCompactWindow: 'context tokens compaction',
+  subagentLimit: 'agents parallel',
+  sessionNames: 'title rename',
+  sessionNameModel: 'title haiku sonnet opus',
+  keepWarmHours: 'cache',
+  keepWarmMinutes: 'cache',
+  grouping: 'folders',
+  sessionSort: 'order',
+  projectSort: 'order',
+  showArchived: 'archive hidden',
+  statusLine: 'statusline bottom bar',
+  moduleOptions: 'right-click',
+};
 
 function simple<K extends PageKey>(settings: PageSettings, change: Change, key: K, name: string, control: (value: PageSettings[K], set: (value: PageSettings[K]) => void) => ReactNode, note?: ReactNode): Row {
-  return { name, changed: !isDefault(key, settings[key]), reset: () => change(key, undefined), control: control(settings[key], (value) => change(key, value)), setting: key, restore: () => change(key, settings[key]), ...(note === undefined ? {} : { note }) };
+  return { name, changed: !isDefault(key, settings[key]), reset: () => change(key, undefined), control: control(settings[key], (value) => change(key, value)), setting: key, ...(note === undefined ? {} : { note }), ...(otherWords[key] === undefined ? {} : { words: otherWords[key] }) };
 }
 
 const withOwnReset = ({ reset: _reset, ...row }: Row): Row => row;
 
-const adminRow = (name: string, control: ReactNode): Row => ({ name, changed: false, control });
+export const flairPart = 'flairs';
+
+const filterPart = 'filter';
 
 function flairRows(settings: PageSettings, change: Change, devices: boolean): Row[] {
   const full = { ...defaultSettings, ...settings };
   const without = (flair: Flair) => Object.fromEntries(Object.entries(settings.flairs).filter(([name]) => name !== flair));
   return flairNames.filter((flair) => devices || flair !== 'device' || settings.flairs.device !== undefined).map((flair) => {
-    const name = `${flairLabels[flair]} flair`;
+    const name = flairLabels[flair];
     const set = (on: boolean): void => {
       const rest = without(flair);
       change('flairs', { ...rest, [flair]: on });
     };
-    return { name, changed: settings.flairs[flair] !== undefined, reset: () => change('flairs', Object.keys(without(flair)).length === 0 ? undefined : without(flair)), control: <Switch name={name} on={flairOn(full, flair)} onChange={set} /> };
+    return { name, words: 'flair', part: flairPart, changed: settings.flairs[flair] !== undefined, reset: () => change('flairs', Object.keys(without(flair)).length === 0 ? undefined : without(flair)), control: <Switch name={name} on={flairOn(full, flair)} onChange={set} /> };
   });
 }
 
 const generalRows = (settings: PageSettings, change: Change, general: GeneralFacts): Row[] => [
   {
     name: 'Autostart',
+    words: 'startup login boot start launch with windows',
     changed: general.autostart != null && general.autostart !== 'on',
     reset: () => general.onAutostart(true),
-    control: (
-      <>
-        {general.autostart === undefined ? <Wait text="Reading the autostart entry…" /> : <Toggle label="Autostart" checked={general.autostart === 'on'} disabled={general.autostart === null} onChange={general.onAutostart} />}
-        {general.autostart === 'off-in-task-manager' && <span className="text-muted">Turned off in Task Manager</span>}
-        {general.autostart === null && <span className="text-muted">{general.onPickRider === undefined ? 'Only the window on the PC itself can change this.' : 'Not known'}</span>}
-      </>
-    ),
+    note: general.autostart === 'off-in-task-manager' ? 'Turned off in Task Manager.' : general.autostart === null ? (general.onPickRider === undefined ? 'Only the window on the PC itself can change this.' : 'Not known.') : 'Starts the Harness when you sign in to Windows.',
+    control: general.autostart === undefined ? <Wait text="Reading the autostart entry…" /> : <Toggle label="Autostart" checked={general.autostart === 'on'} disabled={general.autostart === null} onChange={general.onAutostart} />,
+    desk: true,
   },
-  simple(settings, change, 'riderPath', 'Rider path', (value) => (
-    <>
-      <span className="max-w-[520px] truncate" title={value ?? general.riderFound ?? undefined}>
-        {value ?? general.riderFound ?? 'No rider64.exe found'}
-      </span>
-      {general.onPickRider !== undefined && (
-        <button type="button" aria-label="Pick rider64.exe" className="btn btn-secondary h-7" onClick={general.onPickRider}>
-          Pick…
-        </button>
-      )}
-    </>
-  )),
-  simple(settings, change, 'zoom', 'Zoom', (value, set) => <Select name="Zoom" value={value} choices={zoomSteps.map((step): [Zoom, string] => [step, `${step}%`])} onChange={set} />),
-  withOwnReset(
-    simple(
-      settings,
-      change,
-      'panelZoom',
-      'Panel zooms',
-      (value) => (
-        <button type="button" className="btn btn-secondary" disabled={isDefault('panelZoom', value)} onClick={() => change('panelZoom', undefined)}>
-          Reset panel zooms
-        </button>
+  { ...simple(settings, change, 'zoom', 'Zoom', (value, set) => <Select name="Zoom" value={value} choices={zoomSteps.map((step): [Zoom, string] => [step, `${step}%`])} onChange={set} />), desk: true },
+  {
+    ...withOwnReset(
+      simple(
+        settings,
+        change,
+        'panelZoom',
+        'Panel zooms',
+        (value) => (
+          <button type="button" className="btn btn-secondary" disabled={isDefault('panelZoom', value)} onClick={() => change('panelZoom', undefined)}>
+            Reset panel zooms
+          </button>
+        ),
+        'Ctrl+wheel over a panel zooms only that panel.',
       ),
-      'Ctrl+wheel over a panel zooms only that panel.',
     ),
-  ),
+    desk: true,
+  },
   withOwnReset(
     simple(
       settings,
@@ -602,19 +655,33 @@ const generalRows = (settings: PageSettings, change: Change, general: GeneralFac
           Reset list sorts
         </button>
       ),
-      'A click on a column head sorts a list, and the list keeps the sort.',
+      'A list keeps the sort that you pick in its column heads.',
     ),
   ),
 ];
 
-export const sidebarRows = (settings: PageSettings, change: Change, devices: boolean): Row[] => [
+const programRows = (settings: PageSettings, change: Change, general: GeneralFacts): Row[] => [
+  simple(settings, change, 'defaultShell', 'Default shell', (value, set) => (
+    <Select name="Default shell" value={value} choices={[['powershell', 'Windows PowerShell'], ['git-bash', 'Git Bash'], ['cmd', 'Command Prompt']]} onChange={set} />
+  ), 'Runs in each new Terminal.'),
+  {
+    ...simple(settings, change, 'riderPath', 'Rider path', () => general.onPickRider !== undefined && (
+      <button type="button" aria-label="Pick rider64.exe" className="btn btn-secondary" onClick={general.onPickRider}>
+        Pick…
+      </button>
+    ), settings.riderPath ?? general.riderFound ?? 'No rider64.exe found'),
+    desk: true,
+  },
+];
+
+export const sidebarRows = (settings: PageSettings, change: Change, devices: boolean, narrow = false): Row[] => [
   simple(settings, change, 'grouping', 'Grouping', (value, set) => (
     <Select name="Grouping" value={value} choices={([['project', 'By Project'], ['device', 'By Device'], ['none', 'None']] as [PageSettings['grouping'], string][]).filter(([choice]) => devices || choice !== 'device' || value === 'device')} onChange={set} />
   )),
   simple(settings, change, 'sessionSort', 'Session sort', (value, set) => (
     <>
       <Select name="Session sort" value={value.by} choices={(Object.entries(sortLabels) as [SessionSort['by'], string][]).filter(([by]) => devices || by !== 'device' || value.by === 'device')} onChange={(by) => set({ by, direction: by === 'name' || by === 'device' ? 'asc' : 'desc' })} />
-      <Select name="Session sort direction" value={value.direction} choices={directions(value.by)} onChange={(direction) => set({ ...value, direction })} />
+      {narrow ? <DirectionButton value={value} onChange={set} /> : <Select name="Session sort direction" value={value.direction} choices={directions(value.by)} onChange={(direction) => set({ ...value, direction })} />}
     </>
   )),
   simple(settings, change, 'projectSort', 'Project sort', (value, set) => (
@@ -638,16 +705,18 @@ export const sidebarRows = (settings: PageSettings, change: Change, devices: boo
     <Select name="Sessions per Project" value={value} choices={[...Array.from({ length: 50 }, (_, index): [number, string] => [index + 1, String(index + 1)]), ['all', 'All']]} onChange={set} />
   )),
   simple(settings, change, 'showArchived', 'Show archived', (value, set) => <Switch name="Show archived" on={value} onChange={set} />),
-  simple(settings, change, 'filterMode', 'Filter mode', (value, set) => (
+  { ...simple(settings, change, 'filterMode', 'Filter mode', (value, set) => (
     <Select name="Filter mode" value={value} choices={[['both', 'Projects and Sessions'], ['projects', 'Only Projects'], ['sessions', 'Only Sessions']]} onChange={set} />
-  )),
-  simple(settings, change, 'filterActive', 'Only active Sessions', (value, set) => <Switch name="Only active Sessions" on={value} onChange={set} />),
-  simple(settings, change, 'filterUnread', 'Only unread Sessions', (value, set) => <Switch name="Only unread Sessions" on={value} onChange={set} />),
+  )), part: filterPart },
+  { ...simple(settings, change, 'filterActive', 'Only active Sessions', (value, set) => <Switch name="Only active Sessions" on={value} onChange={set} />), part: filterPart },
+  { ...simple(settings, change, 'filterUnread', 'Only unread Sessions', (value, set) => <Switch name="Only unread Sessions" on={value} onChange={set} />), part: filterPart },
 ];
+
+const sidebarPart = (part?: string) => (settings: PageSettings, change: Change): Row[] => sidebarRows(settings, change, true).filter((row) => row.part === part);
 
 const videoShows = (settings: PageSettings): boolean => settings.thinkingVideo !== 'off' || agentsVideoOn(settings);
 
-const noVideo = 'Has no effect now: the Thinking video and the Agents running video are off.';
+const noVideo = 'Has no effect while both videos are off.';
 
 const globalChoices = [
   { value: claudeCodeChoice, name: 'Claude Code setting' },
@@ -657,260 +726,360 @@ const globalChoices = [
 const defaultRow = (settings: PageSettings, change: Change, general: GeneralFacts, key: 'defaultModel' | 'defaultEffort' | 'defaultPermissionMode', which: DefaultKey, name: string): Row =>
   simple(settings, change, key, name, (value, set) => <DefaultChoice label={name} which={which} value={value} specials={globalChoices} models={general.models ?? noModels} onPick={(next) => set(next as typeof value)} />);
 
+const videoPreview = (clip: 'thinking' | 'agents'): ReactNode => (
+  <span data-testid={`${clip}-video-preview`} className="relative block h-[100px] w-[240px] max-w-full overflow-hidden rounded-[3px] border border-line">
+    <ThinkingVideo block {...(clip === 'agents' ? { clip } : {})} />
+  </span>
+);
+
+const nextStart = 'A Session that runs gets the change at its next start.';
+
 const sections: Section[] = [
-  { id: 'general', name: 'General', group: 'top', rows: generalRows },
   {
-    id: 'sidebar',
-    name: 'Sidebar',
-    group: 'panels',
-    rows: (settings, change) => sidebarRows(settings, change, true),
-  },
-  {
-    id: 'chat',
-    name: 'Chat',
-    group: 'work',
-    rows: (settings, change) => [
-      simple(settings, change, 'defaultTranscriptView', 'Default Transcript view', (value, set) => (
-        <Select name="Default Transcript view" value={value} choices={[['normal', 'Normal'], ['thinking', 'Thinking'], ['verbose', 'Verbose']]} onChange={set} />
-      )),
-      simple(settings, change, 'proseWidth', 'Prose width', (value, set) => <Select name="Prose width" value={value} choices={[['text', '800 px of text'], ['full', 'Full']]} onChange={set} />),
-      simple(settings, change, 'chatWrap', 'Wrap text in a narrow chat', (value, set) => <Switch name="Wrap text in a narrow chat" on={value} onChange={set} />),
-      { ...simple(settings, change, 'imagePreviewHeight', 'Image preview height', (value, set) => (
-        <Select name="Image preview height" value={value} choices={previewHeights.map((height): [PreviewHeight, string] => [height, `${height} px`])} onChange={set} />
-      )), words: 'picture' },
-      { ...simple(settings, change, 'pictureZoomSpeed', 'Picture zoom speed', (value, set) => (
-        <>
-          <Select name="Picture zoom speed" value={value} choices={pictureZoomSpeeds.map((speed): [PictureZoomSpeed, string] => [speed, `${pictureZoomNames[speed]}, ${speed}%`])} onChange={set} />
-          <span className="text-muted">How much one step of the mouse wheel, held with Ctrl, zooms an open picture.</span>
-        </>
-      )), words: 'image' },
-      { ...simple(settings, change, 'pathPreviews', 'Previews of picture paths', (value, set) => (
-        <Switch name="Previews of picture paths" on={value} onChange={set} />
-      ), 'Shows a small preview of each picture file that a path names, in the Prompt box and in your sent Prompts. The Prompt sends only the path.'), words: 'image' },
-      simple(settings, change, 'snippetWrap', 'Wrap long lines in snippets', (value, set) => <Switch name="Wrap long lines in snippets" on={value} onChange={set} />),
-      simple(settings, change, 'snippetLineNumbers', 'Line numbers in snippets', (value, set) => <Switch name="Line numbers in snippets" on={value} onChange={set} />),
-      simple(settings, change, 'spellCheck', 'Spell check', (value, set) => <Switch name="Spell check" on={value} onChange={set} />),
-      simple(settings, change, 'fileLinkPrompt', 'Tell Claude how to name a file', (value, set) => (
-        <Switch name="Tell Claude how to name a file" on={value} onChange={set} />
-      ), (
-        <>
-          <span>Adds these lines to the system prompt of each new and each resumed Session of the Harness, so that the files that Claude names become links. A Session that runs gets the change at its next start. A Session that has Turns can keep its old system prompt until its next compaction.</span>
-          <span className="italic">{fileLinkPrompt}</span>
-        </>
-      )),
-      simple(settings, change, 'harnessCommands', 'Harness commands for Claude', (value, set) => (
-        <Switch name="Harness commands for Claude" on={value} onChange={set} />
-      ), 'Gives each new and each resumed Session of the Harness the commands /harness:new-session, /harness:find-session, /harness:overseer, /harness:harness-overseer, /harness:crew, and /harness:budget, and the Harness tools new_session, find_sessions, keep_warm, keep_going, move_session, and budget. A Session that runs gets the change at its next start.'),
-      simple(settings, change, 'activityPhrases', 'Activity phrases', (value, set) => <PhraseList value={value} onChange={set} />, 'One phrase per line. The Activity line shows one of them while Claude works.'),
+    id: 'general',
+    name: 'General',
+    line: 'Start, zoom, shell, and Rider',
+    phoneLine: 'List sorts and the shell of a Terminal',
+    icon: 'gear',
+    group: 'top',
+    parts: [
+      { id: 'general', name: null, rows: generalRows },
+      { id: 'terminal', name: 'Programs', rows: programRows },
     ],
   },
   {
     id: 'visuals',
     name: 'Visuals',
+    line: 'Tabs, animations, background, and videos',
+    phoneLine: 'Animations and videos',
+    icon: 'picture',
     group: 'look',
-    rows: (settings, change) => [
-      simple(settings, change, 'tabDesign', 'Tab design', (value, set) => <TabDesignGallery value={value} onChange={set} />),
-      simple(settings, change, 'mergeTopBar', 'Merge the top bar into the Tab row', (value, set) => <Switch name="Merge the top bar into the Tab row" on={value} onChange={set} />),
+    parts: [
       {
-        name: 'Scroll bars',
-        changed: !isDefault('scrollBars', settings.scrollBars) || barColumns(settings.railTree ?? null).some((path) => barAt(settings.railTree ?? null, path) !== 'shown'),
-        reset: () => {
-          change('scrollBars', undefined);
-          if (settings.railTree !== undefined) change('railTree', barColumns(settings.railTree).reduce<RailNode>((tree, path) => setBar(tree, path, 'shown') ?? tree, settings.railTree));
-        },
-        control: <ScrollBarRows />,
+        id: 'visuals',
+        name: 'Window',
+        rows: (settings, change) => [
+          { ...simple(settings, change, 'tabDesign', 'Tab design', () => null), below: <TabDesignGallery value={settings.tabDesign} onChange={(design) => change('tabDesign', design)} />, desk: true },
+          { ...simple(settings, change, 'mergeTopBar', 'Merge the top bar into the Tab row', (value, set) => <Switch name="Merge the top bar into the Tab row" on={value} onChange={set} />, 'Saves a row while the window is split.'), desk: true },
+          {
+            name: 'Scroll bars',
+            desk: true,
+            changed: !isDefault('scrollBars', settings.scrollBars) || barColumns(settings.railTree ?? null).some((path) => barAt(settings.railTree ?? null, path) !== standardBar),
+            reset: () => {
+              change('scrollBars', undefined);
+              if (settings.railTree !== undefined) change('railTree', barColumns(settings.railTree).reduce<RailNode>((tree, path) => setBar(tree, path, standardBar) ?? tree, settings.railTree));
+            },
+            note: 'A right-click on a scroll bar has the same choices.',
+            control: <AllScrollBars />,
+            below: (
+              <More label="Each part of the window">
+                <ScrollBarRows />
+              </More>
+            ),
+          },
+        ],
       },
-      simple(settings, change, 'spinnerAnimation', 'Spinner animation', (value, set) => <LookGallery name="Spinner animation" looks={liveLooks} value={value} kind="spinner" onChange={set} />),
-      simple(settings, change, 'runningDotAnimation', 'Running dot animation', (value, set) => <LookGallery name="Running dot animation" looks={dotLooks} value={value} kind="dot" onChange={set} />),
-      simple(settings, change, 'taskbarAnimation', 'Taskbar animation', (value, set) => <LookGallery name="Taskbar animation" looks={taskbarLooks} value={value} kind="taskbar" onChange={set} />),
-      simple(settings, change, 'glyphWater', 'Background animation', (value, set) => (
-        <>
-          <Switch name="Background animation" on={value} onChange={set} />
-          <span data-testid="water-preview" className={`relative block h-[200px] w-[600px] max-w-full overflow-hidden rounded-[3px] border border-line ${value ? '' : 'opacity-40'}`}>
-            <GlyphWater look={settings.glyphWaterLook} still={!value} />
-          </span>
-        </>
-      ), 'The field of code characters behind the New Session page, the Starting page, a Session that opens, and an empty search result.'),
-      simple(settings, change, 'glyphWaterLook', 'Background animation look', (value, set) => <WaterPicker value={value} onChange={set} />, settings.glyphWater ? undefined : 'Shows only when the Background animation is on.'),
-      simple(settings, change, 'thinkingVideo', 'Thinking video', (value, set) => (
-        <>
-          <Select name="Thinking video" value={value} choices={[['off', 'Off'], ['background', 'Behind the chat'], ['block', 'Above the Activity line']]} onChange={set} />
-          {value !== 'off' && (
-            <span data-testid="thinking-video-preview" className="relative block h-[100px] w-[240px] overflow-hidden rounded-[3px] border border-line">
-              <ThinkingVideo block />
-            </span>
-          )}
-        </>
-      )),
       {
-        name: 'Agents running video',
-        changed: settings.agentsVideo !== undefined,
-        reset: () => change('agentsVideo', undefined),
-        control: (
-          <>
-            <Switch name="Agents running video" on={agentsVideoOn(settings)} onChange={(on) => change('agentsVideo', on)} />
-            {agentsVideoOn(settings) && (
-              <span data-testid="agents-video-preview" className="relative block h-[100px] w-[240px] overflow-hidden rounded-[3px] border border-line">
-                <ThinkingVideo block clip="agents" />
+        id: 'animations',
+        name: 'Animations',
+        rows: (settings, change) => [
+          { ...simple(settings, change, 'spinnerAnimation', 'Spinner animation', () => null, 'Shows while a part of the app loads or works.'), below: <LookGallery name="Spinner animation" looks={liveLooks} value={settings.spinnerAnimation} kind="spinner" onChange={(look) => change('spinnerAnimation', look)} /> },
+          { ...simple(settings, change, 'runningDotAnimation', 'Running dot animation', () => null, 'Marks a Session that works, in the Sidebar and on its Tab.'), below: <LookGallery name="Running dot animation" looks={dotLooks} value={settings.runningDotAnimation} kind="dot" onChange={(look) => change('runningDotAnimation', look)} /> },
+          { ...simple(settings, change, 'taskbarAnimation', 'Taskbar animation', () => null, 'The icon of the Harness in the taskbar while a Session works.'), below: <LookGallery name="Taskbar animation" looks={taskbarLooks} value={settings.taskbarAnimation} kind="taskbar" onChange={(look) => change('taskbarAnimation', look)} />, desk: true },
+        ],
+      },
+      {
+        id: 'background',
+        name: 'Background',
+        rows: (settings, change) => [
+          { ...simple(settings, change, 'glyphWater', 'Background animation', (value, set) => <Switch name="Background animation" on={value} onChange={set} />, 'Moving code characters behind the New Session page and while a Session opens.'), desk: true },
+          {
+            ...simple(settings, change, 'glyphWaterLook', 'Background animation look', (value, set) => <Select name="Background animation look" value={value} choices={waterLooks.map((look): [WaterLook, string] => [look, waterNames[look]])} onChange={set} />, settings.glyphWater ? `${waterHints[settings.glyphWaterLook]}.` : 'Shows only when the Background animation is on.'),
+            below: (
+              <span data-testid="water-preview" className={`relative block h-[200px] w-full overflow-hidden rounded-[3px] border border-line ${settings.glyphWater ? '' : 'opacity-40'}`}>
+                <GlyphWater look={settings.glyphWaterLook} still={!settings.glyphWater} />
               </span>
-            )}
-          </>
-        ),
-        note: 'Shows in place of the Thinking video while a Session has running subagents, in the place that the Thinking video uses, or behind the chat when the Thinking video is Off. While you set no value, it follows the Thinking video: it is off only when the Thinking video is Off.',
+            ),
+            desk: true,
+          },
+        ],
       },
-      simple(settings, change, 'thinkingVideoFit', 'Thinking video fit', (value, set) => (
-        <Select name="Thinking video fit" value={value} choices={[['fill', 'Fill the area'], ['fit', 'Show the whole clip'], ['width', 'Match the width'], ['height', 'Match the height']]} onChange={set} />
-      ), videoShows(settings) ? undefined : noVideo),
-      simple(settings, change, 'thinkingVideoBacking', 'Thinking video backing', (value, set) => (
-        <>
-          <Range slow label="Thinking video backing" min={0} max={100} step={5} value={value} onChange={set} className="w-[240px]" />
-          <span data-testid="thinking-video-backing" className="font-mono text-[11.5px] text-muted">{value}%</span>
-        </>
-      ), videoShows(settings) ? 'How dark the ground behind the text is while a video plays behind the chat.' : noVideo),
-      simple(settings, change, 'thinkingVideoBackingShape', 'Thinking video backing shape', (value, set) => (
-        <Select name="Thinking video backing shape" value={value} choices={[['box', 'Box behind each reply'], ['halo', 'Halo around the letters']]} onChange={set} />
-      ), videoShows(settings) ? undefined : noVideo),
+      {
+        id: 'videos',
+        name: 'Videos in the chat',
+        rows: (settings, change) => [
+          {
+            ...simple(settings, change, 'thinkingVideo', 'Thinking video', (value, set) => <Select name="Thinking video" value={value} choices={[['off', 'Off'], ['background', 'Behind the chat'], ['block', 'Above the Activity line']]} onChange={set} />, 'Plays while Claude works.'),
+            ...(settings.thinkingVideo === 'off' ? {} : { below: videoPreview('thinking') }),
+          },
+          {
+            name: 'Agents running video',
+            words: 'subagents motion performance',
+            changed: settings.agentsVideo !== undefined,
+            reset: () => change('agentsVideo', undefined),
+            control: <Switch name="Agents running video" on={agentsVideoOn(settings)} onChange={(on) => change('agentsVideo', on)} />,
+            note: 'Plays in place of the Thinking video while subagents run.',
+            ...(agentsVideoOn(settings) ? { below: videoPreview('agents') } : {}),
+          },
+          simple(settings, change, 'thinkingVideoFit', 'Thinking video fit', (value, set) => (
+            <Select name="Thinking video fit" value={value} choices={[['fill', 'Fill the area'], ['fit', 'Show the whole clip'], ['width', 'Match the width'], ['height', 'Match the height']]} onChange={set} />
+          ), videoShows(settings) ? undefined : noVideo),
+          simple(settings, change, 'thinkingVideoBacking', 'Thinking video backing', (value, set) => (
+            <>
+              <Range slow label="Thinking video backing" min={0} max={100} step={5} value={value} onChange={set} className="w-[200px]" />
+              <span data-testid="thinking-video-backing" className="w-10 text-right font-mono text-sm text-muted">{value}%</span>
+            </>
+          ), videoShows(settings) ? 'How dark the ground behind the text is.' : noVideo),
+          simple(settings, change, 'thinkingVideoBackingShape', 'Thinking video backing shape', (value, set) => (
+            <Select name="Thinking video backing shape" value={value} choices={[['box', 'Box behind each reply'], ['halo', 'Halo around the letters']]} onChange={set} />
+          ), videoShows(settings) ? undefined : noVideo),
+        ],
+      },
     ],
   },
-  { id: 'colors', name: 'Colors', group: 'look', rows: colorRows },
+  { id: 'colors', name: 'Colors', line: 'Your own color scheme', icon: 'palette', group: 'look', parts: [{ id: 'colors', name: null, rows: colorRows }] },
+  {
+    id: 'chat',
+    name: 'Chat',
+    line: 'Text, code, pictures, and what Claude gets',
+    icon: 'message',
+    group: 'work',
+    parts: [
+      {
+        id: 'chat',
+        name: 'Text',
+        rows: (settings, change) => [
+          simple(settings, change, 'defaultTranscriptView', 'Default Transcript view', (value, set) => (
+            <Select name="Default Transcript view" value={value} choices={[['normal', 'Normal'], ['thinking', 'Thinking'], ['verbose', 'Verbose']]} onChange={set} />
+          ), 'How much of the work of Claude a chat shows.'),
+          { ...simple(settings, change, 'proseWidth', 'Prose width', (value, set) => <Select name="Prose width" value={value} choices={[['text', 'About 100 letters'], ['full', 'Full']]} onChange={set} />), desk: true },
+          { ...simple(settings, change, 'chatWrap', 'Wrap text in a narrow chat', (value, set) => <Switch name="Wrap text in a narrow chat" on={value} onChange={set} />, 'When it is off, a chat narrower than 800 px scrolls sideways.'), desk: true },
+          simple(settings, change, 'spellCheck', 'Spell check', (value, set) => <Switch name="Spell check" on={value} onChange={set} />, 'US English only.'),
+        ],
+      },
+      {
+        id: 'code',
+        name: 'Code',
+        rows: (settings, change) => [
+          simple(settings, change, 'snippetWrap', 'Wrap long lines in snippets', (value, set) => <Switch name="Wrap long lines in snippets" on={value} onChange={set} />),
+          simple(settings, change, 'snippetLineNumbers', 'Line numbers in snippets', (value, set) => <Switch name="Line numbers in snippets" on={value} onChange={set} />),
+        ],
+      },
+      {
+        id: 'pictures',
+        name: 'Pictures',
+        rows: (settings, change) => [
+          { ...simple(settings, change, 'imagePreviewHeight', 'Image preview height', (value, set) => (
+            <Select name="Image preview height" value={value} choices={previewHeights.map((height): [PreviewHeight, string] => [height, `${height} px`])} onChange={set} />
+          )), words: 'picture' },
+          { ...simple(settings, change, 'pathPreviews', 'Previews of picture paths', (value, set) => (
+            <Switch name="Previews of picture paths" on={value} onChange={set} />
+          ), 'Shows the picture of a path in a Prompt. Claude gets only the path.'), words: 'image' },
+          { ...simple(settings, change, 'pictureZoomSpeed', 'Picture zoom speed', (value, set) => (
+            <Select name="Picture zoom speed" value={value} choices={pictureZoomSpeeds.map((speed): [PictureZoomSpeed, string] => [speed, `${pictureZoomNames[speed]}, ${speed}%`])} onChange={set} />
+          ), 'One step of the wheel with Ctrl on an open picture.'), words: 'image', desk: true },
+        ],
+      },
+      {
+        id: 'claude',
+        name: 'What Claude gets',
+        rows: (settings, change) => [
+          {
+            ...simple(settings, change, 'fileLinkPrompt', 'Tell Claude how to name a file', (value, set) => <Switch name="Tell Claude how to name a file" on={value} onChange={set} />, 'Files that Claude names become links.'),
+            below: (
+              <More label="What it adds">
+                <p>These lines go into the system prompt of each new and each resumed Session. {nextStart} A Session that has Turns can keep its old system prompt until its next compaction.</p>
+                <p className="italic">{fileLinkPrompt}</p>
+              </More>
+            ),
+          },
+          {
+            ...simple(settings, change, 'harnessCommands', 'Harness commands for Claude', (value, set) => <Switch name="Harness commands for Claude" on={value} onChange={set} />, 'Claude can start and find Sessions, and keep long work going.'),
+            below: (
+              <More label="What it adds">
+                <p>Commands: /harness:new-session, /harness:find-session, /harness:overseer, /harness:harness-overseer, /harness:crew, and /harness:budget.</p>
+                <p>Tools: new_session, find_sessions, keep_warm, keep_going, move_session, and budget.</p>
+                <p>Each new and each resumed Session gets them. {nextStart}</p>
+              </More>
+            ),
+          },
+        ],
+      },
+      {
+        id: 'activity',
+        name: 'Activity line',
+        rows: (settings, change) => [
+          { ...simple(settings, change, 'activityPhrases', 'Activity phrases', () => null, 'One phrase per line. The chat shows one while Claude works.'), below: <PhraseList value={settings.activityPhrases} onChange={(value) => change('activityPhrases', value)} /> },
+        ],
+      },
+    ],
+  },
   {
     id: 'new-session',
     name: 'New Session',
+    line: 'Model, effort, permission mode, and names',
+    icon: 'plus',
     group: 'work',
-    rows: (settings, change, general) => [
-      defaultRow(settings, change, general, 'defaultModel', 'model', 'Default model'),
-      defaultRow(settings, change, general, 'defaultEffort', 'effort', 'Default effort'),
-      defaultRow(settings, change, general, 'defaultPermissionMode', 'permissionMode', 'Default permission mode'),
-      ...(isDefault('newSessionDevicesOff', settings.newSessionDevicesOff)
-        ? []
-        : [
-            simple(settings, change, 'newSessionDevicesOff', 'Devices of the New Session lists', () => (
-              <button type="button" className="btn btn-secondary" onClick={() => change('newSessionDevicesOff', undefined)}>
-                Show all Devices
-              </button>
-            ), `The New Session form hides the Projects of ${settings.newSessionDevicesOff.length === 1 ? '1 Device' : `${settings.newSessionDevicesOff.length} Devices`}. The Device icons on the form change it.`),
-          ]),
-      simple(settings, change, 'autoCompactWindow', 'Auto-compact window', (value, set) => (
-        <>
-          <Select name="Auto-compact window" value={value} choices={[...compactChoices, ...(compactChoices.includes(value) ? [] : [value])].map((choice): [CompactWindow, string] => [choice, choice === compactMost ? '1M · full window' : compactLabel(choice)])} onChange={set} />
-          <CompactSizeField onPick={set} />
-        </>
-      ), 'Each Session that has no value of its own compacts near this size, or near the window of its model when that is smaller. A Session can have its own value: the chip in the Prompt row, the Context Module, and /autocompact set it. Auto lets Claude Code pick the window for the model: on most 1M models it compacts near 400k, for lower usage. 1M · full window compacts near the full window of the model.'),
+    parts: [
+      {
+        id: 'new-session',
+        name: 'Defaults',
+        rows: (settings, change, general) => [
+          defaultRow(settings, change, general, 'defaultModel', 'model', 'Default model'),
+          defaultRow(settings, change, general, 'defaultEffort', 'effort', 'Default effort'),
+          defaultRow(settings, change, general, 'defaultPermissionMode', 'permissionMode', 'Default permission mode'),
+          simple(settings, change, 'autoCompactWindow', 'Auto-compact window', (value, set) => <CompactWindowChoice value={value} onChange={set} />, 'Claude sums up a long Session near this size. Auto lets Claude Code pick: near 400k on most 1M models. A Session can have its own size.'),
+          ...(isDefault('newSessionDevicesOff', settings.newSessionDevicesOff)
+            ? []
+            : [
+                simple(settings, change, 'newSessionDevicesOff', 'Devices of the New Session lists', () => (
+                  <button type="button" className="btn btn-secondary" onClick={() => change('newSessionDevicesOff', undefined)}>
+                    Show all Devices
+                  </button>
+                ), `The New Session form hides the Projects of ${settings.newSessionDevicesOff.length === 1 ? '1 Device' : `${settings.newSessionDevicesOff.length} Devices`}. The Device icons on the form change it.`),
+              ]),
+        ],
+      },
+      {
+        id: 'subagents',
+        name: 'Subagents',
+        rows: (settings, change) => [
+          simple(settings, change, 'subagentLimit', 'Subagent limit', (value, set) => <SubagentLimit value={value} onChange={set} />, `How many subagents one Session runs at once. With no value, the limit of Claude Code counts, ${engineSubagentLimit} now. ${nextStart}`),
+        ],
+      },
+      {
+        id: 'session-names',
+        name: 'Session names',
+        rows: (settings, change) => [
+          simple(settings, change, 'sessionNames', 'Name a Session that has no name', (value, set) => <Switch name="Name a Session that has no name" on={value} onChange={set} />, 'A short Claude call reads the Session and makes the name.'),
+          simple(settings, change, 'sessionNameModel', 'Model for Session names', (value, set) => (
+            <Select name="Model for Session names" value={value} disabled={!settings.sessionNames} choices={[['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']]} onChange={set} />
+          ), settings.sessionNames ? undefined : 'Works only when the switch above is on.'),
+        ],
+      },
     ],
   },
   {
     id: 'prompt-templates',
     name: 'Prompt templates',
+    words: 'snippets saved slash commands',
+    line: 'Texts that / puts into the Prompt box',
+    icon: 'copy',
     group: 'work',
-    rows: (settings, change, general) => [simple(settings, change, 'promptTemplates', 'Prompt templates', (value, set) => <PromptTemplates value={value} commands={general.commands ?? []} onChange={set} />, 'Type / and the name in the Prompt box, and the Harness puts the text in its place. Nothing is sent until you send the Prompt.')],
-  },
-  {
-    id: 'subagents',
-    name: 'Subagents',
-    group: 'work',
-    rows: (settings, change) => [
-      simple(settings, change, 'subagentLimit', 'Subagent limit', (value, set) => (
-        <SubagentLimit value={value} onChange={set} />
-      ), `The count of subagents that one Session runs at once. The Engine refuses an Agent call over the limit. With no value, the Engine uses its own limit, ${engineSubagentLimit} now. Each Engine reads the value at its start, so an Engine that runs keeps its old limit until its next start.`),
+    parts: [
+      {
+        id: 'prompt-templates',
+        name: null,
+        rows: (settings, change, general) => [
+          { ...simple(settings, change, 'promptTemplates', 'Prompt templates', () => null, 'Type / and the name in the Prompt box, and the text takes its place. Nothing is sent until you send the Prompt.'), below: <PromptTemplates value={settings.promptTemplates} commands={general.commands ?? []} onChange={(value) => change('promptTemplates', value)} /> },
+        ],
+      },
     ],
   },
   {
     id: 'keep-going',
-    name: 'Keep going',
+    name: 'Keep going, Keep warm',
+    line: 'Work that goes on while you are away',
+    icon: 'repeat',
     group: 'work',
-    rows: (settings, change) => [
-      simple(settings, change, 'keepGoingMinutes', 'Idle time before a keep-going Prompt', (value, set) => (
-        <Select name="Idle time before a keep-going Prompt" value={value} choices={keepGoingMinuteChoices.map((minutes): [number, string] => [minutes, minutes === 1 ? '1 minute' : `${minutes} minutes`])} onChange={set} />
-      )),
-      simple(settings, change, 'keepGoingPrompt', 'Keep-going Prompt', (value) => <KeepGoingPrompt value={value} onChange={(next) => change('keepGoingPrompt', next)} />),
+    parts: [
+      {
+        id: 'keep-going',
+        name: 'Keep going',
+        rows: (settings, change) => [
+          simple(settings, change, 'keepGoingMinutes', 'Idle time before a keep-going Prompt', (value, set) => (
+            <Select name="Idle time before a keep-going Prompt" value={value} choices={keepGoingMinuteChoices.map((minutes): [number, string] => [minutes, minutes === 1 ? '1 minute' : `${minutes} minutes`])} onChange={set} />
+          ), 'For a Session that has Keep going on.'),
+          { ...simple(settings, change, 'keepGoingPrompt', 'Keep-going Prompt', () => null), below: <KeepGoingPrompt value={settings.keepGoingPrompt} onChange={(next) => change('keepGoingPrompt', next)} /> },
+        ],
+      },
+      {
+        id: 'keep-warm',
+        name: 'Keep warm',
+        rows: (settings, change) => [
+          simple(settings, change, 'keepWarmHours', 'How long Keep warm lasts', (value, set) => (
+            <Select name="How long Keep warm lasts" value={value} choices={keepWarmHourChoices.map((hours): [number, string] => [hours, hours === 1 ? '1 hour' : `${hours} hours`])} onChange={set} />
+          )),
+          simple(settings, change, 'keepWarmMinutes', 'Time between two Keep warm pings', (value, set) => (
+            <Select name="Time between two Keep warm pings" value={value} choices={keepWarmMinuteChoices.map((minutes): [number, string] => [minutes, `${minutes} minutes`])} onChange={set} />
+          ), 'The cache lasts 1 hour, so 55 minutes leaves a safe margin.'),
+        ],
+      },
     ],
   },
+  { id: 'admin-mode', name: 'Admin mode', words: 'administrator uac elevated rights', line: 'Commands with administrator rights', icon: 'shield', group: 'work', parts: [{ id: 'admin-mode', name: null, names: ['Sessions with Admin mode', 'Log of the commands'] }] },
   {
-    id: 'admin-mode',
-    group: 'work',
-    name: 'Admin mode',
-    rows: (settings, _change, general) => [
-      adminRow(
-        'What Admin mode does',
-        <span className="text-muted">
-          The shield button in the Prompt row turns it on for one Session. In a New Session form, it turns it on for the Session that this form starts. Windows then asks you one time, and a small helper of the Harness runs with administrator rights. The agent of that Session can then run a command as administrator. It can also read the dialogs on the screen and press their buttons, and the Harness tells it to press only a dialog of its own work. So it does not stand still while you are away.
-          {!settings.harnessCommands && ' It needs Chat > Harness commands for Claude, which is off now.'}
-        </span>,
-      ),
-      adminRow(
-        'What it does not do',
-        <span className="text-muted">
-          It cannot answer the question of Windows itself, a password, a sign-in, or a payment. It does not change the settings of Windows. Another Device and the phone cannot turn it on, but a Prompt that they send to this Session can use it. The agent of another Session can send it a Prompt only when that Session has Admin mode on too. An agent on another PC of yours can also run commands with administrator rights on this PC, but only while you have Admin mode on in its Session and in a Session here, and while this PC shares Agents and Terminal with that PC. The log names each of these commands. A Fork does not get it, and a new Session gets it only from the shield of its own form. The rights end when no Session and no form has the mode on, when the Harness quits, and when the PC restarts. A restart that an update needs waits until the mode is off. A program that a command left running keeps its rights until it ends. While the mode is on, treat the Session as an administrator: each program that runs as you can try to use the same way in.
-        </span>,
-      ),
-      adminRow('Sessions with Admin mode', general.adminSessions),
-      adminRow('Log of the commands', general.adminLog),
-    ],
-  },
-  {
-    id: 'keep-warm',
-    name: 'Keep warm',
-    group: 'work',
-    rows: (settings, change) => [
-      simple(settings, change, 'keepWarmHours', 'How long Keep warm lasts', (value, set) => (
-        <Select name="How long Keep warm lasts" value={value} choices={keepWarmHourChoices.map((hours): [number, string] => [hours, hours === 1 ? '1 hour' : `${hours} hours`])} onChange={set} />
-      )),
-      simple(settings, change, 'keepWarmMinutes', 'Time between two Keep warm pings', (value, set) => (
-        <Select name="Time between two Keep warm pings" value={value} choices={keepWarmMinuteChoices.map((minutes): [number, string] => [minutes, `${minutes} minutes`])} onChange={set} />
-      ), 'The cache lasts 1 hour, and a ping that comes after the hour reads the whole context with no cache, so 55 minutes leaves a safe margin.'),
-    ],
-  },
-  {
-    id: 'session-names',
-    name: 'Session names',
-    group: 'work',
-    rows: (settings, change) => [
-      simple(settings, change, 'sessionNames', 'Name a Session that has no name', (value, set) => <Switch name="Name a Session that has no name" on={value} onChange={set} />),
-      simple(settings, change, 'sessionNameModel', 'Model for Session names', (value, set) => (
-        <Select name="Model for Session names" value={value} disabled={!settings.sessionNames} choices={[['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']]} onChange={set} />
-      ), settings.sessionNames ? undefined : 'Works only when the switch above is on.'),
-    ],
-  },
-  {
-    id: 'terminal',
-    name: 'Terminal',
-    group: 'work',
-    rows: (settings, change) => [
-      simple(settings, change, 'defaultShell', 'Default shell', (value, set) => (
-        <Select name="Default shell" value={value} choices={[['powershell', 'Windows PowerShell'], ['git-bash', 'Git Bash'], ['cmd', 'Command Prompt']]} onChange={set} />
-      )),
+    id: 'sidebar',
+    name: 'Sidebar',
+    phoneName: 'Session list',
+    words: 'sidebar session list',
+    line: 'Sort, group, and filter the Sessions',
+    icon: 'sidebar',
+    group: 'panels',
+    parts: [
+      { id: 'sidebar', name: 'List', rows: sidebarPart() },
+      { id: 'flairs', name: 'On each Session row', rows: sidebarPart(flairPart) },
+      { id: 'sidebar-filter', name: 'Filter', rows: sidebarPart(filterPart) },
     ],
   },
   {
     id: 'status-rail',
     name: 'Status line and rail',
+    line: 'The Modules around the chat',
+    icon: 'panelBottom',
     group: 'panels',
-    rows: (settings, change) => [
-      simple(settings, change, 'statusLine', 'Status line layout', () => <span className="text-muted">Drag a Module in the status line to move it. Right-click one to add or remove it.</span>),
-      simple(settings, change, 'statusLineRows', 'Rows of the status line', (value, set) => (
-        <Select name="Rows of the status line" value={value} choices={Array.from({ length: statusRowLimit }, (_, index): [number, string] => [index + 1, index === 0 ? '1 row' : `${index + 1} rows`])} onChange={set} />
-      ), 'Right-click a Module or an empty slot to add or remove a row there. With fewer rows, the Modules of a removed row move to the free slots of the nearest rows.'),
-      simple(settings, change, 'moduleOptions', 'Module options', () => <span className="text-muted">Right-click a Module of the status line.</span>),
-      simple(settings, change, 'moduleSizes', 'Module sizes', () => <span className="text-muted">Right-click a Module of the status line and pick a size.</span>),
+    parts: [
       {
-        name: 'Rail layout',
-        changed: !isDefault('railLayout', settings.railLayout) || settings.railTree !== undefined,
-        reset: () => {
-          change('railTree', undefined);
-          change('railLayout', undefined);
-        },
-        control: <span className="text-muted">Drag the title of a Module in the rail to move it.</span>,
+        id: 'status-rail',
+        name: 'Layout',
+        rows: (settings, change) => [
+          simple(settings, change, 'statusLine', 'Status line layout', () => null, 'Drag a Module in the status line to move it. Right-click one to add or remove it.'),
+          simple(settings, change, 'statusLineRows', 'Rows of the status line', (value, set) => (
+            <Select name="Rows of the status line" value={value} choices={Array.from({ length: statusRowLimit }, (_, index): [number, string] => [index + 1, index === 0 ? '1 row' : `${index + 1} rows`])} onChange={set} />
+          ), 'With fewer rows, the Modules of a removed row move to the nearest free slots.'),
+          simple(settings, change, 'moduleOptions', 'Module options', () => null, 'Right-click a Module of the status line.'),
+          simple(settings, change, 'moduleSizes', 'Module sizes', () => null, 'Right-click a Module of the status line and pick a size.'),
+          {
+            name: 'Rail layout',
+            words: 'right panel modules arrange',
+            changed: !isDefault('railLayout', settings.railLayout) || settings.railTree !== undefined,
+            reset: () => {
+              change('railTree', undefined);
+              change('railLayout', undefined);
+            },
+            note: 'Drag the title of a Module in the rail to move it.',
+          },
+        ],
       },
     ],
   },
-  { id: 'search', name: 'Search', group: 'pages', rows: (settings, change, general) => [{ name: 'Rebuild index', changed: false, control: <RebuildIndex onRebuild={general.onRebuildIndex} /> }, ...agentSearchRows(settings, change, general.models ?? noModels)] },
-  { id: 'devices', name: 'Devices', group: 'app', names: deviceSettingNames },
-  { id: 'windows', name: 'Windows', group: 'app', names: ['Window presets', 'Window shortcuts'] },
-  { id: 'keys', name: 'Keys', group: 'app', names: ['Key map', 'Keyboard shortcuts'] },
-  { id: 'extensions', name: 'Extensions', group: 'app' },
-  { id: 'updates', name: 'Updates', group: 'app', names: ['Check for updates', 'Check at startup', 'Update now', 'Version', 'Show the screen facts'] },
-  { id: 'builds', name: 'Builds', group: 'app', names: ['Roll back', 'Last apply'] },
-  { id: 'engine', name: 'Engine', group: 'app', names: ['Account', 'Sign in', 'Sign out', 'Engine version', 'Shell of ! commands', '/config'] },
+  {
+    id: 'search',
+    name: 'Search',
+    line: 'The search index and Ask an agent',
+    icon: 'search',
+    group: 'pages',
+    parts: [
+      { id: 'search', name: null, rows: (_settings, _change, general) => [{ name: 'Search index', words: 'Rebuild index', changed: false, note: 'Reads all Sessions again. Use it when a search misses something.', control: <RebuildIndex onRebuild={general.onRebuildIndex} /> }] },
+      { id: 'agent-search', name: 'Ask an agent', rows: (settings, change, general) => agentSearchRows(settings, change, general.models ?? noModels) },
+    ],
+  },
+  { id: 'devices', name: 'Devices', words: 'phone laptop pc tailscale network pair remote', line: 'Your other PCs and your phone', icon: 'phone', group: 'app', parts: [{ id: 'devices', name: null, names: deviceSettingNames, words: deviceSettingWords }] },
+  { id: 'windows', name: 'Windows', line: 'Saved windows with their Tabs', icon: 'tab', group: 'app', parts: [{ id: 'windows', name: null, names: ['Window presets', 'Window shortcuts'] }] },
+  { id: 'keys', name: 'Keys', line: 'Each key and each mouse action', icon: 'keyboard', group: 'app', parts: [{ id: 'keys', name: null, names: ['Key map', 'Keyboard shortcuts', 'Hotkeys', 'Key bindings'] }] },
+  { id: 'extensions', name: 'Extensions', words: 'plugins add-ons', line: 'Turn parts of the app on and off', icon: 'plug', group: 'app', parts: [{ id: 'extensions', name: null }] },
+  {
+    id: 'updates',
+    name: 'Updates',
+    line: 'This version, new versions, and earlier builds',
+    icon: 'update',
+    group: 'app',
+    parts: [
+      { id: 'updates', name: null, names: ['Check for updates', 'Check at startup', 'Update now', 'Version', 'Show the screen facts'], words: { Version: "changelog release notes what's whats new" } },
+      { id: 'builds', name: 'Builds', names: ['Builds', 'Roll back', 'Last apply'] },
+    ],
+  },
+  { id: 'engine', name: 'Claude Code', line: 'Your account and the version', icon: 'bot', group: 'app', parts: [{ id: 'engine', name: null, names: ['Account', 'Sign in', 'Sign out', 'Claude Code version', 'Shell of ! commands', '/config'], words: { Account: 'api key email plan subscription', 'Sign in': 'log login', 'Sign out': 'log logout' } }] },
 ];
 
 function agentSearchRows(settings: PageSettings, change: Change, models: ModelList): Row[] {
@@ -931,6 +1100,7 @@ function RebuildIndex({ onRebuild }: { onRebuild: (() => void) | undefined }) {
   const [asked, setAsked] = useState(false);
   return (
     <>
+      {asked && <span role="status" className="text-sm text-muted">The index rebuilds. The Search page shows its progress.</span>}
       <button
         type="button"
         className="btn btn-secondary"
@@ -941,75 +1111,131 @@ function RebuildIndex({ onRebuild }: { onRebuild: (() => void) | undefined }) {
       >
         Rebuild index
       </button>
-      {asked && <span className="text-muted">The index rebuilds. The Search page shows its progress.</span>}
+    </>
+  );
+}
+
+const adminCan = [
+  'Run a command with administrator rights. Windows asks you one time, when you turn the mode on.',
+  'Press the buttons of dialogs on the screen, also while you are away. The Harness tells it to press only its own.',
+  'You can turn it on from another PC of yours, when this PC shares Terminal with that PC. Windows still asks on the screen of this PC, and only a person here can answer.',
+  'An agent on another PC of yours can run such commands here too. For that, Admin mode must be on in its Session and in a Session here. This PC must also share Agents and Terminal with that PC.',
+];
+
+const adminCannot = [
+  'It cannot answer the question of Windows itself, a password, a sign-in, or a payment.',
+  'It does not change the settings of Windows.',
+  'A phone cannot turn it on, but it can turn it off. A Prompt that another Device sends to this Session can use it.',
+  'Another Session can prompt this one only with Admin mode on too.',
+];
+
+const adminEnds = [
+  'The rights end when you turn the mode off in the last Session, when the PC restarts, and when the Harness is off for more than 10 minutes.',
+  'A restart of the Harness keeps them, also an update. A command that runs then goes on.',
+  'A program that a command left running keeps its rights until it ends.',
+  'A Fork does not get the mode. A new Session gets it only from the shield of its own form.',
+];
+
+function AdminMode({ harnessCommands, general }: { harnessCommands: boolean; general: GeneralFacts }) {
+  const list = (lines: readonly string[]): ReactNode => (
+    <ul className="flex list-disc flex-col gap-1 pl-4">
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      <div className="flex max-w-[36rem] flex-col gap-1.5 pb-2 pl-3.5 text-muted">
+        <p>The agent of one Session can run commands as administrator. The shield button at the Prompt box turns it on.</p>
+        <p>While it is on, each program that you run can try to use it too.</p>
+        {!harnessCommands && <p className="text-acc2">Turn on Chat › Harness commands for Claude first. It is off now.</p>}
+      </div>
+      <SettingRow name="Sessions with Admin mode" below={general.adminSessions} />
+      <SettingRow name="Log of the commands" note="It names each command, also the commands of an agent on another PC.">
+        {general.adminLog}
+      </SettingRow>
+      <div className="flex flex-col gap-1 pt-3 pl-3.5">
+        <More label="What it can do">{list(adminCan)}</More>
+        <More label="What it cannot do">{list(adminCannot)}</More>
+        <More label="When it ends">{list(adminEnds)}</More>
+      </div>
     </>
   );
 }
 
 function accountText(account: AccountStatus): string {
-  if (account.signedIn === null) return `Not known: ${account.error ?? 'claude auth status gave no answer.'}`;
+  if (account.signedIn === null) return `Not known: ${account.error ?? 'Claude Code gave no answer.'}`;
   if (!account.signedIn) return 'Not signed in';
   return ['Signed in', account.email, account.organization, account.plan].filter((part) => part !== null).join(' · ');
 }
 
 function Engine({ facts, account, accountRound, onAccountRead, onDialog }: { facts: EngineFacts | null; account: AccountStatus | null; accountRound: number; onAccountRead(): void; onDialog(kind: DialogKind): void }) {
   useEffect(onAccountRead, [accountRound]);
+  const signs = mayRun({ type: 'dialog-run', kind: 'login', sessionId: null });
   const rows: Array<[string, string]> = [
-    ['Engine version', facts?.version ?? 'Not known'],
+    ['Claude Code version', facts?.version ?? 'Not known'],
     ['Default model', facts?.model ?? 'Claude Code default'],
     ['Default effort', facts?.effort ?? 'Claude Code default'],
     ['Default permission mode', facts?.permissionMode ?? 'Claude Code default'],
     ['Shell of ! commands', facts?.defaultShell ?? 'Claude Code default'],
   ];
   return (
-    <div className="flex flex-col gap-3">
-      <table aria-label="Engine" className="w-full max-w-5xl table-fixed text-left">
+    <>
+      <table aria-label="Claude Code" className="setting-table">
         <tbody>
           <tr aria-label="Account">
-            <th className="w-[clamp(11rem,30%,18rem)] py-1 pr-3 pl-3.5 font-normal">Account</th>
-            <td className="py-1">
-              <span className="flex flex-wrap items-center gap-2">
-                {account === null ? <Wait text="Checking the account…" /> : <span className={`${account.signedIn === false ? 'text-red' : ''}`}>{accountText(account)}</span>}
-                <button type="button" className="btn btn-secondary h-7" onClick={() => onDialog('login')}>
-                  Sign in
-                </button>
+            <th>Account</th>
+            <td>
+              {account === null ? <Wait text="Checking the account…" className="justify-end" /> : <span className={account.signedIn === false ? 'text-red' : ''}>{accountText(account)}</span>}
+              <span className="cell-tools flex flex-wrap items-center justify-end gap-2 pt-1.5">
                 <button type="button" className="btn btn-plain h-7 text-muted" onClick={onAccountRead}>
                   Check again
                 </button>
+                {signs && (
+                  <button type="button" className="btn btn-secondary h-7" onClick={() => onDialog('login')}>
+                    {account?.signedIn === true ? 'Sign in again' : 'Sign in'}
+                  </button>
+                )}
+                {signs && (
+                  <button type="button" className="btn btn-secondary h-7" onClick={() => onDialog('logout')}>
+                    Sign out
+                  </button>
+                )}
               </span>
+              {!signs && <span className="block text-sm text-muted">You can sign in and out only on {homeName() ?? 'the PC'} itself.</span>}
             </td>
           </tr>
           {rows.map(([name, text]) => (
             <tr key={name} aria-label={name}>
-              <th className="w-[clamp(11rem,30%,18rem)] py-1 pr-3 pl-3.5 font-normal">{name}</th>
-              <td className="py-1">{text}</td>
+              <th>{name}</th>
+              <td>{text}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div className="flex gap-2 pl-3.5">
-        <button type="button" className="btn btn-secondary" onClick={() => onDialog('logout')}>
-          Sign out
-        </button>
-        <button type="button" aria-label="Claude Code /config" className="btn btn-secondary" onClick={() => onDialog('config')}>
-          /config
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 pl-3.5">
+        <p className="min-w-0 flex-[1_1_16rem] text-sm text-muted">These values come from Claude Code. Its /config command changes them.</p>
+        <button type="button" aria-label="Claude Code /config" className="btn btn-secondary h-7" onClick={() => onDialog('config')}>
+          Open /config
         </button>
       </div>
-      <p className="max-w-3xl pl-3.5 text-[12.5px] text-muted">The Harness reads these Claude Code settings and writes none. Account comes from claude auth status. Sign in, Sign out, and /config run in the terminal pane.</p>
-    </div>
+    </>
   );
 }
 
 function PageRow({ row }: { row: Row }) {
   const picked = use(PickedSettings);
   const changed = picked !== null && row.setting !== undefined ? picked.includes(row.setting) : row.changed;
-  const [undo, setUndo] = useState<(() => void) | null>(null);
-  useEffect(() => {
-    if (changed) setUndo(null);
-  }, [changed]);
-  const reset = row.reset === undefined ? {} : { onReset: () => (setUndo(() => row.restore ?? null), row.reset?.()) };
+  const locked = row.setting !== undefined && !maySet(row.setting);
+  const reset = row.reset === undefined || locked ? {} : { onReset: row.reset };
+  const note = !locked ? row.note : (
+    <>
+      {row.note} You can change this only on {homeName() ?? 'the PC'} itself.
+    </>
+  );
   return (
-    <SettingRow name={row.name} {...(row.setting === undefined ? {} : { setting: row.setting })} changed={changed} note={row.note} {...reset} {...(undo === null || changed ? {} : { onUndo: () => (setUndo(null), undo()) })}>
+    <SettingRow name={row.name} {...(row.setting === undefined ? {} : { setting: row.setting })} changed={changed} note={note} below={row.below} locked={locked} {...reset}>
       {row.control}
     </SettingRow>
   );
@@ -1029,7 +1255,7 @@ function keyTables(rows: readonly KeyRow[], filter: string): KeyTableView[] {
       return {
         name: context,
         head: whole ? ['Key', 'Action', 'In a Terminal'] : ['Key', 'Action'],
-        rows: rows.filter((row) => row.context === context).map((row) => [`${row.keys.join(' or ')}${row.alone === true ? ' (a window with only this page)' : ''}`, row.title, ...(whole ? [row.keys.length === 0 ? '' : terminalText(row.terminal)] : [])]),
+        rows: rows.filter((row) => row.context === context && row.action !== 'palette').map((row) => [`${row.keysText ?? row.keys.join(' or ')}${row.alone === true ? ' (a window with only this page)' : ''}`, row.title, ...(whole ? [row.keys.length === 0 ? '' : terminalText(row.terminal)] : [])]),
       };
     }),
     ...places.map((place) => ({ name: `Mouse: ${place}`, head: ['Click', 'Action'], rows: mouseRows.filter((row) => row.place === place).map((row) => [row.click, row.action]) })),
@@ -1042,12 +1268,12 @@ function keyTables(rows: readonly KeyRow[], filter: string): KeyTableView[] {
 function KeyTable({ name, head, rows }: KeyTableView) {
   const sorted = sortRows(rows, useListSort('settings.keys'), Object.fromEntries(keyColumns.map((id, column) => [id, (row: string[]) => row[column] || null])));
   return (
-    <table aria-label={name} className="w-full max-w-5xl table-fixed text-left">
-      <caption className="type-module-title py-2 text-left">{name}</caption>
+    <table aria-label={name} className="w-full table-fixed text-left">
+      <caption className="pb-1.5 text-left font-semibold">{name}</caption>
       <thead className="text-muted">
         <tr>
           {head.map((cell, column) => (
-            <SortHeader key={cell} list="settings.keys" column={keyColumns[column] ?? cell} className={`font-normal ${column === 0 ? 'w-[min(16rem,32%)]' : column === 2 ? 'w-[min(14rem,32%)]' : ''}`}>
+            <SortHeader key={cell} list="settings.keys" column={keyColumns[column] ?? cell} className={`font-normal ${column === 0 ? 'w-[34%]' : column === 2 ? 'w-[22%]' : ''}`}>
               {cell}
             </SortHeader>
           ))}
@@ -1055,9 +1281,9 @@ function KeyTable({ name, head, rows }: KeyTableView) {
       </thead>
       <tbody>
         {sorted.map((row, index) => (
-          <tr key={index}>
+          <tr key={index} className="border-t border-line">
             {row.map((cell, column) => (
-              <td key={column} className={`py-0.5 pr-4 align-top ${column === 2 ? 'text-muted' : ''}`}>
+              <td key={column} className={`py-1 pr-4 align-top ${column === 0 ? '' : 'text-muted'}`}>
                 {column === 0 && cell === '' ? <span className="text-faint">No key, only in a menu</span> : cell}
               </td>
             ))}
@@ -1073,11 +1299,14 @@ function Keys({ rows }: { rows: readonly KeyRow[] }) {
   const [own, setOwn] = useState('');
   const tables = keyTables(rows, outer === '' ? own.trim() : outer);
   return (
-    <div className="flex flex-col gap-4 pl-3.5">
+    <div className="flex flex-col gap-6 pl-3.5">
       {outer === '' && (
         <div className="flex flex-col gap-2">
-          <input type="search" aria-label="Filter keys" placeholder="Filter keys, such as ctrl+t or fork" className="chip w-72 max-w-full" value={own} data-keeps-esc={own === '' ? undefined : true} onChange={(event) => setOwn(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && setOwn('')} />
-          <p className="setting-note">The last column says what a key does while the focus is in a Terminal: the same thing, or it goes to the program that runs there. You cannot change the keys.</p>
+          <label className="chip find-chip w-72 max-w-full">
+            <Icon name="search" className="size-3 flex-none text-faint" />
+            <input type="search" aria-label="Filter keys" placeholder="Filter keys, such as ctrl+t or fork" value={own} data-keeps-esc={own === '' ? undefined : true} onChange={(event) => setOwn(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && setOwn('')} />
+          </label>
+          <p className="setting-note">The last column says what a key does while the focus is in a Terminal. You cannot change the keys.</p>
         </div>
       )}
       {tables.length === 0 && <p className="text-muted">No key matches the filter.</p>}
@@ -1121,9 +1350,9 @@ export function WhatsNew({ update }: { update: UpdateState | undefined }) {
 
 export const sourceText = (channel: UpdateChannel): string => `the ${channel.branch} branch of ${channel.remote.replace(/^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:)/i, '').replace(/\.git$/i, '')}`;
 
-export const commitsText = (channel: UpdateChannel): string | null => (channel.branch === 'release' ? null : `This copy follows ${channel.branch}, not a release. The update brings the commits of ${channel.branch} that the version that runs does not have yet, for example commits that a Session pushed and did not apply.`);
+export const commitsText = (channel: UpdateChannel): string | null => (channel.branch === 'release' ? null : `This copy follows the branch ${channel.branch}, not the releases. An update brings its newest commits.`);
 
-export const updateNowText = 'Update now downloads the new version, builds it, and switches to it. The window reloads or restarts, and Sessions keep working. A change of the Session host restarts all parts when no Session is busy and Admin mode is off.';
+export const updateNowText = 'The update takes some minutes, and your Sessions keep working. Then the window reloads or restarts. An update that restarts all parts waits until no Session is busy.';
 
 export function runningVersion({ builds, update }: BuildsView): string {
   const current = builds.find((build) => build.current);
@@ -1134,7 +1363,7 @@ export function runningVersion({ builds, update }: BuildsView): string {
 
 const updateCheckLabels: Record<UpdateCheckPeriod, string> = { day: 'Every 24 hours', week: 'Every week', month: 'Every month', never: 'Never' };
 
-function Updates({ view, settings, change, onUpdate, onCheck }: { view: BuildsView; settings: PageSettings; change: Change; onUpdate(): void; onCheck(): void }) {
+function Updates({ view, settings, change, waits, onUpdate, onCheck }: { view: BuildsView; settings: PageSettings; change: Change; waits: ReactNode; onUpdate(): void; onCheck(): void }) {
   const { running } = view;
   const update: UpdateState = view.update ?? { available: false, running: false, checkedAt: null, last: null };
   const version = runningVersion(view);
@@ -1155,50 +1384,56 @@ function Updates({ view, settings, change, onUpdate, onCheck }: { view: BuildsVi
             ? null
             : 'You have the newest version.';
   return (
-    <div className="flex flex-col gap-3">
-      <section aria-label="Automatic checks" className="flex flex-col gap-1">
-        <PageRow row={simple(settings, change, 'updateCheck', 'Check for updates', (value, set) => <Select name="Check for updates" value={value} choices={updateChecks.map((period): [UpdateCheckPeriod, string] => [period, updateCheckLabels[period]])} onChange={set} />)} />
-        <PageRow row={simple(settings, change, 'updateCheckAtStart', 'Check at startup', (value, set) => <Switch name="Check at startup" on={value} onChange={set} />)} />
-      </section>
-      <section aria-label="Version" className="flex flex-col gap-1">
-        <p data-testid="version-text" className="pl-3.5" title={current === undefined ? undefined : `Commit ${current.commit.slice(0, 7)}${current.uncommitted ? ' and changes' : ''}, built ${fullTime(current.time)}`} onClick={tapVersion}>
-          Version {version}.
-        </p>
-        <PageRow row={simple(settings, change, 'screenFacts', 'Show the screen facts', (value, set) => <Switch name="Show the screen facts" on={value} onChange={set} />, 'A small box with the size, the zoom, and the layout of the window, for a fault report.')} />
-        <p className="pl-3.5 text-muted">{update.channel != null ? `Updates come from ${sourceText(update.channel)}.` : 'Updates come from the git remote of the folder that the Harness was built from.'}</p>
-        {update.channel != null && commitsText(update.channel) !== null && <p className="max-w-3xl pl-3.5 text-muted">{commitsText(update.channel)}</p>}
-      </section>
-      <section aria-label="Check" className="flex flex-col gap-1.5 pl-3.5">
-        {checking && <Wait text="Looking for a new version." delay={0} />}
-        {result !== null && (
-          <p className={update.error != null ? 'text-acc' : ''}>
-            {result}
-            {update.available && (
-              <>
-                {' '}
-                <WhatsNew update={update} />
-              </>
+    <>
+      <section aria-label="Version" className="version-card mb-2 ml-3.5 flex flex-col gap-2 rounded-[3px] border border-line bg-raised p-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
+            <p data-testid="version-text" title={current === undefined ? undefined : `Commit ${current.commit.slice(0, 7)}${current.uncommitted ? ' and changes' : ''}, built ${fullTime(current.time)}`} onClick={tapVersion}>
+              Version {version}.
+            </p>
+            {checking && <Wait text="Looking for a new version." delay={0} />}
+            {result !== null && (
+              <p className={update.error != null ? 'text-acc' : update.available ? 'text-acc2' : 'text-muted'}>
+                {result}
+                {update.available && (
+                  <>
+                    {' '}
+                    <WhatsNew update={update} />
+                  </>
+                )}
+              </p>
             )}
-          </p>
-        )}
-        <p className="text-muted">{update.checkedAt === null ? 'No check yet.' : `Last check: ${stamp(update.checkedAt)}.`}</p>
-        <div className="flex gap-2">
-          <BusyButton busy={checking} busyText="Checking…" className="btn btn-secondary" disabled={update.running} onClick={onCheck}>
-            Check for updates
-          </BusyButton>
-          <BusyButton busy={update.running} busyText={update.step != null ? `Updating: ${stepNames[update.step]}…` : 'Updating…'} className="btn btn-primary" disabled={!update.available || running !== null || checking} onClick={onUpdate}>
-            Update now
-          </BusyButton>
+            <p className="text-sm text-muted">{update.checkedAt === null ? 'No check yet.' : `Last check: ${stamp(update.checkedAt)}.`}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <BusyButton busy={checking} busyText="Checking…" className="btn btn-secondary h-7" disabled={update.running} onClick={onCheck}>
+              Check for updates
+            </BusyButton>
+            {(update.available || update.running) && (
+              <BusyButton busy={update.running} busyText={update.step != null ? `Updating: ${stepNames[update.step]}…` : 'Updating…'} className="btn btn-primary h-7" disabled={!update.available || running !== null || checking} onClick={onUpdate}>
+                Update now
+              </BusyButton>
+            )}
+          </div>
         </div>
-        <p className="max-w-3xl text-muted">{updateNowText}</p>
+        {waits}
+        {update.available && <p className="max-w-[36rem] text-sm text-muted">{updateNowText}</p>}
+        <p className="text-sm text-muted">{update.channel != null ? `Updates come from ${sourceText(update.channel)}.` : 'Updates come from the git remote of the folder that the Harness was built from.'}</p>
+        {update.channel != null && commitsText(update.channel) !== null && <p className="max-w-[36rem] text-sm text-muted">{commitsText(update.channel)}</p>}
+        {update.last !== null && (
+          <section aria-label="Last update" className="flex flex-col gap-1 text-sm">
+            <p className="text-muted">
+              Last update, {stamp(update.last.time)}
+              {update.last.ok ? <>: <span>{update.last.text}</span></> : '. It failed:'}
+            </p>
+            {!update.last.ok && <pre className="max-h-48 overflow-auto rounded-[3px] border border-line2 p-2 leading-4 text-acc">{update.last.text}</pre>}
+          </section>
+        )}
       </section>
-      {update.last !== null && (
-        <section aria-label="Last update" className="flex flex-col gap-1 pl-3.5">
-          <h3 className="text-muted">Last update, {stamp(update.last.time)}</h3>
-          {update.last.ok ? <p>{update.last.text}</p> : <pre className="max-h-48 overflow-auto rounded border border-line2 p-2 text-xs text-acc">{update.last.text}</pre>}
-        </section>
-      )}
-    </div>
+      <PageRow row={simple(settings, change, 'updateCheck', 'Check for updates', (value, set) => <Select name="Check for updates" value={value} choices={updateChecks.map((period): [UpdateCheckPeriod, string] => [period, updateCheckLabels[period]])} onChange={set} />)} />
+      <PageRow row={simple(settings, change, 'updateCheckAtStart', 'Check at startup', (value, set) => <Switch name="Check at startup" on={value} onChange={set} />)} />
+      <PageRow row={simple(settings, change, 'screenFacts', 'Show the screen facts', (value, set) => <Switch name="Show the screen facts" on={value} onChange={set} />, 'Shows the size, the zoom, and the layout of the window, for a fault report.')} />
+    </>
   );
 }
 
@@ -1211,17 +1446,17 @@ function Builds({ view, onApply, onRollBack }: { view: BuildsView; onApply(build
       {running !== null && <Wait text={running === 'roll-back' ? 'Roll back runs.' : `Build ${running} is being applied.`} delay={0} className="text-acc" />}
       {last !== null && (
         <section aria-label="Last apply" className="flex flex-col gap-1">
-          <h3 className="text-muted">Last apply, {stamp(last.time)}</h3>
+          <p className="text-sm text-muted">Last apply, {stamp(last.time)}</p>
           <p>{last.ok ? `Build ${last.build} runs.` : `Build ${last.build} failed: ${last.error ?? 'no error text'} Build ${last.running} runs again.`}</p>
-          {!last.ok && last.log !== '' && <pre className="max-h-48 overflow-auto rounded border border-line2 p-2 text-xs text-muted">{last.log}</pre>}
+          {!last.ok && last.log !== '' && <pre className="max-h-48 overflow-auto rounded-[3px] border border-line2 p-2 text-sm leading-4 text-muted">{last.log}</pre>}
         </section>
       )}
       {lastGood !== undefined && (
-        <BusyButton busy={running === 'roll-back'} busyText="Rolling back…" className="btn btn-secondary self-start" disabled={running !== null} onClick={onRollBack}>
+        <BusyButton busy={running === 'roll-back'} busyText="Rolling back…" className="btn btn-secondary h-7 self-start" disabled={running !== null} onClick={onRollBack}>
           Roll back to build {lastGood.number}
         </BusyButton>
       )}
-      <table aria-label="Builds" className="w-full max-w-5xl text-left">
+      <table aria-label="Builds" className="build-table w-full text-left">
         <thead className="text-muted">
           <tr>
             {buildColumns.map(([id, name, first]) => (
@@ -1234,7 +1469,7 @@ function Builds({ view, onApply, onRollBack }: { view: BuildsView; onApply(build
         </thead>
         <tbody>
           {sorted.map((build) => (
-            <tr key={build.number}>
+            <tr key={build.number} className="h-8 border-t border-line">
               <td className="pr-4">{build.number}</td>
               <td className="pr-4">{build.branch}</td>
               <td className="pr-4">{build.uncommitted ? `${build.commit.slice(0, 7)} + changes` : build.commit.slice(0, 7)}</td>
@@ -1245,7 +1480,7 @@ function Builds({ view, onApply, onRollBack }: { view: BuildsView; onApply(build
               <td className="pr-4 whitespace-nowrap text-muted">{markOf(build)}</td>
               <td>
                 {!build.current && (
-                  <BusyButton aria-label={`Apply build ${build.number}`} busy={running === build.number} busyText="Applying…" className="btn btn-plain" disabled={running !== null} onClick={() => onApply(build.number)}>
+                  <BusyButton aria-label={`Apply build ${build.number}`} busy={running === build.number} busyText="Applying…" className="btn btn-plain h-7" disabled={running !== null} onClick={() => onApply(build.number)}>
                     Apply
                   </BusyButton>
                 )}
@@ -1266,7 +1501,9 @@ type PageProps = {
   builds: BuildsView;
   extensionSections: Extensions['settingsSections'];
   section: string | null;
-  onSection(section: string): void;
+  onSection(section: string | null): void;
+  find?: string;
+  onFind?(text: string): void;
   onChange: Change;
   onApply(build: number): void;
   onRollBack(): void;
@@ -1291,6 +1528,8 @@ function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { setting
   const isOn = (name: string): boolean => settings.extensions[name] !== false;
   const waiting = builtIn.filter((extension) => isOn(extension.name) !== extension.loaded);
   const server = waiting.some((extension) => extension.server);
+  const here = mayRun({ type: 'restart', parts: ['server'] });
+  const phone = usePhone();
   const set = (name: string, on: boolean): void => {
     const rest = Object.fromEntries(Object.entries(settings.extensions).filter(([other]) => other !== name));
     const next = on ? rest : { ...rest, [name]: false };
@@ -1298,57 +1537,118 @@ function ExtensionSwitches({ settings, builtIn, onChange, onRestart }: { setting
   };
   const titled = builtIn.map((extension) => ({ ...extension, title: extension.about?.title ?? extension.name })).sort((a, b) => compareTextLoose(a.title, b.title));
   return (
-    <div className="flex flex-col gap-1">
-      <p className="setting-note pl-3.5">Each switch turns one part of the app off, with everything that its line names. A Session loses nothing.</p>
-      {waiting.length > 0 && (
-        <div role="status" className="flex flex-wrap items-center gap-3 pb-2 pl-3.5">
-          <span>{server ? 'Restart the engine server and reload the window to apply the change.' : 'Reload the window to apply the change.'}</span>
-          <button type="button" className="btn btn-secondary" onClick={() => onRestart(server ? ['window', 'server'] : ['window'])}>
-            {server ? 'Restart now' : 'Reload window'}
-          </button>
-        </div>
-      )}
+    <>
+      <p className="pb-2 pl-3.5 text-sm text-muted">Each switch turns one part of the app off. Your Sessions lose nothing.</p>
       {titled.map((extension) => (
-        <SettingRow key={extension.name} name={extension.title} setting="extensions" changed={!isOn(extension.name)} onReset={() => set(extension.name, true)} note={extension.about?.adds}>
+        <SettingRow key={extension.name} name={extension.title} setting="extensions" changed={!isOn(extension.name)} onReset={() => set(extension.name, true)} note={phone ? extension.about?.adds.replaceAll('the rail', 'the Session panel') : extension.about?.adds}>
           <Switch name={extension.title} on={isOn(extension.name)} onChange={(on) => set(extension.name, on)} />
         </SettingRow>
       ))}
-    </div>
+      {waiting.length > 0 && (
+        <div role="status" className="sticky bottom-[-32px] z-10 flex flex-wrap items-center gap-3 border-t border-line bg-raised px-3.5 py-2">
+          <span>{!server ? 'Reload the window to apply the change.' : here ? 'The change needs a short restart. Your Sessions keep running.' : `The change needs a short restart. You can start it only in the Harness window on ${homeName() ?? 'the PC'}: Settings > Extensions.`}</span>
+          {(here || !server) && (
+            <button type="button" className="btn btn-secondary h-7" onClick={() => (here ? onRestart(server ? ['window', 'server'] : ['window']) : location.reload())}>
+              {server ? 'Restart now' : 'Reload window'}
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
 const localSections: ReadonlySet<string> = new Set(['windows', 'updates', 'builds', 'admin-mode']);
 
-export function SettingsPage({ settings, rows: keyRows, builds, extensionSections, section, onSection, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null, devices = null, picked, pairedPc = false }: PageProps) {
+const deskSections: ReadonlySet<string> = new Set(['status-rail', 'keys']);
+
+const extensionIcons: Readonly<Record<string, IconName>> = { git: 'branch', stats: 'chart', inbox: 'speaker' };
+
+const railPart = 'status-rail';
+
+function sectionsWith(extensionSections: Extensions['settingsSections'], touch: boolean): Section[] {
+  const parts = extensionSections.map((extension) => ({ group: extension.group ?? 'pages', part: { id: extension.id, name: extension.title, names: extension.names, extension } }));
+  const panels = parts.filter((item) => item.group === 'panels').map((item) => item.part);
+  const own = parts.filter((item) => item.group !== 'panels').map(({ group, part }): Section => ({ id: part.id, name: part.name, line: part.extension.line ?? '', ...(part.extension.phoneLine === undefined ? {} : { phoneLine: part.extension.phoneLine }), icon: extensionIcons[part.extension.extension] ?? 'plug', group, parts: [{ ...part, name: null }] }));
+  const core = sections.map((section) => (section.id === railPart ? { ...section, parts: [...section.parts, ...panels] } : section));
+  const all = [...core.filter((section) => section.group !== 'app'), ...own, ...core.filter((section) => section.group === 'app')]
+    .map((section) => (remote === null ? section : { ...section, parts: section.parts.filter((part) => !localSections.has(part.id)) }))
+    .filter((section) => section.parts.length > 0 && !(touch && deskSections.has(section.id)))
+    .map((section) => (touch && section.phoneName !== undefined ? { ...section, name: section.phoneName } : section));
+  return groups.flatMap(([group]) => all.filter((section) => section.group === group));
+}
+
+let lastSection: string | null = null;
+
+type ShownPart = { part: Part; rows: Row[]; filter: string };
+
+const otherWordsOf = (part: Part): OtherWords => part.extension?.words ?? part.words ?? {};
+
+export function SettingsPage({ settings, rows: keyRows, builds, extensionSections, section, onSection, find = '', onFind = () => {}, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null, devices = null, picked, pairedPc = false }: PageProps) {
   const general = { ...generalFacts, onRebuildIndex };
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState(find);
   const searchBox = useSearchBox();
-  const sectionList: Section[] = [
-    ...sections.filter((item) => item.group !== 'app'),
-    ...extensionSections.map((extension): Section => ({ id: extension.id, name: extension.title, group: extension.group ?? 'pages', names: extension.names, extension })),
-    ...sections.filter((item) => item.group === 'app'),
-  ].filter((item) => remote === null || !localSections.has(item.id));
-  const all = groups.flatMap(([group]) => sectionList.filter((item) => item.group === group));
-  const open = all.find((item) => item.id === (section === 'animations' ? 'visuals' : section)) ?? all[0];
+  const phone = usePhone();
+  const touch = useHandheld();
+  const all = sectionsWith(extensionSections, touch);
+  const sectionOf = (id: string | null): Section | undefined => (id === null ? undefined : all.find((item) => item.id === id || item.parts.some((part) => part.id === id)));
+  const open = sectionOf(section) ?? (phone ? undefined : (sectionOf(lastSection) ?? all[0]));
   const query = filter.trim();
-  const search = (words: string) => all.flatMap((item) => found(item, words));
-  const exact = query === '' ? (open === undefined ? [] : [{ section: open, rows: open.rows?.(settings, onChange, general) ?? [], filter: '' }]) : search(query);
-  const shown = exact.length > 0 ? exact : search(query.replace(/(\w{3})s\b/gi, '$1'));
-  function found(item: Section, query: string): Array<{ section: Section; rows: Row[]; filter: string }> {
-    const rows = item.rows?.(settings, onChange, general) ?? [];
-    if (matchesFilter(item.name, query)) return [{ section: item, rows, filter: '' }];
-    const some = rows.filter((row) => matchesFilter(`${row.name} ${row.words ?? ''}`, query));
-    if (some.length > 0) return [{ section: item, rows: some, filter: '' }];
-    if (item.id === 'keys' && keyTables(keyRows, query).length > 0) return [{ section: item, rows: [], filter: query }];
-    if (item.id === 'extensions' && builtIn.some((extension) => matchesFilter(extension.about?.title ?? extension.name, query))) return [{ section: item, rows: [], filter: query }];
-    return item.names?.some((name) => matchesFilter(name, query)) === true ? [{ section: item, rows: [], filter: item.extension === undefined ? '' : query }] : [];
+  const resets = useRef<Array<[PageKey, unknown]> | null>(null);
+  const change: Change = (key, value) => {
+    resets.current?.push([key, settings[key]]);
+    onChange(key, value);
+  };
+  const undoable: Undoable = (run) => {
+    const before: Array<[PageKey, unknown]> = [];
+    resets.current = before;
+    run();
+    resets.current = null;
+    return before.length === 0 ? null : () => before.forEach(([key, value]) => onChange(key, value));
+  };
+  const rowsOf = (part: Part): Row[] => (part.rows?.(settings, change, general) ?? []).filter((row) => !touch || row.desk !== true);
+  const whole = (item: Section): ShownPart[] => item.parts.map((part) => ({ part, rows: rowsOf(part), filter: '' })).filter(({ part, rows }) => part.rows === undefined || rows.length > 0);
+  function found(part: Part, typed: string, notes: boolean): ShownPart[] {
+    const rows = rowsOf(part);
+    const words = wordsLeft(part.name ?? '', typed);
+    if (words === '') return [{ part, rows, filter: '' }];
+    const some = rows.filter((row) => matchesFilter(`${row.name} ${row.words ?? ''} ${notes && typeof row.note === 'string' ? row.note : ''}`, words));
+    if (some.length > 0) return [{ part, rows: some, filter: '' }];
+    if (part.id === 'keys' && keyTables(keyRows, words).length > 0) return [{ part, rows: [], filter: words }];
+    if (part.id === 'extensions' && builtIn.some((extension) => matchesFilter(extension.about?.title ?? extension.name, words))) return [{ part, rows: [], filter: words }];
+    const fits = (name: string): boolean => matchesFilter(`${name} ${otherWordsOf(part)[name] ?? ''}`, words) && !(touch && part.extension?.deskNames?.includes(name) === true);
+    return part.names?.some(fits) === true ? [{ part, rows: [], filter: part.extension === undefined && part.id !== 'devices' ? '' : words }] : [];
   }
+  const search = (words: string, notes = false) =>
+    all
+      .map((item) => {
+        const left = wordsLeft(`${item.name} ${item.words ?? ''}`, words);
+        return { section: item, parts: left === '' ? whole(item) : item.parts.flatMap((part) => found(part, left, notes)) };
+      })
+      .filter((item) => item.parts.length > 0)
+      .toSorted((one, two) => Number(matchesFilter(two.section.name, words)) - Number(matchesFilter(one.section.name, words)));
+  const searches = [() => search(query), () => search(query.replace(/(\w{3})s\b/gi, '$1')), () => search(query, true)];
+  const widened = (before: ReturnType<typeof search>, next: () => ReturnType<typeof search>): ReturnType<typeof search> => {
+    if (before.some((item) => item.section.id !== 'keys')) return before;
+    const more = next();
+    return more.length > 0 ? more : before;
+  };
+  const shown = query === '' ? (open === undefined ? [] : [{ section: open, parts: whole(open) }]) : searches.reduce(widened, []);
+  const listed = phone && open === undefined && query === '';
+  const linked = useRef(true);
+  if (open === undefined) linked.current = false;
   const body = useRef<HTMLDivElement>(null);
   const current = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (body.current !== null) body.current.scrollTop = 0;
     current.current?.scrollIntoView?.({ block: 'nearest' });
   }, [open?.id, query]);
+  useEffect(() => {
+    if (open !== undefined) lastSection = open.id;
+    if (section === null || body.current === null || body.current.scrollTop > 0) return;
+    const at = open?.parts.findIndex((part) => part.id === section) ?? -1;
+    if (at > 0) body.current.querySelector(`[data-settings-part="${section}"]`)?.scrollIntoView?.({ block: 'start' });
+  }, [open?.id, section]);
   const step = (event: KeyboardEvent<HTMLElement>): void => {
     const buttons = [...event.currentTarget.querySelectorAll('button')];
     const at = buttons.findIndex((button) => button === document.activeElement);
@@ -1364,77 +1664,126 @@ export function SettingsPage({ settings, rows: keyRows, builds, extensionSection
     setFilter('');
     onSection(id);
   };
+  const look = (text: string): void => {
+    setFilter(text);
+    onFind(text);
+  };
+  const contentOf = ({ part, rows }: ShownPart): ReactNode => {
+    if (part.extension !== undefined) return <ExtensionSection section={part.extension} />;
+    if (part.id === 'engine') return <Engine facts={engine} account={account} accountRound={accountRound} onAccountRead={onAccountRead} onDialog={onDialog} />;
+    if (part.id === 'windows') return windows;
+    if (part.id === 'devices') return devices;
+    if (part.id === 'keys') return <Keys rows={keyRows} />;
+    if (part.id === 'extensions') return <ExtensionSwitches settings={settings} builtIn={builtIn} onChange={change} onRestart={onRestart} />;
+    if (part.id === 'admin-mode') return <AdminMode harnessCommands={settings.harnessCommands} general={general} />;
+    if (part.id === 'updates') return <Updates view={builds} settings={settings} change={change} waits={general.restartWaits} onUpdate={onUpdate} onCheck={onUpdateCheck} />;
+    if (part.id === 'builds') return <Builds view={builds} onApply={onApply} onRollBack={onRollBack} />;
+    return rows.map((row) => <PageRow key={row.name} row={row} />);
+  };
+  const filterField = (
+    <input
+      ref={searchBox}
+      type="search"
+      aria-label="Filter settings"
+      placeholder="Find a setting"
+      className={phone ? 'pr-2' : undefined}
+      value={filter}
+      data-keeps-esc={filter === '' ? undefined : true}
+      onChange={(event) => look(event.target.value)}
+      onKeyDown={(event) => event.key === 'Escape' && look('')}
+    />
+  );
+  const filterBox = (
+    <label className={phone ? 'phone-find' : 'chip find-chip settings-filter'}>
+      <Icon name="search" className={phone ? 'size-4 flex-none text-faint' : 'size-3 flex-none text-faint'} />
+      {filterField}
+    </label>
+  );
   return (
     <PickedSettings value={picked ?? null}>
-    <SyncSwitches value={pairedPc ? settings.devices.sync : null}>
-    <div className="@container/settings flex min-h-0 flex-1 flex-col">
-      <h1 className="p-6 pb-3 text-[15px] font-semibold">Settings</h1>
-      <div className="px-6 pb-3">
-        <input
-          ref={searchBox}
-          type="search"
-          aria-label="Filter settings"
-          placeholder="Filter settings"
-          className="chip w-72 max-w-full"
-          value={filter}
-          data-keeps-esc={filter === '' ? undefined : true}
-          onChange={(event) => setFilter(event.target.value)}
-          onKeyDown={(event) => event.key === 'Escape' && setFilter('')}
-        />
-      </div>
-      <div className="flex min-h-0 flex-1 gap-6 px-6 pb-6 @max-[40rem]/settings:flex-col @max-[40rem]/settings:gap-3">
-        <span className="hidden @max-[40rem]/settings:block">
-          <Choice label="Section" value={query === '' ? (open?.id ?? '') : ''} options={all.map((item, index) => ({ value: item.id, label: item.name, line: index > 0 && all[index - 1]?.group !== item.group }))} onChange={go} />
-        </span>
-        <nav aria-label="Sections" onKeyDown={step} className="flex w-48 flex-none flex-col overflow-y-auto pr-1 @max-[40rem]/settings:hidden">
-          {groups.map(([group, title]) => (
-            <div key={group} role="group" aria-label={title ?? 'General'} className="flex flex-col pb-1.5">
-              {title !== null && <span className="px-3 pt-1 pb-0.5 text-[11.5px] text-faint">{title}</span>}
-              {all
-                .filter((item) => item.group === group)
-                .map((item) => {
-                  const active = query === '' && item === open;
-                  return (
-                    <button key={item.id} ref={active ? current : undefined} type="button" tabIndex={active || (query !== '' && item === all[0]) ? 0 : -1} aria-current={active ? 'page' : undefined} className={`btn h-7 flex-none justify-start ${active ? 'edge' : 'btn-plain'}`} onClick={() => go(item.id)}>
-                      {item.name}
-                    </button>
-                  );
-                })}
+      <SyncSwitches value={pairedPc ? settings.devices.sync : null}>
+        <div data-testid="settings" className="settings-page @container/settings">
+          {phone && open !== undefined && <PhoneTitle title={open.name} back={() => onSection(null)} first={linked.current} />}
+          {(!phone || open === undefined) && (
+            <header className="settings-head">
+              {!phone && <h1 className="text-xl">Settings</h1>}
+              {filterBox}
+            </header>
+          )}
+          {phone && (
+            <nav aria-label="Sections" hidden={!listed} className="settings-list">
+              {groups.map(([group, title]) => {
+                const items = all.filter((item) => item.group === group);
+                return (
+                  <div key={group} role="group" aria-label={title ?? 'General'}>
+                    {title !== null && <p className="sheet-heading">{title}</p>}
+                    {items.map((item) => (
+                      <SheetRow key={item.id} icon={<Icon name={item.icon} />} label={item.name} detail={((touch ? item.phoneLine : undefined) ?? item.line) || undefined} value={<Icon name="right" className="size-4" />} onSelect={() => go(item.id)} />
+                    ))}
+                  </div>
+                );
+              })}
+            </nav>
+          )}
+          {!phone && (
+            <div className="settings-pick">
+              <Choice label="Section" value={query === '' ? (open?.id ?? '') : ''} options={[...(query === '' ? [] : [{ value: '', label: 'All sections' }]), ...all.map((item, index) => ({ value: item.id, label: item.name, line: index > 0 && all[index - 1]?.group !== item.group }))]} onChange={(id) => id !== '' && go(id)} />
             </div>
-          ))}
-        </nav>
-        <div ref={body} data-fields-keep-esc="" onKeyDown={(event) => event.key === 'Escape' && event.target instanceof HTMLElement && event.target.blur()} className="settings-body flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
-          {shown.length === 0 && <p className="text-muted">No setting matches the filter.</p>}
-          {shown.map(({ section: item, rows, filter: inner }) => (
-            <section key={item.id} className="flex flex-col gap-1">
-              <h2 className="pb-2 text-[13px] font-semibold">{item.name}</h2>
-              <SettingsFilter value={inner}>
-                {item.extension !== undefined ? (
-                  <ExtensionSection section={item.extension} />
-                ) : item.id === 'engine' ? (
-                  <Engine facts={engine} account={account} accountRound={accountRound} onAccountRead={onAccountRead} onDialog={onDialog} />
-                ) : item.id === 'windows' ? (
-                  windows
-                ) : item.id === 'devices' ? (
-                  devices
-                ) : item.id === 'keys' ? (
-                  <Keys rows={keyRows} />
-                ) : item.id === 'extensions' ? (
-                  <ExtensionSwitches settings={settings} builtIn={builtIn} onChange={onChange} onRestart={onRestart} />
-                ) : item.id === 'updates' ? (
-                  <Updates view={builds} settings={settings} change={onChange} onUpdate={onUpdate} onCheck={onUpdateCheck} />
-                ) : item.id === 'builds' ? (
-                  <Builds view={builds} onApply={onApply} onRollBack={onRollBack} />
-                ) : (
-                  rows.map((row) => <PageRow key={row.name} row={row} />)
-                )}
-              </SettingsFilter>
-            </section>
-          ))}
+          )}
+          {!listed && (
+            <div className="settings-main">
+              {!phone && (
+                <nav aria-label="Sections" onKeyDown={step} className="settings-nav">
+                  {groups.map(([group, title]) => (
+                    <div key={group} role="group" aria-label={title ?? 'General'} className="flex flex-col pb-2">
+                      {title !== null && <span className="px-[15px] pt-1 pb-0.5 text-sm text-faint">{title}</span>}
+                      {all
+                        .filter((item) => item.group === group)
+                        .map((item) => {
+                          const active = query === '' && item === open;
+                          return (
+                            <button key={item.id} ref={active ? current : undefined} type="button" tabIndex={active || (query !== '' && item === all[0]) ? 0 : -1} aria-current={active ? 'page' : undefined} className={`btn h-7 flex-none justify-start ${active ? 'edge' : 'btn-plain'} ${query === '' || shown.some(({ section: one }) => one === item) ? '' : 'opacity-45'}`} onClick={() => go(item.id)}>
+                              {item.name}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  ))}
+                </nav>
+              )}
+              <div ref={body} data-fields-keep-esc="" onKeyDown={(event) => event.key === 'Escape' && event.target instanceof HTMLElement && event.target.blur()} className="settings-body">
+                {shown.length === 0 && query !== '' && <p className="px-3.5 text-muted">No setting matches "{query}".</p>}
+                <ResetUndo value={undoable}>
+                  {shown.map(({ section: item, parts }) => (
+                    <section key={item.id} aria-labelledby={`settings-${item.id}`} className="settings-section">
+                      <header data-alone={query === '' || undefined} className="settings-title">
+                        <h2 id={`settings-${item.id}`} className="text-lg font-semibold">
+                          {query === '' ? (
+                            item.name
+                          ) : (
+                            <button type="button" title={`Open ${item.name}`} className="hover:text-acc2" onClick={() => go(item.id)}>
+                              {item.name}
+                            </button>
+                          )}
+                        </h2>
+                        {query === '' && item.line !== '' && <p className="text-sm text-muted">{(touch ? item.phoneLine : undefined) ?? item.line}</p>}
+                      </header>
+                      {parts.map((one) => (
+                        <div key={one.part.id} data-settings-part={one.part.id} className="settings-part">
+                          {one.part.name !== null && <h3 className="setting-part">{one.part.name}</h3>}
+                          <SettingsFilter value={one.filter}>
+                            <SettingWords value={otherWordsOf(one.part)}>{contentOf(one)}</SettingWords>
+                          </SettingsFilter>
+                        </div>
+                      ))}
+                    </section>
+                  ))}
+                </ResetUndo>
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-    </div>
-    </SyncSwitches>
+      </SyncSwitches>
     </PickedSettings>
   );
 }

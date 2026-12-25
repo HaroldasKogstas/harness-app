@@ -13,17 +13,23 @@ export type PeerStore = {
   putSessions(deviceId: string, change: { full: boolean; sessions: PeerSession[]; removed: string[]; states: Record<string, SessionState> }, at: number): void;
   clearStates(deviceId: string): void;
   clearSessions(deviceId: string): void;
+  viewers(deviceId: string): ReadonlySet<string>;
+  putViewers(deviceId: string, viewers: readonly string[], at: number): void;
   putPrompts(deviceId: string, change: { full: boolean; entries: PromptEntry[]; removed: string[] }): void;
   clearPrompts(deviceId?: string): void;
   prompts(): PeerPrompt[];
   devices(): string[];
 };
 
+const viewersRow = '';
+
 export function openPeerStore(db: DatabaseSync): PeerStore {
   const selectSessions = db.prepare('SELECT remote_session, data FROM peer_sessions WHERE device_id = ?');
   const upsertSession = db.prepare('INSERT INTO peer_sessions (device_id, remote_session, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (device_id, remote_session) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at');
   const deleteSession = db.prepare('DELETE FROM peer_sessions WHERE device_id = ? AND remote_session = ?');
   const deleteSessions = db.prepare('DELETE FROM peer_sessions WHERE device_id = ?');
+  const replaceSessions = db.prepare('DELETE FROM peer_sessions WHERE device_id = ? AND remote_session <> ?');
+  const selectViewers = db.prepare('SELECT data FROM peer_sessions WHERE device_id = ? AND remote_session = ?');
   const upsertPrompt = db.prepare(
     'INSERT INTO peer_prompts (device_id, entry_id, kind, text, at, remote_session, project) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (device_id, entry_id) DO UPDATE SET kind = excluded.kind, text = excluded.text, at = excluded.at, remote_session = excluded.remote_session, project = excluded.project',
   );
@@ -35,6 +41,7 @@ export function openPeerStore(db: DatabaseSync): PeerStore {
   const selectDevices = db.prepare('SELECT DISTINCT device_id FROM peer_sessions UNION SELECT DISTINCT device_id FROM peer_prompts');
   const cache = new Map<string, Map<string, PeerSession>>();
   const live = new Map<string, Map<string, SessionState>>();
+  const viewers = new Map<string, ReadonlySet<string>>();
 
   const inTransaction = (work: () => void): void => {
     db.exec('BEGIN');
@@ -71,7 +78,7 @@ export function openPeerStore(db: DatabaseSync): PeerStore {
       const states = change.full ? new Map<string, SessionState>() : (live.get(deviceId) ?? new Map<string, SessionState>());
       inTransaction(() => {
         if (change.full) {
-          deleteSessions.run(deviceId);
+          replaceSessions.run(deviceId, viewersRow);
           known.clear();
         }
         for (const session of change.sessions) {
@@ -101,6 +108,16 @@ export function openPeerStore(db: DatabaseSync): PeerStore {
       deleteSessions.run(deviceId);
       cache.delete(deviceId);
       live.delete(deviceId);
+      viewers.delete(deviceId);
+    },
+    viewers(deviceId) {
+      const known = viewers.get(deviceId) ?? new Set(JSON.parse(String(selectViewers.get(deviceId, viewersRow)?.data ?? '[]')) as string[]);
+      viewers.set(deviceId, known);
+      return known;
+    },
+    putViewers(deviceId, list, at) {
+      upsertSession.run(deviceId, viewersRow, JSON.stringify(list), at);
+      viewers.set(deviceId, new Set(list));
     },
     putPrompts(deviceId, change) {
       inTransaction(() => {

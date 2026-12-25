@@ -32,10 +32,12 @@ export function WorkspaceButton(region: RegionProps) {
   }, []);
 
   return (
-    <span ref={box} className="flex flex-none" title={data?.current == null ? 'Workspace' : `Workspace: ${data.current}\nCtrl+click: the next workspace`}>
+    <span ref={box} className="flex flex-none">
       <ToolbarButton
         label={data?.current == null ? 'Workspace' : shortName(data.current)}
+        name={data?.current == null ? 'Workspace' : `Workspace: ${data.current}`}
         icon="workspace"
+        hint="Ctrl+click: the next workspace"
         onClick={(event) => {
           if (event.ctrlKey) void switchWorkspace(region, null);
           else showMenu();

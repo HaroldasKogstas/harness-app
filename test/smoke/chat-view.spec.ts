@@ -24,7 +24,7 @@ test('a Tab opens a CLI Session in the chat column: the folded Work line, the re
     await sendToServer(instance, { type: 'open-session', sessionId });
 
     const chat = page.getByTestId('chat-column');
-    await expect(chat.getByTestId('chat-header')).toContainText('demo/feature/chat-view');
+    await expect(chat.getByTestId('chat-header')).toContainText('demofeature/chat-view');
     await expect(chat.getByTestId('first-row')).toContainText('started in the CLI (2.1.286)');
     await expect(chat.getByTestId('prompt-text')).toHaveText([
       'Find the slow test in the suite and fix it.',
@@ -34,7 +34,7 @@ test('a Tab opens a CLI Session in the chat column: the folded Work line, the re
     ]);
     const workLine = chat.getByRole('button', { name: /^Worked 9m 57s/ });
     await expect(workLine).toHaveAttribute('aria-expanded', 'false');
-    await expect(workLine).toContainText('3 tool callsthought 3× · 10s800 tokens1 error');
+    await expect(workLine.getByTestId('work-chip')).toHaveText(['1 error', '800 tokens', '1 command', '1 edit', '1 search', 'thought 10s']);
     await expect(chat.getByTestId('agents-chip').first()).toHaveText('1 subagent');
     await expect(chat.getByTestId('reply').first().getByRole('heading', { name: 'The slow test' })).toBeVisible();
     await expect(chat.getByRole('link', { name: 'octo/demo#42' })).toHaveAttribute('href', 'https://github.com/octo/demo/issues/42');
@@ -126,7 +126,7 @@ test('a Session that holds every kind of message shows one row of each kind, and
     await expect(chat.getByRole('button', { name: /Bash.*npm run build.*exit 2/ })).toBeVisible();
     await expect(chat.getByText('The made-up build failed.')).toBeVisible();
     await expect(chat.getByTestId('tasks')).toHaveText('Tasks updated · 0 of 1 done');
-    await expect(chat.getByRole('note').first()).toContainText('API error · attempt 2 of 10');
+    await expect(chat.getByRole('note').first()).toContainText('The API had an error · try 2 of 10');
     await chat.getByRole('button', { name: /Read.*src\/build\.ts.*2 lines/ }).click();
     await expect(chat.getByTestId('tool-output')).toContainText('export const made = "up";');
     await chat.getByTestId('subagent-lane').filter({ hasText: 'Find the broken import' }).click();
@@ -153,7 +153,7 @@ test('the running Turn shows Working and the current tool call, the Activity lin
 
     const chat = page.getByTestId('chat-column');
     await expect(chat.getByTestId('first-row')).toContainText('started in the Harness');
-    await expect(chat.getByText(/has no Session with the ID/)).toHaveCount(0);
+    await expect(chat.getByText(/This Session is not here any more/)).toHaveCount(0);
     const workLine = chat.getByRole('button', { name: /^Working/ });
     await expect(chat.getByTestId('activity-text')).toHaveText('Build the made-up app');
     await expect(chat.getByTestId('activity-tokens')).toContainText('40 tokens');
@@ -224,7 +224,7 @@ test('a long Session opens at its end, a scroll to its start loads each part on 
     await page.waitForTimeout(800);
     const before = await chat.locator('[data-row]').evaluateAll((rows) => rows.find((row) => row.getBoundingClientRect().bottom > (row.closest('[data-testid="chat-scroll"]')?.getBoundingClientRect().top ?? 0))?.getAttribute('data-row'));
     await open(sessionId);
-    await expect(chat.getByTestId('chat-header')).toContainText('demo/feature/chat-view');
+    await expect(chat.getByTestId('chat-header')).toContainText('demofeature/chat-view');
     await open(longId);
     await expect
       .poll(() => chat.locator('[data-row]').evaluateAll((rows) => rows.find((row) => row.getBoundingClientRect().bottom > (row.closest('[data-testid="chat-scroll"]')?.getBoundingClientRect().top ?? 0))?.getAttribute('data-row')))

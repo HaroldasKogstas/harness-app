@@ -48,7 +48,7 @@ test('a drag moves a status line Module with a ghost and a slot that Esc takes b
     await page.getByTestId('rail').getByRole('region', { name: 'Environment' }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Remove' }).click();
     await expect(page.getByTestId('rail').getByRole('region', { name: 'Environment' })).toHaveCount(0);
-    await page.getByTestId('rail').locator('[data-rail-column="1"]').getByRole('button', { name: 'Add module' }).click();
+    await page.getByTestId('rail').getByRole('button', { name: 'Add module' }).click();
     await page.getByRole('menuitem', { name: 'Environment' }).click();
     const order = ['session-rail.context', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs', 'session-rail.environment'];
     await expect.poll(() => railOrder(page)).toEqual(order);

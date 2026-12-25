@@ -80,6 +80,54 @@ test('a mark that the home PC never confirms goes back after 30 seconds, and sta
   expect(older.shown().devices?.of(key('s1'))?.older).toBe(true);
 });
 
+test('a read mark shows at once, stays until the home PC says the same, and says nothing when no answer comes', () => {
+  const state = (unread: boolean): DevicesState => {
+    const first = stateOf([session('s1')]);
+    return { ...first, peers: { [laptop]: { ...first.peers[laptop]!, states: { s1: { state: 'idle', needs: null, tasks: false, busy: false, turnEnd: 1, unread } } } } };
+  };
+  const app = start(state(true));
+  const unread = (): unknown => app.shown().states[key('s1')]?.unread;
+  app.commands.take({ type: 'session-seen', sessionId: key('s1'), action: 'read' });
+  expect(unread()).toBe(false);
+  app.commands.take({ type: 'session-seen', sessionId: key('s1'), action: 'unread' });
+  expect(unread()).toBe(true);
+  app.commands.take({ type: 'session-seen', sessionId: key('s1'), action: 'read' });
+  vi.advanceTimersByTime(31_000);
+  expect(unread()).toBe(true);
+  expect(app.told).toEqual([]);
+});
+
+test('a mark stays through a break of the line: it goes out again until the home PC has it, and after 30 seconds it goes back with the reason', () => {
+  const pin: ClientMessage = { type: 'set-mark', target: { session: key('s1') }, mark: 'pinned', on: true };
+  const lost: ServerMessage = { type: 'peer-channel', device: laptop, state: 'failed', error: 'travel-laptop does not answer.', lost: true };
+  const app = start(stateOf([session('s1')]));
+  const pinned = (): unknown => app.shown().marks[key('s1')]?.pinned;
+  app.commands.take(pin);
+  app.commands.receive(lost);
+  expect(pinned()).toBe(true);
+  vi.advanceTimersByTime(600);
+  app.commands.receive(lost);
+  vi.advanceTimersByTime(1_100);
+  expect(app.sent).toHaveLength(3);
+  app.see([session('s1', { marks: { pinned: true } })]);
+  vi.advanceTimersByTime(60_000);
+  expect(app.sent).toHaveLength(3);
+  expect(app.told).toEqual([]);
+
+  const off = start(stateOf([session('s1')]));
+  off.commands.take(pin);
+  off.commands.take({ type: 'fork', id: 3, source: key('s1'), start: { kind: 'end' }, tab: 'here' });
+  off.commands.receive(lost);
+  expect(off.told).toEqual([[key('s1'), 'travel-laptop does not answer.']]);
+  for (let round = 0; round < 40; round += 1) {
+    vi.advanceTimersByTime(1_000);
+    off.commands.receive(lost);
+  }
+  expect(off.shown().marks).toEqual({});
+  expect(off.told).toHaveLength(2);
+  expect(off.sent.length).toBeLessThan(12);
+});
+
 test('a deleted Session leaves the list at once, a Fork answer opens the new Session, and only a command to this PC stays here', async () => {
   const app = start(stateOf([session('s1'), session('s2')]));
   app.commands.take({ type: 'delete-run', id: 3, sessionIds: [key('s1')] });
@@ -90,7 +138,7 @@ test('a deleted Session leaves the list at once, a Fork answer opens the new Ses
   expect(app.sent.at(-1)).toEqual({ type: 'peer-send', device: laptop, message: { type: 'fork', id: 7, source: 's2', start: { kind: 'end' }, tab: 'new' } });
   app.answer({ type: 'fork-result', id: 7, sessionId: 's3', error: null });
   expect(await forked).toBeNull();
-  expect(app.opened).toEqual([[laptop, 's3', true]]);
+  expect(app.opened).toEqual([[laptop, 's3', { type: 'fork', id: 7, source: 's2', start: { kind: 'end' }, tab: 'new' }]]);
   expect(app.commands.take({ type: 'keep-going', sessionId: 's9', on: true })).toBe(false);
   expect(app.commands.take({ type: 'pin-order', sessions: ['s9', key('s2')] })).toBe(false);
 });
@@ -98,7 +146,7 @@ test('a deleted Session leaves the list at once, a Fork answer opens the new Ses
 test('the marks, the switches, and the Fork link of a Session of another PC come into the lists of this PC, and a pin keeps the place that this PC gave it', () => {
   const going = { next: null, limit: null, blocked: null };
   const part = peerPart(stateOf([session('s1', { marks: { pinned: true }, keepGoing: going }), session('s2', { marks: { archived: true }, link: { kind: 'fork', source: 's1', forkPoint: null } })]), 'all');
-  const own = { sessions: new Map(), states: {}, marks: { sessions: { mine: { pinned: true, unimportant: false, archived: false, position: 0 }, [key('s1')]: { pinned: false, unimportant: false, archived: false, position: 1 } }, projects: {} }, keepGoing: {}, keepWarm: {} };
+  const own = { sessions: new Map(), states: {}, marks: { sessions: { mine: { pinned: true, unimportant: false, archived: false, position: 0 }, [key('s1')]: { pinned: false, unimportant: false, archived: false, position: 1 } }, projects: {} }, keepGoing: {}, keepWarm: {}, admin: {} };
   const known = withPeers(own, part);
   expect(known.marks.sessions[key('s1')]).toEqual({ pinned: true, unimportant: false, archived: false, position: 1 });
   expect(known.marks.sessions[key('s2')]?.archived).toBe(true);

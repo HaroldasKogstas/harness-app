@@ -1,4 +1,5 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,8 @@ import { createPatch, newFilePatch, parseNumstat } from './patch.ts';
 import { createWorktree } from './worktree.ts';
 import { createCommit } from '../commit.ts';
 import { createConflict } from './conflict.ts';
+import { createRemote } from './remote.ts';
+import { createReset } from './reset.ts';
 import { createSubmodule } from './submodule.ts';
 
 const roots: string[] = [];
@@ -73,7 +76,7 @@ function fixture() {
   const open = new Map([[id, repo]]);
   const closed: string[] = [];
   const server = {
-    api: { core: { repos: { read, run }, sessions: { list: () => [], get: () => undefined }, states: { state: () => ({ state: 'idle' }) }, worktrees: { made: async () => [] } }, changed: () => {} },
+    api: { core: { repos: { read, run }, sessions: { list: () => [], get: () => undefined }, states: { state: () => ({ state: 'idle' }) }, worktrees: { made: async () => [] } }, settings: { get: () => undefined }, changed: () => {} },
     repos: {
       pathOf: (key: string) => open.get(key) ?? null,
       openIds: () => [...open.keys()],
@@ -85,8 +88,9 @@ function fixture() {
         openRepo: async () => ({ error: 'Not in this test.' }),
       },
     },
-    refresh: { actions: { refresh: async () => null } },
+    refresh: { versionsOf: () => ({ status: 0, refs: 0 }), actions: { refresh: async () => null } },
     refs: { load: async () => false },
+    autoFetch: { note: () => {} },
   } as unknown as GitServer;
   server.queue = createQueue(server);
   let copies = 0;
@@ -214,6 +218,291 @@ test('the remove plan of a worktree names its changes, a remove without force ke
   await expect(worktree.worktreeRemove({ repo: id, path: repo, force: true })).rejects.toThrow('The main worktree cannot be removed.');
 });
 
+test('a worktree whose folder a program holds is gone for git after a remove, and its Repo tab closes', async () => {
+  const { id, git, repo, root, worktree, closed } = fixture();
+  const folder = path.join(root, 'repo-held');
+  await worktree.worktreeAdd({ repo: id, folder, branch: 'held', create: true, from: 'HEAD' });
+  const program = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd: folder, windowsHide: true, stdio: 'ignore' });
+  try {
+    await once(program, 'spawn');
+    expect(await worktree.worktreeRemove({ repo: id, path: folder, force: false })).toMatchObject({ gone: true, operation: { state: 'failed' } });
+    expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain('held');
+    expect(closed).toEqual([folder.toLowerCase()]);
+  } finally {
+    const ended = once(program, 'exit');
+    program.kill();
+    await ended;
+  }
+});
+
+test('a worktree that holds another worktree is not removed, a move keeps the link of the inner one, and the plan names a clone in an ignored folder with its work', async () => {
+  const { repo, id, git, root, worktree } = fixture();
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'agents/\nvendor/\n');
+  const outer = path.join(root, 'outer');
+  const inner = path.join(outer, 'agents', 'inner');
+  await worktree.worktreeAdd({ repo: id, folder: outer, branch: 'outer', create: true, from: 'HEAD' });
+  await worktree.worktreeAdd({ repo: id, folder: inner, branch: 'inner', create: true, from: 'HEAD' });
+  fs.writeFileSync(path.join(inner, 'work.txt'), 'not saved\n');
+  git(root, 'clone', '-q', repo, path.join(outer, 'vendor', 'library'));
+  const library = path.join(outer, 'vendor', 'library');
+  git(library, 'commit', '-q', '--allow-empty', '-m', 'Only in the clone');
+  fs.writeFileSync(path.join(library, 'loose.txt'), 'loose\n');
+
+  expect(await worktree.worktreePlan({ repo: id, path: outer })).toMatchObject({ changed: 0, worktrees: [inner], repos: [{ path: 'vendor/library', submodule: false, changed: 1, commits: 1 }] });
+  await expect(worktree.worktreeRemove({ repo: id, path: outer, force: true })).rejects.toThrow('holds another worktree');
+  expect(fs.readFileSync(path.join(inner, 'work.txt'), 'utf8')).toBe('not saved\n');
+
+  const moved = path.join(root, 'moved');
+  expect((await worktree.worktreeMove({ repo: id, path: outer, to: moved })).operation.state).toBe('done');
+  expect(git(path.join(moved, 'agents', 'inner'), 'status', '--porcelain').trim()).toBe('?? work.txt');
+  expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain('prunable');
+});
+
+test('a remove of a worktree or of a submodule takes a link to a folder outside, never the files of that folder', async () => {
+  const { repo, id, git, root, server, worktree } = fixture();
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'node_modules\n');
+  const outside = path.join(root, 'outside');
+  const work = path.join(outside, 'deep', 'work.txt');
+  fs.mkdirSync(path.dirname(work), { recursive: true });
+  fs.writeFileSync(work, 'made-up work\n');
+  const folder = path.join(root, 'linked');
+  const link = path.join(folder, 'node_modules', 'demo');
+  await worktree.worktreeAdd({ repo: id, folder, branch: 'linked', create: true, from: 'HEAD' });
+  fs.mkdirSync(path.dirname(link));
+  fs.symlinkSync(outside, link, 'junction');
+  fs.symlinkSync(outside, path.join(folder, 'shared'), 'junction');
+  fs.symlinkSync(path.join(root, 'nowhere'), path.join(folder, 'node_modules', 'old'), 'junction');
+  const plan = await worktree.worktreePlan({ repo: id, path: folder });
+  expect(plan).toMatchObject({ changed: 0, files: [] });
+  expect(plan.links.map((item) => item.path).sort()).toEqual(['node_modules/demo', 'node_modules/old', 'shared']);
+
+  fs.writeFileSync(path.join(folder, 'loose.txt'), 'untracked\n');
+  await expect(worktree.worktreeRemove({ repo: id, path: folder, force: false })).rejects.toThrow('has changed files now');
+  fs.rmSync(path.join(folder, 'loose.txt'));
+  await worktree.worktreeLock({ repo: id, path: folder, reason: null });
+  expect((await worktree.worktreeRemove({ repo: id, path: folder, force: false })).gone).toBe(false);
+  expect(fs.readFileSync(path.join(link, 'deep', 'work.txt'), 'utf8')).toBe('made-up work\n');
+
+  await worktree.worktreeUnlock({ repo: id, path: folder });
+  expect((await worktree.worktreeRemove({ repo: id, path: folder, force: false })).operation.state).toBe('done');
+  expect(fs.existsSync(folder)).toBe(false);
+  expect(fs.readFileSync(work, 'utf8')).toBe('made-up work\n');
+
+  const library = path.join(root, 'library');
+  git(root, 'clone', '-q', repo, library);
+  git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', library, 'library');
+  fs.symlinkSync(outside, path.join(repo, 'library', 'shared'), 'junction');
+  const submodule = createSubmodule(server).actions;
+  expect((await submodule.submodulePlan({ repo: id, path: 'library', step: 'delete' })).lost.total).toBe(0);
+  expect((await submodule.submoduleRun({ repo: id, step: 'delete', path: 'library' })).operation.state).toBe('done');
+  expect(fs.existsSync(path.join(repo, 'library'))).toBe(false);
+  expect(fs.readFileSync(work, 'utf8')).toBe('made-up work\n');
+});
+
+test('no checkout, reset, stash, merge, or discard empties a folder behind a link that stands at the place of a file', async () => {
+  const { repo, id, git, root, server, write } = fixture();
+  const work = path.join(root, 'outside', 'deep', 'work.txt');
+  fs.mkdirSync(path.dirname(work), { recursive: true });
+  fs.writeFileSync(work, 'made-up work\n');
+  const place = (name: string): string => path.join(repo, name);
+  const link = (name: string): void => fs.symlinkSync(path.join(root, 'outside'), place(name), 'junction');
+  const state = async (...args: string[]) => (await server.queue.runOperation(id, { kind: 'test', title: 'Test', network: false, steps: [{ args }] })).operation.state;
+  const commit = (branch: string, files: string[]): void => {
+    git(repo, 'checkout', '-q', '-b', branch, 'main');
+    for (const file of files) write(file, 'text\n');
+    git(repo, 'add', '-f', '.');
+    git(repo, 'commit', '-q', '-m', branch);
+    git(repo, 'checkout', '-q', 'main');
+  };
+  commit('file', ['shared']);
+  commit('folder', ['shared/a.txt']);
+  commit('other', ['other.txt']);
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'shared\n');
+  link('shared');
+  for (const args of [['checkout', '--end-of-options', 'file', '--'], ['checkout', '-b', 'new', '--end-of-options', 'folder', '--'], ['reset', '--keep', '--end-of-options', 'file'], ['rebase', '--end-of-options', 'folder'], ['merge', '--no-edit', '--end-of-options', 'file']]) {
+    await expect(state(...args)).rejects.toThrow('shared is a link to');
+  }
+  expect(await state('merge', '--no-edit', '--end-of-options', 'other')).toBe('done');
+  expect(fs.lstatSync(place('shared')).isSymbolicLink()).toBe(true);
+  const plan = await createReset(server).actions.checkoutLosses({ repo: id, to: 'file' });
+  expect(plan).toEqual({ files: [{ path: 'shared', what: 'untracked' }], total: 1 });
+
+  expect(await state('checkout', '--force', '--end-of-options', 'file', '--')).toBe('done');
+  const restore = { args: ['--literal-pathspecs', 'restore', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], input: 'shared' };
+  for (const step of [{ args: ['reset', '--hard', '--end-of-options', 'HEAD'] }, { args: ['stash', 'push', '-m', 'A link'] }, restore]) {
+    expect(fs.readFileSync(place('shared'), 'utf8')).toBe('text\n');
+    fs.rmSync(place('shared'));
+    link('shared');
+    expect((await server.queue.runOperation(id, { kind: 'test', title: 'Test', network: false, steps: [step] })).operation.state).toBe('done');
+  }
+  expect(fs.readFileSync(place('shared'), 'utf8')).toBe('text\n');
+  expect(fs.readFileSync(work, 'utf8')).toBe('made-up work\n');
+});
+
+test('no cherry-pick, revert, stash apply, or pull empties a folder behind a link, and an abort takes the link away first', async () => {
+  const { repo, id, git, root, server, write } = fixture();
+  const outside = path.join(root, 'outside');
+  const work = path.join(outside, 'deep', 'work.txt');
+  const shared = path.join(repo, 'shared');
+  fs.mkdirSync(path.dirname(work), { recursive: true });
+  fs.writeFileSync(work, 'made-up work\n');
+  const state = async (...args: string[]) => (await server.queue.runOperation(id, { kind: 'test', title: 'Test', network: false, steps: [{ args }] })).operation.state;
+  const commit = (message: string): void => {
+    git(repo, 'add', '-A', '-f', '.');
+    git(repo, 'commit', '-q', '-m', message);
+  };
+  write('both.txt', 'one\n');
+  write('shared', 'text\n');
+  commit('Two files');
+  git(repo, 'branch', 'start');
+  fs.rmSync(shared);
+  write('both.txt', 'two\n');
+  commit('One file less');
+  git(repo, 'branch', 'gone');
+  git(repo, 'checkout', '-q', '-b', 'file');
+  write('shared', 'text\n');
+  commit('Bring it back');
+  git(repo, 'checkout', '-q', '-b', 'other', 'gone');
+  write('other.txt', 'other\n');
+  commit('Another file');
+  git(repo, 'checkout', '-q', '-b', 'here', 'gone');
+  write('shared', 'text\n');
+  git(repo, 'add', '-f', 'shared');
+  git(repo, 'stash', 'push', '-q');
+  git(repo, 'init', '-q', '--bare', path.join(root, 'remote.git'));
+  git(repo, 'remote', 'add', 'origin', path.join(root, 'remote.git'));
+  git(repo, 'push', '-q', 'origin', 'file');
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'shared\n');
+  fs.symlinkSync(outside, shared, 'junction');
+  for (const args of [
+    ['cherry-pick', '--end-of-options', 'other', 'file'],
+    ['revert', '--no-edit', '--end-of-options', 'HEAD'],
+    ['stash', 'apply', '--index', '--end-of-options', 'stash@{0}'],
+    ['stash', 'branch', '--end-of-options', 'new', 'stash@{0}'],
+    ['pull', '--no-rebase', '--no-edit', 'origin', 'file'],
+    ['pull', '--rebase', 'origin', 'file'],
+  ]) {
+    await expect(state(...args), args.join(' ')).rejects.toThrow('shared is a link to');
+  }
+  expect(await state('cherry-pick', '--end-of-options', 'other')).toBe('done');
+  expect(fs.lstatSync(shared).isSymbolicLink()).toBe(true);
+
+  fs.unlinkSync(shared);
+  git(repo, 'checkout', '-q', '-b', 'mine', 'start');
+  write('both.txt', 'three\n');
+  commit('My text');
+  expect(await state('merge', '--no-edit', '--end-of-options', 'gone')).toBe('failed');
+  fs.symlinkSync(outside, shared, 'junction');
+  expect(await state('merge', '--abort')).toBe('done');
+  expect(fs.readFileSync(shared, 'utf8')).toBe('text\n');
+  expect(fs.readFileSync(work, 'utf8')).toBe('made-up work\n');
+});
+
+test('no operation writes over an ignored file that holds other text, and a file with the same text stops nothing', async () => {
+  const { repo, id, git, root, server, write } = fixture();
+  const state = async (...args: string[]) => (await server.queue.runOperation(id, { kind: 'test', title: 'Test', network: false, steps: [{ args }] })).operation.state;
+  const mine = path.join(repo, 'keys.env');
+  git(repo, 'checkout', '-q', '-b', 'keys');
+  write('keys.env', 'old text\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'Keys');
+  git(repo, 'checkout', '-q', '-b', 'more', 'main');
+  write('more.txt', 'more\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'More');
+  git(repo, 'checkout', '-q', 'main');
+  write('keys.env', 'old text\n');
+  git(repo, 'add', '-A');
+  git(repo, 'stash', 'push', '-q');
+  git(repo, 'init', '-q', '--bare', path.join(root, 'remote.git'));
+  git(repo, 'remote', 'add', 'origin', path.join(root, 'remote.git'));
+  git(repo, 'push', '-q', 'origin', 'keys');
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '*.env\n');
+  write('keys.env', 'my own text\n');
+  for (const args of [
+    ['checkout', '--end-of-options', 'keys', '--'],
+    ['checkout', '--detach', '--end-of-options', 'keys', '--'],
+    ['merge', '--no-edit', '--end-of-options', 'keys'],
+    ['rebase', '--end-of-options', 'keys'],
+    ['rebase', '--end-of-options', 'more', 'keys'],
+    ['reset', '--keep', '--end-of-options', 'keys'],
+    ['cherry-pick', '--end-of-options', 'keys'],
+    ['pull', '--no-rebase', '--no-edit', 'origin', 'keys'],
+    ['stash', 'apply', '--end-of-options', 'stash@{0}'],
+  ]) {
+    await expect(state(...args), args.join(' ')).rejects.toThrow('git ignores keys.env here');
+  }
+  expect(fs.readFileSync(mine, 'utf8')).toBe('my own text\n');
+  expect(await state('merge', '--no-edit', '--end-of-options', 'more')).toBe('done');
+  expect(await state('reset', '--hard', '--end-of-options', 'main')).toBe('done');
+  expect(fs.readFileSync(mine, 'utf8')).toBe('my own text\n');
+  write('keys.env', 'old text\n');
+  expect(await state('checkout', '--end-of-options', 'keys', '--')).toBe('done');
+});
+
+test('a pull looks at the commits that only its own fetch brings, before it writes over an ignored file or a link', async () => {
+  const { repo, id, git, root, server, write, copyAt } = fixture();
+  const friend = copyAt('main');
+  git(root, 'init', '-q', '--bare', '-b', 'main', 'remote.git');
+  for (const folder of [repo, friend]) git(folder, 'remote', folder === repo ? 'add' : 'set-url', 'origin', path.join(root, 'remote.git'));
+  git(repo, 'push', '-q', '-u', 'origin', 'main');
+  const before = git(repo, 'rev-parse', 'HEAD');
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'work.txt'), 'made-up work\n');
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'keys.env\nshared\n');
+  const pull = (rebase: boolean) => createRemote(server).actions.pull({ repo: id, remote: 'origin', branch: 'main', rebase, stash: false, into: null });
+  const push = (name: string): void => {
+    fs.writeFileSync(path.join(friend, name), 'text of a friend\n');
+    git(friend, 'add', '-f', '.');
+    git(friend, 'commit', '-q', '-m', name);
+    git(friend, 'push', '-q', 'origin', 'HEAD:main');
+    git(repo, 'update-ref', 'refs/remotes/origin/main', before.trim());
+  };
+
+  write('keys.env', 'my own text\n');
+  push('keys.env');
+  await expect(pull(false)).rejects.toThrow('git ignores keys.env here');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', before.trim());
+  await expect(pull(true)).rejects.toThrow('git ignores keys.env here');
+  expect(fs.readFileSync(path.join(repo, 'keys.env'), 'utf8')).toBe('my own text\n');
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(before);
+
+  fs.rmSync(path.join(repo, 'keys.env'));
+  fs.symlinkSync(outside, path.join(repo, 'shared'), 'junction');
+  push('shared');
+  await expect(pull(false)).rejects.toThrow('shared is a link to');
+  expect(fs.readFileSync(path.join(outside, 'work.txt'), 'utf8')).toBe('made-up work\n');
+  fs.unlinkSync(path.join(repo, 'shared'));
+  expect((await pull(false)).operation.state).toBe('done');
+  expect(fs.readFileSync(path.join(repo, 'keys.env'), 'utf8')).toBe('text of a friend\n');
+});
+
+test('a link that holds the tracked files of a folder, or one that a merge does not touch, stops nothing', async () => {
+  const { repo, id, git, root, server, write } = fixture();
+  const state = async (...args: string[]) => (await server.queue.runOperation(id, { kind: 'test', title: 'Test', network: false, steps: [{ args }] })).operation.state;
+  const outside = path.join(root, 'outside');
+  const commit = (message: string): void => {
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', message);
+  };
+  write('lib/a.txt', 'text\n');
+  write('old/a.txt', 'text\n');
+  commit('Two folders');
+  git(repo, 'checkout', '-q', '-b', 'more');
+  write('lib/b.txt', 'more\n');
+  commit('One more file');
+  git(repo, 'checkout', '-q', 'main');
+  git(repo, 'rm', '-r', '-q', 'old');
+  git(repo, 'commit', '-q', '-m', 'One folder less');
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'old\n');
+  fs.renameSync(path.join(repo, 'lib'), outside);
+  for (const name of ['lib', 'old']) fs.symlinkSync(outside, path.join(repo, name), 'junction');
+  expect(await state('merge', '--no-edit', '--end-of-options', 'more')).toBe('done');
+  expect(fs.readFileSync(path.join(outside, 'b.txt'), 'utf8')).toBe('more\n');
+  for (const name of ['lib', 'old']) expect(fs.lstatSync(path.join(repo, name)).isSymbolicLink()).toBe(true);
+});
+
 test('a path out of the Repo or into its .git folder reads, writes, and deletes nothing there, and a save into a .git folder is refused', async () => {
   const { root, repo, id, server, patch, worktree } = fixture();
   const outside = path.join(root, 'outside.txt');
@@ -226,7 +515,7 @@ test('a path out of the Repo or into its .git folder reads, writes, and deletes 
   for (const file of ['..\\outside.txt', '..\\..\\outside.txt', '.GIT\\config', '.git./config', 'GIT~1/config']) {
     await refused(() => commit.fileDiff({ repo: id, spec: { kind: 'worktree' }, path: file, context: 3, ignoreWhitespace: false, entire: false }));
     await refused(() => conflict.conflictSave({ repo: id, path: file, text: 'made-up text' }));
-    await refused(() => submodule.submodulePlan({ repo: id, path: file }));
+    await refused(() => submodule.submodulePlan({ repo: id, path: file, step: 'delete' }));
     await refused(() => patch.patchText({ repo: id, spec: { kind: 'worktree' }, paths: [file] }));
   }
   expect(fs.readFileSync(outside, 'utf8')).toBe('made-up outside text\n');

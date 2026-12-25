@@ -87,6 +87,30 @@ test('a read over its time limit stops with its child processes and says timeout
   await vi.waitFor(() => expect(processesWith(mark)).toBe(0), { timeout: 8000, interval: 500 });
 });
 
+test('a read whose git ended while its program still holds the output stops at the time limit with that program', async () => {
+  const lane = createLane();
+  const mark = `harness-held-${process.pid}-${Date.now()}`;
+  const started = Date.now();
+  const read = lane.run({ folder: tmp, args: ['-c', `alias.leave=!sh -c 'sleep 60; exit 0' ${mark} &`, 'leave'], limitMs: 4000 });
+  expect(await read.done).toMatchObject({ ok: false, reason: 'timeout' });
+  expect(Date.now() - started).toBeLessThan(30_000);
+  await vi.waitFor(() => expect(processesWith(mark)).toBe(0), { timeout: 8000, interval: 500 });
+});
+
+test('a cancel leaves no process alive, also when git starts new programs in that moment', async () => {
+  const lane = createLane({ all: 8, perFolder: 8, queue: 64 });
+  const mark = `harness-storm-${process.pid}-${Date.now()}`;
+  const storm = `!for i in ${Array.from({ length: 12 }, (_, index) => index).join(' ')}; do sh -c 'sleep 60; exit 0' ${mark} & done; wait`;
+  const canceled = Array.from({ length: 16 }, async (_, index) => {
+    const read = lane.run({ folder: tmp, args: ['-c', `alias.storm=${storm}`, 'storm'], limitMs: 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 100 + index * 40));
+    read.cancel();
+    return read.done;
+  });
+  expect((await Promise.all(canceled)).every((result) => !result.ok && result.reason === 'canceled')).toBe(true);
+  await vi.waitFor(() => expect(processesWith(mark)).toBe(0), { timeout: 8000, interval: 500 });
+});
+
 test('when 64 reads wait for one folder, the oldest background read gives busy', async () => {
   const lane = createLane();
   const [folder = tmp] = folders(1);

@@ -1,4 +1,4 @@
-import fsp from 'node:fs/promises';
+import { openRead, statRead } from './transcript/memory-files.ts';
 
 export type ContextSize = { size: number; lastReplyAt: number | null; cacheAt: number | null };
 
@@ -24,9 +24,9 @@ function requestAt(lines: readonly string[], reply: number): number | null {
 export async function contextOf(file: string): Promise<ContextSize | null> {
   let text: string;
   try {
-    const handle = await fsp.open(file, 'r');
+    const handle = await openRead(file);
     try {
-      const { size } = await handle.stat();
+      const { size } = await statRead(file);
       const start = Math.max(0, size - tailBytes);
       const buffer = Buffer.alloc(size - start);
       await handle.read(buffer, 0, buffer.length, start);

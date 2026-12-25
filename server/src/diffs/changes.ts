@@ -1,5 +1,6 @@
 import type { SessionModel, Subagent, TranscriptLine } from '@harness/extension-api';
 import { countsOf, type DiffCounts, type DiffHunk, type FileChange, type SessionChanges, type TurnChange } from '@harness/protocol/diffs';
+import { perLines } from '../transcript/per-lines.ts';
 import { applyHunks, diffHunks, lineCounts } from './lines.ts';
 
 export type Edit = { file: string; toolUseId: string | null; turn: string | null; subagent: boolean; original: string | null; content: string | null; created: boolean; hunks: DiffHunk[] };
@@ -10,7 +11,20 @@ type Step = { edit: Edit; before: string | null; after: string | null };
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
-function editOf(line: TranscriptLine, turn: string | null, subagent: boolean): Edit | null {
+const hunksOfPatch = new WeakMap<readonly unknown[], DiffHunk[]>();
+
+function hunksOf(patch: readonly unknown[]): DiffHunk[] {
+  const known = hunksOfPatch.get(patch);
+  if (known !== undefined) return known;
+  const hunks = patch.map((hunk) => {
+    const item = record(hunk);
+    return { oldStart: Number(item.oldStart), oldLines: Number(item.oldLines), newStart: Number(item.newStart), newLines: Number(item.newLines), lines: Array.isArray(item.lines) ? item.lines.map(String) : [] };
+  });
+  hunksOfPatch.set(patch, hunks);
+  return hunks;
+}
+
+function editOf(line: TranscriptLine): Omit<Edit, 'turn' | 'subagent'> | null {
   const result = line.toolUseResult;
   if (result === undefined || typeof result.filePath !== 'string' || !Array.isArray(result.structuredPatch)) return null;
   const write = result.type === 'create' || result.type === 'update';
@@ -19,21 +33,21 @@ function editOf(line: TranscriptLine, turn: string | null, subagent: boolean): E
   return {
     file: result.filePath,
     toolUseId: typeof block?.tool_use_id === 'string' ? block.tool_use_id : null,
-    turn,
-    subagent,
     original: created ? '' : typeof result.originalFile === 'string' ? result.originalFile : null,
     content: write && typeof result.content === 'string' ? result.content : null,
     created,
-    hunks: result.structuredPatch.map((hunk) => {
-      const item = record(hunk);
-      return { oldStart: Number(item.oldStart), oldLines: Number(item.oldLines), newStart: Number(item.newStart), newLines: Number(item.newLines), lines: Array.isArray(item.lines) ? item.lines.map(String) : [] };
-    }),
+    hunks: hunksOf(result.structuredPatch),
   };
 }
 
+const partsOfTurns = new WeakMap<SessionModel['turns'], Map<string, string>>();
+
 function partsOf(model: SessionModel): Map<string, string> {
+  const known = partsOfTurns.get(model.turns);
+  if (known !== undefined) return known;
   const byUuid = new Map(model.lines.map((line) => [line.uuid, line]));
   const parts = new Map<string, string>();
+  partsOfTurns.set(model.turns, parts);
   for (const turn of model.turns) {
     if (turn.sidePath) continue;
     let part = turn.lines[0];
@@ -45,26 +59,41 @@ function partsOf(model: SessionModel): Map<string, string> {
   return parts;
 }
 
+const editsIn = perLines((lines) =>
+  lines.flatMap((line, at) => {
+    const edit = editOf(line);
+    return edit === null ? [] : [{ at, edit }];
+  }),
+);
+
+const callsIn = perLines((lines) => new Map(lines.flatMap((line, at) => (Array.isArray(line.content) && line.content.some((block) => block.type === 'tool_use') ? [[line.uuid, at] as const] : []))));
+
 export function editsOf(model: SessionModel): Edit[] {
-  const calledAt = Map.groupBy(
-    model.subagents.filter((subagent) => subagent.callLine !== null),
-    (subagent) => subagent.callLine as string,
-  );
   const edits: Edit[] = [];
-  const add = (line: TranscriptLine, turn: string | null, subagent: boolean, seen: Set<Subagent>): void => {
-    for (const child of calledAt.get(line.uuid) ?? []) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      for (const childLine of child.lines) add({ ...childLine, sidePath: false }, turn, true, seen);
-    }
-    const edit = editOf(line, turn, subagent);
-    if (edit !== null) edits.push(edit);
-  };
   const seen = new Set<Subagent>();
   const parts = partsOf(model);
-  for (const line of model.lines) if (line.forkedFrom === undefined) add(line, parts.get(line.uuid) ?? null, false, seen);
+  const add = (lines: readonly TranscriptLine[], turn: string | null, subagent: boolean): void => {
+    const calls = callsIn(lines);
+    const children = model.subagents.flatMap((child) => {
+      const at = calls.get(child.callLine ?? '');
+      return at === undefined ? [] : [{ at, child }];
+    });
+    for (const step of [...children, ...editsIn(lines)].sort((a, b) => a.at - b.at)) {
+      const line = lines[step.at];
+      if (line === undefined || (!subagent && line.forkedFrom !== undefined)) continue;
+      const own = subagent ? turn : (parts.get(line.uuid) ?? null);
+      if ('edit' in step) edits.push({ ...step.edit, turn: own, subagent });
+      else if (!seen.has(step.child)) {
+        seen.add(step.child);
+        add(step.child.lines, own, true);
+      }
+    }
+  };
+  add(model.lines, null, false);
   return edits;
 }
+
+export const editedFiles = (model: SessionModel): Set<string> => new Set(editsOf(model).map((edit) => edit.file));
 
 const textOf = (disk: DiskFile): string | null => (disk !== null && 'text' in disk ? disk.text : null);
 
@@ -147,8 +176,20 @@ export function sessionChanges(model: SessionModel, read: (path: string) => Disk
   return { session, turns: turnChanges(model, steps) };
 }
 
-export function turnCounts(model: SessionModel, read: (path: string) => DiskFile): Map<string, DiffCounts> {
-  return new Map(turnChanges(model, stepsOf(editsOf(model), read)).map((turn) => [turn.id, countsOf(turn.files)]));
+export function createTurnCounts(read: (path: string) => DiskFile, stampOf: (path: string) => string): (model: SessionModel) => ReadonlyMap<string, DiffCounts> {
+  let kept: { edits: Edit[]; stamps: ReadonlyMap<string, string>; counts: ReadonlyMap<string, DiffCounts> } = { edits: [], stamps: new Map(), counts: new Map() };
+  const sameEdit = (edit: Edit, index: number): boolean => edit.hunks === kept.edits[index]?.hunks && edit.turn === kept.edits[index].turn;
+  return (model) => {
+    const edits = editsOf(model);
+    if (edits.length === kept.edits.length && edits.every(sameEdit) && [...kept.stamps].every(([file, stamp]) => stampOf(file) === stamp)) return kept.counts;
+    const stamps = new Map<string, string>();
+    const steps = stepsOf(edits, (file) => {
+      if (!stamps.has(file)) stamps.set(file, stampOf(file));
+      return read(file);
+    });
+    kept = { edits, stamps, counts: new Map(turnChanges(model, steps).map((turn) => [turn.id, countsOf(turn.files)])) };
+    return kept.counts;
+  };
 }
 
 function rewindSteps(model: SessionModel, steps: readonly Step[], prompt: string): Step[] {

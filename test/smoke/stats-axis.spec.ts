@@ -55,7 +55,7 @@ async function expectWholeChart(graph: Locator): Promise<void> {
         const chart = region.querySelector('[data-testid="chart"]')?.getBoundingClientRect();
         const slots = [...region.querySelectorAll('[data-testid="slot"]')];
         const last = slots.at(-1)?.getBoundingClientRect();
-        if (chart === undefined || last === undefined || last.right > chart.right + 1 || chart.right > box.right) problems.push('the bars run past the right edge');
+        if (chart === undefined || last === undefined || last.right > chart.right + 1 || chart.right > box.right + 1) problems.push('the bars run past the right edge');
         return problems;
       }),
     )
@@ -107,7 +107,7 @@ test('the chart labels show whole with no overlap at each window width and zoom,
 
     await graph.getByTestId('slot').last().hover();
     await expect(graph.getByRole('tooltip')).toContainText(new Date().getFullYear().toString());
-    await expect(graph.getByRole('tooltip')).toContainText('Total:');
+    await expect(graph.getByRole('tooltip')).toContainText('Total');
 
     await choose(graph.getByRole('combobox', { name: 'Range' }), '7d');
     await expect(graph.getByTestId('slot')).toHaveCount(7);

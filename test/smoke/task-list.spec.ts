@@ -1,6 +1,8 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { buildFolder, processHelper, readCurrent } from '@harness/protocol/builds';
 import { sendToServer } from '../helpers/client.ts';
 import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
@@ -158,10 +160,10 @@ test('while a Turn runs, the Task list card shows each task state as it changes,
     await expect(card.getByTestId('task-count')).toHaveText('1 / 3');
     await expect(header).toHaveAttribute('aria-expanded', 'false');
     await expect(card.getByTestId('task-now')).toHaveText('Fix the made-up clock');
-    await expect(activity).toHaveAttribute('data-state', 'waiting');
-    await expectStacked(page, [scroll, card, activity, permission, box]);
+    await expect(activity).toHaveCount(0);
+    await expectStacked(page, [scroll, card, permission, box]);
     await size(900, 600);
-    await expectStacked(page, [scroll, card, activity, permission, box]);
+    await expectStacked(page, [scroll, card, permission, box]);
     await page.screenshot({ path: path.join(repo, 'test-results', 'c1-extra-permission-900.png') });
     expect((await boxOf(card)).height).toBeLessThan(40);
     await size(1400, 800);
@@ -171,7 +173,7 @@ test('while a Turn runs, the Task list card shows each task state as it changes,
     await expect.poll(statuses).toEqual(['completed: Write the made-up test', 'completed: Fix the made-up clock', 'in_progress: Run the made-up suite']);
 
     await expect(card.getByTestId('task-count')).toHaveText('2 / 3', { timeout: 15000 });
-    await expect(chat.getByTestId('activity-text')).toHaveText('Running the made-up suite');
+    await expect(chat.getByTestId('activity-text')).toHaveText('Waiting for Claude');
     const main = page.locator('[data-panel="main"]').first();
     for (const [width, height, zoom] of [
       [1400, 800, 67],
@@ -185,8 +187,7 @@ test('while a Turn runs, the Task list card shows each task state as it changes,
       await expect.poll(() => main.evaluate((element) => Math.round(element.currentCSSZoom * 100))).toBe(zoom);
       await expectStacked(page, [scroll, card, activity, dock]);
       await expect(chat.getByTestId('activity-text')).toBeVisible();
-      if (width === 900 && zoom === 150) await expect(header).toHaveAttribute('aria-expanded', 'false');
-      if (width === 900 && zoom === 100) await expect(header).toHaveAttribute('aria-expanded', 'true');
+      if (width === 900) await expect(header).toHaveAttribute('aria-expanded', String(zoom === 67));
       await page.screenshot({ path: zoom === 150 && width === 900 ? path.join(shots, 'c1-tasks-900x600-zoom150.png') : path.join(repo, 'test-results', `c1-extra-${width}x${height}-zoom${zoom}.png`) });
     }
     setZoom(instance, 100);
@@ -205,6 +206,7 @@ test('a Session of the Claude app shows its update_plan list and the call that r
   test.setTimeout(120_000);
   const instance = await createTestInstance();
   let harness: HarnessWindow | undefined;
+  let sleeper: ChildProcess | undefined;
   const sessionId = 'c4a7e000-0000-4000-8000-0000000000c1';
   try {
     instance.seedFakeEngine();
@@ -237,6 +239,15 @@ test('a Session of the Claude app shows its update_plan list and the call that r
       ].join(''),
     );
     instance.build();
+    sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], { stdio: 'ignore', windowsHide: true });
+    const pid = sleeper.pid as number;
+    const procStart = execFileSync(processHelper(buildFolder(instance.dataDir, readCurrent(instance.dataDir)?.current ?? 0)), { encoding: 'utf8', windowsHide: true })
+      .split('\n')
+      .filter((row) => row !== '')
+      .map((row) => JSON.parse(row) as { pid: number; start: string | null })
+      .find((row) => row.pid === pid)?.start;
+    fs.mkdirSync(path.join(instance.claudeDir, 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(instance.claudeDir, 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId, procStart, cwd: folder, kind: 'interactive', entrypoint: 'claude-desktop', status: 'busy', statusUpdatedAt: start }));
     harness = await launchWindow(instance, { HARNESS_ENGINE: path.join(repo, 'tools', 'fake-engine.ts') });
     const { app, page } = harness;
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
@@ -264,6 +275,7 @@ test('a Session of the Claude app shows its update_plan list and the call that r
     await expect(card).toHaveCount(0);
     await expect(chat.getByTestId('activity-line')).toHaveCount(0);
   } finally {
+    sleeper?.kill();
     await harness?.close();
     instance.dispose();
   }

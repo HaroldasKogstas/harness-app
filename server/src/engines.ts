@@ -8,10 +8,10 @@ import { callEach } from './listeners.ts';
 
 export const idleStopMs = 15 * 60_000;
 
-export type MakeOptions = { launch?: LaunchOptions; attach?: { sessionId: string; cwd: string | null; idle?: boolean; compact?: CompactWindow }; resume?: { sessionId: string; allowedTools: string[]; cut?: number } };
+export type MakeOptions = { id?: string; launch?: LaunchOptions; attach?: { sessionId: string; cwd: string | null; idle?: boolean; compact?: CompactWindow }; resume?: { sessionId: string; allowedTools: string[]; cut?: number } };
 
 export type Engines = {
-  start(launch?: LaunchOptions): Session;
+  start(launch?: LaunchOptions, id?: string): Session;
   resume(sessionId: string, launch: LaunchOptions, allowedTools: string[], cut?: number): Session;
   attach(sessionId: string, cwd: string | null, idle?: boolean, compact?: CompactWindow): Session;
   get(sessionId: string): Session | undefined;
@@ -81,7 +81,7 @@ export function createEngines(make: (options: MakeOptions) => Session): Engines 
   }
 
   return {
-    start: (launch) => track(make(launch === undefined ? {} : { launch })),
+    start: (launch, id) => track(make({ ...(launch === undefined ? {} : { launch }), ...(id === undefined ? {} : { id }) })),
     resume(sessionId, launch, allowedTools, cut) {
       const entry = sessions.get(sessionId);
       if (entry !== undefined && entry.session.view().state !== 'stopped') return entry.session;

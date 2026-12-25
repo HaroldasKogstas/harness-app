@@ -1,16 +1,18 @@
 import { useLayoutEffect, useRef } from 'react';
 
+function end(event: Event): void {
+  const element = event.currentTarget as Element;
+  if (event.target !== element || (event as AnimationEvent).animationName !== 'impulse') return;
+  element.removeAttribute('data-impulse');
+  element.removeEventListener('animationend', end);
+}
+
 export function play(element: Element): void {
   if (element.hasAttribute('data-impulse')) {
     element.removeAttribute('data-impulse');
     void element.getBoundingClientRect();
   }
   element.setAttribute('data-impulse', '');
-  const end = (event: Event): void => {
-    if (event.target !== element || (event as AnimationEvent).animationName !== 'impulse') return;
-    element.removeAttribute('data-impulse');
-    element.removeEventListener('animationend', end);
-  };
   element.addEventListener('animationend', end);
 }
 

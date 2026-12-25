@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { DiffViewProps } from '@harness/extension-api';
 import type { GitUi, RegionProps } from '../Page.tsx';
 import { ConfirmHost } from '../confirm.tsx';
-import { useLineActions, type LineTarget } from './lines.tsx';
+import { shownLines, useLineActions, type LineTarget } from './lines.tsx';
 
 afterEach(cleanup);
 
@@ -21,7 +20,7 @@ function Dialog({ title, footer, children }: { title: string; footer?: ReactNode
   );
 }
 
-let actions: Pick<DiffViewProps, 'selection' | 'hunkActions'> = {};
+let actions: ReturnType<typeof useLineActions> = {};
 
 function Probe({ api }: { api: GitUi }) {
   actions = useLineActions({ api, page: { repo: 'repo', name: null, view: 'changes', commit: null, commits: [] }, setPage: () => {} } as RegionProps, target);
@@ -51,4 +50,16 @@ test('a discard of a hunk asks first, names the file with its lines, and runs on
     'applyLines',
     { repo: 'repo', path: 'notes.txt', from: 'worktree', to: 'worktree', reverse: true, stamp: 'one..two', lines: [{ old: 2, now: null, text: 'b' }, { old: null, now: 2, text: 'B' }] },
   ]);
+});
+
+test('the menu of a line that is not picked acts on that line and not on the picked lines', async () => {
+  const call = vi.fn(async (): Promise<unknown> => ({ operation: { state: 'done' } }));
+  const api = { call, name: 'git', useSetting: () => false, notice: vi.fn(), Dialog } as unknown as GitUi;
+  render(<Probe api={api} />);
+  const [context, , added] = shownLines(diff.hunks);
+  act(() => actions.selection?.onChange(new Set([1])));
+  const stage = (pressed: typeof added): void => void actions.patchMenu?.(pressed).flat().find((entry) => entry.id === 'stage-lines')?.run?.();
+  await act(async () => stage(added));
+  expect(call.mock.calls.at(-1)).toEqual(['applyLines', expect.objectContaining({ lines: [{ old: null, now: 2, text: 'B' }] })]);
+  expect(actions.patchMenu?.(context)).toEqual([]);
 });

@@ -76,3 +76,24 @@ test('a tall full-width Module under the top row of the rail leaves the top row 
   const row = document.querySelector('[data-rail-row="0"]')?.getBoundingClientRect();
   expect(row?.height ?? 0).toBeGreaterThanOrEqual(frame.height / 2 - 1);
 });
+
+test.each(['Escape', 'contextmenu'] as const)('%s in the middle of a drag ends it, and the release then does not fold the Module', async (stop) => {
+  await page.viewport(1600, 900);
+  const onCollapsed = vi.fn();
+  render(
+    <Window>
+      <SessionLayout chat={null} rail={<RailPlace extensions={extensions} tree={treeOfColumns([['a.one', 'a.two']])} sessionId="s1" collapsed={[]} onCollapsed={onCollapsed} focus={null} onTree={vi.fn()} />} />
+    </Window>,
+  );
+  const grip = within(screen.getByRole('region', { name: 'Two' })).getByRole('button', { name: 'Two' });
+  const { left, top } = grip.getBoundingClientRect();
+  send(grip, 'pointerdown', left + 10, top + 5);
+  send(window, 'pointermove', left + 22, top + 9);
+  expect(screen.getByTestId('drag-ghost')).toBeTruthy();
+  const event = stop === 'Escape' ? new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }) : new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  grip.dispatchEvent(event);
+  expect([event.defaultPrevented, screen.queryByTestId('drag-ghost')]).toEqual([true, null]);
+  send(grip, 'pointerup', left + 22, top + 9);
+  grip.click();
+  expect(onCollapsed).not.toHaveBeenCalled();
+});

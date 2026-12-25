@@ -50,7 +50,7 @@ test('an engine server that starts in the switch of an update of an older Sessio
   expect(readWhatsNewRecord(dataDir)).toBeNull();
 });
 
-const result = (build: number, ok: boolean, running: number) => ({ build, ok, running, parts: ['server'], error: ok ? null : 'The engine server did not answer in time.', log: ok ? '' : 'tail', time: '2026-11-03T10:00:00.000Z' });
+const result = (build: number, ok: boolean, running: number) => ({ build, ok, running, parts: ['server'], error: ok ? null : 'The new build did not answer in time.', log: ok ? '' : 'tail', time: '2026-11-03T10:00:00.000Z' });
 
 test('the Builds list gives each build newest first, with its branch, commit, time, and state, and marks the current and the last good build', () => {
   writeBuild(1);
@@ -76,12 +76,13 @@ test('the Builds list gives each build newest first, with its branch, commit, ti
   });
 });
 
-test('a missing or broken current.json and apply record give a list with no marks and no last result', () => {
+test('a missing current.json and a broken apply record give a list with no marks and no last result, and a broken current.json marks the build that runs instead', () => {
   writeBuild(1);
-  write('current.json', '{ broken');
   write('applies.json', 'also broken');
 
   expect(readBuilds(dataDir)).toEqual({ builds: [expect.objectContaining({ number: 1, state: 'good', current: false, lastGood: false })], last: null, update: noUpdate, whatsNew: null });
+  write('current.json', '{ broken');
+  expect(readBuilds(dataDir).builds).toEqual([expect.objectContaining({ number: 1, current: true, lastGood: true })]);
   fs.rmSync(path.join(dataDir, 'builds'), { recursive: true });
   expect(readBuilds(dataDir)).toEqual({ builds: [], last: null, update: noUpdate, whatsNew: null });
 });

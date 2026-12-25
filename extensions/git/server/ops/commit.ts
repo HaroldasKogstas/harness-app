@@ -5,7 +5,7 @@ import { compareText } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
 import type { CommitBox, GitPart } from '../../shared.ts';
 
-export type CommitBoxPart = GitPart<'commitBox', 'setDraft' | 'commit'>;
+export type CommitBoxPart = GitPart<'commitBox', 'setDraft' | 'commit'> & { giveBack(repo: string, text: string): Promise<void> };
 
 type Box = z.infer<typeof CommitBox>;
 type Message = { subject: string; description: string };
@@ -74,7 +74,7 @@ export function createCommitBox(git: GitServer): CommitBoxPart {
     const read = (args: string[], kind: 'meta' | 'log' | 'refs') => git.api.core.repos.read({ folder, args, kind, wait: 'background' });
     const [templatePath, last, contains, authors, log, hookPath] = await Promise.all([
       read(['config', '--path', '--get', 'commit.template'], 'meta'),
-      read(['log', '-1', '--format=%H%n%B', 'HEAD'], 'log'),
+      read(['log', '-1', '--format=%H %P%n%B', 'HEAD'], 'log'),
       read(['for-each-ref', '--count=1', '--contains=HEAD', '--format=%(refname)', 'refs/remotes'], 'refs'),
       read(['log', '-n', String(authorCommits), '--format=%aN <%aE>', 'HEAD'], 'log'),
       read(['log', '-n', String(recentCount), '-z', '--format=%B', 'HEAD'], 'log'),
@@ -91,11 +91,12 @@ export function createCommitBox(git: GitServer): CommitBoxPart {
       }
     }
     const lastText = textOf(last);
-    const sha = lastText?.split('\n', 1)[0]?.trim() ?? '';
+    const ids = lastText?.split('\n', 1)[0] ?? '';
+    const [sha = '', parent = ''] = ids.trim().split(' ');
     const hook = textOf(hookPath)?.trim() ?? '';
     return {
       template,
-      last: lastText === null || sha === '' ? null : { sha, ...splitMessage(lastText.slice(sha.length + 1)), pushed: (textOf(contains)?.trim() ?? '') !== '' },
+      last: lastText === null || sha === '' ? null : { sha, ...splitMessage(lastText.slice(ids.length + 1)), pushed: (textOf(contains)?.trim() ?? '') !== '', first: parent === '' },
       authors: authorList(textOf(authors) ?? ''),
       prepareHook: hook !== '' && fs.existsSync(path.resolve(folder, hook)),
       logMessages: (textOf(log) ?? '').split('\0').map((message) => message.trim()).filter((message) => message !== ''),
@@ -124,6 +125,10 @@ export function createCommitBox(git: GitServer): CommitBoxPart {
     );
   }
 
+  async function keepMessage(repo: string, message: string): Promise<void> {
+    await store().run('INSERT INTO ext_git_messages (common, message, used_at) VALUES (?, ?, ?) ON CONFLICT (common, message) DO UPDATE SET used_at = excluded.used_at', [await commonOf(repo), message, Date.now()]);
+  }
+
   async function mergeMessageFile(folder: string): Promise<string | null> {
     const meta = await git.state.meta(folder);
     return 'error' in meta ? null : messageFileOf(meta.gitDir);
@@ -137,6 +142,13 @@ export function createCommitBox(git: GitServer): CommitBoxPart {
   }
 
   return {
+    giveBack: async (repo, text) => {
+      const { subject, description } = splitMessage(text);
+      const [draft] = await store().all<Message>('SELECT subject, description FROM ext_git_drafts WHERE repo = ?', [repo]);
+      if (draft === undefined || `${draft.subject}${draft.description}`.trim() === '') await saveDraft(repo, subject, description, false);
+      await keepMessage(repo, joinMessage(subject, description));
+      git.api.changed('commitBox', repo);
+    },
     data: {
       commitBox: async (repo) => {
         await git.repos.ready();
@@ -175,12 +187,12 @@ export function createCommitBox(git: GitServer): CommitBoxPart {
           title: fixup !== null ? 'Fixup commit' : amend ? 'Amend' : 'Commit',
           steps: [fixup === null ? { args, input: `${message}\n` } : { args }],
           network: false,
-          expect: { head: expect.head },
+          expect,
         });
         if (result.operation.state === 'done') {
           if (fixup === null) {
             if (!merging) await store().run('DELETE FROM ext_git_drafts WHERE repo = ?', [repo]);
-            await store().run('INSERT INTO ext_git_messages (common, message, used_at) VALUES (?, ?, ?) ON CONFLICT (common, message) DO UPDATE SET used_at = excluded.used_at', [await commonOf(repo), message, Date.now()]);
+            await keepMessage(repo, message);
           }
           facts.delete(repo);
         }

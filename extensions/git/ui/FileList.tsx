@@ -4,6 +4,7 @@ import { compareTextLoose, linesOfHunks } from '@harness/extension-api';
 import type { BlobRef, ChangedFile, DiffSpec, FileDiff } from '../shared.ts';
 import type { GitUi, RegionProps } from './Page.tsx';
 import { registerCommand } from './commands.ts';
+import { keepIn } from './kept.ts';
 import { ImageDiff } from './ImageDiff.tsx';
 import { runDiffTool } from './commands/actions.tsx';
 import { LfsDownload, LfsMark } from './lfs/actions.tsx';
@@ -21,8 +22,8 @@ export type ListMode = 'list' | 'tree' | 'combined';
 const statusWords: Record<Changed['status'], string> = { A: 'Added', M: 'Changed', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed', U: 'Conflict', '?': 'Untracked', '!': 'Ignored' };
 const statusLooks: Record<Changed['status'], string> = { A: 'bg-green', M: 'bg-lane-4', D: 'bg-red', R: 'bg-lane-3', C: 'bg-lane-3', T: 'bg-lane-5', U: 'bg-red', '?': 'bg-green', '!': 'bg-line2' };
 
-export const baseName = (file: string): string => file.split('/').at(-1) ?? file;
-export const folderName = (file: string): string => file.split('/').slice(0, -1).join('/');
+export const baseName = (file: string): string => file.replace(/\/$/, '').split('/').at(-1) ?? file;
+export const folderName = (file: string): string => file.replace(/\/$/, '').split('/').slice(0, -1).join('/');
 
 export const imageFile = (file: string): boolean => /\.(png|jpe?g|gif|bmp|webp|tga|ico)$/i.test(file);
 
@@ -54,7 +55,7 @@ export function StatusMark({ status }: { status: Changed['status'] }) {
       </span>
     );
   return (
-    <span title={statusWords[status]} className={`inline-flex size-4 flex-none items-center justify-center rounded-[2px] font-mono text-[10px] font-bold text-on-grad ${statusLooks[status]}`}>
+    <span title={statusWords[status]} className={`inline-flex size-4 flex-none items-center justify-center rounded-[2px] font-mono text-2xs font-bold text-on-grad ${statusLooks[status]}`}>
       {status === '?' ? '+' : status}
     </span>
   );
@@ -78,6 +79,7 @@ export function useDiffOptions(api: GitUi, place: DiffPlace) {
     wrap: api.useSetting('diffWordWrap'),
     changeMarks: api.useSetting('diffChangeMarks'),
     fontSize: api.useSetting('diffFontSize'),
+    tabWidth: api.useSetting('diffTabWidth'),
     syntax: api.useSetting('syntaxColors'),
   };
   const setLayout = (layout: 'unified' | 'side-by-side'): void => api.setSetting('diffLayout', { ...layouts, [place === 'large' ? 'large' : place]: layout });
@@ -88,7 +90,7 @@ export type DiffOptions = ReturnType<typeof useDiffOptions>;
 
 function Toggle({ on, label, onChange, children }: { on: boolean; label: string; onChange(on: boolean): void; children: ReactNode }) {
   return (
-    <button type="button" aria-pressed={on} title={label} onClick={() => onChange(!on)} className={`h-6 rounded-[3px] border px-2 text-[11.5px] ${on ? 'border-line2 bg-active text-text' : 'border-transparent text-muted hover:bg-hover hover:text-text'}`}>
+    <button type="button" aria-pressed={on} title={label} onClick={() => onChange(!on)} className={`h-6 rounded-[3px] border px-2 text-sm ${on ? 'border-line2 bg-active text-text' : 'border-transparent text-muted hover:bg-hover hover:text-text'}`}>
       {children}
     </button>
   );
@@ -126,7 +128,7 @@ const contexts = [1, 3, 6, 12, 25] as const;
 export function DiffTitle({ path, note }: { path: string; note?: string | undefined }) {
   const folder = folderName(path);
   return (
-    <span data-testid="diff-title" title={path} className="flex min-w-0 items-center gap-1.5 text-[12.5px]">
+    <span data-testid="diff-title" title={path} className="flex min-w-0 items-center gap-1.5 text-base">
       <FileIcon path={path} />
       <span className="min-w-0 truncate font-semibold text-text">{baseName(path)}</span>
       {folder !== '' && <span className="min-w-0 shrink-[10] truncate text-faint">{folder}</span>}
@@ -138,21 +140,23 @@ export function DiffTitle({ path, note }: { path: string; note?: string | undefi
 export function DiffToolbar({ api, options, children }: { api: GitUi; options: DiffOptions; children?: ReactNode }) {
   const openContext = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     const rect = event.currentTarget.getBoundingClientRect();
-    api.openMenu({ label: 'Context lines', at: { x: rect.left, y: rect.bottom }, groups: [contexts.map((value) => ({ id: `context-${value}`, label: `${value} lines`, checked: options.context === value, run: () => api.setSetting('diffContext', value) }))] });
+    api.openMenu({ label: 'Context lines', at: { x: rect.left, y: rect.bottom }, groups: [contexts.map((value) => ({ id: `context-${value}`, label: value === 1 ? '1 line' : `${value} lines`, checked: options.context === value, run: () => api.setSetting('diffContext', value) }))] });
   };
+  const sides = options.layout === 'side-by-side';
   return (
     <div role="toolbar" aria-label="Diff options" className="@container flex min-h-8 min-w-0 flex-none flex-wrap items-center gap-0.5 border-b border-line px-1.5">
       <IconButton icon="up" label="Previous change (Ctrl+Up)" onClick={(event) => stepFrom(event.currentTarget, -1)} />
       <IconButton icon="down" label="Next change (Ctrl+Down)" onClick={(event) => stepFrom(event.currentTarget, 1)} />
-      <div className="flex min-w-0 flex-1 basis-0 items-center justify-center px-2 @max-[280px]:invisible @max-[280px]:px-0">{children}</div>
+      <div className={`flex min-w-0 flex-1 basis-0 items-center justify-center px-2 ${children == null || children === false ? '' : '@max-[460px]:order-first @max-[460px]:h-7 @max-[460px]:basis-full @max-[460px]:justify-start @max-[460px]:px-1'}`}>{children}</div>
+      {children != null && children !== false && <span className="hidden flex-1 @max-[460px]:block" />}
       <IconButton icon="ignore-space" label="Ignore white space" on={options.ignoreWhitespace} onClick={() => api.setSetting('diffIgnoreWhitespace', !options.ignoreWhitespace)} />
       <IconButton icon="show-space" label="Show white space" on={options.showWhitespace} onClick={() => api.setSetting('diffShowWhitespace', !options.showWhitespace)} />
-      <IconButton icon="wrap" label="Wrap lines" on={options.wrap} onClick={() => api.setSetting('diffWordWrap', !options.wrap)} />
+      <IconButton icon="wrap" label={sides ? 'Wrap lines: always on with two sides' : 'Wrap lines'} on={options.wrap || sides} disabled={sides} onClick={() => api.setSetting('diffWordWrap', !options.wrap)} />
       <IconButton icon="context" label={`Context lines: ${options.context}`} disabled={options.entire} onClick={openContext}>
-        <span className="font-mono text-[10.5px]">{options.context}</span>
+        <span className="font-mono text-xs">{options.context}</span>
       </IconButton>
       <IconButton icon="entire" label="Show the entire file" on={options.entire} onClick={() => api.setSetting('diffEntireFile', !options.entire)} />
-      <IconButton icon="side-by-side" label="Side by side" on={options.layout === 'side-by-side'} onClick={() => options.setLayout(options.layout === 'side-by-side' ? 'unified' : 'side-by-side')} />
+      <IconButton icon="side-by-side" label="Side by side" on={sides} onClick={() => options.setLayout(sides ? 'unified' : 'side-by-side')} />
     </div>
   );
 }
@@ -217,7 +221,7 @@ function lfsLine(diff: LoadedDiff): string {
   return `Git LFS · ${blobsOf(diff)} · ${ids}${missing ? ' · Not downloaded' : ''}`;
 }
 
-export type LineMenu = (line: number | null, at: { x: number; y: number }, extra?: MenuEntry[][]) => void;
+export type LineMenu = (line: number | null, at: { x: number; y: number }, extra?: MenuEntry[][], pressed?: DiffLine) => void;
 
 const diffHosts = new Map<HTMLElement, DiffControls>();
 
@@ -246,7 +250,15 @@ export function useDiffKeys(): void {
   }, []);
 }
 
-export const diffFileOf = (file: Changed, diff: LoadedDiff): DiffFile => ({ path: file.path, ...(file.oldPath === null ? {} : { oldPath: file.oldPath }), hunks: diff.hunks, binary: false, ...(diff.language === null ? {} : { language: diff.language }) });
+const diffFiles = new WeakMap<LoadedDiff, DiffFile>();
+
+export function diffFileOf(file: Changed, diff: LoadedDiff): DiffFile {
+  const known = diffFiles.get(diff);
+  if (known !== undefined && known.path === file.path && (known.oldPath ?? null) === file.oldPath) return known;
+  const made: DiffFile = { path: file.path, ...(file.oldPath === null ? {} : { oldPath: file.oldPath }), hunks: diff.hunks, binary: false, ...(diff.language === null ? {} : { language: diff.language }) };
+  diffFiles.set(diff, made);
+  return made;
+}
 
 export const lineText = (lines: readonly DiffLine[]): string => lines.map((line) => line.text.replace(/\r$/, '')).join('\n');
 
@@ -258,7 +270,12 @@ function copyLines(api: GitUi, line: DiffLine, chosen: readonly DiffLine[]): Men
 
 const stamped = (blob: Blob | null, stamp: string): Blob | null => (blob === null ? null : { ...blob, url: `${blob.url}&stamp=${encodeURIComponent(stamp)}` });
 
-export type LineActions = Pick<DiffViewProps, 'selection' | 'hunkActions'>;
+export type LineActions = Pick<DiffViewProps, 'selection' | 'hunkActions' | 'hunkHead' | 'oneNumber'>;
+
+function modeText([old, now]: readonly [string, string]): string {
+  const kind = now === '120000' ? 'a symbolic link' : old === '120000' ? 'a normal file' : now === '100755' ? 'executable' : old === '100755' ? 'not executable' : null;
+  return kind === null ? `${old} → ${now}` : `The file is ${kind} now (${old} → ${now}).`;
+}
 
 export function DiffBody({ api, file, diff, options, lineMenu, actions, source }: { api: GitUi; file: Changed; diff: LoadedDiff; options: DiffOptions; lineMenu?: LineMenu; actions?: LineActions; source?: { repo: string; spec: Spec } }) {
   const host = useRef<HTMLDivElement>(null);
@@ -272,13 +289,13 @@ export function DiffBody({ api, file, diff, options, lineMenu, actions, source }
   const chosenLines = useMemo(() => (picked === undefined || picked.size === 0 ? [] : linesOfHunks(diff.hunks).filter((_, index) => picked.has(index))), [diff, picked]);
   const notes = (
     <>
-      {diff.mode !== null && <p className="px-3 py-1 font-mono text-[11.5px] text-muted">{`${diff.mode[0]} → ${diff.mode[1]}`}</p>}
-      {diff.cut && <p className="px-3 py-1 text-[12px] text-red">The diff is cut. It shows the first 4 MiB.</p>}
+      {diff.mode !== null && <p className="px-3 py-1 text-sm text-muted">{modeText(diff.mode)}</p>}
+      {diff.cut && <p className="px-3 py-1 text-sm text-red">The diff is cut. It shows the first 4 MiB.</p>}
     </>
   );
   if (diff.kind === 'image') return <ImageDiff api={api} path={file.path} old={stamped(diff.old, diff.stamp)} now={stamped(diff.new, diff.stamp)} />;
-  if (diff.kind === 'binary') return <p data-testid="binary-row" className="px-3 py-2 font-mono text-[12px] text-muted">{`Binary file · ${blobsOf(diff)}`}</p>;
-  if (diff.kind === 'lfs') return <p data-testid="lfs-row" className="px-3 py-2 font-mono text-[12px] text-muted">{lfsLine(diff)}{source !== undefined && <LfsDownload api={api} repo={source.repo} spec={source.spec} path={file.path} diff={diff} />}</p>;
+  if (diff.kind === 'binary') return <p data-testid="binary-row" className="px-3 py-2 font-mono text-sm text-muted">{`Binary file · ${blobsOf(diff)}`}</p>;
+  if (diff.kind === 'lfs') return <p data-testid="lfs-row" className="px-3 py-2 font-mono text-sm text-muted">{lfsLine(diff)}{source !== undefined && <LfsDownload api={api} repo={source.repo} spec={source.spec} path={file.path} diff={diff} />}</p>;
   if (diff.kind === 'submodule') {
     const commits = diff.hunks.flatMap((hunk) => hunk.lines).map((line) => /^([+-])Subproject commit ([0-9a-f]+)/.exec(line));
     const old = commits.find((match) => match?.[1] === '-')?.[2]?.slice(0, 7) ?? '—';
@@ -286,7 +303,7 @@ export function DiffBody({ api, file, diff, options, lineMenu, actions, source }
     const ids = [commits.find((match) => match?.[1] === '-')?.[2] ?? '', commits.find((match) => match?.[1] === '+')?.[2] ?? ''];
     return (
       <>
-        <p className="px-3 py-2 font-mono text-[12px] text-muted">{`Submodule · ${old} → ${now}`}</p>
+        <p className="px-3 py-2 font-mono text-sm text-muted">{`Submodule · ${old} → ${now}`}</p>
         {source !== undefined && <SubmoduleCommits api={api} repo={source.repo} path={file.path} from={ids[0] ?? ''} to={ids[1] ?? ''} />}
       </>
     );
@@ -295,7 +312,7 @@ export function DiffBody({ api, file, diff, options, lineMenu, actions, source }
     return (
       <>
         {notes}
-        <p className="px-3 py-2 text-[12px] text-muted">{options.ignoreWhitespace && file.status === 'M' && diff.mode === null ? 'Only white space changed. "Ignore white space" is on.' : file.oldPath !== null ? 'Renamed with no change of the text' : diff.mode !== null ? 'Only the file mode changed' : file.status === '?' || file.status === 'A' ? 'The file is empty' : 'No change of the text'}</p>
+        <p className="px-3 py-2 text-sm text-muted">{options.ignoreWhitespace && file.status === 'M' && diff.mode === null ? 'Only white space changed. "Ignore white space" is on.' : file.oldPath !== null ? 'Renamed with no change of the text' : diff.mode !== null ? 'Only the file mode changed' : file.status === '?' || file.status === 'A' ? 'The file is empty' : 'No change of the text'}</p>
       </>
     );
   }
@@ -306,23 +323,62 @@ export function DiffBody({ api, file, diff, options, lineMenu, actions, source }
         controls={controls}
         file={diffFileOf(file, diff)}
         layout={options.layout}
-        wrap={options.wrap}
+        wrap={options.wrap || options.layout === 'side-by-side'}
         showWhitespace={options.showWhitespace}
         changeMarks={options.changeMarks}
         syntax={options.syntax}
         fontSize={options.fontSize}
-        {...(lineMenu === undefined ? {} : { onLineMenu: (line, at) => lineMenu(line.now ?? line.old, at, [[copyLines(api, line, chosenLines)]]) })}
+        tabWidth={options.tabWidth}
+        {...(lineMenu === undefined ? {} : { onLineMenu: (line, at) => lineMenu(line.now ?? line.old, at, [[copyLines(api, line, chosenLines)]], line) })}
         {...actions}
       />
     </div>
   );
 }
 
-export function FileDiffView({ api, repo, spec, file, options, version, lineMenu }: { api: GitUi; repo: string; spec: Spec; file: Changed; options: DiffOptions; version?: number | string; lineMenu?: LineMenu }) {
-  const { diff, error } = useFileDiff(api, repo, spec, file, options, version);
-  if (error !== null) return <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{error}</p>;
-  if (diff === null) return <api.Wait text="Loading the diff…" className="px-3 py-2" />;
-  return <DiffBody api={api} file={file} diff={diff} options={options} {...(lineMenu === undefined ? {} : { lineMenu })} source={{ repo, spec }} />;
+type FileDiffProps = { api: GitUi; repo: string; spec: Spec; file: Changed; options: DiffOptions; version?: number | string; lineMenu?: LineMenu };
+
+const fileDiff = ({ api, repo, spec, file, options, lineMenu }: FileDiffProps, { diff, error }: DiffState): ReactNode =>
+  error !== null ? (
+    <p role="alert" className="px-3 py-2 text-base text-red">{error}</p>
+  ) : diff === null ? (
+    <api.Wait text="Loading the diff…" className="px-3 py-2" />
+  ) : (
+    <DiffBody api={api} file={file} diff={diff} options={options} {...(lineMenu === undefined ? {} : { lineMenu })} source={{ repo, spec }} />
+  );
+
+export function FileDiffView(props: FileDiffProps) {
+  return fileDiff(props, useFileDiff(props.api, props.repo, props.spec, props.file, props.options, props.version));
+}
+
+export function FileDiffPane(props: FileDiffProps) {
+  const state = useFileDiff(props.api, props.repo, props.spec, props.file, props.options, props.version);
+  return (
+    <HeldScroll repo={props.repo} name={props.file.path} waits={state.diff === null && state.error === null}>
+      {fileDiff(props, state)}
+    </HeldScroll>
+  );
+}
+
+const heldMs = 250;
+
+export function HeldScroll({ repo, name, waits, children }: { repo: string; name: string; waits: boolean; children: ReactNode }) {
+  const last = useRef<{ repo: string; shown: ReactNode } | null>(null);
+  const [late, setLate] = useState<string | null>(null);
+  useEffect(() => {
+    setLate(null);
+    if (!waits) return;
+    const timer = setTimeout(() => setLate(name), heldMs);
+    return () => clearTimeout(timer);
+  }, [name, waits]);
+  if (waits && late !== name && last.current?.repo === repo) return last.current.shown;
+  const shown = (
+    <div key={name} className="min-h-0 flex-1 overflow-auto">
+      {children}
+    </div>
+  );
+  last.current = { repo, shown };
+  return shown;
 }
 
 export function useHeights() {
@@ -547,7 +603,7 @@ const CombinedRow = memo(function CombinedRow({ api, file, open, selected, diff,
         draggable={drag !== undefined}
         onDragStart={dragStart(drag, file)}
         aria-expanded={open}
-        className={`sticky top-0 z-[1] flex h-[26px] cursor-default items-center gap-2 px-2 text-[12.5px] ${selected ? 'bg-active' : 'bg-raised hover:bg-hover'}`}
+        className={`sticky top-0 z-[1] flex h-[26px] cursor-default items-center gap-2 px-2 text-base shadow-[0_-1px_0_var(--raised)] ${selected ? 'bg-active' : 'bg-raised hover:bg-hover'}`}
       >
         <Chevron open={open} />
         <StatusMark status={file.status} />
@@ -555,15 +611,18 @@ const CombinedRow = memo(function CombinedRow({ api, file, open, selected, diff,
         <FileName file={file} full />
         {badge}
         <LfsMark repo={diff.repo} path={file.path} />
-        {loaded !== null && loaded.kind === 'text' && loaded.added + loaded.removed > 0 && <span className="flex-none font-mono text-[11px] text-faint">{`+${loaded.added} −${loaded.removed}`}</span>}
+        {loaded !== null && loaded.kind === 'text' && loaded.added + loaded.removed > 0 && <span className="flex-none font-mono text-xs text-faint">{`+${loaded.added} −${loaded.removed}`}</span>}
       </div>
-      {open && (state.error !== null ? <p role="alert" className="px-3 py-2 text-[12.5px] text-red">{state.error}</p> : loaded === null ? <api.Wait text="Loading the diff…" className="px-3 py-2" /> : diff.body !== undefined ? diff.body(file, loaded) : <DiffBody api={api} file={file} diff={loaded} options={diff.options} {...(lineMenu === undefined ? {} : { lineMenu })} source={{ repo: diff.repo, spec: diff.spec }} />)}
+      {open && (state.error !== null ? <p role="alert" className="px-3 py-2 text-base text-red">{state.error}</p> : loaded === null ? <api.Wait text="Loading the diff…" className="px-3 py-2" /> : diff.body !== undefined ? diff.body(file, loaded) : <DiffBody api={api} file={file} diff={loaded} options={diff.options} {...(lineMenu === undefined ? {} : { lineMenu })} source={{ repo: diff.repo, spec: diff.spec }} />)}
     </div>
   );
 });
 
+const closedKept = new Map<string, ReadonlySet<string>>();
+
 export function FileList({ api, label, files, mode, selected, onSelect, chosen, onChoose, onMenu, onFolderMenu, onOpen, onActivate, drag, badge, diff, onSpace, repo = diff?.repo, head, startOpen = true, allOpen = null, empty = 'No changed files', more = 0, className = '', testId }: ListProps) {
-  const [closedFolders, setClosedFolders] = useState<ReadonlySet<string>>(new Set());
+  const closedId = onChoose === undefined || repo === undefined ? null : `${repo}\0${label}`;
+  const [closedFolders, setClosedFolders] = useState<ReadonlySet<string>>(() => (closedId === null ? undefined : closedKept.get(closedId)) ?? new Set());
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [big, setBig] = useState<ReadonlySet<string>>(new Set());
   const box = useRef<HTMLDivElement>(null);
@@ -572,8 +631,13 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
   const rows: TreeRow[] = useMemo(() => (mode === 'tree' ? treeRows(files, closedFolders) : files.map((file) => ({ kind: 'file' as const, file, depth: 0 }))), [files, mode, closedFolders]);
   const isOpen = (file: Changed): boolean => toggled.get(file.path) ?? (allOpen ?? (startOpen && !unityFile.test(file.path) && !big.has(file.path) && file.status !== '!'));
   const at = rows.findIndex((row) => row.kind === 'file' && row.file.path === selected);
-  const [cursor, setCursor] = useState<number | null>(null);
-  const focused = cursor !== null && rows[cursor]?.kind === 'folder' ? cursor : at !== -1 ? at : cursor;
+  const [cursor, setCursor] = useState<{ index: number; folder: string | null } | null>(null);
+  const point = (index: number): void => {
+    const row = rows[index];
+    setCursor({ index, folder: row?.kind === 'folder' ? row.path : null });
+  };
+  const folderAt = cursor === null || cursor.folder === null ? -1 : rows.findIndex((row) => row.kind === 'folder' && row.path === cursor.folder);
+  const focused = folderAt !== -1 ? folderAt : at !== -1 ? at : cursor === null || rows.length === 0 ? null : Math.min(cursor.index, rows.length - 1);
   const selectedFile = files.find((file) => file.path === selected) ?? null;
   useEffect(() => {
     const inList = (): boolean => box.current?.contains(document.activeElement) === true && document.activeElement?.closest('input, textarea') == null;
@@ -587,18 +651,18 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
       for (const off of offs) off();
     };
   }, [selectedFile, onOpen, onSpace, diff?.repo, diff?.spec, top]);
-  const toggleFolder = (folder: string, open?: boolean): void =>
-    setClosedFolders((current) => {
-      const next = new Set(current);
-      if (open ?? next.has(folder)) next.delete(folder);
-      else next.add(folder);
-      return next;
-    });
+  const toggleFolder = (folder: string, open?: boolean): void => {
+    const next = new Set(closedFolders);
+    if (open ?? next.has(folder)) next.delete(folder);
+    else next.add(folder);
+    if (closedId !== null) keepIn(closedKept, closedId, next);
+    setClosedFolders(next);
+  };
   const anchor = useRef<string | null>(null);
   const pick = (index: number, keys: Keys = plainKeys): void => {
     const row = rows[index];
     if (row === undefined) return;
-    setCursor(index);
+    point(index);
     if (row.kind !== 'file') {
       const first = files.find((file) => file.path.startsWith(`${row.path}/`));
       if (onChoose === undefined || first === undefined) return;
@@ -621,7 +685,7 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
     onChoose([...next], row.file);
   };
   const pickFolder = (index: number, folder: string, keys: Keys): void => {
-    setCursor(index);
+    point(index);
     const inside = files.filter((file) => file.path.startsWith(`${folder}/`));
     const first = inside[0];
     if (onChoose === undefined || first === undefined) return;
@@ -649,8 +713,12 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
       );
     } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && row !== undefined) {
       event.preventDefault();
-      if (row.kind === 'folder') toggleFolder(row.path, event.key === 'ArrowRight');
-      else if (mode === 'combined') setToggled((current) => new Map(current).set(row.file.path, event.key === 'ArrowRight'));
+      const right = event.key === 'ArrowRight';
+      const here = focused ?? 0;
+      if (mode === 'combined' && row.kind === 'file') setToggled((current) => new Map(current).set(row.file.path, right));
+      else if (row.kind === 'folder' && closedFolders.has(row.path) === right) toggleFolder(row.path, right);
+      else if (right && row.kind === 'folder') pick(here + 1);
+      else if (!right && row.depth > 0) pick(rows.findLastIndex((item, index) => index < here && item.kind === 'folder' && item.depth < row.depth));
     } else if ((event.key === 'Enter' || event.key === ' ') && row !== undefined && !event.ctrlKey) {
       event.preventDefault();
       if (row.kind === 'folder') toggleFolder(row.path);
@@ -676,7 +744,7 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
           aria-label={row.path}
           aria-expanded={open}
           {...(onChoose === undefined ? {} : { 'aria-selected': whole })}
-          onClick={(event) => (onChoose === undefined ? (setCursor(index), toggleFolder(row.path)) : pickFolder(index, row.path, keysOf(event)))}
+          onClick={(event) => (onChoose === undefined ? (point(index), toggleFolder(row.path)) : pickFolder(index, row.path, keysOf(event)))}
           onDoubleClick={() => onChoose !== undefined && toggleFolder(row.path)}
           onContextMenu={(event) => {
             if (onFolderMenu === undefined) return;
@@ -686,13 +754,13 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
             onFolderMenu(row.path, inside, { x: event.clientX, y: event.clientY });
           }}
           style={{ paddingLeft: 8 + row.depth * 14 }}
-          className={`flex h-6 cursor-default items-center gap-1.5 pr-2 text-[12.5px] ${whole ? 'edge text-text' : `text-muted ${focused === index ? 'bg-hover' : 'hover:bg-hover'}`}`}
+          className={`flex h-6 cursor-default items-center gap-1.5 border border-transparent pr-2 text-base ${whole ? 'edge text-text' : `text-muted ${focused === index ? 'bg-hover' : 'hover:bg-hover'}`}`}
         >
           <span
             onClick={(event) => {
               if (onChoose === undefined) return;
               event.stopPropagation();
-              setCursor(index);
+              point(index);
               toggleFolder(row.path);
             }}
             className="flex flex-none"
@@ -738,7 +806,7 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
         draggable={drag !== undefined}
         onDragStart={dragStart(drag, row.file)}
         style={{ paddingLeft: 8 + row.depth * 14 + (mode === 'tree' ? 18 : 0) }}
-        className={`flex h-6 cursor-default items-center gap-2 pr-2 text-[12.5px] ${on ? 'edge' : 'hover:bg-hover'} ${row.file.status === '!' ? 'opacity-60' : ''}`}
+        className={`flex h-6 cursor-default items-center gap-2 border border-transparent pr-2 text-base ${on ? 'edge' : 'hover:bg-hover'} ${row.file.status === '!' ? 'opacity-60' : ''}`}
       >
         <StatusMark status={row.file.status} />
         <FileIcon path={row.file.path} />
@@ -751,7 +819,7 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
   return (
     <div ref={box} className={`flex min-h-0 flex-col ${className}`}>
       {files.length === 0 && head === undefined ? (
-        <p className="px-3 py-2 text-[12.5px] text-faint">{empty}</p>
+        <p className="px-3 py-2 text-base text-faint">{empty}</p>
       ) : (
         <VirtualList
           label={label}
@@ -766,7 +834,7 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
             return isOpen(row.file) ? 220 : 27;
           }}
           render={render}
-          {...(head === undefined ? {} : { head: files.length === 0 ? <>{head}<p className="px-3 py-2 text-[12.5px] text-faint">{empty}</p></> : head })}
+          {...(head === undefined ? {} : { head: files.length === 0 ? <>{head}<p className="px-3 py-2 text-base text-faint">{empty}</p></> : head })}
           onKeyDown={keys}
           spaceFile={onSpace !== undefined && selectedFile !== null}
           scrollTo={focused}
@@ -774,7 +842,7 @@ export function FileList({ api, label, files, mode, selected, onSelect, chosen, 
           {...(testId === undefined ? {} : { testId })}
         />
       )}
-      {more > 0 && <p className="flex-none border-t border-line px-3 py-1 text-[12px] text-faint">{`and ${more.toLocaleString('en-US')} more`}</p>}
+      {more > 0 && <p className="flex-none border-t border-line px-3 py-1 text-sm text-faint">{`and ${more.toLocaleString('en-US')} more`}</p>}
     </div>
   );
 }
@@ -792,7 +860,7 @@ export function ModeSwitch({ api }: { api: GitUi }) {
   );
 }
 
-export function FilterBox({ value, onChange, label = 'Filter the files', inputRef, className = 'field h-6 min-w-0 flex-1 px-2 text-[12px]' }: { value: string; onChange(value: string): void; label?: string; inputRef?: { current: HTMLInputElement | null }; className?: string }) {
+export function FilterBox({ value, onChange, label = 'Filter the files', inputRef, className = 'field h-6 min-w-0 flex-1 px-2 text-sm' }: { value: string; onChange(value: string): void; label?: string; inputRef?: { current: HTMLInputElement | null }; className?: string }) {
   return (
     <input
       ref={inputRef}

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { MenuEntry } from '@harness/extension-api';
 import type { ChatQuestion, ChatToolCall, ChatTurn } from '@harness/protocol/chat';
 import { ChatContext } from './context.ts';
 import { Turn } from './Turn.tsx';
@@ -38,8 +39,9 @@ const finished: ChatTurn = {
 };
 
 const workLine = (): HTMLElement => screen.getByRole('button', { name: /^Worked/ });
+const facts = (index = 0): Array<string | null> => [...(screen.getAllByTestId('turn-footer')[index]?.querySelectorAll('.fact-row > span') ?? [])].map((fact) => fact.textContent);
 
-test('a finished Turn shows its Work line folded, the reply in full as Markdown, and the footer with the model, the finish time, the tokens, Copy, and a place for Fork', () => {
+test('a finished Turn shows its Work line folded, the reply in full as Markdown, and the footer with the finish time, the model, the tokens, Copy, and a place for Fork', () => {
   const writeText = vi.fn(async () => {});
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   render(<Turn turn={finished} live={false} />);
@@ -49,7 +51,7 @@ test('a finished Turn shows its Work line folded, the reply in full as Markdown,
   expect(screen.getByRole('heading', { name: 'The slow test' }).tagName).toBe('H2');
   expect(screen.getByText('clock').tagName).toBe('CODE');
   const footer = screen.getByTestId('turn-footer');
-  expect(footer.textContent).toContain('Opus 5.5 · done 2 Oct 12:49 · 48.2k tokens');
+  expect(facts()).toEqual(['2 Oct 12:49', 'Opus 5.5', '48.2k tokens']);
   expect(within(footer).getByTestId('fork-place')).toBeDefined();
 
   fireEvent.click(within(footer).getByRole('button', { name: 'Copy' }));
@@ -60,7 +62,7 @@ test('a finished Turn shows its Work line folded, the reply in full as Markdown,
 
 test('the footer shows the effort after the model when the transcript records it, and a hover on the model shows the full model ID and fast mode', () => {
   render(<Turn turn={{ ...finished, effort: 'high' }} live={false} />);
-  expect(screen.getByTestId('turn-footer').textContent).toContain('Opus 5.5 · high · done 2 Oct 12:49 · 48.2k tokens');
+  expect(facts()).toEqual(['2 Oct 12:49', 'Opus 5.5', 'high', '48.2k tokens']);
   expect(screen.getByTestId('reply-model').title).toBe('claude-opus-5-5');
   cleanup();
 
@@ -70,7 +72,6 @@ test('the footer shows the effort after the model when the transcript records it
 
   render(<Turn turn={finished} live={false} />);
   expect(screen.queryByTestId('reply-effort')).toBeNull();
-  expect(screen.getByTestId('turn-footer').textContent).toContain('Opus 5.5 · done 2 Oct 12:49');
 });
 
 test('the reply time in the footer is the 24-hour time for today, with the month and day for another day, and the full date with seconds on hover', () => {
@@ -83,19 +84,29 @@ test('the reply time in the footer is the 24-hour time for today, with the month
   expect(today?.textContent).toBe('12:49');
   expect(today?.getAttribute('title')).toBe('Fri 2 Oct 2026 12:49:56');
   expect(before?.textContent).toBe('30 Sep 23:01');
-  expect(screen.getAllByTestId('turn-footer')[0]?.textContent).toContain('Opus 5.5 · done 12:49 · 48.2k tokens');
+  expect(facts()).toEqual(['12:49', 'Opus 5.5', '48.2k tokens']);
   vi.useRealTimers();
 });
 
-test('the Work line shows Worked with the time and the chips: the tool calls, the Subagents, the thinking count and time, the tokens, and the errors in red', () => {
+test('the Work line shows Worked with the time and the facts, the most important first: the errors in red, the tokens, the kinds of tool calls, the Subagents, and the thinking time', () => {
   render(<Turn turn={finished} live={false} />);
 
   const chips = within(workLine())
     .getAllByTestId('work-chip')
     .map((chip) => chip.textContent);
   expect(workLine().textContent).toContain('Worked 9m 57s');
-  expect(chips).toEqual(['2 tool calls', '1 subagent', 'thought 2× · 6s', '48.2k tokens', '1 error']);
+  expect(chips).toEqual(['1 error', '48.2k tokens', '1 command', '1 search', '1 subagent', 'thought 6s']);
   expect(within(workLine()).getByText('1 error').className).toContain('text-red');
+});
+
+test('the Work line counts the calls of a kind that it does not know as other calls, and as tool calls when it knows none', () => {
+  const chips = (names: string[]): Array<string | null> => {
+    cleanup();
+    render(<Turn turn={{ ...finished, work: names.map((name, index) => tool(`t${index}`, name)), counts: { tools: names.length, subagents: 0, thinking: 0, thinkingMs: 0, errors: 0 }, outputTokens: null }} live={false} />);
+    return screen.getAllByTestId('work-chip').map((chip) => chip.textContent);
+  };
+  expect(chips(['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill'])).toEqual(['2 commands', '1 read', '2 edits', '2 searches', '1 other call']);
+  expect(chips(['Skill', 'mcp__demo__run'])).toEqual(['2 tool calls']);
 });
 
 test('a click opens the Work line: the thinking lines, the text between tool calls with an orange edge, and the tool calls with the errors in red', () => {
@@ -110,7 +121,7 @@ test('a click opens the Work line: the thinking lines, the text between tool cal
   expect(within(body).getByTestId('note').className).toContain('note-edge');
   expect(within(body).getByText('test').tagName).toBe('STRONG');
   expect(within(body).getAllByTestId('tool-call').map((call) => call.textContent)).toEqual(['Grep', 'Bash', 'Agent']);
-  expect(within(body).getByText('Bash').closest('button')?.className).toContain('text-red');
+  expect(within(body).getByText('Bash').className).toContain('text-red');
 });
 
 test('a thinking line opens its text on a click when the transcript has it, and else it has nothing to open', () => {
@@ -146,6 +157,13 @@ test('a Turn that you stopped or that an API error ended has Copy for the text t
   for (const footer of screen.getAllByTestId('turn-footer')) fireEvent.click(within(footer).getByRole('button', { name: 'Copy' }));
   expect(writeText.mock.calls).toEqual([['Half a reply.'], ['Cut off.']]);
   vi.unstubAllGlobals();
+});
+
+test('the line that says you interrupted Claude stands after the text that Claude wrote before it', () => {
+  render(<Turn turn={{ ...finished, end: 'interrupt', reply: 'Half a reply.', work: [{ kind: 'interrupt', id: 'i1', time: '2026-10-02T12:49:00.000Z' }] }} live={false} />);
+
+  expect(screen.queryByTestId('work-body')).toBeNull();
+  expect(screen.getByTestId('reply').compareDocumentPosition(screen.getByTestId('interrupt')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 const inView = (view: 'normal' | 'thinking' | 'verbose', node: ReactNode) => (
@@ -190,8 +208,8 @@ test('the running Turn of a Harness Session shows Working with its counts, and n
   render(inView('thinking', <Turn turn={running} live overlay={{ startedAt: Date.parse('2026-10-02T12:40:00.000Z'), outputTokens: 48200, now: 'Bash(npm run build)', reply: 'The build **runs**.', toolSeconds: 41, waiting: null, activity: { text: 'Build the made-up app', since: Date.parse('2026-10-02T12:41:00.000Z') } }} />));
 
   const line = screen.getByRole('button', { name: /^Working/ });
-  expect(within(line).getAllByTestId('work-chip').map((chip) => chip.textContent)).toEqual(['1 tool call']);
-  expect(line.textContent).toBe('Working1 tool call');
+  expect(within(line).getAllByTestId('work-chip').map((chip) => chip.textContent)).toEqual(['1 command']);
+  expect(line.textContent).toBe('Working1 command');
   expect(screen.queryByText('Build the made-up app')).toBeNull();
   expect(screen.getAllByTestId('tool-call')[0]?.textContent).toContain('running · 41s');
   expect(screen.getByText('runs').tagName).toBe('STRONG');
@@ -239,6 +257,14 @@ test('while a Turn runs with its Work line folded, the newest note stays under i
   render(inView('normal', <Turn turn={{ ...running, work: running.work.slice(0, 3), end: 'reply', reply: 'All done.' }} live={false} />));
   expect(screen.getByTestId('reply').textContent).toBe('All done.');
   expect(screen.queryByText('Now I run the tests.')).toBeNull();
+});
+
+test('while Claude waits for you, the open call says that it waits, not that it runs', () => {
+  const live = { startedAt: Date.now(), outputTokens: 10, now: null, toolSeconds: null, waiting: { kind: 'permission' as const, text: 'npm test' }, activity: null, reply: '' };
+  render(inView('normal', <Turn turn={{ ...finished, end: null, reply: '', finished: null, work: [tool('t1', 'Bash')] }} live overlay={live} />));
+  fireEvent.click(screen.getByRole('button', { name: /^Waiting for you/ }));
+  expect(screen.getByTestId('tool-call').textContent).toContain('waiting');
+  expect(screen.getByTestId('tool-call').textContent).not.toContain('running');
 });
 
 test('a text for you stays under the folded Work line of a finished or a running Turn, in the order of the Turn, and shows only inside an open Work line', () => {
@@ -293,6 +319,17 @@ test('a question of Claude stays under the folded Work line in the Normal view, 
   expect(within(body).getAllByTestId('tool-call').map((call) => call.textContent)).toEqual(['Read20 lines']);
 });
 
+test('a question that waits on its docked card has no box in the chat, and an answered question and a wait of another program keep theirs', () => {
+  const question = (id: string, state: ChatQuestion['state']): ChatQuestion => ({ kind: 'question', id, time: null, state, note: null, questions: [{ header: 'Library', question: `Which library? (${id})`, multiSelect: false, options: [{ label: 'dayjs', description: '' }], answer: state === 'answered' ? { picked: ['dayjs'], text: null, note: null } : null }] });
+  const running = { ...finished, work: [question('q1', 'answered'), question('q2', 'waits')], end: null, reply: '', model: null, finished: null };
+  const live = { startedAt: Date.now(), outputTokens: 10, now: null, reply: '', toolSeconds: null, activity: null };
+  const boxes = (): Array<string | undefined> => screen.queryAllByTestId('question').map((item) => item.dataset.find);
+  const { rerender } = render(<Turn turn={running} live overlay={{ ...live, waiting: { kind: 'question', text: 'Which library?' } }} />);
+  expect(boxes()).toEqual(['q1']);
+  rerender(<Turn turn={running} live overlay={null} />);
+  expect(boxes()).toEqual(['q1', 'q2']);
+});
+
 test('a Turn that waits on a card shows Waiting for you in its Work line header and no waiting row in its body', () => {
   const running = { ...finished, work: [tool('t1', 'Bash')], end: null, reply: '', model: null, finished: null };
   render(<Turn turn={running} live overlay={{ startedAt: Date.now(), outputTokens: 10, now: 'Bash(git push)', reply: '', toolSeconds: null, waiting: { kind: 'permission', text: 'git push' }, activity: { text: 'Run git push', since: Date.now() } }} />);
@@ -318,11 +355,58 @@ test('a Turn that changed files shows the files chip, which opens its Turn diff,
   cleanup();
 
   render(
+    <ChatContext.Provider value={{ ...actions, turnDiff, turnEnds: [{ id: 'diff-review.counts', extension: 'diff-review', component: End }] }}>
+      <Turn turn={{ ...changed, id: 'turn-q1', diff: 'p1' }} live={false} />
+    </ChatContext.Provider>,
+  );
+  fireEvent.click(screen.getByTestId('files-chip'));
+  expect(turnDiff).toHaveBeenLastCalledWith('p1');
+  expect(screen.getByTestId('end-item').textContent).toBe('p1:3');
+  cleanup();
+
+  render(
     <ChatContext.Provider value={actions}>
       <Turn turn={changed} live={false} />
     </ChatContext.Provider>,
   );
   expect(screen.queryByTestId('files-chip')).toBeNull();
+});
+
+test('a right-click on a reply offers its actions, one on a text of the Work line or on code copies that part, and one on a link or on selected text keeps the menu of the window', () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const openMenu = vi.fn();
+  const fork = vi.fn();
+  const turn: ChatTurn = { ...finished, endLine: 'e1', reply: 'See [the docs](https://example.com/docs).\n\n```ts\nconst a = 1;\nconst b = 2;\n```' };
+  render(
+    <ChatContext.Provider value={{ output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'thinking', page: () => {}, sessionId: 's-menu', openMenu, fork, toPrompt: () => {} }}>
+      <Turn turn={turn} live={false} />
+    </ChatContext.Provider>,
+  );
+  const last = (): MenuEntry[] => openMenu.mock.lastCall?.[2].flat() ?? [];
+
+  fireEvent.contextMenu(screen.getByRole('link', { name: 'the docs' }));
+  expect(openMenu).not.toHaveBeenCalled();
+  document.getSelection()?.selectAllChildren(screen.getByTestId('reply'));
+  fireEvent.contextMenu(screen.getByTestId('reply'));
+  expect(openMenu).not.toHaveBeenCalled();
+  document.getSelection()?.removeAllRanges();
+
+  fireEvent.contextMenu(screen.getByTestId('reply'), { clientX: 40, clientY: 50 });
+  expect(openMenu.mock.lastCall?.slice(0, 2)).toEqual(['Actions of the reply', { x: 40, y: 50 }]);
+  expect(last().map((item) => item.label)).toEqual(['Copy the reply', 'Fork from here', 'Go to your Prompt']);
+  last()[1]?.run?.();
+  expect(fork).toHaveBeenCalledWith({ kind: 'turn', uuid: 'e1' }, false);
+
+  fireEvent.contextMenu(screen.getByTestId('code-block'));
+  expect(last()[0]?.label).toBe('Copy the code');
+  last()[0]?.run?.();
+  expect(writeText).toHaveBeenLastCalledWith('const a = 1;\nconst b = 2;');
+
+  fireEvent.contextMenu(screen.getByTestId('note'));
+  last()[0]?.run?.();
+  expect(writeText).toHaveBeenLastCalledWith('I will look at the **test** timers first.');
+  vi.unstubAllGlobals();
 });
 
 test('a Final reply has the strong accent edge, with a "Final reply" label only after Interim replies; an Interim reply has the faint edge, normal text, and an "Interim reply" label', () => {

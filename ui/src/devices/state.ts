@@ -50,12 +50,14 @@ export function useDevices(post: DeviceSend): Devices {
       setState((current) => {
         const known = current.peers[message.device];
         if (known === undefined) return current;
+        const rows = new Map((message.rows ?? []).map((session) => [session.sessionId, session]));
         const sessions =
-          Object.keys(message.activity).length === 0
+          Object.keys(message.activity).length === 0 && rows.size === 0
             ? known.sessions
             : known.sessions.map((session) => {
+                const row = rows.get(session.sessionId) ?? session;
                 const at = message.activity[session.sessionId];
-                return at === undefined ? session : { ...session, lastActivity: at };
+                return at === undefined ? row : { ...row, lastActivity: at };
               });
         return { ...current, peers: { ...current.peers, [message.device]: { ...known, online: message.online, sessions, states: message.online ? { ...known.states, ...message.states } : {} } } };
       });

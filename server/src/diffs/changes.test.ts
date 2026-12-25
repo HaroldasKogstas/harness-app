@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { readSession } from '../transcript/reader.ts';
-import { diskFile } from './disk.ts';
-import { fileSides, rewindPreview, sessionChanges, turnCounts } from './changes.ts';
+import { diskFile, diskStamp } from './disk.ts';
+import { createTurnCounts, fileSides, rewindPreview, sessionChanges } from './changes.ts';
 import { diffHunks } from './lines.ts';
 
 type Line = Record<string, unknown>;
@@ -102,7 +102,7 @@ test('a Turn diff goes from the text before its first edit to the text after its
   ]);
   expect(turns[0]?.files[0]?.hunks[0]?.lines).toEqual([' a', '-b', '-c', '+B', '+C']);
   expect(turns[1]?.files[0]?.hunks[0]?.lines).toEqual(['-a', '+A', ' B', ' C']);
-  expect([...turnCounts(model, diskFile)]).toEqual([
+  expect([...createTurnCounts(diskFile, diskStamp)(model)]).toEqual([
     ['p1', { files: 1, added: 2, removed: 2 }],
     ['p3', { files: 1, added: 1, removed: 1 }],
   ]);
@@ -189,7 +189,7 @@ test('a big file whose results lack the full text is rebuilt back from the disk 
     ],
     [{ file: big, partial: false, added: 1, removed: 1 }],
   ]);
-  expect([...turnCounts(model, diskFile)]).toEqual([
+  expect([...createTurnCounts(diskFile, diskStamp)(model)]).toEqual([
     ['p1', { files: 2, added: 3, removed: 3 }],
     ['p2', { files: 1, added: 1, removed: 1 }],
   ]);

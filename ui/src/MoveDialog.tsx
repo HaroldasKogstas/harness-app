@@ -22,10 +22,7 @@ export function MoveDialog({ session, projects, device, target = null, check, on
   }, [folder, check]);
 
   const choices = folder === null || projects.some((project) => project.path === folder) ? projects : [{ path: folder, name: folder }, ...projects];
-  const options = [
-    ...(folder === null ? [{ value: '', label: 'Pick a Project' }] : []),
-    ...choices.map((project) => ({ value: project.path, label: project.name, title: project.path, detail: project.path, ...(project.path === current ? { off: 'The Session is in this Project' } : {}) })),
-  ];
+  const options = choices.map((project) => ({ value: project.path, label: project.name, title: project.path, detail: project.path, ...(project.path === current ? { off: 'The Session is in this Project' } : {}) }));
 
   const move = async (): Promise<void> => {
     if (folder === null) return;
@@ -39,7 +36,8 @@ export function MoveDialog({ session, projects, device, target = null, check, on
 
   return (
     <Dialog
-      title="Move to Project"
+      title={`Move “${session.name ?? session.sessionId.slice(0, 8)}”${device === undefined ? '' : ` on ${device}`}`}
+      label="Move to Project"
       onClose={onClose}
       footer={
         <>
@@ -52,29 +50,25 @@ export function MoveDialog({ session, projects, device, target = null, check, on
         </>
       }
     >
-      <p className="text-muted">
-        Moves <span className="text-text">{session.name ?? session.sessionId.slice(0, 8)}</span> from {session.project?.name ?? 'its folder'} to another Project{device === undefined ? '' : ` of ${device}`}. The Session keeps its ID, its history, its name, its Marks, and its usage. The next Prompt runs in the new folder. The old files go to the Recycle Bin{device === undefined ? '' : ` of ${device}`}.
-      </p>
-      <div className="flex items-center gap-2">
-        <label htmlFor="move-folder" className="w-[96px] flex-none text-muted">
-          Project
+      <div className="flex items-center gap-2 in-data-phone:flex-col in-data-phone:items-stretch">
+        <label htmlFor="move-folder" className="flex-none text-muted">
+          To Project
         </label>
-        <Select id="move-folder" label="Project" value={folder ?? ''} options={options} onChange={(value) => setFolder(value === '' ? null : value)} disabled={busy} className="h-[34px] min-w-0 flex-1 text-[13px]" />
+        <Select id="move-folder" label="Project" value={folder ?? ''} shown={folder === null ? 'Pick a Project' : undefined} options={options} findHint="Find a Project" onChange={(value) => setFolder(value)} disabled={busy} className="h-[34px] min-w-0 flex-1 text-base in-data-phone:flex-none" />
         {onBrowse !== undefined && (
           <button type="button" disabled={busy} onClick={() => void onBrowse(folder).then((picked) => picked !== null && setFolder(picked))} className="btn btn-secondary">
-            Browse
+            Browse…
           </button>
         )}
       </div>
-      {folder !== null && <p className="font-mono text-[11px] text-muted">{folder}</p>}
       {refused === undefined ? (
         <Wait text="Checking the move…" />
+      ) : refused !== null ? (
+        <p role="alert" className="text-red">
+          {refused}
+        </p>
       ) : (
-        refused !== null && (
-          <p role="alert" className="text-red">
-            {refused}
-          </p>
-        )
+        <p className="text-muted">The name, the history, and the marks stay. The next Prompt runs in the new folder.</p>
       )}
       {problem !== null && (
         <p role="alert" className="text-red">

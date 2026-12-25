@@ -74,3 +74,24 @@ test('finds a native select, radio, checkbox, range, or date input outside the s
   const advice = 'has a native form control: use Select, Checkbox, Radio, Switch, Range, or DateField of ui/src/controls.tsx';
   expect(checkStyle(root)).toEqual([`extensions/inbox/ui.tsx:2 ${advice}`, `extensions/inbox/ui.tsx:4 ${advice}`, `ui/src/Form.tsx:1 ${advice}`, `ui/src/Form.tsx:2 ${advice}`, `ui/src/Form.tsx:3 ${advice}`]);
 });
+
+test('finds a font size that is not a step of the type scale', () => {
+  write({
+    'ui/src/index.css': ':root {\n  --t-sm: 12px;\n}\n\n.a {\n  font: 500 var(--t-sm)/20px var(--font-mono);\n}\n\n.b {\n  font: 600 9.5px/12px var(--font-mono);\n}\n\n.c {\n  font-size: 13.5px;\n}\n',
+    'ui/src/Pane.tsx': 'const a = <p className="text-sm leading-[1.4]" />;\nconst b = <p className="text-[12.5px]" />;\n',
+  });
+
+  expect(checkStyle(root)).toEqual([
+    'ui/src/Pane.tsx:2 has a font size of its own: use a step of the type scale of ui/src/index.css, such as text-sm or var(--t-sm)',
+    'ui/src/index.css:10 has a font size of its own: use a step of the type scale of ui/src/index.css, such as text-sm or var(--t-sm)',
+    'ui/src/index.css:14 has a font size of its own: use a step of the type scale of ui/src/index.css, such as text-sm or var(--t-sm)',
+  ]);
+});
+
+test('finds a rule with :has() whose last part names no class, tag, or attribute, because it restyles the whole page at each insert', () => {
+  write({
+    'ui/src/index.css': ".marks > :not(.kept, :has(> .icon)) > * {\n}\n\n.marks:has(.icon) * {\n}\n\n.box > :has(> .line) ~ * {\n}\n\n.frame:has(> * > .chip) .list {\n}\n\n.pane:has([data-none]) > :has(> .edge) {\n}\n\n.tab:is(:hover, :has(:focus)):has(> .warm) > .marks > :last-child,\n.tab:has(.warm) > .marks {\n}\n",
+  });
+
+  expect(checkStyle(root).map((line) => line.split(' ')[0])).toEqual(['ui/src/index.css:1', 'ui/src/index.css:4', 'ui/src/index.css:13', 'ui/src/index.css:16']);
+});

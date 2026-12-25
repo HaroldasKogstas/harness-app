@@ -42,10 +42,14 @@ function Bar({ percent }: { percent: number }) {
   );
 }
 
-const Empty = ({ children }: { children: string }) => <p className="text-[12.5px] text-faint">{children}</p>;
+const None = ({ children, title }: { children: string; title?: string }) => (
+  <p data-none title={title}>
+    {children}
+  </p>
+);
 
-const noSession = <Empty>No Session is open</Empty>;
-const notHere = <Empty>Shows while the Session runs here</Empty>;
+const noSession = <None>no Session</None>;
+const notHere = <None title="It shows while the Session runs here">not running</None>;
 
 const nameOf = (task: { id: string; name: string }): string => (task.name === task.id ? 'Background task' : task.name);
 
@@ -57,7 +61,7 @@ const fileNames = (paths: readonly string[]): string[] => {
 export default defineUi(shared, (api) => {
   function PathButton({ path, label, faint, sessionId }: { path: string; label: string; faint?: string; sessionId: string | null }) {
     return (
-      <button type="button" onClick={(event) => api.openPathMenu(path, { sessionId, at: { x: event.clientX, y: event.clientY } })} className="flex min-w-0 items-baseline gap-2 text-left hover:text-text" title={path}>
+      <button type="button" onClick={(event) => api.openPathMenu(path, { sessionId, at: { x: event.clientX, y: event.clientY } })} className="path-row flex min-w-0 items-baseline gap-2 text-left hover:text-text" title={path}>
         <span className={`truncate ${faint === undefined ? '' : 'max-w-[70%] flex-none'}`}>{label}</span>
         {faint !== undefined && <span className="truncate text-faint">{faint}</span>}
       </button>
@@ -68,9 +72,9 @@ export default defineUi(shared, (api) => {
     const facts = api.useData('environment', sessionId);
     if (sessionId === null) return noSession;
     if (facts === undefined) return <api.Wait text="Reading the environment…" />;
-    if (facts === null) return <Empty>Nothing yet</Empty>;
+    if (facts === null) return <None>none yet</None>;
     return (
-      <div className="flex flex-col gap-1.5 text-[12.5px]">
+      <div className="flex flex-col gap-1.5 text-base">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="flex-none">PC</span>
           <span className="truncate text-faint">{facts.pc}</span>
@@ -86,7 +90,7 @@ export default defineUi(shared, (api) => {
             <span className="truncate text-faint">{facts.worktree === null || facts.worktree === 'main' ? 'main worktree' : `worktree ${facts.worktree}`}</span>
           </span>
         )}
-        {facts.engine !== null && <span className="text-faint">Engine {facts.engine}</span>}
+        {facts.engine !== null && <span className="text-faint">Claude Code {facts.engine}</span>}
       </div>
     );
   }
@@ -99,7 +103,7 @@ export default defineUi(shared, (api) => {
       <details>
         <summary className="cursor-pointer text-muted">{`${title} (${rows.length})`}</summary>
         <table className="ml-3 w-[calc(100%-0.75rem)] table-fixed">
-          <thead className="text-left text-[11px] text-faint">
+          <thead className="text-left text-xs text-faint">
             <tr>
               <api.SortHeader list={list} column="name" className="font-normal">
                 Name
@@ -138,7 +142,7 @@ export default defineUi(shared, (api) => {
     const summary = readSummary ?? null;
     const detail = readDetail ?? null;
     if (readSummary === undefined && detail === null) return <api.Wait text="Reading the context…" />;
-    if (summary === null && detail === null) return <Empty>Nothing yet</Empty>;
+    if (summary === null && detail === null) return <None>none yet</None>;
     const live = summary === null || summary.length === null ? null : { length: summary.length, window: summary.window };
     const buffer = detail?.categories.find((category) => category.kind === 'buffer')?.tokens ?? null;
     const percent = summary?.percent ?? (detail === null ? 0 : (detail.totalTokens / detail.rawMaxTokens) * 100);
@@ -146,10 +150,14 @@ export default defineUi(shared, (api) => {
     const memoryNames = fileNames(detail?.memoryFiles.map((file) => file.path) ?? []);
     const breakdown = detail === null ? [] : [...detail.categories.filter((category) => category.kind === 'used'), ...detail.categories.filter((category) => category.kind === 'deferred')];
     return (
-      <div className="flex flex-col gap-3 text-[12.5px]">
+      <div className="flex flex-col gap-2 text-base">
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="flex-none font-mono text-xl leading-[24px] font-semibold text-text">{`${Math.round(percent)}%`}</span>
+          <span className="text-sm text-muted">{live !== null ? `${tokens(live.length)} of ${tokens(live.window)}` : detail === null ? '' : `${tokens(detail.totalTokens)} of ${tokens(detail.rawMaxTokens)}`}</span>
+        </p>
         <div className="flex flex-col gap-1.5">
           <Bar percent={percent} />
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm">
             {free !== null && <span>{`${tokens(free)} free`}</span>}
             {summary?.usable != null && <span className="text-muted">{`${summary.usable.toFixed(1)}% of ${summary.point === null ? '' : `${tokens(summary.point)} `}usable`}</span>}
             {buffer !== null && <span className="text-muted">{`${tokens(buffer)} compact buffer`}</span>}
@@ -158,12 +166,10 @@ export default defineUi(shared, (api) => {
         <api.AutoCompact sessionId={sessionId} look="row" />
         {readDetail === undefined ? (
           <api.Wait text="Reading the context breakdown…" />
-        ) : detail === null ? (
-          <p className="text-faint">The breakdown shows while the Session runs here</p>
-        ) : (
+        ) : detail === null ? null : (
           <>
             <table className="w-full">
-              <thead className="text-left text-[11px] text-faint">
+              <thead className="text-left text-xs text-faint">
                 <tr>
                   <api.SortHeader list="session-rail.context" column="name" className="font-normal">
                     Category
@@ -199,8 +205,8 @@ export default defineUi(shared, (api) => {
     );
   }
 
-  function ContextHeader({ sessionId }: ModuleProps) {
-    const summary = api.useData('context', sessionId) ?? null;
+  function ContextHeader({ sessionId, open }: ModuleProps) {
+    const summary = api.useData('context', open === true ? null : sessionId) ?? null;
     return summary === null || summary.length === null ? null : <span className="text-muted">{`${tokens(summary.length)} / ${tokens(summary.window)}`}</span>;
   }
 
@@ -215,7 +221,7 @@ export default defineUi(shared, (api) => {
     if (sessionId === null) return noSession;
     if (servers === undefined) return <api.Wait text="Reading the MCP servers…" />;
     if (servers === null) return notHere;
-    if (servers.length === 0) return <Empty>No MCP servers</Empty>;
+    if (servers.length === 0) return <None>none</None>;
     const work = (name: string, call: Promise<unknown>): void => {
       setError(null);
       setWorking((set) => new Set([...set, name]));
@@ -232,7 +238,7 @@ export default defineUi(shared, (api) => {
     ];
     const broken = servers.filter((server) => server.status === 'failed' || server.status === 'needs-auth');
     return (
-      <div className="flex flex-col gap-2 text-[12.5px]">
+      <div className="flex flex-col gap-2 text-base">
         <div className="flex flex-wrap gap-1.5">
           {servers.map((server) => (
             <button
@@ -245,7 +251,7 @@ export default defineUi(shared, (api) => {
                 api.openMenu({ label: `${server.name} menu`, at: { x: at.left, y: at.bottom }, groups: [entries(server)] });
               }}
               aria-busy={working.has(server.name) || undefined}
-              className="chip flex max-w-full items-center gap-1.5"
+              className="chip reach flex max-w-full items-center gap-1.5"
             >
               {working.has(server.name) ? <api.Spinner className="size-2" /> : <span className="inline-block size-2 flex-none rounded-full border border-faint" style={{ background: dots[server.status] }} />}
               <span className="truncate">{server.name}</span>
@@ -261,7 +267,7 @@ export default defineUi(shared, (api) => {
                 {server.status === 'needs-auth' ? statusWords['needs-auth'] : (server.error ?? 'It did not connect, and it gave no reason')}
               </span>
             </span>
-            <button type="button" aria-label={server.status === 'needs-auth' ? `Sign in to ${server.name}` : `Reconnect ${server.name}`} disabled={working.has(server.name)} className="flex-none text-acc2 hover:text-text disabled:opacity-40" onClick={() => fix(server)}>
+            <button type="button" aria-label={server.status === 'needs-auth' ? `Sign in to ${server.name}` : `Reconnect ${server.name}`} disabled={working.has(server.name)} className="reach flex-none text-acc2 hover:text-text disabled:opacity-40" onClick={() => fix(server)}>
               {server.status === 'needs-auth' ? 'Sign in' : 'Reconnect'}
             </button>
           </div>
@@ -301,8 +307,8 @@ export default defineUi(shared, (api) => {
       if (atEnd.current && box.current !== null) box.current.scrollTop = box.current.scrollHeight;
     }, [text]);
     if (text === null) return <api.Wait text="Reading the output…" />;
-    if (text.trim() === '') return <Empty>No output yet</Empty>;
-    return <pre ref={box} onScroll={(event) => (atEnd.current = event.currentTarget.scrollTop + event.currentTarget.clientHeight >= event.currentTarget.scrollHeight - 4)} className="max-h-48 overflow-auto whitespace-pre-wrap text-[11.5px] text-muted">{text}</pre>;
+    if (text.trim() === '') return <p className="text-base text-faint">No output yet</p>;
+    return <pre ref={box} onScroll={(event) => (atEnd.current = event.currentTarget.scrollTop + event.currentTarget.clientHeight >= event.currentTarget.scrollHeight - 4)} className="max-h-48 overflow-auto whitespace-pre-wrap text-sm text-muted">{text}</pre>;
   }
 
   function Tasks({ sessionId }: ModuleProps) {
@@ -313,10 +319,10 @@ export default defineUi(shared, (api) => {
     if (sessionId === null) return noSession;
     if (tasks === undefined) return <api.Wait text="Reading the background tasks…" />;
     if (tasks === null) return notHere;
-    if (tasks.running.length === 0 && tasks.finished.length === 0) return <Empty>No tasks yet</Empty>;
+    if (tasks.running.length === 0 && tasks.finished.length === 0) return <None>none</None>;
     const toggle = (id: string): void => setOpen(open === id ? null : id);
     return (
-      <div className="flex flex-col gap-1 text-[12.5px]">
+      <div className="flex flex-col gap-1 text-base">
         <ul className="flex flex-col gap-1">
           {tasks.running.map((task) => (
             <li key={task.id} className="flex flex-col gap-1">
@@ -390,11 +396,11 @@ export default defineUi(shared, (api) => {
     const [all, setAll] = useState(false);
     if (sessionId === null) return noSession;
     if (read === undefined) return <api.Wait text="Reading the outputs…" />;
-    if (files.length === 0) return <Empty>No files yet</Empty>;
+    if (files.length === 0) return <None>none</None>;
     const shown = all ? files : files.slice(0, shownRows);
     return (
-      <div className="flex flex-col gap-1 text-[12.5px]">
-        <ul className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1 text-base">
+        <ul className="flex flex-col gap-1 in-data-phone:gap-0">
           {shown.map((file) => (
             <li key={file.path} className={`flex min-w-0 items-baseline gap-2 ${file.exists ? '' : 'text-faint'}`}>
               <button
@@ -406,7 +412,7 @@ export default defineUi(shared, (api) => {
                   event.preventDefault();
                   api.openPathMenu(file.path, { sessionId, at: { x: event.clientX, y: event.clientY } });
                 }}
-                className="truncate text-left hover:text-text"
+                className="phone-hit truncate text-left hover:text-text"
               >
                 {file.name}
               </button>
@@ -421,7 +427,7 @@ export default defineUi(shared, (api) => {
           ))}
         </ul>
         {files.length > shownRows && (
-          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="self-start text-muted hover:text-text">
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="phone-hit self-start text-muted hover:text-text">
             {all ? 'Show fewer' : `${files.length - shownRows} more`}
           </button>
         )}

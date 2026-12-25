@@ -5,6 +5,7 @@ type Box = { left: number; top: number; width: number; height: number };
 type Point = { x: number; y: number };
 
 const margin = 4;
+const underPx = 6;
 
 export function fitInside(box: Box, view: { width: number; height: number }, back: Point | null): Point & { maxHeight: number } {
   const maxHeight = view.height - 2 * margin;
@@ -35,6 +36,12 @@ export function focusBack(before: Element | null): void {
 
 export const zoomOf = (element: Element): number => (element.currentCSSZoom ?? 1) / (document.documentElement.currentCSSZoom ?? 1);
 
+const buttonOver = ({ x, y }: Point): DOMRect | undefined =>
+  document
+    .elementsFromPoint?.(x + underPx, y - underPx)
+    .map((element) => element.closest('button')?.getBoundingClientRect())
+    .find((rect) => rect !== undefined && rect.bottom <= y + 1);
+
 export function useInside(ref: RefObject<HTMLElement | null>, at?: Point): void {
   useLayoutEffect(() => {
     const element = ref.current;
@@ -44,7 +51,7 @@ export function useInside(ref: RefObject<HTMLElement | null>, at?: Point): void 
     element.style.maxHeight = `${(window.innerHeight - 2 * margin) / zoom}px`;
     const box = element.getBoundingClientRect();
     const opener = at === undefined ? element.parentElement?.getBoundingClientRect() : undefined;
-    const back = at ?? (opener === undefined ? null : { x: opener.right, y: opener.top - margin });
+    const back = at !== undefined ? { x: at.x, y: buttonOver(at)?.top ?? at.y } : opener === undefined ? null : { x: opener.right, y: opener.top - margin };
     const fit = fitInside(box, { width: window.innerWidth, height: window.innerHeight }, back);
     if (fit.x !== box.left || fit.y !== box.top) element.style.transform = `translate(${(fit.x - box.left) / zoom}px, ${(fit.y - box.top) / zoom}px)`;
   });

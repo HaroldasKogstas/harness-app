@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { dropTarget, groupsOf, homeOf, sameTarget, tabOrder, type Box, type DropGroup, type GroupTarget, type SplitNode } from '@harness/protocol/tab-groups';
 import { bridge } from './bridge.ts';
-import { dragRegions, draggedTab, tabDrag, tabDragType, tabDrop } from './TabStrip.tsx';
+import { draggedTab, dragLost, dragRegions, tabDrag, tabDragType, tabDrop } from './TabStrip.tsx';
 
 const foreignTab = '\u0000foreign-tab';
 
 const foreignWidth = 160;
 
 const outsideCheckMs = 150;
+
+const overList = (event: DragEvent): boolean => tabDrag.row === true && event.target instanceof Element && event.target.closest('[data-testid="sidebar"], [data-testid="sidebar-overlay"]') !== null;
 
 const boxOf = (element: Element): Box => {
   const { left, top, right, bottom } = element.getBoundingClientRect();
@@ -70,6 +72,7 @@ export function useTabDrops(area: RefObject<HTMLElement | null>, layout: SplitNo
     const over = (event: DragEvent): void => {
       const tab = tabOf(event);
       if (tab === null) return;
+      if (overList(event)) return tabDrop.set(null);
       event.preventDefault();
       event.stopPropagation();
       if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move';
@@ -81,6 +84,7 @@ export function useTabDrops(area: RefObject<HTMLElement | null>, layout: SplitNo
       if (tab === null || event.relatedTarget !== null) return;
       last = null;
       if (tabDrag.foreign === true) return endForeign();
+      if (tabDrag.row === true) return tabDrop.set(null);
       const alone = tabOrder(now.current.layout).length < 2;
       tabDrop.set({ tab, width: tabDrag.width ?? foreignWidth, target: alone ? homeOf(now.current.layout, tab) : null });
       const text = alone ? 'This is the only Tab of the window, so it stays here.' : 'Release outside the Harness to open the Tab in a new window. Esc stops the drag.';
@@ -93,7 +97,7 @@ export function useTabDrops(area: RefObject<HTMLElement | null>, layout: SplitNo
     };
     const drop = (event: DragEvent): void => {
       const id = tabOf(event);
-      if (id === null) return;
+      if (id === null || overList(event)) return;
       event.preventDefault();
       event.stopPropagation();
       tabDrag.dropped = true;
@@ -112,6 +116,10 @@ export function useTabDrops(area: RefObject<HTMLElement | null>, layout: SplitNo
       last = null;
       settle();
     };
+    const lost = (event: PointerEvent): void => {
+      if (event.buttons === 0 && dragLost()) end();
+    };
+    window.addEventListener('pointermove', lost, true);
     window.addEventListener('dragover', over, true);
     window.addEventListener('dragenter', over, true);
     window.addEventListener('dragleave', leave, true);
@@ -125,6 +133,7 @@ export function useTabDrops(area: RefObject<HTMLElement | null>, layout: SplitNo
       }
     });
     return () => {
+      window.removeEventListener('pointermove', lost, true);
       window.removeEventListener('dragover', over, true);
       window.removeEventListener('dragenter', over, true);
       window.removeEventListener('dragleave', leave, true);

@@ -5,7 +5,7 @@ import { keyMap } from '@harness/protocol/keys';
 import { KeyMap } from './keys.tsx';
 import { closeAllPopups } from './popups.ts';
 import { PromptBox } from './PromptBox.tsx';
-import { PromptRow, type RowMenu } from './PromptRow.tsx';
+import { nextMode, PromptRow, type RowMenu } from './PromptRow.tsx';
 
 afterEach(cleanup);
 
@@ -23,7 +23,7 @@ function Harness() {
 }
 
 const chips = [
-  ['Permission mode: default', 'Permission modes'],
+  ['Permission mode: manual', 'Permission modes'],
   ['Model: opus', 'Models'],
   ['Effort: high', 'Effort levels'],
 ] as const;
@@ -51,6 +51,10 @@ test.each(chips)('the %s menu closes on a pointer down in the Prompt box editor 
   expect(screen.getByRole('listbox', { name: menu })).toBeTruthy();
   openMenu(chip);
   expect(screen.queryByRole('listbox', { name: menu })).toBeNull();
+});
+
+test('the next mode key goes through the modes and leaves out bypass permissions, which only a pick in a menu sets', () => {
+  expect([null, 'default', 'acceptEdits', 'plan', 'dontAsk', 'auto', 'bypassPermissions'].map((mode) => nextMode(mode))).toEqual(['acceptEdits', 'acceptEdits', 'plan', 'dontAsk', 'auto', 'default', 'plan']);
 });
 
 test('a pointer down on another chip opens its menu in place of the open one', () => {

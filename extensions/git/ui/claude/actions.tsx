@@ -102,11 +102,7 @@ function ExplainDialog({ api, repo, spec, path, title, onClose }: { api: GitUi; 
       onClose={onClose}
       footer={
         <>
-          {answer === null ? null : (
-            <button type="button" className="btn btn-secondary" onClick={() => api.copy(answer)}>
-              Copy
-            </button>
-          )}
+          {answer === null ? null : <api.CopyButton text={answer}>Copy</api.CopyButton>}
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {running ? 'Cancel' : 'Close'}
           </button>
@@ -141,7 +137,7 @@ export async function reviewWithClaude(region: RegionProps, target: { sha: strin
 export function claudeCommitEntries(region: RegionProps, shas: readonly string[]): MenuEntry[] {
   const [first, second] = shas;
   if (first === undefined) return [];
-  if (second !== undefined) return shas.length === 2 ? [{ id: 'claude-explain', label: 'Explain the changes with Claude…', run: () => explainWithClaude(region, { spec: { kind: 'range', from: first, to: second }, title: `${first.slice(0, 7)}..${second.slice(0, 7)}` }) }] : [];
+  if (second !== undefined) return shas.length === 2 ? [{ id: 'claude-explain', label: 'Explain the Changes with Claude…', run: () => explainWithClaude(region, { spec: { kind: 'range', from: first, to: second }, title: `${first.slice(0, 7)}..${second.slice(0, 7)}` }) }] : [];
   return [
     { id: 'claude-explain', label: 'Explain with Claude…', run: () => explainWithClaude(region, { spec: { kind: 'commit', sha: first }, title: first.slice(0, 7) }) },
     { id: 'claude-review', label: 'Code Review with Claude…', run: () => reviewWithClaude(region, { sha: first }) },
@@ -153,5 +149,5 @@ export function claudeBranchEntries(region: RegionProps, branch: string): MenuEn
 }
 
 export function claudeFileEntries(region: RegionProps, spec: Spec, path: string, off?: string): MenuEntry[] {
-  return [{ id: 'claude-explain', label: 'Explain this diff with Claude…', ...(off === undefined ? {} : { off }), run: () => explainWithClaude(region, { spec, path, title: path.split('/').at(-1) ?? path }) }];
+  return [{ id: 'claude-explain', label: 'Explain This Diff with Claude…', ...(off === undefined ? {} : { off }), run: () => explainWithClaude(region, { spec, path, title: path.split('/').at(-1) ?? path }) }];
 }

@@ -1,9 +1,24 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { usePhone } from '../compact/mode.ts';
+import { ScreenWait } from '../compact/screen.tsx';
+import { useUncovered } from '../shown.tsx';
 
 type Movable = { moveBefore?(node: Node, before: Node | null): void };
 
 const homes = new Map<string, HTMLDivElement>();
+
+const placed = new Set<string>();
+
+const clear = new Set<string>();
+
+export type FrameNote = { words: string | null; typed: string; failed?: ReactNode };
+
+const notes = new Map<string, FrameNote>();
+
+const watchers = new Set<() => void>();
+
+let parkedSize = '';
 
 let parking: HTMLDivElement | null = null;
 
@@ -12,6 +27,8 @@ export const frameFocusEvent = 'harness-frame-focus';
 export const frameRailEvent = 'harness-frame-rail';
 
 export const frameRailPartEvent = 'harness-frame-rail-part';
+
+export const frameAheadEvent = 'harness-frame-ahead';
 
 function parkingPlace(): HTMLDivElement {
   if (parking === null || !parking.isConnected) {
@@ -32,55 +49,97 @@ function move(home: HTMLElement, place: HTMLElement): void {
   if (home.parentElement !== place) place.append(home);
 }
 
-function frameHome(tab: string): HTMLDivElement {
-  let home = homes.get(tab);
+function setIn(frames: Set<string>, frame: string, on: boolean): void {
+  if (frames.has(frame) === on) return;
+  if (on) frames.add(frame);
+  else frames.delete(frame);
+  watchers.forEach((watcher) => watcher());
+}
+
+export const setFrameClear = (frame: string, on: boolean): void => setIn(clear, frame, on);
+
+export function setFrameNote(frame: string, note: FrameNote | null): void {
+  const old = notes.get(frame);
+  if (old?.words === note?.words && old?.typed === note?.typed && old?.failed === note?.failed) return;
+  if (note === null) notes.delete(frame);
+  else notes.set(frame, note);
+  watchers.forEach((watcher) => watcher());
+}
+
+function watch(watcher: () => void): () => void {
+  watchers.add(watcher);
+  return () => watchers.delete(watcher);
+}
+
+function sizeOf(home: HTMLElement): string {
+  const zoom = (home as { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+  parkedSize = `width:${home.offsetWidth}px;height:${home.offsetHeight}px;zoom:${zoom};--unzoom:${1 / zoom}`;
+  return parkedSize;
+}
+
+export const usePlaced = (frame: string): boolean => useSyncExternalStore(watch, () => placed.has(frame));
+
+export const useFrameClear = (frame: string | null): boolean => useSyncExternalStore(watch, () => frame === null || clear.has(frame));
+
+export const useFrameNote = (frame: string): FrameNote | undefined => useSyncExternalStore(watch, () => notes.get(frame));
+
+function frameHome(frame: string): HTMLDivElement {
+  let home = homes.get(frame);
   if (home === undefined) {
     home = document.createElement('div');
     home.className = 'flex min-h-0 min-w-0 flex-1 flex-col';
-    homes.set(tab, home);
+    home.style.cssText = parkedSize;
+    homes.set(frame, home);
     parkingPlace().append(home);
   }
   return home;
 }
 
-export function KeptFrame({ tab, onDrop, children }: { tab: string; onDrop(tab: string): void; children: ReactNode }) {
+export function KeptFrame({ frame, onDrop, children }: { frame: string; onDrop(frame: string): void; children: ReactNode }) {
   useEffect(
     () => () => {
-      homes.get(tab)?.remove();
-      homes.delete(tab);
-      onDrop(tab);
+      homes.get(frame)?.remove();
+      homes.delete(frame);
+      setFrameClear(frame, false);
+      onDrop(frame);
     },
-    [tab, onDrop],
+    [frame, onDrop],
   );
-  return createPortal(children, frameHome(tab));
+  return createPortal(children, frameHome(frame));
 }
 
-export function FramePlace({ tab }: { tab: string }) {
+export function FramePlace({ frame, chat = false }: { frame: string; chat?: boolean }) {
   const place = useRef<HTMLDivElement>(null);
+  const phone = usePhone();
+  const uncovered = useUncovered();
+  const opens = !useFrameClear(frame);
   useLayoutEffect(() => {
     const element = place.current;
     if (element === null) return;
-    const home = frameHome(tab);
+    const home = frameHome(frame);
     home.style.cssText = '';
     move(home, element);
-    let size = { width: home.offsetWidth, height: home.offsetHeight };
+    let size = sizeOf(home);
     const sizes = new ResizeObserver(() => {
-      if (home.parentElement === element) size = { width: home.offsetWidth, height: home.offsetHeight };
+      if (home.parentElement === element) size = sizeOf(home);
     });
     sizes.observe(home);
     return () => {
       sizes.disconnect();
       if (home.parentElement !== element) return;
       if (home.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
-      const zoom = (home as { currentCSSZoom?: number }).currentCSSZoom ?? 1;
-      home.style.cssText = `width:${size.width}px;height:${size.height}px;zoom:${zoom};--unzoom:${1 / zoom}`;
+      home.style.cssText = size;
       move(home, parkingPlace());
+      setIn(placed, frame, false);
     };
-  }, [tab]);
-  return <div ref={place} className="flex min-h-0 min-w-0 flex-1 flex-col" />;
-}
-
-export function keptFrames(before: readonly string[], shown: readonly string[], all: ReadonlySet<string>, limit: number): string[] {
-  const live = shown.filter((id) => all.has(id));
-  return [...live, ...before.filter((id) => all.has(id) && !live.includes(id)).slice(0, Math.max(0, limit - live.length))];
+  }, [frame]);
+  useLayoutEffect(() => {
+    if (frameHome(frame).parentElement === place.current) setIn(placed, frame, uncovered);
+  }, [frame, uncovered]);
+  return (
+    <>
+      <div ref={place} className="flex min-h-0 min-w-0 flex-1 flex-col" />
+      {phone && chat && opens && uncovered && <ScreenWait />}
+    </>
+  );
 }

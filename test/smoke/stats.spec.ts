@@ -79,10 +79,9 @@ test('the Stats button opens the Stats page, a model has the color of its all-ti
     await choose(stats.getByRole('combobox', { name: 'Stack by' }), 'project');
     await expect(stats.getByRole('region', { name: 'Totals' }).getByRole('button')).not.toHaveCount(0, { timeout: 15000 });
     await expect(stats.getByTestId('bar')).not.toHaveCount(0);
-    const other = stats.getByRole('region', { name: 'Other stats' });
     await expect(stats.getByRole('region', { name: 'Activity' })).toContainText('active day');
     await expect(stats.getByRole('region', { name: 'Activity' }).getByTestId('heat-cell')).not.toHaveCount(0);
-    await expect(other.getByRole('group', { name: 'Records' })).toContainText('Biggest day');
+    await expect(stats.getByRole('region', { name: 'Records' })).toContainText('Biggest day');
     await page.screenshot({ path: path.join(repo, 'test-results', 'stats.png') });
 
     await page.reload();

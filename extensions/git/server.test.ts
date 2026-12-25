@@ -22,12 +22,12 @@ function memoryStore(): ExtensionStore {
 
 const operation: GitOperationView = { id: 'op-1', folder: 'C:\\work\\demo', kind: 'fetch', title: 'Fetch', command: 'git fetch', state: 'running', waitsFor: null, failure: null, startedAt: 1, endedAt: null, code: null, progress: null, output: '', automatic: false, survives: true };
 
-function setup() {
+function setup(more: Record<string, unknown> = {}) {
   const listeners = new Set<() => void>();
   const cancel = vi.fn(async () => {});
   const repos = { operations: () => [operation], subscribeOperations: (listener: () => void) => (listeners.add(listener), () => listeners.delete(listener)), cancel, prompts: () => [], subscribePrompts: () => () => {}, read: async () => ({ ok: false, reason: 'not-a-repo', code: 128, stderr: '' }) };
   const changed = vi.fn();
-  const half = definition.setup({ name: 'git', core: { repos, sessions: { list: () => [], get: () => undefined }, worktrees: { folders: async () => [] } } as unknown as CoreServices, store: memoryStore(), settings: { get: () => undefined as never, subscribe: () => () => {} }, changed });
+  const half = definition.setup({ name: 'git', core: { repos, sessions: { list: () => [], get: () => undefined }, worktrees: { folders: async () => [] }, ...more } as unknown as CoreServices, store: memoryStore(), settings: { get: () => undefined as never, subscribe: () => () => {} }, changed });
   return { half, changed, cancel, listeners };
 }
 
@@ -48,6 +48,17 @@ test('the tables of the git Extension are the four steps of slice 1, the two of 
   expect(tables).toHaveLength(9);
   expect(tables.every((step) => /^CREATE TABLE ext_git_[a-z_]+ \(/.test(step))).toBe(true);
   expect(tables.some((step) => step.includes('session_id'))).toBe(false);
+});
+
+test('the list of the Repos gives each folder one time when two Projects lie in one Repo, and a worktree with its own Project is a Project', async () => {
+  const project = (name: string, folder: string) => ({ project: { path: folder, name, folderGone: false } });
+  const folder = (name: string, main = false) => ({ path: `C:\\work\\${name}`, branch: name, main });
+  const { half } = setup({
+    sessions: { list: () => [project('demo', 'C:\\work\\demo'), project('demo-tools', 'C:\\work\\demo\\tools'), project('demo-wt2', 'c:\\work\\demo-wt2')], get: () => undefined },
+    worktrees: { folders: async () => [folder('demo', true), folder('demo-wt1'), folder('demo-wt2')] },
+  });
+  const { rows } = (await (await half).data.offers()) as { rows: Array<{ name: string; source: string }> };
+  expect(rows.map(({ name, source }) => `${source} ${name}`)).toEqual(['project demo', 'worktree demo-wt1', 'project demo-tools', 'project demo-wt2']);
 });
 
 test('the operations data reads the core operations, a change of them reads it again, and cancelOperation cancels through the core', async () => {

@@ -34,7 +34,7 @@ test('a row takes the name and Project of the Session list, a Draft path joins t
     ['e', null, false],
     ['f', 'C:\\work\\old', false],
   ]);
-  expect(entries.map(sessionLabel)).toEqual(['Fix the build', 'Fix the build', 'Draw the map', 'New Session', 'New Session', 'Session gone']);
+  expect(entries.map(sessionLabel)).toEqual(['Fix the build', 'Fix the build', 'Draw the map', 'New Session', 'New Session', 'Deleted Session']);
   expect(projectsOf(entries)).toEqual([
     { path: 'C:\\work\\demo', name: 'demo', sessions: 3 },
     { path: 'C:\\work\\demo-game', name: 'demo-game', sessions: 1 },
@@ -82,7 +82,7 @@ test('the Session sort puts the Session with the newest Prompt first and its Pro
     ['New Session', 2],
     ['Fix the build', 2],
     ['Draw the map', 1],
-    ['Session gone', 1],
+    ['Deleted Session', 1],
   ]);
   expect(keys({}, { by: 'length', direction: 'desc' })).toEqual(['c', 'd', 'a', 'f', 'e']);
   expect(keys({}, { by: 'unknown', direction: 'desc' })).toEqual(keys());

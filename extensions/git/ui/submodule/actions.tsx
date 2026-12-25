@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MenuEntry } from '@harness/extension-api';
 import { registerCommand } from '../commands.ts';
-import { customCommandsMenu } from '../commands/actions.tsx';
-import { confirm } from '../confirm.tsx';
+import { customCommands } from '../commands/actions.tsx';
+import { confirmLosses } from '../confirm.tsx';
 import { GitDialog } from '../dialog/GitDialog.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { plans4 } from '../dialog/plans.ts';
 import { folderName, openRepoAt } from '../OpenPage.tsx';
 import type { GitUi, RegionProps } from '../Page.tsx';
+import { viewOf } from '../phone/stack.ts';
 
 type Step = 'add' | 'update' | 'sync' | 'move' | 'url' | 'delete' | 'discard';
 
@@ -97,9 +98,13 @@ function TextDialog({ region, sub, step, close }: { region: RegionProps; sub: st
 async function destroy(region: RegionProps, sub: string, step: 'delete' | 'discard'): Promise<void> {
   const { api, page } = region;
   if (page.repo === null) return;
-  const { changed } = await api.call('submodulePlan', { repo: page.repo, path: sub });
-  if (!(await confirm(step === 'delete' ? plans4.submoduleDelete(sub, changed) : plans4.submoduleDiscard(sub, changed)))) return;
-  await run(region, { step, path: sub });
+  const repo = page.repo;
+  const yes = await confirmLosses({
+    load: () => api.call('submodulePlan', { repo, path: sub, step }),
+    lost: ({ lost }) => lost,
+    plan: ({ lost, commits }) => (step === 'delete' ? plans4.submoduleDelete(sub, lost) : plans4.submoduleDiscard(sub, lost, commits)),
+  });
+  if (yes !== null) await run(region, { step, path: sub });
 }
 
 export async function openSubmodule(region: RegionProps, path: string): Promise<void> {
@@ -111,7 +116,7 @@ export async function openSubmodule(region: RegionProps, path: string): Promise<
     api.notice(`${folder}: ${opened.error}`);
     return;
   }
-  setPage({ repo: opened.repo, name: folderName(folder), view: 'commits', commit: null, commits: [] });
+  setPage({ repo: opened.repo, name: folderName(folder), view: viewOf(region, opened), commit: null, commits: [] });
 }
 
 const currentTop = new Map<string, string>();
@@ -124,7 +129,7 @@ export async function openParentRepo(region: RegionProps, gitDir: string): Promi
     region.api.notice(`${parent}: ${opened.error}`);
     return;
   }
-  region.setPage({ repo: opened.repo, name: folderName(parent), view: 'commits', commit: null, commits: [] });
+  region.setPage({ repo: opened.repo, name: folderName(parent), view: viewOf(region, opened), commit: null, commits: [] });
 }
 
 export function useSubmoduleCommands(region: RegionProps): void {
@@ -156,23 +161,24 @@ export function submodulesMenu(region: RegionProps): MenuEntry[][] {
 
 export function submoduleMenu(region: RegionProps, path: string): MenuEntry[][] {
   if (region.page.repo === null) return [];
+  const custom = customCommands(region, { kind: 'submodule', submodule: path });
   return [
     [
-      { id: 'submodule-open', label: 'Open as a Repo tab', run: () => openSubmodule(region, path) },
+      { id: 'submodule-open', label: 'Open as a Repo Tab', run: () => openSubmodule(region, path) },
       { id: 'submodule-update', label: 'Update', run: () => run(region, { step: 'update', path }) },
-      { id: 'submodule-update-all', label: 'Update all submodules', run: () => run(region, { step: 'update', path: '', all: true }) },
+      { id: 'submodule-update-all', label: 'Update All Submodules', run: () => run(region, { step: 'update', path: '', all: true }) },
       { id: 'submodule-sync', label: 'Sync the URL', run: () => run(region, { step: 'sync', path }) },
     ],
     [
       { id: 'submodule-url', label: 'Change the URL…', run: () => void openDialog((close) => <TextDialog region={region} sub={path} step="url" close={close} />) },
       { id: 'submodule-move', label: 'Move…', run: () => void openDialog((close) => <TextDialog region={region} sub={path} step="move" close={close} />) },
-      { id: 'submodule-add', label: 'Add a submodule…', run: () => openAddSubmodule(region) },
+      { id: 'submodule-add', label: 'Add a Submodule…', run: () => openAddSubmodule(region) },
     ],
     [
-      { id: 'submodule-discard', label: 'Discard the changes of the submodule…', run: () => destroy(region, path, 'discard') },
-      { id: 'submodule-delete', label: 'Delete…', run: () => destroy(region, path, 'delete') },
+      { id: 'submodule-discard', label: 'Discard the Changes of the Submodule…', danger: true, run: () => destroy(region, path, 'discard') },
+      { id: 'submodule-delete', label: 'Delete…', danger: true, run: () => destroy(region, path, 'delete') },
     ],
-    ...customCommandsMenu(region, { kind: 'submodule', submodule: path }),
+    [...custom.own, ...custom.more],
   ];
 }
 
@@ -194,11 +200,11 @@ export function SubmoduleCommits({ api, repo, path, from, to }: { api: GitUi; re
     };
   }, [repo, path, from, to]);
   if (rows === null) return <api.Wait text="Reading the commits…" className="px-3 py-1" />;
-  if (rows.length === 0) return <p className="px-3 py-1 text-[12px] text-faint">The commits between are not on this PC. Update the submodule to read them.</p>;
+  if (rows.length === 0) return <p className="px-3 py-1 text-sm text-faint">The commits between are not on this PC. Update the submodule to read them.</p>;
   return (
     <ul aria-label="Commits of the submodule" className="px-3 pb-2">
       {rows.map((row) => (
-        <li key={row.sha} className="flex gap-2 py-0.5 text-[12px]">
+        <li key={row.sha} className="flex gap-2 py-0.5 text-sm">
           <span className="flex-none font-mono text-faint">{row.sha.slice(0, 7)}</span>
           <span className="truncate text-text">{row.subject}</span>
           <span className="ml-auto flex-none text-muted">{row.author}</span>

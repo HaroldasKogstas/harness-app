@@ -21,7 +21,7 @@ test('a commit list with no connection asks for its rows again after a pause, an
     useSetting: () => undefined,
     call: (action: string) => {
       if (action === 'logRows') asked += 1;
-      return asked > 200 ? new Promise(() => {}) : Promise.reject(new Error('The engine server is not connected. Try again.'));
+      return asked > 200 ? new Promise(() => {}) : Promise.reject(new Error('The Harness is reconnecting. Try again in a moment.'));
     },
     Wait: () => null,
     BusyButton: () => null,
@@ -102,6 +102,45 @@ test('a commit that is asked for again while it is selected does not take the hi
   await act(async () => showCommit(region, 'a'.repeat(40)));
   await act(async () => void fireEvent.click(row('c')));
   expect(marked()).toEqual(['c']);
+});
+
+test('a commit that a collapsed merge hides opens the merge and is selected when you ask for it', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const all = ['a', 'b', 'c'].map((letter) => ({ kind: 'commit', sha: letter.repeat(40), parents: letter === 'a' ? ['c'.repeat(40), 'b'.repeat(40)] : [], author: 'Ada Demo', email: 'ada@example.com', time: 0, subject: `Commit ${letter}`, body: false, refs: [], node: 0, color: 0, edges: [], onHead: true, ahead: false, behind: false, folded: 0 }));
+  const shown = (collapsed: readonly string[]): typeof all => all.filter((row) => row.subject !== 'Commit b' || collapsed.length === 0);
+  let region = {} as RegionProps;
+  const Host = () => {
+    const [page, setPage] = useState({ repo: 'repo-merge', view: 'commits', commit: null, commits: [] } as unknown as RegionProps['page']);
+    const [collapsed, setCollapsed] = useState<string[]>(['a'.repeat(40)]);
+    const rows = shown(collapsed);
+    const log = { snapshot: `s-${rows.length}`, count: rows.length, done: true, headRow: 0, more: false, error: null };
+    const view = { log: { order: 'date', activeBranch: false, remotes: true, tags: true, stashes: true, reflog: false, collapsed } };
+    const api = {
+      name: 'git',
+      useData: (name: string) => (name === 'log' ? log : name === 'view' ? view : undefined),
+      useSetting: () => undefined,
+      call: (action: string, input: { from: number; count: number; sha: string; patch: { log: { collapsed: string[] } } }) => {
+        if (action === 'logRows') return Promise.resolve({ rows: rows.slice(input.from, input.from + input.count) });
+        if (action === 'logFind') {
+          const row = rows.findIndex((item) => item.sha === input.sha);
+          return Promise.resolve(row === -1 ? { row: null, merge: 'a'.repeat(40) } : { row, merge: null });
+        }
+        if (action === 'setView') setCollapsed(input.patch.log.collapsed);
+        return Promise.resolve({});
+      },
+      Wait: () => null,
+      BusyButton: () => null,
+      ResizeEdge: () => null,
+    } as unknown as RegionProps['api'];
+    region = { api, page, setPage: (patch) => setPage((before) => ({ ...before, ...patch })) };
+    return <CommitList {...region} />;
+  };
+  render(<Host />);
+  await screen.findByText('Commit c');
+  expect(screen.queryByText('Commit b')).toBeNull();
+  await act(async () => showCommit(region, 'b'.repeat(40)));
+  await screen.findByText('Commit b');
+  await vi.waitFor(() => expect(screen.getAllByTestId('commit-row').flatMap((item) => (item.getAttribute('aria-selected') === 'true' ? [item.dataset.sha?.[0] ?? ''] : []))).toEqual(['b']));
 });
 
 test('a right-click before the facts of the Repo are there waits for them, so that the menu has all its entries', async () => {

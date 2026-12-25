@@ -5,13 +5,14 @@ export const catchUpMs = 2 * 60 * 1000;
 export function soundDecision(alert: Alert, soundOn: (kind: SoundKind) => boolean, muted: boolean): AlertResult {
   if (alert.late) return 'late';
   if (alert.unimportant) return 'unimportant';
+  if (alert.mutedSession) return 'session-muted';
   if (alert.quiet) return 'quiet';
   if (alert.seen && !alert.elsewhere) return 'seen';
   if (!soundOn(alert.kind)) return 'off';
   return muted ? 'muted' : 'queued';
 }
 
-const calls = (alert: Alert): boolean => !alert.late && !alert.unimportant && !alert.quiet && (!alert.seen || alert.elsewhere);
+const calls = (alert: Alert): boolean => !alert.late && !alert.unimportant && !alert.mutedSession && !alert.quiet && (!alert.seen || alert.elsewhere);
 
 export function notifies(alert: Alert, notificationOn: (kind: SoundKind) => boolean): boolean {
   return calls(alert) && notificationOn(alert.kind) && (!alert.focused || alert.away);

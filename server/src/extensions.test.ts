@@ -368,6 +368,29 @@ test.each([
   expect(await host.call('sample', 'bump', { by: 1 })).toEqual({ ok: true, value: { count: 1 } });
 });
 
+test.each([
+  ['EPERM', 'open', 'C:\\work\\demo\\notes.md', 'Windows refused the access to C:\\work\\demo\\notes.md.'],
+  ['EBUSY', 'rename', 'C:\\work\\demo\\notes.md', 'Another program uses C:\\work\\demo\\notes.md.'],
+  ['ENOENT', 'stat', 'C:\\work\\demo\\notes.md', 'There is no file or folder C:\\work\\demo\\notes.md.'],
+  ['ENOENT', 'spawn gh', 'gh', 'raw text'],
+])('an action that fails with %s at %s says it in plain words', async (code, syscall, place, words) => {
+  const refused: ServerExtensionEntry = {
+    name: 'refused',
+    load: async () => ({
+      default: defineServer(liarShared, () => ({
+        data: { size: () => 1 },
+        actions: {
+          name: async () => {
+            throw Object.assign(new Error('raw text'), { code, syscall, path: place });
+          },
+        },
+      })),
+    }),
+  };
+
+  expect(await start({ extra: [refused] }).call('refused', 'name', {})).toEqual({ ok: false, error: `The action name failed: ${words}` });
+});
+
 test('the server half of an Extension that is off never starts, and each call to it says that it is off', async () => {
   let setups = 0;
   const counted: ServerExtensionEntry = {

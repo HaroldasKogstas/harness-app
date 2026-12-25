@@ -56,13 +56,34 @@ test('the fresh environment is read again only after the keep time, so a burst o
   expect(environment()).toEqual({ READ: '2' });
 });
 
-test('reads a registry value with letters that the code page of the console does not have, as a user name on a PC with another language', () => {
+const reg = (args: string[]): string => execFileSync(systemTool('reg.exe'), args, { encoding: 'utf8', windowsHide: true });
+
+test('reads the text values of a registry key and of its subkeys, with letters that the code page of the console does not have', () => {
   const key = `HKCU\\Software\\HarnessTest-${process.pid}-${Date.now()}`;
-  const reg = (args: string[]): string => execFileSync(systemTool('reg.exe'), args, { encoding: 'utf8', windowsHide: true });
   reg(['add', key, '/v', 'USERPROFILE', '/t', 'REG_SZ', '/d', 'C:\\Users\\Žukas Ąžuolas', '/f']);
+  reg(['add', key, '/v', 'Path', '/t', 'REG_EXPAND_SZ', '/d', '%USERPROFILE%\\bin', '/f']);
+  reg(['add', key, '/v', 'EMPTY', '/t', 'REG_SZ', '/d', '', '/f']);
+  reg(['add', key, '/v', 'COUNT', '/t', 'REG_DWORD', '/d', '7', '/f']);
+  reg(['add', `${key}\\1`, '/v', 'SESSIONNAME', '/t', 'REG_SZ', '/d', 'Console', '/f']);
   try {
-    expect(queryRegistry(key)).toEqual([{ key: key.replace('HKCU', 'HKEY_CURRENT_USER'), name: 'USERPROFILE', type: 'REG_SZ', value: 'C:\\Users\\Žukas Ąžuolas' }]);
+    expect(queryRegistry(key)).toEqual([
+      { key, name: 'USERPROFILE', type: 'REG_SZ', value: 'C:\\Users\\Žukas Ąžuolas' },
+      { key, name: 'Path', type: 'REG_EXPAND_SZ', value: '%USERPROFILE%\\bin' },
+      { key, name: 'EMPTY', type: 'REG_SZ', value: '' },
+      { key: `${key}\\1`, name: 'SESSIONNAME', type: 'REG_SZ', value: 'Console' },
+    ]);
   } finally {
     reg(['delete', key, '/f']);
   }
+});
+
+test('the read of the environment starts no program, so the Session host does not stand still at each start of an Engine', () => {
+  const took = (run: () => unknown): number => {
+    const at = performance.now();
+    run();
+    return performance.now() - at;
+  };
+  freshEnvironment(process.env);
+
+  expect(took(() => freshEnvironment(process.env))).toBeLessThan(took(() => reg(['query', 'HKCU\\Environment'])) / 2);
 });

@@ -47,7 +47,7 @@ test('the list opens below the Select, and above it when the room below is short
   expect(chosen.bottom).toBeLessThanOrEqual(box.bottom + 1);
 });
 
-test('a list of more than 10 options has a search field: a letter on the closed Select goes into it, the size of the list stays, Esc clears the text and then closes, and Enter picks the best match', async () => {
+test('a list of more than 10 options has a search field: a letter on the closed Select goes into it, the width of the list stays and its height follows the rows, Esc clears the text and then closes, and Enter picks the best match', async () => {
   await page.viewport(800, 600);
   render(<Picker />);
   const button = screen.getByRole('combobox', { name: 'Folder' });
@@ -64,7 +64,9 @@ test('a list of more than 10 options has a search field: a letter on the closed 
   expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Project 37']);
   await userEvent.keyboard(' x');
   expect([screen.queryAllByRole('option').length, screen.getByRole('listbox').textContent]).toEqual([0, 'No match']);
-  expect(size()).toEqual(before);
+  expect([size()[0], (size()[1] ?? 0) < 40]).toEqual([before[0], true]);
+  await userEvent.keyboard('{Enter}');
+  expect(field.value).toBe('37 x');
   await userEvent.keyboard('{Escape}');
   expect([field.value, screen.getAllByRole('option').length]).toEqual(['', 40]);
   await userEvent.keyboard('{Escape}');

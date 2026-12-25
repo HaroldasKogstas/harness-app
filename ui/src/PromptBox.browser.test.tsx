@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import { commands, userEvent } from 'vitest/browser';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { cdp, commands, page, userEvent } from 'vitest/browser';
 import { keyMap } from '@harness/protocol/keys';
 import { draftText, type Draft, type FilePart } from '@harness/protocol/draft';
 import { directives } from '@harness/protocol/directives';
@@ -10,6 +10,7 @@ import { KeyMap } from './keys.tsx';
 import { PromptBox, readDraft, type PromptBoxProps } from './PromptBox.tsx';
 import { PromptRow, type RowMenu } from './PromptRow.tsx';
 
+beforeEach(() => page.viewport(1280, 900));
 afterEach(cleanup);
 
 const longPaste = Array.from({ length: 42 }, (_, index) => `line ${index + 1}`).join('\n');
@@ -278,6 +279,35 @@ test('Up on the first line loads the older Prompt with the cursor at its end, li
   expect(box.textContent).toBe('Third');
   await userEvent.keyboard('{ArrowDown}X');
   expect(box.textContent).toBe('MyX draft');
+});
+
+test('the first Up of a walk asks for the older Prompts, also before the list came, and the walk goes on into them when they come', async () => {
+  const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), onUnsent: vi.fn(), onOlder: vi.fn() };
+  const boxWith = (history: PromptBoxProps['history']) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <PromptBox {...props} history={history ?? null} />
+    </KeyMap>
+  );
+  const { rerender } = render(boxWith(null));
+  const box = screen.getByRole('textbox', { name: 'Prompt' });
+
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('');
+  expect(props.onOlder).toHaveBeenCalledTimes(1);
+
+  rerender(boxWith(recalls.slice(0, 1)));
+  await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+  expect(box.textContent).toBe('Third');
+  expect(props.onOlder).toHaveBeenCalledTimes(2);
+
+  rerender(boxWith(recalls));
+  await userEvent.keyboard('{ArrowUp}');
+  expect(box.textContent).toBe('Two\nlines');
+  await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+  expect(box.textContent).toBe('First');
+  await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
+  expect(box.textContent).toBe('');
+  expect(props.onOlder).toHaveBeenCalledTimes(2);
 });
 
 test('edits to a recalled Prompt stay until a send, a send of a recalled Prompt brings the Draft back, an edited Prompt that was not sent goes to the unsent drafts, and Ctrl+C on an edit keeps it as unsent', async () => {
@@ -601,22 +631,22 @@ function renderMentionBox(draft: Draft = { parts: [], cursor: 0 }) {
   return { box: screen.getByRole('textbox', { name: 'Prompt' }), props };
 }
 
-const mentionOptions = (): string[] => screen.queryAllByRole('option').map((option) => option.textContent ?? '');
+const mentionOptions = (): string[] => screen.queryAllByRole('option').map((option) => [...option.querySelectorAll('span')].map((part) => part.textContent).join(' in '));
 
 test('@ opens a fuzzy list of files and folders, Tab puts the mention in the box as a pill, a line range stays on it, and the Prompt goes out with @path', async () => {
   const { box, props } = renderMentionBox();
 
   await userEvent.keyboard('Read @');
   expect(props.onMentions).toHaveBeenCalled();
-  expect(mentionOptions()).toEqual(['dirsrc/', 'filesrc/main.ts', 'filetools/build.ts', 'filedocs/my notes.md']);
+  expect(mentionOptions()).toEqual(['src', 'main.ts in src', 'build.ts in tools', 'my notes.md in docs']);
   await userEvent.keyboard('mn');
-  expect(mentionOptions()).toEqual(['filesrc/main.ts', 'filedocs/my notes.md']);
+  expect(mentionOptions()).toEqual(['main.ts in src', 'my notes.md in docs']);
   await userEvent.keyboard('{ArrowDown}{Tab}');
   expect(mentionOptions()).toEqual([]);
   expect(box.querySelector('[data-mention]')?.textContent).toBe('@"docs/my notes.md"');
 
   await userEvent.keyboard('and @main#L10-20');
-  expect(mentionOptions()).toEqual(['filesrc/main.ts']);
+  expect(mentionOptions()).toEqual(['main.ts in src']);
   await userEvent.keyboard('{Enter}');
   expect([...box.querySelectorAll('[data-mention]')].map((pill) => pill.textContent)).toEqual(['@"docs/my notes.md"', '@src/main.ts#L10-20']);
   await userEvent.keyboard('{Enter}');
@@ -805,13 +835,92 @@ test('an @ mention after a paste chip keeps the chip, Esc closes the list, and t
   await userEvent.keyboard('Look: ');
   paste(box, longPaste);
   await userEvent.keyboard(' see @tool');
-  expect(mentionOptions()).toEqual(['filetools/build.ts']);
+  expect(mentionOptions()).toEqual(['build.ts in tools']);
   await userEvent.keyboard('{Escape}');
   expect(mentionOptions()).toEqual([]);
   await userEvent.keyboard(' @tool');
   expect(props.onMentions).toHaveBeenCalledTimes(2);
   await userEvent.keyboard('{Tab}{Enter}');
   expect(sent(props)).toEqual([{ parts: [{ kind: 'text', text: 'Look: ' }, { kind: 'paste', id: 1, text: longPaste }, { kind: 'text', text: ' see @tool @tools/build.ts ' }], cursor: 0 }]);
+});
+
+const softKeyboard = (method: 'imeSetComposition' | 'insertText', params: object): Promise<unknown> =>
+  (cdp() as unknown as { send(method: string, params: object): Promise<unknown> }).send(`Input.${method}`, params);
+
+test('a soft keyboard that composes a word types each letter one time: a pill and the shell mark come only when the word is done', async () => {
+  const { box, props } = renderBox();
+  const word = async (text: string): Promise<void> => {
+    for (let end = 1; end <= text.length; end++) await softKeyboard('imeSetComposition', { text: text.slice(0, end), selectionStart: end, selectionEnd: end });
+    await softKeyboard('insertText', { text });
+  };
+
+  await userEvent.click(box);
+  await word('Read');
+  await word(' ');
+  await word('@C:\\work\\demo\\clock.ts');
+  await expect.poll(() => box.querySelectorAll('[data-mention]').length).toBe(1);
+  expect(box.textContent).toBe('Read @C:\\work\\demo\\clock.ts');
+  await word(' ');
+  await word('now');
+  await userEvent.keyboard('{Enter}');
+
+  await word('!npm');
+  expect((await screen.findByTestId('shell-label')).textContent).toBe('!');
+  expect(box.textContent).toBe('npm');
+  await word(' ');
+  await word('test');
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props).map(((draft) => draftText(draft.parts)))).toEqual(['Read @C:\\work\\demo\\clock.ts now', '!npm test']);
+});
+
+test('a long text that a soft keyboard gives at once, such as from its clipboard, becomes a chip as a paste does, and a short one stays text', async () => {
+  const { box, props } = renderBox();
+
+  await userEvent.click(box);
+  await softKeyboard('insertText', { text: 'Look: ' });
+  await softKeyboard('insertText', { text: longPaste });
+  expect(box.textContent).toBe('Look: Pasted text #1 · 42 lines');
+  await softKeyboard('insertText', { text: ' now' });
+  await userEvent.keyboard('{Enter}');
+  expect(sent(props).map((draft) => draft.parts.map((part) => part.kind))).toEqual([['text', 'paste', 'text']]);
+  expect(draftText((sent(props)[0] as Draft).parts)).toBe(`Look: ${longPaste} now`);
+});
+
+test('the Undo of a soft keyboard or of a menu takes back the last edit of the box, and Redo brings it back', async () => {
+  const { box } = renderBox();
+
+  await userEvent.click(box);
+  await userEvent.keyboard('Fix ');
+  paste(box, 'the build');
+  expect(box.textContent).toBe('Fix the build');
+  const ask = (inputType: string): boolean => box.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true }));
+  expect(ask('historyUndo')).toBe(false);
+  expect(box.textContent).toBe('Fix ');
+  expect(ask('historyRedo')).toBe(false);
+  expect(box.textContent).toBe('Fix the build');
+});
+
+test('a delete that a soft keyboard asks for removes a selection with a chip, and a selection that ends inside the label of a chip takes the whole chip', async () => {
+  const { box } = renderBox();
+  const ask = (): boolean => box.dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteContentBackward', bubbles: true, cancelable: true }));
+
+  await userEvent.click(box);
+  paste(box, longPaste);
+  await userEvent.keyboard(' now');
+  document.getSelection()?.selectAllChildren(box);
+  expect(ask()).toBe(false);
+  expect(box.textContent).toBe('');
+
+  await userEvent.keyboard('Look ');
+  paste(box, longPaste);
+  const label = box.querySelector('[data-paste]')?.firstChild as Text;
+  document.getSelection()?.setBaseAndExtent(label, label.length - 1, box, box.childNodes.length);
+  expect(ask()).toBe(false);
+  expect(box.textContent).toBe('Look ');
+  await userEvent.keyboard('here');
+  expect(box.textContent).toBe('Look here');
+  document.getSelection()?.setBaseAndExtent(box.firstChild as Node, 0, box.firstChild as Node, 4);
+  expect(ask()).toBe(true);
 });
 
 test('! in an empty box sets shell mode with the ! label, Enter sends the command with its !, Backspace on the empty box ends shell mode, and a recalled ! command comes back in shell mode', async () => {
@@ -933,11 +1042,16 @@ test('in a box at its largest height with the caret at the end, the caret line s
   expect(box.clientHeight).toBeLessThanOrEqual(shrunk);
 });
 
-test('Enter while a pasted file still attaches sends nothing, and the next Enter sends the text with the file', async () => {
+test('Enter while a pasted file still attaches sends the text with the file when the file is there, and not when you type on or when the file fails', async () => {
   const image = { kind: 'file' as const, text: '' as const, name: 'shot.png', path: 'C:\\data\\attachments\\s1\\ab-shot.png', size: 2048, mime: 'image/png' };
   let attached: (files: FilePart[]) => void = () => {};
   const onAttach = vi.fn(() => new Promise<FilePart[]>((resolve) => (attached = resolve)));
   const props: PromptBoxProps = { draft: { parts: [], cursor: 0 }, onSend: vi.fn(), onSave: vi.fn(), onAttach };
+  const pasteFile = (): void => {
+    const pasted = new DataTransfer();
+    pasted.items.add(new File(['png'], 'shot.png', { type: 'image/png' }));
+    box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+  };
   render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
       <PromptBox {...props} />
@@ -946,17 +1060,32 @@ test('Enter while a pasted file still attaches sends nothing, and the next Enter
   const box = screen.getByRole('textbox', { name: 'Prompt' });
 
   await userEvent.keyboard('Look');
-  const pasted = new DataTransfer();
-  pasted.items.add(new File(['png'], 'shot.png', { type: 'image/png' }));
-  box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+  pasteFile();
   await userEvent.keyboard('{Enter}');
   expect(sent(props)).toEqual([]);
   expect(box.textContent).toBe('Look');
+  attached([image]);
+  await vi.waitFor(() => expect(sent(props)).toEqual([{ parts: [{ kind: 'text', text: 'Look' }, image], cursor: 0 }]));
+  expect(box.textContent).toBe('');
 
+  pasteFile();
+  await userEvent.keyboard('{Enter}');
+  attached([image]);
+  await vi.waitFor(() => expect(sent(props)).toHaveLength(2));
+  expect(sent(props)[1]).toEqual({ parts: [image], cursor: 0 });
+
+  await userEvent.keyboard('And');
+  pasteFile();
+  await userEvent.keyboard('{Enter} this');
   attached([image]);
   await vi.waitFor(() => expect(screen.getAllByTestId('file-thumb')).toHaveLength(1));
+  expect([box.textContent, sent(props).length]).toEqual(['And this', 2]);
+
+  pasteFile();
   await userEvent.keyboard('{Enter}');
-  expect(sent(props)).toEqual([{ parts: [{ kind: 'text', text: 'Look' }, image], cursor: 0 }]);
+  attached([]);
+  await vi.waitFor(() => expect(screen.queryByText('Sends when the files are attached…')).toBeNull());
+  expect([box.textContent, sent(props).length]).toEqual(['And this', 2]);
 });
 
 test('a paste from Word with text, HTML, and a picture inserts the text and attaches nothing, and a copied image alone attaches', async () => {
@@ -1174,6 +1303,26 @@ test('a mouse drag of a selection with a paste chip moves the chip with its text
   expect(readDraft(box).parts).toEqual([{ kind: 'text', text: 'ab' }, { kind: 'paste', id: 1, text: longPaste }, { kind: 'text', text: 'cd efgh' }]);
 });
 
+test('one undo takes back the whole drag of a word inside the box, so the word is never gone', async () => {
+  const { box } = renderBox();
+  await userEvent.keyboard('one two three');
+  const { left, right, top, height } = ((range) => (range.selectNodeContents(box), range.getBoundingClientRect()))(document.createRange());
+  await userEvent.keyboard('{Home}{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}');
+  const y = top + height / 2;
+  await commands.mouse([
+    { kind: 'down', x: left + 10, y },
+    { kind: 'move', x: left + 25, y, steps: 5 },
+    { kind: 'move', x: right + 2, y, steps: 10 },
+    { kind: 'up', x: right + 2, y },
+  ]);
+
+  await vi.waitFor(() => expect(box.textContent).toBe('two threeone '));
+  await userEvent.keyboard('{Control>}z{/Control}');
+  expect(box.textContent).toBe('one two three');
+  await userEvent.keyboard('{Control>}y{/Control}');
+  expect(box.textContent).toBe('two threeone ');
+});
+
 test('a Draft that comes from the engine server while you browse the history, such as a Queue Edit, ends the browse, so Down does not put the old Draft back over it', async () => {
   const props: PromptBoxProps = { draft: { parts: [{ kind: 'text', text: 'My draft' }], cursor: 8 }, onSend: vi.fn(), onSave: vi.fn(), onUnsent: vi.fn(), history: recalls };
   const view = render(
@@ -1218,6 +1367,21 @@ test('a chip menu works with the arrow keys and Enter, and a typed letter closes
   await userEvent.click(screen.getByRole('button', { name: 'Effort: high' }));
   await userEvent.keyboard('es');
   expect([screen.queryByRole('listbox'), box.textContent]).toEqual([null, 'Fixes the build']);
+});
+
+test('a paste moves the caret in one step: an empty selection in between closes the keyboard of a phone', async () => {
+  const { box } = renderBox();
+  await userEvent.click(box);
+  await userEvent.keyboard('Read ');
+  const emptied = vi.spyOn(Selection.prototype, 'removeAllRanges');
+  onTestFinished(() => emptied.mockRestore());
+
+  paste(box, 'notes.md');
+  paste(box, Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n'));
+
+  expect(box.querySelector('[data-paste]')).not.toBeNull();
+  expect(box.textContent).toContain('Read notes.md');
+  expect(emptied).not.toHaveBeenCalled();
 });
 
 test('the box gets its caret back at the place where it was, after a click on another place', async () => {

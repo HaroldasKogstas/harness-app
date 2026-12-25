@@ -11,7 +11,7 @@ export function GitHubBell({ api }: RegionProps) {
   const unread = data?.rows.filter((row) => row.unread).length ?? 0;
   return (
     <div ref={box} className="relative flex flex-none">
-      <ToolbarButton label="GitHub" icon="bell" badge={unread} onClick={() => setOpen(!open)} />
+      <ToolbarButton label="GitHub" name="GitHub notifications" icon="bell" badge={unread} onClick={() => setOpen(!open)} />
       {open && <Notices api={api} box={box} onClose={() => setOpen(false)} />}
     </div>
   );
@@ -47,8 +47,8 @@ function Notices({ api, box, onClose }: { api: RegionProps['api']; box: { curren
           >
             <span aria-label={row.unread ? 'Unread' : undefined} role={row.unread ? 'img' : undefined} className={`mt-1.5 size-1.5 flex-none rounded-full ${row.unread ? 'bg-acc' : ''}`} />
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className={`truncate text-[12.5px] ${row.unread ? 'text-text' : 'text-muted'}`}>{row.title}</span>
-              <span className="truncate font-mono text-[10.5px] text-faint">
+              <span className={`truncate text-base ${row.unread ? 'text-text' : 'text-muted'}`}>{row.title}</span>
+              <span className="truncate font-mono text-xs text-faint">
                 {row.repo} · {row.kind} · {commitDate(row.time)}
               </span>
             </span>

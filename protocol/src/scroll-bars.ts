@@ -2,7 +2,7 @@ export const scrollBars = ['shown', 'hover', 'hidden'] as const;
 
 export type ScrollBar = (typeof scrollBars)[number];
 
-export const scrollBarNames: Record<ScrollBar, string> = { shown: 'Shown', hover: 'On hover', hidden: 'Hidden' };
+export const scrollBarNames: Record<ScrollBar, string> = { shown: 'Shown', hover: 'While you use it', hidden: 'Hidden' };
 
 export const scrollSections = {
   sidebar: 'Sidebar',
@@ -26,7 +26,9 @@ export type ScrollSection = keyof typeof scrollSections;
 
 export type ScrollBars = Readonly<Record<string, ScrollBar>>;
 
-const standard = (section: string): ScrollBar => (section === 'terminal' ? 'hover' : 'shown');
+export const standardBar: ScrollBar = 'hover';
+
+const standard = (section: string): ScrollBar => (section === 'sidebar' ? 'hidden' : standardBar);
 
 export const scrollBarOf = (bars: ScrollBars, section: string): ScrollBar => bars[section] ?? standard(section);
 

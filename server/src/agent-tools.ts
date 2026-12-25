@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk/core';
 import { z } from 'zod';
 import { isPingContent } from '@harness/protocol/keep-warm';
-import type { ListedSession } from '@harness/protocol/sessions';
+import type { ListedSession, StartedBy } from '@harness/protocol/sessions';
 import { effortLevels, permissionModes } from '@harness/protocol/launch';
 import { formSpans, queryTerms, type QueryTerm, type SearchKind, type SearchQuery } from '@harness/protocol/search';
 import { adminToolNames, adminTools, type AdminToolDeps } from './admin-tools.ts';
@@ -27,7 +27,7 @@ export type NewSessionInput = { prompt: string; folder?: string; name?: string; 
 
 export type FindInput = { query?: string; role?: 'user' | 'assistant' | 'both'; project?: string; sessionId?: string; limit?: number };
 
-export type StartCaller = string | { sessionId: string; mode: string; fromTool: boolean };
+export type StartCaller = string | { sessionId: string; mode: string; fromTool: boolean; device?: string; name?: string | null };
 
 export type Started = { sessionId: string; name: string | null; folder: string; worktree: string | null; notes: string[] };
 
@@ -57,18 +57,24 @@ export function cappedMode(caller: string | null | undefined, wanted: string | n
 
 export const isWider = (mode: string | null | undefined, than: string | null | undefined): boolean => width[modeOf(mode)] > width[modeOf(than)];
 
-export type ToolSessions = { mark(sessionId: string, parentId: string): void; fromTool(sessionId: string): boolean; parent(sessionId: string): string | null; all(): string[] };
+export type ToolSessions = { mark(sessionId: string, parentId: string, from?: { device?: string | undefined; name?: string | null | undefined }): void; fromTool(sessionId: string): boolean; parent(sessionId: string): string | null; startedBy(sessionId: string): StartedBy | null; all(): string[] };
 
 export function openToolSessions(db: DatabaseSync, now: () => number = Date.now): ToolSessions {
-  const insert = db.prepare('INSERT INTO tool_sessions (session_id, parent_id, started_at) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET parent_id = excluded.parent_id, started_at = excluded.started_at');
-  const one = db.prepare('SELECT parent_id FROM tool_sessions WHERE session_id = ?');
+  const insert = db.prepare(
+    'INSERT INTO tool_sessions (session_id, parent_id, started_at, parent_device, parent_name) VALUES (?, ?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET parent_id = excluded.parent_id, started_at = excluded.started_at, parent_device = excluded.parent_device, parent_name = excluded.parent_name',
+  );
+  const one = db.prepare('SELECT parent_id, parent_device, parent_name FROM tool_sessions WHERE session_id = ?');
   const every = db.prepare('SELECT session_id FROM tool_sessions');
   return {
-    mark: (sessionId, parentId) => void insert.run(sessionId, parentId, now()),
+    mark: (sessionId, parentId, from = {}) => void insert.run(sessionId, parentId, now(), from.device ?? null, from.name ?? null),
     fromTool: (sessionId) => one.get(sessionId) !== undefined,
     parent: (sessionId) => {
       const row = one.get(sessionId);
       return row === undefined ? null : String(row.parent_id);
+    },
+    startedBy: (sessionId) => {
+      const row = one.get(sessionId);
+      return row === undefined ? null : { sessionId: String(row.parent_id), ...(row.parent_device === null ? {} : { device: String(row.parent_device) }), ...(row.parent_name === null ? {} : { name: String(row.parent_name) }) };
     },
     all: () => every.all().map((row) => String(row.session_id)),
   };
@@ -270,7 +276,7 @@ export function agentTools(deps: AgentToolDeps, caller: string) {
       {
         prompt: z.string().min(1).describe('The first Prompt. It stands alone: the goal, the context, the files, and what "done" is.'),
         folder: z.string().optional().describe('A folder path, or the name of a Project of the Sidebar. Default: the folder of this Session. On another PC: a Project or a folder there. Default there: the same Project.'),
-        device: z.string().optional().describe(`${deviceText} Default: this PC. When only one other PC has the Project, the Session starts there.`),
+        device: z.string().optional().describe(`${deviceText} Default: this PC. When only one other PC has the Project, or when folder is on a drive of another PC, the Session starts there.`),
         notify: z.boolean().optional().describe('true: when the first Turn of the new Session ends, the Harness sends you its last reply by itself. Default: false.'),
         name: z.string().optional().describe('The name of the Session. Default: the Engine names it from the Prompt.'),
         model: z.string().optional().describe('A model, such as opus, sonnet, or haiku: the newest model of that family. Or a full model ID. Default: the default of the New Session form.'),

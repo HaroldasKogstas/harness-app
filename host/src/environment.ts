@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { systemTool } from '@harness/protocol/config';
 import { findKey, setKey, type Environment } from '@harness/protocol/environment';
+import type { Ffi, Handle } from '@harness/protocol/jobs';
 
 export type RegistryValue = { name: string; type: 'REG_SZ' | 'REG_EXPAND_SZ'; value: string };
 
@@ -57,19 +56,65 @@ export function buildEnvironment(registry: RegistryEnvironment, base: Environmen
   return env;
 }
 
+type RegistryCalls = {
+  RegOpenKeyExW(root: Handle, key: Buffer, options: number, access: number, opened: Buffer): number;
+  RegEnumValueW(key: Handle, index: number, name: Buffer, nameLength: Buffer, reserved: Handle, type: Buffer, data: Buffer, dataLength: Buffer): number;
+  RegEnumKeyExW(key: Handle, index: number, name: Buffer, nameLength: Buffer, reserved: Handle, className: Handle, classLength: Handle, written: Handle): number;
+  RegCloseKey(key: Handle): number;
+};
+
+const roots: Record<string, Handle> = { HKCU: 0xffffffff80000001n, HKLM: 0xffffffff80000002n };
+const readAccess = 0x20019;
+const moreData = 234;
+const nameChars = 16_384;
+const dataBytes = 65_536;
+const valueTypes: Record<number, RegistryValue['type']> = { 1: 'REG_SZ', 2: 'REG_EXPAND_SZ' };
+
+let calls: RegistryCalls | undefined;
+
+function loadCalls(): RegistryCalls {
+  const registry = new (process.getBuiltinModule('node:ffi') as Ffi).DynamicLibrary('advapi32.dll');
+  const signatures: Record<keyof RegistryCalls, string[]> = {
+    RegOpenKeyExW: ['pointer', 'buffer', 'uint32', 'uint32', 'buffer'],
+    RegEnumValueW: ['pointer', 'uint32', 'buffer', 'buffer', 'pointer', 'buffer', 'buffer', 'buffer'],
+    RegEnumKeyExW: ['pointer', 'uint32', 'buffer', 'buffer', 'pointer', 'pointer', 'pointer', 'pointer'],
+    RegCloseKey: ['pointer'],
+  };
+  return Object.fromEntries(Object.entries(signatures).map(([name, args]) => [name, registry.getFunction(name, { arguments: args, return: 'int32' })])) as unknown as RegistryCalls;
+}
+
 export function queryRegistry(key: string): Array<RegistryValue & { key: string }> {
-  const out = execFileSync(systemTool('cmd.exe'), ['/d', '/c', 'chcp', '65001', '>nul', '&', systemTool('reg.exe'), 'query', key, '/s'], { encoding: 'utf8', windowsHide: true });
+  calls ??= loadCalls();
+  const { RegOpenKeyExW, RegEnumValueW, RegEnumKeyExW, RegCloseKey } = calls;
+  const [root = '', ...rest] = key.split('\\');
+  const opened = Buffer.alloc(8);
+  const failed = RegOpenKeyExW(roots[root] ?? 0n, Buffer.from(`${rest.join('\\')}\0`, 'utf16le'), 0, readAccess, opened);
+  if (failed !== 0) throw new Error(`Windows did not open the registry key ${key} (error ${failed}).`);
+  const handle = opened.readBigUInt64LE();
   const rows: Array<RegistryValue & { key: string }> = [];
-  let current = key;
-  for (const line of out.split(/\r?\n/)) {
-    if (line.startsWith('HKEY_')) {
-      current = line.trim();
-      continue;
+  const name = Buffer.alloc(nameChars * 2);
+  const nameLength = Buffer.alloc(4);
+  const type = Buffer.alloc(4);
+  const data = Buffer.alloc(dataBytes);
+  const dataLength = Buffer.alloc(4);
+  const nameText = (): string => name.toString('utf16le', 0, nameLength.readUInt32LE() * 2);
+  try {
+    for (let index = 0; ; index += 1) {
+      nameLength.writeUInt32LE(nameChars);
+      dataLength.writeUInt32LE(dataBytes);
+      const ended = RegEnumValueW(handle, index, name, nameLength, 0n, type, data, dataLength);
+      if (ended === moreData) continue;
+      if (ended !== 0) break;
+      const kind = valueTypes[type.readUInt32LE()];
+      if (kind !== undefined && nameText() !== '') rows.push({ key, name: nameText(), type: kind, value: data.toString('utf16le', 0, dataLength.readUInt32LE()).split('\0')[0] ?? '' });
     }
-    const match = /^ {4}(.+?) {4}(REG_SZ|REG_EXPAND_SZ)(?: {4}(.*))?$/.exec(line);
-    if (match?.[1] !== undefined) {
-      rows.push({ key: current, name: match[1], type: match[2] as RegistryValue['type'], value: match[3] ?? '' });
+    for (let index = 0; ; index += 1) {
+      nameLength.writeUInt32LE(nameChars);
+      if (RegEnumKeyExW(handle, index, name, nameLength, 0n, 0n, 0n, 0n) !== 0) break;
+      rows.push(...queryRegistry(`${key}\\${nameText()}`));
     }
+  } finally {
+    RegCloseKey(handle);
   }
   return rows;
 }
@@ -82,8 +127,8 @@ export function freshEnvironment(processEnv: Record<string, string | undefined>)
     if (value !== undefined) base[name] = value;
   }
   try {
-    const volatileKey = 'HKEY_CURRENT_USER\\Volatile Environment';
-    const volatile = queryRegistry('HKCU\\Volatile Environment');
+    const volatileKey = 'HKCU\\Volatile Environment';
+    const volatile = queryRegistry(volatileKey);
     return buildEnvironment(
       {
         system: queryRegistry('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'),

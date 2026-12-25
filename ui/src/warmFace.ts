@@ -23,8 +23,8 @@ export function countdown(ms: number): string {
 const shortStates: ReadonlyArray<readonly [RegExp, string]> = [
   [/session works/i, 'after this Turn'],
   [/cache is cold/i, 'cache cold'],
-  [/did not report/i, 'point unknown'],
-  [/auto-compact/i, 'context full'],
+  [/did not report|not known when/i, 'point unknown'],
+  [/auto-compact|almost full/i, 'context full'],
   [/limit|% or more/i, 'limit'],
   [/your answer/i, 'waits for you'],
   [/quit waits/i, 'quit waits'],
@@ -66,6 +66,12 @@ export function warmFace(view: KeepWarmView | undefined, cacheAt: number | null,
   if (view.next === null) return { on: true, lead: 'no more pings', end, tone: 'on', hover, wait: null };
   const left = view.next - now;
   return { on: true, lead: `ping in ${countdown(left)}`, end, tone: 'on', hover, wait: nextChange(left) };
+}
+
+export function warmDetail(face: WarmFace, hours: number, minutes: number): string {
+  if (face.on && face.lead !== '') return `${face.lead.charAt(0).toUpperCase()}${face.lead.slice(1)} · ${face.end}`;
+  const plan = `A ping each ${minutes} minutes for ${lasting(hours)}`;
+  return face.lead === '' ? plan : `The cache ends in ${face.lead}. ${plan}`;
 }
 
 export const fitWidth = (full: number, end: number, room: number): number => (full <= room ? full : end > 0 && full - end <= room ? full - end : 0);

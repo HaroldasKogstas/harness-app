@@ -1,6 +1,9 @@
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { RewindFilesResult } from '@anthropic-ai/claude-agent-sdk/core';
 import type { SessionModel, TranscriptEvent } from '@harness/extension-api';
 import type { RewindTarget } from '@harness/protocol/sessions';
+import { withoutReminders } from './prompts/merge.ts';
 import { changedLines, obj, textsOf } from './usage/rows.ts';
 
 const fileTools = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -23,13 +26,20 @@ export function rewindTargets(model: SessionModel): RewindTarget[] {
     }
     targets.push({
       uuid,
-      text: textsOf(line.content).join('\n'),
+      text: withoutReminders(textsOf(line.content).join('\n')),
       time: line.timestamp ?? null,
       point: line.parent,
       files: [...files].map(([path, counts]) => ({ path, ...counts })),
     });
   });
   return targets.reverse();
+}
+
+export function restoredText({ filesChanged = [], skippedLinks = 0 }: Pick<RewindFilesResult, 'filesChanged' | 'skippedLinks'>): string {
+  const [first] = filesChanged;
+  const done = first === undefined ? 'No file changed.' : filesChanged.length === 1 ? `Restored ${path.basename(first)}.` : `Restored ${filesChanged.length} files.`;
+  if (skippedLinks > 0) return `${done} ${skippedLinks === 1 ? '1 file stays as it is, because Claude Code has no safe copy of it' : `${skippedLinks} files stay as they are, because Claude Code has no safe copy of them`}.`;
+  return first === undefined ? `${done} Each file has its text from before this Prompt already.` : done;
 }
 
 export type RewindPoints = {

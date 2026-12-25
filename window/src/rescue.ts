@@ -2,7 +2,7 @@ const escape = (text: string): string => text.replaceAll('&', '&amp;').replaceAl
 
 export type RescuePart = 'ui' | 'server' | 'host';
 
-const titles: Record<RescuePart, string> = { ui: 'The Harness UI failed', server: 'The engine server failed', host: 'The Session host failed' };
+const titles: Record<RescuePart, string> = { ui: 'The window did not load', server: 'The Harness stopped', host: 'The Harness stopped' };
 
 export function rescuePage(template: string, part: RescuePart, error: string, log: string, olderBuild: number | null): string {
   const page = template.replace('{{title}}', () => titles[part]).replace('{{error}}', () => escape(error)).replace('{{log}}', () => escape(log));

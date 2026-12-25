@@ -7,6 +7,10 @@ const firstEstimateMs = 1200;
 const shortestMs = 1000;
 const longestStepMs = 1500;
 
+const waitsForYou = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
+const toolWords = (name: string): string => (waitsForYou.has(name) ? 'waiting for you' : name.replace(/^mcp__([^_].*?)__(.+)$/, (_name, server: string, tool: string) => `${server}: ${tool.replaceAll('_', ' ').trim()}`));
+
 export const waitingLabel = 'waiting';
 export const thinkingLabel = 'thinking';
 export const busyLabel = 'busy';
@@ -151,7 +155,10 @@ function next(state: PulseState, event: PulseEvent): PulseState {
       return withLabel({ ...state, thinking: null, message: { ...message, hidden: message.hidden || hidden, hiddenEnd: hidden ? at : message.hiddenEnd } }, at, labelOf(state) === thinkingLabel ? null : labelOf(state));
     }
     case 'tool': {
-      if (event.name !== null) return withLabel({ ...state, turn: true, tools: [...state.tools, { id: event.id ?? null, name: event.name }] }, at, event.name);
+      if (event.name !== null) {
+        const name = toolWords(event.name);
+        return withLabel({ ...state, turn: true, tools: [...state.tools, { id: event.id ?? null, name }] }, at, name);
+      }
       const tools = event.id === undefined ? [] : state.tools.filter((tool) => tool.id !== event.id);
       return withLabel({ ...state, tools, work: tools.length > 0 && state.work }, at, tools.at(-1)?.name ?? (state.turn ? waitingLabel : null));
     }

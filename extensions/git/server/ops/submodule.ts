@@ -3,6 +3,10 @@ import path from 'node:path';
 import type { z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
 import { checked, RemoteUrl, repoPathProblem, s4Titles, type GitPart, type SubmoduleStep } from '../../shared.ts';
+import { behindLinks, linksOut, withoutLinks } from './links.ts';
+import { listed, lossesOf } from './losses.ts';
+import { textOf, type Reader } from './merge.ts';
+import { parseStatusFiles } from './worktree.ts';
 
 export type SubmodulePart = GitPart<never, 'submoduleRun' | 'submoduleCommits' | 'submodulePlan'>;
 
@@ -48,7 +52,9 @@ export function createSubmodule(git: GitServer): SubmodulePart {
       submoduleRun: async (input) => {
         const { steps, network } = submoduleSteps(input);
         const title = s4Titles[`submodule${input.step[0]?.toUpperCase()}${input.step.slice(1)}` as keyof typeof s4Titles];
-        return git.queue.runOperation(input.repo, { kind: `submodule-${input.step}`, title: input.all === true && input.step === 'update' ? 'Update all submodules' : title, steps, network });
+        const links = input.step === 'delete' ? await linksOut(folderOf(input.repo, input.path)) : [];
+        const run = () => git.queue.runOperation(input.repo, { kind: `submodule-${input.step}`, title: input.all === true && input.step === 'update' ? 'Update all submodules' : title, steps, network });
+        return withoutLinks(links, run, ({ operation }) => operation.state === 'done');
       },
       submoduleCommits: async ({ repo, path: sub, from, to }) => {
         const folder = folderOf(repo, sub);
@@ -64,11 +70,23 @@ export function createSubmodule(git: GitServer): SubmodulePart {
         const forward = await log(`${from}..${to}`);
         return { rows: forward.length > 0 ? forward : await log(`${to}..${from}`) };
       },
-      submodulePlan: async ({ repo, path: sub }) => {
+      submodulePlan: async ({ repo, path: sub, step }) => {
         const folder = folderOf(repo, sub);
-        if (!fs.existsSync(path.join(folder, '.git'))) return { changed: 0 };
-        const result = await git.api.core.repos.read({ folder, args: ['status', '--porcelain'], kind: 'status', wait: 'user' });
-        return { changed: result.ok ? result.stdout.split('\n').filter((line) => line.trim() !== '').length : 0 };
+        if (!fs.existsSync(path.join(folder, '.git'))) return { lost: { files: [], total: 0 }, commits: [] };
+        const readerAt = (at: string): Reader => ({ folder: at, read: (args, kind = 'meta', input) => git.api.core.repos.read({ folder: at, args, kind, wait: 'user', ...(input === undefined ? {} : { input }) }) });
+        const reader = readerAt(folder);
+        if (step === 'delete') {
+          const files = parseStatusFiles((await reader.read(['status', '--porcelain', '-z', '--untracked-files=all'], 'status').then((result) => (result.ok ? result.stdout : ''))));
+          const linked = await behindLinks(folder, files.map((file) => file.path));
+          return { lost: listed(new Map(files.filter((file) => !linked.has(file.path)).map((file) => [file.path, file.untracked ? 'new' : 'changed']))), commits: [] };
+        }
+        const recorded = textOf(await readerAt(git.repos.pathOf(repo) ?? folder).read(['ls-files', '--stage', '--', `:(literal)${sub}`])).split(/\s+/)[1] ?? 'HEAD';
+        const [lost, alone] = await Promise.all([lossesOf(reader, recorded), reader.read(['log', '-n', '10', '--format=%H%x1f%s', 'HEAD', '--not', '--branches', '--remotes', '--tags', recorded], 'log')]);
+        const commits = textOf(alone).split('\n').flatMap((line) => {
+          const [sha = '', subject = ''] = line.split('\x1f');
+          return sha === '' ? [] : [{ sha, subject }];
+        });
+        return { lost, commits };
       },
     },
   };

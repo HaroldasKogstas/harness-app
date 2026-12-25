@@ -8,6 +8,7 @@ import { childEnvironment } from '@harness/protocol/environment';
 import type { Log } from '@harness/protocol/log';
 import { originOfEntrypoint, registryStatuses, registryWaits, type Origin, type RegistryProcess, type RegistryStatus, type RegistryWait } from '@harness/protocol/sessions';
 import { callEach } from '../listeners.ts';
+import { watchFolder } from '../watch-tree.ts';
 import { runAgents, type AgentRow } from './agents.ts';
 import { parentOrigin, readProcesses, type Command, type ProcessTable } from './processes.ts';
 
@@ -78,7 +79,7 @@ export function openRegistry(options: RegistryOptions): CoreRegistry {
   let noticed = false;
   let newlyBroken = false;
   let unlisted = new Set<number>();
-  let watcher: fs.FSWatcher | undefined;
+  let stopWatch: (() => void) | undefined;
   let queue = Promise.resolve();
   let closed = false;
 
@@ -276,13 +277,9 @@ export function openRegistry(options: RegistryOptions): CoreRegistry {
   }
 
   function watch(): void {
-    if (watcher !== undefined || closed) return;
+    if (stopWatch !== undefined || closed) return;
     try {
-      watcher = fs.watch(folder, (_event, name) => settle(name));
-      watcher.on('error', () => {
-        watcher?.close();
-        watcher = undefined;
-      });
+      stopWatch = watchFolder(folder, false, (_event, name) => settle(name), () => (stopWatch = undefined));
     } catch (error) {
       if (!gone.has(errorCode(error))) throw error;
     }
@@ -308,7 +305,7 @@ export function openRegistry(options: RegistryOptions): CoreRegistry {
     },
     async close() {
       closed = true;
-      watcher?.close();
+      stopWatch?.();
       clearInterval(checks);
       for (const timer of settling.values()) clearTimeout(timer);
       await queue;

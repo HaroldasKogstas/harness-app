@@ -284,9 +284,10 @@ test('a forecast never shows a time in the past, and a Limit at 100% has no fore
   expect(limitNow(weekly(100, start), start, start).forecast).toBeNull();
 });
 
-test('a rate_limit_event with status rejected is a Limit hit of its Session with its Limit and its reset time, and an allowed one is none', () => {
+test('a rate_limit_event with status rejected is a Limit hit of its Session with its Limit and its reset time, and an allowed one, or one with no Limit and no reset time, is none', () => {
   expect(limitHitOf({ status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1793505600 }, 's1', start)).toEqual({ sessionId: 's1', limit: 'five_hour', resetsAt: 1793505600000, time: start });
-  expect(limitHitOf({ status: 'rejected' }, 's1', start)).toEqual({ sessionId: 's1', limit: 'unknown', resetsAt: null, time: start });
+  expect(limitHitOf({ status: 'rejected', resetsAt: 1793505600 }, 's1', start)).toEqual({ sessionId: 's1', limit: 'unknown', resetsAt: 1793505600000, time: start });
+  expect(limitHitOf({ status: 'rejected', isUsingOverage: false }, 's1', start)).toBeNull();
   expect(limitHitOf({ status: 'allowed_warning', rateLimitType: 'five_hour', utilization: 0.9 }, 's1', start)).toBeNull();
 });
 

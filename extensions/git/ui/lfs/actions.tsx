@@ -117,7 +117,7 @@ function FileRows({ files, label }: { files: readonly File[]; label: string }) {
   return (
     <ul aria-label={label} className="max-h-40 overflow-y-auto rounded-[3px] border border-line">
       {shown.map((file) => (
-        <li key={`${file.oid}:${file.path}`} className="flex justify-between gap-3 px-2 py-0.5 font-mono text-[12px]">
+        <li key={`${file.oid}:${file.path}`} className="flex justify-between gap-3 px-2 py-0.5 font-mono text-sm">
           <span className="truncate text-text" title={file.path}>
             {file.path}
           </span>
@@ -175,7 +175,7 @@ function LfsStatusDialog({ region, close }: { region: RegionProps; close(): void
             Locks…
           </button>
           <span className="flex-1" />
-          <button type="button" className="btn btn-primary" onClick={close}>
+          <button type="button" className="btn btn-secondary" onClick={close}>
             Close
           </button>
         </>
@@ -193,7 +193,7 @@ function LfsStatusDialog({ region, close }: { region: RegionProps; close(): void
               Remove Git LFS…
             </api.BusyButton>
           ) : (
-            <api.BusyButton className="btn btn-secondary" busyText={waitTexts.running('Initialize Git LFS')} onClick={() => run(region, { step: 'install' })}>
+            <api.BusyButton className="btn btn-primary" busyText={waitTexts.running('Initialize Git LFS')} onClick={() => run(region, { step: 'install' })}>
               Initialize Git LFS
             </api.BusyButton>
           )}
@@ -204,7 +204,7 @@ function LfsStatusDialog({ region, close }: { region: RegionProps; close(): void
           <span className="text-muted">Tracked patterns</span>
           <ul aria-label="Tracked patterns" className="flex flex-wrap gap-1">
             {state.tracked.map((pattern) => (
-              <li key={pattern} className="flex items-center gap-1 rounded-[3px] border border-line px-1.5 font-mono text-[12px] text-text">
+              <li key={pattern} className="flex items-center gap-1 rounded-[3px] border border-line px-1.5 font-mono text-sm text-text">
                 {pattern}
                 <button type="button" aria-label={`Stop tracking ${pattern}`} title={state.macro.includes(pattern) ? macroNote : 'Stop tracking with Git LFS'} disabled={off !== undefined || state.macro.includes(pattern)} className="text-faint hover:text-text disabled:cursor-default disabled:opacity-40 disabled:hover:text-faint" onClick={() => void run(region, { step: 'untrack', pattern })}>
                   ×
@@ -304,6 +304,9 @@ function LfsLocksDialog({ region, close }: { region: RegionProps; close(): void 
           <button type="button" className="btn btn-secondary" onClick={() => setRound((count) => count + 1)}>
             Refresh
           </button>
+          <button type="button" className="btn btn-secondary" onClick={close}>
+            Close
+          </button>
           <api.BusyButton
             className="btn btn-primary"
             disabled={chosen.length === 0}
@@ -326,7 +329,7 @@ function LfsLocksDialog({ region, close }: { region: RegionProps; close(): void 
         </p>
       )}
       <div className="max-h-80 overflow-y-auto rounded-[3px] border border-line">
-        <table aria-label="Git LFS locks" className="w-full table-fixed text-left text-[12.5px]">
+        <table aria-label="Git LFS locks" className="w-full table-fixed text-left text-base">
           <colgroup>
             <col className="w-8" />
             <col />
@@ -401,7 +404,7 @@ function TrackDialog({ region, file, close }: { region: RegionProps; file: strin
       onClose={close}
     >
       <p className="text-muted">The pattern goes to .gitattributes. Git LFS then stores the files that match it.</p>
-      <fieldset className="flex flex-col gap-1">
+      <fieldset className="flex flex-col gap-1.5">
         {extension !== null && (
           <api.Radio name="lfs-track" checked={choice === 'kind'} onChange={() => setChoice('kind')}>
             All .{extension} files
@@ -430,11 +433,11 @@ export async function downloadLfs(region: RegionProps, paths: readonly string[],
   await run(region, { step: 'download', paths: [...paths], ...(ref === undefined ? {} : { ref }) });
 }
 
-export function lfsFileMenu(region: RegionProps, paths: readonly string[]): MenuEntry[] {
+export function lfsFileMenu(region: RegionProps, paths: readonly string[]): { own: MenuEntry[]; track: MenuEntry[] } {
   const repo = region.page.repo;
-  if (repo === null || paths.length === 0) return [];
+  if (repo === null || paths.length === 0) return { own: [], track: [] };
   const state = states.get(repo);
-  if (state === undefined) return [];
+  if (state === undefined) return { own: [], track: [] };
   const off = state.installed ? undefined : 'Git LFS is not installed on this PC';
   const first = paths[0] as string;
   const pattern = patternOf(state.tracked, first);
@@ -443,16 +446,17 @@ export function lfsFileMenu(region: RegionProps, paths: readonly string[]): Menu
   const owners = [...new Set(locks.map((lock) => lock.owner))].join(', ');
   const items: MenuEntry[] = [
     ...(tracked ? [{ id: 'lfs-download', label: 'Download', ...(off === undefined ? {} : { off }), run: () => downloadLfs(region, paths) }] : []),
-    { id: 'lfs-lock', label: paths.length > 1 ? `Lock ${paths.length} files` : 'Lock', ...(off === undefined ? {} : { off }), run: () => lockStep(region, 'lock', paths) },
+    { id: 'lfs-lock', label: paths.length > 1 ? `Lock ${paths.length} Files` : 'Lock', ...(off === undefined ? {} : { off }), run: () => lockStep(region, 'lock', paths) },
     { id: 'lfs-unlock', label: locks.length > 0 ? `Unlock (locked by ${owners})` : 'Unlock', ...(off === undefined ? {} : { off }), run: () => lockStep(region, 'unlock', paths) },
-    { id: 'lfs-unlock-force', label: 'Unlock with force', ...(off === undefined ? {} : { off }), run: () => lockStep(region, 'unlock', paths, true) },
+    { id: 'lfs-unlock-force', label: 'Unlock with Force', ...(off === undefined ? {} : { off }), run: () => lockStep(region, 'unlock', paths, true) },
     pattern === null
       ? { id: 'lfs-track', label: 'Track with Git LFS…', ...(off === undefined ? {} : { off }), run: () => openTrackWithLfs(region, first) }
-      : { id: 'lfs-untrack', label: `Stop tracking ${pattern}`, ...(off !== undefined ? { off } : state.macro.includes(pattern) ? { off: macroNote } : {}), run: () => run(region, { step: 'untrack', pattern }) },
-    { id: 'lfs-status', label: 'Git LFS status…', run: () => openLfsStatus(region) },
-    { id: 'lfs-locks', label: 'Git LFS locks…', run: () => openLfsLocks(region) },
+      : { id: 'lfs-untrack', label: `Stop Tracking ${pattern}`, ...(off !== undefined ? { off } : state.macro.includes(pattern) ? { off: macroNote } : {}), run: () => run(region, { step: 'untrack', pattern }) },
+    { id: 'lfs-status', label: 'Git LFS Status…', run: () => openLfsStatus(region) },
+    { id: 'lfs-locks', label: 'Git LFS Locks…', run: () => openLfsLocks(region) },
   ];
-  return [{ id: 'lfs', label: 'Git LFS', items }];
+  if (state.tracked.length === 0 && locks.length === 0) return { own: [], track: items.filter((item) => item.id === 'lfs-track') };
+  return { own: [{ id: 'lfs', label: 'Git LFS', items }], track: [] };
 }
 
 export function LfsMark({ repo, path }: { repo: string; path: string }) {
@@ -462,9 +466,9 @@ export function LfsMark({ repo, path }: { repo: string; path: string }) {
   if (state === undefined || (patternOf(state.tracked, path) === null && lock === undefined)) return null;
   return (
     <span className="flex flex-none items-center gap-1" title={lock === undefined ? 'Git LFS' : `Git LFS · locked by ${lock.owner}`}>
-      <span className="rounded-[2px] border border-line2 px-1 font-mono text-[9.5px] text-faint">LFS</span>
+      <span className="rounded-[2px] border border-line2 px-1 font-mono text-2xs text-faint">LFS</span>
       {lock !== undefined && (
-        <span data-testid="lfs-lock" className="flex items-center gap-0.5 text-[11px] text-acc2">
+        <span data-testid="lfs-lock" className="flex items-center gap-0.5 text-xs text-acc2">
           <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="size-3">
             <path d="M4 7.5h8v6H4ZM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" />
           </svg>

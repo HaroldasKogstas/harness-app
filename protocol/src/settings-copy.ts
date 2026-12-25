@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { DeviceId } from './devices.ts';
 import { defaultSettings, Settings } from './settings.ts';
 
-export const settingGroups = ['look', 'zoom', 'sidebar', 'chat', 'rail', 'prompts', 'new-session', 'helpers', 'alerts', 'stats', 'extensions'] as const;
+export const settingGroups = ['look', 'zoom', 'sidebar', 'chat', 'rail', 'prompts', 'new-session', 'helpers', 'alerts', 'stats', 'devices', 'extensions'] as const;
 
 export const SettingGroup = z.enum(settingGroups);
 
@@ -19,6 +19,7 @@ export const groupNames: Record<SettingGroup, string> = {
   helpers: 'Keep going, Keep warm, and helper models',
   alerts: 'Alerts and sounds',
   stats: 'Stats',
+  devices: 'Device names and icons',
   extensions: 'Extension switches',
 };
 
@@ -71,6 +72,7 @@ export const settingClasses: Record<keyof Settings, SettingClass> = {
   thinkingVideoBackingShape: 'look',
   statusLine: 'rail',
   statusLineRows: 'rail',
+  statusLineLow: 'rail',
   moduleOptions: 'rail',
   moduleSizes: 'rail',
   railLayout: 'rail',
@@ -95,6 +97,7 @@ export const settingClasses: Record<keyof Settings, SettingClass> = {
   updateCheckAtStart: 'never',
   extensionSettings: 'never',
   devices: 'never',
+  deviceLooks: 'devices',
   devicePort: 'never',
 };
 
@@ -139,6 +142,7 @@ const settingNames: Partial<Record<keyof Settings, string>> = {
   thinkingVideoBackingShape: 'Thinking video backing shape',
   statusLine: 'Status line layout',
   statusLineRows: 'Rows of the status line',
+  statusLineLow: 'One low status line in a low window',
   moduleOptions: 'Module options',
   moduleSizes: 'Module sizes',
   railLayout: 'Rail layout',
@@ -155,6 +159,7 @@ const settingNames: Partial<Record<keyof Settings, string>> = {
   sessionNames: 'Name a Session that has no name',
   sessionNameModel: 'Model for Session names',
   agentSearch: 'Agent search model and effort',
+  deviceLooks: 'Names, icons, and colors',
 };
 
 const builtInPick = /^[a-z0-9][a-z0-9-]{0,60}$/;
@@ -185,6 +190,7 @@ export const extensionParts: Record<string, Record<string, ExtensionPart>> = {
         return Object.keys(merged).length === 0 ? undefined : merged;
       },
     },
+    agentSessions: { group: 'helpers', name: 'Notifications of Sessions that an agent started' },
   },
   stats: {
     monthlyPlanFee: { group: 'stats', name: 'Monthly plan fee' },
@@ -357,8 +363,24 @@ export function templateLines(here: unknown, next: unknown): string[] {
   return lines.length > 0 ? lines : ['The same templates in another order'];
 }
 
-const changeOf = ({ item, here, next }: Difference): SettingChange =>
-  item.key === 'promptTemplates' ? { id: item.id, name: item.name, here: templateCount(here), there: templateCount(next), lines: templateLines(here, next) } : { id: item.id, name: item.name, here: shortValue(here), there: shortValue(next) };
+const deviceCount = (value: unknown): string => {
+  const count = isRecord(value) ? Object.keys(value).length : 0;
+  return `${count} ${count === 1 ? 'Device' : 'Devices'}`;
+};
+
+function lookLines(here: unknown, next: unknown): string[] {
+  const before = isRecord(here) ? here : {};
+  const after = isRecord(next) ? next : {};
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((id) => !same(before[id], after[id])).map((id) => after[id] ?? before[id]);
+  return [`Changed: ${names(changed.flatMap((look) => (isRecord(look) ? [String(look.name)] : [])))}`];
+}
+
+const changeOf = ({ item, here, next }: Difference): SettingChange => {
+  const { id, name } = item;
+  if (item.key === 'promptTemplates') return { id, name, here: templateCount(here), there: templateCount(next), lines: templateLines(here, next) };
+  if (item.key === 'deviceLooks') return { id, name, here: deviceCount(here), there: deviceCount(next), lines: lookLines(here, next) };
+  return { id, name, here: shortValue(here), there: shortValue(next) };
+};
 
 export type GroupPreview = { group: SettingGroup; name: string; changes: SettingChange[] };
 

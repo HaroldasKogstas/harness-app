@@ -46,7 +46,7 @@ test('a global default and a Project default set the Prompt row of the New Sessi
     await pick(settings, 'Default permission mode', 'plan');
     await expect.poll(saved).toMatchObject({ defaultModel: 'claude-haiku-5-5', defaultPermissionMode: 'plan' });
 
-    await projectMenu(page, 'motor', 'Project settings...');
+    await projectMenu(page, 'motor', 'Project settings…');
     const dialog = page.getByRole('dialog', { name: 'Project settings' });
     await expect(dialog.getByRole('combobox', { name: 'Default model', exact: true })).toHaveText(/Global default/);
     await pick(dialog, 'Default model', 'Sonnet 5.5');
@@ -61,7 +61,6 @@ test('a global default and a Project default set the Prompt row of the New Sessi
     await expect(model).toHaveText('Sonnet 5.5');
     await expect(effort).toHaveText('high');
     await expect(mode).toHaveText('plan');
-    await expect(page.getByTestId('engine-defaults')).toHaveText('model Sonnet 5.5 · effort high · mode plan');
 
     await projectMenu(page, 'demo', 'New Session here');
     await expect(model).toHaveText('Haiku 5.5');

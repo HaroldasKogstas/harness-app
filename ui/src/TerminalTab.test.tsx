@@ -26,7 +26,7 @@ function renderTab(extra: Partial<TerminalTabProps>, windowHandlers = {}) {
   return props;
 }
 
-test('the command box runs its line on Enter and with Run, is busy until its Terminal Tab opens, and a recent command chip runs or goes away', () => {
+test('the command box runs its line on Enter and with Run, is busy until its Terminal Tab opens, and a recent command chip runs or goes away', async () => {
   const onRun = vi.fn();
   const onRemove = vi.fn();
   const onCommand = vi.fn();
@@ -37,7 +37,7 @@ test('the command box runs its line on Enter and with Run, is busy until its Ter
   fireEvent.change(box, { target: { value: 'echo there' } });
   expect(onCommand).toHaveBeenLastCalledWith('echo there');
   fireEvent.keyDown(box, { key: 'Enter' });
-  expect((screen.getByRole('button', { name: 'Starting…' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(((await screen.findByRole('button', { name: 'Starting…' })) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'worktree-01' }));
   cleanup();
   const again = (): void => void render(<CommandBox command="echo hi" shell="powershell" recent={['worktree-01', 'npm test']} onCommand={onCommand} onRun={onRun} onRemove={onRemove} />);
@@ -101,10 +101,10 @@ test('the close question closes the Tab or cancels', () => {
 
 test('with an old Session host, the Terminal Tab and the close question say that the programs that it starts end with it', () => {
   renderTab({ windowsEnd: true });
-  expect(screen.getByTestId('windows-end').textContent).toBe('Programs that this Terminal starts end with it until the next Full restart of the Harness.');
+  expect(screen.getByTestId('windows-end').textContent).toBe('When you close this Terminal, its programs end too. A Full restart of the Harness changes that.');
   cleanup();
   render(<CloseTerminalTab windowsEnd onClose={() => {}} onCancel={() => {}} />);
-  expect(screen.getByRole('dialog', { name: 'Close the Terminal Tab' }).textContent).toContain('end the shell and all programs that it started?');
+  expect(screen.getByRole('dialog', { name: 'Close the Terminal Tab' }).textContent).toContain('The shell and all programs that it started end.');
 });
 
 test('a Terminal Tab waits for its shell, and a shell or a Run that does not start ends the wait after the time limit and says so', async () => {

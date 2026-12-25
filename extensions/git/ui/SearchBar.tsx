@@ -191,7 +191,7 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
     ) : !hits.done ? (
       <>
         <api.Wait text={`Searching… ${Math.round(hits.seconds)} s, ${shas.length.toLocaleString('en-US')} found`} delay={0} />
-        <button type="button" onClick={cancel} className="btn btn-plain h-6 flex-none px-2 text-[12px]">
+        <button type="button" onClick={cancel} className="btn btn-plain h-6 flex-none px-2 text-sm">
           Cancel
         </button>
       </>
@@ -237,7 +237,7 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
         className="field h-7 min-w-0 flex-1"
       />
       <api.Select label="Search scope" value={query.scope} options={scopes} onChange={(scope) => setQuery({ ...query, scope })} className="w-[140px] flex-none" />
-      <div className="flex min-w-[110px] flex-none items-center justify-end gap-2 text-[12px]">{status}</div>
+      <div className="flex min-w-[110px] flex-none items-center justify-end gap-2 text-sm">{status}</div>
       <button type="button" title="Previous hit (Shift+F3)" aria-label="Previous hit" onClick={() => step(-1)} className="flex size-7 flex-none items-center justify-center rounded-[3px] text-muted hover:bg-hover hover:text-text">
         <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
           <path d="m4 10 4-4 4 4" />
@@ -266,7 +266,7 @@ export function SearchBar({ region, snapshot, onGo, onHits, onClose }: { region:
               }}
               className={`group flex h-7 cursor-default items-center gap-2 px-2 ${index === recentAt ? 'bg-hover' : 'hover:bg-hover'}`}
             >
-              <span className="w-[80px] flex-none text-[11px] text-faint">{kinds.find((kind) => kind.value === item.kind)?.label}</span>
+              <span className="w-[80px] flex-none text-xs text-faint">{kinds.find((kind) => kind.value === item.kind)?.label}</span>
               <span className="min-w-0 flex-1 truncate">{item.text}</span>
               <button
                 type="button"

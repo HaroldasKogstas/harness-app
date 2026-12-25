@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { layoutMode } from './mode.ts';
+import { layoutMode, touchFirst } from './mode.ts';
 
 type Facts = { window: string; ratio: number; visual: string; mode: string; pointer: string };
 
@@ -11,7 +11,7 @@ function read(): Facts {
     window: `${window.innerWidth} x ${window.innerHeight}`,
     ratio: Number(window.devicePixelRatio.toFixed(4)),
     visual: visual === null ? 'none' : `${round(visual.width)} x ${round(visual.height)}, top ${round(visual.offsetTop)}, scale ${round(visual.scale)}`,
-    mode: layoutMode(window.innerWidth),
+    mode: document.documentElement.dataset['layout'] ?? layoutMode(window.innerWidth, window.innerHeight, touchFirst()),
     pointer: typeof window.matchMedia !== 'function' ? 'unknown' : `${window.matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine'}, ${window.matchMedia('(hover: hover)').matches ? 'hover' : 'no hover'}`,
   };
 }
@@ -31,7 +31,7 @@ export function ScreenFacts({ build }: { build: string }) {
     };
   }, []);
   return (
-    <div data-testid="screen-facts" className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+56px)] right-2 z-[60] flex max-w-[min(360px,calc(100vw-16px))] flex-col rounded-[3px] border border-line2 bg-raised px-2 py-1 font-mono text-[10.5px] leading-[1.45] text-muted opacity-90">
+    <div data-testid="screen-facts" className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+56px)] right-2 z-[60] flex max-w-[min(360px,calc(100vw-16px))] flex-col rounded-[3px] border border-line2 bg-raised px-2 py-1 font-mono text-xs leading-[1.45] text-muted opacity-90">
       <p>window {facts.window} · ratio {facts.ratio}</p>
       <p>visual {facts.visual}</p>
       <p>

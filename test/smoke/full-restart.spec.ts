@@ -41,7 +41,7 @@ test('a Full restart waits for a busy turn and shows the bar; Restart now stops 
     expect(await restart(config, 'all')).toContain('A Full restart waits');
     const bar = page.getByTestId('shutdown-bar');
     await expect(bar).toContainText('Full restart waits for 1 busy Session');
-    await expect(bar).toContainText('(a turn)');
+    await expect(bar).toContainText('(a Turn)');
     const starts = hostLog(instance.dataDir).filter((line) => line.event === 'listening').length;
     await bar.getByRole('button', { name: 'Restart now' }).click();
 

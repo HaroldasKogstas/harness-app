@@ -19,7 +19,7 @@ export function useEnterConfirm(marker: RefObject<HTMLElement | null>, idle: boo
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Enter' || event.isComposing) return;
       if (event.repeat) return void event.preventDefault();
-      if (event.defaultPrevented || event.ctrlKey || event.altKey || event.shiftKey || (event.target instanceof Element && event.target.closest(passive) !== null)) return;
+      if (event.defaultPrevented || event.altKey || event.shiftKey || (!event.ctrlKey && event.target instanceof Element && event.target.closest(passive) !== null)) return;
       const button = box.querySelector<HTMLButtonElement>(confirmSelector);
       if (button === null || button.disabled) return;
       event.preventDefault();

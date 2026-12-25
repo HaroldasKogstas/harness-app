@@ -14,6 +14,7 @@ type Vectors = {
   requests: Request[];
   streams: Array<Omit<Request, 'body' | 'bodyHash'>>;
   answers: Array<{ receiver: string; nonce: string; body: string; bodyHash: string; text: string; publicKey: string; signature: string }>;
+  clocks: Array<{ receiver: string; nonce: string; time: string; publicKey: string; signature: string }>;
 };
 
 const vectors = JSON.parse(fs.readFileSync(path.join(appSource, 'test', 'vectors.json'), 'utf8')) as Vectors;
@@ -157,6 +158,11 @@ test.skipIf(pcSigned === undefined)('the vectors match the pairing and signed re
     expect(pcSigned.bodyHash(v.body)).toBe(v.bodyHash);
     expect(pcSigned.answerText(v.receiver, v.nonce, v.bodyHash)).toBe(v.text);
     expect(crypto.verify('sha256', Buffer.from(v.text, 'utf8'), spki(v.publicKey), Buffer.from(v.signature, 'base64'))).toBe(true);
+  }
+  for (const v of vectors.clocks) {
+    const signer = pcSigned.createSigner({ identity: { deviceId: v.receiver, publicKey: '', sign: () => '' }, trust: { trusted: () => ({ publicKey: v.publicKey }) }, now: () => 0 });
+    expect(signer.answered('pc', v.nonce, 401, { 'x-harness-time': v.time, 'x-harness-answer': v.signature })).toBe(true);
+    expect(signer.clockOf('pc')).toBe(Number(v.time));
   }
   const ticket = vectors.requests[0];
   expect(pcDevices.TicketRequest.safeParse(JSON.parse(ticket?.body ?? '')).success).toBe(true);

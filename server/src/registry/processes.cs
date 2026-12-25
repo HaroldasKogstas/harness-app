@@ -1,8 +1,15 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+
+[assembly: AssemblyTitle("Harness process helper")]
+[assembly: AssemblyDescription("Finds the processes of the Sessions of the Harness.")]
+[assembly: AssemblyProduct("Harness")]
+[assembly: AssemblyCompany("Harness")]
+[assembly: AssemblyVersion("1.0.0.0")]
 
 static class Processes
 {

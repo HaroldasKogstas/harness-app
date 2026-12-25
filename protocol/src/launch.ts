@@ -1,9 +1,35 @@
 import { z } from 'zod';
 import { CompactWindow } from './compact.ts';
+import { DeviceId, RemoteFolder } from './devices.ts';
+import { homeOf, seenFrom, type Networks } from './network-paths.ts';
 
 export const effortLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export const permissionModes = ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto'] as const;
+
+const modeWords: Readonly<Record<string, readonly [name: string, note: string]>> = {
+  default: ['manual', 'Asks before each tool that your rules do not allow'],
+  acceptEdits: ['accept edits', 'Edits files without a question, and asks for the rest'],
+  bypassPermissions: ['bypass permissions', 'Runs each tool with no question and no check'],
+  plan: ['plan', 'Reads and makes a plan, and changes nothing'],
+  dontAsk: ["don't ask", 'Never asks, and refuses what your rules do not allow'],
+  auto: ['auto', 'A check allows or refuses each action, so it seldom asks'],
+};
+
+export const signInStep = 'Sign in, then send your Prompt again.';
+
+export const needsSignIn = (reason: string): boolean => reason.includes(signInStep) || reason.includes('claude auth login');
+
+export const scratchFolderName = 'harness-scratch';
+
+export function folderLabel(folder: string): string {
+  const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
+  return name === scratchFolderName ? 'No folder' : name;
+}
+
+export const modeName = (mode: string): string => modeWords[mode]?.[0] ?? mode;
+
+export const modeNote = (mode: string): string => modeWords[mode]?.[1] ?? '';
 
 export const fileLinkPrompt =
   'You run inside the Harness, a desktop app for Claude Code Sessions. The Harness turns a file path in your reply into a link that the user can click, when the file or folder exists. When you name a file or a folder for the user, write its full real path, or a path relative to the working directory, in an inline code span of its own. Do not shorten the path, and do not put a placeholder or an environment variable such as %TEMP% in it.';
@@ -67,6 +93,15 @@ export const StartChoices = z.object({
 
 export type StartChoices = z.infer<typeof StartChoices>;
 
+export const AwayPlace = z.object({
+  device: DeviceId,
+  folder: RemoteFolder.nullable().catch(null),
+  worktreeFolder: RemoteFolder.nullable().catch(null),
+  extraFolders: z.array(RemoteFolder).max(100).catch([]),
+});
+
+export type AwayPlace = z.infer<typeof AwayPlace>;
+
 export const NewSessionState = z.object({
   folder: z.string().nullable().catch(null),
   name: z.string().catch(''),
@@ -80,7 +115,10 @@ export const NewSessionState = z.object({
   mode: z.enum(['claude', 'terminal']).catch('claude'),
   command: z.string().catch(''),
   continue: z.boolean().optional().catch(undefined),
+  incognito: z.boolean().optional().catch(undefined),
   ...StartChoices.shape,
+  away: AwayPlace.optional().catch(undefined),
+  moved: z.object({ to: z.string().nullable(), left: AwayPlace.optional() }).optional().catch(undefined),
   held: z
     .object({
       folder: z.string(),
@@ -95,8 +133,10 @@ export const NewSessionState = z.object({
 
 export type NewSessionState = z.infer<typeof NewSessionState>;
 
+export const heldFolder = ({ folder, away }: Pick<NewSessionState, 'folder' | 'away'>): string | null => (away === undefined ? folder : `${away.device}:${away.folder ?? ''}`);
+
 export function heldDefaults(state: NewSessionState): EngineDefaults | null {
-  if (state.held === undefined || state.held.folder !== state.folder) return null;
+  if (state.held === undefined || state.held.folder !== heldFolder(state)) return null;
   const { folder: _folder, ...held } = state.held;
   return held;
 }
@@ -104,6 +144,13 @@ export function heldDefaults(state: NewSessionState): EngineDefaults | null {
 export function keptHeld(old: NewSessionState, next: NewSessionState): NewSessionState {
   if (old.held === undefined || next.held !== undefined) return next;
   return { ...next, folder: next.folder ?? old.folder, held: old.held };
+}
+
+export function stateThere({ away, moved: _moved, ...state }: NewSessionState): NewSessionState {
+  if (away === undefined) return state;
+  const { device: _device, ...place } = away;
+  const held = heldDefaults({ ...state, away });
+  return { ...state, ...place, held: held === null || place.folder === null ? undefined : { ...held, folder: place.folder } };
 }
 
 export type WorktreeRow = { path: string; name: string; branch: string | null; commit: string | null; main: boolean; off: string | null };
@@ -177,7 +224,17 @@ export type SessionFacts = {
 
 export const emptyNewSession: NewSessionState = { folder: null, name: '', extraFolders: [], model: null, effort: null, permissionMode: null, worktree: false, worktreeFolder: null, runStart: true, mode: 'claude', command: '' };
 
-export type Ask = { kind: 'trust'; project: string } | { kind: 'unity'; project: string } | { kind: 'error'; text: string } | { kind: 'wait'; text: string } | StartAsk;
+export type Ask = { on?: string } & ({ kind: 'trust'; project: string } | { kind: 'unity'; project: string } | { kind: 'end-incognito' } | { kind: 'error'; text: string } | { kind: 'wait'; text: string } | StartAsk);
+
+export const awayForm = (device: string, folder: string | null): NewSessionState => ({ ...emptyNewSession, away: { device, folder, worktreeFolder: null, extraFolders: [] } });
+
+export function atHome(state: NewSessionState, networks: Networks): NewSessionState {
+  const home = state.away !== undefined || state.incognito === true || state.folder === null ? null : homeOf(state.folder, networks);
+  if (home === null || home.device === null) return state;
+  const { device, path } = home;
+  const seen = (folder: string): string | null => seenFrom(device, homeOf(folder, networks), networks);
+  return { ...state, folder: null, worktreeFolder: null, extraFolders: [], away: { device, folder: path, worktreeFolder: state.worktreeFolder === null ? null : seen(state.worktreeFolder), extraFolders: state.extraFolders.flatMap((folder) => seen(folder) ?? []) } };
+}
 
 export function newSessionStateOf(state: unknown): NewSessionState {
   const parsed = NewSessionState.safeParse(state ?? {});

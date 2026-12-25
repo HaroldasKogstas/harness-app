@@ -53,6 +53,17 @@ const rows: ChatRow[] = [
   turn('turn-p2', 'You are welcome.'),
 ];
 
+test('the head of a Session that the list does not hold yet shows the first line of its Prompt, not the word Session', () => {
+  const { link, send } = fakeLink();
+  const shown = (name: string) => <ChatView link={link} sessionId="s1" name={name} />;
+  const view = render(shown('Session'));
+  const prompt: ChatRow = { kind: 'prompt', id: 'p1', text: 'Fix the build of the demo.\nThen run the tests.', time: null, pastes: [], sending: true };
+  send('s1', { header: { ...header, branch: null, start: null, version: null }, rows: [prompt], order: ['p1'] });
+  expect(screen.getByTestId('chat-name').textContent).toBe('Fix the build of the demo.');
+  view.rerender(shown('Fix the clock'));
+  expect(screen.getByTestId('chat-name').textContent).toBe('Fix the clock');
+});
+
 test('a streamed update of a Session does not end the wait of a jump, so the alert shows when the jump does not come', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const posted: ClientMessage[] = [];
@@ -98,15 +109,18 @@ function fakeLink(): { link: FakeLink; send(sessionId: string, update: Omit<Chat
   };
 }
 
-test('the chat view shows the Project and the branch in the chat header with a row of item places, the first row with the start and the Origin, and the Prompts and Turns of its Session', () => {
+test('the chat view shows the name of the Session with its menu, the Project, and the branch in the chat header with a row of item places, the first row with the start and the Origin, and the Prompts and Turns of its Session', () => {
   const { link, send } = fakeLink();
-  render(<ChatView link={link} sessionId="s1" />);
+  const onSessionMenu = vi.fn();
+  render(<ChatView link={link} sessionId="s1" name="Find the slow test" onSessionMenu={onSessionMenu} />);
 
   send('s1', { header, rows, order: rows.map((row) => row.id) });
 
   const chatHeader = screen.getByTestId('chat-header');
-  expect(chatHeader.textContent).toBe('demo/feature/chat-viewNormalNormalThinkingVerbose');
+  expect(chatHeader.textContent).toBe('Find the slow testdemofeature/chat-viewNormalNormalThinkingVerbose');
   expect(within(chatHeader).getByTestId('chat-header-items')).toBeDefined();
+  fireEvent.click(within(chatHeader).getByTestId('chat-name'));
+  expect(onSessionMenu).toHaveBeenCalledWith('s1', expect.anything());
   expect(screen.getByTestId('first-row').textContent).toBe('Session start · Fri 2 Oct 12:40 · started in the CLI (2.1.286)');
   expect(screen.getAllByTestId('prompt-text').map((prompt) => prompt.textContent)).toEqual(['Find the slow test.', 'Thanks.']);
   expect(screen.getAllByTestId('reply').map((reply) => reply.textContent)).toEqual(['The clock test was slow.', 'You are welcome.']);
@@ -154,7 +168,42 @@ test('a hook run after the last Turn starts no second Working row while the live
 
   const report: ChatRow = { kind: 'report', id: 'r1', title: 'A task', text: 'Done', time: null };
   send('s1', { header, rows: [report], order: [...rows.map((row) => row.id), 'h1', 'r1'], live });
-  expect(shown()).toEqual(['p1', 'turn-p1', 'p2', 'turn-p2', 'r1', 'starting-turn']);
+  expect(shown()).toEqual(['p1', 'turn-p1', 'p2', 'turn-p2', 'r1', 'turn-r1']);
+});
+
+test('the row of a Turn that starts stays the same element when the transcript has the Turn, so a selection and an open fold in it stay', () => {
+  const { link, send } = fakeLink();
+  render(<ChatView link={link} sessionId="s1" />);
+  const prompt: ChatRow = { kind: 'prompt', id: 'p3', text: 'One more.', time: null, pastes: [] };
+  const live = { startedAt: Date.now(), outputTokens: 4, now: null, reply: 'Here it is.', toolSeconds: null, waiting: null, activity: null };
+  const order = [...rows.map((row) => row.id), 'p3'];
+  send('s1', { header, rows: [...rows, prompt], order, live });
+  const text = screen.getByText('Here it is.');
+
+  send('s1', { header, rows: [turn('turn-p3', 'Here it is.', { work: [] })], order: [...order, 'turn-p3'], live: null });
+  expect(screen.getByText('Here it is.')).toBe(text);
+});
+
+test('the Work line and the Activity line show together with a Prompt that goes out, and the phrase stays when the Turn starts; with no connection only the Prompt shows', () => {
+  const { link, send } = fakeLink();
+  const prompt = { kind: 'prompt' as const, id: 'p3', text: 'One more.', time: null, pastes: [], sending: true as const };
+  const shown = (sends: readonly (typeof prompt)[], away = false) => <ChatView link={link} sessionId="s1" phrases={Array.from({ length: 50 }, (_, index) => `Phrase ${index}`)} sends={sends} away={away} footer={<div />} />;
+  const view = render(shown([]));
+  const order = rows.map((row) => row.id);
+  send('s1', { header, rows, order });
+  expect([screen.queryByText('Working'), screen.queryByTestId('activity-line')]).toEqual([null, null]);
+
+  view.rerender(shown([prompt], true));
+  expect([screen.queryByText('Working'), screen.queryByTestId('activity-line')]).toEqual([null, null]);
+  view.rerender(shown([prompt]));
+  expect(screen.getByText('Working')).toBeTruthy();
+  expect(screen.getByTestId('activity-text').textContent).toBe('Waiting for Claude');
+  const phrase = screen.getByTestId('activity-phrase').textContent;
+
+  const live = { startedAt: Date.now(), outputTokens: 0, now: null, reply: '', toolSeconds: null, waiting: null, activity: null };
+  send('s1', { header, rows: [{ ...prompt, sending: undefined } as never], order: [...order, 'p3'], live });
+  expect(screen.getAllByText('Working')).toHaveLength(1);
+  expect(screen.getByTestId('activity-phrase').textContent).toBe(phrase);
 });
 
 test('an open Work line and an open tool output stay open when their rows leave the page and come back, and when the Tab mounts the chat view again', async () => {
@@ -198,7 +247,7 @@ test('a Session that the Harness does not hold shows a line that says so', () =>
 
   send('s9', { header: null, rows: [], order: [] });
 
-  expect(screen.getByRole('status').textContent).toBe('The Harness has no Session with the ID s9.');
+  expect(screen.getByRole('status').textContent).toBe('This Session is not here any more. It was deleted, or its transcript file moved.');
 });
 
 test('two chat views show two Sessions at the same time, each with its own rows', () => {
@@ -220,7 +269,7 @@ test('two chat views show two Sessions at the same time, each with its own rows'
   expect(open).toEqual(['s1', 's2']);
   expect(within(screen.getByTestId('left')).getByTestId('prompt-text').textContent).toBe('Find the slow test.');
   expect(within(screen.getByTestId('right')).getByTestId('prompt-text').textContent).toBe('Thanks.');
-  expect(within(screen.getByTestId('right')).getByTestId('chat-header').textContent).toContain('demo/main');
+  expect(within(screen.getByTestId('right')).getByTestId('chat-header').textContent).toContain('demomain');
 });
 
 test('the chat link opens one chat for each watch, gives each chat message to its own watcher, and closes the chat at the end of the watch', () => {
@@ -306,6 +355,23 @@ test('the Thinking view shows the thinking text in the open Work line, and a sid
   expect(screen.getByText('A made-up old idea.').closest('.opacity-55')).not.toBeNull();
 });
 
+test('a Work line that holds only a line of Claude Code, which no view shows, does not open', () => {
+  const { link, send } = fakeLink();
+  render(<ChatView link={link} sessionId="s1" />);
+  send('s1', { header, rows: [turn('p9', 'I go on.', { work: [{ kind: 'line', id: 'g1', line: 'meta' }] })], order: ['p9'], view: 'normal' });
+
+  expect(screen.getByTestId('work-line').querySelector('button')).toBeNull();
+});
+
+test('a side path that begins in a Turn names no rewind, because Claude Code left it when the Turn was cut off', () => {
+  const { link, send } = fakeLink();
+  render(<ChatView link={link} sessionId="s1" />);
+  const rows: ChatRow[] = [{ kind: 'side-path', id: 'side-a9', count: 1, time: null, rows: [turn('p9', 'I begin.')] }];
+  send('s1', { header, rows, order: ['side-a9'], view: 'normal' });
+
+  expect(screen.getByRole('button', { name: 'Side path · 1 message that was cut off' })).toBeDefined();
+});
+
 test('the switch and Ctrl+O change the Transcript view of the Session, and the Prose width Full widens the column', () => {
   const { link, send, views } = fakeLink();
   render(
@@ -362,7 +428,7 @@ test('files dropped anywhere on the chat column join the Draft, with a drop hint
   );
   const file = new File(['abc'], 'notes.txt', { type: 'text/plain' });
 
-  fireEvent.dragEnter(screen.getByTestId('chat-scroll'), { dataTransfer: { types: ['Files'], files: [] } });
+  fireEvent.dragOver(screen.getByTestId('chat-scroll'), { dataTransfer: { types: ['Files'], files: [] } });
   expect(screen.getByTestId('drop-hint')).toBeDefined();
   await act(async () => {
     fireEvent.drop(screen.getByTestId('chat-header'), { dataTransfer: { types: ['Files'], files: [file] } });

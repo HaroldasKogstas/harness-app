@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { ExtensionStore, FolderSize, FolderWalk } from '@harness/extension-api';
-import { createDiskUse, dayMs, dirtyMost, startDelayMs, tables, type DiskOptions, type Watch } from './disk.ts';
+import type { ExtensionStore, FolderSize, FolderWalk, FolderWatch } from '@harness/extension-api';
+import { createDiskUse, dayMs, dirtyMost, startDelayMs, tables, type DiskOptions } from './disk.ts';
 
 let root: string;
 
@@ -65,6 +65,7 @@ function setup({ projects, ...options }: Partial<Omit<DiskOptions, 'projects'>> 
     made: async () => [],
     changed,
     walk,
+    watch: watched().watch,
     pauseMs: 0,
     ...options,
     projects: () => projects,
@@ -127,11 +128,7 @@ test('while a Session runs, the watcher notes the changed folders, and the turn 
   const project = path.join(root, 'live');
   write(path.join(project, 'src', 'a.txt'), 10);
   write(path.join(project, 'big', 'b.txt'), 1000);
-  let notify: (file: string | null) => void = () => {};
-  const watch: Watch = (_folder, onChange) => {
-    notify = onChange;
-    return () => {};
-  };
+  const { watch, notify } = watched();
   const { disk } = setup({ projects: [{ path: project, name: 'live' }], watch });
   await disk.refresh();
   disk.running(project, 's1', true);
@@ -139,8 +136,7 @@ test('while a Session runs, the watcher notes the changed folders, and the turn 
   write(path.join(project, 'src', 'a.txt'), 25);
   write(path.join(project, 'src', 'new', 'n.txt'), 5);
   write(path.join(project, 'big', 'b.txt'), 2000);
-  notify(path.join(project, 'src', 'a.txt'));
-  notify(path.join(project, 'src', 'new'));
+  notify(path.join(project, 'src'));
   const read = vi.spyOn(fs.promises, 'readdir');
   await disk.turnEnded(project);
 
@@ -154,90 +150,76 @@ test('a folder that goes away during a turn leaves the size at the turn end', as
   const project = path.join(root, 'gone');
   write(path.join(project, 'keep.txt'), 10);
   write(path.join(project, 'old', 'sub', 'o.txt'), 70);
-  let notify: (file: string | null) => void = () => {};
-  const { disk } = setup({
-    projects: [{ path: project, name: 'gone' }],
-    watch: (_folder, onChange) => {
-      notify = onChange;
-      return () => {};
-    },
-  });
+  const { watch, notify } = watched();
+  const { disk } = setup({ projects: [{ path: project, name: 'gone' }], watch });
   await disk.refresh();
   disk.running(project, 's1', true);
   fs.rmSync(path.join(project, 'old'), { recursive: true });
-  notify(path.join(project, 'old'));
+  notify(project);
   await disk.turnEnded(project);
 
   expect((await disk.view()).projects[0]?.folderSize).toBe(10);
 });
 
-test('a dropped watcher event walks that Project again in the background', async () => {
+test('a watch that lost changes walks that Project again in the background at the turn end', async () => {
   const project = path.join(root, 'dropped');
   write(path.join(project, 'a.txt'), 10);
-  let notify: (file: string | null) => void = () => {};
+  const { watch, notify } = watched();
   let clock = 0;
-  const { disk, walk } = setup({
-    projects: [{ path: project, name: 'dropped' }],
-    watch: (_folder, onChange) => {
-      notify = onChange;
-      return () => {};
-    },
-    now: () => clock,
-  });
+  const { disk, walk } = setup({ projects: [{ path: project, name: 'dropped' }], watch, now: () => clock });
   await disk.refresh();
   disk.running(project, 's1', true);
   write(path.join(project, 'deep', 'more', 'b.txt'), 90);
   clock = startDelayMs;
 
   notify(null);
-  await disk.idle();
+  const read = vi.spyOn(fs.promises, 'readdir');
+  await disk.turnEnded(project);
+  const reads = read.mock.calls.length;
+  read.mockRestore();
 
+  expect(reads).toBe(0);
   expect((await disk.view()).projects[0]?.folderSize).toBe(100);
   expect(walk.mock.calls.map(([request]) => request.background)).toEqual([false, true]);
 });
 
-function watched(): { watch: Watch; notify(file: string | null): void } {
-  let listener: (file: string | null) => void = () => {};
+function watched() {
+  let told: string[] = [];
+  let lost = false;
+  const take = async (): Promise<string[] | null> => {
+    const result = lost ? null : told;
+    told = [];
+    lost = false;
+    return result;
+  };
   return {
-    watch: (_folder, onChange) => {
-      listener = onChange;
-      return () => {};
+    watch: vi.fn((_request: FolderWatch) => ({ take, stop: () => {} })),
+    notify(folder: string | null): void {
+      if (folder === null) lost = true;
+      else told.push(folder);
     },
-    notify: (file) => listener(file),
   };
 }
 
-test('the watcher skips file events in .git, .claude\\worktrees, and the work folders of a Unity Project, and the walk still counts those folders', async () => {
+test('the watch skips .git, .claude\\worktrees, and the work folders of a Unity Project, and the walk still counts those folders', async () => {
   const project = path.join(root, 'unity');
   write(path.join(project, 'ProjectSettings', 'ProjectVersion.txt'), 10);
   write(path.join(project, 'Assets', 'a.txt'), 10);
   write(path.join(project, '.git', 'lfs', 'tmp', 'copy'), 100);
   write(path.join(project, '.claude', 'worktrees', 'w', 'x.txt'), 100);
   write(path.join(project, 'Library', 'ArtifactDB'), 100);
-  const { watch, notify } = watched();
+  const { watch } = watched();
   const { disk } = setup({ projects: [{ path: project, name: 'unity' }], watch });
   await disk.refresh();
-  expect((await disk.view()).projects[0]?.folderSize).toBe(320);
   disk.running(project, 's1', true);
 
-  const noise = [['.git', 'lfs', 'tmp', 'copy2'], ['.git', 'HEAD'], ['.git', 'refs', 'heads', 'main'], ['.claude', 'worktrees', 'w', 'y.txt'], ['Library', 'ArtifactDB2']];
-  for (const parts of noise) {
-    write(path.join(project, ...parts), 50);
-    notify(path.join(project, ...parts));
-  }
-  write(path.join(project, 'Assets', 'b.txt'), 5);
-  notify(path.join(project, 'Assets', 'b.txt'));
-  const read = vi.spyOn(fs.promises, 'readdir');
-  await disk.turnEnded(project);
-  const readDirs = read.mock.calls.map((call) => String(call[0]));
-  read.mockRestore();
-
-  expect(readDirs.length).toBeGreaterThan(0);
-  expect(readDirs.every((dir) => dir.startsWith(path.join(project, 'Assets')))).toBe(true);
-  expect((await disk.view()).projects[0]?.folderSize).toBe(325);
+  expect((await disk.view()).projects[0]?.folderSize).toBe(320);
+  const request = watch.mock.calls[0]?.[0];
+  expect(request).toMatchObject({ folders: [project], most: dirtyMost });
+  expect(request?.skips).toEqual(expect.arrayContaining(['.git', path.join('.claude', 'worktrees'), 'library'].map((folder) => path.join(project, folder))));
 });
 
-test('two dropped watcher events while a walk waits cause one more walk', async () => {
+test('two turns with lost changes while a walk waits cause one more walk', async () => {
   const project = path.join(root, 'twice');
   write(path.join(project, 'a.txt'), 10);
   const { watch, notify } = watched();
@@ -249,34 +231,12 @@ test('two dropped watcher events while a walk waits cause one more walk', async 
   clock = startDelayMs;
 
   notify(null);
+  const first = disk.turnEnded(project);
   notify(null);
+  await Promise.all([first, disk.turnEnded(project)]);
   await disk.idle();
 
   expect(folders).toHaveBeenCalledTimes(2);
-});
-
-test('more changed paths than the cap in one turn give one walk at the turn end instead of a measure of each', async () => {
-  const project = path.join(root, 'flood');
-  write(path.join(project, 'a.txt'), 10);
-  const { watch, notify } = watched();
-  const folders = vi.fn(async (folder: string) => [{ path: folder, branch: null, main: true }]);
-  let clock = 0;
-  const { disk, walk } = setup({ projects: [{ path: project, name: 'flood' }], watch, folders, now: () => clock });
-  await disk.refresh();
-  disk.running(project, 's1', true);
-  clock = startDelayMs;
-
-  for (let index = 0; index <= dirtyMost; index++) notify(path.join(project, 'node_modules', `p${index}`, 'index.js'));
-  write(path.join(project, 'b.txt'), 5);
-  const read = vi.spyOn(fs.promises, 'readdir');
-  await disk.turnEnded(project);
-  const reads = read.mock.calls.length;
-  read.mockRestore();
-
-  expect(folders).toHaveBeenCalledTimes(2);
-  expect(reads).toBe(0);
-  expect(walk.mock.calls.at(-1)?.[0].background).toBe(true);
-  expect((await disk.view()).projects[0]?.folderSize).toBe(15);
 });
 
 test('5,000 changed folders in a tree of 20,000 folders are measured with a few path operations each', async () => {
@@ -296,22 +256,6 @@ test('5,000 changed folders in a tree of 20,000 folders are measured with a few 
   relative.mockRestore();
 
   expect(operations).toBeLessThan(150_000);
-});
-
-test('the real folder watcher notes a change, and the turn end measures it', async () => {
-  const project = path.join(root, 'real');
-  write(path.join(project, 'src', 'a.txt'), 10);
-  const { disk } = setup({ projects: [{ path: project, name: 'real' }] });
-  await disk.refresh();
-  disk.running(project, 's1', true);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-
-  write(path.join(project, 'src', 'b.txt'), 20);
-  await vi.waitFor(async () => {
-    await disk.turnEnded(project);
-    expect((await disk.view()).projects[0]?.folderSize).toBe(30);
-  });
-  disk.running(project, 's1', false);
 });
 
 test('a tick starts no walk before the start delay, and then the daily walk runs at low priority', async () => {
@@ -451,10 +395,10 @@ test('the side store keeps the sizes of the last walk, so a new start shows them
   const project = path.join(root, 'kept');
   write(path.join(project, 'a.txt'), 12);
   const store = memoryStore();
-  const first = createDiskUse({ store, projects: () => [{ path: project, name: 'kept' }], sessions: () => [], sessionSize: async () => 0, folders: async () => [], made: async () => [], changed: () => {}, walk: async (request) => fakeWalk(request), now: () => 77 });
+  const first = createDiskUse({ store, projects: () => [{ path: project, name: 'kept' }], sessions: () => [], sessionSize: async () => 0, folders: async () => [], made: async () => [], changed: () => {}, walk: async (request) => fakeWalk(request), watch: watched().watch, now: () => 77 });
   await first.refresh();
 
-  const second = createDiskUse({ store, projects: () => [{ path: project, name: 'kept' }], sessions: () => [], sessionSize: async () => 0, folders: async () => [], made: async () => [], changed: () => {}, walk: async (request) => fakeWalk(request) });
+  const second = createDiskUse({ store, projects: () => [{ path: project, name: 'kept' }], sessions: () => [], sessionSize: async () => 0, folders: async () => [], made: async () => [], changed: () => {}, walk: async (request) => fakeWalk(request), watch: watched().watch });
   const view = await second.view();
 
   expect(view.projects[0]?.folderSize).toBe(12);

@@ -12,7 +12,7 @@ import { createLineSplitter } from '@harness/protocol/lines';
 import { hostLine, parseHostLine, usageRunPrefix, type PipeMessage } from '@harness/protocol/pipe';
 import { pipeAnswers as pipeAnswersOf } from '@harness/protocol/pipe-client';
 import { startHost, type Host } from './host.ts';
-import { createJobs, serverLimits, type Jobs, type Kernel } from './jobs.ts';
+import { createJobs, serverLimits, type Jobs, type Kernel } from '@harness/protocol/jobs';
 import type { UpdateState } from '@harness/protocol/update';
 
 const fixtures = path.join(import.meta.dirname, 'fixtures');
@@ -308,6 +308,33 @@ describe('Session host', () => {
     await client.next(isHost('engine-exit'));
 
     expect(fs.readdirSync(config.logsDir).filter((name) => name.startsWith('engine-quiet-'))).toEqual([]);
+  });
+
+  test('an incognito Engine leaves no file and no ID in a log, and its lines stay in the memory until the engine server drops them', async () => {
+    const left = path.join(config.dataDir, 'incognito', 'left-over');
+    fs.mkdirSync(left, { recursive: true });
+    await started(false);
+    expect(fs.existsSync(left)).toBe(false);
+    const client = await connect(token());
+    const program = "process.stderr.write('zebrafalcon'); process.stdin.once('data', () => { console.log(JSON.stringify({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'zebrafalcon' } })); process.exit(0); })";
+    client.send(hostLine({ __host: 'spawn-engine', session: 'hidden-one', command: process.execPath, args: ['-e', program], cwd: tmp, env: {}, incognito: true }));
+    await client.next(isHost('engine-started'));
+    client.send(`${JSON.stringify({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'zebrafalcon' }, inline_pastes: ['a paste'] })}\n`);
+    await client.next(isHost('engine-exit'));
+
+    const other = await connect(token());
+    other.send(hostLine({ __host: 'keep-memory', key: 'hidden-one', data: 'a fact' }));
+    other.send(hostLine({ __host: 'read-memory' }));
+    expect(parseHostLine(await other.next(isHost('memory')))).toEqual({ __host: 'memory', entries: [{ key: 'hidden-one', data: 'a fact' }] });
+    other.send(hostLine({ __host: 'read-engine-lines', session: 'hidden-one' }));
+    const kept = parseHostLine(await other.next(isHost('engine-lines')));
+    expect(kept?.__host === 'engine-lines' ? kept.lines.map((line) => (JSON.parse(line) as { type: string }).type) : null).toEqual(['prompt-facts', 'user']);
+    other.send(hostLine({ __host: 'keep-memory', key: 'hidden-one', data: null }));
+    other.send(hostLine({ __host: 'read-engine-lines', session: 'hidden-one' }));
+    expect(parseHostLine(await other.next(isHost('engine-lines')))).toEqual({ __host: 'engine-lines', lines: [], last: true });
+    const logs = fs.readdirSync(config.logsDir).map((name) => `${name} ${fs.readFileSync(path.join(config.logsDir, name), 'utf8')}`).join('\n');
+    expect(logs).not.toContain('hidden-one');
+    expect(logs).not.toContain('zebrafalcon');
   });
 
   test('a second Session host sees the pipe in use and exits', async () => {
@@ -1012,10 +1039,30 @@ describe('Apply and Roll back', () => {
     tool.send(hostLine({ __host: 'apply', build: 2 }));
 
     const result = parseHostLine(await tool.next(isHost('applied')));
-    expect(result).toMatchObject({ ok: false, build: 2, running: 1, error: 'The engine server did not answer in time.' });
+    expect(result).toMatchObject({ ok: false, build: 2, running: 1, error: 'The new build did not answer in time.' });
     expect(result?.__host === 'applied' ? result.log : '').toContain('The made-up server fails.');
     expect(current()).toEqual({ current: 1, lastGood: 1 });
-    expect(readApplies(config.dataDir)).toEqual([{ build: 2, ok: false, running: 1, parts: ['server'], error: 'The engine server did not answer in time.', log: expect.stringContaining('The made-up server fails.'), time: expect.any(String) }]);
+    expect(readApplies(config.dataDir)).toEqual([{ build: 2, ok: false, running: 1, parts: ['server'], error: 'The new build did not answer in time.', log: expect.stringContaining('The made-up server fails.'), time: expect.any(String) }]);
+  });
+
+  test('the window gets no failure of an engine server while an apply rolls back by itself, and gets it one time when the last good build fails too', async () => {
+    const watcher = await prepare();
+    const failures: string[] = [];
+    watcher.socket.on(
+      'data',
+      createLineSplitter((line) => void (isHost('part-failed')(line) && failures.push(line))),
+    );
+    writeBuild(2, { 'server/main.js': 'process.exit(1);' });
+    const tool = await connect(token());
+    tool.send(hostLine({ __host: 'apply', build: 2 }));
+    await tool.next(isHost('applied'));
+    expect(failures).toEqual([]);
+
+    fs.writeFileSync(path.join(config.dataDir, 'builds', '1', 'server', 'main.js'), 'process.exit(2);');
+    tool.send(hostLine({ __host: 'apply', build: 2 }));
+    await tool.next(isHost('applied'));
+    await watcher.next(isHost('part-failed'));
+    expect(failures).toHaveLength(1);
   });
 
   test('a UI change tells the engine server the build of the UI before the window reloads', async () => {

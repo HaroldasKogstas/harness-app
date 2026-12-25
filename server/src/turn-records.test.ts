@@ -41,7 +41,7 @@ test('the side store records a running turn and the state of each open tool call
   expect(records.open()).toEqual([{ sessionId: 's2', tools: {}, updatedAt: 2000, cutAt: null }]);
 });
 
-test('the cut-off rule continues a turn by itself only with no running tool call and a cut less than 1 hour old, and never after a cut that showed the banner', () => {
+test('the cut-off rule continues a turn by itself only with no running tool call and a cut less than 1 hour old, and never after a cut that showed the banner, which is told already', () => {
   const now = 10 * maxCutAgeMs;
   const open: OpenTurn[] = [
     { sessionId: 'quiet', tools: {}, updatedAt: now - 60_000, cutAt: null },
@@ -55,9 +55,9 @@ test('the cut-off rule continues a turn by itself only with no running tool call
   expect(cutOffRule(open, new Set(['attached']), now)).toEqual({
     continue: ['quiet', 'waiting'],
     banner: [
-      { sessionId: 'running', cutAt: now - 60_000 },
-      { sessionId: 'old', cutAt: now - maxCutAgeMs - 1 },
-      { sessionId: 'shown', cutAt: now - 60_000 },
+      { sessionId: 'running', cutAt: now - 60_000, told: false },
+      { sessionId: 'old', cutAt: now - maxCutAgeMs - 1, told: false },
+      { sessionId: 'shown', cutAt: now - 60_000, told: true },
     ],
   });
   expect(maxCutAgeMs).toBe(3_600_000);

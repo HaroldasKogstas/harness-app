@@ -14,6 +14,7 @@ public final class Paths {
     public static final String NAME = "This name is not allowed on the phone.";
     private static final int MAX_PATH = 4096;
     private static final int MAX_NAME = 255;
+    private static final String GIVEN = "filename=\"";
 
     public interface Real {
         String of(String path) throws IOException;
@@ -74,6 +75,13 @@ public final class Paths {
             if (c < 0x20 || c == 0x7f || c == '/') return false;
         }
         return true;
+    }
+
+    public static String given(String disposition) {
+        int at = disposition == null ? -1 : disposition.indexOf(GIVEN);
+        int end = at < 0 ? -1 : disposition.indexOf('"', at + GIVEN.length());
+        String name = end < 0 ? null : disposition.substring(at + GIVEN.length(), end);
+        return goodName(name) ? name : null;
     }
 
     public static String numbered(String name, int count, boolean folder) {

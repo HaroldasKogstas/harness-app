@@ -101,3 +101,13 @@ test('a PC with an old version sends no repo, so only the folder joins', () => {
   expect(homeOf(homes, 'laptop', 'D:\\code\\game')).toBe('D:\\code\\game');
   expect(homeOf(homes, 'laptop', 'C:\\work\\demo')).toBe('C:\\work\\demo');
 });
+
+test('a Project in a folder of the other PC joins the Project of that PC, and a real copy of the repo on this PC comes first', () => {
+  const mapped: OwnProject = { ...own('Q:\\code\\demo', undefined, 9), on: { device: 'desk', path: 'D:\\code\\demo' } };
+  const there = peer('desk', 'D:\\code\\demo');
+  const homeIn = (projects: OwnProject[], project = there) => joinProjects(projects, [project], []).get(peerProjectKey('desk', project.path));
+  expect(homeIn([mapped])).toEqual({ path: 'Q:\\code\\demo', name: 'demo', own: true });
+  expect(homeIn([mapped], peer('desk', 'D:\\code\\other'))?.own).toBe(false);
+  const repo = 'github.com/demo/demo';
+  expect(homeIn([{ ...mapped, repo }, own('C:\\work\\demo', repo, 1)], peer('desk', 'D:\\code\\demo', repo))?.path).toBe('C:\\work\\demo');
+});

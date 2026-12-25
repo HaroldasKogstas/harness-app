@@ -85,7 +85,7 @@ test('each menu, popup, and panel shows all its items inside the window, with no
     await rewind.getByRole('menuitem', { name: 'Never mind' }).click();
     await expect(rewind).toBeHidden();
 
-    await page.getByRole('searchbox', { name: 'Search Sessions' }).press('z');
+    await page.getByTestId('page-buttons').getByRole('button', { name: 'Search', exact: true }).click();
     await page.getByRole('button', { name: 'All Projects' }).click();
     await expectItemsVisible(page.getByRole('dialog', { name: 'Projects' }), 'Project filter of the Search page');
     await page.keyboard.press('Escape');
@@ -104,6 +104,7 @@ test('each menu, popup, and panel shows all its items inside the window, with no
     ] as const) {
       await page.getByRole('button', { name: chip }).click();
       await expectItemsVisible(page.getByRole('listbox', { name: list }).locator('xpath=..'), list);
+      await page.waitForTimeout(350);
       await page.getByRole('button', { name: chip }).click();
       await expect(page.getByRole('listbox', { name: list })).toBeHidden();
     }
@@ -129,7 +130,7 @@ test('each menu, popup, and panel shows all its items inside the window, with no
     await page.getByRole('button', { name: 'Path menu of the Session folder' }).click();
     await expectItemsVisible(sessionMenu, 'Path menu of the status line');
     await page.keyboard.press('Escape');
-    await page.getByTestId('rail').getByRole('region', { name: 'Environment' }).locator('button[title]').first().click();
+    await page.getByTestId('rail').getByRole('region', { name: 'Environment' }).getByRole('button', { name: /^No folder/ }).click();
     await expectItemsVisible(sessionMenu, 'Path menu of the rail');
     await page.keyboard.press('Escape');
 

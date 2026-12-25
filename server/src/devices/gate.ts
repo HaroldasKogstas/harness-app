@@ -1,7 +1,9 @@
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import { AgentSearchRun, idleAgentSearch } from '@harness/protocol/agent-search';
 import { shareClasses, shareNames, type DevicesView, type RemoteWindowView, type ShareSet } from '@harness/protocol/devices';
-import { allows, sendsTo, type Access } from '@harness/protocol/remote-access';
+import { noMoves } from '@harness/protocol/network-paths';
+import { allows, mayGiveAdmin, sendsTo, type Access } from '@harness/protocol/remote-access';
+import type { AdminView } from '@harness/protocol/sessions';
 import { defaultSettings, pageSettings } from '@harness/protocol/settings';
 import { emptyTerminals } from '@harness/protocol/terminals';
 import type { PingSocket } from './presence.ts';
@@ -10,7 +12,7 @@ export type RemoteSocket = { windowId: string; via: string | null; view(): Remot
 
 const tabOwner = (owner: string): string | null => (owner.startsWith('tab:') ? owner.slice('tab:'.length) : null);
 
-const tabKinds: ReadonlySet<string> = new Set(['send-prompt', 'send-now', 'ask-answer', 'tab-close', 'tab-close-others', 'tab-activate', 'tab-move', 'tab-place', 'tab-lock', 'tab-page-state', 'terminal-run', 'terminal-tab', 'history']);
+const tabKinds: ReadonlySet<string> = new Set(['send-prompt', 'send-now', 'ask-answer', 'tab-close', 'tab-close-others', 'tab-activate', 'tab-move', 'tab-place', 'tab-lock', 'tab-page-state', 'terminal-run', 'terminal-tab', 'history', 'admin-mode']);
 
 const ownerKinds: ReadonlySet<string> = new Set(['save-draft', 'draft-load', 'stash', 'stash-load', 'attach-data']);
 
@@ -34,6 +36,11 @@ export const smallView = (view: DevicesView, sees: (device: string) => boolean):
   tailnet: { installed: false, running: false, https: false, self: null, peers: [], problem: null },
 });
 
+const adminSeen = (views: { [id: string]: AdminView }, view: RemoteWindowView, ownTab: (tabId: string) => boolean): { [id: string]: AdminView } => {
+  if (!mayGiveAdmin(view) && !(view.via === null && view.phone === true)) return {};
+  return Object.fromEntries(Object.entries(views).filter(([id]) => tabOwner(id) === null || ownTab(tabOwner(id) ?? '')));
+};
+
 export function outgoing(message: ServerMessage, remote: Pick<RemoteSocket, 'view' | 'shares'>, ownTab: (tabId: string) => boolean, sees: (device: string) => boolean): ServerMessage | null {
   const shares = remote.shares();
   const on = (access: Access) => allows(access, shares);
@@ -50,21 +57,23 @@ export function outgoing(message: ServerMessage, remote: Pick<RemoteSocket, 'vie
       settingsNotice: on('settings') ? message.settingsNotice : null,
       engineFacts: on('settings') ? message.engineFacts : null,
       remoteControl: on('control') ? message.remoteControl : {},
-      adminMode: {},
+      adminMode: adminSeen(message.adminMode ?? {}, remote.view(), ownTab),
       projectJoins: (message.projectJoins ?? []).filter((join) => on('devices') || sees(join.device)),
       asks: Object.fromEntries(Object.entries(message.asks).filter(([tabId]) => ownTab(tabId))),
       builds: { builds: [], last: null, running: null },
       windows: [],
       presets: [],
       riderFound: null,
-      remote: remote.view(),
+      remote: { ...remote.view(), now: Date.now() },
     };
   }
   if (!sendsTo(message, shares)) return null;
+  if (message.type === 'admin-mode') return { ...message, sessions: adminSeen(message.sessions, remote.view(), ownTab) };
   if (message.type === 'ask' && !ownTab(message.tab)) return null;
   if ((message.type === 'draft' || message.type === 'stash') && tabOwner(message.owner) !== null && !ownTab(tabOwner(message.owner) ?? '')) return null;
   if (message.type === 'notice' && tabOwner(message.sessionId) !== null && !ownTab(tabOwner(message.sessionId) ?? '')) return null;
   if (message.type === 'devices') return on('devices') ? { ...message, offer: null } : { type: 'devices', ...smallView(message, sees) };
+  if (message.type === 'networks') return { ...message, pcs: message.pcs.filter((pc) => sees(pc.device)) };
   if (message.type === 'project-joins' && !on('devices')) return { ...message, joins: message.joins.filter((join) => sees(join.device)) };
   return message;
 }
@@ -84,5 +93,6 @@ export function refusal(message: ClientMessage, access: Access, homeName: string
   if (message.type === 'ext-watch') answers.push({ type: 'ext-data', watch: message.watch, error: text });
   if (message.type === 'attach-path' || message.type === 'attach-data') answers.push({ type: 'attached', id: message.id, part: null, error: text });
   if (message.type === 'path-kind') answers.push({ type: 'path-kind', id: message.id, folder: false });
+  if (message.type === 'path-moves') answers.push({ type: 'path-moves', id: message.id, ...noMoves });
   return answers;
 }

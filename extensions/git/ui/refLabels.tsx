@@ -154,10 +154,10 @@ export function RefChip({ chip, color, shrink = false, found = null, onMenu, onO
                 onOpen();
               }
         }
-        className={`inline-flex h-[18px] max-w-full items-center gap-1 overflow-hidden rounded-full border border-dashed border-muted px-1.5 text-[12px] leading-none font-normal whitespace-nowrap text-muted hover:text-text ${shrink ? 'min-w-[44px] shrink' : 'flex-none'}`}
+        className={`inline-flex h-[18px] max-w-full items-center gap-1 overflow-hidden rounded-full border border-dashed border-muted px-1.5 text-sm leading-none font-normal whitespace-nowrap text-muted hover:text-text ${shrink ? 'min-w-[44px] shrink' : 'flex-none'}`}
       >
         <SidebarIcon name="worktree" className="size-3" />
-        <span className="min-w-0 truncate">{foundParts(chip.text, found).map((part, index) => (index % 2 === 1 ? <mark key={index} className="bg-transparent font-bold text-acc2">{part}</mark> : part))}</span>
+        <span className="min-w-0 truncate leading-4">{foundParts(chip.text, found).map((part, index) => (index % 2 === 1 ? <mark key={index} className="bg-transparent font-bold text-acc2">{part}</mark> : part))}</span>
       </span>
     );
   const border = color === null ? 'border-faint' : lane(graphBorder, color);
@@ -176,7 +176,7 @@ export function RefChip({ chip, color, shrink = false, found = null, onMenu, onO
               onOpen();
             }
       }
-      className={`inline-flex h-[18px] max-w-full items-stretch overflow-hidden rounded-[3px] border text-[12px] leading-none font-normal ${border} ${shrink ? 'min-w-[44px] shrink' : 'flex-none'}`}
+      className={`inline-flex h-[18px] max-w-full items-stretch overflow-hidden rounded-[3px] border text-sm leading-none font-normal ${border} ${shrink ? 'min-w-[44px] shrink' : 'flex-none'}`}
     >
       {chip.marks.map((mark) => (
         <span key={mark} aria-label={markNames[mark]} className={`flex w-[18px] flex-none items-center justify-center ${chip.text === '' && hasFound(chip, found) ? 'text-acc2' : 'text-muted'} ${chip.text === '' ? '' : `border-r ${border}`}`}>
@@ -184,9 +184,9 @@ export function RefChip({ chip, color, shrink = false, found = null, onMenu, onO
         </span>
       ))}
       {chip.text !== '' && (
-        <span className={`flex min-w-0 items-center gap-1 px-1.5 whitespace-nowrap text-text ${fill} ${chip.current ? 'font-bold' : ''}`}>
+        <span className={`flex min-w-0 flex-auto items-center gap-1 px-1.5 whitespace-nowrap text-text ${fill} ${chip.current ? 'font-bold' : ''}`}>
           {chip.current && chip.label.kind !== 'head' && <SidebarIcon name="check" className="size-[11px] [stroke-width:2.2]" />}
-          <span className="min-w-0 truncate">{foundParts(chip.text, found).map((part, index) => (index % 2 === 1 ? <mark key={index} data-testid="ref-found" className="bg-transparent font-bold text-acc2">{part}</mark> : part))}</span>
+          <span className="min-w-0 truncate leading-4">{foundParts(chip.text, found).map((part, index) => (index % 2 === 1 ? <mark key={index} data-testid="ref-found" className="bg-transparent font-bold text-acc2">{part}</mark> : part))}</span>
         </span>
       )}
     </span>

@@ -41,7 +41,7 @@ export class Boundary extends Component<{ fallback(error: Error, retry: () => vo
 
 export function RegionError({ name, error, retry, className = '' }: { name: string; error: Error; retry(): void; className?: string }) {
   return (
-    <div role="alert" className={`pane no-drag flex min-w-0 flex-1 gap-2 text-[12.5px] ${className}`}>
+    <div role="alert" className={`pane no-drag flex min-w-0 flex-1 gap-2 text-base ${className}`}>
       <p className="min-w-0 text-red">
         The {name} has an error: {error.message}
       </p>

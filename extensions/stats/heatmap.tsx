@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dayWithYear, weekday } from '@harness/extension-api';
 import { compact, cost } from './format.ts';
 
@@ -39,39 +39,56 @@ function cellsOf(days: readonly Day[], today: Date): Cell[] {
   return cells;
 }
 
-function monthsOf(cells: readonly Cell[]): Array<{ name: string; column: number }> {
+function monthsOf(cells: readonly Cell[], from: number): Array<{ name: string; column: number }> {
   const starts = cells.filter((cell) => cell.date.getDate() === 1).map((cell) => ({ name: monthNames[cell.date.getMonth()] ?? '', column: cell.column }));
   const last = cells.at(-1)?.column ?? 0;
-  return starts.filter((start) => start.column <= last - 1);
+  return starts.filter((start) => start.column >= from && start.column <= last - 1);
 }
+
+const smallestWeek = 10;
+const dayNamesWidth = 32;
 
 export function Heatmap({ days, now }: { days: Day[]; now: number }) {
   const [hover, setHover] = useState<{ key: string; text: string; x: number; y: number; fraction: number } | null>(null);
   const today = keyOf(new Date(now));
   const cells = useMemo(() => cellsOf(days, new Date(now)), [days, today]);
   const limits = useMemo(() => shadeLimits(cells.map((cell) => cell.tokens)), [cells]);
-  const weeks = (cells.at(-1)?.column ?? 0) + 1;
+  const all = (cells.at(-1)?.column ?? 0) + 1;
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    const measure = (): void => setWidth(element.offsetWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const weeks = width === 0 ? all : Math.min(all, Math.max(8, Math.floor((width - dayNamesWidth) / smallestWeek)));
+  const from = all - weeks;
   return (
-    <div className="flex max-w-full flex-col items-start gap-1.5">
+    <div ref={box} className="flex w-full flex-col items-start gap-1.5">
       <div className="relative max-w-full" onMouseLeave={() => setHover(null)}>
         <div className="grid gap-0.5" style={{ gridTemplateColumns: `auto repeat(${weeks}, minmax(0, 0.75rem))` }} aria-label="Tokens per day">
-          {monthsOf(cells).map((month) => (
-            <span key={month.column} aria-hidden="true" className="w-0 text-xs leading-4 whitespace-nowrap text-faint" style={{ gridRow: 1, gridColumn: month.column + 2 }}>
+          {monthsOf(cells, from).map((month) => (
+            <span key={month.column} aria-hidden="true" className="w-0 text-sm leading-4 whitespace-nowrap text-faint" style={{ gridRow: 1, gridColumn: month.column - from + 2 }}>
               {month.name}
             </span>
           ))}
           {dayRows.map(([name, row]) => (
-            <span key={name} aria-hidden="true" className="flex h-0 items-center self-center pr-1.5 text-xs text-faint" style={{ gridRow: row, gridColumn: 1 }}>
+            <span key={name} aria-hidden="true" className="flex h-0 items-center self-center pr-1.5 text-sm leading-4 text-faint" style={{ gridRow: row, gridColumn: 1 }}>
               {name}
             </span>
           ))}
-          {cells.map((cell) => (
+          {cells.slice(from * 7).map((cell) => (
             <div
               key={cell.key}
               data-testid="heat-cell"
               data-tokens={cell.tokens}
               aria-label={cell.text}
-              style={{ gridRow: cell.row + 2, gridColumn: cell.column + 2 }}
+              style={{ gridRow: cell.row + 2, gridColumn: cell.column - from + 2 }}
               onMouseEnter={(event) => {
                 const box = event.currentTarget;
                 const width = box.parentElement?.offsetWidth ?? 0;
@@ -85,14 +102,14 @@ export function Heatmap({ days, now }: { days: Day[]; now: number }) {
           <div
             role="tooltip"
             data-testid="heat-tip"
-            className="pointer-events-none absolute z-20 rounded-[3px] border border-line2 bg-raised px-2 py-1 text-xs whitespace-nowrap shadow-(--shadow-float)"
+            className="pointer-events-none absolute z-20 rounded-[3px] border border-line2 bg-raised px-2 py-1 text-sm leading-4 whitespace-nowrap shadow-(--shadow-float)"
             style={{ left: hover.x, top: hover.y - 6, transform: `translate(${tipShift(hover.fraction)}, -100%)` }}
           >
             {hover.text}
           </div>
         )}
       </div>
-      <div data-testid="heat-key" aria-hidden="true" className="flex items-center gap-0.5 text-xs text-faint">
+      <div data-testid="heat-key" aria-hidden="true" className="flex items-center gap-0.5 text-sm leading-4 text-faint">
         <span className="pr-1">Less</span>
         {[-1, 0, 1, 2, 3].map((shade) => (
           <span key={shade} className={`size-2.5 rounded-sm ${shadeClass(shade)}`} />

@@ -14,3 +14,10 @@ export function goingFace(on: boolean, view: KeepGoingView | undefined, now: num
   const left = view.next - now;
   return { lead: `in ${countdown(left)}`, tone: view.limit === null ? 'on' : 'blocked', hover, wait: nextChange(left) };
 }
+
+export function goingDetail(on: boolean, view: KeepGoingView | undefined, now: number, minutes: number): string {
+  if (!on || view === undefined) return `A Prompt after ${idle(minutes)}`;
+  if (view.blocked !== null) return `Waits: ${view.blocked}`;
+  if (view.next === null) return 'On. The Session works now';
+  return view.limit === null ? `The next Prompt in ${countdown(view.next - now)}` : `Waits for the reset of the ${view.limit}`;
+}

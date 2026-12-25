@@ -49,6 +49,27 @@ test('a request that waits when the connection goes is asked again after it is b
   expect(await Promise.all([output, detail, hits])).toEqual(['late', null, []]);
 });
 
+test('a jump that waits when the connection goes is asked again with the fresh chat, and the gap in view asks for its rows again', () => {
+  const given = linked();
+  const { result } = visit(given, 's1', update([prompt('p1')]));
+  const { load } = result.current;
+  act(() => result.current.jump('p0'));
+  given.posted.length = 0;
+
+  act(() => given.link.resync());
+  expect(given.posted.map((message) => message.type)).toEqual(['chat-open']);
+  given.answer(update([prompt('p1')]));
+
+  expect(given.posted.slice(1)).toMatchObject([{ type: 'chat-jump', target: 'p0' }]);
+  expect(result.current.jumping).toBe(true);
+  expect(result.current.load).not.toBe(load);
+  given.answer(update([prompt('p0')], { focus: { id: 0, row: 'p0', offset: null, open: false } }));
+  expect(result.current.jumping).toBe(false);
+  act(() => given.link.resync());
+  given.answer(update([prompt('p0')]));
+  expect(given.posted.filter((message) => message.type === 'chat-jump')).toHaveLength(1);
+});
+
 test('a chat that shows again has its rows and its place in the first frame', () => {
   const given = linked();
   visit(given, 's1', update([prompt('p1'), prompt('p2')])).unmount();
@@ -88,6 +109,19 @@ test('the window keeps the newest chats only, and never a chat of a Session that
   expect(given.link.last('s2')).toBeUndefined();
 });
 
+test('the answer to a jump to the end sends the chat to its end one time, and the answer that opens the chat at its old place does not', () => {
+  const given = linked();
+  const { result } = visit(given, 's1');
+  act(() => given.link.jump('s1', ':end'));
+  given.answer(update([prompt('p1'), prompt('p2')], { focus: { id: 0, row: 'p1', offset: 5, open: false } }));
+  expect(result.current.endJumps).toBe(0);
+
+  given.answer(update([prompt('p1'), prompt('p2')]));
+  given.answer(update([prompt('p1'), prompt('p2'), prompt('p3')]));
+
+  expect(result.current).toMatchObject({ endJumps: 1, jumping: false });
+});
+
 test('a prefetched chat opens with the place that the engine server gave', () => {
   const given = linked();
   given.link.prefetch('s1');
@@ -97,4 +131,19 @@ test('a prefetched chat opens with the place that the engine server gave', () =>
   const { result } = visit(given, 's1');
 
   expect(result.current.chat?.focus).toMatchObject({ row: 'p1', offset: 5 });
+});
+
+test('an update with only the new steps of a Turn joins them to the steps that the page has', () => {
+  const given = linked();
+  const turn = (...steps: string[]): ChatRow => ({ kind: 'turn', id: 'turn-p1', work: steps.map((id) => ({ kind: 'line', id, line: id })) }) as unknown as ChatRow;
+  const { result } = visit(given, 's1', update([prompt('p1'), turn('a', 'b')]));
+  const work = () => {
+    const row = result.current.chat?.rows.get('turn-p1');
+    return row?.kind === 'turn' ? row.work : [];
+  };
+  const first = work()[0];
+  given.answer(update([turn('b2', 'c')], { stays: { 'turn-p1': 1 }, order: ['p1', 'turn-p1'] }));
+
+  expect(work().map((step) => step.id)).toEqual(['a', 'b2', 'c']);
+  expect(work()[0]).toBe(first);
 });

@@ -9,21 +9,13 @@ import { useSettingChoice } from '../dialog/parts.tsx';
 import { Split, type Pane } from '../Split.tsx';
 import { waitTexts } from '../dialog/texts.ts';
 import { FileDiffView, StatusMark, errorText, useDiffOptions } from '../FileList.tsx';
-import { actionNames, autosquash, changeOf, fullMessage, hasAutosquash, headOf, joins, messageKind, messageOf, moveRows, planRows, problemOf, setAction, shiftRows, stepsOf, typeMessage, type Action, type PlanRow } from './plan.ts';
+import { RebaseRows } from '../phone/RebaseRows.tsx';
+import { actionLooks, actionNames, autosquash, changeOf, fullMessage, hasAutosquash, headOf, joins, messageKind, messageOf, moveRows, planRows, problemOf, setAction, shiftRows, stepsOf, typeMessage, type Action, type PlanRow } from './plan.ts';
 
 type Changed = z.infer<typeof ChangedFile>;
 type Loaded = { rows: PlanRow[]; onto: string | null; merges: number };
 
 export const shortDate = (time: number): string => `${dayWithYear(time)} ${clock(time)}`;
-
-const actionLooks: Record<Action, string> = {
-  pick: 'text-muted',
-  reword: 'text-acc',
-  edit: 'text-acc2',
-  squash: 'text-lane-3',
-  fixup: 'text-lane-5',
-  drop: 'text-red',
-};
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
@@ -32,6 +24,8 @@ export function remoteOf(upstream: string | null | undefined, remotes: readonly 
 }
 
 const listPane: Pane = { key: 'rebase.list', label: 'Width of the commits of the rebase', sized: 'first', unit: 'share', initial: 0.535, least: 280, restLeast: 220 };
+
+const unchanged = 'Nothing changes yet. Set an action or move a row.';
 
 export type RebaseDialogProps = { api: GitUi; repo: string; from: string | null; branch: string | null; onClose(): void };
 
@@ -81,6 +75,7 @@ export function RebaseDialog({ api, repo, from, branch, onClose }: RebaseDialogP
 }
 
 function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: string; branch: string | null; loaded: Loaded; onClose(): void }) {
+  const phone = api.usePhone();
   const data = api.useData('repo', repo);
   const refs = api.useData('refs', repo);
   const [head] = useState(() => data?.head.sha ?? null);
@@ -228,6 +223,26 @@ function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: str
   const head0 = focusIndex === -1 ? null : headOf(rows, focusIndex);
   const kind = head0 === null ? null : messageKind(rows, head0);
 
+  const notes = (
+    <div className="flex flex-none flex-col gap-1">
+      {problem !== null && <p className="text-red">{problem}</p>}
+      {problem === null && change.from === null && <p className="text-faint">{unchanged}</p>}
+      {change.from !== null && (
+        <p className="text-muted">
+          {[change.rewritten > 0 ? `${plural(change.rewritten, 'commit')} get${change.rewritten === 1 ? 's' : ''} a new ID.` : null, change.joined > 0 ? `${plural(change.joined, 'commit')} join${change.joined === 1 ? 's' : ''} the commit below.` : null, change.dropped > 0 ? `${plural(change.dropped, 'commit')} ${change.dropped === 1 ? 'is' : 'are'} removed.` : null]
+            .filter((part) => part !== null)
+            .join(' ')}
+        </p>
+      )}
+      {change.pushed.length > 0 && (
+        <p data-testid="rebase-pushed" className="text-acc2">
+          {change.pushed.length === 1 ? '1 of these commits is' : `${change.pushed.length} of these commits are`} on {remote}. The branch then needs a force push.
+        </p>
+      )}
+      {loaded.merges > 0 && <p className="text-acc2">The range has {plural(loaded.merges, 'merge commit')}. The rebase leaves them out and makes the history straight.</p>}
+    </div>
+  );
+
   return (
     <GitDialog
       api={api}
@@ -236,7 +251,7 @@ function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: str
       command={command}
       confirm="Rebase"
       busyText="Interactive rebase…"
-      off={problem ?? (change.from === null ? 'Nothing changes. Set an action or move a row.' : null)}
+      off={problem ?? (change.from === null ? unchanged : null)}
       sessions
       wide
       onRun={run}
@@ -244,9 +259,9 @@ function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: str
       onCancel={() => void cancel()}
     >
       <p className="text-muted">
-        {loaded.onto === null ? 'From the first commit.' : `Onto ${loaded.onto.slice(0, 7)}.`} The newest commit is at the top. Drag a row, or press Alt+Up and Alt+Down, to move it. P, R, E, S, F, and D set the action of the selected rows.
+        {loaded.onto === null ? 'From the first commit.' : `Onto ${loaded.onto.slice(0, 7)}.`} The newest commit is at the top. {phone ? 'Tap a commit to set its action or to move it.' : 'Drag a row, or press Alt+Up and Alt+Down, to move it. P, R, E, S, F, and D set the action of the selected rows.'}
       </p>
-      <Split api={api} pane={listPane} row divider={false} className="h-[46vh] min-h-[260px]" firstClass="pr-1.5" secondClass="pl-1.5" first={
+      {phone ? <><RebaseRows api={api} repo={repo} rows={rows} remote={remote} from={change.from} setRows={setRows} />{notes}</> : <div className="flex h-[min(46vh_+_31px,80vh_-_212px)] min-h-[251px] flex-col gap-3"><Split api={api} pane={listPane} row divider={false} className="flex-1" firstClass="pr-1.5" secondClass="pl-1.5" first={
         <div
           ref={list}
           role="listbox"
@@ -294,18 +309,18 @@ function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: str
                   onChange={(value) => setRows((current) => setAction(current, isSelected ? selected : new Set([row.sha]), value))}
                   className="w-[84px] flex-none"
                 />
-                <span className="flex-none font-mono text-[12px] text-faint">{row.sha.slice(0, 7)}</span>
+                <span className="flex-none font-mono text-sm text-faint">{row.sha.slice(0, 7)}</span>
                 <span className={`min-w-0 flex-1 truncate ${row.action === 'drop' ? 'text-faint line-through' : joins(row.action) ? 'text-muted' : 'text-text'}`}>
                   {joins(row.action) && <span title="Joins the commit below">↓ </span>}
                   {row.action === 'reword' && row.message !== null ? (row.message.split('\n')[0] ?? '') : row.subject}
                 </span>
                 {row.pushed && (
-                  <span title={`On ${remote}`} className={`flex-none text-[11px] ${changed ? 'text-acc2' : 'text-faint'}`}>
+                  <span title={`On ${remote}`} className={`flex-none text-xs ${changed ? 'text-acc2' : 'text-faint'}`}>
                     pushed
                   </span>
                 )}
                 {changed && row.action !== 'drop' && !joins(row.action) && (
-                  <span title="This commit gets a new ID" className="flex-none text-[11px] text-faint">
+                  <span title="This commit gets a new ID" className="flex-none text-xs text-faint">
                     new ID
                   </span>
                 )}
@@ -317,7 +332,7 @@ function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: str
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
           {focusRow !== undefined && (
             <>
-              <p className="flex-none text-[12px] text-muted">
+              <p className="flex-none text-sm text-muted">
                 <span className="font-mono">{focusRow.sha.slice(0, 7)}</span> · {focusRow.author} · {shortDate(focusRow.time)}
               </p>
               {kind !== null && head0 !== null ? (
@@ -326,36 +341,20 @@ function Planner({ api, repo, branch, loaded, onClose }: { api: GitUi; repo: str
                   <textarea
                     aria-label={kind === 'squash' ? 'The joined message' : 'The new message'}
                     data-testid="rebase-message"
-                    className="field h-32 resize-y font-mono text-[12px]"
+                    className="field h-32 resize-y font-mono text-sm"
                     spellCheck
                     value={messageOf(rows, head0)}
                     onChange={(event) => setMessage(head0, event.target.value)}
                   />
                 </label>
               ) : (
-                <pre className="max-h-28 flex-none overflow-auto rounded-[3px] bg-well p-2 font-mono text-[12px] whitespace-pre-wrap text-muted">{fullMessage(focusRow)}</pre>
+                <pre className="max-h-28 flex-none overflow-auto rounded-[3px] bg-well p-2 font-mono text-sm whitespace-pre-wrap text-muted">{fullMessage(focusRow)}</pre>
               )}
               <CommitFiles key={focusRow.sha} api={api} repo={repo} sha={focusRow.sha} />
             </>
           )}
         </div>
-      } />
-      <div className="flex flex-col gap-1">
-        {problem !== null && <p className="text-red">{problem}</p>}
-        {change.from !== null && (
-          <p className="text-muted">
-            {[change.rewritten > 0 ? `${plural(change.rewritten, 'commit')} get${change.rewritten === 1 ? 's' : ''} a new ID.` : null, change.joined > 0 ? `${plural(change.joined, 'commit')} join${change.joined === 1 ? 's' : ''} the commit below.` : null, change.dropped > 0 ? `${plural(change.dropped, 'commit')} ${change.dropped === 1 ? 'is' : 'are'} removed.` : null]
-              .filter((part) => part !== null)
-              .join(' ')}
-          </p>
-        )}
-        {change.pushed.length > 0 && (
-          <p data-testid="rebase-pushed" className="text-acc2">
-            {change.pushed.length === 1 ? '1 of these commits is' : `${change.pushed.length} of these commits are`} on {remote}. The branch then needs a force push.
-          </p>
-        )}
-        {loaded.merges > 0 && <p className="text-acc2">The range has {plural(loaded.merges, 'merge commit')}. The rebase leaves them out and makes the history straight.</p>}
-      </div>
+      } />{notes}</div>}
       <div className="flex flex-wrap gap-x-5 gap-y-1">
         <api.Checkbox checked={backup} onChange={setBackup}>
           Make a backup branch first
@@ -409,7 +408,7 @@ function CommitFiles({ api, repo, sha }: { api: GitUi; repo: string; sha: string
             key={item.path}
             aria-selected={item.path === chosen}
             onClick={() => setChosen(item.path)}
-            className={`flex cursor-default items-center gap-2 px-2 py-0.5 text-[12px] ${item.path === chosen ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
+            className={`flex cursor-default items-center gap-2 px-2 py-0.5 text-sm ${item.path === chosen ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
           >
             <StatusMark status={item.status} />
             <span className="min-w-0 truncate font-mono">{item.path}</span>

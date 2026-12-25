@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import type { DiffLine, DiffViewProps } from '@harness/extension-api';
-import { flatLines, floatTop, linesOfRows, partners, rowsOfLines, sideBySide, startsChange, wordMarks, type Range, type Span } from './model.ts';
+import { flatLines, floatTop, linesOfRows, longLine, partners, piecesOf, rowKeys, rowsOfLines, shownMost, sideBySide, startsChange, wordMarks, type Range, type Span } from './model.ts';
 import { languageOf, plainText, syntaxJobs, type Token } from './syntax.ts';
 import { useLineSelect } from './select.ts';
 import { zoomOf } from '../float.ts';
@@ -8,8 +8,10 @@ import { zoomOf } from '../float.ts';
 export { flatLines } from './model.ts';
 
 const windowFrom = 1500;
+const windowText = 300_000;
 const syntaxMax = 20_000;
 const syncSyntax = 3000;
+const syncText = 300_000;
 const overscan = 600;
 const sliceMs = 12;
 
@@ -37,11 +39,18 @@ const hitClass = 'rounded-[2px] bg-acc2/40';
 
 const gapClass = 'bg-[repeating-linear-gradient(135deg,var(--line2)_0_1px,transparent_1px_7px)]';
 
+const fillClass = (kind: DiffLine['kind'], selected: boolean): string => (selected ? 'bg-acc2/20' : kind === '+' ? 'bg-green/10' : kind === '-' ? 'bg-red/7' : '');
+
 function kindClass(kind: DiffLine['kind'], colored: boolean, selected: boolean): string {
-  const fill = selected ? 'bg-acc2/20' : kind === '+' ? 'bg-green/10' : kind === '-' ? 'bg-red/7' : '';
   const text = colored ? 'text-text' : kind === '+' ? 'text-green' : kind === '-' ? 'text-red' : 'text-muted';
-  return `${fill} ${text}`;
+  return `${fillClass(kind, selected)} ${text}`;
 }
+
+const ground = 'bg-[var(--diff-ground,var(--glass))]';
+
+const follow = (from: HTMLElement | null, to: HTMLElement | null): void => {
+  if (from !== null && to !== null && Math.abs(from.scrollLeft - to.scrollLeft) >= 1) to.scrollLeft = from.scrollLeft;
+};
 
 function rowsOf(lines: readonly DiffLine[], layout: DiffViewProps['layout']): Row[] {
   const rows: Row[] = [];
@@ -75,9 +84,11 @@ function hitsIn(text: string, query: string): Array<{ start: number; end: number
   const found: Array<{ start: number; end: number; className: string }> = [];
   if (query === '') return found;
   const lower = text.toLowerCase();
-  for (let at = lower.indexOf(query); at !== -1; at = lower.indexOf(query, at + query.length)) found.push({ start: at, end: at + query.length, className: hitClass });
+  for (let at = lower.indexOf(query); at !== -1 && (text.length <= longLine || found.length < shownMost); at = lower.indexOf(query, at + query.length)) found.push({ start: at, end: at + query.length, className: hitClass });
   return found;
 }
+
+const hiddenText = (count: number, last: boolean): string => (last ? `${count.toLocaleString('en-US')} characters not shown` : `⋯ ${count.toLocaleString('en-US')}`);
 
 function spaced(text: string, key: number): ReactNode {
   return text.split(/( +|\t)/u).map((part, index) =>
@@ -99,12 +110,19 @@ function decorated(text: string, layers: readonly Layer[], whitespace: boolean):
   const points = new Set([0, text.length]);
   for (const layer of layers) for (const range of layer.ranges) points.add(Math.max(0, Math.min(text.length, range.start))).add(Math.max(0, Math.min(text.length, range.end)));
   const cuts = [...points].sort((a, b) => a - b);
+  const next = layers.map(() => 0);
   const parts: ReactNode[] = [];
   for (let at = 0; at + 1 < cuts.length; at++) {
     const start = cuts[at] as number;
     const end = cuts[at + 1] as number;
     const className = layers
-      .map((layer) => layer.ranges.find((range) => range.start <= start && range.end >= end)?.className ?? '')
+      .map(({ ranges }, layer) => {
+        let from = next[layer] as number;
+        while ((ranges[from]?.end ?? text.length) <= start && from < ranges.length) from++;
+        next[layer] = from;
+        const range = ranges[from];
+        return range !== undefined && range.start <= start && range.end >= end ? range.className : '';
+      })
       .filter((name) => name !== '')
       .join(' ');
     const piece = text.slice(start, end);
@@ -127,6 +145,17 @@ function decorated(text: string, layers: readonly Layer[], whitespace: boolean):
   return parts;
 }
 
+const layersIn = (layers: readonly Layer[], start: number, end: number): Layer[] => layers.map(({ ranges }) => ({ ranges: ranges.flatMap((range) => (range.end <= start || range.start >= end ? [] : [{ ...range, start: range.start - start, end: range.end - start }])) }));
+
+function Hidden({ count, last = false }: { count: number; last?: boolean }) {
+  if (count <= 0) return null;
+  return (
+    <span title={`${hiddenText(count, true)}. This line is too long to show all of it.`} className={`${last ? 'ml-[1ch] px-[1ch]' : 'mr-[1ch] pr-[1ch]'} rounded-[2px] bg-raised text-faint select-none`}>
+      {hiddenText(count, last)}
+    </span>
+  );
+}
+
 function scrollerOf(element: HTMLElement): HTMLElement | null {
   for (let node = element.parentElement; node !== null; node = node.parentElement) {
     const overflow = getComputedStyle(node).overflowY;
@@ -146,16 +175,17 @@ function lastAtMost(offsets: Float64Array, value: number, count: number): number
   return low;
 }
 
-function useSyntax(lines: readonly DiffLine[], language: string | null): ReadonlyArray<Token[] | undefined> | null {
+function useSyntax(lines: readonly DiffLine[], size: number, language: string | null): ReadonlyArray<Token[] | undefined> | null {
+  const atOnce = lines.length <= syncSyntax && size <= syncText;
   const now = useMemo(() => {
-    if (language === null || lines.length > syncSyntax) return null;
+    if (language === null || !atOnce) return null;
     const into: Array<Token[] | undefined> = [];
     for (const job of syntaxJobs(lines, language, into)) job();
     return into;
-  }, [lines, language]);
+  }, [lines, atOnce, language]);
   const [later, setLater] = useState<{ lines: readonly DiffLine[]; tokens: ReadonlyArray<Token[] | undefined> } | null>(null);
   useEffect(() => {
-    if (language === null || lines.length <= syncSyntax) return;
+    if (language === null || atOnce) return;
     const into: Array<Token[] | undefined> = [];
     const jobs = syntaxJobs(lines, language, into);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -167,60 +197,57 @@ function useSyntax(lines: readonly DiffLine[], language: string | null): Readonl
     };
     timer = setTimeout(run, 0);
     return () => clearTimeout(timer);
-  }, [lines, language]);
+  }, [lines, atOnce, language]);
   return now ?? (later?.lines === lines ? later.tokens : null);
 }
 
-export function DiffView({
-  file,
-  layout,
-  wrap = false,
-  showWhitespace = false,
-  changeMarks = false,
-  wordMarks: wordMarksOn = true,
-  syntax = false,
-  fontSize = 12,
-  tabWidth,
-  controls,
-  query,
-  selection,
-  hunkActions,
-  lineSlot,
-  gutter,
-  onLineMenu,
-}: DiffViewProps) {
+export function DiffView(props: DiffViewProps) {
+  const {
+    file,
+    layout,
+    wrap = false,
+    showWhitespace = false,
+    changeMarks = false,
+    wordMarks: wordMarksOn = true,
+    syntax = false,
+    fontSize = 12,
+    tabWidth,
+    controls,
+    query,
+    selection,
+    hunkActions,
+    hunkHead,
+    oneNumber = false,
+    lineSlot,
+    gutter,
+    onLineMenu,
+  } = props;
   const lines = useMemo(() => flatLines(file), [file]);
   const plain = file.hunks.length === 1 && lines.every((line) => line.kind === ' ');
   const rows = useMemo(() => rowsOf(lines, layout).filter((row) => !plain || row.kind !== 'hunk'), [lines, layout, plain]);
   const pairs = useMemo(() => partners(sideBySide(lines)), [lines]);
   const language = syntax && lines.length <= syntaxMax ? languageOf(file.path, file.language) : null;
-  const tokens = useSyntax(lines, language);
+  const size = useMemo(() => lines.reduce((sum, line) => sum + Math.min(line.text.length, longLine), 0), [lines]);
+  const long = useMemo(() => lines.some((line) => line.text.length > longLine), [lines]);
+  const tokens = useSyntax(lines, size, language);
   const picker = useLineSelect(lines, selection);
   const words = useMemo(() => new Map<number, Range[] | null>(), [lines]);
   const tab = tabWidth ?? 8;
-  const widest = useMemo(() => {
-    let left = 0;
-    let right = 0;
-    for (const line of lines) {
-      const width = widthOf(plainText(line.text), tab);
-      if (line.kind !== '+') left = Math.max(left, width);
-      if (line.kind !== '-') right = Math.max(right, width);
-    }
-    return { left, right, all: Math.max(left, right) };
-  }, [lines, tab]);
   const digits = String(lines.reduce((most, line) => Math.max(most, line.old ?? 0, line.now ?? 0), 0)).length;
-  const number = `max(40px,${digits + 1}ch)`;
+  const number = oneNumber ? `${digits + 1}ch` : `max(40px,${digits + 1}ch)`;
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState('');
   const [hitAt, setHitAt] = useState(0);
   const [current, setCurrent] = useState<number | null>(null);
   const [own, setOwn] = useState(false);
+  const [over, setOver] = useState(0);
   const findBox = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const block = useRef<HTMLDivElement>(null);
-  const windowed = rows.length > windowFrom;
+  const windowed = rows.length > windowFrom || size > windowText;
   const estimate = fontSize * 1.55;
   const heights = useMemo(() => new Float64Array(rows.length).fill(estimate), [rows, estimate]);
   const [measured, setMeasured] = useState(0);
@@ -237,6 +264,35 @@ export function DiffView({
 
   const searched = (findOpen ? findText : (query ?? '')).toLowerCase();
   const lineOf = (index: number | null): DiffLine | undefined => (index === null ? undefined : lines[index]);
+  const changesOf = (index: number): Range[] | null => {
+    const partner = pairs.get(index);
+    if (partner === undefined) return null;
+    if (!words.has(index)) {
+      const removed = Math.min(index, partner);
+      const added = Math.max(index, partner);
+      const found = wordMarks(plainText(lines[removed]?.text ?? ''), plainText(lines[added]?.text ?? ''));
+      words.set(removed, found?.before ?? null);
+      words.set(added, found?.after ?? null);
+    }
+    return words.get(index) ?? null;
+  };
+  const shownOf = (index: number, text: string): readonly Range[] | null => {
+    if (text.length <= longLine) return null;
+    const found = hitsIn(text, searched);
+    return piecesOf(text.length, found.length > 0 ? found.map(({ start, end }) => [start, end] as const) : (changesOf(index) ?? []));
+  };
+  const widest = useMemo(() => {
+    let left = 0;
+    let right = 0;
+    lines.forEach((line, index) => {
+      const text = plainText(line.text);
+      const pieces = shownOf(index, text);
+      const width = pieces === null ? widthOf(text, tab) : pieces.reduce((sum, [start, end]) => sum + widthOf(text.slice(start, end), tab), (pieces.length + 1) * (hiddenText(text.length, true).length + 3));
+      if (line.kind !== '+') left = Math.max(left, width);
+      if (line.kind !== '-') right = Math.max(right, width);
+    });
+    return { left, right, all: Math.max(left, right) };
+  }, [lines, tab, long ? searched : '']);
   const matches = (row: Row): boolean => searched !== '' && row.kind === 'line' && [lineOf(row.left), lineOf(row.right)].some((line) => line !== undefined && line.text.toLowerCase().includes(searched));
   const hits = useMemo(() => (searched === '' ? [] : rows.flatMap((row, at) => (matches(row) ? [at] : []))), [rows, searched]);
   const isChange = (row: Row): boolean => row.kind === 'line' && !(row.left === row.right && lineOf(row.left)?.kind === ' ');
@@ -255,7 +311,9 @@ export function DiffView({
     });
     return found;
   }, [rows, lines]);
+  const marked = useMemo(() => (windowed ? [...new Set([...changeRows, ...hits])].sort((a, b) => a - b) : []), [windowed, changeRows, hits]);
   const lineRows = useMemo(() => rows.map((row) => (row.kind === 'line' ? row : null)), [rows]);
+  const keys = useMemo(() => rowKeys(lineRows, lines), [lineRows, lines]);
   const blockAt = useMemo(() => {
     const found = new Map<number, number>();
     blocks.forEach((item, at) => {
@@ -316,7 +374,9 @@ export function DiffView({
 
   const update = (): void => {
     const box = scroller.current;
-    setOwn(box !== null && box.clientHeight > 0 && box.scrollHeight > box.clientHeight + 1);
+    const scrolls = box !== null && box.clientHeight > 0 && box.scrollHeight > box.clientHeight + 1;
+    setOwn(scrolls);
+    setOver(box === null || wrap || scrolls || box.scrollWidth <= box.clientWidth + 1 ? 0 : box.scrollWidth);
     const area = content.current;
     if (!windowed || area === null) return;
     const rect = area.getBoundingClientRect();
@@ -327,7 +387,8 @@ export function DiffView({
   };
   const updateRef = useRef(update);
   updateRef.current = update;
-  useLayoutEffect(() => updateRef.current(), [offsets, windowed]);
+  useLayoutEffect(() => updateRef.current(), [offsets, windowed, wrap]);
+  useLayoutEffect(() => follow(scroller.current, bar.current), [over]);
   useEffect(() => {
     const run = (): void => updateRef.current();
     window.addEventListener('scroll', run, { capture: true, passive: true });
@@ -439,31 +500,30 @@ export function DiffView({
   const textColumn = (widest: number): string => (wrap ? 'minmax(0,1fr)' : `minmax(${widest}ch,1fr)`);
   const gap = changeMarks ? '' : ' pl-2';
   const textClass = `${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'}${gap}`;
-  const unifiedColumns = `${gutter === undefined ? '' : 'auto '}${plain ? '' : `${number} `}${number} ${changeMarks ? '14px ' : ''}${textColumn(widest.all)}`;
+  const unifiedColumns = `auto ${textColumn(widest.all)}`;
   const sideColumns = (side: 'left' | 'right'): string => `${gutter === undefined ? '' : 'auto '}${number} ${changeMarks ? '14px ' : ''}${textColumn(side === 'left' ? widest.left : widest.right)}`;
 
-  const marksOf = (index: number): Range[] | null => {
-    if (!wordMarksOn) return null;
-    const partner = pairs.get(index);
-    if (partner === undefined) return null;
-    if (!words.has(index)) {
-      const removed = Math.min(index, partner);
-      const added = Math.max(index, partner);
-      const found = wordMarks(plainText(lines[removed]?.text ?? ''), plainText(lines[added]?.text ?? ''));
-      words.set(removed, found?.before ?? null);
-      words.set(added, found?.after ?? null);
-    }
-    return words.get(index) ?? null;
-  };
   const textOf = (line: DiffLine, index: number): ReactNode => {
     const text = plainText(line.text);
     const layers: Layer[] = [];
     const syntaxTokens = tokens?.[index];
     if (syntaxTokens !== undefined) layers.push({ ranges: syntaxTokens });
-    const marks = marksOf(index);
+    const marks = wordMarksOn ? changesOf(index) : null;
     if (marks !== null) layers.push({ ranges: marks.map(([start, end]) => ({ start, end, className: markClass[line.kind] })) });
     if (searched !== '') layers.push({ ranges: hitsIn(text, searched) });
-    return decorated(text, layers, showWhitespace);
+    const pieces = shownOf(index, text);
+    if (pieces === null) return decorated(text, layers, showWhitespace);
+    return (
+      <>
+        {pieces.map(([start, end], at) => (
+          <Fragment key={at}>
+            <Hidden count={start - (pieces[at - 1]?.[1] ?? 0)} />
+            {decorated(text.slice(start, end), layersIn(layers, start, end), showWhitespace)}
+          </Fragment>
+        ))}
+        <Hidden count={text.length - (pieces.at(-1)?.[1] ?? 0)} last />
+      </>
+    );
   };
   const onlyEndDiffers = (line: DiffLine, index: number): boolean => {
     const partner = lineOf(pairs.get(index) ?? null);
@@ -492,8 +552,13 @@ export function DiffView({
   const rowLook = (row: Row, at: number): string => `${matches(row) ? 'data-current:outline data-current:-outline-offset-1 data-current:outline-acc2' : ''} data-current:shadow-[inset_3px_0_0_var(--acc2)] ${current === at || (findOpen && hits[hitAt] === at) ? 'shadow-[inset_3px_0_0_var(--acc2)]' : ''}`;
 
   const hunkRow = (hunk: number): ReactNode => {
+    if (hunkHead !== undefined) return hunkHead(hunk);
     const part = file.hunks[hunk];
-    return <p className="border-t border-line bg-tint px-2 text-faint select-none">{`@@ −${part?.oldStart},${part?.oldLines} +${part?.newStart},${part?.newLines} @@`}</p>;
+    return (
+      <p className={`${hunk === 0 ? '' : 'border-t border-line'} bg-raised px-2 text-faint select-none`}>
+        <span className="sticky left-2 inline-block">{`@@ −${part?.oldStart},${part?.oldLines} +${part?.newStart},${part?.newLines} @@`}</span>
+      </p>
+    );
   };
 
   const runAction = (action: NonNullable<typeof hunkActions>[number]): void => {
@@ -510,11 +575,21 @@ export function DiffView({
     return (
       <>
         <div data-kind={line.kind} {...rowState(row, at)} {...pick(index)} onContextMenu={menu(line)} className={`group grid pr-2 ${kindClass(line.kind, colored, selected(index))} ${rowLook(row, at)}`} style={{ gridTemplateColumns: unifiedColumns }}>
-          {gutter !== undefined && <span className="flex">{gutter(line, index)}</span>}
-          {!plain && <span className="text-right text-faint select-none">{line.old ?? ''}</span>}
-          <span className="text-right text-faint select-none">{line.now ?? ''}</span>
-          {changeMarks && <span className="pl-1 select-none">{sign[line.kind]}</span>}
-          <span className={`${textClass}${eol(line, index)}`}>{textOf(line, index)}</span>
+          <span className={wrap ? '' : `sticky left-0 z-[1] ${ground}`}>
+            <span className={`flex h-full ${wrap ? '' : `${changeMarks ? '' : 'pr-2'} ${fillClass(line.kind, selected(index))}`}`}>
+              {gutter !== undefined && <span className="flex">{gutter(line, index)}</span>}
+              {!plain && !oneNumber && (
+                <span className="flex-none text-right text-faint select-none" style={{ width: number }}>
+                  {line.old ?? ''}
+                </span>
+              )}
+              <span className="flex-none text-right text-faint select-none" style={{ width: number }}>
+                {line.now ?? (oneNumber ? line.old : null) ?? ''}
+              </span>
+              {changeMarks && <span className="w-3.5 flex-none pl-1 select-none">{sign[line.kind]}</span>}
+            </span>
+          </span>
+          <span className={`${wrap ? textClass : 'whitespace-pre'}${eol(line, index)}`}>{textOf(line, index)}</span>
         </div>
         {lineSlot?.(line, index)}
       </>
@@ -551,19 +626,22 @@ export function DiffView({
   };
 
   const rowOf = (row: Row, at: number): ReactNode => (
-    <div key={at} data-row={at} {...(actionsOn ? { onMouseEnter: () => setHover(blockAt.get(at) ?? null), onMouseMove: () => setHover(blockAt.get(at) ?? null) } : {})}>
+    <div key={keys[at]} data-row={at} {...(actionsOn ? { onMouseEnter: () => setHover(blockAt.get(at) ?? null), onMouseMove: () => setHover(blockAt.get(at) ?? null) } : {})}>
       {row.kind === 'hunk' ? hunkRow(row.hunk) : layout === 'unified' ? unifiedRow(row, at) : sideRow(row, at)}
     </div>
   );
 
-  if (file.binary) return <p className="p-3 text-muted">Binary file</p>;
+  const markOf = (at: number): ReactNode => <span key={at} aria-hidden data-far="" {...rowState(rows[at] as Row, at)} className="absolute w-0" style={{ top: offsets[at] as number, height: heights[at] as number }} />;
   const [start, end] = windowed ? [Math.min(range[0], rows.length), Math.min(range[1], rows.length)] : [0, rows.length];
+  const shown = useMemo(() => rows.slice(start, end).map((row, at) => rowOf(row, start + at)), [props, rows, start, end, tokens, searched, current, findOpen, hits, hitAt]);
+
+  if (file.binary) return <p className="p-3 text-muted">Binary file</p>;
   const style: CSSProperties = { fontSize, lineHeight: 1.55, ...(tabWidth === undefined ? {} : { tabSize: tabWidth }) };
   const sized = wrap ? '' : 'w-max min-w-full';
   return (
-    <div ref={root} data-testid="diff-view" tabIndex={-1} onKeyDown={onKeyDown} {...(actionsOn ? { onMouseLeave: () => setHover(null) } : {})} className="relative flex min-h-0 min-w-0 flex-col font-mono outline-none" style={style}>
+    <div ref={root} data-testid="diff-view" tabIndex={-1} onKeyDown={onKeyDown} {...(actionsOn ? { onMouseLeave: () => setHover(null) } : {})} className="group/diff relative flex min-h-0 min-w-0 flex-col font-mono outline-none" style={style}>
       {findOpen && (
-        <div className="flex flex-none items-center gap-1 border-b border-line bg-raised px-2 py-1 font-sans text-[12.5px]">
+        <div className="flex flex-none items-center gap-1 border-b border-line bg-raised px-2 py-1 font-sans text-base">
           <input
             ref={findBox}
             data-own-keys=""
@@ -600,16 +678,18 @@ export function DiffView({
         </div>
       )}
       <div className="flex min-h-0 flex-1">
-        <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <div ref={scroller} onScroll={() => follow(scroller.current, bar.current)} className={`min-h-0 min-w-0 flex-1 overflow-auto ${over > 0 ? 'no-scrollbar' : ''}`}>
           {windowed ? (
             <div ref={content} className={`relative ${sized}`} style={{ height: total }}>
+              {marked.filter((at) => at < start).map(markOf)}
               <div ref={block} style={{ transform: `translateY(${offsets[start] as number}px)` }}>
-                {rows.slice(start, end).map((row, at) => rowOf(row, start + at))}
+                {shown}
               </div>
+              {marked.filter((at) => at >= end).map(markOf)}
             </div>
           ) : (
             <div ref={content} className={sized}>
-              {rows.map(rowOf)}
+              {shown}
             </div>
           )}
         </div>
@@ -629,9 +709,14 @@ export function DiffView({
           </div>
         )}
       </div>
+      {over > 0 && (
+        <div ref={bar} aria-hidden data-testid="diff-bar" onScroll={() => follow(bar.current, scroller.current)} className={`sticky bottom-0 z-[2] h-[var(--bar-room,10px)] flex-none overflow-x-auto overflow-y-hidden pointer-coarse:hidden group-hover/diff:[--thumb:var(--scroll-thumb)] ${ground}`}>
+          <div className="h-px" style={{ width: over }} />
+        </div>
+      )}
       {float !== null && target !== null && hunkActions !== undefined && (
         <>
-          <div aria-hidden="true" data-testid="hunk-box" className="pointer-events-none absolute left-0 z-[2] rounded-[2px] border border-acc2/70" style={{ top: float.boxTop, height: Math.max(0, float.boxBottom - float.boxTop), right: float.right - 6 }} />
+          <div aria-hidden="true" data-testid="hunk-box" className={`pointer-events-none absolute left-0 z-[2] rounded-[2px] border border-acc2/70 ${hunkActions.every((action) => action.off !== undefined) ? 'bg-raised/60' : ''}`} style={{ top: float.boxTop, height: Math.max(0, float.boxBottom - float.boxTop), right: float.right - 6 }} />
           <div role="toolbar" aria-label={picked === null ? 'Actions of this change' : 'Actions of the selected lines'} className="absolute z-[3] flex items-center gap-1 font-sans" style={{ top: float.top, right: float.right }}>
             {hunkActions.map((action) => (
               <button
@@ -641,7 +726,7 @@ export function DiffView({
                 title={action.off}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => runAction(action)}
-                className="h-[22px] rounded-[3px] border border-line2 bg-raised px-2 text-[11.5px] text-text shadow-sm enabled:hover:bg-hover disabled:opacity-50"
+                className="h-[22px] rounded-[3px] border border-line2 bg-raised px-2 text-sm text-text shadow-sm enabled:hover:bg-hover disabled:opacity-50"
               >
                 {action.label(picked !== null)}
               </button>

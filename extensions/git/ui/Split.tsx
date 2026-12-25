@@ -22,10 +22,16 @@ export function useLength(ref: RefObject<HTMLElement | null>, row: boolean): num
   return length;
 }
 
+export function useTall(ref: RefObject<HTMLElement | null>, below: number): boolean {
+  const width = useLength(ref, true);
+  const height = useLength(ref, false);
+  return width !== null && height !== null && width < below && height > width;
+}
+
 export function usePaneValue(api: GitUi, key: string): { value: number | null; set(value: number | null): void } {
   const saved = api.useData('layout')?.panes[key] ?? null;
   const [held, setHeld] = useState<{ value: number | null } | null>(null);
-  useEffect(() => setHeld(null), [saved]);
+  useEffect(() => setHeld(null), [saved, key]);
   return {
     value: held === null ? saved : held.value,
     set: (value) => {

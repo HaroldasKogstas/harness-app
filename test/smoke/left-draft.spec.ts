@@ -26,7 +26,7 @@ test('a New Session Draft left for the Search page shows with Up in a new Tab on
     await box.click();
     await page.keyboard.type(draft);
     await expect(box).toHaveText(draft);
-    await page.getByRole('searchbox', { name: 'Search Sessions' }).press('z');
+    await page.getByTestId('page-buttons').getByRole('button', { name: 'Search', exact: true }).click();
     await expect(page.getByRole('searchbox', { name: 'Main box' })).toBeVisible();
 
     await sendToServer(instance, { type: 'tab-new-session', folder: second, newTab: true });

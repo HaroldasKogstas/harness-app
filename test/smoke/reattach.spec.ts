@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import { loadConfig, systemTool } from '@harness/protocol/config';
 import { restart } from '../../tools/restart.ts';
 import { createTestInstance, repo } from '../helpers/instance.ts';
+import { reconnects } from '../helpers/reconnect.ts';
 import { launchWindow } from '../helpers/window.ts';
 
 type RunRecord = { dir: string; line: Record<string, unknown>; ms?: number };
@@ -42,10 +43,7 @@ test('a killed engine server comes back at once, the window shows Reconnecting, 
     await expect.poll(() => fs.existsSync(input) && fs.readFileSync(input, 'utf8').includes('"type":"user"')).toBe(true);
 
     const pid = serverPids(instance.dataDir).at(-1);
-    execFileSync(systemTool('taskkill.exe'), ['/PID', String(pid), '/F'], { stdio: 'ignore', windowsHide: true });
-
-    await expect(page.getByTestId('reconnecting')).toBeVisible();
-    await page.screenshot({ path: path.join(repo, 'test-results', 'reconnecting.png') });
+    await reconnects(page, () => execFileSync(systemTool('taskkill.exe'), ['/PID', String(pid), '/F'], { stdio: 'ignore', windowsHide: true }));
     await expect(page.getByTestId('reconnecting')).toHaveCount(0, { timeout: 15000 });
     expect(serverPids(instance.dataDir)).toHaveLength(2);
     await expect(page.getByTestId('reply')).toHaveText('mpor', { timeout: 15000 });

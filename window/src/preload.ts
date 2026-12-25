@@ -78,6 +78,11 @@ const bridge: Bridge = {
     ipcRenderer.on('close-window', handler);
     return () => void ipcRenderer.off('close-window', handler);
   },
+  onNewPage(listener) {
+    const handler = (): void => listener();
+    ipcRenderer.on('new-page', handler);
+    return () => void ipcRenderer.off('new-page', handler);
+  },
   onOpenPreset(listener) {
     const handler = (_event: unknown, preset: string): void => listener(preset);
     ipcRenderer.on('open-preset', handler);

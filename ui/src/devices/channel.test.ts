@@ -34,7 +34,7 @@ test('a call ends with its own answer, with a refusal, with the end of the chann
 
     const lost = ends(rename('s1'));
     channel.lost();
-    expect(await lost).toBe('This window lost its engine server. Try again.');
+    expect(await lost).toBe('The connection broke. Try again.');
 
     const late = ends(rename('s1'));
     await vi.advanceTimersByTimeAsync(30_000);

@@ -65,7 +65,7 @@ test('the Map rail part shows the stations and the feed of a Session, and a new 
 
     const rail = page.getByTestId('rail');
     const map = rail.getByRole('region', { name: 'Map' });
-    await expect(map.getByRole('img')).toContainText('Network', { timeout: 15000 });
+    await expect(map.getByRole('group')).toContainText('Network', { timeout: 15000 });
     await expect(map.getByTestId('map-core-name')).toHaveText('Sonnet 4.5');
     const feed = map.getByRole('list', { name: 'Feed' });
     await expect(feed).toContainText('Start the server');
@@ -74,7 +74,7 @@ test('the Map rail part shows the stations and the feed of a Session, and a new 
 
     second = 118;
     fs.appendFileSync(file, jsonl([prompt('m-p3', 'Check it.'), reply('m-a6', 'msg6', sonnet, [use('t9', 'Read', { file_path: path.join(folder, 'live', 'check.ts') }), use('t10', 'Read', { file_path: path.join(folder, 'live', 'other.ts') })])]));
-    await expect(feed).toContainText('live/check.ts', { timeout: 15000 });
+    await expect(feed).toContainText('live/other.ts', { timeout: 15000 });
     await rail.screenshot({ path: path.join(repo, 'test-results', 'lot-map.png') });
 
     await page.reload();

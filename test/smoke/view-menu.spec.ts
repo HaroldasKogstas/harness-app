@@ -34,8 +34,8 @@ test('the view menu switches to None, sorts by Name, a drag orders the Projects,
     await expect(sidebar.getByTestId('flair-project')).toHaveCount(2);
     await choose(menu.getByRole('combobox', { name: 'Grouping' }), 'project');
     await choose(menu.getByRole('combobox', { name: 'Session sort', exact: true }), 'name');
-    await menu.getByRole('switch', { name: 'Origin flair' }).click();
-    await expect(menu.getByRole('switch', { name: 'Origin flair' })).not.toBeChecked();
+    await menu.getByRole('switch', { name: 'Origin' }).click();
+    await expect(menu.getByRole('switch', { name: 'Origin' })).not.toBeChecked();
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(sidebar.getByTestId('flair-origin')).toHaveCount(0);

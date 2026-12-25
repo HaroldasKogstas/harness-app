@@ -60,11 +60,11 @@ test('each reply that ends a Turn has a bar and normal text: the Final reply the
     expect(new Set(looks.map((look) => look.text)).size).toBe(1);
 
     const footers = chat.getByTestId('turn-footer');
-    await expect(footers.nth(2)).toContainText('Final reply · Opus 5.5 · high · done');
-    await expect(footers.nth(4)).toContainText('Opus 5.5 · max · done');
+    await expect(footers.nth(2)).toContainText(/^Final reply.*Opus 5\.5high/);
+    await expect(footers.nth(4)).toContainText('Opus 5.5max');
     await expect(footers.nth(4).getByTestId('reply-model')).toHaveAttribute('title', 'claude-opus-5-5 · fast mode');
     await expect(footers.nth(3).getByTestId('reply-model')).toHaveAttribute('title', 'claude-opus-5-5');
-    await expect(footers.nth(5)).toContainText('Opus 5.5 · done');
+    await expect(footers.nth(5)).toContainText('Opus 5.5');
     await expect(footers.nth(5).getByTestId('reply-effort')).toHaveCount(0);
 
     const scroll = chat.getByTestId('chat-scroll');

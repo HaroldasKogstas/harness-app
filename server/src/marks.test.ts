@@ -13,12 +13,14 @@ let store: SideStore;
 let clock: number;
 let lineListeners: Set<(event: TranscriptEvent) => void>;
 let marks: Marks;
+let fromStart: string[];
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-marks-'));
   store = openSideStore(tmp, migrations);
   clock = Date.UTC(2026, 10, 7, 12);
   lineListeners = new Set();
+  fromStart = [];
   marks = open();
 });
 
@@ -32,6 +34,7 @@ function open(): Marks {
   return openMarks({
     db: store.db,
     now: () => clock,
+    mutedFromStart: () => fromStart,
     transcripts: {
       subscribe(listener) {
         lineListeners.add(listener);
@@ -54,6 +57,25 @@ function prompt(sessionId: string, at: number, isSidechain = false): void {
   } as unknown as TranscriptEvent;
   for (const listener of lineListeners) listener(event);
 }
+
+test('a mute choice of the user holds over the setting, no choice follows the setting, and the choice that the setting gives is no choice', () => {
+  const muted = (): string[] => Object.entries(marks.all().sessions).flatMap(([sessionId, mark]) => (mark.muted === true ? [sessionId] : [])).sort();
+  marks.set({ session: 'own' }, 'muted', true);
+  marks.set({ session: 'agent-on' }, 'pinned', true);
+  expect(muted()).toEqual(['own']);
+  fromStart = ['agent', 'agent-on'];
+  expect(muted()).toEqual(['agent', 'agent-on', 'own']);
+  marks.set({ session: 'agent-on' }, 'muted', false);
+  marks.close();
+  marks = open();
+  expect(muted()).toEqual(['agent', 'own']);
+  expect(marks.all().sessions['agent-on']).toEqual({ pinned: true, unimportant: false, archived: false, position: 0 });
+  marks.set({ session: 'agent-on' }, 'muted', true);
+  marks.set({ session: 'own' }, 'muted', false);
+  fromStart = [];
+  expect(muted()).toEqual([]);
+  expect(marks.guard({ project: 'C:\\work\\demo' }, 'muted')).toEqual({ on: false, reason: 'Only a Session can be muted' });
+});
 
 test('new Sessions and Projects have no Marks, and each set Mark shows in the view and survives a new start', () => {
   expect(marks.all()).toEqual({ sessions: {}, projects: {} });

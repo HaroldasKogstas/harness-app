@@ -8,6 +8,7 @@ import { GitDialog } from '../dialog/GitDialog.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { plans4 } from '../dialog/plans.ts';
 import { waitTexts } from '../dialog/texts.ts';
+import { leaveDrop, markDrop } from '../drop-mark.ts';
 import { errorText } from '../FileList.tsx';
 import { changeOf, fullMessage, moveRows, planRows, problemOf, setAction, stepsOf, type PlanRow } from './plan.ts';
 import { RebaseDialog, remoteOf, shortDate } from './RebaseDialog.tsx';
@@ -117,7 +118,7 @@ function RewordDialog({ region, repo, plan, row, onClose }: { region: RegionProp
       onClose={onClose}
     >
       <input aria-label="Subject" className="field h-8" value={subject} onChange={(event) => setSubject(event.target.value)} autoFocus spellCheck />
-      <textarea aria-label="Description" className="field h-36 resize-y font-mono text-[12px]" value={description} onChange={(event) => setDescription(event.target.value)} spellCheck />
+      <textarea aria-label="Description" className="field h-36 resize-y font-mono text-sm" value={description} onChange={(event) => setDescription(event.target.value)} spellCheck />
       {change.from !== null && <p className="text-muted">{changeText(change.rewritten)}</p>}
       {change.pushed.length > 0 && <p className="text-acc2">{change.pushed.length === 1 ? '1 of these commits is' : `${change.pushed.length} of these commits are`} on {now.remote}. The branch then needs a force push.</p>}
     </GitDialog>
@@ -176,9 +177,9 @@ function FixupDialog({ api, repo, onClose }: { api: GitUi; repo: string; onClose
               onClick={() => setChosen(row.sha)}
               className={`flex cursor-default items-center gap-2 px-2 py-1 ${row.sha === chosen ? 'bg-active text-text' : 'text-muted hover:bg-hover'}`}
             >
-              <span className="flex-none font-mono text-[12px] text-faint">{row.sha.slice(0, 7)}</span>
+              <span className="flex-none font-mono text-sm text-faint">{row.sha.slice(0, 7)}</span>
               <span className="min-w-0 flex-1 truncate">{row.subject}</span>
-              <span className="flex-none text-[11.5px] text-faint">{shortDate(row.time)}</span>
+              <span className="flex-none text-sm text-faint">{shortDate(row.time)}</span>
             </li>
           ))}
           {rows.length === 0 && <li className="px-2 py-1 text-faint">No commits</li>}
@@ -195,7 +196,7 @@ export function openFixupCommit(region: RegionProps): void {
 }
 
 export function rootRebaseEntry(region: RegionProps, branch: string): MenuEntry {
-  return { id: 'rebase-root', label: 'Rebase interactively from the first commit…', run: () => openInteractiveRebase(region, null, branch) };
+  return { id: 'rebase-root', label: 'Rebase Interactively from the First Commit…', run: () => openInteractiveRebase(region, null, branch) };
 }
 
 let dragging: string | null = null;
@@ -213,15 +214,19 @@ export function commitDrag(region: RegionProps, row: Pick<z.infer<typeof LogRow>
     },
     onDragEnd: () => {
       dragging = null;
+      markDrop(null);
     },
     onDragOver: (event: DragEvent<HTMLDivElement>) => {
       if (dragging === null || dragging === row.sha) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
+      markDrop(event.currentTarget);
     },
+    onDragLeave: leaveDrop,
     onDrop: (event: DragEvent<HTMLDivElement>) => {
       const sha = dragging;
       dragging = null;
+      markDrop(null);
       if (sha === null || sha === row.sha) return;
       event.preventDefault();
       region.api.openMenu({
@@ -229,7 +234,7 @@ export function commitDrag(region: RegionProps, row: Pick<z.infer<typeof LogRow>
         at: { x: event.clientX, y: event.clientY },
         groups: [
           [
-            { id: 'move', label: 'Move here', run: () => moveCommit(region, sha, row.sha, 'move') },
+            { id: 'move', label: 'Move Here', run: () => moveCommit(region, sha, row.sha, 'move') },
             { id: 'squash', label: `Squash into ${row.sha.slice(0, 7)}`, run: () => moveCommit(region, sha, row.sha, 'squash') },
           ],
         ],

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { editorCap } from '../promptHeight.ts';
-import { fitScale, keepInView, nextScale, panBy, wheelStep, zoomTo, type PictureView } from './pictureZoom.ts';
+import { fitScale, keepInView, nextScale, panBy, swipeStep, wheelStep, zoomTo, type PictureView } from './pictureZoom.ts';
 
 const picture = { width: 2000, height: 1000 };
 const stage = { width: 1000, height: 800 };
@@ -11,6 +11,15 @@ test('the fit scale leaves the margin, and it never makes a small picture larger
   expect(fitScale({ width: 1000, height: 10000 }, stage, 0)).toBeCloseTo(0.08);
   expect(fitScale({ width: 990, height: 400 }, stage, 20)).toBe(1);
   expect(fitScale({ width: 16, height: 16 }, stage, 20)).toBe(1);
+});
+
+test('a swipe goes on after a third of the width or with a fast flick, and a flick back stays', () => {
+  expect(swipeStep(-130, 360, 0)).toBe(1);
+  expect(swipeStep(130, 360, 0)).toBe(-1);
+  expect(swipeStep(-60, 360, -0.1)).toBe(0);
+  expect(swipeStep(-60, 360, -0.8)).toBe(1);
+  expect(swipeStep(-60, 360, 0.8)).toBe(0);
+  expect(swipeStep(-12, 360, -0.8)).toBe(0);
 });
 
 test('a zoom keeps the point of the picture under the mouse pointer while the picture covers the view', () => {

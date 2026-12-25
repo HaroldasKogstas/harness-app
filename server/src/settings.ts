@@ -26,7 +26,7 @@ const inEffect = (settings: Settings): Settings => ({
   claudeFolder: settings.claudeFolder ?? defaultClaudeFolder(),
 });
 
-const noticeOf = (detail: string): string => `settings.json has an error, so the Harness keeps the last good settings. ${detail}`;
+const noticeOf = (detail: string): string => `settings.json has an error, so the Harness keeps the last good settings. ${detail.replace(/\.?$/, '.')} Repair the file: until then, the Harness saves no change of a setting.`;
 
 const refusedNotice = (refused: RefusedSetting[]): string | null =>
   refused.length === 0
@@ -134,7 +134,7 @@ export function watchSettings(file: string): SettingsWatcher {
       if (reading.refused.some((item) => Object.hasOwn(values, item.key))) return false;
       const next = `${file}.${process.pid}.tmp`;
       try {
-        fs.writeFileSync(next, `${JSON.stringify(object, null, 2)}\n`);
+        fs.writeFileSync(next, `${JSON.stringify(object, null, 2)}\n`, { flush: true });
         replaceFile(next, file);
       } catch (error) {
         fs.rmSync(next, { force: true });

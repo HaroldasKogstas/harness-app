@@ -35,7 +35,7 @@ test('on shows the next ping and the end, or a short state', () => {
 });
 
 test('a block reason becomes a short state by its cause', () => {
-  expect(['the cache is cold, so Keep warm waits for your next Prompt', 'the context is near the point of the Auto-compact window, so a ping would compact the Session', 'the Engine did not report the point of the Auto-compact window, so a ping could compact the Session', 'the 5-hour limit is at 90 % or more', 'the Session waits for a Limit reset', 'the Session waits for your answer', 'a Full restart waits', 'the Claude app has this Session open', 'something new'].map(blockedState)).toEqual([
+  expect(['the cache is cold, so Keep warm waits for your next Prompt', 'the context is almost full, so a ping would compact the Session', 'it is not known when the Session compacts, so a ping could compact it', 'the 5-hour limit is at 90 % or more', 'the Session waits for a Limit reset', 'the Session waits for your answer', 'a Full restart waits', 'the Claude app has this Session open', 'something new'].map(blockedState)).toEqual([
     'cache cold',
     'context full',
     'point unknown',

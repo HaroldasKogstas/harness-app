@@ -1,12 +1,13 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
-import { cleanHidden, draftAtEnd, draftText, isLongPaste, isShell, lineFeeds, pasteLabel, withLineFeeds, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
+import { cleanHidden, draftAtEnd, draftText, emptyDraft, isLongPaste, isShell, lineFeeds, pasteLabel, withLineFeeds, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { FileStrip } from './chat/FileStrip.tsx';
 import { PathStrip } from './chat/PathPreview.tsx';
 import { PictureGroup } from './chat/PictureGroup.tsx';
 import { picturePathsOf } from '@harness/protocol/file-refs';
 import { Icon } from './icons.tsx';
+import { Spinner } from './Spinner.tsx';
 import { ChatContext } from './chat/context.ts';
-import { useKeyPart } from './keys.tsx';
+import { useKeyPart, useKeys } from './keys.tsx';
 import { usePopup } from './popups.ts';
 import type { HistoryEntry, HistoryScope, SearchEntry } from '@harness/protocol/history';
 import { found, HistorySearch, nextScope } from './HistorySearch.tsx';
@@ -16,13 +17,19 @@ import { ArgMenu } from './ArgMenu.tsx';
 import { mentioned, MentionMenu, mentionRows } from './MentionMenu.tsx';
 import { allCommands, menuAfter, menuHolds, takesEnter, type BoxMenu } from './boxMenu.ts';
 import { mentionPattern, type MentionItem } from '@harness/protocol/mentions';
-import { Wait } from './Wait.tsx';
+import { useLate, Wait } from './Wait.tsx';
 import { editorCap } from './promptHeight.ts';
-import { touchFirst } from './compact/mode.ts';
+import { AddButton } from './compact/AddButton.tsx';
+import { touchFirst, usePhone, useTooSoon } from './compact/mode.ts';
 import { focusHeld } from './remote/frameLink.ts';
+import type { PickFrom } from './remote/pick.ts';
 import { editable } from './typeAhead.ts';
 import { DeviceMark, entryDevice } from './devices/DeviceMark.tsx';
 import { useScrollBar } from './scrollBars.tsx';
+import { movedDraft, unitText, wholeText } from './pathMoves.ts';
+import { PathStays } from './PathStays.tsx';
+import { startsStep } from './undoSteps.ts';
+import { usePathMoves, type PathLink, type Stay } from './usePathMoves.ts';
 
 const draftSaveMs = 500;
 
@@ -33,8 +40,8 @@ export function saveDrafts(): void {
 }
 
 const blank = (draft: Draft): boolean => /^!?$/.test(draftText(draft.parts).trim()) && !draft.parts.some((part) => part.kind === 'file');
+const onlyBlanks = (draft: Draft): boolean => draft.parts.every((part) => part.kind === 'text' && part.text.trim() === '');
 const typingMs = 600;
-const typedText = (draft: Draft): string => draft.parts.map((part) => (part.kind === 'text' ? part.text : '\n')).join('');
 export const escEscMs = 500;
 
 type Atom = { node: Node; units: number };
@@ -166,7 +173,7 @@ function chipOf(id: number, text: string): HTMLElement {
   chip.contentEditable = 'false';
   chip.spellcheck = false;
   chip.className = 'paste-chip';
-  chip.textContent = pasteLabel(id, text);
+  chip.textContent = pasteLabel(id, text) + (touchFirst() ? ' ' : '');
   return chip;
 }
 
@@ -271,8 +278,7 @@ function onEdgeLine(root: HTMLElement, up: boolean): boolean {
   const edge = readDraft(root).cursor;
   if (edge !== read.cursor) selection.modify('move', up ? 'forward' : 'backward', 'lineboundary');
   if (!collapsed || readDraft(root).cursor !== read.cursor) {
-    selection.removeAllRanges();
-    selection.addRange(saved);
+    selectRange(saved);
   }
   return edge !== read.cursor && edge === (up ? 0 : text.length);
 }
@@ -306,7 +312,7 @@ type Browse = { list: readonly HistoryEntry[]; index: number; waiting: Draft; ad
 type Browsed = { state: Browse; index: number } | null;
 
 const budgetValue = /^@\d+(?:\.\d+)?%?(?:\/@?\d+(?:\.\d+)?%?)?$/;
-const absolutePath = /^[A-Za-z]:[\\/]/;
+const absolutePath = /^(?:[A-Za-z]:[\\/]|\\\\[\w-]+\\)/;
 const mentionTarget = (token: string): string => token.replace(/^@"?|"$/g, '').replace(/#L\d+(?:-\d+)?$/, '').replace(/\/$/, '');
 
 function mentionsIn(text: string, isMention: IsMention): Array<[number, number]> {
@@ -377,33 +383,32 @@ function backToCursor(root: HTMLElement): void {
   if (cursor !== undefined) placeCursor(root, cursor);
 }
 
+function selectRange(range: Range): void {
+  document.getSelection()?.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+}
+
 function placeCursor(root: HTMLElement, cursor: number): void {
   if (document.activeElement !== root) return;
-  const selection = document.getSelection();
-  if (selection === null) return;
   const range = document.createRange();
   let left = cursor;
   for (const atom of atomsOf(root)) {
     if (left <= atom.units && atom.node.nodeType === Node.TEXT_NODE) {
       range.setStart(atom.node, left);
       range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
+      selectRange(range);
       return;
     }
     left -= atom.units;
     if (left <= 0) {
       range.setStartAfter(atom.node);
       range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
+      selectRange(range);
       return;
     }
   }
   range.selectNodeContents(root);
   range.collapse(false);
-  selection.removeAllRanges();
-  selection.addRange(range);
+  selectRange(range);
 }
 
 function lineBreakAt(parts: readonly DraftPart[], cursor: number): DraftPart[] | null {
@@ -419,6 +424,8 @@ function lineBreakAt(parts: readonly DraftPart[], cursor: number): DraftPart[] |
   }
   return null;
 }
+
+const onButton = (event: Event): boolean => event.target instanceof HTMLButtonElement;
 
 const typesElsewhere = (root: HTMLElement): boolean => document.activeElement !== root && editable(document.activeElement);
 
@@ -446,14 +453,20 @@ function withTyped(draft: Draft, typed: readonly DraftPart[]): Draft {
 export type PromptBoxProps = {
   draft: Draft | null;
   readOnly?: string | null;
+  sendOff?: string | null;
+  saveSoon?: boolean;
+  incognito?: boolean;
   running?: boolean;
+  stopping?: boolean;
   spellCheck?: boolean;
   pathPreviews?: boolean;
-  card?: boolean;
+  paths?: PathLink | undefined;
+  card?: boolean | 'answer';
   onSend(draft: Draft): void;
   onStop?(): void;
   onStopKey?(): void;
   onSave(draft: Draft): void;
+  onLeave?(left: Draft): void;
   onSendNow?(draft: Draft): void;
   onTakeBack?(): void;
   upHint?: boolean;
@@ -466,6 +479,7 @@ export type PromptBoxProps = {
   onDefinition?(command: MenuCommand, at: { x: number; y: number } | null, back: () => void): void;
   row?: ReactNode;
   history?: readonly HistoryEntry[] | null;
+  onOlder?(): void;
   onUnsent?(draft: Draft): void;
   searchEntries?: readonly SearchEntry[] | null;
   searchMore?: boolean;
@@ -476,7 +490,7 @@ export type PromptBoxProps = {
   onRowKey?(key: 'nextMode' | 'mode' | 'model' | 'effort'): void;
   onAttach?(files: File[]): Promise<FilePart[]>;
   onLateFiles?(files: readonly FilePart[]): void;
-  onPickFiles?(): Promise<FilePart[]>;
+  onPickFiles?(from?: PickFrom): Promise<FilePart[]>;
   mentions?: readonly MentionItem[] | null;
   onMentions?(): void;
   pasteInto?: { current: ((text: string) => void) | null };
@@ -484,22 +498,26 @@ export type PromptBoxProps = {
   side?: ReactNode;
 };
 
-export function PromptBox({ draft, readOnly = null, running = false, spellCheck = true, pathPreviews = false, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, onDefinition, row, onRowKey, history: given = null, onUnsent: sendUnsent = () => {}, searchEntries = null, searchMore = false, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, side, onAttach, onLateFiles, onPickFiles }: PromptBoxProps) {
+export function PromptBox({ draft, readOnly = null, sendOff = null, saveSoon = false, incognito = false, running = false, stopping = false, spellCheck = true, pathPreviews = false, paths, card = false, onSend, onStop = () => {}, onStopKey = onStop, onSave, onLeave, onSendNow, onTakeBack, upHint = false, onUpToEdit, onRewindMenu, commands = [], menuAll = false, menuFooter, onMenuClose = () => {}, onDefinition, row, onRowKey, history: given = null, onOlder = () => {}, onUnsent: sendUnsent = () => {}, searchEntries = null, searchMore = false, onSearch = () => {}, stash = null, onStash = () => {}, sendKeepsStash = false, mentions = null, onMentions = () => {}, pasteInto, instead, side, onAttach, onLateFiles, onPickFiles }: PromptBoxProps) {
   const editor = useRef<HTMLDivElement>(null);
   const bar = useScrollBar('prompt');
   const popups = useRef<HTMLDivElement>(null);
   const shellOn = useRef(false);
+  const composing = useRef(false);
   const filesRef = useRef<FilePart[]>([]);
   const [fileList, setFileList] = useState<FilePart[]>([]);
   const [shell, setShell] = useState(false);
   const [uploads, setUploads] = useState(0);
   const [pathText, setPathText] = useState('');
+  const [allText, setAllText] = useState('');
   const pictures = useRef<ReadonlySet<string>>(new Set());
   const [hotPath, setHotPath] = useState<string | null>(null);
   const follow = useRef(true);
+  const seenHeight = useRef(0);
   const shownText = useRef('');
   const known = useMemo(() => (mentions === null ? null : new Set(mentions.map((item) => mentionTarget(item.insert)))), [mentions]);
   const askedMentions = useRef(false);
+  const tooSoon = useTooSoon(running);
 
   function keepCaret(): void {
     const root = editor.current;
@@ -525,7 +543,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     shownText.current = draftText(all.parts);
     setFiles(all.parts.filter((part): part is FilePart => part.kind === 'file'));
     const draft = { ...all, parts: all.parts.filter((part) => part.kind !== 'file') };
-    setPathText(typedText(draft));
+    setPathText(unitText(draft));
+    setAllText(wholeText(draft));
     const first = draft.parts[0];
     const on = isShell(draft.parts);
     shellOn.current = on;
@@ -550,7 +569,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
 
   function drawPills(next: Draft): void {
     const root = editor.current;
-    if (root !== null && !pillsMatch(root, isMention)) renderBox(root, next);
+    if (root !== null && !composing.current && !pillsMatch(root, isMention)) renderBox(root, next);
   }
 
   function paint(): void {
@@ -572,13 +591,22 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     setHotPath(pictured.has(root) ? pictureAt(root, x, y) : null);
   }
 
-  function typed(): void {
+  function typed(sameStep = false): void {
     const root = editor.current;
     if (root === null) return;
     const raw = readDraft(root);
     setNote(null);
-    if ((!shellOn.current && isShell(raw.parts)) || draftText(raw.parts).includes('\r')) renderBox(root, readBox(root));
-    changed(readBox(root), true);
+    if (!composing.current && ((!shellOn.current && isShell(raw.parts)) || draftText(raw.parts).includes('\r'))) renderBox(root, readBox(root));
+    changed(readBox(root), true, true, sameStep);
+  }
+
+  function composed(): void {
+    composing.current = false;
+    setTimeout(() => {
+      const root = editor.current;
+      if (root === null || composing.current) return;
+      if ((!shellOn.current && isShell(readDraft(root).parts)) || !pillsMatch(root, isMention)) typed();
+    });
   }
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef<{ draft: Draft; save(draft: Draft): void } | null>(null);
@@ -586,7 +614,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   function saveLater(next: Draft): void {
     const waiting = pending.current !== null;
     pending.current = { draft: next, save: onSave };
-    if (!waiting) saveTimer.current = setTimeout(saveNow, draftSaveMs);
+    if (!waiting) saveTimer.current = setTimeout(saveNow, saveSoon ? 0 : draftSaveMs);
   }
 
   function saveNow(): void {
@@ -618,9 +646,50 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   latest.current = { onUnsent, entries };
   const [note, setNote] = useState<string | null>(null);
   const [empty, setEmpty] = useState(true);
+  const [bare, setBare] = useState(true);
+  const phone = usePhone();
   const lastEsc = useRef(0);
-  const { prompt, drop, page } = useContext(ChatContext);
-  const canSend = readOnly === null && !empty && uploads === 0;
+  const { prompt, drop, page, bound } = useContext(ChatContext);
+  const [held, setHeld] = useState<{ now: boolean; text: string } | null>(null);
+  const canSend = readOnly === null && sendOff === null && (!empty || uploads > 0);
+  const pathMoves = usePathMoves(paths, { read: () => (editor.current === null ? null : readBox(editor.current)), show, send: (now) => void send(now) });
+  const stays = pathMoves.stays.filter((stay) => allText.includes(stay.path));
+  const movesLate = useLate(pathMoves.out ? 'paths' : null);
+  const droppedText = useRef('');
+  const draggedAway = useRef(false);
+
+  function attachStays(given: readonly Stay[]): void {
+    const attachPath = paths?.attach;
+    if (attachPath === undefined) return;
+    attaching(
+      Promise.all(given.map(async (stay) => ({ stay, part: await attachPath(stay.file) }))).then((done) => {
+        const root = editor.current;
+        const names = done.flatMap(({ stay, part }) => (part === null ? [] : [{ index: -1, path: stay.path, to: part.name }]));
+        if (root !== null && names.length > 0) show(movedDraft(readBox(root), names));
+        return done.flatMap(({ part }) => part ?? []);
+      }),
+    );
+  }
+
+  function pastedAt(root: HTMLElement, text: string, at: number): void {
+    if (at >= 0 && wholeText(readBox(root)).startsWith(text, at)) pathMoves.pasted(text, at);
+  }
+
+  const sendKey = useKeys()('prompt.send')[0];
+
+  const wordsOf = (draft: Draft): string => draftText(draft.parts.filter((part) => part.kind !== 'file'));
+
+  useEffect(() => {
+    if (held === null || uploads > 0) return;
+    setHeld(null);
+    send(held.now);
+  }, [held, uploads]);
+
+  function filledBy(next: Draft): void {
+    setHeld((old) => (old?.text === wordsOf(next) ? old : null));
+    setEmpty(blank(next));
+    setBare(/^!?$/.test(unitText({ ...next, parts: next.parts.filter((part) => part.kind !== 'file') })));
+  }
 
   function setMenu(next: BoxMenu | null): void {
     const old = menuNow.current;
@@ -629,13 +698,14 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     if (old?.all === true && next?.all !== true) onMenuClose();
   }
 
-  function changed(next: Draft, typing: boolean, opens = typing): void {
+  function changed(next: Draft, typing: boolean, opens = typing, sameStep = false): void {
     drawPills(next);
-    addStep(next, typing);
+    addStep(next, typing, sameStep);
     follow.current = true;
-    setPathText(typedText(next));
+    setPathText(unitText(next));
+    setAllText(wholeText(next));
     paint();
-    setEmpty(blank(next));
+    filledBy(next);
     const before = menuNow.current;
     const asked = shellOn.current ? null : menuAfter(before, next, commands, opens);
     if (asked?.kind === 'mention' && (before?.kind !== 'mention' || before.from !== asked.from)) {
@@ -652,10 +722,12 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     saveLater(next);
   }
 
-  function addStep(next: Draft, typing: boolean): void {
+  function addStep(next: Draft, typing: boolean, sameStep = false): void {
     const now = Date.now();
     const record = history.current;
-    if (typing && record.index >= 0 && now - record.at < typingMs) record.drafts[record.index] = next;
+    const last = record.drafts[record.index];
+    const joins = sameStep || (typing && last !== undefined && now - record.at < typingMs && !startsStep(unitsOf(record.drafts[record.index - 1] ?? emptyDraft), unitsOf(last), unitsOf(next), next.cursor));
+    if (joins) record.drafts[record.index] = next;
     else {
       const browsing = browse.current;
       record.drafts = [...record.drafts.slice(0, record.index + 1), next];
@@ -677,7 +749,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     if (root === null) return;
     renderBox(root, next);
     addStep(next, false);
-    setEmpty(blank(next));
+    filledBy(next);
     setMenu(null);
   }
 
@@ -712,7 +784,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
 
   function recall(by: number): boolean {
     const root = editor.current;
-    const list = browse.current?.list ?? entries ?? [];
+    const browsed = browse.current?.list ?? null;
+    const last = browsed?.at(-1);
+    const grown = browsed === null || (entries !== null && last !== undefined && entries.length > browsed.length && entryKey(entries[browsed.length - 1] as HistoryEntry) === entryKey(last));
+    const list = grown ? (entries ?? []) : browsed;
+    if (browse.current !== null) browse.current.list = list;
     if (root === null) return false;
     if (!onEdgeLine(root, by < 0)) return false;
     const current = readBox(root);
@@ -720,6 +796,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     if (state.index >= 0) remember(state.list[state.index], current);
     const index = state.index - by;
     if (by > 0 && browse.current === null) return false;
+    if (browse.current === null) onOlder();
     if (index >= list.length) return list.length > 0;
     state.index = index;
     if (index === -1) {
@@ -874,6 +951,17 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     onStash(null);
   }
 
+  function putAside(): void {
+    const root = editor.current;
+    if (root === null) return;
+    const current = readBox(root);
+    if (draftText(current.parts).trim() === '') return unstash();
+    forget();
+    const waiting = endBrowse();
+    onStash(current.parts);
+    show(waiting ?? { parts: [], cursor: 0 });
+  }
+
   function definition(index: number, at: { x: number; y: number } | null): void {
     const root = editor.current;
     const row = slashShown[index];
@@ -908,13 +996,25 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     endBrowse();
     const typed = loaded.current ? [] : readBox(root, false).parts;
     loaded.current = true;
-    const shown = typed.length === 0 ? draft : withTyped(draft, typed);
+    const saved = onlyBlanks(draft) ? emptyDraft : draft;
+    const shown = typed.length === 0 ? saved : withTyped(saved, typed);
     renderBox(root, shown);
     setMenu(null);
     history.current = { drafts: [shown], browsed: [null], index: 0, at: 0 };
-    setEmpty(blank(shown));
-    if (shown !== draft) changed(shown, false);
+    filledBy(shown);
+    if (shown !== saved) changed(shown, false);
   }, [draft]);
+
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
+  useLayoutEffect(() => {
+    const root = editor.current;
+    return () => {
+      if (root === null) return;
+      keepCursor(root);
+      leave.current?.({ ...readBox(root), cursor: (leftAt.get(root) ?? 0) + (shellOn.current ? 1 : 0) });
+    };
+  }, []);
 
   const commandKey = commands.map((command) => `${command.skill ? '+' : ''}${command.name}`).join(' ');
   useEffect(paint, [commandKey]);
@@ -980,7 +1080,10 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   useEffect(() => {
     const root = editor.current;
     if (root === null || typeof ResizeObserver === 'undefined') return;
-    const sizes = new ResizeObserver(() => follow.current && keepCaret());
+    const sizes = new ResizeObserver(() => {
+      seenHeight.current = root.clientHeight;
+      if (follow.current) keepCaret();
+    });
     sizes.observe(root);
     return () => sizes.disconnect();
   }, []);
@@ -1004,11 +1107,16 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       saveNow();
       flushEdits(null, shownText.current);
     };
+    const hidden = (): void => {
+      if (document.visibilityState === 'hidden') saveNow();
+    };
     savers.add(saveNow);
+    document.addEventListener('visibilitychange', hidden);
     window.addEventListener('pagehide', leave);
     window.addEventListener('beforeunload', leave);
     return () => {
       savers.delete(saveNow);
+      document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('beforeunload', leave);
       leave();
@@ -1032,7 +1140,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     setRecalled(browsed?.state.list[browsed.index] ?? null);
     renderBox(editor.current, shown);
     setMenu(null);
-    setEmpty(blank(shown));
+    filledBy(shown);
     if (browsed === null || browsed.state.adopted) saveLater(shown);
   }
 
@@ -1058,11 +1166,68 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       after.setStartAfter(node);
     }
     after.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(after);
+    selectRange(after);
     if (!shellOn.current && isShell(readDraft(root).parts)) renderBox(root, readBox(root));
     changed(readBox(root), false);
     keepCaret();
+  }
+
+  function pasteText(text: string): void {
+    const root = editor.current;
+    const same = root === null ? undefined : [...root.querySelectorAll<HTMLElement>('[data-paste]')].find((chip) => chip.dataset.text === text);
+    if (same !== undefined) expand(same);
+    else if (isLongPaste(text)) {
+      const ids = root === null ? [] : [...root.querySelectorAll<HTMLElement>('[data-paste]')].map((chip) => Number(chip.dataset.paste));
+      insert(chipOf(Math.max(0, ...ids) + 1, text));
+      if (root !== null) pastedAt(root, text, wholeText(readBox(root)).lastIndexOf(text));
+    } else {
+      insert(document.createTextNode(text));
+      if (root !== null) pastedAt(root, text, readBox(root).cursor - text.length);
+    }
+  }
+
+  function beforeInput(event: InputEvent): void {
+    if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+      event.preventDefault();
+      step(event.inputType === 'historyUndo' ? -1 : 1);
+    } else if (event.inputType === 'insertText' && event.data !== null && isLongPaste(lineFeeds(event.data))) {
+      event.preventDefault();
+      pasteText(lineFeeds(event.data));
+    } else if (event.inputType.startsWith('delete') && cutChips()) event.preventDefault();
+  }
+
+  function cutChips(): boolean {
+    const root = editor.current;
+    const selection = document.getSelection();
+    if (root === null || selection === null || selection.isCollapsed || !root.contains(selection.getRangeAt(0).commonAncestorContainer)) return false;
+    const range = selection.getRangeAt(0).cloneRange();
+    const chipAt = (node: Node): Element | null => (node instanceof Element ? node : node.parentElement)?.closest('[data-paste]') ?? null;
+    const first = chipAt(range.startContainer);
+    const last = chipAt(range.endContainer);
+    if (first !== null) range.setStartBefore(first);
+    if (last !== null) range.setEndAfter(last);
+    if (chipText(range) === null) return false;
+    range.deleteContents();
+    selectRange(range);
+    changed(readBox(root), false);
+    return true;
+  }
+  const inputNow = useRef(beforeInput);
+  inputNow.current = beforeInput;
+
+  useEffect(() => {
+    const root = editor.current;
+    const run = (event: InputEvent): void => inputNow.current(event);
+    root?.addEventListener('beforeinput', run);
+    return () => root?.removeEventListener('beforeinput', run);
+  }, []);
+
+  function typeMark(mark: string): void {
+    const root = editor.current;
+    if (root === null) return;
+    root.focus();
+    const before = unitText(readBox(root)).slice(0, cursorOf(root));
+    document.execCommand('insertText', false, before === '' || /\s$/.test(before) ? mark : ` ${mark}`);
   }
 
   function addFiles(given: readonly FilePart[]): void {
@@ -1085,15 +1250,24 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     changed(readBox(root), false);
   }
 
-  function attaching(work: Promise<readonly FilePart[]>): void {
+  function attaching(work: Promise<readonly FilePart[]>, given = 0): void {
     setUploads((count) => count + 1);
     void work
-      .then(addFiles, () => setNote('Not attached: the files cannot be read.'))
+      .then(
+        (files) => {
+          if (files.length < given) setHeld(null);
+          addFiles(files);
+        },
+        () => {
+          setHeld(null);
+          setNote('Not attached: the files cannot be read.');
+        },
+      )
       .finally(() => setUploads((count) => count - 1));
   }
 
   function attach(files: File[]): void {
-    if (onAttach !== undefined && files.length > 0) attaching(onAttach(files));
+    if (onAttach !== undefined && files.length > 0) attaching(onAttach(files), files.length);
   }
 
   function chipText(range: Range): string | null {
@@ -1142,13 +1316,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     const first = fragment.firstChild;
     const last = fragment.lastChild;
     target.insertNode(fragment);
-    const selection = document.getSelection();
-    if (first !== null && last !== null && selection !== null) {
+    if (first !== null && last !== null) {
       const range = document.createRange();
       range.setStartBefore(first);
       range.setEndAfter(last);
-      selection.removeAllRanges();
-      selection.addRange(range);
+      selectRange(range);
     }
     changed(readBox(root), false);
     return true;
@@ -1159,12 +1331,10 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     if (root === null) return;
     const text = document.createTextNode(chip.dataset.text ?? '');
     chip.replaceWith(text);
-    const selection = document.getSelection();
     const range = document.createRange();
     range.setStartAfter(text);
     range.collapse(true);
-    selection?.removeAllRanges();
-    selection?.addRange(range);
+    selectRange(range);
     changed(readBox(root), false);
   }
 
@@ -1179,6 +1349,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       return;
     }
     if (!canSend) return;
+    if (uploads > 0) {
+      setHeld({ now, text: wordsOf(current) });
+      return;
+    }
+    if (pathMoves.holds(now)) return;
     const template = commands.find((command) => command.template !== undefined && `/${command.name}` === draftText(current.parts).trim())?.template;
     if (template !== undefined) {
       show(templated({ ...current, cursor: draftText(current.parts).length }, { mode: 'start', query: '', from: 0 }, template));
@@ -1206,21 +1381,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
   const stashText = stash === null ? '' : draftText(stash).trim();
 
   const box = useKeyPart('Prompt box', {
-    'prompt.send': () => (search !== null ? pickSearch(searchSelected) : menuOpen && !menuSoft ? pickRow(menuSelected, true) : touchFirst() ? false : send()),
-    'prompt.menuDown': () =>
-      search !== null ? moveSearch(Math.max(-1, searchSelected - 1)) : menuOpen ? selectRow(menuSelected + 1) : recall(1),
+    'prompt.send': (event) => (onButton(event) ? false : search !== null ? pickSearch(searchSelected) : menuOpen && !menuSoft ? pickRow(menuSelected, true) : touchFirst() ? false : send()),
+    'prompt.menuDown': (event) =>
+      onButton(event) ? false : search !== null ? moveSearch(Math.max(-1, searchSelected - 1)) : menuOpen ? selectRow(menuSelected + 1) : recall(1),
     'prompt.search': () => (search === null ? openSearch() : undefined),
-    'prompt.stash': () => {
-      if (search !== null) return setSearch({ ...search, scope: nextScope(search.scope, ofSession), selected: 0, row: undefined });
-      const root = editor.current;
-      if (root === null) return;
-      const current = readBox(root);
-      if (draftText(current.parts).trim() === '') return unstash();
-      forget();
-      const waiting = endBrowse();
-      onStash(current.parts);
-      show(waiting ?? { parts: [], cursor: 0 });
-    },
+    'prompt.stash': () => (search !== null ? setSearch({ ...search, scope: nextScope(search.scope, ofSession), selected: 0, row: undefined }) : putAside()),
     'prompt.complete': (event) => (menuOpen ? pickRow(menuSelected, false) : event.target === editor.current ? undefined : false),
     'prompt.slash': () => false,
     'prompt.mention': () => false,
@@ -1240,12 +1405,13 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       setShell(false);
       changed(readBox(root), false);
     },
-    'prompt.nextMode': () => (onRowKey === undefined ? false : onRowKey('nextMode')),
+    'prompt.nextMode': (event) => (onRowKey === undefined || onButton(event) ? false : onRowKey('nextMode')),
     'prompt.modeMenu': () => (onRowKey === undefined ? false : onRowKey('mode')),
     'prompt.modelMenu': () => (onRowKey === undefined ? false : onRowKey('model')),
     'prompt.effortMenu': () => (onRowKey === undefined ? false : onRowKey('effort')),
     'prompt.sendNow': () => (onSendNow === undefined ? false : send(true)),
-    'prompt.takeBack': () => {
+    'prompt.takeBack': (event) => {
+      if (onButton(event)) return false;
       if (search !== null) return moveSearch(Math.min(searchRows.length - 1, searchSelected + 1));
       if (menuOpen) return selectRow(menuSelected - 1);
       const root = editor.current;
@@ -1266,8 +1432,8 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
       if (!running || (card && empty)) return false;
       onStopKey();
     },
-    'prompt.clear': () => {
-      if (search !== null) return false;
+    'prompt.clear': (event) => {
+      if (search !== null || onButton(event)) return false;
       const selection = document.getSelection();
       if (selection !== null && !selection.isCollapsed) return false;
       const root = editor.current;
@@ -1285,10 +1451,12 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
     'prompt.redo': () => (search !== null ? false : step(1)),
     'prompt.pageUp': () => page(-1),
     'prompt.pageDown': () => page(1),
+    'prompt.start': () => (empty ? bound?.(false) : false),
+    'prompt.end': () => (empty ? bound?.(true) : false),
   });
 
   return (
-    <div ref={box} data-testid="prompt-box" data-filled={empty ? undefined : ''} className={`relative flex flex-col gap-1.5 rounded-[3px] px-3 pt-2.5 pb-2 ${readOnly !== null ? 'border border-line2 bg-glass' : shell ? 'prompt-frame prompt-shell' : 'prompt-frame'}`}>
+    <div ref={box} data-testid="prompt-box" data-filled={empty ? undefined : ''} className={`relative flex flex-col gap-1.5 rounded-[3px] px-3 pt-2.5 pb-2 ${readOnly !== null ? 'border border-line2 bg-glass' : shell ? 'prompt-frame prompt-shell' : 'prompt-frame'}`} data-incognito={incognito || undefined}>
       <span aria-hidden="true" className="prompt-glow" />
       <span aria-hidden="true" className="prompt-ring" />
       <div ref={popups} className="contents">
@@ -1308,7 +1476,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           />
         )}
         {mentionWaits && (
-          <div className="absolute right-0 bottom-full left-0 mb-1.5 rounded-[3px] border border-line2 bg-raised px-3 py-1.5 text-[13px] shadow-(--shadow-float)">
+          <div className="prompt-menu absolute right-0 bottom-full left-0 z-20 mb-1.5 rounded-[3px] border border-line2 bg-raised px-3 py-1.5 text-base shadow-(--shadow-float)">
             <Wait text="Reading the files and folders…" delay={0} />
           </div>
         )}
@@ -1317,24 +1485,24 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
         {menuOpen && menuOn?.kind === 'slash' && <SlashMenu rows={slashShown} selected={menuSelected} soft={menuSoft} footer={menuOn.all === true ? menuFooter : undefined} onPick={(index) => pickRow(index, false)} onHover={selectRow} {...(onDefinition === undefined ? {} : { onDefinition: definition })} />}
       </div>
       {stash !== null && (
-        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={unstash} title={`Put this text back in the box\n\n${stashText.slice(0, 600)}`} className="flex max-w-full gap-1.5 self-start rounded-[3px] border border-line2 px-1.5 py-0.5 font-mono text-[11px] text-acc2 hover:bg-hover">
+        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={unstash} title={`Put this text back in the box\n\n${stashText.slice(0, 600)}`} className="stash-chip flex max-w-full gap-1.5 self-start rounded-[3px] border border-line2 px-1.5 py-0.5 font-mono text-xs text-acc2 hover:bg-hover">
           Stashed
           <span aria-hidden="true" className="min-w-0 truncate text-faint">{stashText.slice(0, 400).replace(/\s+/g, ' ')}</span>
         </button>
       )}
       {upHint && empty && (
-        <p data-testid="up-hint" className="font-mono text-[11px] text-faint">
-          Press Up to edit your last Prompt
-        </p>
+        <button type="button" data-testid="up-hint" onMouseDown={(event) => event.preventDefault()} onClick={() => onUpToEdit?.()} className="up-hint self-start font-mono text-xs text-faint hover:text-text">
+          {phone ? 'Edit your last Prompt' : 'Press Up to edit your last Prompt'}
+        </button>
       )}
-      {uploads > 0 && <Wait text="Attaching the files…" className="font-mono text-[11.5px]" />}
+      {uploads > 0 && <Wait text={held === null ? 'Attaching the files…' : 'Sends when the files are attached…'} className="font-mono text-sm" />}
       <PictureGroup>
       <FileStrip files={fileList} onRemove={removeFile} row />
-      {pathPreviews && <PathStrip text={pathText} hot={hotPath} onHover={(key) => markPath(editor.current, key)} onPictures={showPictures} />}
+      {pathPreviews && <PathStrip text={pathText} device={pathMoves.device} hot={hotPath} onHover={(key) => markPath(editor.current, key)} onPictures={showPictures} />}
       </PictureGroup>
       <div className="flex items-end gap-2">
         {shell && (
-          <span data-testid="shell-label" className="self-start py-1.5 font-mono text-[14px] font-bold text-acc">
+          <span data-testid="shell-label" className="self-start py-1.5 font-mono text-md font-bold text-acc">
             !
           </span>
         )}
@@ -1346,22 +1514,24 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           contentEditable="plaintext-only"
           spellCheck={spellCheck}
           suppressContentEditableWarning
-          onInput={typed}
+          onCompositionEnd={composed}
+          onInput={(event) => {
+            const { inputType, isComposing } = event.nativeEvent as InputEvent;
+            const dropped = inputType === 'insertFromDrop';
+            composing.current = isComposing === true;
+            typed(dropped && draggedAway.current);
+            draggedAway.current = inputType === 'deleteByDrag';
+            if (dropped) pastedAt(event.currentTarget, droppedText.current, unitText(readBox(event.currentTarget)).indexOf(droppedText.current));
+          }}
           onFocus={(event) => backToCursor(event.currentTarget)}
           onBlur={(event) => keepCursor(event.currentTarget)}
           onMouseMove={(event) => hoverText(event.clientX, event.clientY)}
           onMouseLeave={() => setHotPath(null)}
           onScroll={() => {
-            const shown = editor.current === null ? null : caretShown(editor.current);
+            const root = editor.current;
+            const shown = root === null || root.clientHeight !== seenHeight.current ? null : caretShown(root);
             if (shown !== null) follow.current = shown;
             if (menuNow.current?.kind === 'arg') setMenu({ ...menuNow.current });
-          }}
-          onBeforeInput={(event) => {
-            const type = (event.nativeEvent as InputEvent).inputType;
-            if (type === 'historyUndo' || type === 'historyRedo') {
-              event.preventDefault();
-              step(type === 'historyUndo' ? -1 : 1);
-            }
           }}
           onCopy={(event) => copyOut(event, false)}
           onCut={(event) => copyOut(event, true)}
@@ -1369,14 +1539,7 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
             event.preventDefault();
             const text = lineFeeds(event.clipboardData.getData('text/plain'));
             if (text === '' || !event.clipboardData.types.includes('text/html')) attach([...event.clipboardData.files]);
-            if (text === '') return;
-            const root = editor.current;
-            const same = root === null ? undefined : [...root.querySelectorAll<HTMLElement>('[data-paste]')].find((chip) => chip.dataset.text === text);
-            if (same !== undefined) expand(same);
-            else if (isLongPaste(text)) {
-              const ids = root === null ? [] : [...root.querySelectorAll<HTMLElement>('[data-paste]')].map((chip) => Number(chip.dataset.paste));
-              insert(chipOf(Math.max(0, ...ids) + 1, text));
-            } else insert(document.createTextNode(text));
+            if (text !== '') pasteText(text);
           }}
           onDragOver={(event) => {
             if (onAttach !== undefined && event.dataTransfer.types.includes('Files')) event.preventDefault();
@@ -1384,7 +1547,11 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
           onDragStart={(event) => dragOut(event.nativeEvent)}
           onDragEnd={() => (dragged.current = null)}
           onDrop={(event) => {
-            if (dropIn(event.nativeEvent) || event.dataTransfer.files.length === 0) return;
+            if (dropIn(event.nativeEvent)) return;
+            if (event.dataTransfer.files.length === 0) {
+              droppedText.current = lineFeeds(event.dataTransfer.getData('text/plain'));
+              return;
+            }
             event.preventDefault();
             attach([...event.dataTransfer.files]);
           }}
@@ -1393,19 +1560,23 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
             if (chip !== null) expand(chip);
           }}
           data-bar={bar}
+          data-section="prompt"
+          data-hint={draft === null || !bare ? undefined : shell ? 'Run a command' : card === 'answer' ? 'Or answer in your own words' : phone ? 'Write a Prompt' : 'Write a Prompt  ·  / for commands  ·  @ for files'}
           style={cap === null ? undefined : { maxHeight: cap }}
           className="type-prose min-h-[44px] flex-1 overflow-y-auto px-0.5 py-1.5 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
         />
       </div>
       <div className="@container/prompt">
-      <div className="flex items-center gap-2 @max-[21rem]/prompt:flex-wrap @max-[21rem]/prompt:justify-end">
-        {onPickFiles !== undefined && (
-          <button type="button" aria-label="Attach files" title="Attach files" onMouseDown={(event) => event.preventDefault()} onClick={() => attaching(onPickFiles())} className="flex h-[22px] items-center rounded-[2px] px-[7px] text-muted hover:bg-hover hover:text-text">
-            <Icon name="plus" className="size-3" />
+      <div data-testid="prompt-line" data-two={(running && canSend && instead === undefined) || undefined} className="prompt-line">
+        {phone ? (
+          <AddButton onFiles={onPickFiles === undefined ? undefined : (from) => attaching(onPickFiles(from))} onMark={typeMark} onHistory={openSearch} onStash={empty ? undefined : putAside} />
+        ) : onPickFiles !== undefined && (
+          <button type="button" aria-label="Attach files" title="Attach files" onMouseDown={(event) => event.preventDefault()} onClick={() => attaching(onPickFiles())} className="line-button">
+            <Icon name="plus" className="size-3.5" />
           </button>
         )}
         {row}
-        <span className="flex-1 @max-[21rem]/prompt:hidden" />
+        <span className="line-space" />
         {side}
         {instead !== undefined ? (
           <button type="button" disabled={instead.off !== null} title={instead.off ?? undefined} onClick={instead.run} className="btn btn-primary">
@@ -1414,22 +1585,31 @@ export function PromptBox({ draft, readOnly = null, running = false, spellCheck 
         ) : (
           <>
             {running && (
-              <button type="button" onClick={onStop} className="btn btn-secondary">
-                Stop
+              <button type="button" aria-label="Stop" title={stopping ? 'Stopping…' : 'Stop'} aria-busy={stopping || undefined} onMouseDown={(event) => event.detail > 1 && event.preventDefault()} onClick={(event) => (event.detail > 1 || stopping || tooSoon() ? undefined : onStop())} className="btn btn-secondary line-end relative">
+                <span className={stopping ? 'invisible' : undefined}>Stop</span>
+                <Icon name="stop" className={`size-4 ${stopping ? 'invisible' : ''}`} />
+                {stopping && (
+                  <i className="absolute inset-0 grid place-items-center">
+                    <Spinner />
+                  </i>
+                )}
               </button>
             )}
             {(!running || canSend) && (
-              <button type="button" data-send disabled={!canSend} onClick={() => send()} className="btn btn-primary">
-                Send
+              <button type="button" data-send aria-label="Send" title={sendOff ?? (sendKey === undefined ? 'Send' : `Send  ${sendKey}`)} disabled={!canSend} onMouseDown={(event) => !touchFirst() && event.preventDefault()} onClick={() => send()} className="btn btn-primary line-end">
+                <span>Send</span>
+                <Icon name="arrowUp" className="size-4" />
               </button>
             )}
           </>
         )}
       </div>
       </div>
-      {recalled?.unsent === true && shownText.current === draftText(recalled.parts) && <span data-testid="unsent-mark" title="You wrote this Prompt and did not send it. Down goes back to the text of the box." className="font-mono text-[11px] text-acc2">unsent</span>}
+      {recalled?.unsent === true && shownText.current === draftText(recalled.parts) && <span data-testid="unsent-mark" title="You wrote this Prompt and did not send it. Down goes back to the text of the box." className="font-mono text-xs text-acc2">unsent</span>}
       {entryDevice(recalled) !== null && <DeviceMark device={entryDevice(recalled) as string} />}
-      {(readOnly ?? note) !== null && <span className="font-mono text-[11.5px] text-faint">{readOnly ?? note}</span>}
+      {movesLate && paths !== undefined && <Wait delay={0} text={`Changing the paths for ${paths.name}…`} className="text-sm" />}
+      {stays.length > 0 && paths !== undefined && <PathStays stays={stays} paths={paths} onAttach={attachStays} />}
+      {(readOnly ?? note) !== null && <span className="prompt-note font-mono text-sm text-faint">{readOnly ?? note}</span>}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import type { ClockGap } from '@harness/extension-api';
 import type { Overlap, PulseView } from './shared.ts';
 
 export const msPerPx = 30;
@@ -9,17 +10,29 @@ const gridMs = 250;
 export const nearPx = 4;
 export const padSamples = 3;
 export const lagMs = 750;
+export const peerLateMs = 750;
 const markRowPx = 11;
 const wordRowPx = 12;
 
-export type PulseLine = { series: PulseView | null; color: string };
+export type PulseLine = { series: PulseView | null; color: string; late: number };
 
-export function timeOf(series: ReadonlyArray<PulseView | null>, now: number, reduced = false): number {
-  const ends = series.flatMap((item) => (item === null ? [] : [item.end]));
-  if (ends.length === 0) return reduced ? now : now - lagMs;
-  const end = Math.max(...ends);
-  return reduced ? end : Math.min(now - lagMs, end);
+export const endOf = (lines: readonly PulseLine[]): number => Math.max(-Infinity, ...lines.map((line) => line.series?.end ?? -Infinity));
+
+export function timeOf(lines: readonly PulseLine[], now: number, reduced = false): number {
+  const end = endOf(lines);
+  const time = now - lagMs - Math.max(0, ...lines.map((line) => line.late));
+  if (end === -Infinity) return reduced ? now : time;
+  return reduced ? end : Math.min(time, end);
 }
+
+const moved = (series: PulseView, gap: number): PulseView => ({
+  ...series,
+  end: series.end + gap,
+  marks: series.marks.map((mark) => ({ ...mark, at: mark.at + gap })),
+  spans: series.spans.map((span) => ({ ...span, from: span.from + gap, to: span.to === null ? null : span.to + gap })),
+});
+
+export const onClock = (series: PulseView | null | undefined, { gap, late }: ClockGap): Omit<PulseLine, 'color'> => ({ series: series == null || gap === 0 ? (series ?? null) : moved(series, gap), late });
 
 export function valueAt(series: PulseView | null, time: number): { rate: number; state: string | null } {
   if (series === null) return { rate: 0, state: null };
@@ -67,21 +80,27 @@ export function sampleTimes(from: number, to: number, perPx: number): number[] {
 
 export type Stretch = { from: number; to: number; glow: boolean };
 
-export function stretchesOf(session: readonly number[], all: readonly number[], overlap: Overlap): { session: Stretch[]; all: Stretch[] } {
-  const count = Math.min(session.length, all.length);
-  const close = Array.from({ length: count }, (_, index) => Math.abs((session[index] ?? 0) - (all[index] ?? 0)) <= nearPx);
-  const runs: Array<{ from: number; to: number; over: boolean }> = [];
-  for (let index = 0; index < count; index++) {
-    const over = close.slice(Math.max(0, index - padSamples), index + padSamples + 1).includes(true);
-    const last = runs.at(-1);
-    if (last?.over === over) last.to = index;
-    else runs.push({ from: index, to: index, over });
-  }
-  const whole = count === 0 ? [] : [{ from: 0, to: count - 1, glow: true }];
-  const both = runs.map((run) => ({ from: run.from, to: Math.min(count - 1, run.to + 1), glow: !run.over }));
-  if (overlap === 'session') return { session: whole, all: both };
-  if (overlap === 'all') return { session: both, all: whole };
-  return { session: both, all: both };
+export function stretchesOf(lines: ReadonlyArray<readonly number[]>, front: number | null): Stretch[][] {
+  return lines.map((line, at) => {
+    const count = line.length;
+    if (at === front) return count === 0 ? [] : [{ from: 0, to: count - 1, glow: true }];
+    const close = line.map((height, index) => lines.some((other, place) => place !== at && Math.abs((other[index] ?? 0) - height) <= nearPx));
+    const runs: Array<{ from: number; to: number; over: boolean }> = [];
+    for (let index = 0; index < count; index++) {
+      const over = close.slice(Math.max(0, index - padSamples), index + padSamples + 1).includes(true);
+      const last = runs.at(-1);
+      if (last?.over === over) last.to = index;
+      else runs.push({ from: index, to: index, over });
+    }
+    return runs.map((run) => ({ from: run.from, to: Math.min(count - 1, run.to + 1), glow: !run.over }));
+  });
+}
+
+export const frontOf = (overlap: Overlap, session: boolean): number | null => (!session || overlap === 'both' ? null : overlap === 'session' ? 0 : 1);
+
+export function orderOf(count: number, front: number | null): number[] {
+  const order = Array.from({ length: count }, (_, index) => count - 1 - index);
+  return front === null ? order : [...order.filter((index) => index < front), ...order.filter((index) => index >= front)];
 }
 
 export const tallScale = 40;
@@ -102,15 +121,15 @@ function drawScale(context: CanvasRenderingContext2D, top: number, width: number
   context.fillText('0', 2, frame.base - 1);
 }
 
-export function drawPulse(canvas: HTMLCanvasElement, series: PulseView | null, color: string, time: number, scale = true): boolean {
-  return drawLines(canvas, [{ series, color }], 'both', time, false, scale);
+export function drawPulse(canvas: HTMLCanvasElement, lines: readonly PulseLine[], time: number, scale = true): boolean {
+  return drawLines(canvas, lines, null, time, false, scale);
 }
 
-export function drawChart(canvas: HTMLCanvasElement, lines: readonly PulseLine[], overlap: Overlap, time: number): boolean {
-  return drawLines(canvas, lines, overlap, time, true, true);
+export function drawChart(canvas: HTMLCanvasElement, lines: readonly PulseLine[], front: number | null, time: number): boolean {
+  return drawLines(canvas, lines, front, time, true, true);
 }
 
-function drawLines(canvas: HTMLCanvasElement, lines: readonly PulseLine[], overlap: Overlap, time: number, chart: boolean, scale: boolean): boolean {
+function drawLines(canvas: HTMLCanvasElement, lines: readonly PulseLine[], front: number | null, time: number, chart: boolean, scale: boolean): boolean {
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -203,10 +222,8 @@ function drawLines(canvas: HTMLCanvasElement, lines: readonly PulseLine[], overl
   const times = sampleTimes(from, time, perPx);
   const xs = times.map(xOf);
   const samples = lines.map((line) => times.map((at) => yOf(line.series, at)));
-  const [session, all] = samples;
-  const parts = session !== undefined && all !== undefined ? Object.values(stretchesOf(session, all, overlap)) : samples.map((ys) => [{ from: 0, to: ys.length - 1, glow: true }]);
-  const order = lines.map((_, index) => index);
-  for (const index of overlap === 'all' ? order : order.reverse()) {
+  const parts = stretchesOf(samples, front);
+  for (const index of orderOf(lines.length, front)) {
     const line = lines[index];
     const ys = samples[index] ?? [];
     const stretches = parts[index] ?? [];

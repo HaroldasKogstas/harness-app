@@ -9,6 +9,7 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Locale;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -154,7 +155,16 @@ public final class Wire {
     }
 
     public static String answerText(String receiver, String nonce, byte[] body) throws GeneralSecurityException {
-        return ANSWER_PREFIX + "\n" + receiver + "\n" + nonce + "\n" + sha256Hex(body);
+        return answerLines(receiver, nonce, sha256Hex(body));
+    }
+
+    private static String answerLines(String receiver, String nonce, String last) {
+        return ANSWER_PREFIX + "\n" + receiver + "\n" + nonce + "\n" + last;
+    }
+
+    public static long pcTime(String publicKey, String phone, String nonce, String time, String signature) {
+        if (time == null || !time.matches("[0-9]{1,16}")) return -1;
+        return signedBy(publicKey, answerLines(phone, nonce, "clock:" + time), signature) ? Long.parseLong(time) : -1;
     }
 
     public static boolean signedBy(String publicKey, String text, String signature) {
@@ -169,8 +179,10 @@ public final class Wire {
         }
     }
 
-    public static String pollPath(boolean alerts, long cursor, int files) {
-        return "/device/alerts?" + (alerts ? cursor < 0 ? "" : "cursor=" + cursor + "&" : "alerts=0&") + "files=" + files;
+    public static String pollPath(boolean alerts, long cursor, Collection<Long> shown, int files) {
+        StringBuilder ids = new StringBuilder();
+        for (Long id : shown) ids.append(ids.length() == 0 ? "shown=" : ",").append(id);
+        return "/device/alerts?" + (alerts ? cursor < 0 ? "" : "cursor=" + cursor + "&" + (ids.length() == 0 ? "" : ids + "&") : "alerts=0&") + "files=" + files;
     }
 
     public static String tellPath(int files) {

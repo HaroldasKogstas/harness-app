@@ -14,7 +14,9 @@ export type PeerChannel = {
   lost(): void;
 };
 
-type Call = { device: string; message: ClientMessage; answer: string; done(message: ServerMessage): void; fail(error: string): void };
+type Call = { device: string; message: ClientMessage; answer: string; done(message: ServerMessage): void; fail(error: string | Error): void };
+
+export class ConnectionLost extends Error {}
 
 export const noAnswerFrom = (name: string): string => `${name} did not answer. Try again.`;
 
@@ -31,7 +33,7 @@ export function createPeerChannel(post: (message: ClientMessage) => void, nameOf
           clearTimeout(timer);
           run();
         };
-        const call: Call = { device, message, answer, done: (given) => end(() => resolve(given as Answer<T>)), fail: (error) => end(() => reject(new Error(error))) };
+        const call: Call = { device, message, answer, done: (given) => end(() => resolve(given as Answer<T>)), fail: (error) => end(() => reject(typeof error === 'string' ? new Error(error) : error)) };
         const timer = setTimeout(() => call.fail(noAnswerFrom(nameOf(device))), waitMs);
         calls.add(call);
         send(device, message);
@@ -61,7 +63,7 @@ export function createPeerChannel(post: (message: ClientMessage) => void, nameOf
       };
     },
     lost() {
-      for (const call of [...calls]) call.fail('This window lost its engine server. Try again.');
+      for (const call of [...calls]) call.fail(new ConnectionLost('The connection broke. Try again.'));
     },
   };
 }

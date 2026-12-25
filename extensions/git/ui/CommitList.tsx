@@ -13,8 +13,8 @@ import type { Row as SidebarRow } from './sidebar/rows.ts';
 import { checkoutRef } from './branch/actions.tsx';
 import { dropStashes, renameStash, stashMenu } from './stash/actions.tsx';
 import { worktreeMenu } from './worktree/actions.tsx';
-import { bisectMenu } from './bisect/actions.tsx';
 import { commitDrag } from './rebase/actions.tsx';
+import { dropLook } from './drop-mark.ts';
 import { AvatarPicture } from './github/Picture.tsx';
 
 type Label = LogRow['refs'][number];
@@ -35,7 +35,7 @@ const columnOrder: readonly ColumnName[] = ['author', 'sha', 'date'];
 const columnLimits: Record<ColumnName, ResizeLimits> = {
   author: { min: 80, max: 480, initial: 170 },
   sha: { min: 56, max: 200, initial: 72 },
-  date: { min: 90, max: 260, initial: 132 },
+  date: { min: 90, max: 260, initial: 144 },
 };
 const columnKey = (name: ColumnName): string => `commits.${name}`;
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -143,7 +143,7 @@ function labelRow(label: Label, row: LogRow, refs: z.infer<typeof Refs> | null |
   return { type: 'branch', key: ref, depth: 0, name: label.name.split('/').pop() ?? label.name, label: label.name, ref, sha: row.sha, time: row.time, branch };
 }
 
-const chip = 'inline-flex h-[18px] flex-none items-center rounded-[3px] border px-1.5 font-mono text-[11px] leading-none';
+const chip = 'inline-flex h-[18px] flex-none items-center rounded-[3px] border px-1.5 font-mono text-xs leading-none';
 const bisectChips: Record<BisectMark, string> = { good: 'border-green text-green', bad: 'border-red text-red', skipped: 'border-line2 text-faint' };
 
 const focusRequests = new Map<string, string>();
@@ -151,7 +151,24 @@ const focusRequests = new Map<string, string>();
 type AskedMenu = { row: LogRow; label: ChipLabel | null; shas: string[]; at: { x: number; y: number } };
 
 type TabMemory = { commit: string; commits: string[]; top: number; filter: string };
-const tabMemory = new Map<string, TabMemory>();
+const memoryKey = 'git-commit-places';
+const tabMemory = new Map(placesBefore());
+
+function placesBefore(): Array<[string, TabMemory]> {
+  try {
+    return JSON.parse(sessionStorage.getItem(memoryKey) ?? '[]') as Array<[string, TabMemory]>;
+  } catch {
+    return [];
+  }
+}
+
+function savePlaces(): void {
+  try {
+    sessionStorage.setItem(memoryKey, JSON.stringify([...tabMemory]));
+  } catch {
+    return;
+  }
+}
 
 const storesKept = 8;
 const storeMemory = new Map<string, Store>();
@@ -168,7 +185,7 @@ const headRequestMs = 5000;
 const headRequests = new Map<string, number>();
 const requestListeners = new Set<() => void>();
 
-export function selectHeadAfterPull(repo: string): void {
+export function followHead(repo: string): void {
   headRequests.set(repo, Date.now() + headRequestMs);
   tabMemory.delete(repo);
   for (const listener of requestListeners) listener();
@@ -206,7 +223,7 @@ function Labels({ row, compact, refs, here, room, found, onMenu, onOpen }: { row
         <RefChip key={`${chip.label.kind}:${chip.label.name}:${chip.text === ''}`} chip={chip} color={row.color} shrink={index === named} found={found} onMenu={(event) => onMenu(chip.label, event)} onOpen={() => onOpen(chip.label)} />
       ))}
       {rest.length > 0 && (
-        <span data-testid="ref-more" title={rest.map((chip) => chip.label.name).join('\n')} className={`inline-flex h-[18px] flex-none items-center rounded-[3px] border border-line2 px-1 text-[12px] leading-none font-normal ${rest.some((chip) => hasFound(chip, found)) ? 'text-acc2' : 'text-muted'}`}>
+        <span data-testid="ref-more" title={rest.map((chip) => chip.label.name).join('\n')} className={`inline-flex h-[18px] flex-none items-center rounded-[3px] border border-line2 px-1 text-sm leading-none font-normal ${rest.some((chip) => hasFound(chip, found)) ? 'text-acc2' : 'text-muted'}`}>
           +{rest.length}
         </span>
       )}
@@ -215,13 +232,34 @@ function Labels({ row, compact, refs, here, room, found, onMenu, onOpen }: { row
 }
 
 export function Avatar({ name }: { name: string }) {
-  return <span className={`flex size-4 flex-none items-center justify-center rounded-[3px] text-[8px] leading-none font-bold text-on-grad ${lane(laneBg, nameColor(name))}`}>{initials(name)}</span>;
+  return <span className={`flex size-4 flex-none items-center justify-center rounded-[3px] text-2xs leading-none font-bold text-on-grad ${lane(laneBg, nameColor(name))}`}>{initials(name)}</span>;
 }
 
 function useLatest<T>(value: T): { current: T } {
   const ref = useRef(value);
   ref.current = value;
   return ref;
+}
+
+export function LogAhead({ api, page }: RegionProps) {
+  const repo = page.repo;
+  const status = api.useData('status', repo);
+  const log = keepLast('log', repo, api.useData('log', status == null ? null : repo));
+  const snapshot = log?.done === true ? log.snapshot : null;
+  const count = log?.count ?? 0;
+  useEffect(() => {
+    if (repo === null || snapshot === null || storeMemory.get(repo)?.snapshot === snapshot) return;
+    const at = Math.floor((tabMemory.get(repo)?.top ?? 0) / rowHeights['top-bottom'] / pageSize);
+    const numbers = [...new Set([0, at])];
+    void Promise.all(numbers.map((number) => api.call('logRows', { repo, snapshot, from: number * pageSize, count: pageSize }))).then(
+      (answers) => {
+        const pages = new Map(answers.flatMap((answer, index) => ('rows' in answer ? [[numbers[index] ?? 0, { rows: answer.rows, count }] as const] : [])));
+        if (pages.has(0)) rememberStore(repo, { snapshot, pages, loading: new Set() });
+      },
+      () => {},
+    );
+  }, [repo, snapshot]);
+  return null;
 }
 
 export function CommitList(region: RegionProps) {
@@ -476,8 +514,11 @@ export function CommitList(region: RegionProps) {
     if (target !== null) {
       if (wanted === undefined && placed.current && selected.includes(target)) return;
       placed.current = true;
-      void api.call('logFind', { repo, sha: target }).then(({ row }) => {
-        if (row === null) return;
+      void api.call('logFind', { repo, sha: target }).then(({ row, merge }) => {
+        if (row === null) {
+          if (wanted !== undefined && merge != null) openMerge(merge, target);
+          return;
+        }
         if (!selected.includes(target) || wanted !== undefined) setSelected(wanted === undefined && page.commits.length > 1 ? page.commits : [target]);
         cursor.current = row;
         anchor.current = row;
@@ -501,6 +542,11 @@ export function CommitList(region: RegionProps) {
     const memory = repo === null ? undefined : tabMemory.get(repo);
     if (memory !== undefined && placed.current) memory.top = scrollTop;
   }, [repo, scrollTop]);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', savePlaces);
+    return () => window.removeEventListener('pagehide', savePlaces);
+  }, []);
 
   const listed = useRef<{ sha: string; filter: string } | null>(null);
   useEffect(() => {
@@ -566,8 +612,9 @@ export function CommitList(region: RegionProps) {
   const goToSha = async (sha: string): Promise<void> => {
     if (repo === null) return;
     headRequests.delete(repo);
-    const { row } = await api.call('logFind', { repo, sha }).catch(() => ({ row: null }));
+    const { row, merge } = await api.call('logFind', { repo, sha }).catch(() => ({ row: null, merge: null }));
     if (row !== null) await goTo(row);
+    else if (merge != null) openMerge(merge, sha);
   };
 
   const setView = (patch: ViewPatch): void => {
@@ -575,6 +622,13 @@ export function CommitList(region: RegionProps) {
   };
 
   const fold = (sha: string, on: boolean): void => setView({ log: { ...logView, collapsed: foldList(logView.collapsed, sha, on) } });
+
+  const openMerge = (merge: string, sha: string): void => {
+    if (repo === null) return;
+    focusRequests.set(repo, sha);
+    const now = latest.current.logView;
+    setView({ log: { ...now, collapsed: foldList(now.collapsed, merge, false) } });
+  };
 
   const focusedRow = (): LogRow | undefined => {
     const at = cursorIndex();
@@ -697,10 +751,9 @@ export function CommitList(region: RegionProps) {
     void api.call('setMarks', { repo, authors: authorMarks(authors, author, author in authors ? null : 'next') });
   };
 
-  const extraMenu = (row: LogRow, groups: MenuEntry[][]): MenuEntry[][] => {
-    const has = (id: string): boolean => groups.some((group) => group.some((entry) => entry.id === id));
+  const listEntries = (row: LogRow): MenuEntry[][] => {
     const folded = isFolded(logView.collapsed, row.sha);
-    const extra: MenuEntry[][] = [
+    return [
       [
         ...(isMerge(row) ? [{ id: 'fold', label: folded ? 'Expand This Merge' : 'Collapse This Merge', hint: folded ? 'git.expand' : 'git.collapse', run: () => fold(row.sha, !folded) }] : []),
         { id: 'collapse-all', label: 'Collapse All Merges', run: () => setView({ log: { ...logView, collapsed: ['*'] } }) },
@@ -708,12 +761,10 @@ export function CommitList(region: RegionProps) {
       ],
       [{ id: 'highlight', label: 'Highlight This Author', checked: marks?.authors[row.author] !== undefined, run: () => highlight(row.author) }],
     ];
-    if (!has('bisect') && row.kind !== 'stash') extra.push(bisectMenu(region, row.sha));
-    return [...groups, ...extra.filter((group) => group.length > 0)];
   };
 
   const openAsked = ({ row, label, shas, at }: AskedMenu): void => {
-    if (label === null) api.openMenu({ label: 'Commit menu', at, groups: extraMenu(row, commitMenu(region, shas, row)) });
+    if (label === null) api.openMenu({ label: 'Commit menu', at, groups: commitMenu(region, shas, row, listEntries(row)) });
     else openLabelMenu(row, label, at);
   };
   const [asked, setAsked] = useState<AskedMenu | null>(null);
@@ -749,13 +800,13 @@ export function CommitList(region: RegionProps) {
 
   const filterBar =
     filtered || hidden.length > 0 ? (
-      <div data-testid="commit-list-status" className="flex h-7 flex-none items-center gap-2 border-b border-line bg-raised pr-1 pl-3 text-[12px]">
+      <div data-testid="commit-list-status" className="flex h-7 flex-none items-center gap-2 border-b border-line bg-raised pr-1 pl-3 text-sm">
         {filtered && (
           <>
             <span title={filterText} className="min-w-0 truncate text-muted">
               Only <span className="text-text">{filterText}</span>
             </span>
-            <button type="button" onClick={() => change({ solo: [], log: { ...logView, activeBranch: false } })} className="btn btn-plain h-5 flex-none px-1.5 text-[12px]">
+            <button type="button" onClick={() => change({ solo: [], log: { ...logView, activeBranch: false } })} className="btn btn-plain h-5 flex-none px-1.5 text-sm">
               Clear
             </button>
           </>
@@ -765,7 +816,7 @@ export function CommitList(region: RegionProps) {
             <span title={hidden.map(patternName).join('\n')} className="min-w-0 truncate text-muted">
               Hidden: <span className="text-text">{hidden.map(patternName).join(', ')}</span>
             </span>
-            <button type="button" onClick={() => change({ hidden: [] })} className="btn btn-plain h-5 flex-none px-1.5 text-[12px]">
+            <button type="button" onClick={() => change({ hidden: [] })} className="btn btn-plain h-5 flex-none px-1.5 text-sm">
               Show all
             </button>
           </>
@@ -775,9 +826,9 @@ export function CommitList(region: RegionProps) {
 
   const status =
     (log?.error != null && count > 0) || (loading && log.count > 0) ? (
-      <div className="absolute top-1 right-4 z-20 flex max-w-[70%] items-center gap-2 rounded-[3px] border border-line2 bg-raised py-0.5 pr-0.5 pl-2 text-[12px] shadow-[var(--shadow-float)]">
+      <div className="absolute top-1 right-4 z-20 flex max-w-[70%] items-center gap-2 rounded-[3px] border border-line2 bg-raised py-0.5 pr-0.5 pl-2 text-sm shadow-[var(--shadow-float)]">
         {log?.error != null && count > 0 && <span className="min-w-0 truncate pr-1.5 text-red">{log.error}</span>}
-        {loading && log.count > 0 && <api.Wait text={`Loading the commits… ${log.count.toLocaleString('en-US')}`} className="pr-1.5 text-[12px]" />}
+        {loading && log.count > 0 && <api.Wait text={`Loading the commits… ${log.count.toLocaleString('en-US')}`} className="pr-1.5 text-sm" />}
       </div>
     ) : null;
 
@@ -793,7 +844,17 @@ export function CommitList(region: RegionProps) {
         </api.BusyButton>
       </div>
     );
-  else if (count === 0) body = <p className="m-auto text-faint">No commits yet</p>;
+  else if (count === 0)
+    body = (
+      <div className="m-auto flex flex-col items-center gap-3 p-6 text-center">
+        <h3 className="text-md font-semibold text-text">No commits yet</h3>
+        {repoData?.bare !== true && (
+          <button type="button" onClick={() => setPage({ view: 'changes' })} className="btn btn-primary h-7 px-3 text-base">
+            Make the first commit
+          </button>
+        )}
+      </div>
+    );
   else body = null;
 
   const headSha = headAt;
@@ -900,7 +961,7 @@ export function CommitList(region: RegionProps) {
             if (!isSelected) void pick(index, 'one');
             askMenu({ row, label: null, shas: isSelected ? selected : [row.sha], at: { x: event.clientX, y: event.clientY } });
           }}
-          className={`absolute inset-x-0 flex cursor-default items-stretch ${tone} ${row.sha === headSha ? 'font-bold' : ''} ${isSelected ? 'bg-tint' : 'hover:bg-hover'}`}
+          className={`absolute inset-x-0 flex cursor-default items-stretch ${dropLook} ${tone} ${row.sha === headSha ? 'font-bold' : ''} ${isSelected ? 'bg-tint' : 'hover:bg-hover'}`}
         >
           {isSelected && page.commit === row.sha && <span className="absolute inset-y-0 left-0 w-[2px] bg-acc" />}
           {tint !== undefined && !framed && !(isSelected && page.commit === row.sha) && <span className={`absolute inset-y-0 left-0 w-[2px] ${lane(laneBg, tint)}`} />}
@@ -928,7 +989,7 @@ export function CommitList(region: RegionProps) {
             {side ? (
               <span className="flex min-w-0 flex-1 flex-col justify-center gap-1 pr-2 pl-1">
                 {subject}
-                <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted">
+                <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted">
                   <AvatarPicture api={api} email={row.email} className="size-4 flex-none rounded-[3px]">
                     <Avatar name={row.author} />
                   </AvatarPicture>
@@ -951,10 +1012,10 @@ export function CommitList(region: RegionProps) {
                 </AvatarPicture>
                 <span className={`min-w-0 truncate ${tint === undefined ? '' : lane(laneText, tint)}`}>{row.author}</span>
               </span></span>}
-              {columns.includes('sha') && <span style={{ width: width('sha') }} className="flex flex-none items-center overflow-hidden px-2 font-mono text-[12px]">
-                <span className="min-w-0 truncate">{row.sha.slice(0, 7)}</span>
+              {columns.includes('sha') && <span style={{ width: width('sha') }} className="flex flex-none items-center overflow-hidden px-2 font-mono text-sm">
+                <span className="relative top-px min-w-0 truncate">{row.sha.slice(0, 7)}</span>
               </span>}
-              {columns.includes('date') && <span style={{ width: width('date') }} className="flex flex-none items-center overflow-hidden px-2 whitespace-nowrap">
+              {columns.includes('date') && <span style={{ width: width('date') }} className="flex flex-none items-center overflow-hidden px-2 whitespace-nowrap tabular-nums">
                 <span className="min-w-0 truncate">{commitDate(row.time)}</span>
               </span>}
             </>
@@ -1023,10 +1084,10 @@ export function CommitList(region: RegionProps) {
       {hover !== null && (
         <div role="tooltip" aria-label="The commits of the collapsed merge" style={{ left: hover.x, top: hover.y }} className="pointer-events-none fixed z-30 max-h-[50vh] w-[460px] overflow-hidden rounded-[3px] border border-line2 bg-raised py-1 shadow-[var(--shadow-float)]">
           {hover.rows === null ? (
-            <api.Wait text="Loading the commits…" delay={0} className="px-2 text-[12px]" />
+            <api.Wait text="Loading the commits…" delay={0} className="px-2 text-sm" />
           ) : (
             hover.rows.map((item) => (
-              <div key={item.sha} className="flex h-5 items-stretch gap-1.5 pr-2 pl-1.5 text-[12px] text-muted">
+              <div key={item.sha} className="flex h-5 items-stretch gap-1.5 pr-2 pl-1.5 text-sm text-muted">
                 <Graph row={item} height={20} />
                 <span className="min-w-0 flex-1 self-center truncate text-text">{item.subject}</span>
                 <span className="flex-none self-center text-faint">{item.author}</span>

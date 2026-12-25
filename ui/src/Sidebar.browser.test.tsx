@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { keyMap } from '@harness/protocol/keys';
 import type { ListedSession } from '@harness/protocol/sessions';
+import { defaultSettings } from '@harness/protocol/settings';
 import './index.css';
 import { KeyMap } from './keys.tsx';
 import { nestKey, Sidebar } from './Sidebar.tsx';
@@ -53,7 +54,7 @@ test.each([260, 292, 320, 480, 640])('in a row of a %i px Sidebar, a Flair shows
   if (shown(origin)) expect(shown(flair)).toBe(true);
   if (width === 260) expect(shown(flair)).toBe(false);
   if (width === 640) expect([shown(flair), shown(origin), origin.scrollWidth <= origin.clientWidth + 1]).toEqual([true, true, true]);
-  expect(name.getAttribute('title')).toBe('Worker A of the made-up build with a long made-up name\nquiet-otter-1a2b3c-with-a-long-made-up-tail · App');
+  expect(row.getAttribute('title')).toBe('Worker A of the made-up build with a long made-up name\nquiet-otter-1a2b3c-with-a-long-made-up-tail · App');
   expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(width + 1);
 });
 
@@ -98,6 +99,7 @@ test('the row of the active Session comes into view with room around it when the
     const box = frame.getBoundingClientRect();
     return [row.top - box.top, box.bottom - row.bottom];
   };
+  await userEvent.unhover(frame);
   rerender(tree('s55', sessions));
   await expect.poll(() => Math.min(...place('s55'))).toBeGreaterThan(40);
   await userEvent.hover(frame);
@@ -128,4 +130,70 @@ test('a middle-click on a row opens its Session in a new Tab also while the list
   await expect.poll(() => modules.scrollHeight > modules.clientHeight).toBe(true);
   await userEvent.click(screen.getAllByRole('option')[1] as HTMLElement, { button: 'middle' });
   expect(onOpen).toHaveBeenCalledWith('s1', true);
+});
+
+test('the row under the pointer stays in its place when a new Session comes in above it, also when it falls behind the count of its Project, and the list goes back to its top when the pointer leaves', async () => {
+  const sessions = ['alpha', 'beta'].flatMap((name, project) => Array.from({ length: 12 }, (_, row) => session(`${name}-${row}`, `Task ${row} of ${name}`, { project: { path: `C:/work/${name}`, name, folderGone: false }, lastActivity: now - (project * 20 + row) * 60_000 })));
+  const opened = vi.fn();
+  const view = { ...defaultSettings, sessionsPerProject: 5 };
+  const projectViews = {};
+  const tree = (list: readonly ListedSession[]) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <div data-testid="sidebar-modules" style={{ width: 292, height: 300, marginTop: 100, overflowY: 'auto', zoom: 0.9 }}>
+        <Sidebar sessions={list} states={{}} held={new Map()} activeSessionId={null} projectViews={projectViews} view={view} now={now} onOpen={opened} onProjectView={() => {}} onLeave={() => {}} onMenu={() => {}} />
+      </div>
+    </KeyMap>
+  );
+  const { rerender } = render(tree(sessions));
+  const frame = screen.getByTestId('sidebar-modules');
+  const row = (id: string): HTMLElement | null => frame.querySelector(`[data-session="${id}"]`);
+  expect(row('alpha-5')).toBeNull();
+  await userEvent.hover(row('alpha-4') as HTMLElement);
+  const top = row('alpha-4')?.getBoundingClientRect().top as number;
+  rerender(tree([session('new', 'Fix the build', { project: { path: 'C:/work/alpha', name: 'alpha', folderGone: false }, lastActivity: now }), ...sessions]));
+  expect(row('new')).not.toBeNull();
+  expect(row('alpha-4')?.getBoundingClientRect().top).toBeCloseTo(top, 0);
+  await userEvent.click(row('alpha-4') as HTMLElement);
+  expect(opened).toHaveBeenCalledWith('alpha-4', false);
+  await userEvent.unhover(frame);
+  await expect.poll(() => [frame.scrollTop, row('alpha-4')]).toEqual([0, null]);
+});
+
+test('a press on a row opens its Session when the row moves away before the release', () => {
+  const sessions = [session('one', 'Fix the build'), session('two', 'Add the login page')];
+  const opened = vi.fn();
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <Sidebar sessions={sessions} states={{}} held={new Map()} activeSessionId={null} projectViews={{}} now={now} onOpen={opened} onProjectView={() => {}} onLeave={() => {}} onMenu={() => {}} />
+    </KeyMap>,
+  );
+  const [first] = screen.getAllByRole('option') as [HTMLElement];
+  fireEvent.mouseDown(first);
+  fireEvent.click(first.closest('section') as HTMLElement);
+  expect(opened).toHaveBeenCalledWith('one', false);
+  fireEvent.click(first.closest('section') as HTMLElement);
+  expect(opened).toHaveBeenCalledTimes(1);
+});
+
+test('the place of the list that a reload keeps never names an incognito Session, because the browser writes it on the disk', () => {
+  sessionStorage.clear();
+  const sessions = [session('s1', 'Fix the build'), session('s2', 'Incognito Session', { incognito: true })];
+  const list = (active: string) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <div data-testid="sidebar-modules" style={{ width: 300, height: 200, overflow: 'auto' }}>
+        <Sidebar sessions={sessions} states={{}} held={new Map()} activeSessionId={active} projectViews={{}} now={now} onOpen={() => {}} onProjectView={() => {}} onLeave={() => {}} onMenu={() => {}} />
+      </div>
+    </KeyMap>
+  );
+  const kept = (): string => {
+    window.dispatchEvent(new Event('pagehide'));
+    return JSON.stringify(Object.entries(sessionStorage));
+  };
+  const view = render(list('s1'));
+  expect(kept()).toContain('s1');
+  sessionStorage.clear();
+  view.rerender(list('s2'));
+  expect(kept()).not.toContain('s2');
+  view.rerender(list('gone'));
+  expect(kept()).not.toContain('gone');
 });

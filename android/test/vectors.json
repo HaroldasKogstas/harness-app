@@ -212,5 +212,14 @@
       "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdmiyorEW+78qFpAIjMymbjEZ6b1TUqRZVaZ2ba8vPmgogO1TRMTwpxkSraAdVNWYqj21ZeacV8C9sJfuhsYCig==",
       "signature": "MEUCIGW0AeLba6pjXc4/s6WslYSqJejzR/NDVeFeg5yJLCYBAiEAyhs0o33/jWWhi5MPAUDjfMDMSlvJ+TGcEpav+7xZV4o="
     }
+  ],
+  "clocks": [
+    {
+      "receiver": "0a1b2c3d-0000-4000-8000-00000000f0f1",
+      "nonce": "gIiJOW2CFqZhrC9G3fsBsw",
+      "time": "1798186306286",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8l5zS10w7esDK1YVHwthPEeZine8ovfFMaHH34IqKwxb3/Zd0oMLJeHMHmoRKFCWiD5w+ND0v0t8pitOzGNqyw==",
+      "signature": "MEQCIBmNtpuK/VHtYqEyQpeMjJaT7JY8fAs6HC2LQHHttIlKAiAGjucijB1QfhEaV0RGXOw2/rKWgYQRkcnc7XHXvslBQg=="
+    }
   ]
 }

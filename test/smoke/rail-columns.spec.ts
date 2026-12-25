@@ -61,7 +61,7 @@ test('the rail is a tree of rows and columns: a drag puts a Module under another
     const shot = (name: string) => page.screenshot({ path: path.join(repo, 'test-results', name) });
 
     await expect(rail.getByRole('region', { name: 'Environment' })).toContainText('PC', { timeout: 15000 });
-    await expect(map.getByRole('img')).toBeVisible();
+    await expect(map.getByRole('group')).toBeVisible();
     expect(await shownColumns(page)).toEqual(['0', '1']);
     expect(await columnOf(page, 'Map')).toBe('0');
     for (const name of ['Context', 'Environment', 'MCP servers', 'Background tasks', 'Outputs']) expect(await columnOf(page, name)).toBe('1');
@@ -138,8 +138,9 @@ test('the rail is a tree of rows and columns: a drag puts a Module under another
 
     await sendToServer(instance, { type: 'settings-change', key: 'panelZoom', value: { rail: 150 } });
     await expect.poll(() => rail.locator('[data-panel="rail"]').first().evaluate((element) => element.currentCSSZoom)).toBe(1.5);
-    const zoomedMap = await boxOf(map);
-    await expectGhostFollows(page, await boxOf(context), await boxOf(contextTitle), { x: zoomedMap.x + zoomedMap.width / 2, y: zoomedMap.y + 40 });
+    await contextTitle.scrollIntoViewIfNeeded();
+    const zoomed = await boxOf(rail);
+    await expectGhostFollows(page, await boxOf(context), await boxOf(contextTitle), { x: zoomed.x + zoomed.width / 2, y: zoomed.y + 40 });
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('drag-ghost')).toHaveCount(0);
     await page.mouse.up();

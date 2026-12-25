@@ -9,6 +9,7 @@ import { createGrants } from './grants.ts';
 import { openLaunchStore } from './launch-store.ts';
 import { migrations } from './migrations.ts';
 import { createNewSessions } from './new-sessions.ts';
+import { createSentPrompts } from './sent-prompts.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 import { readSession } from './transcript/reader.ts';
 
@@ -50,7 +51,7 @@ function listed(file: string): ListedSession {
 }
 
 function setup(file: string, sentPrompts?: Parameters<typeof createForks>[0]['sentPrompts'], compactWindows?: Parameters<typeof createForks>[0]['compactWindows']): void {
-  const sessions = { list: () => [listed(file)], get: (sessionId: string) => [listed(file)].find((item) => item.sessionId === sessionId) };
+  const sessions = { list: () => [listed(file)], get: (sessionId: string) => ({ ...listed(file.replace(source, sessionId)), sessionId }) };
   forks = createForks({
     claudeFolder,
     db: store.db,
@@ -96,6 +97,33 @@ test('a Fork at the end copies the lines up to the last finished turn, side path
   expect(forks.linkOf(result.sessionId)).toEqual({ source, forkPoint: 'w6', lastCopied: expect.any(String) });
   expect(forks.linkOf(result.sessionId)?.lastCopied).toBe(forkLines(result.sessionId).at(-2)?.uuid);
   expect(fs.readFileSync(file, 'utf8')).toContain('A Prompt that runs now.');
+});
+
+test('a Prompt that you sent from the Harness stays your Prompt in a Fork, in a Fork of that Fork, and in a Fork of an older build, also when it came in the middle of a Turn', async () => {
+  const sdk = (item: Record<string, unknown>): Record<string, unknown> => ({ ...item, origin: undefined, entrypoint: 'sdk-ts', promptSource: 'sdk' });
+  const [w1 = {}, w2 = {}, w3 = {}, w4 = {}] = history();
+  const queued = { ...sdk(line('user', 'q1', 'w3', 6, '')), type: 'attachment', message: undefined, attachment: { type: 'queued_command', prompt: 'Also run the tests.', commandMode: 'prompt', source_uuid: 'sent-1' } };
+  const file = writeSource([sdk(w1), w2, sdk(w3), queued, { ...w4, parentUuid: 'q1' }, sdk(line('user', 'w5', 'w4', 9, 'The Harness wrote this.')), line('assistant', 'w6', 'w5', 10, 'Yes.')]);
+  const sent = createSentPrompts(store.db);
+  for (const uuid of ['w1', 'w3', 'sent-1']) sent.record(source, uuid, [{ kind: 'text', text: 'Made-up parts' }]);
+  setup(file, sent);
+  const promptsOf = async (sessionId: string): Promise<string[]> => {
+    const model = await readSession(file.replace(source, sessionId), { sentPrompts: sent.of(sessionId) });
+    return model.lines.flatMap((item) => (item.kind === 'prompt' || item.kind === 'queued-prompt' ? [String(item.content)] : []));
+  };
+  const yours = ['Start the made-up work.', 'A first made-up idea.', 'Also run the tests.'];
+
+  const first = await forks.fork(source, { kind: 'end' });
+  if (first.kind !== 'fork') throw new Error('No Fork.');
+  expect(await promptsOf(first.sessionId)).toEqual(yours);
+  expect(sent.last(first.sessionId)).toBeNull();
+  const second = await forks.fork(first.sessionId, { kind: 'end' });
+  if (second.kind !== 'fork') throw new Error('No Fork.');
+  store.db.prepare('DELETE FROM sent_prompts WHERE session_id IN (?, ?)').run(source, first.sessionId);
+  expect(await promptsOf(second.sessionId)).toEqual(yours);
+
+  for (const uuid of ['w1', 'w3', 'sent-1']) sent.record(source, uuid);
+  expect(await promptsOf(first.sessionId)).toEqual(yours);
 });
 
 test('a Fork from a Prompt copies up to just before it and gives the Prompt for the Draft; a Fork from a turn end or a side path message copies up to it', async () => {
@@ -152,12 +180,14 @@ test('a Fork at the latest message never cuts a turn: it copies up to the last f
   expect(latest.kind === 'fork' && copied(latest.sessionId)).toEqual(['w1', 'w2', 'w3', 'w4', 'w5', 'w6']);
 
   setup(writeSource([line('user', 'w1', null, 0, 'Start the made-up work.'), { ...toolCall, parentUuid: 'w1' }]));
-  await expect(forks.fork(source, { kind: 'end' })).rejects.toThrow('a Fork never cuts a turn');
+  await expect(forks.fork(source, { kind: 'end' })).rejects.toThrow('no finished Turn yet');
 });
 
 test('Fork from here on a Prompt gives the Prompt with its files when the Harness sent it', async () => {
   const parts = [{ kind: 'text' as const, text: 'A second made-up idea.' }, { kind: 'file' as const, text: '' as const, path: 'C:\work\plan.png', name: 'plan.png', mime: 'image/png', size: 10 }];
-  setup(writeSource(history()), { parts: (sessionId, uuid) => (sessionId === source && uuid === 'w5' ? parts : null) });
+  const sent = createSentPrompts(store.db);
+  sent.record(source, 'w5', parts);
+  setup(writeSource(history()), sent);
   const fromPrompt = await forks.fork(source, { kind: 'prompt', uuid: 'w5' });
   expect(fromPrompt.kind === 'fork' && fromPrompt.draft).toEqual(parts);
 });

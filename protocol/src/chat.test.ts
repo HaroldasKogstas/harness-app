@@ -10,4 +10,5 @@ test('each target of "open a Session at a target" gives one jump of the chat vie
   expect(jumpOf({ kind: 'tool', toolUseId: 'toolu_13' })).toEqual({ target: 'item:toolu_13' });
   expect(jumpOf({ kind: 'card' })).toEqual({ target: ':end' });
   expect(jumpOf({ kind: 'hit', query: '"cache test"' })).toEqual({ find: '"cache test"' });
+  expect(jumpOf({ kind: 'hit', query: 'cache', uuid: 'r2' })).toEqual({ find: 'cache', target: 'r2' });
 });

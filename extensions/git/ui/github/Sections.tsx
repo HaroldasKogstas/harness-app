@@ -24,11 +24,11 @@ function Section({ region, title, icon, items, onPick, action }: { region: Regio
     event.preventDefault();
     const groups: MenuEntry[][] = [
       [
-        { id: 'browser', label: 'Open in the browser', run: () => void window.open(item.url, '_blank') },
-        { id: 'copy', label: 'Copy the URL', run: () => api.copy(item.url) },
+        { id: 'browser', label: 'Open in the Browser', run: () => void window.open(item.url, '_blank') },
+        { id: 'copy', label: 'Copy URL', run: () => api.copy(item.url) },
       ],
     ];
-    if (item.branch !== undefined) groups.unshift([{ id: 'show', label: `Show the branch ${item.branch}`, run: () => onPick(item) }]);
+    if (item.branch !== undefined) groups.unshift([{ id: 'show', label: `Show the Branch '${item.branch}'`, run: () => onPick(item) }]);
     api.openMenu({ label: `${title} menu`, at: { x: event.clientX, y: event.clientY }, groups });
   };
   const options = (names: readonly string[]) => [{ value: anyone, label: 'Anyone' }, ...names.map((name) => ({ value: name, label: name }))];
@@ -40,7 +40,7 @@ function Section({ region, title, icon, items, onPick, action }: { region: Regio
         </span>
         <span className="type-module-title min-w-0 flex-1 truncate">{title}</span>
         {action}
-        <span className="font-mono text-[11px]">{items.length}</span>
+        <span className="font-mono text-xs">{items.length}</span>
       </div>
       {open && items.length > 0 && (
         <div className="flex gap-1 px-1.5 pb-1">
@@ -60,20 +60,20 @@ function Section({ region, title, icon, items, onPick, action }: { region: Regio
             className="flex h-6 cursor-default items-center gap-1.5 rounded-[3px] pr-1.5 pl-5 text-muted hover:bg-hover hover:text-text"
           >
             <SidebarIcon name={icon} className="size-3 flex-none text-faint" />
-            <span className="flex-none font-mono text-[11px] text-faint">#{item.number}</span>
+            <span className="flex-none font-mono text-xs text-faint">#{item.number}</span>
             <span className="min-w-0 flex-1 truncate">{item.title}</span>
-            {item.state !== undefined && item.state !== 'open' && <span className={`flex-none rounded-[3px] border px-1 font-mono text-[10px] leading-4 ${stateLooks[item.state] ?? ''}`}>{item.state}</span>}
+            {item.state !== undefined && item.state !== 'open' && <span className={`flex-none rounded-[3px] border px-1 font-mono text-2xs leading-4 ${stateLooks[item.state] ?? ''}`}>{item.state}</span>}
           </div>
         ))}
-      {open && items.length > 0 && shown.length === 0 && <p className="px-5 py-1 text-[12px] text-faint">No row fits the filter.</p>}
-      {open && items.length === 0 && <p className="px-5 py-1 text-[12px] text-faint">None</p>}
+      {open && items.length > 0 && shown.length === 0 && <p className="px-5 py-1 text-sm text-faint">No row fits the filter.</p>}
+      {open && items.length === 0 && <p className="px-5 py-1 text-sm text-faint">None</p>}
     </div>
   );
 }
 
 export function GitHubLine({ children }: { children: ReactNode }) {
   return (
-    <p data-testid="github-off" className="mt-2 px-2 text-[12px] text-faint">
+    <p data-testid="github-off" className="mt-2 px-2 text-sm text-faint">
       {children}
     </p>
   );
@@ -112,7 +112,7 @@ export function GitHubSections(region: RegionProps) {
               event.stopPropagation();
               if (branch != null) void createPullRequest(region, branch);
             }}
-            className="grid size-5 flex-none place-items-center rounded-[3px] text-[14px] leading-none hover:bg-hover hover:text-text"
+            className="grid size-5 flex-none place-items-center rounded-[3px] text-md leading-none hover:bg-hover hover:text-text"
           >
             +
           </button>

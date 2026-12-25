@@ -64,6 +64,9 @@ public class PathsTest {
         same("a name that is a link out", Paths.OUTSIDE, child(ROOT, "out"));
         same("a folder outside", Paths.OUTSIDE, child("/data/local/tmp", "x"));
 
+        for (String name : new String[] {"table.csv", "release-0.12.0.zip", "log.tar.gz", "LICENSE", "Bericht f\u00fcr M\u00e4rz 2026.zip"}) same("a saved file keeps its name " + shown(name), name, Paths.given("attachment; filename=\"" + name + "\""));
+        for (String none : new String[] {null, "", "attachment", "attachment; filename=\"\"", "attachment; filename=\"a.txt", "attachment; filename=\"../a.txt\""}) same("no name in " + shown(none), "null", String.valueOf(Paths.given(none)));
+
         same("first name", "a.txt", Paths.numbered("a.txt", 1, false));
         same("second name", "a (2).txt", Paths.numbered("a.txt", 2, false));
         same("a hidden file", ".nomedia (2)", Paths.numbered(".nomedia", 2, false));

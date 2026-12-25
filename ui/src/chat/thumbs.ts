@@ -141,10 +141,10 @@ export async function copyPicture(src: string): Promise<boolean> {
   }
 }
 
-export function savePicture(src: string, path: string): void {
+export function saveFile(src: string, path: string): void {
   const link = document.createElement('a');
-  link.href = src;
-  link.download = path.split(/[\\/]/).at(-1) ?? 'picture';
+  link.href = `${src}&save`;
+  link.download = path.split(/[\\/]/).at(-1) ?? 'file';
   link.click();
 }
 

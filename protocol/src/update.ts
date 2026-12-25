@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { systemTool } from './config.ts';
 import { parseJson, replaceFile } from './files.ts';
+import { killChild } from './kill-tree.ts';
 import { Settings, settingsFrom, type UpdateCheckPeriod } from './settings.ts';
 
 const Version = z.object({ commit: z.string(), date: z.string(), number: z.string().optional() });
@@ -98,20 +98,24 @@ export function git(repo: string, args: string[], limitMs = 5 * 60_000): Promise
     });
     const timer = setTimeout(() => {
       late = true;
-      if (child.pid !== undefined) execFile(systemTool('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+      killChild(child);
     }, limitMs);
   });
 }
 
 const plainRemote = (url: string): string => url.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1');
 
+const noAnswer = /could not resolve host|could not connect|failed to connect|connection (?:was reset|timed out)|operation timed out|did not end in/i;
+
+export const remoteError = (output: string): string => (noAnswer.test(output) ? 'The server of the Harness repo did not answer. Check the network or the VPN, and then try again.' : `git could not reach the remote: ${output}`);
+
 async function fetchChannel(checkout: string): Promise<{ ok: true; channel: UpdateChannel; target: string } | { ok: false; text: string }> {
   const listed = await git(checkout, ['ls-remote', 'origin', 'refs/heads/release']);
-  if (!listed.ok) return { ok: false, text: `git could not reach the remote: ${listed.output}` };
+  if (!listed.ok) return { ok: false, text: remoteError(listed.output) };
   const release = listed.output !== '';
   if (!release) await git(checkout, ['update-ref', '-d', 'refs/remotes/origin/release']);
   const fetched = await git(checkout, ['fetch', '--quiet', 'origin', ...(release ? ['+refs/heads/release:refs/remotes/origin/release'] : [])]);
-  if (!fetched.ok) return { ok: false, text: `git fetch failed: ${fetched.output}` };
+  if (!fetched.ok) return { ok: false, text: remoteError(fetched.output) };
   const remote = await git(checkout, ['remote', 'get-url', 'origin']);
   const branch = release ? 'release' : 'master';
   const repo = remote.ok ? githubRepo(remote.output) : null;
@@ -149,7 +153,7 @@ const count = async (checkout: string, range: string): Promise<number> => {
 
 const leftText = async (checkout: string, branch: string): Promise<string> =>
   (await git(checkout, ['rev-parse', '--is-shallow-repository'])).output === 'true'
-    ? `This copy is a shallow clone, and git cannot find where it joins the ${branch} branch, so it cannot update. Clone the Harness again with git clone --branch release.`
+    ? `This copy does not have its full git history, so it cannot update. Clone the Harness again with git clone --branch release.`
     : `This copy has commits that the ${branch} branch does not have, so it cannot update. Remove them, or clone the Harness again.`;
 
 export type UpdateCheck = Pick<UpdateState, 'available' | 'channel' | 'version' | 'newer' | 'ahead' | 'error'>;
@@ -183,7 +187,7 @@ export async function changedFiles(checkout: string): Promise<string[]> {
 }
 
 export const changedText = (checkout: string, files: readonly string[]): string =>
-  `The update stops, because ${files.length === 1 ? 'this file' : 'these files'} in ${checkout} changed, and the Harness did not change ${files.length === 1 ? 'it' : 'them'}: ${files.join(', ')}. To update, undo the change with git checkout -- <file>, or move the file out of the folder. Then update again.`;
+  `The update stopped, because ${files.length === 1 ? 'a file' : `${files.length} files`} in ${checkout} changed: ${files.join(', ')}. Undo the change with git checkout -- <file>, or move the file away. Then update again.`;
 
 export async function updateTarget(checkout: string): Promise<{ ok: true; target: string } | { ok: false; text: string }> {
   const changed = (await changedFiles(checkout)).filter((file) => !toolFiles.includes(file));

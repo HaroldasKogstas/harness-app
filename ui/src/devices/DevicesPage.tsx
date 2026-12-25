@@ -4,17 +4,20 @@ import { day as dayOf } from '@harness/protocol/when';
 import { Switch } from '../controls.tsx';
 import { Dialog } from '../Dialog.tsx';
 import { Icon } from '../icons.tsx';
-import { useDismiss } from '../SessionMenu.tsx';
+import { SessionMenu, useDismiss } from '../SessionMenu.tsx';
 import { useInside, zoomOf } from '../float.ts';
+import { usePhone } from '../compact/mode.ts';
+import { PhoneActions, PhoneTitle } from '../compact/screen.tsx';
+import { Sheet } from '../compact/Sheet.tsx';
 import { Spinner } from '../Spinner.tsx';
-import { BusyButton } from '../Wait.tsx';
+import { BusyButton, Wait } from '../Wait.tsx';
 import { DeviceIcon, DeviceIconPicker, DevicesGlyph } from './icons.tsx';
-import { CopySettingsButton, type SettingsCopy } from './CopySettings.tsx';
+import { CopySettingsDialog, type SettingsCopy } from './CopySettings.tsx';
 import { QrCode } from './QrCode.tsx';
-import { ShareSwitches } from './ShareSwitches.tsx';
+import { ShareDialog } from './ShareSwitches.tsx';
 import { differing } from './shares.ts';
 import { awayFrom, type DeviceRequest, type DeviceSend, type DevicesState } from './state.ts';
-import { distrustText, pairingCode, type DeviceKind, type DeviceView, type DevicesView, type Shares } from '@harness/protocol/devices';
+import { clockText, distrustText, pairingCode, type DeviceKind, type DeviceView, type DevicesView, type Shares } from '@harness/protocol/devices';
 
 const second = 1000;
 const minute = 60 * second;
@@ -33,6 +36,8 @@ export function seenText(time: number | null, now: number): string {
 
 export const kindName = (kind: DeviceKind): string => (kind === 'phone' ? 'Phone' : 'PC');
 
+const thisKind = (kind: DeviceKind): string => (kind === 'phone' ? 'This phone' : 'This PC');
+
 function useTicker(on: boolean, every = second): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -44,17 +49,10 @@ function useTicker(on: boolean, every = second): number {
   return now;
 }
 
-const label = 'font-mono text-[10.5px] tracking-[0.06em] text-faint uppercase';
-
-function Section({ title, count, aside, children }: { title: string; count?: number; aside?: ReactNode; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2.5">
-      <div className="flex items-center gap-2">
-        <h2 className="text-[13px] font-semibold">{title}</h2>
-        {count !== undefined && <span className="font-mono text-[11px] text-faint">{count}</span>}
-        <span className="h-px flex-1 bg-line" />
-        {aside}
-      </div>
+    <section aria-label={title} className="devices-part">
+      <h2 className="font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -62,9 +60,9 @@ function Section({ title, count, aside, children }: { title: string; count?: num
 
 function OnlineMark({ online, lastSeen, now }: { online: boolean; lastSeen: number | null; now: number }) {
   return (
-    <span data-testid="device-online" className={`inline-flex items-center gap-1.5 ${online ? 'text-green' : 'text-faint'}`}>
+    <span data-testid="device-online" title={online ? undefined : seenText(lastSeen, now)} className={`inline-flex flex-none items-center gap-1.5 ${online ? 'text-green' : 'text-faint'}`}>
       <span className={`size-[7px] rounded-full ${online ? 'bg-green shadow-[0_0_8px_var(--green)]' : 'border border-faint'}`} />
-      {online ? 'Online' : seenText(lastSeen, now)}
+      {online ? 'Online' : 'Offline'}
     </span>
   );
 }
@@ -86,30 +84,49 @@ export function IconPick({ icon, color, picked = color, kind, seed, size, onIcon
   );
 }
 
-function IconPopover({ icon, color, kind, seed, opener, onIcon, onColor, onClose }: { icon: string; color: string | null; kind: DeviceKind; seed: string; opener: RefObject<HTMLButtonElement | null>; onIcon(icon: string): void; onColor(color: string | null): void; onClose(): void }) {
+type IconPopoverProps = { icon: string; color: string | null; kind: DeviceKind; seed: string; opener: RefObject<HTMLButtonElement | null>; onIcon(icon: string): void; onColor(color: string | null): void; onClose(): void };
+
+function IconPopover(props: IconPopoverProps) {
+  if (!usePhone()) return <IconFloat {...props} />;
+  const { icon, color, kind, seed, onIcon, onColor, onClose } = props;
+  return (
+    <Sheet label="Icon and color" title="Icon and color" onClose={onClose}>
+      <div className="sheet-content">
+        <DeviceIconPicker icon={icon} color={color} seed={seed} kind={kind} onIcon={onIcon} onColor={onColor} />
+      </div>
+    </Sheet>
+  );
+}
+
+function IconFloat({ icon, color, kind, seed, opener, onIcon, onColor, onClose }: IconPopoverProps) {
   const { box, ref } = useDismiss(onClose, { opener });
   useInside(box);
   const at = opener.current?.getBoundingClientRect();
   const zoom = opener.current === null ? 1 : zoomOf(opener.current);
   return (
-    <div ref={ref} role="dialog" aria-label="Icon and color" style={{ top: ((at?.bottom ?? 0) + 6) / zoom, left: (at?.left ?? 0) / zoom }} className="fixed z-50 flex w-[340px] flex-col gap-2 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-3 text-[12.5px] shadow-[var(--shadow-float)]">
+    <div ref={ref} role="dialog" aria-label="Icon and color" style={{ top: ((at?.bottom ?? 0) + 6) / zoom, left: (at?.left ?? 0) / zoom }} className="fixed z-50 flex w-[340px] flex-col gap-2 overflow-y-auto rounded-[3px] border border-line2 bg-raised p-3 text-base shadow-[var(--shadow-float)]">
       <DeviceIconPicker icon={icon} color={color} seed={seed} kind={kind} onIcon={onIcon} onColor={onColor} />
     </div>
   );
 }
 
-export function NameField({ name, onName }: { name: string; onName(name: string): void }) {
+export function NameField({ name, onName, className, label = 'Device name', onDone }: { name: string; onName(name: string): void; className: string; label?: string; onDone?(): void }) {
   const [text, setText] = useState(name);
   const [typing, setTyping] = useState(false);
+  const canceled = useRef(false);
   const shown = typing ? text : name;
   const commit = (): void => {
     setTyping(false);
     const clean = text.trim();
-    if (clean !== '' && clean !== name) onName(clean);
+    if (!canceled.current && clean !== '' && clean !== name) onName(clean);
+    canceled.current = false;
+    onDone?.();
   };
   return (
     <input
-      aria-label="Device name"
+      aria-label={label}
+      title="The name that your other Devices show"
+      autoFocus={onDone !== undefined}
       maxLength={40}
       spellCheck={false}
       value={shown}
@@ -123,14 +140,23 @@ export function NameField({ name, onName }: { name: string; onName(name: string)
         if (event.key === 'Enter') event.currentTarget.blur();
         if (event.key === 'Escape') {
           event.preventDefault();
-          setText(name);
-          setTyping(false);
+          canceled.current = true;
           event.currentTarget.blur();
         }
       }}
       data-keeps-esc
-      className="h-[30px] w-64 min-w-0 rounded-[3px] border border-transparent bg-transparent px-1.5 text-[17px] font-semibold text-text outline-none hover:border-line2 focus:border-acc-line focus:bg-field"
+      className={className}
     />
+  );
+}
+
+function OtherName({ name, onName }: { name: string; onName(name: string): void }) {
+  const [open, setOpen] = useState(false);
+  if (open) return <NameField name={name} label={`Name of ${name}`} onName={onName} onDone={() => setOpen(false)} className="device-name" />;
+  return (
+    <button type="button" title={`Rename ${name}`} onClick={() => setOpen(true)} className="device-name cursor-text truncate text-left">
+      {name}
+    </button>
   );
 }
 
@@ -138,7 +164,7 @@ export function LinkState({ view }: { view: DevicesView['link'] }) {
   if (view.state === 'starting')
     return (
       <span role="status" className="flex items-center gap-2 text-muted">
-        <Spinner /> {view.note ?? 'Starting the device link…'}
+        <Spinner /> {view.note ?? 'Starting the Device link…'}
       </span>
     );
   if (view.state === 'error')
@@ -149,35 +175,59 @@ export function LinkState({ view }: { view: DevicesView['link'] }) {
     );
   if (view.state === 'on')
     return (
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-green">On.</span>
-        <span className="text-muted">Your paired Devices reach this PC at</span>
-        <span data-testid="device-origin" className="min-w-0 truncate rounded-[2px] border border-line2 bg-well px-1.5 font-mono text-[11.5px] text-text select-text">
+      <span className="min-w-0 text-muted">
+        <span className="text-green">On.</span> Your other Devices reach this PC at{' '}
+        <span data-testid="device-origin" className="font-mono break-words text-text select-text">
           {view.origin ?? 'an unknown address'}
         </span>
       </span>
     );
-  return <span className="text-muted">Off. No other Device can reach this PC, and this PC shows no Sessions of other Devices.</span>;
+  return <span className="text-muted">Off. Turn it on to use your Sessions on each of your PCs.</span>;
 }
 
-export function LocalOnly({ device }: { device: string }) {
-  return <p data-testid="local-only" className="text-[12px] text-faint">Do this on {device} itself.</p>;
+export function LocalOnly({ children }: { children: ReactNode }) {
+  return (
+    <p data-testid="local-only" className="text-sm text-muted">
+      {children}
+    </p>
+  );
+}
+
+function PageHead({ children }: { children?: ReactNode }) {
+  if (usePhone())
+    return (
+      <>
+        <PhoneTitle title="Devices" />
+        <PhoneActions>{children}</PhoneActions>
+      </>
+    );
+  return (
+    <header className="devices-head">
+      <h1 className="text-xl">Devices</h1>
+      {children}
+    </header>
+  );
 }
 
 function SmallDevices({ view }: { view: DevicesView }) {
   return (
-    <div data-testid="devices-small" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
-      <h1 className="text-xl">Devices</h1>
-      <div className="pane flex flex-col gap-3 p-4">
-        {[{ ...view.self, online: true }, ...view.devices].map((device) => (
-          <div key={device.deviceId} className="flex min-w-0 items-center gap-3">
-            <DeviceIcon icon={device.icon} color={device.color} kind={device.kind} seed={device.deviceId} size={30} tile offline={!device.online} />
-            <span className="min-w-0 flex-1 truncate text-text">{device.name}</span>
-            <span className="text-muted">{device.online ? 'Online' : 'Offline'}</span>
-          </div>
-        ))}
+    <div data-testid="devices-small" className="devices-page">
+      <PageHead />
+      <div className="devices-body">
+        <div className="flex flex-col">
+          {[{ ...view.self, online: true, lastSeen: null }, ...view.devices].map((device) => (
+            <div key={device.deviceId} className="device-line">
+              <DeviceIcon icon={device.icon} color={device.color} kind={device.kind} seed={device.deviceId} size={30} tile offline={!device.online} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-text">{device.name}</span>
+                <span className="text-sm text-muted">{kindName(device.kind)}</span>
+              </span>
+              <OnlineMark online={device.online} lastSeen={device.lastSeen} now={Date.now()} />
+            </div>
+          ))}
+        </div>
+        <p className="max-w-[60ch] text-muted">This Device can only look here. To remove a Device or to change its icon from here, open the Devices page on {view.self.name}, click Sharing for this Device, and turn on Devices.</p>
       </div>
-      <p className="max-w-[60ch] text-muted">This Device cannot approve, remove, or rename Devices. To change that, open the Devices page on {view.self.name} and turn on the share Devices for this Device.</p>
     </div>
   );
 }
@@ -186,40 +236,39 @@ function ThisDevice({ view, ownColor, away, send, request }: { view: DevicesView
   const self = view.self;
   const update = (change: { name?: string; icon?: string; color?: string | null }): void => void request((id) => ({ type: 'device-update', id, deviceId: 'self', ...change })).catch(() => {});
   return (
-    <div data-testid="this-device" className="pane flex flex-col gap-4 p-4">
-      <div className="flex items-center gap-4">
-        <IconPick icon={self.icon} color={self.color} picked={ownColor} kind={self.kind} seed={self.deviceId} size={56} title="Pick the icon and the color of this Device" onIcon={(icon) => update({ icon })} onColor={(color) => update({ color })} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <NameField name={self.name} onName={(name) => update({ name })} />
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 text-[12px] text-faint">
-            <span>{kindName(self.kind)} · this Device</span>
-            <span className="font-mono text-[11px]" title="The Device ID">
-              {self.deviceId.slice(0, 8)}
-            </span>
+    <article aria-label={self.name} data-testid="this-device" className="device-card">
+      <div className="flex items-center gap-3">
+        {away === null ? (
+          <IconPick icon={self.icon} color={self.color} picked={ownColor} kind={self.kind} seed={self.deviceId} size={44} title="Pick the icon and the color of this Device" onIcon={(icon) => update({ icon })} onColor={(color) => update({ color })} />
+        ) : (
+          <DeviceIcon icon={self.icon} color={self.color} kind={self.kind} seed={self.deviceId} size={44} tile />
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {away === null ? <NameField name={self.name} onName={(name) => update({ name })} className="device-name" /> : <span className="truncate text-md font-semibold text-text">{self.name}</span>}
+          <span className="truncate text-sm text-muted" title={`Device ID ${self.deviceId}`}>
+            {away === null ? thisKind(self.kind) : `${kindName(self.kind)}, open in this window`}
           </span>
         </div>
-      </div>
-      <div className="flex items-center gap-3 border-t border-line pt-3">
-        <Switch label="Device link" checked={view.link.enabled} disabled={away !== null} onChange={(on) => send({ type: 'devices-enable', on })}>
-          <span className="font-semibold text-text">Device link</span>
+        <Switch label="Device link" checked={view.link.enabled} disabled={away !== null} onChange={(on) => send({ type: 'devices-enable', on })} className="flex-row-reverse">
+          <span className="text-sm">Device link</span>
         </Switch>
-        <span className="min-w-0 flex-1 text-[12.5px]">
-          <LinkState view={view.link} />
-        </span>
       </div>
-      {away !== null && <LocalOnly device={away} />}
-    </div>
+      <p className="text-sm">
+        <LinkState view={view.link} />
+      </p>
+      {away !== null && <LocalOnly>Only {away} itself can turn it on or off, or change its name and its icon.</LocalOnly>}
+    </article>
   );
 }
 
 type Fault = { title: string; text: string };
 
 const problemTexts: Record<NonNullable<DevicesView['tailnet']['problem']>, Fault> = {
-  'not-installed': { title: 'Tailscale is not installed on this PC.', text: 'The Devices talk only through Tailscale, a private network of your own devices. Install Tailscale, sign in with the same account on each Device, and turn on the device link again.' },
-  'not-running': { title: 'Tailscale does not run.', text: 'Start Tailscale and sign in. Then turn on the device link again.' },
-  'logged-out': { title: 'Tailscale is signed out.', text: 'Open Tailscale and sign in with the account of your other Devices. Then turn on the device link again.' },
-  'no-https': { title: 'HTTPS certificates are off in your tailnet.', text: 'Open the DNS page of the Tailscale admin console, and turn on HTTPS Certificates. The device link uses them for its private HTTPS address.' },
-  error: { title: 'Tailscale gave an error.', text: 'Make sure that Tailscale runs and that you are signed in, and then refresh this page.' },
+  'not-installed': { title: 'Tailscale is not installed on this PC.', text: 'Your Devices talk through Tailscale, a free app that makes a private network. Install it from tailscale.com on each Device, and sign in with the same account. Then turn on the Device link again.' },
+  'not-running': { title: 'Tailscale does not run.', text: 'Start Tailscale and sign in. Then turn on the Device link again.' },
+  'logged-out': { title: 'Tailscale is signed out.', text: 'Open Tailscale and sign in with the account of your other Devices. Then turn on the Device link again.' },
+  'no-https': { title: 'HTTPS certificates are off in your Tailscale network.', text: 'Open the DNS page of the Tailscale admin console, and turn on HTTPS Certificates. The Device link uses them for its private address.' },
+  error: { title: 'Tailscale gave an error.', text: 'Check that Tailscale runs and that you are signed in. Then refresh this page.' },
 };
 
 export function faultsOf(view: DevicesView): Fault[] {
@@ -251,6 +300,7 @@ function RemoveDialog({ device, onRemove, onClose }: { device: DeviceView; onRem
   return (
     <Dialog
       title={`Remove ${device.name}?`}
+      small
       onClose={onClose}
       footer={
         <>
@@ -264,7 +314,7 @@ function RemoveDialog({ device, onRemove, onClose }: { device: DeviceView; onRem
       }
     >
       <p className="text-muted">
-        {device.name} loses all access to this PC at once: each remote window and each link of it ends. Your other PCs remove it too. To use it again, pair it again with a new pairing code.
+        {device.name} loses all access to this PC at once: each remote window and each link of it ends. Your other PCs remove it too. To use it again, pair it again with a new pairing code. Then approve it on your other PCs.
       </p>
     </Dialog>
   );
@@ -272,68 +322,94 @@ function RemoveDialog({ device, onRemove, onClose }: { device: DeviceView; onRem
 
 const justLeft = (lastSeen: number | null): boolean => lastSeen !== null && Date.now() - lastSeen < 10 * second;
 
-function DeviceCard({ device, shares, now, linkOn, away, opens, send, request, copy, onFiles }: { device: DeviceView; shares: Shares; now: number; linkOn: boolean; away: string | null; opens: boolean; send: DeviceSend; request: DeviceRequest; copy?: SettingsCopy; onFiles?(device: string): void }) {
-  const [sharesOpen, setSharesOpen] = useState(false);
-  const [removing, setRemoving] = useState(false);
+function lineOf(device: DeviceView, linkOn: boolean, by: string | undefined): string | null {
+  if (device.state === 'pending') return device.addedBy === null ? null : `${by ?? 'Another Device of yours'} paired it. It has no access until you approve it here.`;
+  if (linkOn && device.trustsThis && device.clock !== undefined) return clockText(device.name, device.clock);
+  if (device.online || !linkOn || (device.trustsThis && justLeft(device.lastSeen))) return null;
+  if (!device.trustsThis) return distrustText(device.name);
+  return device.kind === 'phone' ? 'The Harness app on it is closed, or its Tailscale app is not connected.' : 'It is off, or a VPN program on it blocks Tailscale.';
+}
+
+function DeviceCard({ device, by, shares, now, linkOn, away, mine, opens, send, request, copy, onFiles }: { device: DeviceView; by?: string; shares: Shares; now: number; linkOn: boolean; away: string | null; mine: boolean; opens: boolean; send: DeviceSend; request: DeviceRequest; copy?: SettingsCopy; onFiles?(device: string): void }) {
+  const [shown, setShown] = useState<'shares' | 'copy' | 'remove' | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const pending = device.state === 'pending';
-  const update = (change: { icon?: string; color?: string | null; shares?: Shares | null }): Promise<void> => request((id) => ({ type: 'device-update', id, deviceId: device.deviceId, ...change }));
+  const update = (change: { name?: string; icon?: string; color?: string | null; shares?: Shares | null }): Promise<void> => request((id) => ({ type: 'device-update', id, deviceId: device.deviceId, ...change }));
   const changed = differing(device.custom).length;
-  const facts = [device.version === null ? null : `v${device.version}`, device.kind === 'pc' ? `${device.sessions} ${device.sessions === 1 ? 'Session' : 'Sessions'}` : null, `paired ${dayOf(device.addedAt)}`].filter((fact) => fact !== null);
+  const facts = [mine ? thisKind(device.kind) : kindName(device.kind), device.kind === 'pc' && !pending ? `${device.sessions.toLocaleString('en-US')} ${device.sessions === 1 ? 'Session' : 'Sessions'}` : null, device.online || device.lastSeen === null ? null : seenText(device.lastSeen, now).replace('Seen', 'seen')].filter((fact) => fact !== null);
+  const line = lineOf(device, linkOn, by);
+  const close = (): void => setShown(null);
+  const copies = !pending && device.kind === 'pc' && copy !== undefined && away === null;
   return (
-    <article aria-label={device.name} data-testid="device-card" data-device={device.deviceId} className={`pane flex flex-col gap-3 p-3.5 ${pending ? 'edge' : ''} ${!device.online && !pending ? 'opacity-90' : ''}`}>
-      <div className="flex items-start gap-3">
+    <article aria-label={device.name} data-testid="device-card" data-device={device.deviceId} data-pending={pending || undefined} className="device-card">
+      <div className="flex items-center gap-3">
         <IconPick icon={device.icon} color={device.color} kind={device.kind} seed={device.deviceId} size={44} title={`Pick the icon and the color of ${device.name}`} onIcon={(icon) => void update({ icon }).catch(() => {})} onColor={(color) => void update({ color }).catch(() => {})} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate text-[14px] font-semibold text-text">{device.name}</span>
-            <span className="flair">{kindName(device.kind)}</span>
-          </div>
-          <span className="text-[12px]">{pending ? <span className="text-acc2">Waits for your approval</span> : <OnlineMark online={device.online} lastSeen={device.lastSeen} now={now} />}</span>
-          <span className="truncate font-mono text-[11px] text-faint">{facts.join(' · ')}</span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {pending ? <span className="truncate text-md font-semibold text-text">{device.name}</span> : <OtherName name={device.name} onName={(name) => void update({ name }).catch(() => {})} />}
+          <span className="truncate text-sm text-muted" title={[device.version === null ? null : `Harness ${device.version}`, `Paired ${dayOf(device.addedAt)}`, `Device ID ${device.deviceId}`].filter((fact) => fact !== null).join('\n')}>
+            {facts.join(' · ')}
+          </span>
         </div>
+        <span className="flex-none text-sm">{pending ? <span className="text-acc2">Waits for you</span> : <OnlineMark online={device.online} lastSeen={device.lastSeen} now={now} />}</span>
       </div>
-      {pending && device.addedBy !== null && away === null && <p className="text-[12px] text-muted">Your Device {device.addedBy} paired it. It has no access until you approve it here.</p>}
-      {!pending && !device.online && linkOn && !(device.trustsThis && justLeft(device.lastSeen)) && <p className="text-[12px] text-faint">{!device.trustsThis ? distrustText(device.name) : device.kind === 'phone' ? 'The Harness app on it is not connected now. The app can be closed, the phone can be off, or the Tailscale app on it is not connected.' : 'It does not answer. It can be off. A VPN program on that PC can also block Tailscale.'}</p>}
-      {pending && away !== null && <LocalOnly device={away} />}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {pending && away !== null ? null : pending ? (
-          <BusyButton className="btn btn-primary h-[30px] px-3" busyText="Approving…" onClick={() => request((id) => ({ type: 'device-approve', id, deviceId: device.deviceId }))}>
+      {line !== null && away === null && <p className="text-sm text-muted">{line}</p>}
+      <div className="device-actions">
+        {pending && away !== null && <LocalOnly>Approve it on {away} itself.</LocalOnly>}
+        {pending && away === null && (
+          <BusyButton className="btn btn-primary h-7 px-3" busyText="Approving…" onClick={() => request((id) => ({ type: 'device-approve', id, deviceId: device.deviceId }))}>
             Approve
           </BusyButton>
-        ) : (
-          device.kind === 'pc' &&
-          opens && (
-            <button type="button" disabled={!device.online} title={device.online ? `Open the whole Harness of ${device.name} in a new Tab` : `${device.name} is offline`} onClick={() => send({ type: 'open-remote', device: device.deviceId, view: 'window' })} className="btn btn-secondary h-[30px] gap-1.5 px-3">
-              <DevicesGlyph className="size-3.5" />
-              Open
-            </button>
-          )
+        )}
+        {!pending && device.kind === 'pc' && opens && (
+          <button type="button" disabled={!device.online} title={device.online ? `Open the whole Harness of ${device.name} in a new Tab` : `${device.name} is offline`} onClick={() => send({ type: 'open-remote', device: device.deviceId, view: 'window' })} className="btn btn-secondary h-7 gap-1.5 px-3">
+            <DevicesGlyph className="size-3.5" />
+            Open
+          </button>
         )}
         {!pending && away === null && device.kind === 'phone' && onFiles !== undefined && (
-          <button type="button" title={`Open the storage of ${device.name}`} onClick={() => onFiles(device.deviceId)} className="btn btn-secondary h-[30px] gap-1.5 px-3">
+          <button type="button" title={`Open the storage of ${device.name}`} onClick={() => onFiles(device.deviceId)} className="btn btn-secondary h-7 gap-1.5 px-3">
             <Icon name="folder" className="size-3.5" />
             Files
           </button>
         )}
         {!pending && away === null && (
-          <button type="button" aria-expanded={sharesOpen} onClick={() => setSharesOpen((value) => !value)} className="btn btn-plain h-[30px] gap-1.5 border-line px-3">
-            Shares
-            <span className="font-mono text-[11px] text-faint">{changed === 0 ? 'default' : `${changed} changed`}</span>
-            <Icon name="down" className={`size-3 ${sharesOpen ? 'rotate-180' : ''}`} />
+          <button type="button" aria-haspopup="dialog" title={`What ${device.name} can do on this PC`} onClick={() => setShown('shares')} className="btn btn-secondary h-7 px-3">
+            {changed === 0 ? 'Sharing' : `Sharing, ${changed} changed`}
           </button>
         )}
-        {!pending && away === null && device.kind === 'pc' && copy !== undefined && <CopySettingsButton short device={device} copy={copy} />}
-        <span className="flex-1" />
-        <button type="button" onClick={() => setRemoving(true)} className="btn btn-plain h-[30px] px-2.5 text-faint hover:text-red">
-          Remove
-        </button>
+        {copies ? (
+          <button
+            type="button"
+            aria-label={`More for ${device.name}`}
+            title="More"
+            aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            onClick={(event) => {
+              const at = event.currentTarget.getBoundingClientRect();
+              setMenu({ x: at.left, y: at.bottom + 4 });
+            }}
+            className="btn btn-plain ml-auto h-7 w-7 px-0"
+          >
+            <Icon name="dots" />
+          </button>
+        ) : (
+          <button type="button" aria-haspopup="dialog" onClick={() => setShown('remove')} className="btn btn-plain ml-auto h-7 px-2 text-muted hover:text-red">
+            Remove…
+          </button>
+        )}
       </div>
-      {sharesOpen && !pending && away === null && (
-        <div className="border-t border-line pt-2.5">
-          <ShareSwitches global={shares} own={device.custom} kind={device.kind} name={device.name} onChange={(next) => update({ shares: next })} />
-        </div>
+      {menu !== null && (
+        <SessionMenu
+          label={`More for ${device.name}`}
+          title={device.name}
+          groups={[[{ id: 'copy', label: 'Copy settings from it…', ...(device.online ? {} : { off: `${device.name} is offline` }), run: () => (setShown('copy'), null) }], [{ id: 'remove', label: 'Remove…', danger: true, run: () => (setShown('remove'), null) }]]}
+          at={menu}
+          onClose={() => setMenu(null)}
+        />
       )}
-      {removing && <RemoveDialog device={device} onRemove={() => request((id) => ({ type: 'device-remove', id, deviceId: device.deviceId }))} onClose={() => setRemoving(false)} />}
+      {shown === 'shares' && <ShareDialog device={device} global={shares} onChange={(next) => update({ shares: next })} onClose={close} />}
+      {shown === 'copy' && copy !== undefined && <CopySettingsDialog device={device} copy={copy} onClose={close} />}
+      {shown === 'remove' && <RemoveDialog device={device} onRemove={() => request((id) => ({ type: 'device-remove', id, deviceId: device.deviceId }))} onClose={close} />}
     </article>
   );
 }
@@ -343,18 +419,22 @@ function Offer({ view, send, request, now }: { view: DevicesView; send: DeviceSe
   const linkOn = view.link.state === 'on';
   if (offer === null)
     return (
-      <div className="flex flex-col gap-3">
-        <p className="text-muted">Show a code here, and type it on the other Device. A code holds for 10 minutes and for one Device.</p>
-        <div className="flex flex-wrap gap-2">
-          <BusyButton className="btn btn-secondary gap-2" disabled={!linkOn} busyText="Making a code…" onClick={() => request((id) => ({ type: 'device-pair-offer', id, kind: 'pc' }))}>
-            <Icon name="plus" className="size-3.5" /> Code for a PC
+      <>
+        <ol className="device-steps">
+          <li>Install Tailscale on both Devices, and sign in with the same account.</li>
+          <li>Make a code here. It holds for 10 minutes and for one Device.</li>
+          <li>On another PC, open its Devices page and type the code next to {view.self.name}. With a phone, scan the picture that shows here.</li>
+        </ol>
+        <div className="flex flex-wrap items-center gap-2">
+          <BusyButton className="btn btn-secondary h-7 gap-2" disabled={!linkOn} busyText="Making a code…" onClick={() => request((id) => ({ type: 'device-pair-offer', id, kind: 'pc' }))}>
+            Code for a PC
           </BusyButton>
-          <BusyButton className="btn btn-secondary gap-2" disabled={!linkOn} busyText="Making a code…" onClick={() => request((id) => ({ type: 'device-pair-offer', id, kind: 'phone' }))}>
-            <Icon name="phone" className="size-3.5" /> Code for a phone
+          <BusyButton className="btn btn-secondary h-7 gap-2" disabled={!linkOn} busyText="Making a code…" onClick={() => request((id) => ({ type: 'device-pair-offer', id, kind: 'phone' }))}>
+            Code for a phone
           </BusyButton>
+          {!linkOn && view.link.state !== 'starting' && <span className="text-sm text-faint">Turn on the Device link first.</span>}
         </div>
-        {!linkOn && <p className="text-[12px] text-faint">Turn on the device link first.</p>}
-      </div>
+      </>
     );
   const left = Math.max(0, offer.expires - now);
   if (left === 0)
@@ -362,10 +442,10 @@ function Offer({ view, send, request, now }: { view: DevicesView; send: DeviceSe
       <div data-testid="pairing-offer" className="flex flex-col items-start gap-3">
         <p className="text-muted">The pairing code has expired.</p>
         <div className="flex flex-wrap gap-2">
-          <BusyButton className="btn btn-secondary" disabled={!linkOn} busyText="Making a code…" onClick={() => request((id) => ({ type: 'device-pair-offer', id, kind: offer.kind }))}>
+          <BusyButton className="btn btn-secondary h-7" disabled={!linkOn} busyText="Making a code…" onClick={() => request((id) => ({ type: 'device-pair-offer', id, kind: offer.kind }))}>
             Make a new code
           </BusyButton>
-          <button type="button" className="btn btn-plain" onClick={() => send({ type: 'device-pair-cancel' })}>
+          <button type="button" className="btn btn-plain h-7" onClick={() => send({ type: 'device-pair-cancel' })}>
             Close
           </button>
         </div>
@@ -375,56 +455,46 @@ function Offer({ view, send, request, now }: { view: DevicesView; send: DeviceSe
   return (
     <div data-testid="pairing-offer" className="flex flex-wrap items-start gap-5">
       {offer.kind === 'phone' && offer.phoneUrl !== null && <QrCode text={offer.phoneUrl} size={176} label="QR code for the phone" />}
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-        <span className={label}>{offer.kind === 'phone' ? 'Pairing code for a phone' : 'Pairing code for a PC'}</span>
-        <span data-testid="pairing-code" className="font-mono text-[25px] leading-none font-semibold tracking-[0.08em] whitespace-nowrap text-text select-text">
+      <div className="flex min-w-0 flex-[1_1_16rem] flex-col items-start gap-2.5">
+        <span data-testid="pairing-code" className="font-mono text-2xl leading-none font-semibold tracking-[0.08em] whitespace-nowrap text-text select-text">
           {offer.code}
         </span>
-        <span className="text-[12px] text-muted">
-          Holds for <span className="font-mono text-text">{time}</span>, for one Device.
+        <span className="text-sm text-muted">
+          The code holds for <span className="text-text tabular-nums">{time}</span> and for one {kindName(offer.kind)}.
         </span>
         {offer.kind === 'phone' ? (
-          <p className="text-[12px] text-muted">
-            Scan the QR code with the camera of the phone. The page that opens gives the app and pairs it with this code. Or open this address on the phone:{' '}
-            <span className="font-mono text-[11.5px] break-all text-text select-text">{offer.phoneUrl}</span>
+          <p className="text-sm text-muted">
+            Scan the picture with the camera of the phone. The page that opens installs the app and pairs it. Or open this address on the phone: <span className="font-mono break-words text-text select-text">{offer.phoneUrl}</span>
           </p>
         ) : (
-          <p className="text-[12px] text-muted">On the other PC, open Devices, find this PC under Join a Device, and type the code.</p>
+          <p className="text-sm text-muted">
+            On the other PC, open Devices, find {view.self.name} under “Join another PC”, and type the code.
+          </p>
         )}
-        <div>
-          <button type="button" className="btn btn-secondary h-[30px] px-3" onClick={() => send({ type: 'device-pair-cancel' })}>
-            Cancel the code
-          </button>
-        </div>
+        <button type="button" className="btn btn-secondary h-7 px-3" onClick={() => send({ type: 'device-pair-cancel' })}>
+          Cancel the code
+        </button>
       </div>
     </div>
   );
 }
 
-function JoinForm({ origin, request, linkOn, compact = false }: { origin: string | null; request: DeviceRequest; linkOn: boolean; compact?: boolean }) {
+function JoinForm({ origin, request }: { origin: string | null; request: DeviceRequest }) {
   const [address, setAddress] = useState('');
   const [code, setCode] = useState('');
   const [done, setDone] = useState(false);
   const target = origin ?? address.trim();
   const plain = pairingCode(code);
-  const ready = linkOn && target !== '' && plain !== null;
-  if (done) return <span className="text-[12px] text-green">Paired.</span>;
+  const ready = target !== '' && plain !== null;
+  if (done) return <span className="text-sm text-green">Paired.</span>;
   return (
-    <span className={`flex flex-wrap items-center gap-1.5 ${compact ? '' : 'w-full'}`}>
-      {origin === null && <input aria-label="Address of the other PC" placeholder="https://desk-pc.demo-net.ts.net:47811" spellCheck={false} value={address} onChange={(event) => setAddress(event.target.value)} className="chip min-w-0 flex-1 font-mono text-[11.5px]" />}
-      <input
-        aria-label="Pairing code"
-        placeholder="XXXX-XXXX-XXXX"
-        spellCheck={false}
-        maxLength={14}
-        value={code}
-        onChange={(event) => setCode(event.target.value.toUpperCase())}
-        className="chip w-[150px] font-mono tracking-[0.08em]"
-      />
-      <BusyButton className="btn btn-secondary h-7 px-3" disabled={!ready} busyText="Joining…" onClick={() => request((id) => ({ type: 'device-pair-join', id, origin: target, code: plain ?? '' })).then(() => setDone(true))}>
+    <form className="device-join" onSubmit={(event) => event.preventDefault()}>
+      {origin === null && <input aria-label="Address of the other PC" placeholder="https://desk-pc.demo-net.ts.net:47811" spellCheck={false} value={address} onChange={(event) => setAddress(event.target.value)} className="chip min-w-0 flex-[1_1_100%] font-mono" />}
+      <input aria-label="Pairing code" placeholder="Code of that PC" spellCheck={false} maxLength={14} value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} className="chip w-[150px] min-w-0 font-mono" />
+      <BusyButton type="submit" className="btn btn-secondary h-7 px-3" disabled={!ready} title={ready ? undefined : 'Type the code that the other PC shows'} busyText="Joining…" onClick={() => request((id) => ({ type: 'device-pair-join', id, origin: target, code: plain ?? '' })).then(() => setDone(true))}>
         Join
       </BusyButton>
-    </span>
+    </form>
   );
 }
 
@@ -432,40 +502,51 @@ const osName = (os: string): string => (os === '' ? 'Device' : /^ios$/i.test(os)
 
 const osIcon = (os: string): string => (/android|ios/i.test(os) ? 'phone' : /mac/i.test(os) ? 'laptop' : 'desktop');
 
-function Tailnet({ view, away, request, now }: { view: DevicesView; away: string | null; request: DeviceRequest; now: number }) {
-  const linkOn = view.link.state === 'on';
+type Peer = DevicesView['tailnet']['peers'][number];
+
+function Tailnet({ view, request, now }: { view: DevicesView; request: DeviceRequest; now: number }) {
+  if (view.link.state !== 'on') return <p className="text-muted">Your other PCs show here while the Device link is on.</p>;
   const paired = new Set(view.devices.filter((device) => device.state !== 'removed').map((device) => device.deviceId));
-  const peers = [...view.tailnet.peers].sort((a, b) => Number(b.harness) - Number(a.harness) || Number(b.online) - Number(a.online));
+  const others = view.tailnet.peers.filter((peer) => peer.deviceId === null || !paired.has(peer.deviceId)).sort((a, b) => Number(b.online) - Number(a.online));
+  const ready = others.filter((peer) => peer.harness && peer.origin !== null);
+  const rest = others.filter((peer) => !ready.includes(peer));
+  const row = (peer: Peer, form: ReactNode): ReactNode => (
+    <div key={peer.name} data-testid="tailnet-peer" className="device-line">
+      <DeviceIcon icon={osIcon(peer.os)} color={null} offline={!peer.online} size={18} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-text">{peer.name}</span>
+        <span className="flex gap-2 text-sm text-faint">
+          <span>{osName(peer.os)}</span>
+          <OnlineMark online={peer.online} lastSeen={peer.lastSeen} now={now} />
+        </span>
+      </span>
+      {form}
+    </div>
+  );
   return (
-    <div className="flex flex-col gap-2">
-      {peers.length === 0 && <p className="text-muted">{view.tailnet.running ? 'No other Device is in your tailnet yet.' : 'Start Tailscale to see the Devices of your tailnet.'}</p>}
-      {peers.map((peer) => {
-        const known = peer.deviceId !== null && paired.has(peer.deviceId);
-        return (
-          <div key={peer.name} data-testid="tailnet-peer" className="flex min-h-[38px] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[3px] border border-line px-2.5 py-1.5">
-            <DeviceIcon icon={osIcon(peer.os)} color={null} offline={!peer.online} size={16} />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-text">{peer.name}</span>
-              <span className="flex gap-2 text-[11.5px] text-faint">
-                <span>{osName(peer.os)}</span>
-                <OnlineMark online={peer.online} lastSeen={peer.lastSeen} now={now} />
-              </span>
-            </span>
-            {known ? <span className="flair">Paired</span> : peer.harness && peer.origin !== null ? away !== null ? <span className="text-[11.5px] text-faint">Harness</span> : <JoinForm origin={peer.origin} request={request} linkOn={linkOn} compact /> : <span className="text-[11.5px] text-faint">No Harness</span>}
-          </div>
-        );
-      })}
-      {away !== null ? (
-        <LocalOnly device={away} />
-      ) : (
-        <details className="group pt-1">
-          <summary className="cursor-default text-[12px] text-faint select-none hover:text-muted">Join by address</summary>
-          <div className="pt-2">
-            <JoinForm origin={null} request={request} linkOn={linkOn} />
-          </div>
+    <>
+      <p className="text-muted">{view.tailnet.running ? 'Make a code on the other PC. Then type it here, next to the name of that PC.' : 'Start Tailscale to see your other PCs here.'}</p>
+      {ready.length > 0 && <div className="flex flex-col">{ready.map((peer) => row(peer, <JoinForm origin={peer.origin} request={request} />))}</div>}
+      {view.tailnet.running && ready.length === 0 && <p className="text-sm text-faint">No other PC with a Harness is in your Tailscale network now. Start the Harness there, and turn on its Device link.</p>}
+      {rest.length > 0 && (
+        <details className="setting-more">
+          <summary>
+            <Icon name="right" className="size-3" />
+            {rest.length} more in your Tailscale network, with no Harness
+          </summary>
+          {rest.map((peer) => row(peer, null))}
         </details>
       )}
-    </div>
+      <details className="setting-more">
+        <summary>
+          <Icon name="right" className="size-3" />
+          Join by address
+        </summary>
+        <div className="pt-1.5">
+          <JoinForm origin={null} request={request} />
+        </div>
+      </details>
+    </>
   );
 }
 
@@ -479,11 +560,11 @@ export function DevicesPage({ state, shares, ownColor, send, request, onSettings
   }, [send, small]);
   if (view === null)
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
-        <h1 className="text-xl">Devices</h1>
-        <p className="flex items-center gap-2 text-muted">
-          <Spinner /> Reading the Devices…
-        </p>
+      <div className="devices-page">
+        <PageHead />
+        <div className="devices-body">
+          <Wait text="Reading the Devices…" />
+        </div>
       </div>
     );
   if (view.small === true) return <SmallDevices view={view} />;
@@ -491,45 +572,38 @@ export function DevicesPage({ state, shares, ownColor, send, request, onSettings
   const linkOn = view.link.state === 'on';
   const away = awayFrom(state);
   return (
-    <div data-testid="devices-page" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 p-6">
-        <div className="flex items-start gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h1 className="text-xl">Devices</h1>
-            <p className="text-muted">Your PCs and your phone as one private network. Each Device gives the others only what its shares allow.</p>
-          </div>
-          <button type="button" className="btn btn-plain h-[30px] border-line px-3" onClick={onSettings}>
-            <Icon name="gear" /> Shares
-          </button>
-          <button type="button" aria-label="Refresh" title="Read the state of Tailscale and of each Device again" className="btn btn-plain h-[30px] w-[30px] border-line px-0" onClick={() => send({ type: 'devices-refresh' })}>
-            <Icon name="repeat" />
-          </button>
-        </div>
-        <ThisDevice view={view} ownColor={ownColor} away={away} send={send} request={request} />
+    <div data-testid="devices-page" className="devices-page">
+      <PageHead>
+        <button type="button" aria-label="Device settings" title="Open the Devices section of the Settings" className="btn btn-plain h-7 w-7 px-0" onClick={onSettings}>
+          <Icon name="gear" />
+        </button>
+        <button type="button" aria-label="Refresh" title="Read the state of each Device again" className="btn btn-plain h-7 w-7 px-0" onClick={() => send({ type: 'devices-refresh' })}>
+          <Icon name="sync" />
+        </button>
+      </PageHead>
+      <div className="devices-body">
+        <p className="text-sm text-muted">Your PCs and your phone as one private network. Each Device gives the others only what you share.</p>
         <Faults faults={faultsOf(view)} />
-        <Section title="My Devices" count={shown.length}>
-          {shown.length === 0 ? (
-            <p className="text-muted">No Device is paired yet. Show a pairing code below, or join a PC of your tailnet.</p>
-          ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(330px,100%),1fr))] items-start gap-3">
-              {shown.map((device) => (
-                <DeviceCard key={device.deviceId} device={device} shares={shares} now={slow} linkOn={linkOn} away={away} opens={state.remote === null || (state.remote.via === null && state.remote.viewer !== device.deviceId)} send={send} request={request} copy={copy} onFiles={onFiles} />
-              ))}
-            </div>
-          )}
-        </Section>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-6">
-          <Section title="Add a Device">
-            <div className="pane p-4">
-              {away === null ? <Offer view={view} send={send} request={request} now={now} /> : <LocalOnly device={away} />}
-            </div>
-          </Section>
-          <Section title="Join a Device" aside={<span className="text-[11.5px] text-faint">Your tailnet</span>}>
-            <div className="pane p-3">
-              <Tailnet view={view} away={away} request={request} now={slow} />
-            </div>
-          </Section>
+        <div className="device-grid">
+          <ThisDevice view={view} ownColor={ownColor} away={away} send={send} request={request} />
+          {shown.map((device) => (
+            <DeviceCard key={device.deviceId} device={device} by={view.devices.find((item) => item.deviceId === device.addedBy)?.name} shares={shares} now={slow} linkOn={linkOn} away={away} mine={state.remote?.viewer === device.deviceId} opens={state.remote === null || (state.remote.via === null && state.remote.viewer !== device.deviceId)} send={send} request={request} copy={copy} onFiles={onFiles} />
+          ))}
         </div>
+        {away === null ? (
+          <div className="devices-add">
+            <Section title="Add a Device">
+              <Offer view={view} send={send} request={request} now={now} />
+            </Section>
+            <Section title="Join another PC">
+              <Tailnet view={view} request={request} now={slow} />
+            </Section>
+          </div>
+        ) : (
+          <Section title="Add a Device">
+            <LocalOnly>Open the Devices page on {away} itself. It makes the pairing codes.</LocalOnly>
+          </Section>
+        )}
       </div>
     </div>
   );

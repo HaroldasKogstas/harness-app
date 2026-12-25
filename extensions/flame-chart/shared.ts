@@ -1,6 +1,6 @@
 import { defineShared, z } from '@harness/extension-api';
 
-export const laneIds = ['wait', 'model', 'files', 'shell', 'web', 'other', 'agents'] as const;
+export const laneIds = ['wait', 'model', 'files', 'shell', 'web', 'other', 'you', 'agents'] as const;
 
 const Lane = z.enum(laneIds);
 

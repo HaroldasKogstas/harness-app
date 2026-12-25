@@ -8,6 +8,8 @@ import type { GitServer } from '../../server.ts';
 import { createBranch } from './branch.ts';
 import { nameClash, nameWarning, refNameProblem } from '../../ref-names.ts';
 import { createTag } from './tag.ts';
+import { createRestore } from './restore.ts';
+import { createStash } from './stash.ts';
 import { folderCompletion } from '../../ui/branch/state.ts';
 
 type FixtureRepo = { root: string; path: string; env: Record<string, string>; git(...args: string[]): string; dispose(): void };
@@ -75,7 +77,7 @@ function serverFor(fixture: FixtureRepo) {
       const file = path.join(fixture.root, 'input.txt');
       if (step.input !== undefined) fs.writeFileSync(file, step.input);
       const result = exec(
-        step.args.map((arg) => (arg === '{input}' ? file : arg)),
+        step.args.map((arg) => (arg === '{input}' ? file : arg.replace(/^\{stash:(\w+)\}$/, (_all, sha: string) => `stash@{${fixture.git('stash', 'list', '--format=%H').split('\n').indexOf(sha)}}`))),
         step.args.includes('{input}') ? undefined : step.input,
       );
       output += result.stdout + result.stderr;
@@ -87,7 +89,7 @@ function serverFor(fixture: FixtureRepo) {
     return { operation: { id: 'op', folder: fixture.path, kind: start.kind, title: start.title, command: '', state, waitsFor: null, failure: null, startedAt: 0, endedAt: 1, code: state === 'done' ? 0 : 1, progress: null, output, automatic: false, survives: false } };
   };
   const git = { api: { core: { repos: { read } }, settings: { get: () => undefined } }, repos: { pathOf: () => fixture.path }, queue: { runOperation } } as unknown as GitServer;
-  return { branch: createBranch(git).actions, tag: createTag(git).actions, git: fixture.git };
+  return { branch: createBranch(git).actions, tag: createTag(git).actions, stash: createStash(git).actions, restore: createRestore(git).actions, git: fixture.git };
 }
 
 const repo = 'fixture';
@@ -109,11 +111,53 @@ test('a delete of a branch that is not merged names the commits that only it has
   ]);
   expect((await branch.branchDeletePlan({ repo, names: ['topic', 'origin/topic'] })).rows[0]?.only).toBe(2);
 
-  const done = await branch.branchDelete({ repo, names: ['solo', 'merged', 'topic'], remotes: true, force: true });
+  const done = await branch.branchDelete({ repo, names: ['solo', 'merged', 'topic'], remotes: true, force: true, seen: plan.seen });
   expect(done.operation.state).toBe('done');
   expect(git('branch', '--format=%(refname:short)').trim()).toBe('main');
   expect(git('ls-remote', 'origin', 'refs/heads/topic').trim()).toBe('');
   expect(git('ls-remote', 'origin', 'refs/heads/main').trim()).not.toBe('');
+});
+
+test('Undo brings a deleted branch back with its upstream and its remote branch, a tag with its message, and stashes in their order', async () => {
+  const fixture = makeRepo({ branches: ['topic'], tags: [{ name: 'v1', message: 'First release' }], remote: true });
+  const { branch, tag, stash, restore, git } = serverFor(fixture);
+  for (const text of ['one', 'two', 'three']) {
+    fs.writeFileSync(path.join(fixture.path, 'README.md'), `${text}\n`);
+    git('stash', 'push', '-q', '-m', text);
+  }
+  const state = () => [git('for-each-ref', '--format=%(refname) %(objectname) %(upstream)'), git('ls-remote', 'origin'), git('stash', 'list')];
+  const before = state();
+  const { seen } = await branch.branchDeletePlan({ repo, names: ['topic'] });
+  const [, , newest] = git('stash', 'list', '--format=%H').trim().split('\n').reverse();
+  const middle = git('rev-parse', 'stash@{1}').trim();
+  const answers = [
+    await stash.stashDrop({ repo, shas: [middle, newest ?? ''] }),
+    await branch.branchDelete({ repo, names: ['topic'], remotes: true, force: true, seen }),
+    await tag.tagDelete({ repo, names: ['v1'], remote: 'origin' }),
+  ];
+  expect(answers.map((answer) => answer.operation.state)).toEqual(['done', 'done', 'done']);
+  expect(git('ls-remote', 'origin')).not.toMatch(/topic|v1/);
+  for (const { deleted } of answers) expect((await restore.restoreDeleted({ repo, deleted })).operation.state).toBe('done');
+  expect(state()).toEqual(before);
+});
+
+test('a delete of a remote branch stops when somebody pushed to it after the last fetch, and it works when the remote branch is gone already', async () => {
+  const fixture = makeRepo({ branches: ['topic'], remote: true });
+  const { branch, git } = serverFor(fixture);
+  const { seen } = await branch.branchDeletePlan({ repo, names: ['topic'] });
+  const remote = path.join(fixture.root, 'remote.git');
+  execFileSync('git', ['update-ref', 'refs/heads/topic', git('commit-tree', 'main^{tree}', '-m', 'Pushed by someone else', '-p', 'topic').trim()], { cwd: fixture.path, env: { ...fixture.env, GIT_DIR: remote, GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(fixture.path, '.git', 'objects') }, windowsHide: true });
+  await expect(branch.branchDelete({ repo, names: ['topic'], remotes: true, force: true, seen })).rejects.toThrow('origin/topic has commits that you have not seen');
+  expect(git('branch', '--list', 'topic').trim()).toBe('topic');
+
+  execFileSync('git', ['update-ref', '-d', 'refs/heads/topic'], { cwd: remote, env: fixture.env, windowsHide: true });
+  expect((await branch.branchDelete({ repo, names: ['topic'], remotes: true, force: true, seen })).operation.state).toBe('done');
+  expect(git('branch', '-a', '--list', '*topic*').trim()).toBe('');
+
+  git('branch', 'moved');
+  const plan = await branch.branchDeletePlan({ repo, names: ['moved'] });
+  git('branch', '-f', 'moved', git('commit-tree', 'main^{tree}', '-m', 'Made by another program', '-p', 'main').trim());
+  await expect(branch.branchDelete({ repo, names: ['moved'], remotes: false, force: true, seen: plan.seen })).rejects.toThrow('moved has other commits now');
 });
 
 test('a checkout that discards keeps the untracked files, and a checkout with stash and reapply brings the changes back', async () => {
@@ -133,6 +177,25 @@ test('a checkout that discards keeps the untracked files, and a checkout with st
   expect(git('branch', '--show-current').trim()).toBe('main');
   expect(fs.readFileSync(path.join(fixture.path, 'README.md'), 'utf8')).not.toContain('Local change');
   expect(fs.existsSync(path.join(fixture.path, 'new.txt'))).toBe(true);
+});
+
+test('a checkout that resets the local branch to its remote branch keeps the local changes, and git refuses when they are in the way', async () => {
+  const fixture = makeRepo({ branches: ['feature'], remote: true });
+  const { branch, git } = serverFor(fixture);
+  git('checkout', '-q', 'feature');
+  git('commit', '-q', '--allow-empty', '-m', 'Only here');
+  git('checkout', '-q', 'main');
+  const readme = path.join(fixture.path, 'README.md');
+  fs.appendFileSync(readme, 'Local change\n');
+  const reset = { repo, ref: 'refs/remotes/origin/feature', changes: 'keep' as const, track: 'feature', detach: false, sync: 'reset' as const, submodules: false };
+  expect((await branch.checkout(reset)).operation.state).toBe('done');
+  expect(git('rev-parse', 'feature')).toBe(git('rev-parse', 'origin/feature'));
+  expect(fs.readFileSync(readme, 'utf8')).toContain('Local change');
+
+  git('commit', '-q', '-am', 'Committed here');
+  fs.appendFileSync(readme, 'Second change\n');
+  expect((await branch.checkout(reset)).operation.state).toBe('failed');
+  expect(fs.readFileSync(readme, 'utf8')).toContain('Second change');
 });
 
 test('a delete of a tag on the remote too removes the tag here and on the remote, and keeps the other tags', async () => {

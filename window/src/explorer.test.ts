@@ -68,6 +68,19 @@ test('a second click on Show in Explorer while the window opens starts no second
   }
 });
 
+test('when Windows does not start the helper, for example because Windows Security blocks it, Show in Explorer opens the plain Explorer', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-explorer-'));
+  const helper = path.join(folder, 'blocked.exe');
+  const events: string[] = [];
+  fs.writeFileSync(helper, 'no program');
+  try {
+    showInExplorer({ request: { mode: 'folder', path: folder }, helper, explorer: process.execPath, front: false, place: () => null, log: (event) => void events.push(event) });
+    expect(events).toEqual(['explorer-failed']);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('a file copy in a test writes one line to the dev clipboard file and never starts the helper, and a missing or remote path gives a notice', async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-copy-file-'));
   const file = path.join(folder, 'a b.txt');

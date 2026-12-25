@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import type { DeviceView } from '@harness/protocol/devices';
+import { stamp } from '@harness/protocol/when';
 import { isRunning, nameOf, parentOf, type PhoneEntry, type PhoneFilesAction, type PhoneFilesAnswer, type PhoneFilesPageState, type PhoneStorage, type PhoneTransfer } from '@harness/protocol/phone-files';
 import { bridge } from '../../bridge.ts';
 import { Checkbox } from '../../controls.tsx';
@@ -20,7 +21,9 @@ type Shown = { path: string | null; answer: PhoneFilesAnswer };
 
 type Asked = { kind: 'folder' } | { kind: 'rename'; name: string } | { kind: 'delete'; entries: PhoneEntry[] };
 
-const timeText = (time: number | null): string => (time === null || time <= 0 ? '' : new Date(time).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
+const timeText = (time: number | null): string => (time === null || time <= 0 ? '' : stamp(time));
+
+const stemLength = (name: string): number => (name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length);
 
 const plural = (count: number, one: string, more: string): string => `${count} ${count === 1 ? one : more}`;
 
@@ -40,6 +43,7 @@ function NameDialog({ title, first, button, busyText, onName, onClose }: { title
   return (
     <Dialog
       title={title}
+      small
       onClose={onClose}
       footer={
         <>
@@ -59,7 +63,7 @@ function NameDialog({ title, first, button, busyText, onName, onClose }: { title
         }}
         className="flex flex-col gap-2"
       >
-        <input aria-label="Name" value={name} maxLength={255} autoFocus spellCheck={false} readOnly={busy} onChange={(event) => setName(event.target.value)} className="field w-full" />
+        <input aria-label="Name" value={name} maxLength={255} autoFocus spellCheck={false} readOnly={busy} onFocus={(event) => event.target.setSelectionRange(0, stemLength(first))} onChange={(event) => setName(event.target.value)} className="field w-full" />
         {problem !== null && (
           <p role="alert" className="text-red">
             {problem}
@@ -77,6 +81,7 @@ function DeleteDialog({ entries, phone, onDelete, onClose }: { entries: readonly
   return (
     <Dialog
       title={`Delete ${what} on ${phone}?`}
+      small
       onClose={onClose}
       footer={
         <>
@@ -89,7 +94,7 @@ function DeleteDialog({ entries, phone, onDelete, onClose }: { entries: readonly
         </>
       }
     >
-      <p className="max-h-32 overflow-y-auto font-mono text-[12px] break-all text-text">{entries.slice(0, 20).map((entry) => entry.name).join(', ')}{entries.length > 20 ? `, and ${entries.length - 20} more` : ''}</p>
+      <p className="max-h-32 overflow-y-auto font-mono text-sm break-all text-text">{entries.slice(0, 20).map((entry) => entry.name).join(', ')}{entries.length > 20 ? `, and ${entries.length - 20} more` : ''}</p>
       {folders > 0 && <p className="text-red">{folders === 1 ? 'The folder goes with all its contents.' : 'Each folder goes with all its contents.'}</p>}
       <p className="text-muted">The phone has no Recycle Bin for this. You cannot undo it.</p>
     </Dialog>
@@ -108,8 +113,8 @@ function TransferRow({ transfer, place, onEnd }: { transfer: PhoneTransfer; plac
         <span className="min-w-0 flex-1 truncate text-text" title={`${transfer.label} to ${transfer.place}`}>
           {transfer.label} <span className="text-faint">to {place}</span>
         </span>
-        <span className={`flex-none font-mono text-[11px] ${transfer.state === 'failed' ? 'text-red' : transfer.state === 'done' ? 'text-green' : 'text-muted'}`}>{transferText(transfer)}</span>
-        <button type="button" className="btn btn-plain h-6 flex-none border-line px-2 text-[12px]" onClick={onEnd}>
+        <span className={`flex-none text-sm tabular-nums ${transfer.state === 'failed' ? 'text-red' : transfer.state === 'done' ? 'text-green' : 'text-muted'}`}>{transferText(transfer)}</span>
+        <button type="button" className="btn btn-secondary h-6 flex-none px-2 text-sm" onClick={onEnd}>
           {running ? 'Cancel' : 'Clear'}
         </button>
       </div>
@@ -119,14 +124,14 @@ function TransferRow({ transfer, place, onEnd }: { transfer: PhoneTransfer; plac
         </span>
       )}
       {transfer.error !== null && (
-        <p role="alert" className="text-[12px] text-red">
+        <p role="alert" className="text-sm text-red">
           {transfer.error}
         </p>
       )}
       {transfer.failed.length > 0 && (
-        <details className="text-[12px] text-muted">
+        <details className="text-sm text-muted">
           <summary className="cursor-default">What was not copied</summary>
-          <ul className="pt-1 font-mono text-[11px]">
+          <ul className="pt-1 font-mono text-xs">
             {transfer.failed.map((line, index) => (
               <li key={index} className="break-all">
                 {line}
@@ -292,9 +297,12 @@ export function PhoneFilesPage({ device, path, files, onOpen, onReplace }: { dev
         <div className="flex items-center gap-3">
           <DeviceIcon icon={device.icon} color={device.color} kind={device.kind} seed={deviceId} size={28} tile />
           <h1 className="min-w-0 truncate text-xl">Files of {phone}</h1>
-          {folderFacts !== null && <span className="font-mono text-[11px] text-faint">{formatSize(folderFacts.free)} free</span>}
+          {folderFacts !== null && <span className="flex-none text-sm text-muted">{formatSize(folderFacts.free)} free</span>}
+          <button type="button" aria-label="Refresh" title="Read this folder again" className="btn btn-plain ml-auto h-7 w-7 flex-none px-0" disabled={loading} onClick={() => void load()}>
+            <Icon name="sync" />
+          </button>
         </div>
-        <nav aria-label="Folder on the phone" className="flex min-w-0 flex-wrap items-center gap-1 text-[13px]">
+        <nav aria-label="Folder on the phone" className="flex min-w-0 flex-wrap items-center gap-1 text-base">
           {crumbs.map((crumb, index) => (
             <span key={crumb.path ?? ''} className="flex min-w-0 items-center gap-1">
               {index > 0 && <Icon name="right" className="size-3 flex-none text-faint" />}
@@ -311,27 +319,23 @@ export function PhoneFilesPage({ device, path, files, onOpen, onReplace }: { dev
           ))}
         </nav>
         <div className="flex flex-wrap items-center gap-1.5">
-          <BusyButton className="btn btn-secondary gap-1.5" title={noShell} disabled={!ready || chosen.length === 0 || shell === undefined} onClick={() => copy()}>
+          <BusyButton className="btn btn-secondary h-7 gap-1.5 px-3" title={noShell} disabled={!ready || chosen.length === 0 || shell === undefined} onClick={() => copy()}>
             <Icon name="update" className="size-3.5" /> Copy to this PC…
           </BusyButton>
-          <BusyButton className="btn btn-secondary gap-1.5" title={noShell} disabled={!ready || shell === undefined} onClick={() => (shell === undefined ? undefined : shell.pickFiles().then((list) => send(list)))}>
+          <BusyButton className="btn btn-secondary h-7 gap-1.5 px-3" title={noShell} disabled={!ready || shell === undefined} onClick={() => (shell === undefined ? undefined : shell.pickFiles().then((list) => send(list)))}>
             <Icon name="update" className="size-3.5 rotate-180" /> Send files…
           </BusyButton>
-          <button type="button" className="btn btn-plain gap-1.5 border-line" disabled={!ready} onClick={() => setAsked({ kind: 'folder' })}>
+          <button type="button" className="btn btn-plain h-7 gap-1.5 px-2" disabled={!ready} onClick={() => setAsked({ kind: 'folder' })}>
             <Icon name="plus" className="size-3.5" /> New folder
           </button>
-          <button type="button" className="btn btn-plain border-line" disabled={!ready || chosen.length !== 1} onClick={() => chosen[0] !== undefined && setAsked({ kind: 'rename', name: chosen[0].name })}>
+          <button type="button" className="btn btn-plain h-7 px-2" disabled={!ready || chosen.length !== 1} onClick={() => chosen[0] !== undefined && setAsked({ kind: 'rename', name: chosen[0].name })}>
             Rename
           </button>
-          <button type="button" className="btn btn-plain border-line hover:text-red" disabled={!ready || chosen.length === 0} onClick={() => setAsked({ kind: 'delete', entries: chosen })}>
+          <button type="button" className="btn btn-plain h-7 px-2 hover:text-red" disabled={!ready || chosen.length === 0} onClick={() => setAsked({ kind: 'delete', entries: chosen })}>
             Delete
           </button>
-          <button type="button" aria-label="Refresh" title="Read this folder again" className="btn btn-plain w-[34px] border-line px-0" disabled={loading} onClick={() => void load()}>
-            <Icon name="repeat" />
-          </button>
-          <span className="flex-1" />
           {ready && (
-            <span data-testid="phone-count" className="font-mono text-[11px] text-faint">
+            <span data-testid="phone-count" className="ml-auto text-sm text-muted">
               {chosen.length > 0 ? `${plural(chosen.length, 'item', 'items')} picked, ${formatSize(chosen.reduce((sum, entry) => sum + entry.size, 0))}` : plural(entries.length, 'item', 'items')}
             </span>
           )}
@@ -368,7 +372,7 @@ export function PhoneFilesPage({ device, path, files, onOpen, onReplace }: { dev
               <button key={storage.path} type="button" className="pane flex items-center gap-3 px-4 py-3 text-left hover-lift" onClick={() => onOpen(storage.path)}>
                 <Icon name="folder" className="size-4 text-acc2" />
                 <span className="min-w-0 flex-1 truncate text-text">{storage.name}</span>
-                <span className="font-mono text-[11px] text-faint">
+                <span className="flex-none text-sm text-muted">
                   {formatSize(storage.free)} free of {formatSize(storage.total)}
                 </span>
               </button>
@@ -376,8 +380,8 @@ export function PhoneFilesPage({ device, path, files, onOpen, onReplace }: { dev
           </div>
         )}
         {folderFacts !== null && (
-          <table className="w-full table-fixed text-[13px]">
-            <thead className="text-left font-mono text-[11px] text-faint">
+          <table className="w-full table-fixed text-base">
+            <thead className="text-left text-sm text-muted">
               <tr>
                 <th className="w-[32px] px-2">
                   <Checkbox label="Pick all" checked={entries.length > 0 && chosen.length === entries.length} disabled={entries.length === 0} onChange={(on) => setPicked(on ? new Set(entries.map((entry) => entry.name)) : new Set())} />
@@ -385,10 +389,10 @@ export function PhoneFilesPage({ device, path, files, onOpen, onReplace }: { dev
                 <SortHeader list={filesSortList} column="name" className="px-2 py-1 font-normal">
                   Name
                 </SortHeader>
-                <SortHeader list={filesSortList} column="size" first="desc" className="w-[110px] px-2 py-1 font-normal">
+                <SortHeader list={filesSortList} column="size" first="desc" className="w-[110px] px-2 py-1 text-right font-normal">
                   Size
                 </SortHeader>
-                <SortHeader list={filesSortList} column="modified" first="desc" className="w-[190px] px-2 py-1 font-normal">
+                <SortHeader list={filesSortList} column="modified" first="desc" className="w-[190px] px-2 py-1 text-right font-normal">
                   Modified
                 </SortHeader>
               </tr>
@@ -438,8 +442,8 @@ export function PhoneFilesPage({ device, path, files, onOpen, onReplace }: { dev
                       )}
                     </span>
                   </td>
-                  <td className="px-2 font-mono text-[11px] text-muted">{entry.folder ? '' : formatSize(entry.size)}</td>
-                  <td className="px-2 font-mono text-[11px] text-muted">{timeText(entry.modified)}</td>
+                  <td className="px-2 text-right text-muted tabular-nums">{entry.folder ? '' : formatSize(entry.size)}</td>
+                  <td className="truncate px-2 text-right text-muted tabular-nums">{timeText(entry.modified)}</td>
                 </tr>
               ))}
             </tbody>
@@ -450,7 +454,7 @@ export function PhoneFilesPage({ device, path, files, onOpen, onReplace }: { dev
         {folderFacts?.more === true && <p className="px-2 py-2 text-acc2">This folder has too many files. The list shows only a part of them.</p>}
       </div>
       {here.length > 0 && (
-        <section aria-label="Transfers" className="max-h-[38%] flex-none overflow-y-auto border-t border-line2 bg-raised text-[12.5px]">
+        <section aria-label="Transfers" className="max-h-[38%] flex-none overflow-y-auto border-t border-line2 bg-raised text-base">
           {here.map((transfer) => (
             <TransferRow key={transfer.id} transfer={transfer} place={transfer.way === 'to-pc' ? transfer.place : (crumbsOf(phone, storages, transfer.place).at(-1)?.name ?? '')} onEnd={() => files.end(transfer.id)} />
           ))}

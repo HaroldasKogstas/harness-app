@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap, type KeyRow } from '@harness/protocol/keys';
 import { Dialog } from './Dialog.tsx';
 import { KeyMap } from './keys.tsx';
-import { SessionInfo, SessionMenu } from './SessionMenu.tsx';
+import { SessionInfo, SessionMenu, wordsText } from './SessionMenu.tsx';
 
 afterEach(cleanup);
 
@@ -51,6 +51,42 @@ test('the menu.close row of the key map closes the Session menu, and a click out
   expect(onClose).toHaveBeenCalledTimes(1);
   fireEvent.mouseDown(screen.getByRole('button', { name: 'Outside' }));
   expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+test('the second click of the double-click that opened a menu runs no entry, also when the menu lies on its button', () => {
+  const run = vi.fn(() => null);
+  render(<SessionMenu groups={[[{ id: 'undo', label: 'Undo Last Commit', run }]]} at={{ x: 0, y: 0 }} onClose={() => {}} />);
+  const item = screen.getByRole('menuitem', { name: 'Undo Last Commit' });
+  fireEvent.click(item, { detail: 2 });
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.click(item, { detail: 1 });
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+test('the second click of a double-click on a menu item does nothing: before, it went to the row under the menu', () => {
+  const under = vi.fn();
+  const run = vi.fn(() => null);
+  const Parts = () => {
+    const [shown, setShown] = useState(true);
+    return (
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <button type="button" onMouseDown={() => under('down')} onClick={() => under('click')}>
+          Row
+        </button>
+        {shown && <SessionMenu groups={[[{ id: 'pin', label: 'Pin', run }]]} at={{ x: 0, y: 0 }} onClose={() => setShown(false)} />}
+      </KeyMap>
+    );
+  };
+  render(<Parts />);
+  const row = screen.getByRole('button', { name: 'Row' });
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Pin' }), { detail: 1 });
+  expect([run.mock.calls.length, screen.queryByRole('menu')]).toEqual([1, null]);
+  fireEvent.mouseDown(row, { detail: 2 });
+  fireEvent.click(row, { detail: 2 });
+  expect(under).not.toHaveBeenCalled();
+  fireEvent.mouseDown(row, { detail: 1 });
+  fireEvent.click(row, { detail: 1 });
+  expect(under.mock.calls).toEqual([['down'], ['click']]);
 });
 
 const items = [[{ id: 'open', label: 'Open in new Tab', run: () => null }, { id: 'off', label: 'Rename', off: 'Not here', run: () => null }, { id: 'fork', label: 'Fork', run: () => null }, { id: 'copy-id', label: 'Copy ID', run: () => null }]];
@@ -137,7 +173,7 @@ test('an item whose action takes time shows the spinner until its result, and th
   fireEvent.click(screen.getByRole('menuitem', { name: 'Show in Explorer' }));
   const item = screen.getByRole('menuitem', { name: 'Show in Explorer' });
   expect(item.getAttribute('aria-busy')).toBe('true');
-  expect(item.querySelector('[data-testid="spinner"]')).not.toBeNull();
+  await vi.waitFor(() => expect(item.querySelector('[data-testid="spinner"]')).not.toBeNull());
   fireEvent.click(screen.getByRole('menuitem', { name: 'Copy ID' }));
   expect(other).not.toHaveBeenCalled();
   await act(async () => finish(null));
@@ -153,6 +189,10 @@ test('Info shows a wait for the words and the size while they load', async () =>
   );
   expect(await screen.findByText('Counting the words…')).toBeTruthy();
   expect(await screen.findByText('Reading the size…')).toBeTruthy();
+});
+
+test('Info writes one word and one character with no s', () => {
+  expect(wordsText({ you: { words: 1, chars: 1 }, claude: { words: 2, chars: 9 } }).replaceAll('\u00a0', ' ')).toBe('You: 1 word, 1 character\nClaude: 2 words, 9 characters\nTotal: 3 words, 10 characters');
 });
 
 test('an entry that asks a question hides the menu, so that the menu does not cover the question', async () => {
@@ -173,4 +213,24 @@ test('an entry that asks a question hides the menu, so that the menu does not co
   expect(screen.queryByRole('menu')).toBeNull();
   await act(async () => answer());
   expect(onClose).toHaveBeenCalled();
+});
+
+test('the entries of an open menu stay in their places once the pointer is over it, also when the Session changes', () => {
+  const read = vi.fn(() => null);
+  const unread = vi.fn(() => null);
+  const at = { x: 0, y: 0 };
+  const before = [[{ id: 'mark', label: 'Mark as read', run: read }], [{ id: 'mute', label: 'Mute', checked: false, run: () => null }]];
+  const after = [[{ id: 'mark', label: 'Mark as unread', run: unread }, { id: 'stop', label: 'Stop the Turn', run: () => null }], [{ id: 'mute', label: 'Mute', checked: true, run: () => null }]];
+  const tree = (groups: typeof before) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <SessionMenu groups={groups} at={at} onClose={() => {}} />
+    </KeyMap>
+  );
+  const { rerender } = render(tree(before));
+  fireEvent.mouseMove(screen.getByRole('menu'));
+  rerender(tree(after));
+  expect(screen.queryByText('Stop the Turn')).toBeNull();
+  expect(screen.getByRole('menuitemcheckbox', { name: /Mute/ }).getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(screen.getByText('Mark as read'));
+  expect([read.mock.calls.length, unread.mock.calls.length]).toEqual([1, 0]);
 });

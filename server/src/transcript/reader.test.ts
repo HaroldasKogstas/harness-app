@@ -671,6 +671,30 @@ test('a model from before an append stays as it was after the append and the nex
   expect(before).toStrictEqual(snapshot);
 });
 
+test('a Session with large Subagent files gives its main part first, also to a reader that comes while they load', async () => {
+  const file = path.join(projectDir, `${sessionId}.jsonl`);
+  fs.writeFileSync(file, newRoot(sessionId));
+  const folder = path.join(projectDir, sessionId, 'subagents');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'agent-a1.jsonl'), newRoot(sessionId));
+  const cache = createSessionCache({ bytes: 1024 * 1024, idleMs: 60_000, loads: 2, mainFirst: 0 });
+  const told: string[] = [];
+  let late: Promise<SessionModel> | undefined;
+
+  const model = await cache.read(file, {
+    onMain: (main) => {
+      told.push(`${main.lines.length} lines, ${main.subagents.length} Subagents`);
+      late = cache.read(file, { onMain: (again) => told.push(again === main ? 'the same' : 'another') });
+    },
+  });
+  await cache.read(file, { onMain: () => told.push('again') });
+
+  expect(told).toEqual(['2 lines, 0 Subagents', 'the same']);
+  expect(model.subagents).toHaveLength(1);
+  expect(await late).toBe(model);
+  expect(model).toStrictEqual(buildSession(file));
+});
+
 test('a line that is still being written joins the model once it is whole', async () => {
   const file = path.join(projectDir, `${sessionId}.jsonl`);
   const text = newRoot(sessionId);

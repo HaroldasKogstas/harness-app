@@ -81,7 +81,7 @@ function Bars({ label, columns, color, labelEvery = 1 }: { label: string; column
           </div>
         ))}
       </div>
-      <div className="grid text-[11px] text-faint" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))` }}>
+      <div className="grid text-xs text-faint" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))` }}>
         {columns.map((column, index) => (
           <span key={column.key} className="overflow-visible text-center whitespace-nowrap">
             {index % labelEvery === 0 ? column.label : ''}
@@ -91,7 +91,7 @@ function Bars({ label, columns, color, labelEvery = 1 }: { label: string; column
       {hovered === undefined || hover === null ? null : (
         <div
           role="tooltip"
-          className="pointer-events-none absolute top-0 z-20 rounded-[3px] border border-line2 bg-raised px-2 py-1 text-xs whitespace-nowrap shadow-(--shadow-float)"
+          className="pointer-events-none absolute top-0 z-20 rounded-[3px] border border-line2 bg-raised px-2 py-1 text-sm leading-4 whitespace-nowrap shadow-(--shadow-float)"
           style={{ left: `${((hover + 0.5) / columns.length) * 100}%`, transform: `translateX(${(hover + 0.5) / columns.length > 0.7 ? '-100%' : (hover + 0.5) / columns.length < 0.3 ? '0' : '-50%'})` }}
         >
           {hovered.tip}
@@ -111,35 +111,36 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Authors({ api, result }: { api: GitUi; result: Result }) {
+  const phone = api.usePhone();
   const sort = api.useListSort(authorsList);
   const rows = sortRows(result.authors, sort, { name: (row) => row.name.toLowerCase(), commits: (row) => row.commits });
   const most = Math.max(1, ...result.authors.map((row) => row.commits));
   if (rows.length === 0) return <p className="text-faint">No commits</p>;
   return (
     <div className="max-h-64 overflow-y-auto">
-      <table aria-label="Commits by author" className="w-full text-left">
+      <table aria-label="Commits by author" className="w-full table-fixed text-left">
         <thead className="text-muted">
-          <tr>
+          <tr className="align-baseline">
             <api.SortHeader list={authorsList} column="name" first="asc" className="pr-3 font-normal">
               Author
             </api.SortHeader>
-            <api.SortHeader list={authorsList} column="commits" className="pr-3 font-normal">
+            <api.SortHeader list={authorsList} column="commits" className={`pr-4 text-right font-normal ${phone ? 'w-28' : 'w-24'}`}>
               Commits
             </api.SortHeader>
-            <th className="w-2/5 font-normal">Share</th>
+            <th className={`font-normal ${phone ? 'w-1/4' : 'w-2/5'}`}>Share</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={`${row.email}\n${row.name}`}>
-              <td className="truncate pr-3" title={row.email}>
+              <td className={`pr-3 ${phone ? '[overflow-wrap:anywhere]' : 'truncate'}`} title={row.email}>
                 {row.name}
-                <span className="text-faint"> {row.email}</span>
+                {!phone && <span className="text-faint"> {row.email}</span>}
               </td>
-              <td className="pr-3 tabular-nums">{row.commits.toLocaleString('en-US')}</td>
+              <td className="pr-4 text-right tabular-nums">{row.commits.toLocaleString('en-US')}</td>
               <td>
                 <div className="flex items-center gap-2">
-                  <div className="h-2 rounded-sm" style={{ width: `${(row.commits / most) * 80}%`, backgroundColor: 'var(--chart-1)' }} />
+                  <div className="h-2 rounded-sm" style={{ width: `${(row.commits / most) * (phone ? 50 : 80)}%`, backgroundColor: 'var(--chart-1)' }} />
                   <span className="text-faint tabular-nums">{Math.round((row.commits / Math.max(1, result.total)) * 100)}%</span>
                 </div>
               </td>
@@ -184,7 +185,7 @@ function FileMap({ files }: { files: Result['files'] }) {
           <div
             key={cell.item.path}
             title={`${cell.item.path}: ${counted(cell.item.changes, 'change')}`}
-            className="absolute overflow-hidden border border-well px-1 text-[11px] leading-tight text-text"
+            className="absolute overflow-hidden border border-well px-1 text-xs leading-tight text-text"
             style={{ left: `${(cell.x / mapBox.width) * 100}%`, top: `${(cell.y / mapBox.height) * 100}%`, width: `${(cell.width / mapBox.width) * 100}%`, height: `${(cell.height / mapBox.height) * 100}%`, backgroundColor: colorOf(cell.item.path), opacity: 0.85 }}
           >
             {big ? (
@@ -201,6 +202,7 @@ function FileMap({ files }: { files: Result['files'] }) {
 }
 
 export function StatsDialog({ api, repo, name, onClose }: { api: GitUi; repo: string; name: string; onClose(): void }) {
+  const phone = api.usePhone();
   const [range, setRange] = useState<Range>('all');
   const [custom, setCustom] = useState<{ from: number | null; to: number | null }>({ from: null, to: null });
   const [result, setResult] = useState<Result | null>(null);
@@ -273,12 +275,12 @@ export function StatsDialog({ api, repo, name, onClose }: { api: GitUi; repo: st
       {result === null ? null : (
         <div className={`flex flex-col gap-3 ${loading ? 'opacity-40' : ''}`}>
           <Section title="Commits over time">
-            {time === null || time.columns.length === 0 ? <p className="text-faint">No commits</p> : <Bars label="Commits over time" columns={time.columns} color="var(--chart-1)" labelEvery={Math.max(1, Math.ceil(time.columns.length / 8))} />}
+            {time === null || time.columns.length === 0 ? <p className="text-faint">No commits</p> : <Bars label="Commits over time" columns={time.columns} color="var(--chart-1)" labelEvery={Math.max(1, Math.ceil(time.columns.length / (phone ? 5 : 8)))} />}
           </Section>
           <Section title="Commits by author">
             <Authors api={api} result={result} />
           </Section>
-          <div className="grid grid-cols-[2fr_5fr] gap-3">
+          <div className={phone ? 'flex flex-col gap-3' : 'grid grid-cols-[2fr_5fr] gap-3'}>
             <Section title="By weekday">
               <Bars label="Commits by weekday" columns={weekdays} color="var(--chart-3)" />
             </Section>

@@ -2,8 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { CommandKeys } from '@harness/extension-api';
 import { keyOf, routeInTerminal, type Key, type KeyAction, type KeyContext, type KeyRow } from '@harness/protocol/keys';
 import type { ScrollSection } from '@harness/protocol/scroll-bars';
-import { closeTopPopup } from './popups.ts';
-import { heldKey } from './typeAhead.ts';
+import { touchFirst } from './compact/mode.ts';
+import { pageAgain, usePageScroll } from './pageScroll.ts';
+import { closeTopPopup, popupCount } from './popups.ts';
+import { editable, heldKey, typing } from './typeAhead.ts';
 import { notchesOf } from './wheel.ts';
 import { Page } from './Window.tsx';
 
@@ -12,6 +14,8 @@ export type KeyHandlers = Partial<Record<KeyAction, (event: Event) => boolean | 
 type Part = { context: KeyContext; handlers: { readonly current: KeyHandlers } };
 type Dispatcher = { rows: readonly KeyRow[]; parts: WeakMap<Element, Part>; alone: KeyContext | null };
 
+const staysNowhere: ReadonlySet<Key> = new Set<Key>(['Tab', 'Shift+Tab', 'Ctrl+C', 'Ctrl+X']);
+const nowhere = (): null => null;
 const wheelStep = 0.99;
 const wheelGapMs = 50;
 
@@ -33,12 +37,14 @@ export function KeyMap({
   runCommand,
   handlers = {},
   alone = null,
+  home = nowhere,
   children,
 }: {
   rows: readonly KeyRow[];
   runCommand(name: string): void;
   handlers?: KeyHandlers;
   alone?: KeyContext | null;
+  home?: () => HTMLElement | null;
   children: ReactNode;
 }) {
   const parts = useMemo(() => new WeakMap<Element, Part>(), []);
@@ -69,13 +75,22 @@ export function KeyMap({
       if (event instanceof KeyboardEvent && heldKey(event)) return;
       const key = keyOf(event);
       if (key === null || event.defaultPrevented || ('isComposing' in event && event.isComposing)) return;
-      if (event.type === 'keydown' && rows.some((row) => row.action === 'menu.close' && row.keys.includes(key)) && closeTopPopup()) {
+      const closes = event.type === 'keydown' && rows.some((row) => row.action === 'menu.close' && row.keys.includes(key));
+      if (closes && closeTopPopup(event.target)) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
       const modal = document.querySelector('[aria-modal="true"]');
       if (modal !== null && !(event.target instanceof Element && (modal.contains(event.target) || event.target.closest('[role="menu"]') !== null))) return;
+      const writes = event instanceof KeyboardEvent && ((typing(event) && event.key !== ' ') || key === 'Ctrl+V');
+      const start = event instanceof KeyboardEvent && event.target === document.body && !staysNowhere.has(key) && modal === null && popupCount() === 0 && (writes || document.getSelection()?.isCollapsed !== false) ? home() : null;
+      if (start !== null) {
+        start.focus({ preventScroll: true });
+        if (!start.dispatchEvent(new KeyboardEvent(event.type, event as KeyboardEvent))) event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const chain: Part[] = [];
       for (let node = event.target instanceof Element ? event.target : null; node !== null && !node.hasAttribute('data-own-keys'); node = node.parentElement) {
         const part = parts.get(node);
@@ -94,6 +109,7 @@ export function KeyMap({
           (modal === null && alone !== null && !contexts.has(alone) && runs(alone, (row) => row.alone === true)) ||
           (modal === null && runs('Whole window', () => true));
       }
+      if (!handled && closes && !(event.target instanceof Element && event.target.closest('[data-own-keys]') !== null)) handled = closeTopPopup();
       if (handled) {
         event.preventDefault();
         event.stopPropagation();
@@ -120,16 +136,22 @@ export function KeyMap({
       dispatch(event);
     }
 
+    function selectAll(event: KeyboardEvent): void {
+      if (!event.defaultPrevented && keyOf(event) === 'Ctrl+A' && !(event.target instanceof Element && editable(event.target))) event.preventDefault();
+    }
+
     const wheelOptions = { capture: true, passive: false };
     window.addEventListener('keydown', dispatch, true);
+    window.addEventListener('keydown', selectAll);
     window.addEventListener('mouseup', dispatch, true);
     window.addEventListener('wheel', wheel, wheelOptions);
     return () => {
       window.removeEventListener('keydown', dispatch, true);
+      window.removeEventListener('keydown', selectAll);
       window.removeEventListener('mouseup', dispatch, true);
       window.removeEventListener('wheel', wheel, wheelOptions);
     };
-  }, [parts, rows, runCommand, alone]);
+  }, [parts, rows, runCommand, alone, home]);
 
   const dispatcher = useMemo(() => ({ rows, parts, alone }), [rows, parts, alone]);
   return <DispatcherContext value={dispatcher}>{children}</DispatcherContext>;
@@ -168,7 +190,7 @@ export function KeyHint({ action, index = 0 }: { action: KeyAction | (string & {
   return key === undefined ? null : <kbd className="key-hint">{key}</kbd>;
 }
 
-type SearchBox = { focus(): void };
+type SearchBox = { focus(options?: FocusOptions): void; select?(): void };
 
 const SearchBoxSlot = createContext<{ current: SearchBox | null } | null>(null);
 
@@ -195,8 +217,10 @@ const textFields = 'textarea, input:not([type]), input:is([type="text"], [type="
 
 const keepsEscAsField = (target: Element): boolean => target.matches(textFields) && target.closest('[data-fields-keep-esc]') !== null;
 
-export function PagePart({ children, section, onBack }: { children: ReactNode; section?: ScrollSection | undefined; onBack?(): void }) {
+export function PagePart({ children, section, place, onBack }: { children: ReactNode; section?: ScrollSection | undefined; place?: string | undefined; onBack?(): void }) {
   const searchBox = useRef<SearchBox | null>(null);
+  const root = useRef<HTMLElement>(null);
+  usePageScroll(root, place);
   const part = useKeyPart('Pages', {
     'page.back': (event) => (onBack === undefined || (event.target instanceof Element && (event.target.closest('[data-keeps-esc]') !== null || keepsEscAsField(event.target))) ? false : onBack()),
     'page.search': () => {
@@ -206,11 +230,23 @@ export function PagePart({ children, section, onBack }: { children: ReactNode; s
   });
   const ref = useCallback(
     (element: HTMLElement | null) => {
+      root.current = element;
       if (element !== null && !element.contains(document.activeElement)) element.focus();
       return part(element);
     },
     [part],
   );
+  useEffect(() => {
+    const page = root.current;
+    const again = (): void => {
+      const box = searchBox.current;
+      if (box?.select === undefined || touchFirst()) return;
+      box.focus({ preventScroll: true });
+      box.select();
+    };
+    page?.addEventListener(pageAgain, again);
+    return () => page?.removeEventListener(pageAgain, again);
+  }, []);
   return (
     <Page ref={ref} tabIndex={-1} section={section}>
       <SearchBoxSlot value={searchBox}>{children}</SearchBoxSlot>

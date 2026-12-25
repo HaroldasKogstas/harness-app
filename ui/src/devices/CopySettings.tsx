@@ -3,7 +3,7 @@ import type { ServerMessage } from '@harness/protocol';
 import type { SettingGroup, SettingsCopyClientMessage, SettingsCopyServerMessage } from '@harness/protocol/settings-copy';
 import { stamp } from '@harness/protocol/when';
 import { Dialog } from '../Dialog.tsx';
-import { Switch } from '../controls.tsx';
+import { Checkbox } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
 import { BusyButton, Wait } from '../Wait.tsx';
 
@@ -31,7 +31,7 @@ export function useSettingsCopy(post: (message: SettingsCopyClientMessage) => vo
         const id = ++count.current;
         const timer = setTimeout(() => {
           waits.current.delete(id);
-          reject(new Error('The engine server gave no answer. Try again.'));
+          reject(new Error('The Harness did not answer. Try again.'));
         }, answerMs);
         waits.current.set(id, (message) => {
           clearTimeout(timer);
@@ -54,7 +54,9 @@ export function useSettingsCopy(post: (message: SettingsCopyClientMessage) => vo
 
 const viewGroups: readonly SettingGroup[] = ['look', 'zoom', 'sidebar', 'chat', 'rail'];
 
-const settingsCount = (count: number): string => `${count} ${count === 1 ? 'setting' : 'settings'}`;
+const countOf = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
+
+const settingsCount = (count: number): string => countOf(count, 'setting');
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -78,9 +80,12 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
   useEffect(load, [load]);
   const preview = read?.preview ?? null;
   const groups = preview?.groups ?? [];
-  const picked = groups.filter((group) => group.changes.length > 0 && !off.has(group.group));
+  const rows = groups.filter((group) => group.changes.length > 0);
+  const same = groups.filter((group) => group.changes.length === 0);
+  const picked = rows.filter((group) => !off.has(group.group));
   const count = picked.reduce((sum, group) => sum + group.changes.length, 0);
-  const differing = groups.reduce((sum, group) => sum + group.changes.length, 0);
+  const differing = rows.reduce((sum, group) => sum + group.changes.length, 0);
+  const version = preview === null || preview.version === '' ? '' : ` (version ${preview.version})`;
   const toggle = (set: ReadonlySet<SettingGroup>, group: SettingGroup): ReadonlySet<SettingGroup> => {
     const next = new Set(set);
     if (next.has(group)) next.delete(group);
@@ -120,13 +125,15 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Close
           </button>
-          <BusyButton className="btn btn-primary" disabled={count === 0} busyText="Copying…" onClick={apply}>
-            {count === 0 ? 'Copy' : `Copy ${settingsCount(count)}`}
-          </BusyButton>
+          {(preview === null || rows.length > 0) && (
+            <BusyButton className="btn btn-primary" disabled={count === 0} busyText="Copying…" onClick={apply}>
+              {count === 0 ? 'Copy' : `Copy ${settingsCount(count)}`}
+            </BusyButton>
+          )}
         </>
       }
     >
-      <p className="text-muted">The settings of the groups that you pick become the settings of this PC. The settings of one PC never travel: paths, programs, the shell, ports, the permission mode, the Keep going Prompt, the update checks, and the Device link.</p>
+      {(preview === null || rows.length > 0) && <p className="text-muted">This PC takes the values of {device.name} for each group that you pick. Paths, programs, ports, and the permission mode stay as they are.</p>}
       {done !== null && (
         <p role="status" className="text-text">
           {done}
@@ -139,34 +146,36 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
       )}
       {read === null && error === null && <Wait text={`Reading the settings of ${device.name}…`} />}
       {preview !== null && (
-        <div data-testid="copy-settings-groups" className="flex flex-col gap-0.5">
-          {groups.map((group) => {
-            const same = group.changes.length === 0;
-            const folded = !folds.has(group.group);
+        <div data-testid="copy-settings-groups" className="flex flex-col">
+          {rows.map((group) => {
+            const open = folds.has(group.group);
             return (
-              <div key={group.group} role="group" aria-label={group.name} className={`border-l-2 py-1 pl-3 ${same ? 'border-transparent opacity-50' : off.has(group.group) ? 'border-line' : 'border-acc'}`}>
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Switch label={`Copy ${group.name}`} checked={!same && !off.has(group.group)} disabled={same} onChange={() => setOff((current) => toggle(current, group.group))} />
-                  <span className="min-w-0 flex-1 truncate text-text">{group.name}</span>
-                  <span className="font-mono text-[11px] text-faint">{same ? 'the same' : `${group.changes.length} ${group.changes.length === 1 ? 'change' : 'changes'}`}</span>
-                  <button type="button" aria-expanded={!folded} aria-label={`Show the changes of ${group.name}`} disabled={same} className="btn btn-plain h-6 px-1.5" onClick={() => setFolds((current) => toggle(current, group.group))}>
-                    <Icon name="down" className={`size-3 ${folded ? '' : 'rotate-180'}`} />
+              <div key={group.group} role="group" aria-label={group.name} className="copy-group">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Checkbox label={`Copy ${group.name}`} checked={!off.has(group.group)} onChange={() => setOff((current) => toggle(current, group.group))} className="min-w-0 flex-1 text-text">
+                    <span className="min-w-0 truncate">{group.name}</span>
+                  </Checkbox>
+                  <button type="button" aria-expanded={open} aria-label={`Show the changes of ${group.name}`} className="btn btn-plain h-7 flex-none gap-1.5 px-2 text-sm text-muted" onClick={() => setFolds((current) => toggle(current, group.group))}>
+                    {countOf(group.changes.length, 'change')}
+                    <Icon name="down" className={`size-3 ${open ? 'rotate-180' : ''}`} />
                   </button>
                 </div>
-                {!folded && !same && (
-                  <ul className="flex flex-col gap-0.5 py-1 pl-11 text-[12px]">
+                {open && (
+                  <ul className="copy-changes">
                     {group.changes.map((change) => (
-                      <li key={change.id} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                        <span className="min-w-48 text-muted">{change.name}</span>
-                        <span className="min-w-0 truncate font-mono text-faint" title={change.here}>
-                          {change.here}
-                        </span>
-                        <span className="text-faint">→</span>
-                        <span className="min-w-0 truncate font-mono text-text" title={change.there}>
-                          {change.there}
+                      <li key={change.id}>
+                        <span className="text-muted">{change.name}</span>
+                        <span className="copy-values">
+                          <span className="font-mono text-faint" title={`This PC now: ${change.here}`}>
+                            {change.here}
+                          </span>
+                          <span className="flex-none text-faint">→</span>
+                          <span className="font-mono text-text" title={`${device.name}: ${change.there}`}>
+                            {change.there}
+                          </span>
                         </span>
                         {change.lines?.map((line) => (
-                          <span key={line} className="min-w-0 basis-full truncate pl-3 text-faint" title={line}>
+                          <span key={line} className="col-span-full truncate text-faint" title={line}>
                             {line}
                           </span>
                         ))}
@@ -177,9 +186,10 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
               </div>
             );
           })}
-          <p className="pt-2 text-[12px] text-faint">
-            {settingsCount(differing)} {differing === 1 ? 'differs' : 'differ'} from {device.name}
-            {preview.version === '' ? '' : ` (version ${preview.version})`}.{preview.dropped > 0 ? ` ${settingsCount(preview.dropped)} of ${device.name} ${preview.dropped === 1 ? 'does' : 'do'} not fit this version and ${preview.dropped === 1 ? 'stays' : 'stay'} out.` : ''}
+          {rows.length > 0 && same.length > 0 && <p className="pt-3 text-sm text-faint">Already the same: {same.map((group) => group.name).join('; ')}.</p>}
+          <p className={rows.length > 0 ? 'pt-1 text-sm text-faint' : 'text-muted'}>
+            {rows.length > 0 ? `${settingsCount(differing)} ${differing === 1 ? 'differs' : 'differ'} from ${device.name}${version}.` : `There is nothing to copy. This PC and ${device.name}${version} have the same settings.`}
+            {preview.dropped > 0 ? ` ${settingsCount(preview.dropped)} of ${device.name} ${preview.dropped === 1 ? 'does' : 'do'} not fit this version and ${preview.dropped === 1 ? 'stays' : 'stay'} out.` : ''}
           </p>
         </div>
       )}
@@ -187,12 +197,12 @@ export function CopySettingsDialog({ device, copy, onClose }: { device: { device
   );
 }
 
-export function CopySettingsButton({ device, copy, short = false, className = 'btn btn-plain h-[30px] min-w-0 border-line px-3' }: { device: { deviceId: string; name: string; online: boolean }; copy: SettingsCopy; short?: boolean; className?: string }) {
+export function CopySettingsButton({ device, copy }: { device: { deviceId: string; name: string; online: boolean }; copy: SettingsCopy }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" aria-label={`Copy settings from ${device.name}…`} disabled={!device.online} title={device.online ? `Copy the settings of ${device.name} to this PC, with a preview and an undo` : `${device.name} is offline`} className={className} onClick={() => setOpen(true)}>
-        <span className="min-w-0 truncate">{short ? 'Copy settings…' : `Copy settings from ${device.name}…`}</span>
+      <button type="button" disabled={!device.online} title={device.online ? `Copy the settings of ${device.name} to this PC, with a preview and an undo` : `${device.name} is offline`} className="btn btn-secondary h-7 min-w-0 px-3" onClick={() => setOpen(true)}>
+        <span className="min-w-0 truncate">{`Copy settings from ${device.name}…`}</span>
       </button>
       {open && <CopySettingsDialog device={device} copy={copy} onClose={() => setOpen(false)} />}
     </>

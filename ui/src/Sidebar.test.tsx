@@ -1,4 +1,4 @@
-import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import type { ListedSession, MarksView, ProjectView, SessionState } from '@harness/protocol/sessions';
@@ -177,6 +177,18 @@ test('in the name edit of a row, Up, Down, Home, and End stay in the field, and 
   expect(onRename).toHaveBeenCalledWith('a2', 'Fix the build, renamed');
 });
 
+test('the row that you click has the edge at once, and it loses the edge when the Session does not open', () => {
+  vi.useFakeTimers();
+  renderSidebar();
+  const edged = () => screen.getAllByRole('option').filter((row) => row.className.includes('edge')).map((row) => row.dataset['session']);
+  expect(edged()).toEqual(['a2']);
+  fireEvent.click(document.querySelector('[data-session="m0"]')!);
+  expect(edged()).toEqual(['m0']);
+  act(() => void vi.advanceTimersByTime(1600));
+  expect(edged()).toEqual(['a2']);
+  vi.useRealTimers();
+});
+
 test('the focus starts at the row of the active Tab\'s Session; Up and Down move the selection, Enter opens, Ctrl+Enter opens in a new Tab, and Esc leaves', () => {
   const { onOpen, onLeave } = renderSidebar();
   const list = screen.getByTestId('sidebar-list');
@@ -218,7 +230,7 @@ test('Home, End, Page Up, and Page Down move the selection; the selected row scr
     expect(selected()).toBe(second);
     fireEvent.keyDown(list, { code: 'PageUp' });
     expect(selected()).toBe(first);
-    expect(screen.getByText('Chat view mockups').getAttribute('title')).toBe('Chat view mockups\nCLI');
+    expect(screen.getByText('Chat view mockups').closest('[role="option"]')?.getAttribute('title')).toBe('Chat view mockups\nCLI');
   } finally {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   }
@@ -247,22 +259,58 @@ test('a row moves only when a turn starts or ends, not at each new line', () => 
   expect(rowNames('demo')).toEqual(['Second', 'First']);
 });
 
+test('a Session that starts a Turn goes to the top at once, also while its last activity is still the old one', () => {
+  const sessions = [session('x1', 'demo', 'First', 10), session('x2', 'demo', 'Second', 20)];
+  const props = { sessions, held: new Map<string, string>(), activeSessionId: null, projectViews: {}, now, onOpen: () => {}, onProjectView: () => {}, onLeave: () => {}, onMenu: () => {} };
+  const tree = (states: Props['states']) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <Sidebar {...props} states={states} />
+    </KeyMap>
+  );
+  const { rerender } = render(tree({}));
+  expect(rowNames('demo')).toEqual(['First', 'Second']);
+  rerender(tree({ x2: running }));
+  expect(rowNames('demo')).toEqual(['Second', 'First']);
+});
+
+test('the order holds while the pointer moves over the list, and it changes when the pointer leaves', () => {
+  const sessions = [session('x1', 'demo', 'First', 10), session('x2', 'demo', 'Second', 20)];
+  const props = { held: new Map<string, string>(), activeSessionId: null, projectViews: {}, now, onOpen: () => {}, onProjectView: () => {}, onLeave: () => {}, onMenu: () => {} };
+  const tree = (list: ListedSession[], states: Props['states']) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <Sidebar {...props} sessions={list} states={states} />
+    </KeyMap>
+  );
+  const { rerender } = render(tree(sessions, {}));
+  const list = screen.getByTestId('sidebar-list');
+  fireEvent.pointerMove(list);
+  rerender(tree(sessions, { x2: running }));
+  const ended = [sessions[0] as ListedSession, { ...(sessions[1] as ListedSession), lastActivity: now }];
+  rerender(tree(ended, { x2: idle }));
+  expect(rowNames('demo')).toEqual(['First', 'Second']);
+  fireEvent.pointerLeave(list);
+  expect(rowNames('demo')).toEqual(['Second', 'First']);
+});
+
 test('the last activity reads as minutes, hours, days, or weeks', () => {
   expect([formatAgo(now - 20_000, now), formatAgo(now - 5 * minute, now), formatAgo(now - 2 * 60 * minute, now), formatAgo(now - 3 * 24 * 60 * minute, now), formatAgo(now - 15 * 24 * 60 * minute, now)]).toEqual(['now', '5m', '2h', '3d', '2w']);
 });
 
 const view = (change: Partial<SidebarView> = {}): SidebarView => ({ grouping: 'project', sessionSort: { by: 'activity', direction: 'desc' }, projectSort: 'name', flairs: {}, sessionsPerProject: 5, showArchived: false, filterMode: 'both', filterActive: false, filterUnread: false, ...change });
 
-test('the default Flairs are Worktree, Origin, and Last activity; Project shows only in None; Device and Created show only when on; the Harness Origin has the accent look', () => {
-  const sessions = [{ ...session('h1', 'Harness', 'In a worktree', 5), origin: 'harness' as const, worktree: 'C:\\work\\Harness\\.claude\\worktrees\\calm-fox', device: 'PC-1' }];
+test('the default Flairs are Worktree, Origin, and Last activity; Project shows only in None; Device and Created show only when on; the Harness Origin shows no Flair', () => {
+  const sessions = [{ ...session('h1', 'Harness', 'In a worktree', 5), origin: 'app' as const, worktree: 'C:\\work\\Harness\\.claude\\worktrees\\calm-fox', device: 'PC-1' }];
   renderSidebar({ sessions, view: view() });
   const row = within(project('Harness')).getByRole('option');
   expect(within(row).getAllByTestId(/^flair-/).map((flair) => [flair.dataset.testid, flair.textContent])).toEqual([
     ['flair-worktree', 'calm-fox'],
-    ['flair-origin', 'Harness'],
+    ['flair-origin', 'App'],
   ]);
-  expect(within(row).getByTestId('flair-origin').className).toContain('flair-harness');
   expect(within(row).getByTestId('row-ago')).toBeTruthy();
+  cleanup();
+
+  renderSidebar({ sessions: sessions.map((item) => ({ ...item, origin: 'harness' as const })), view: view() });
+  expect(screen.queryByTestId('flair-origin')).toBeNull();
   cleanup();
 
   renderSidebar({ sessions, view: view({ flairs: { origin: false, worktree: false, activity: false, device: true, created: true } }) });
@@ -366,6 +414,25 @@ test('a drag of a pinned row down onto the last row puts it in the last place', 
   expect(onPinOrder).toHaveBeenCalledWith(['m5', 'a1']);
 });
 
+test('a press on a pinned row or on a row of a Project does not take the focus and does not scroll the list, so the click opens the Session', () => {
+  const shown = vi.fn();
+  Element.prototype.scrollIntoView = shown;
+  try {
+    const { onOpen } = renderSidebar({ marks: marked({ a1: { pinned: true, unimportant: false, archived: false, position: 0 } }) });
+    const list = screen.getByTestId('sidebar-list');
+    for (const id of ['a1', 'm0']) {
+      const row = list.querySelector(`[data-session="${id}"]`) as HTMLElement;
+      fireEvent.mouseDown(row);
+      fireEvent.focus(list);
+      expect([id, shown.mock.calls.length]).toEqual([id, 0]);
+      fireEvent.click(row);
+      expect(onOpen).toHaveBeenLastCalledWith(id, false);
+    }
+  } finally {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});
+
 test('the Pinned Module shows only while a Session is pinned, and pinned and unimportant Sessions do not count for Sessions per Project', () => {
   renderSidebar({ states: {}, held: new Map(), marks: marked({ m0: { pinned: true, unimportant: false, archived: false }, m1: { pinned: false, unimportant: true, archived: false } }) });
   expect(rowNames('motor')).toEqual(['Motor task 2', 'Motor task 3', 'Motor task 4', 'Motor task 5', 'Motor task 6']);
@@ -433,6 +500,48 @@ test('the fold of the None grouping keeps its own state, apart from the No Proje
   expect(onProjectView.mock.calls[0]?.[0]).not.toBe('');
 });
 
+test('Shift+click and Shift+Down select a range of rows; the menu, Alt+Shift+R, and Delete act on all of them, a plain click and Esc end the selection, and one row keeps its own menu', () => {
+  const [onManyMenu, onDelete, onMarkRead] = [vi.fn(), vi.fn(), vi.fn()];
+  const { onOpen, onMenu, onLeave } = renderSidebar({ onManyMenu, onDelete, onMarkRead });
+  const row = (id: string): HTMLElement => document.querySelector(`[data-session="${id}"]`) as HTMLElement;
+  const list = screen.getByTestId('sidebar-list');
+  const picked = (): string[] => screen.getAllByRole('option').filter((each) => each.getAttribute('aria-selected') === 'true').map((each) => each.dataset['session'] ?? '');
+  fireEvent.click(row('m0'));
+  fireEvent.click(row('m3'), { shiftKey: true });
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(picked()).toEqual(['m0', 'm1', 'm2', 'm3']);
+  expect(screen.getByTestId('list-bar').textContent).toContain('4 selected');
+  fireEvent.click(row('m1'), { shiftKey: true });
+  expect(picked()).toEqual(['m0', 'm1']);
+  fireEvent.contextMenu(row('m0'));
+  expect(onManyMenu.mock.lastCall?.[0]).toEqual(['m0', 'm1']);
+  expect(onMenu).not.toHaveBeenCalled();
+  fireEvent.keyDown(list, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+  expect(picked()).toEqual(['m0', 'm1', 'm2']);
+  fireEvent.keyDown(list, { key: 'r', code: 'KeyR', altKey: true, shiftKey: true });
+  expect(onMarkRead.mock.calls.map(([id]) => id)).toEqual(['m0', 'm1', 'm2']);
+  fireEvent.keyDown(list, { key: 'Delete', code: 'Delete' });
+  expect(onDelete).toHaveBeenLastCalledWith(['m0', 'm1', 'm2']);
+  fireEvent.keyDown(list, { key: 'Escape', code: 'Escape' });
+  expect(onLeave).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('list-bar')).toBeNull();
+  fireEvent.keyDown(list, { key: 'Delete', code: 'Delete' });
+  expect(onDelete).toHaveBeenLastCalledWith(['m2']);
+  fireEvent.click(row('m0'), { shiftKey: true });
+  fireEvent.contextMenu(row('a1'));
+  expect(onMenu.mock.lastCall?.[0]).toBe('a1');
+  expect(screen.queryByTestId('list-bar')).toBeNull();
+});
+
+test('Alt+click on a Project header folds each Project of the list', () => {
+  const { onProjectView } = renderSidebar();
+  fireEvent.click(within(project('motor')).getByRole('button', { expanded: true }), { altKey: true });
+  const folded = onProjectView.mock.calls.map(([path, change]) => [path, change]);
+  expect(folded).toContainEqual(['C:/work/motor', { collapsed: true }]);
+  expect(folded.length).toBeGreaterThan(1);
+  expect(folded.every(([, change]) => JSON.stringify(change) === '{"collapsed":true}')).toBe(true);
+});
+
 test('a right-click on a Project header opens the Project menu', () => {
   const onProjectMenu = vi.fn();
   renderSidebar({ onProjectMenu });
@@ -447,7 +556,7 @@ test('Forks, Forks of Forks, and child Sessions fold under their source one leve
   const sessions = [session('a1', 'Harness', 'Source', 50), fork('f1', 'a1', 'Harness', 'First fork', 40), fork('f2', 'f1', 'Harness', 'Fork of a fork', 30), child('c1', 'a1', 'Harness', 'Child', 20)];
   const { onProjectView } = renderSidebar({ sessions, states: {}, held: new Map() });
   expect(rowNames('Harness')).toEqual(['Source']);
-  const fold = within(project('Harness')).getByRole('button', { name: '▸ 3 nested' });
+  const fold = within(project('Harness')).getByRole('button', { name: '2 Forks, 1 child Session', expanded: false });
   fireEvent.click(fold);
   expect(onProjectView).toHaveBeenCalledWith('nest:a1', { fold: true });
   cleanup();
@@ -472,7 +581,7 @@ test('a Fork shows as a normal row when its source is archived or in another Pro
   expect(rowNames('Harness')).toEqual(['Fork from motor', 'Fork of archived']);
   expect(rowNames('Pinned')).toEqual(['Pinned fork']);
   expect(rowNames('motor')).toEqual(['Motor source']);
-  expect(screen.queryByRole('button', { name: /nested/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^\d+ Forks?/ })).toBeNull();
 });
 
 test('a family sorts by its newest member and counts as one row for Sessions per Project', () => {
@@ -505,10 +614,10 @@ test('a change of one Session or of its state renders only its row, also when th
   expect(dots.rendered).toBe(1);
 });
 
-test('the hover of a row name shows the longer text of a short name, else the name', () => {
+test('the hover of a row shows the longer text of a short name, else the name', () => {
   renderSidebar({ sessions: [{ ...session('a1', 'Harness', 'Make the beam…', 5), longName: '/grill-with-docs Make the beam brighter and wider' }, session('a2', 'Harness', 'Fix the build', 120)] });
-  const names = within(project('Harness')).getAllByTestId('row-name');
-  expect(names.map((name) => name.getAttribute('title')?.split('\n')[0])).toEqual(['/grill-with-docs Make the beam brighter and wider', 'Fix the build']);
+  const rows = within(project('Harness')).getAllByRole('option');
+  expect(rows.map((row) => row.getAttribute('title')?.split('\n')[0])).toEqual(['/grill-with-docs Make the beam brighter and wider', 'Fix the build']);
 });
 
 test('while the Session list fills, the Sidebar shows a wait above the Sessions that it already has', async () => {
@@ -517,6 +626,19 @@ test('while the Session list fills, the Sidebar shows a wait above the Sessions 
   cleanup();
   renderSidebar();
   expect(screen.queryByRole('status')).toBeNull();
+});
+
+test('while a filter is on, a Project header has no fold arrow, because a click on it folds nothing', () => {
+  const headers = (): (string | null)[] => screen.getAllByTestId('project-count').map((count) => count.closest('button')?.getAttribute('aria-expanded') ?? null);
+  renderSidebar();
+  expect(new Set(headers())).toEqual(new Set(['true']));
+  cleanup();
+  const { onProjectView } = renderSidebar({ view: view({ filterActive: true }) });
+  expect(new Set(headers())).toEqual(new Set([null]));
+  const button = screen.getAllByTestId('project-count')[0]?.closest('button') as HTMLElement;
+  expect(button.lastElementChild?.className).toContain('invisible');
+  fireEvent.click(button);
+  expect(onProjectView).not.toHaveBeenCalled();
 });
 
 test('the state filter lists only active or unread Sessions, keeps the open Session that passed, and names itself when it finds none', () => {
@@ -535,7 +657,7 @@ test('the state filter lists only active or unread Sessions, keeps the open Sess
   rerender(tree('m0', { ...props.states, m0: idle }, { filterUnread: true }));
   expect(shown()).toEqual(['Motor task 0']);
   rerender(tree('m1', { ...props.states, m0: idle }, { filterUnread: true }));
-  expect(screen.getByTestId('filter-empty').textContent).toBe('No Session is unread now. The funnel button turns this filter off.');
+  expect(screen.getByTestId('filter-empty').textContent).toBe('No Session is unread now.');
   rerender(tree('m1', { ...props.states, m0: idle }, { filterActive: true, filterUnread: true }));
   expect(shown()).toEqual(['Chat view mockups', 'Fix the build', 'Motor task 3']);
 });

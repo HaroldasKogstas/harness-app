@@ -62,11 +62,11 @@ export const shared = defineShared({
   about: { title: 'Storage', adds: 'The Storage page.' },
   data: { last: { scope: 'all', schema: Filters.nullable() }, disk: { scope: 'all', schema: DiskView } },
   actions: {
-    list: { input: z.object({}), output: z.array(Row) },
-    plan: { input: z.object({ sessionIds: z.array(z.string()) }), output: Plan },
+    list: { input: z.object({}), output: z.array(Row), read: true },
+    plan: { input: z.object({ sessionIds: z.array(z.string()) }), output: Plan, read: true },
     run: { input: z.object({ sessionIds: z.array(z.string()) }), output: Result },
     remember: { input: Filters, output: z.object({}) },
     refresh: { input: z.object({}), output: z.object({}) },
-    harnessData: { input: z.object({}), output: HarnessSizes },
+    harnessData: { input: z.object({}), output: HarnessSizes, read: true },
   },
 });

@@ -7,10 +7,14 @@ import type { ApplyResult, BuildRow, BuildsView } from '@harness/protocol/builds
 import { keyMap, type KeyRow } from '@harness/protocol/keys';
 import { defaultSettings, pageSettings, type PageSettings } from '@harness/protocol/settings';
 import { stamp } from '@harness/protocol/when';
+import { createPhoneScreen, PhoneScreenPart } from './compact/screen.tsx';
 import { KeyMap, PagePart } from './keys.tsx';
 import { SettingsPage } from './SettingsPage.tsx';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const defaults = pageSettings(defaultSettings);
 const extensionRow: KeyRow = { action: 'sample.open', title: 'Open the sample page', keys: ['Ctrl+Alt+K'], context: 'Whole window', terminal: 'program', extension: 'sample' };
@@ -71,15 +75,25 @@ const optionsOf = (name: string): string[] => {
 test('the sections are in the order of the Sections table, and the Sidebar section shows each Sidebar setting with its default and no changed mark', () => {
   setup({}, 'sidebar');
 
-  expect(sections()).toEqual(['General', 'Visuals', 'Colors', 'Chat', 'New Session', 'Prompt templates', 'Subagents', 'Keep going', 'Admin mode', 'Keep warm', 'Session names', 'Terminal', 'Sidebar', 'Status line and rail', 'Search', 'Fees', 'Devices', 'Windows', 'Keys', 'Extensions', 'Updates', 'Builds', 'Engine']);
+  expect(sections()).toEqual(['General', 'Visuals', 'Colors', 'Chat', 'New Session', 'Prompt templates', 'Keep going, Keep warm', 'Admin mode', 'Sidebar', 'Status line and rail', 'Search', 'Fees', 'Devices', 'Windows', 'Keys', 'Extensions', 'Updates', 'Claude Code']);
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Sidebar');
   expect([value('Grouping'), value('Session sort'), value('Session sort direction'), value('Project sort'), value('Sessions per Project')]).toEqual(['project', 'activity', 'desc', 'name', '5']);
   expect(optionsOf('Session sort direction')).toEqual(['Newest first', 'Oldest first']);
   expect(optionsOf('Sessions per Project')).toHaveLength(51);
-  expect(['Origin', 'Last activity', 'Project', 'Worktree', 'Created', 'Device', 'Imported'].map((flair) => on(`${flair} flair`))).toEqual([true, true, false, true, false, false, true]);
+  expect(['Origin', 'Last activity', 'Project', 'Worktree', 'Created', 'Device', 'Imported'].map(on)).toEqual([true, true, false, true, false, false, true]);
   expect(on('Show archived')).toBe(false);
   expect(screen.queryAllByRole('button', { name: /^Reset/ })).toHaveLength(0);
   expect(screen.queryByText(/Port|Pipe name|Claude folder|Idle Engine|Reduced motion/)).toBeNull();
+});
+
+test('a link to a part of a section opens the section that holds it, and Settings open again at the last section', () => {
+  for (const [part, section] of [['builds', 'Updates'], ['keep-warm', 'Keep going, Keep warm'], ['subagents', 'New Session'], ['animations', 'Visuals'], ['terminal', 'General'], ['keys', 'Keys']] as const) {
+    setup({}, part);
+    expect([part, screen.getByRole('heading', { level: 2 }).textContent]).toEqual([part, section]);
+    cleanup();
+  }
+  setup();
+  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Keys');
 });
 
 test('a change sends the new value, a new Session sort starts at its first direction, and the Project flair follows the grouping until you set it', () => {
@@ -91,10 +105,10 @@ test('a change sends the new value, a new Session sort starts at its first direc
   choose('Session sort', 'length');
   choose('Session sort direction', 'asc');
   fireEvent.click(screen.getByRole('switch', { name: 'Show archived' }));
-  expect(on('Project flair')).toBe(true);
+  expect(on('Project')).toBe(true);
   expect((screen.getByRole('combobox', { name: 'Project sort' }) as HTMLSelectElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('switch', { name: 'Project flair' }));
-  fireEvent.click(screen.getByRole('switch', { name: 'Device flair' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Project' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Device' }));
 
   expect(onChange.mock.calls).toEqual([
     ['sessionsPerProject', 'all'],
@@ -112,12 +126,12 @@ test('each changed value has a mark and a Reset, and a Reset sends the key with 
   const { onChange } = setup({ sessionsPerProject: 12, flairs: { device: true, origin: false }, sessionSort: { by: 'name', direction: 'asc' } }, 'sidebar');
 
   expect(optionsOf('Session sort direction')).toEqual(['A to Z', 'Z to A']);
-  expect(screen.getAllByRole('button', { name: /^Reset/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Reset Session sort', 'Reset Origin flair', 'Reset Device flair', 'Reset Sessions per Project']);
+  expect(screen.getAllByRole('button', { name: /^Reset/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Reset Session sort', 'Reset Sessions per Project', 'Reset Origin', 'Reset Device']);
   expect(screen.getByRole('group', { name: 'Sessions per Project' }).getAttribute('data-changed')).toBe('true');
   expect(screen.getByRole('group', { name: 'Grouping' }).getAttribute('data-changed')).toBe('false');
 
   fireEvent.click(screen.getByRole('button', { name: 'Reset Sessions per Project' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Reset Device flair' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reset Device' }));
   fireEvent.click(screen.getByRole('button', { name: 'Reset Session sort' }));
 
   expect(onChange.mock.calls).toEqual([
@@ -164,16 +178,16 @@ test('a text box of the Settings page keeps the typed text while the stored valu
   expect(prompt.value).toBe(`A${defaultSettings.keepGoingPrompt}`);
 });
 
-test('the Chat section has Default Transcript view, Prose width, and Spell check, and the Terminal section has Default shell', () => {
+test('the Chat section has Default Transcript view, Prose width, and Spell check, and the General section has Default shell', () => {
   const { onChange } = setup({ spellCheck: false });
 
   fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
   expect([value('Default Transcript view'), value('Prose width'), on('Spell check')]).toEqual(['normal', 'text', false]);
   expect(optionsOf('Default Transcript view')).toEqual(['Normal', 'Thinking', 'Verbose']);
-  expect(optionsOf('Prose width')).toEqual(['800 px of text', 'Full']);
+  expect(optionsOf('Prose width')).toEqual(['About 100 letters', 'Full']);
   choose('Prose width', 'full');
 
-  fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'General' }));
   expect(value('Default shell')).toBe('powershell');
   expect(optionsOf('Default shell')).toEqual(['Windows PowerShell', 'Git Bash', 'Command Prompt']);
   choose('Default shell', 'git-bash');
@@ -231,13 +245,17 @@ test('the filter box finds a setting by its name in all sections, and Ctrl+F on 
   expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Chat']);
   expect(rowNames()).toEqual(['Spell check']);
 
-  for (const [query, section] of [['builds', 'Builds'], ['roll back', 'Builds'], ['windows', 'Windows'], ['hue', 'Colors'], ['sign out', 'Engine'], ['session details', 'Extensions'], ['last closed tab', 'Keys'], ['scrollbars', 'Visuals'], ['image zoom', 'Chat']] as const) {
+  for (const [query, ...sections] of [['text size', 'General'], ['login', 'General', 'Claude Code'], ['dark', 'Colors'], ['motion', 'Visuals'], ['language', 'Chat'], ['cache', 'Keep going, Keep warm'], ['phone', 'Devices'], ['hotkey', 'Keys'], ['builds', 'Updates'], ['roll back', 'Updates'], ['windows', 'Windows', 'General'], ['hue', 'Colors'], ['sign out', 'Claude Code'], ['session details', 'Extensions'], ['last closed tab', 'Keys'], ['scrollbars', 'Visuals'], ['image zoom', 'Chat']] as const) {
     fireEvent.change(filter, { target: { value: query } });
-    expect([query, screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)]).toEqual([query, [section]]);
+    expect([query, ...screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)]).toEqual([query, ...sections]);
+  }
+  for (const [query, ...names] of [['opus', 'Default model', 'Model for Session names'], ['plan mode', 'Default permission mode'], ['powershell', 'Default shell'], ['start with windows', 'Autostart'], ['sidebar sort', 'Session sort', 'Project sort'], ['visuals videos fit', 'Thinking video fit'], ['wheel', 'Panel zooms', 'Picture zoom speed']] as const) {
+    fireEvent.change(filter, { target: { value: query } });
+    expect([query, ...rowNames()]).toEqual([query, ...names]);
   }
 
   fireEvent.change(filter, { target: { value: 'no such setting' } });
-  expect(screen.getByText('No setting matches the filter.')).toBeTruthy();
+  expect(screen.getByText('No setting matches "no such setting".')).toBeTruthy();
 });
 
 test('the Keys section shows the key map, read-only, by context, with the "In a Terminal" column, the rows of Extensions, and the mouse rows', () => {
@@ -263,12 +281,12 @@ test('the Keys section shows the key map, read-only, by context, with the "In a 
 });
 
 const build = (number: number, change: Partial<BuildRow> = {}): BuildRow => ({ number, time: '2026-11-01T10:00:00.000Z', branch: 'master', commit: `c0ffee${number}`, uncommitted: false, state: 'good', current: false, lastGood: false, ...change });
-const failed: ApplyResult = { build: 4, ok: false, running: 2, parts: ['server'], error: 'The engine server did not answer in time.', log: 'The made-up server fails.', time: '2026-11-01T11:00:00.000Z' };
+const failed: ApplyResult = { build: 4, ok: false, running: 2, parts: ['server'], error: 'The new build did not answer in time.', log: 'The made-up server fails.', time: '2026-11-01T11:00:00.000Z' };
 
 test('the Builds section lists each build with its branch, commit, time, and state, marks the current and the last good build, and Apply and Roll back send their requests', () => {
   const { onApply, onRollBack } = setup({}, 'builds', { builds: [build(4, { state: 'failed' }), build(3, { branch: 'claude/build-94', uncommitted: true, current: true }), build(2, { lastGood: true })], last: null, running: null });
 
-  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Builds');
+  expect([screen.getByRole('heading', { level: 2 }).textContent, screen.getByRole('heading', { level: 3 }).textContent]).toEqual(['Updates', 'Builds']);
   const rows = within(screen.getByRole('table', { name: 'Builds' })).getAllByRole('row').slice(1);
   const cells = (row: HTMLElement): string[] => [...row.querySelectorAll('td')].map((cell) => cell.textContent ?? '');
   const time = stamp('2026-11-01T10:00:00.000Z');
@@ -304,7 +322,7 @@ test('the Updates section shows the version, where updates come from, the last c
   cleanup();
 
   setup({}, 'updates', { builds: [build(3, { current: true, lastGood: true })], last: null, running: null, update: { ...update, available: false, newer: null } });
-  expect((screen.getByRole('button', { name: 'Update now' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
   expect(screen.getByText('You have the newest version.')).toBeTruthy();
 });
 
@@ -315,7 +333,7 @@ test('while a request runs, the section says so and sends no other request; then
   expect((screen.getByRole('button', { name: 'Apply build 4' }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: 'Roll back to build 1' }) as HTMLButtonElement).disabled).toBe(true);
   const result = screen.getByRole('region', { name: 'Last apply' });
-  expect(within(result).getByText('Build 4 failed: The engine server did not answer in time. Build 2 runs again.')).toBeTruthy();
+  expect(within(result).getByText('Build 4 failed: The new build did not answer in time. Build 2 runs again.')).toBeTruthy();
   expect(within(result).getByText('The made-up server fails.').tagName).toBe('PRE');
 });
 
@@ -338,19 +356,19 @@ test('the section of an Extension sits between the core sections and Keys, shows
   expect(screen.getByText('The fee section')).toBeTruthy();
 });
 
-test('the Engine section shows the Account from claude auth status, the Engine version, the New Session defaults of Claude Code, and the shell of ! commands, all read-only, and its buttons start Sign in, Sign out, and /config', () => {
+test('the Claude Code section shows the Account from claude auth status, the version, the New Session defaults of Claude Code, and the shell of ! commands, all read-only, and its buttons start Sign in, Sign out, and /config', () => {
   const { onDialog, onChange, onAccountRead } = setup({}, 'engine');
 
-  const facts = within(screen.getByRole('table', { name: 'Engine' }));
+  const facts = within(screen.getByRole('table', { name: 'Claude Code' }));
   expect(facts.getAllByRole('row').map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent))).toEqual([
-    ['Account', 'Signed in · someone@example.test · Made-up Org · maxSign inCheck again'],
-    ['Engine version', '2.1.316'],
+    ['Account', 'Signed in · someone@example.test · Made-up Org · maxCheck againSign in againSign out'],
+    ['Claude Code version', '2.1.316'],
     ['Default model', 'opus'],
     ['Default effort', 'xhigh'],
     ['Default permission mode', 'auto'],
     ['Shell of ! commands', 'bash'],
   ]);
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   fireEvent.click(screen.getByRole('button', { name: 'Claude Code /config' }));
 
@@ -444,7 +462,7 @@ test('the Extensions section has a switch for each built-in Extension; a switch 
   cleanup();
 
   const restart = setup({ extensions: { 'session-rail': false } }, 'extensions');
-  expect(screen.getByRole('status').textContent).toContain('engine server');
+  expect(screen.getByRole('status').textContent).toContain('short restart');
   fireEvent.click(screen.getByRole('button', { name: 'Restart now' }));
   expect(restart.onRestart).toHaveBeenLastCalledWith(['window', 'server']);
 });
@@ -473,7 +491,7 @@ test('a running apply, Roll back, or update shows the spinner in its button, the
   setup({}, 'builds', { builds: [build(3, { current: true }), build(2, { lastGood: true })], last: null, running: 'roll-back' });
   expect(screen.getByRole('button', { name: 'Rolling back…' })).toBeTruthy();
   cleanup();
-  setup({}, null, noBuilds, engineFacts, { autostart: undefined as never, riderFound: null });
+  setup({}, 'general', noBuilds, engineFacts, { autostart: undefined as never, riderFound: null });
   expect(await screen.findByText('Reading the autostart entry…')).toBeTruthy();
   expect(screen.queryByRole('switch', { name: 'Autostart' })).toBeNull();
   cleanup();
@@ -521,6 +539,96 @@ test('Undo brings back the value from before a Reset, and Esc in a text field le
   expect([document.activeElement === field, onBack.mock.calls.length]).toEqual([false, 0]);
   fireEvent.keyDown(screen.getByTestId('page'), { code: 'Escape', key: 'Escape' });
   expect(onBack).toHaveBeenCalledTimes(1);
+});
+
+test('the Undo of the Rail layout puts back both values that its Reset took', () => {
+  const railTree = { split: 'column', children: [] } as unknown as NonNullable<PageSettings['railTree']>;
+  const railLayout = [['one'], ['two']] as unknown as PageSettings['railLayout'];
+  const seen: Array<[string, unknown]> = [];
+  function Host() {
+    const [settings, setSettings] = useState<PageSettings>({ ...defaults, railTree, railLayout });
+    return (
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PagePart>
+          <SettingsPage settings={settings} rows={keyMap} builds={noBuilds} extensionSections={[]} section="status-rail" onSection={() => {}} onChange={(key, value) => (seen.push([key, value]), setSettings((current) => ({ ...current, [key]: value ?? defaults[key] })))} onApply={() => {}} onRollBack={() => {}} />
+        </PagePart>
+      </KeyMap>
+    );
+  }
+  render(<Host />);
+  fireEvent.click(screen.getByRole('button', { name: 'Reset Rail layout' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the reset of Rail layout' }));
+  expect(seen).toEqual([['railTree', undefined], ['railLayout', undefined], ['railTree', railTree], ['railLayout', railLayout]]);
+  expect(screen.queryByRole('button', { name: 'Undo the reset of Rail layout' })).toBeNull();
+});
+
+test('on a phone, Back from a section that a link of another page opened goes back to that page, and else it goes to the list of sections', () => {
+  vi.stubGlobal('innerWidth', 360);
+  const onSection = vi.fn();
+  const parts = createPhoneScreen();
+  const page = (deep: boolean) => (
+    <PhoneScreenPart screen={parts} deep={deep}>
+      <KeyMap rows={keyMap} runCommand={() => {}}>
+        <PagePart>
+          <SettingsPage settings={defaults} rows={keyMap} builds={noBuilds} extensionSections={[]} section="subagents" onSection={onSection} onChange={() => {}} onApply={() => {}} onRollBack={() => {}} />
+        </PagePart>
+      </KeyMap>
+    </PhoneScreenPart>
+  );
+  const { rerender } = render(page(true));
+  expect(parts.get().title).toMatchObject({ title: 'New Session', back: null });
+  rerender(page(false));
+  parts.get().title?.back?.current?.();
+  expect(onSection).toHaveBeenCalledExactlyOnceWith(null);
+});
+
+test('on an open phone, Back from a section that you opened in the list goes to the list, also when you came to the Settings from a chat', () => {
+  vi.stubGlobal('innerWidth', 360);
+  const parts = createPhoneScreen();
+  function Host() {
+    const [section, setSection] = useState<string | null>(null);
+    return (
+      <PhoneScreenPart screen={parts} deep>
+        <KeyMap rows={keyMap} runCommand={() => {}}>
+          <PagePart>
+            <SettingsPage settings={defaults} rows={keyMap} builds={noBuilds} extensionSections={[]} section={section} onSection={setSection} onChange={() => {}} onApply={() => {}} onRollBack={() => {}} />
+          </PagePart>
+        </KeyMap>
+      </PhoneScreenPart>
+    );
+  }
+  render(<Host />);
+  expect(parts.get().title).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /^New Session/ }));
+  expect(parts.get().title?.title).toBe('New Session');
+  act(() => parts.get().title?.back?.current?.());
+  expect([parts.get().title, screen.getByRole('navigation', { name: 'Sections' }).hidden]).toEqual([null, false]);
+});
+
+test('a phone does not show a setting that has an effect only in a window of a PC, also not in the filter, and a narrow window of a PC shows it', () => {
+  const screenOf = (coarse: boolean): void => {
+    vi.stubGlobal('innerWidth', coarse ? 360 : 380);
+    vi.stubGlobal('innerHeight', 800);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: coarse && query.includes('coarse'), addEventListener: () => {}, removeEventListener: () => {} }));
+  };
+  const find = (words: string): Array<string | null> => {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter settings' }), { target: { value: words } });
+    return rowNames();
+  };
+  screenOf(true);
+  setup({}, 'general');
+  expect(rowNames()).toEqual(['List sorts', 'Default shell']);
+  cleanup();
+  setup({}, null);
+  expect(screen.getByRole('button', { name: /^General/ }).textContent).toContain('List sorts and the shell of a Terminal');
+  expect(find('zoom')).toEqual([]);
+  cleanup();
+  screenOf(false);
+  setup({}, 'general');
+  expect(rowNames()).toEqual(['Autostart', 'Zoom', 'Panel zooms', 'List sorts', 'Default shell', 'Rider path']);
+  cleanup();
+  setup({}, null);
+  expect(find('zoom')).toContain('Zoom');
 });
 
 test('a template or a phrase that arrives from another PC while a field has the focus is in the next change, and the own typing stays', () => {

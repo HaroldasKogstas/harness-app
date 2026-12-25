@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BusyButtonProps, WaitProps } from '@harness/extension-api';
 import { Spinner } from './Spinner.tsx';
 
 export const waitDelayMs = 300;
+
+const busyDelayMs = 150;
 
 export function Wait({ text, delay = waitDelayMs, className = '' }: WaitProps) {
   const [shown, setShown] = useState(delay <= 0);
@@ -48,6 +50,8 @@ export function BusyButton({ busy = false, busyText, onClick, disabled, children
   const [running, setRunning] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const mounted = useRef(true);
+  const button = useRef<HTMLButtonElement>(null);
+  const focused = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -55,14 +59,24 @@ export function BusyButton({ busy = false, busyText, onClick, disabled, children
     };
   }, []);
   const on = busy || running;
+  const [atOnce] = useState(busy);
+  const late = useLate(on ? 'busy' : null, busyDelayMs) || (on && atOnce);
+  useLayoutEffect(() => {
+    if (on || !focused.current) return;
+    focused.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+  }, [on]);
   return (
     <>
       <button
+        ref={button}
         type="button"
         {...rest}
         disabled={disabled === true || on}
         aria-busy={on || undefined}
+        data-late={late || undefined}
         onClick={(event) => {
+          focused.current = event.currentTarget === document.activeElement;
           setFailed(null);
           const result = onClick?.(event);
           if (!(result instanceof Promise)) return;
@@ -72,8 +86,8 @@ export function BusyButton({ busy = false, busyText, onClick, disabled, children
             .finally(() => mounted.current && setRunning(false));
         }}
       >
-        {on && <Spinner className="size-3.5" />}
-        {on && busyText !== undefined ? busyText : children}
+        {late && <Spinner className="size-3.5" />}
+        {late && busyText !== undefined ? busyText : children}
       </button>
       {failed !== null && (
         <span role="alert" className="min-w-0 text-red">

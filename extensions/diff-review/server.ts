@@ -57,7 +57,11 @@ export default defineServer(
 
     return {
       data: {
-        diffs: (sessionId) => changes.of(sessionId),
+        diffs: async (sessionId) => {
+          const found = await changes.of(sessionId);
+          const session = sessions.get(sessionId);
+          return found === null ? null : { folder: session?.folder ?? null, ...(session?.incognito === true ? { incognito: true as const } : {}), ...found };
+        },
         counts: async (sessionId) => {
           const found = await changes.of(sessionId);
           if (found === null) return null;

@@ -68,9 +68,9 @@ test('Words and Characters join the status line, the Module menu picks Mine or C
     const block = page.getByTestId('page').getByRole('region', { name: 'Words' });
     const totals = (): Promise<string[]> => block.getByRole('definition').allTextContents();
     await expect.poll(totals, { timeout: 15000 }).toEqual(['3', '4', '7']);
-    await block.getByRole('radio', { name: 'Characters' }).check();
+    await choose(block.getByRole('combobox', { name: 'Count' }), 'chars');
     await expect.poll(totals).toEqual(['14', '21', '35']);
-    await block.getByRole('radio', { name: 'Messages' }).check();
+    await choose(block.getByRole('combobox', { name: 'Count' }), 'messages');
     await expect.poll(totals).toEqual(['1', '1', '2']);
     await expect(block.getByTestId('words-bar')).toHaveCount(1);
     await choose(block.getByRole('combobox', { name: 'Range' }), 'all');

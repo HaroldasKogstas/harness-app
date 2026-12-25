@@ -11,6 +11,7 @@ import { ActivityLine } from './Activity.tsx';
 import { TaskList } from './TaskList.tsx';
 import { QueueRows } from './QueueRows.tsx';
 import { WaitCards } from './Docked.tsx';
+import { Message } from './rows.tsx';
 
 afterEach(cleanup);
 
@@ -61,7 +62,7 @@ function rowsOf(text: string, at: number): ChatRow[] {
       work: [
         tool(id('bash'), 'Bash', text),
         tool(id('err'), 'Bash', text, { error: true, errorText: text }),
-        tool(id('agent'), 'Agent', text, { subagent: { agentId: 'a1', type: text, name: text, uses: 3, tokens: 10, context: 20, ms: 100, running: true, now: text, tools: [tool(id('inner'), 'Read', text)] } }),
+        tool(id('agent'), 'Agent', text, { subagent: { agentId: 'a1', type: text, name: text, uses: 3, tokens: 10, context: 20, ms: 100, running: true, now: text } }),
         { kind: 'tasks', id: id('tasks'), done: 1, total: 3, now: text },
         { kind: 'notice', id: id('notice'), tone: 'warn', text, resetsAt: null },
         { kind: 'message', id: id('message'), from: text, text },
@@ -113,9 +114,7 @@ test('a text with 30 lines, with tabs, or with 5000 characters and no space neve
         {nasty.map((text, index) => (
           <ActivityLine key={index} state={{ kind: 'turn', key: 'k', started: null, activity: { text, since: null }, tokens: null, compacting: false }} phrases={[]} background={background} />
         ))}
-        {nasty.map((text, index) => (
-          <ActivityLine key={index} state={{ kind: 'waiting', waiting: { kind: 'permission', text }, started: null }} phrases={[]} />
-        ))}
+
         <TaskList sessionId="s1" tasks={tasks} running />
         <QueueRows rows={nasty.map((text, index) => ({ uuid: `q${index}`, text, later: false }))} onEdit={() => {}} onSendNow={() => {}} onRemove={() => {}} onMove={() => {}} />
         <WaitCards waits={[{ kind: 'permission', id: 'w1', tool: 'Bash', target: script, input: { command: script }, reason: wide }]} project={wide} onAnswer={() => {}} />
@@ -125,11 +124,22 @@ test('a text with 30 lines, with tabs, or with 5000 characters and no space neve
   );
   act(() => listener?.({ header: { project: { path: 'C:/work/demo', name: 'demo', folderGone: false }, branch: 'main', origin: 'cli', start: null, version: null }, rows, order: rows.map((row) => row.id), live: null, focus: null, view: 'verbose', width: 'text', tasks, background }));
   const frame = screen.getByTestId('frame');
-  for (let round = 0; round < 4; round++) for (const button of frame.querySelectorAll<HTMLElement>('[aria-expanded="false"]')) fireEvent.click(button);
+  for (let round = 0; round < 4; round++) for (const button of frame.querySelectorAll<HTMLElement>('[aria-expanded="false"]:not([aria-haspopup])')) fireEvent.click(button);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(spills(frame)).toEqual([]);
   const scroll = screen.getByTestId('chat-scroll');
   expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth + 1);
+});
+
+test('a name that is wider than the row of a message from another Session is cut at its end and never goes away as a whole', () => {
+  render(
+    <div style={{ width: 260 }}>
+      <Message item={{ kind: 'message', id: 'm1', from: 'Overseer of the demo with a long name', text: 'Run the tests.', session: 's9' }} />
+    </div>,
+  );
+  const name = screen.getByTestId('message-session').getBoundingClientRect();
+  expect(name.right).toBeLessThanOrEqual(screen.getByTestId('message').getBoundingClientRect().right);
+  expect(name.width).toBeGreaterThan(40);
 });
 
 test('a Prompt settles at each narrow width: the link that shows the full Prompt makes its bubble wider, so the fold must not go on and off', async () => {

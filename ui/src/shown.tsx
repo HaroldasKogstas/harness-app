@@ -26,6 +26,8 @@ const isShown = (): boolean => inShell && document.visibilityState === 'visible'
 
 const InSight = createContext(true);
 
+export const useUncovered = (): boolean => use(InSight);
+
 export const useInSight = (): boolean => useSyncExternalStore(subscribe, isShown) && use(InSight);
 
 export function Covered({ covered, children }: { covered: boolean; children: ReactNode }) {
@@ -44,4 +46,31 @@ export function SightOf({ element, children }: { element(): HTMLElement | null |
     return () => observer.disconnect();
   }, []);
   return <InSight value={outer && inSight}>{children}</InSight>;
+}
+
+const MayRest = createContext(false);
+
+export const restAfterMs = 5000;
+
+export function useRests(): boolean {
+  const inSight = useInSight();
+  const out = use(MayRest) && !inSight;
+  const [rests, setRests] = useState(false);
+  useEffect(() => {
+    if (!out) return;
+    const timer = setTimeout(() => setRests(true), restAfterMs);
+    return () => {
+      clearTimeout(timer);
+      setRests(false);
+    };
+  }, [out]);
+  return out && rests;
+}
+
+export function RestsOutOfSight({ element, children }: { element(): HTMLElement | null | undefined; children: ReactNode }) {
+  return (
+    <MayRest value={true}>
+      <SightOf element={element}>{children}</SightOf>
+    </MayRest>
+  );
 }

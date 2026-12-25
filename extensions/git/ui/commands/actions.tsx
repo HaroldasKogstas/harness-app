@@ -91,19 +91,12 @@ export function commandsFor(repo: string, kind: CommandTarget['kind']): Item[] {
   ];
 }
 
-export function customCommandsMenu(region: RegionProps, target: CommandTarget): MenuEntry[][] {
+export function customCommands(region: RegionProps, target: CommandTarget): { own: MenuEntry[]; more: MenuEntry[] } {
   const repo = region.page.repo;
-  if (repo === null) return [];
+  if (repo === null) return { own: [], more: [] };
+  const configure: MenuEntry = { id: 'configure', label: 'Configure Custom Commands…', run: () => openCommandEditor(region) };
   const items = entries(commandsFor(repo, target.kind), (item) => void runCustomCommand(region, item.command, target, item.shared));
-  return [
-    [
-      {
-        id: 'custom-commands',
-        label: 'Custom commands',
-        items: [...items, ...(items.length === 0 ? [{ id: 'none', label: `No commands for a ${targetNames[target.kind]}`, off: 'Add one with Configure' }] : []), { id: 'configure', label: 'Configure custom commands…', run: () => openCommandEditor(region) }],
-      },
-    ],
-  ];
+  return items.length === 0 ? { own: [], more: [configure] } : { own: [{ id: 'custom-commands', label: 'Custom Commands', items: [...items, configure] }], more: [] };
 }
 
 export function quickLaunchCommands(region: RegionProps): Array<{ id: string; label: string; run(): void }> {

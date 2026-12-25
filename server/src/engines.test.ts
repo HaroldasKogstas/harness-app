@@ -51,7 +51,7 @@ function fakeSession(id: string): FakeSession {
     takeUntaken: () => [],
     sending: () => [],
     generateTitle() {},
-    rewindFiles: async () => null,
+    rewindFiles: async () => ({ canRewind: true }),
     askSide: async () => null,
     remoteControl: async () => null,
     live: () => null,

@@ -24,7 +24,7 @@ export function appendSample(series: SystemHistory, time: number, values: Readon
   return next;
 }
 
-const bridgedGap = 3000;
+export const bridgedGap = 3000;
 
 export function valueAt(series: SystemHistory, key: string, time: number): number | null {
   const list = series.values[key];

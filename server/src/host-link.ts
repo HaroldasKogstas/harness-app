@@ -56,7 +56,7 @@ export function hostProgram(pipeName: string, token: string, waitMs = 15_000): (
   return (request) =>
     new Promise((resolve) => {
       const socket = openPipe(pipeName, token);
-      const missing = `${request.label} did not start: the Session host did not answer.`;
+      const missing = `${request.label} did not start, because the Harness did not answer. Try again.`;
       const timer = setTimeout(() => socket.destroy(), waitMs);
       socket.on('error', () => resolve(missing));
       socket.on('close', () => {
@@ -88,7 +88,45 @@ export function hostKnowsCommandEnv(pipeName: string, token: string, waitMs = 15
   return hostKeeps(pipeName, token, 'commandEnv', waitMs);
 }
 
-function hostKeeps(pipeName: string, token: string, flag: 'keptCommands' | 'keptWindows' | 'commandEnv', waitMs: number): Promise<boolean> {
+export function hostKeepsIncognito(pipeName: string, token: string, waitMs = 15_000): Promise<boolean> {
+  return hostKeeps(pipeName, token, 'incognito', waitMs);
+}
+
+export function hostMemory(pipeName: string, token: string, waitMs = 15_000): Promise<Array<{ key: string; data: string }>> {
+  return hostAnswer<Array<{ key: string; data: string }>>(pipeName, token, { __host: 'read-memory' }, [], waitMs, (message, done) => message.__host === 'memory' && done(message.entries));
+}
+
+export function hostEngineLines(pipeName: string, token: string, session: string, waitMs = 15_000): Promise<string[]> {
+  const lines: string[] = [];
+  return hostAnswer(pipeName, token, { __host: 'read-engine-lines', session }, lines, waitMs, (message, done) => {
+    if (message.__host !== 'engine-lines') return;
+    lines.push(...message.lines);
+    if (message.last) done(lines);
+  });
+}
+
+function hostAnswer<T>(pipeName: string, token: string, asked: PipeMessage, none: T, waitMs: number, take: (message: PipeMessage, done: (answer: T) => void) => void): Promise<T> {
+  return new Promise((resolve) => {
+    const socket = openPipe(pipeName, token);
+    socket.setTimeout(waitMs, () => socket.destroy());
+    socket.on('error', () => resolve(none));
+    socket.on('close', () => resolve(none));
+    socket.on(
+      'data',
+      createLineSplitter((line) => {
+        const message = parseHostLine(line);
+        if (message === null) return;
+        take(message, (answer) => {
+          resolve(answer);
+          socket.destroy();
+        });
+      }),
+    );
+    socket.write(hostLine(asked));
+  });
+}
+
+function hostKeeps(pipeName: string, token: string, flag: 'keptCommands' | 'keptWindows' | 'commandEnv' | 'incognito', waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = openPipe(pipeName, token);
     const timer = setTimeout(() => socket.destroy(), waitMs);
@@ -114,7 +152,13 @@ export function hostRequest(pipeName: string, token: string, message: BuildReque
   return awaitApplied(openPipe(pipeName, token), message).then(() => {});
 }
 
-export function hostSpawner(pipeName: string, token: string, record?: Recorder, onPid?: (pid: number) => void, onRefused?: (reason: string) => void): (options: SpawnOptions, sessionId: string, attach?: boolean, cut?: () => boolean) => SpawnedProcess {
+function openForms(line: string): unknown[] {
+  if (!line.includes('"pending_elicitation_requests":[{')) return [];
+  const forms = (JSON.parse(line) as { response?: { pending_elicitation_requests?: unknown } }).response?.pending_elicitation_requests;
+  return Array.isArray(forms) ? forms : [];
+}
+
+export function hostSpawner(pipeName: string, token: string, record?: Recorder, onPid?: (pid: number) => void, onRefused?: (reason: string) => void, incognito = false): (options: SpawnOptions, sessionId: string, attach?: boolean, cut?: () => boolean) => SpawnedProcess {
   return (options, sessionId, attach = false, cut = () => true) => {
     const socket = openPipe(pipeName, token);
     const events = new EventEmitter();
@@ -158,7 +202,7 @@ export function hostSpawner(pipeName: string, token: string, record?: Recorder, 
 
     const env: Record<string, string> = {};
     for (const [name, value] of Object.entries(options.env)) if (value !== undefined) env[name] = value;
-    socket.write(attach ? hostLine({ __host: 'attach-engine', session: sessionId }) : hostLine({ __host: 'spawn-engine', session: sessionId, command: options.command, args: options.args, cwd: options.cwd, env }));
+    socket.write(attach ? hostLine({ __host: 'attach-engine', session: sessionId }) : hostLine({ __host: 'spawn-engine', session: sessionId, command: options.command, args: options.args, cwd: options.cwd, env, ...(incognito ? { incognito } : {}) }));
     socket.on(
       'data',
       createLineSplitter((line) => {
@@ -167,6 +211,7 @@ export function hostSpawner(pipeName: string, token: string, record?: Recorder, 
           if (isHostLine(line)) return;
           record?.('out', line);
           stdout.write(`${line}\n`);
+          if (attach) for (const form of openForms(line)) stdout.write(`${JSON.stringify(form)}\n`);
         } else if (message.__host === 'engine-started') {
           onPid?.(message.pid);
         } else if (message.__host === 'engine-exit') {

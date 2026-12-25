@@ -165,12 +165,11 @@ test('the Context header reads only the summary, so a collapsed Module never ask
   expect(read.mock.calls.map(([name]) => name)).toEqual(['context']);
 });
 
-test('with no Engine, Context shows the bar and the header from the context data, and the breakdown waits for the Session to run here', () => {
+test('with no Engine, Context shows the bar and the header from the context data, with no breakdown', () => {
   const { show, openPathMenu } = setup({ context: summary, contextDetail: null });
   show('context');
 
   expect(screen.getByRole('img', { name: '9% used' })).toBeTruthy();
-  expect(screen.getByText('The breakdown shows while the Session runs here')).toBeTruthy();
   expect(screen.queryAllByRole('row')).toHaveLength(0);
   cleanup();
 
@@ -237,14 +236,14 @@ test('a chip menu reconnects, turns off or on, and signs in through a Terminal, 
 
 test('with no Engine, MCP servers waits for the Session to run here', () => {
   setup({ mcp: null }).show('mcp');
-  expect(screen.getByText('Shows while the Session runs here')).toBeTruthy();
+  expect(screen.getByText('not running').hasAttribute('data-none')).toBe(true);
 });
 
-test('with no data, each Module says so in one line', () => {
+test('with no data, each Module gives one word that the frame shows in its header', () => {
   const { show } = setup({ environment: null, outputs: [] });
-  expect(show('environment').container.textContent).toBe('Nothing yet');
+  expect(show('environment').container.querySelector('[data-none]')?.textContent).toBe('none yet');
   cleanup();
-  expect(show('outputs').container.textContent).toBe('No files yet');
+  expect(show('outputs').container.querySelector('[data-none]')?.textContent).toBe('none');
 });
 
 const now = Date.parse('2026-11-08T10:00:00.000Z');
@@ -302,9 +301,9 @@ test('a shell opens in place with its last output, and a Subagent with its last 
 
 test('with no Engine, Background tasks waits for the Session to run here, and with no tasks it says so', () => {
   setup({ tasks: null }).show('tasks');
-  expect(screen.getByText('Shows while the Session runs here')).toBeTruthy();
+  expect(screen.getByText('not running')).toBeTruthy();
   cleanup();
-  expect(setup({ tasks: { running: [], finished: [] } }).show('tasks').container.textContent).toBe('No tasks yet');
+  expect(setup({ tasks: { running: [], finished: [] } }).show('tasks').container.textContent).toBe('none');
 });
 
 test('each Module of the rail shows a wait while its data loads, and the Session rail with no Session shows none', () => {

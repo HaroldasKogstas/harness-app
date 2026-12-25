@@ -4,22 +4,24 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { PeerAlert, PeerAlertEnd, SessionList, SessionStates } from '@harness/extension-api';
 import type { ServerMessage } from '@harness/protocol';
-import { isRemoteWindow, sharesFor, type DeviceCard, type PeerProjectMarks, type PeerSession, type ShareSet } from '@harness/protocol/devices';
+import { clockGap, isRemoteWindow, sharesFor, type DeviceCard, type PeerProjectMarks, type PeerSession, type ShareSet } from '@harness/protocol/devices';
 import type { KeepWarmView } from '@harness/protocol/keep-warm';
 import type { Log } from '@harness/protocol/log';
+import type { PcNetwork } from '@harness/protocol/network-paths';
 import type { PeerProject } from '@harness/protocol/project-join';
 import { projectsOf } from '@harness/protocol/project-join';
-import type { KeepGoingView, ListedSession, MarksView, SessionState } from '@harness/protocol/sessions';
+import type { AdminView, KeepGoingView, ListedSession, MarksView, SessionState } from '@harness/protocol/sessions';
 import type { Settings } from '@harness/protocol/settings';
 import type { Marks } from '../../marks.ts';
 import type { SettingsSync } from '../../settings-sync.ts';
 import type { Devices } from '../devices.ts';
 import { refuseUpgrade } from '../listener.ts';
 import type { DeviceMessages } from '../messages.ts';
+import { keptAlive } from '../presence.ts';
 import { signedHeaders } from '../signed.ts';
 import type { Device } from '../trust.ts';
-import { chunked, floodGuard, linkPath, linkProofOk, linkProofText, linkVersion, messageLimit, newestFirst, peerSessionOf, promptChunk, readLink, sessionChunk, sessionLimit, streams, streamShares, syncChunk, type HelloDevice, type LinkMessage, type Stream } from './messages.ts';
-import { afterState, alertReader, alertsRoute, isWait, lookMs, seenSince, type OpenAlert } from './alerts.ts';
+import { chunked, floodGuard, linkPath, linkProofOk, linkProofText, linkVersion, messageLimit, newestFirst, onOwnClock, peerSessionOf, promptChunk, readLink, sessionChunk, sessionLimit, streams, streamShares, syncChunk, type HelloDevice, type LinkMessage, type Stream } from './messages.ts';
+import { afterState, alertReader, alertsRoute, isWait, lookMs, seenSince, type AlertLooks, type OpenAlert } from './alerts.ts';
 import type { PhoneWaits } from '../files/files.ts';
 import { createPromptSource, type PromptChange } from './prompts.ts';
 import { openPeerStore, type PeerPrompt } from './store.ts';
@@ -33,8 +35,9 @@ export type PeerLinkOptions = {
   db: DatabaseSync;
   settings: { current(): Settings; subscribe(listener: () => void): () => void };
   sessions: Pick<SessionList, 'list' | 'get' | 'subscribe'>;
-  states: Pick<SessionStates, 'all' | 'state' | 'subscribe'>;
+  states: Pick<SessionStates, 'all' | 'state' | 'subscribe'> & { ready?: Promise<void> | undefined };
   lastInput?: () => number;
+  looks?: AlertLooks & { lookedAt(sessionId: string): number };
   marks: Pick<Marks, 'all' | 'subscribe'>;
   waiting?: { of(sessionId: string): boolean; subscribe(listener: (sessionId: string) => void): () => void };
   files?: PhoneWaits;
@@ -44,10 +47,12 @@ export type PeerLinkOptions = {
   log: Log;
   projectName?: (deviceId: string, project: string) => string | null;
   onRepos?: (listener: (repos: Record<string, string | null>) => void) => () => void;
+  sharedFolders?: { own(): PcNetwork | null; subscribe(listener: () => void): () => void };
   now?: () => number;
-  waits?: { first: number; max: number };
+  waits?: { first: number; max: number; ping: number; grace: number };
   pollMs?: number;
   flushMs?: number;
+  listMs?: number;
 };
 
 export type PeerLink = {
@@ -55,9 +60,11 @@ export type PeerLink = {
   bind(messages: Pick<DeviceMessages, 'setPeerFacts'>): void;
   online(deviceId: string): boolean;
   count(deviceId: string): number;
-  follow(switches: { keepGoing: Views<KeepGoingView>; keepWarm: Views<KeepWarmView> }): void;
+  follow(switches: { keepGoing: Views<KeepGoingView>; keepWarm: Views<KeepWarmView>; adminMode: Views<AdminView> }): void;
   sync(settings: SettingsSync): void;
   agents(deviceId: string): boolean | undefined;
+  admin(deviceId: string): boolean;
+  network(deviceId: string): PcNetwork | null;
   older(deviceId: string): boolean;
   sees(deviceId: string, viewer: string | null): boolean;
   list(deviceId: string): PeerList;
@@ -82,6 +89,7 @@ type Inbound = {
   alertCursor: number | null;
   alertPoll: NodeJS.Timeout | null;
   flush: NodeJS.Timeout | null;
+  flushedAt: number;
   settings: Set<string>;
   settingsFlush: NodeJS.Timeout | null;
   changed: Set<string>;
@@ -94,11 +102,11 @@ type Inbound = {
   hello: string;
 };
 
-type Outbound = { deviceId: string; key: string; ws: WebSocket | null; nonce: string; verified: boolean; wait: number; timer: NodeJS.Timeout | null; ping: NodeJS.Timeout | null; alive: boolean; stopped: boolean; hello: string; settings: string | null };
+type Outbound = { deviceId: string; key: string; ws: WebSocket | null; nonce: string; verified: boolean; wait: number; timer: NodeJS.Timeout | null; ping: NodeJS.Timeout | null; alive: boolean; dialAt: number; called: boolean; stopped: boolean; hello: string; settings: string | null };
 
-type Extras = { marks: MarksView; keepGoing: Record<string, KeepGoingView>; keepWarm: Record<string, KeepWarmView> };
+type Extras = { marks: MarksView; keepGoing: Record<string, KeepGoingView>; keepWarm: Record<string, KeepWarmView>; admin: Record<string, AdminView> };
 
-const faceOf = ({ marks, keepGoing, keepWarm, worktree, file, link }: PeerSession): string => JSON.stringify([marks, keepGoing && [keepGoing.limit, keepGoing.blocked], keepWarm && [keepWarm.until, keepWarm.minutes, keepWarm.blocked], worktree, file, link]);
+const faceOf = ({ marks, keepGoing, keepWarm, admin, worktree, file, link, startedBy }: PeerSession): string => JSON.stringify([marks, keepGoing && [keepGoing.limit, keepGoing.blocked], keepWarm && [keepWarm.until, keepWarm.minutes, keepWarm.blocked], admin && [admin.state, admin.by, admin.last?.at, admin.last?.ended], worktree, file, link, startedBy]);
 
 const clocksOf = ({ keepGoing, keepWarm }: PeerSession): string => JSON.stringify([keepGoing?.next, keepWarm?.next, keepWarm?.cacheAt]);
 
@@ -110,9 +118,7 @@ type Unit = { sessionId: string; session: PeerSession | null; state: SessionStat
 
 const inboundPayload = 64 * 1024;
 
-const pingMs = 30_000;
-
-const listMs = 10_000;
+const firstMs = 40;
 
 const pendingLimit = 20;
 
@@ -120,42 +126,48 @@ const bytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(val
 
 export function openPeerLink(options: PeerLinkOptions): PeerLink {
   const now = options.now ?? Date.now;
-  const waits = options.waits ?? { first: 5_000, max: 60_000 };
+  const waits = options.waits ?? { first: 500, max: 5_000, ping: 10_000, grace: 5_000 };
   const pollMs = options.pollMs ?? 1_500;
   const flushMs = options.flushMs ?? 500;
+  const listMs = options.listMs ?? 10_000;
   const { trust } = options.devices;
   const store = openPeerStore(options.db);
   const source = createPromptSource(options.db, (sessionId) => options.sessions.get(sessionId)?.project?.path ?? null);
-  const unimportant = (sessionId: string): boolean => {
+  const silent = (sessionId: string): boolean => {
     const marks = options.marks.all();
     const project = options.sessions.get(sessionId)?.project?.path;
-    return marks.sessions[sessionId]?.unimportant === true || (project !== undefined && marks.projects[project]?.unimportant === true);
+    return marks.sessions[sessionId]?.muted === true || marks.sessions[sessionId]?.unimportant === true || (project !== undefined && marks.projects[project]?.unimportant === true);
   };
-  const reader = alertReader(options.db, (sessionId) => options.sessions.get(sessionId)?.name ?? null, unimportant);
+  const reader = alertReader(options.db, (sessionId) => options.sessions.get(sessionId)?.name ?? null, silent, options.looks?.lookedAt);
   const alertListeners = new Set<(alert: PeerAlert) => void>();
   const endListeners = new Set<(end: PeerAlertEnd) => void>();
   const openAlerts = new Map<string, Map<string, OpenAlert>>();
-  const ready = Promise.resolve(options.ready).catch(() => undefined);
+  const ready = Promise.allSettled([options.ready, options.states.ready]);
   const wss = new WebSocketServer({ noServer: true, maxPayload: inboundPayload, perMessageDeflate: false });
   const inbound = new Set<Inbound>();
   const outbound = new Map<string, Outbound>();
   const cursors = new Map<string, number>();
-  const viewers = new Map<string, Set<string>>();
   const sockets = new Set<ListSocket>();
   const flushes = new Map<string, NodeJS.Timeout>();
   const slowFlushes = new Map<string, NodeJS.Timeout>();
   const stateFlushes = new Map<string, NodeJS.Timeout>();
   const pendingStates = new Map<string, { states: Set<string>; activity: Map<string, number> }>();
+  const pendingRows = new Map<string, Set<string>>();
   const lastList = new Map<string, number>();
+  const lastStates = new Map<string, number>();
   const listeners = new Set<() => void>();
   const facts = new Map<string, string>();
+  const graces = new Map<string, NodeJS.Timeout>();
   const trustStates = new Map(trust.list().map((device) => [device.deviceId, device.state]));
   const removals = new Map<string, number>();
   const distrusts = new Set<string>();
   const uncontrolled = new Set<string>();
   const terminalGives = new Map<string, boolean>();
   const agentGives = new Map<string, boolean>();
+  const adminGives = new Set<string>();
+  const networks = new Map<string, PcNetwork>();
   const olderPcs = new Set<string>();
+  const clockGaps = new Map<string, number>();
   const projectMarks = new Map<string, PeerProjectMarks>();
   const stampRemoval = options.db.prepare('UPDATE devices SET removed_at = ? WHERE device_id = ?');
   const removalRow = options.db.prepare('SELECT removed_at FROM devices WHERE device_id = ?');
@@ -174,17 +186,22 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
   };
   const keyOf = (device: Device): string => `${device.origin ?? ''}\n${device.publicKey}`;
   const cardOf = (device: Device): DeviceCard => ({ deviceId: device.deviceId, name: device.name, kind: device.kind, icon: device.icon, publicKey: device.publicKey, origin: device.origin });
-  const removedMessage = (device: Device) => {
-    const at = removalRow.get(device.deviceId)?.removed_at;
-    return { type: 'device-removed', deviceId: device.deviceId, at: typeof at === 'number' ? at : device.addedAt };
+  const removedAt = (deviceId: string): number | null => {
+    const at = removalRow.get(deviceId)?.removed_at;
+    return typeof at === 'number' ? at : null;
   };
+
+  const addedMessage = (device: Device) => ({ type: 'device-added', device: cardOf(device), at: device.addedAt });
+
+  const removedMessage = (device: Device) => ({ type: 'device-removed', deviceId: device.deviceId, at: removedAt(device.deviceId) ?? device.addedAt });
+
   const helloOf = (): HelloDevice => {
     const own = options.devices.summary();
     return { name: own.name, icon: own.icon, color: own.color, kind: 'pc' };
   };
   const greet = (ws: WebSocket | null, proof: string | null): string => {
     const device = helloOf();
-    write(ws, { type: 'hello', v: linkVersion, version: options.version, build: options.build, device, ...(proof === null ? {} : { proof }) });
+    write(ws, { type: 'hello', v: linkVersion, version: options.version, build: options.build, device, now: now(), ...(proof === null ? {} : { proof }) });
     return JSON.stringify(device);
   };
   const lookOf = (device: HelloDevice | null) => (device === null ? {} : { look: { name: device.name, icon: device.icon, color: device.color } });
@@ -195,15 +212,15 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     for (const link of inbound) if (link.hello !== text) link.hello = greet(link.ws, link.proof);
     for (const link of open) if (link.hello !== text) link.hello = greet(link.ws, null);
   };
-  const online = (deviceId: string): boolean => outbound.get(deviceId)?.verified === true || [...inbound].some((link) => link.deviceId === deviceId);
+  const online = (deviceId: string): boolean => graces.has(deviceId) || outbound.get(deviceId)?.verified === true || [...inbound].some((link) => link.deviceId === deviceId);
   const shownDevices = (): Device[] => trust.list().filter((device) => device.state === 'trusted' && device.kind === 'pc');
   const sharingOf = (deviceId: string) => {
     const files = options.files?.sharing(deviceId) ?? null;
     return files === null ? {} : { files };
   };
-  const factsOf = (deviceId: string) => (trust.get(deviceId)?.kind === 'pc' ? { online: online(deviceId), sessions: store.count(deviceId), ...(distrusts.has(deviceId) ? { trustsThis: false } : {}), ...(uncontrolled.has(deviceId) ? { controls: false } : {}), ...(agentGives.has(deviceId) ? { agents: agentGives.get(deviceId) === true } : {}), ...(terminalGives.has(deviceId) ? { terminals: terminalGives.get(deviceId) === true } : {}) } : sharingOf(deviceId));
+  const factsOf = (deviceId: string) => (trust.get(deviceId)?.kind === 'pc' ? { online: online(deviceId), sessions: store.count(deviceId), ...(distrusts.has(deviceId) ? { trustsThis: false } : {}), ...(uncontrolled.has(deviceId) ? { controls: false } : {}), ...(agentGives.has(deviceId) ? { agents: agentGives.get(deviceId) === true } : {}), ...(terminalGives.has(deviceId) ? { terminals: terminalGives.get(deviceId) === true } : {}), ...(adminGives.has(deviceId) ? { admin: true } : {}) } : sharingOf(deviceId));
 
-  const allowedFor = (deviceId: string, viewer: string | null): boolean => viewer === null || (viewer !== deviceId && (viewers.get(deviceId)?.has(viewer) ?? false));
+  const allowedFor = (deviceId: string, viewer: string | null): boolean => viewer === null || (viewer !== deviceId && store.viewers(deviceId).has(viewer));
 
   const messageFor = (deviceId: string, viewer: string | null): ServerMessage => {
     const allowed = allowedFor(deviceId, viewer);
@@ -217,6 +234,8 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     else if (!socket.shown.delete(deviceId)) return;
     socket.send(messageFor(deviceId, socket.viewer));
   };
+
+  const soonAfter = (last = 0): number => Math.min(flushMs, Math.max(firstMs, last + flushMs - now()));
 
   const once = (timers: Map<string, NodeJS.Timeout>, deviceId: string, ms: number, run: () => void): void => {
     if (timers.has(deviceId)) return;
@@ -234,15 +253,27 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     timers.delete(deviceId);
   };
 
+  const lost = (deviceId: string): void => {
+    const end = (): void => {
+      if (outbound.get(deviceId)?.verified === true) return;
+      store.clearStates(deviceId);
+      changed(deviceId);
+    };
+    if (waits.grace === 0) end();
+    else once(graces, deviceId, waits.grace, end);
+  };
+
   const sendList = (deviceId: string): void => {
     for (const timers of [flushes, slowFlushes, stateFlushes]) drop(timers, deviceId);
     pendingStates.delete(deviceId);
+    pendingRows.delete(deviceId);
     lastList.set(deviceId, now());
     for (const socket of sockets) sendTo(socket, deviceId);
   };
 
   const sendStates = (deviceId: string): void => {
     const pending = pendingStates.get(deviceId);
+    lastStates.set(deviceId, now());
     pendingStates.delete(deviceId);
     if (pending === undefined) return;
     const up = online(deviceId);
@@ -256,6 +287,13 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     for (const socket of sockets) if (allowedFor(deviceId, socket.viewer)) socket.send({ type: 'peer-states', device: deviceId, online: up, states, activity });
   };
 
+  const sendRows = (deviceId: string): void => {
+    const rows = [...(pendingRows.get(deviceId) ?? [])].flatMap((sessionId) => store.session(deviceId, sessionId) ?? []);
+    pendingRows.delete(deviceId);
+    lastList.set(deviceId, now());
+    for (const socket of sockets) if (allowedFor(deviceId, socket.viewer)) socket.send({ type: 'peer-states', device: deviceId, online: online(deviceId), states: {}, activity: {}, rows });
+  };
+
   const changed = (deviceId: string): void => {
     if (closed) return;
     const next = JSON.stringify(factsOf(deviceId));
@@ -263,18 +301,21 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       facts.set(deviceId, next);
       for (const listener of listeners) listener();
     }
-    once(flushes, deviceId, flushMs, () => sendList(deviceId));
+    once(flushes, deviceId, soonAfter(lastList.get(deviceId)), () => sendList(deviceId));
   };
 
-  const touched = (deviceId: string, states: readonly string[], activity: ReadonlyMap<string, number>, other: boolean): void => {
+  const touched = (deviceId: string, states: readonly string[], activity: ReadonlyMap<string, number>, rows: readonly string[]): void => {
     if (closed) return;
-    if (other) once(slowFlushes, deviceId, Math.max(flushMs, (lastList.get(deviceId) ?? 0) + listMs - now()), () => sendList(deviceId));
+    if (rows.length > 0) {
+      pendingRows.set(deviceId, new Set([...(pendingRows.get(deviceId) ?? []), ...rows]));
+      once(slowFlushes, deviceId, Math.min(listMs, Math.max(flushMs, (lastList.get(deviceId) ?? 0) + listMs - now())), () => sendRows(deviceId));
+    }
     if (states.length === 0 && activity.size === 0) return;
     const pending = pendingStates.get(deviceId) ?? { states: new Set<string>(), activity: new Map<string, number>() };
     for (const sessionId of states) pending.states.add(sessionId);
     for (const [sessionId, at] of activity) pending.activity.set(sessionId, at);
     pendingStates.set(deviceId, pending);
-    once(stateFlushes, deviceId, flushMs, () => sendStates(deviceId));
+    once(stateFlushes, deviceId, soonAfter(lastStates.get(deviceId)), () => sendStates(deviceId));
   };
 
   const endAlerts = (deviceId: string, states: Record<string, SessionState>): void => {
@@ -292,13 +333,13 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
 
   const putSessions = (deviceId: string, message: Extract<LinkMessage, { type: 'sessions' }>): void => {
     let list = message.full || message.projectMarks !== undefined || message.removed.some((sessionId) => store.session(deviceId, sessionId) !== undefined);
-    let other = false;
+    const rows: string[] = [];
     const activity = new Map<string, number>();
     for (const session of message.sessions) {
       const known = store.session(deviceId, session.sessionId);
       if (known === undefined || known.name !== session.name || known.folder !== session.folder || known.project.path !== session.project.path || known.project.name !== session.project.name || known.project.repo !== session.project.repo || known.project.gone !== session.project.gone || faceOf(known) !== faceOf(session)) list = true;
       else if (known.lastActivity !== session.lastActivity || known.length !== session.length || known.created !== session.created || known.origin !== session.origin || clocksOf(known) !== clocksOf(session)) {
-        other = true;
+        rows.push(session.sessionId);
         if (session.lastActivity !== null && session.lastActivity !== known.lastActivity) activity.set(session.sessionId, session.lastActivity);
       }
     }
@@ -307,19 +348,22 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     if (message.projectMarks !== undefined) projectMarks.set(deviceId, message.projectMarks);
     else if (message.full) projectMarks.delete(deviceId);
     if (list) changed(deviceId);
-    else touched(deviceId, Object.keys(message.states), activity, other);
+    else touched(deviceId, Object.keys(message.states), activity, rows);
   };
 
   const forget = (deviceId: string): void => {
+    drop(graces, deviceId);
     uncontrolled.delete(deviceId);
     agentGives.delete(deviceId);
+    adminGives.delete(deviceId);
+    networks.delete(deviceId);
     terminalGives.delete(deviceId);
     olderPcs.delete(deviceId);
+    clockGaps.delete(deviceId);
     projectMarks.delete(deviceId);
     openAlerts.delete(deviceId);
     store.clearSessions(deviceId);
     store.clearPrompts(deviceId);
-    viewers.delete(deviceId);
     cursors.delete(deviceId);
     changed(deviceId);
   };
@@ -340,16 +384,18 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
   }
 
   function sendGives(link: Inbound, device: Device): void {
-    const { control, agents, terminal } = sharesOf(device);
-    const text = JSON.stringify({ control, agents, terminal });
+    const { sessions, control, agents, terminal, files } = sharesOf(device);
+    const network = files ? (options.sharedFolders?.own() ?? null) : null;
+    const gives = { control: sessions && control, agents, terminal, admin: terminal, ...network };
+    const text = JSON.stringify(gives);
     if (text === link.gives) return;
     link.gives = text;
-    write(link.ws, { type: 'gives', control, agents, terminal });
+    write(link.ws, { type: 'gives', ...gives });
   }
 
-  const peerSession = (session: ListedSession, extras: Extras): PeerSession | null => peerSessionOf(session, { marks: extras.marks.sessions[session.sessionId], keepGoing: extras.keepGoing[session.sessionId], keepWarm: extras.keepWarm[session.sessionId] });
+  const peerSession = (session: ListedSession, extras: Extras): PeerSession | null => peerSessionOf(session, { marks: extras.marks.sessions[session.sessionId], keepGoing: extras.keepGoing[session.sessionId], keepWarm: extras.keepWarm[session.sessionId], admin: extras.admin[session.sessionId] });
 
-  const extrasNow = (): Extras => ({ marks: options.marks.all(), keepGoing: switches?.keepGoing.views() ?? {}, keepWarm: switches?.keepWarm.views() ?? {} });
+  const extrasNow = (): Extras => ({ marks: options.marks.all(), keepGoing: switches?.keepGoing.views() ?? {}, keepWarm: switches?.keepWarm.views() ?? {}, admin: switches?.adminMode.views() ?? {} });
 
   const waitStarts = new Map<string, number>();
 
@@ -364,11 +410,13 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     const marksChanged = full || text !== link.projectMarks;
     link.projectMarks = text;
     if (units.length === 0 && removed.length === 0 && !marksChanged) return;
+    const device = trust.get(link.deviceId);
+    const seen = device !== null && sharesOf(device).terminal ? (session: PeerSession) => session : ({ admin: _, ...session }: PeerSession): PeerSession => session;
     const chunks = chunked(units, sessionChunk, (unit) => bytesOf(unit.session) + bytesOf(unit.state) + unit.sessionId.length + 8);
     chunks.forEach((chunk, index) => {
       const states: Record<string, SessionState> = {};
       for (const unit of chunk) if (unit.state !== null) states[unit.sessionId] = unit.state;
-      write(link.ws, { type: 'sessions', full: full && index === 0, sessions: chunk.flatMap((unit) => unit.session ?? []), removed: index === 0 ? removed : [], states, ...(index === 0 && marksChanged ? { projectMarks: marks } : {}) });
+      write(link.ws, { type: 'sessions', full: full && index === 0, sessions: chunk.flatMap((unit) => (unit.session === null ? [] : [seen(unit.session)])), removed: index === 0 ? removed : [], states, ...(index === 0 && marksChanged ? { projectMarks: marks } : {}) });
     });
   }
 
@@ -431,7 +479,7 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     } else {
       for (const device of trust.list()) {
         if (device.deviceId === link.deviceId) continue;
-        if (device.state === 'trusted') write(link.ws, { type: 'device-added', device: cardOf(device) });
+        if (device.state === 'trusted') write(link.ws, addedMessage(device));
         else if (device.state === 'removed') write(link.ws, removedMessage(device));
       }
     }
@@ -473,7 +521,7 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       if (device === null) for (const stream of ['sessions', 'prompts'] as const) stopStream(link, stream, true);
       return void link.ws.close(4003, 'The device is not trusted.');
     }
-    if (!linkOn()) return void link.ws.close(1001, 'The device link is off.');
+    if (!linkOn()) return void link.ws.close(1001, 'The Device link is off.');
     const shares = sharesOf(device);
     sendGives(link, device);
     for (const stream of streams) {
@@ -487,6 +535,7 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
 
   function flushSessions(link: Inbound): void {
     link.flush = null;
+    link.flushedAt = now();
     if (!link.live) return;
     const units: Unit[] = [];
     const extras = extrasNow();
@@ -503,18 +552,20 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
   }
 
   const later = (link: Inbound): void => {
-    if (link.flush === null) link.flush = setTimeout(() => flushSessions(link), flushMs);
+    if (link.flush === null) link.flush = setTimeout(() => flushSessions(link), soonAfter(link.flushedAt));
   };
 
   function serve(ws: WebSocket, device: Device, nonce: string): void {
     const deviceId = device.deviceId;
     for (const other of inbound) if (other.deviceId === deviceId) other.ws.close(4000, 'A newer link of this device replaced it.');
     const proof = options.devices.identity().sign(linkProofText(nonce, deviceId, ownId()));
-    const link: Inbound = { deviceId, key: keyOf(device), ws, wanted: new Set(), active: new Set(), stopped: new Set(), live: false, cursor: null, poll: null, alertCursor: null, alertPoll: null, flush: null, settings: new Set(), settingsFlush: null, changed: new Set(), removed: new Set(), touched: new Set(), viewers: '', gives: '', projectMarks: '', proof, hello: '' };
+    const link: Inbound = { deviceId, key: keyOf(device), ws, wanted: new Set(), active: new Set(), stopped: new Set(), live: false, cursor: null, poll: null, alertCursor: null, alertPoll: null, flush: null, flushedAt: 0, settings: new Set(), settingsFlush: null, changed: new Set(), removed: new Set(), touched: new Set(), viewers: '', gives: '', projectMarks: '', proof, hello: '' };
     const flood = floodGuard(100, 512 * 1024);
+    const rest = keptAlive(ws, waits.ping);
     inbound.add(link);
     distrusts.delete(deviceId);
     changed(deviceId);
+    dialNow(deviceId);
     link.hello = greet(ws, proof);
     ws.on('message', (data: RawData, binary: boolean) => {
       if (closed) return;
@@ -533,10 +584,11 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       reconcile(link);
     });
     ws.on('close', () => {
+      rest();
       inbound.delete(link);
       for (const stream of [...link.active]) stopStream(link, stream, false);
       if (link.flush !== null) clearTimeout(link.flush);
-      changed(deviceId);
+      if (!closed && outbound.get(deviceId)?.verified !== true) lost(deviceId);
     });
     ws.on('error', () => {});
   }
@@ -547,7 +599,8 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     wss.handleUpgrade(req, socket, head, (ws) => serve(ws, context.device, nonce));
   }
 
-  function receive(link: Outbound, ws: WebSocket, message: LinkMessage): void {
+  function receive(link: Outbound, ws: WebSocket, given: LinkMessage): void {
+    const message = onOwnClock(given, clockGaps.get(link.deviceId) ?? 0);
     const device = trust.trusted(link.deviceId);
     if (device === null) return void ws.close(4003, 'The device is not trusted.');
     if (!link.verified || message.type === 'hello') {
@@ -557,11 +610,13 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       }
       if (message.v !== linkVersion) {
         options.log('device-link-refused', { device: link.deviceId, reason: `link version ${message.v}` });
-        return void ws.close(4000, 'The device link versions differ.');
+        return void ws.close(4000, 'The two Harness versions do not fit. Update both.');
       }
       if (link.verified) return void trust.seen(link.deviceId, now(), { version: message.version, ...lookOf(message.device) });
       link.verified = true;
       link.wait = waits.first;
+      clockGaps.set(link.deviceId, message.now === undefined ? 0 : clockGap(message.now, now(), now() - link.dialAt, clockGaps.get(link.deviceId) ?? 0));
+      drop(graces, link.deviceId);
       distrusts.delete(link.deviceId);
       trust.seen(link.deviceId, now(), { version: message.version, ...lookOf(message.device) });
       options.log('device-link-up', { device: link.deviceId });
@@ -574,14 +629,18 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       store.putPrompts(link.deviceId, message);
       if (!message.more) cursors.set(link.deviceId, message.cursor);
     } else if (message.type === 'viewers') {
-      viewers.set(link.deviceId, new Set(message.devices));
+      store.putViewers(link.deviceId, message.devices, now());
       for (const listener of listeners) listener();
       changed(link.deviceId);
     } else if (message.type === 'gives') {
       if (message.control) uncontrolled.delete(link.deviceId);
       else uncontrolled.add(link.deviceId);
+      if (message.network === undefined) networks.delete(link.deviceId);
+      else networks.set(link.deviceId, message.network);
       if (message.terminal === undefined) terminalGives.delete(link.deviceId);
       else terminalGives.set(link.deviceId, message.terminal);
+      if (message.admin === true) adminGives.add(link.deviceId);
+      else adminGives.delete(link.deviceId);
       if (message.agents === undefined) {
         agentGives.delete(link.deviceId);
         olderPcs.add(link.deviceId);
@@ -594,7 +653,6 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       if (message.what === 'sessions') {
         store.clearSessions(link.deviceId);
         projectMarks.delete(link.deviceId);
-        viewers.delete(link.deviceId);
         changed(link.deviceId);
       }
       if (message.what === 'prompts') {
@@ -621,11 +679,14 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       if (target === ownId() || target === link.deviceId) return;
       if (message.type === 'device-added') {
         if (trust.list().filter((known) => known.state === 'pending' && known.addedBy === link.deviceId).length >= pendingLimit) return;
-        if (trust.learn(message.device, link.deviceId, now()) !== null) options.log('device-learned', { device: target, by: link.deviceId });
+        const removed = removedAt(target);
+        const pairedAt = Math.min(message.at ?? 0, now());
+        const again = removed !== null && pairedAt > removed;
+        if (trust.learn(message.device, link.deviceId, again ? pairedAt : now(), again) !== null) options.log('device-learned', { device: target, by: link.deviceId });
       } else {
         const known = trust.get(target);
         const at = Math.min(message.at, now());
-        if (known === null || (known.state === 'trusted' && known.addedAt >= at)) return;
+        if (known === null || ((known.state === 'trusted' || removedAt(target) !== null) && known.addedAt >= at)) return;
         removals.set(target, at);
         if (trust.setState(target, 'removed')) options.log('device-removed-by-peer', { device: target, by: link.deviceId });
         removals.delete(target);
@@ -647,8 +708,9 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     for (const link of outbound.values()) if (link.verified && link.settings !== settingsWanted(link.deviceId)) subscribe(link);
   };
 
-  function dial(link: Outbound): void {
+  function dial(link: Outbound, called = false): void {
     link.timer = null;
+    link.called = called;
     const device = trust.trusted(link.deviceId);
     if (link.stopped || device === null || device.origin === null || !linkOn()) return;
     const headers = options.devices.signer().headersFor(device.deviceId, 'GET', linkPath);
@@ -658,16 +720,23 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     const ws = new WebSocket(url, { headers, maxPayload: messageLimit, handshakeTimeout: 15_000, perMessageDeflate: false, followRedirects: false });
     const flood = floodGuard(600, 40 * 1024 * 1024);
     link.ws = ws;
+    link.dialAt = now();
     link.verified = false;
     link.alive = true;
+    let refused: http.IncomingMessage | null = null;
+    ws.on('unexpected-response', (_request, response) => {
+      refused = response;
+      ws.terminate();
+    });
     ws.on('open', () => {
+      options.devices.signer().answered(link.deviceId, link.nonce, 101, {});
       link.hello = greet(ws, null);
       subscribe(link);
       link.ping = setInterval(() => {
         if (!link.alive) return void ws.terminate();
         link.alive = false;
         ws.ping();
-      }, pingMs);
+      }, waits.ping);
     });
     ws.on('pong', () => {
       link.alive = true;
@@ -686,24 +755,28 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     });
     ws.on('error', (error) => {
       if (closed) return;
-      if (/Unexpected server response: 403\b/.test(error.message) && trust.trusted(link.deviceId) !== null) {
+      const status = refused?.statusCode ?? 0;
+      if (status === 403 && trust.trusted(link.deviceId) !== null) {
         distrusts.add(link.deviceId);
         forget(link.deviceId);
       }
-      if (link.wait === waits.first) options.log('device-link-failed', { device: link.deviceId, error: error.message.slice(0, 200) });
+      if (status === 401) {
+        options.devices.signer().answered(link.deviceId, link.nonce, status, refused?.headers ?? {});
+        for (const listener of listeners) listener();
+      }
+      if (link.wait === waits.first) options.log('device-link-failed', { device: link.deviceId, error: refused === null ? error.message.slice(0, 200) : `The Device answered ${status}.` });
     });
     ws.on('close', () => {
+      if (link.ws !== ws || closed) return;
       if (link.ping !== null) clearInterval(link.ping);
       link.ping = null;
-      if (link.ws !== ws || closed) return;
       link.ws = null;
       const was = link.verified;
       link.verified = false;
-      store.clearStates(link.deviceId);
       if (was) {
         trust.seen(link.deviceId, now());
         options.log('device-link-down', { device: link.deviceId });
-        changed(link.deviceId);
+        lost(link.deviceId);
       }
       if (link.stopped || closed) return;
       link.timer = setTimeout(() => dial(link), link.wait);
@@ -711,8 +784,32 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     });
   }
 
+  let ticked = now();
+  const clockWatch = setInterval(() => {
+    const passed = now() - ticked;
+    ticked = now();
+    if (passed >= 0 && passed <= waits.ping * 2 + 5_000) return;
+    for (const link of outbound.values()) link.ws?.terminate();
+    for (const link of inbound) link.ws.terminate();
+  }, waits.ping).unref();
+
+  function dialNow(deviceId: string): void {
+    const link = outbound.get(deviceId);
+    if (link === undefined || link.verified || (link.timer === null && (link.called || now() - link.dialAt < 1_000))) return;
+    if (link.timer !== null) clearTimeout(link.timer);
+    const old = link.ws;
+    link.ws = null;
+    if (link.ping !== null) clearInterval(link.ping);
+    link.ping = null;
+    old?.terminate();
+    link.wait = waits.first;
+    dial(link, true);
+  }
+
   function stopDialer(link: Outbound): void {
     link.stopped = true;
+    const shown = link.verified || graces.has(link.deviceId);
+    drop(graces, link.deviceId);
     if (link.timer !== null) clearTimeout(link.timer);
     link.timer = null;
     const ws = link.ws;
@@ -720,9 +817,9 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     if (link.ping !== null) clearInterval(link.ping);
     link.ping = null;
     outbound.delete(link.deviceId);
-    ws?.close(1000, 'The device link stopped.');
-    if (link.verified) {
-      link.verified = false;
+    ws?.close(1000, 'The Device link stopped.');
+    link.verified = false;
+    if (shown) {
       store.clearStates(link.deviceId);
       changed(link.deviceId);
     }
@@ -739,17 +836,17 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       if (!on) continue;
       for (const link of inbound) {
         if (!link.active.has('devices') || link.deviceId === device.deviceId) continue;
-        if (device.state === 'trusted') write(link.ws, { type: 'device-added', device: cardOf(device) });
+        if (device.state === 'trusted') write(link.ws, addedMessage(device));
         if (device.state === 'removed') write(link.ws, removedMessage(device));
       }
     }
-    for (const deviceId of new Set([...store.devices(), ...viewers.keys()])) if (trust.trusted(deviceId) === null) forget(deviceId);
+    for (const deviceId of store.devices()) if (trust.trusted(deviceId) === null) forget(deviceId);
     for (const link of [...inbound]) reconcile(link);
     const wanted = new Map(on ? trust.list().flatMap((device) => (device.state === 'trusted' && device.kind === 'pc' && device.origin !== null && device.deviceId !== ownId() ? [[device.deviceId, keyOf(device)] as const] : [])) : []);
     for (const link of [...outbound.values()]) if (wanted.get(link.deviceId) !== link.key) stopDialer(link);
     for (const [deviceId, key] of wanted) {
       if (outbound.has(deviceId)) continue;
-      const link: Outbound = { deviceId, key, ws: null, nonce: '', verified: false, wait: waits.first, timer: null, ping: null, alive: true, stopped: false, hello: '', settings: null };
+      const link: Outbound = { deviceId, key, ws: null, nonce: '', verified: false, wait: waits.first, timer: null, ping: null, alive: true, dialAt: 0, called: false, stopped: false, hello: '', settings: null };
       outbound.set(deviceId, link);
       dial(link);
     }
@@ -767,7 +864,7 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
   const waitsNow = new Set<string>();
   let wantedPrompts = promptsWanted();
   let wantedAlerts = alertsWanted();
-  const alerts = alertsRoute({ reader, trust, shares: sharesOf, files: options.files, now });
+  const alerts = alertsRoute({ reader, looks: options.looks, trust, shares: sharesOf, files: options.files, now });
   const unsubscribers = [
     options.files?.subscribe(() => {
       for (const listener of listeners) listener();
@@ -775,6 +872,9 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     options.devices.routes.addUpgrade({ path: linkPath, proof: 'signed', upgrade }),
     options.devices.routes.add(alerts),
     options.devices.subscribe(refresh),
+    options.sharedFolders?.subscribe(() => {
+      for (const link of inbound) if (link.wanted.size > 0) reconcile(link);
+    }) ?? (() => {}),
     options.settings.subscribe(() => {
       refresh();
       regreet();
@@ -854,7 +954,7 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     count: (deviceId) => store.count(deviceId),
     follow(given) {
       switches = given;
-      for (const source of [given.keepGoing, given.keepWarm] as Array<Views<unknown>>) {
+      for (const source of [given.keepGoing, given.keepWarm, given.adminMode] as Array<Views<unknown>>) {
         let last: Record<string, unknown> = {};
         const take = (views: Record<string, unknown>): void => {
           for (const sessionId of changedMarks(last, views)) relist(sessionId);
@@ -887,6 +987,8 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
       resubscribe();
     },
     agents: (deviceId) => agentGives.get(deviceId),
+    admin: (deviceId) => adminGives.has(deviceId),
+    network: (deviceId) => networks.get(deviceId) ?? null,
     sees: (deviceId, viewer) => trust.trusted(deviceId) !== null && allowedFor(deviceId, viewer),
     older: (deviceId) => olderPcs.has(deviceId),
     list: (deviceId) => ({ online: online(deviceId), sessions: store.sessions(deviceId), states: online(deviceId) ? store.states(deviceId) : {} }),
@@ -911,6 +1013,7 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
     close() {
       closed = true;
       for (const unsubscribe of unsubscribers) unsubscribe();
+      clearInterval(clockWatch);
       alerts.endAll();
       for (const link of [...outbound.values()]) stopDialer(link);
       for (const link of [...inbound]) {
@@ -919,7 +1022,7 @@ export function openPeerLink(options: PeerLinkOptions): PeerLink {
         link.ws.close(1001, 'The engine server stops.');
       }
       inbound.clear();
-      for (const timers of [flushes, slowFlushes, stateFlushes]) {
+      for (const timers of [flushes, slowFlushes, stateFlushes, graces]) {
         for (const timer of timers.values()) clearTimeout(timer);
         timers.clear();
       }

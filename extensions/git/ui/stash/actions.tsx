@@ -5,7 +5,8 @@ import type { Stash } from '../sidebar/rows.ts';
 import { confirm, plans } from '../confirm.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { GitDialog } from '../dialog/GitDialog.tsx';
-import { useMemoryChoice, useSettingChoice } from '../dialog/parts.tsx';
+import { endAtConflict, useMemoryChoice, useSettingChoice } from '../dialog/parts.tsx';
+import { offerUndo } from '../dialog/undo.ts';
 import { openBranchFromStash } from '../branch/actions.tsx';
 import { savePatch } from '../patch/actions.tsx';
 
@@ -58,7 +59,7 @@ function SaveStashDialog({ api, repo, paths, snapshot, close }: { api: GitUi; re
           <span className="text-muted">{paths.length === 1 ? '1 file' : `${paths.length} files`}</span>
           <ul className="max-h-32 overflow-y-auto rounded-[3px] border border-line px-2 py-1">
             {paths.slice(0, 200).map((file) => (
-              <li key={file} className="truncate font-mono text-[12px]">
+              <li key={file} className="truncate font-mono text-sm">
                 {file}
               </li>
             ))}
@@ -79,7 +80,8 @@ function SaveStashDialog({ api, repo, paths, snapshot, close }: { api: GitUi; re
   );
 }
 
-function ApplyStashDialog({ api, repo, sha, close }: { api: GitUi; repo: string; sha: string; close(): void }) {
+function ApplyStashDialog({ region, repo, sha, close }: { region: RegionProps; repo: string; sha: string; close(): void }) {
+  const { api } = region;
   const stash = useStash(api, repo, sha);
   const [drop, setDrop] = useSettingChoice(api, 'applyStashDelete');
   const name = stash === undefined ? sha.slice(0, 7) : `stash@{${stash.index}}`;
@@ -91,10 +93,11 @@ function ApplyStashDialog({ api, repo, sha, close }: { api: GitUi; repo: string;
       command={`git stash apply --index ${sha.slice(0, 7)}${drop ? ` && git stash drop ${name}` : ''}`}
       confirm="Apply"
       off={stash === undefined ? 'The stash is gone.' : null}
-      onRun={() => api.call('stashApply', { repo, sha, drop })}
+      onRun={() => endAtConflict(api.call('stashApply', { repo, sha, drop }))}
+      onDone={() => showChanges(region)}
       onClose={close}
     >
-      <p className="truncate font-mono text-[12px]" title={stash?.message}>
+      <p className="truncate font-mono text-sm" title={stash?.message}>
         {stash?.message ?? sha}
       </p>
       <api.Checkbox checked={drop} onChange={setDrop}>
@@ -135,16 +138,21 @@ export function openSaveStash(region: RegionProps, paths: readonly string[] | nu
   openDialog((close) => <SaveStashDialog api={region.api} repo={repo} paths={paths} snapshot={snapshot} close={close} />);
 }
 
+const showChanges = ({ phone, setPage }: RegionProps): void => {
+  if (phone) setPage({ view: 'changes' });
+};
+
 export function applyStash(region: RegionProps, sha: string): void {
   const repo = region.page.repo;
   if (repo === null) return;
-  openDialog((close) => <ApplyStashDialog api={region.api} repo={repo} sha={sha} close={close} />);
+  openDialog((close) => <ApplyStashDialog region={region} repo={repo} sha={sha} close={close} />);
 }
 
 export async function applyStashNow(region: RegionProps, sha: string, drop: boolean): Promise<void> {
   const repo = region.page.repo;
   if (repo === null) return;
-  await region.api.call('stashApply', { repo, sha, drop });
+  const { operation } = await region.api.call('stashApply', { repo, sha, drop });
+  if (operation.state === 'done' || operation.failure === 'conflict') showChanges(region);
 }
 
 export function renameStash(region: RegionProps, sha: string): void {
@@ -166,7 +174,7 @@ export async function dropStashes(region: RegionProps, shas: readonly string[]):
       }),
     );
     if (!(await confirm(plans.dropStashes(items)))) return;
-    await api.call('stashDrop', { repo, shas: [...shas] });
+    offerUndo(api, repo, items.length === 1 ? `Deleted the stash "${items[0]?.message ?? ''}".` : `Deleted ${items.length} stashes.`, await api.call('stashDrop', { repo, shas: [...shas] }));
   } catch (error) {
     api.notice(error instanceof Error ? error.message : String(error));
   }
@@ -179,10 +187,10 @@ export function stashMenu(region: RegionProps, sha: string): MenuEntry[][] {
       { id: 'stash-rename', label: 'Rename…', hint: `${region.api.name}.rename`, run: () => renameStash(region, sha) },
       { id: 'stash-patch', label: 'Save as Patch…', run: () => savePatch(region, { spec: { kind: 'stash', sha }, paths: null }) },
     ],
-    [{ id: 'stash-delete', label: 'Delete…', hint: `${region.api.name}.delete`, run: () => void dropStashes(region, [sha]) }],
+    [{ id: 'stash-delete', label: 'Delete…', danger: true, hint: `${region.api.name}.delete`, run: () => void dropStashes(region, [sha]) }],
     [
-      { id: 'stash-pop', label: 'Apply and delete the stash', run: () => applyStashNow(region, sha, true) },
-      { id: 'stash-branch', label: 'New branch from this stash…', run: () => openBranchFromStash(region, sha) },
+      { id: 'stash-pop', label: 'Apply and Delete the Stash', run: () => applyStashNow(region, sha, true) },
+      { id: 'stash-branch', label: 'New Branch from This Stash…', run: () => openBranchFromStash(region, sha) },
     ],
   ];
 }

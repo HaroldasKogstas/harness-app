@@ -9,7 +9,7 @@ function logEvent(instance: TestInstance, part: string, event: string): Record<s
   const logs = path.join(instance.dataDir, 'logs');
   return fs
     .readdirSync(logs)
-    .filter((name) => name.startsWith(`${part}-`))
+    .filter((name) => new RegExp(`^${part}-\\d`).test(name))
     .flatMap((name) => fs.readFileSync(path.join(logs, name), 'utf8').split('\n'))
     .filter((line) => line.trim() !== '')
     .map((line) => JSON.parse(line) as Record<string, unknown>)

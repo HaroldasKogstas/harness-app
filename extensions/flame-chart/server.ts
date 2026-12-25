@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
-import { defineServer, type LinesEvent } from '@harness/extension-api';
-import { applyEvent, buildFlame, linkAgent, nextDoing, notePrompt, noteWork, turnCount, turnView, type Doing, type FlameState } from './flame.ts';
+import { defineServer, linesAfter, turnRuns, type LinesEvent } from '@harness/extension-api';
+import { applyEvent, linkAgent, nextDoing, notePrompt, noteWork, readFlame, turnCount, turnView, type Doing, type FlameState } from './flame.ts';
 import { parseKey, shared, turnKey } from './shared.ts';
 
 const keptSessions = 8;
@@ -8,7 +8,7 @@ const pause = 400;
 
 export const tables = ['CREATE TABLE ext_flame_chart_first_tokens (session_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (session_id, at))'];
 
-type Kept = { ready: Promise<FlameState>; state: FlameState | null; firsts: number[]; waiting: LinesEvent[]; touched: Set<number>; timer: ReturnType<typeof setTimeout> | null };
+type Kept = { ready: Promise<FlameState>; state: FlameState | null; firsts: number[]; waiting: LinesEvent[]; after(event: LinesEvent): LinesEvent; touched: Set<number>; timer: ReturnType<typeof setTimeout> | null };
 
 async function spawnCallOf(file: string): Promise<string | null> {
   try {
@@ -26,7 +26,7 @@ export default defineServer(shared, (api) => {
   const missing = new Set<string>();
   const streams = new Set<string>();
   const asking = new Set<string>();
-  const idles = new Map<string, boolean>();
+  const phases = new Map<string, 'live' | 'tasks' | 'idle'>();
 
   const flush = (sessionId: string, entry: Kept): void => {
     entry.timer = null;
@@ -55,13 +55,13 @@ export default defineServer(shared, (api) => {
       kept.set(sessionId, known);
       return known;
     }
-    const entry = { state: null, firsts: [], waiting: [], touched: new Set(), timer: null } as Omit<Kept, 'ready'> as Kept;
+    const entry = { state: null, firsts: [], waiting: [], touched: new Set(), timer: null } as unknown as Kept;
     const stored = api.store.all<{ at: number }>('SELECT at FROM ext_flame_chart_first_tokens WHERE session_id = ?', [sessionId]);
     entry.ready = Promise.all([core.transcripts.readSession(file), stored]).then(
-      ([model, rows]) => {
-        const state = buildFlame(model);
-        const seen = new Set([...model.lines, ...model.subagents.flatMap((sub) => sub.lines)].map((line) => line.uuid));
-        for (const event of entry.waiting) applyEvent(state, { file: event.file, lines: event.lines.filter((line) => !seen.has(line.uuid)), queue: event.queue });
+      async ([model, rows]) => {
+        const state = await readFlame(model);
+        entry.after = linesAfter(model);
+        for (const event of entry.waiting) applyEvent(state, entry.after(event));
         for (const row of rows) addFirst(entry.firsts, Number(row.at));
         entry.waiting = [];
         entry.state = state;
@@ -89,7 +89,7 @@ export default defineServer(shared, (api) => {
     else {
       const { state } = entry;
       const agentId = event.file.kind === 'subagent' ? event.file.agentId : undefined;
-      for (const index of applyEvent(state, event)) entry.touched.add(index);
+      for (const index of applyEvent(state, entry.after(event))) entry.touched.add(index);
       if (agentId !== undefined && !state.known.has(agentId)) {
         void spawnCallOf(event.file.path).then((callId) => {
           if (callId === null) return;
@@ -126,11 +126,11 @@ export default defineServer(shared, (api) => {
   });
   core.states.subscribe((event) => {
     if (event.type !== 'session-state') return;
-    const idle = event.state.state === 'idle';
-    if (idles.get(event.sessionId) === idle) return;
-    idles.set(event.sessionId, idle);
+    const phase = turnRuns(event.state) ? 'live' : event.state.tasks ? 'tasks' : 'idle';
+    if (phases.get(event.sessionId) === phase) return;
+    phases.set(event.sessionId, phase);
     const state = kept.get(event.sessionId)?.state;
-    if (idle && state != null) state.early = null;
+    if (phase !== 'live' && state != null) state.early = null;
     soon(event.sessionId);
   });
 
@@ -146,7 +146,8 @@ export default defineServer(shared, (api) => {
         }
         const entry = load(sessionId, listed.file);
         const state = await entry.ready;
-        const live = core.states.state(sessionId).state !== 'idle';
+        const now = core.states.state(sessionId);
+        const live = turnRuns(now) || now.tasks;
         return { count: turnCount(state, live), turn: turnView(state, index, live, entry.firsts, streams.has(sessionId), doing.get(sessionId)?.label ?? null) };
       },
     },

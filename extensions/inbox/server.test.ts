@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest';
 import type { CoreServices, ExtensionStore, HarnessEvent, LimitHitEvent, LimitHitView, LimitView, ListedSession, ListSort, LiveEvent, PeerAlert, PeerAlertEnd, SessionListEvent, SessionState, SessionStateEvent } from '@harness/extension-api';
 import { alertText, resetTime } from '@harness/extension-api';
 import definition, { builtInSoundsIn, harnessRow, soundsFor, tables } from './server.ts';
-import { defaultFilters, muteForever, peerNotice, type Filters, type List } from './shared.ts';
+import { countsOnPeer, defaultFilters, keepMs, muteForever, peerNotice, type Filters, type List } from './shared.ts';
 
 function memoryStore(): ExtensionStore {
   const db = new DatabaseSync(':memory:');
@@ -23,7 +23,7 @@ const T = Date.now() - 10 * 60 * 1000;
 
 const idle: SessionState = { state: 'idle', needs: null, tasks: false, busy: false, turnEnd: null, seenAt: null, viewing: false };
 
-async function setup(options: { past?: (since: number) => LiveEvent[]; store?: ExtensionStore; states?: Map<string, SessionState>; deleted?: Set<string>; hits?: LimitHitView[]; harness?: HarnessEvent[]; readings?: LimitView[]; unimportant?: string[]; elsewhere?: string[]; claudeFolder?: string; builtInSounds?: string; statesReady?: Promise<void>; lastInput?: () => number } = {}) {
+async function setup(options: { past?: (since: number) => LiveEvent[]; store?: ExtensionStore; states?: Map<string, SessionState>; deleted?: Set<string>; hits?: LimitHitView[]; harness?: HarnessEvent[]; readings?: LimitView[]; unimportant?: string[]; elsewhere?: string[]; claudeFolder?: string; builtInSounds?: string; statesReady?: Promise<void>; early?: boolean; lastInput?: () => number } = {}) {
   const live = new Set<(event: LiveEvent) => void>();
   const stateListeners = new Set<(event: SessionStateEvent) => void>();
   const states = options.states ?? new Map<string, SessionState>();
@@ -41,7 +41,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     liveEvents: { subscribe: (listener: (event: LiveEvent) => void) => (live.add(listener), () => live.delete(listener)), past: async (since: number) => options.past?.(since) ?? [] },
     states: { ready: options.statesReady, state: (sessionId: string) => states.get(sessionId) ?? idle, all: () => Object.fromEntries(states), subscribe: (listener: (event: SessionStateEvent) => void) => (stateListeners.add(listener), () => stateListeners.delete(listener)) },
     sessions: {
-      get: (sessionId: string) => (options.deleted?.has(sessionId) === true ? undefined : sessionId === 's1' ? { sessionId, name: 'Fix the parser', project: { path: 'P:/motor', name: 'motor', folderGone: false } } : { sessionId, name: null, project: null }),
+      get: (sessionId: string) => (options.deleted?.has(sessionId) === true ? undefined : sessionId === 'hidden' ? { sessionId, name: 'Buy the ring', project: { path: 'P:/motor', name: 'motor', folderGone: false }, incognito: true } : sessionId === 's1' ? { sessionId, name: 'Fix the parser', project: { path: 'P:/motor', name: 'motor', folderGone: false } } : { sessionId, name: null, project: null }),
       subscribe: (listener: (event: SessionListEvent) => void) => (sessionListeners.add(listener), () => sessionListeners.delete(listener)),
     },
     limits: {
@@ -51,7 +51,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
       subscribeHits: (listener: (event: LimitHitEvent) => void) => (hitListeners.add(listener), () => hitListeners.delete(listener)),
     },
     harnessEvents: { list: () => options.harness ?? [], subscribe: (listener: (event: HarnessEvent) => void) => (harnessListeners.add(listener), () => harnessListeners.delete(listener)) },
-    marks: { seen: (sessionId: string, action: string) => marked.push([sessionId, action]), all: () => ({ sessions: Object.fromEntries((options.unimportant ?? []).map((id) => [id, { pinned: false, unimportant: true, archived: false }])), projects: {} }) },
+    marks: { seen: (sessionId: string, action: string) => (marked.push([sessionId, action]), () => void marked.push([sessionId, `undo ${action}`])), all: () => ({ sessions: Object.fromEntries((options.unimportant ?? []).map((id) => [id, { pinned: false, unimportant: true, archived: false }])), projects: {} }) },
     elsewhere: { get: (sessionId: string) => (options.elsewhere?.includes(sessionId) === true ? { program: 'cli', status: 'busy', waitingFor: null } : null) },
     claudeFolder: options.claudeFolder ?? '',
     builtInSounds: options.builtInSounds ?? '',
@@ -61,7 +61,7 @@ async function setup(options: { past?: (since: number) => LiveEvent[]; store?: E
     peerAlerts: { subscribe: (listener: (alert: PeerAlert) => void) => (peerListeners.add(listener), () => peerListeners.delete(listener)), subscribeEnds: (listener: (end: PeerAlertEnd) => void) => (endListeners.add(listener), () => endListeners.delete(listener)) },
   } as unknown as CoreServices;
   const half = await definition.setup({ name: 'inbox', core, store: options.store ?? memoryStore(), settings: { get: () => undefined as never, subscribe: () => () => {} }, changed });
-  await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+  if (options.early !== true) await vi.waitFor(() => expect(changed).toHaveBeenCalled());
   const settle = (): Promise<void> => vi.waitFor(() => expect(changed).toHaveBeenCalled()).then(() => new Promise((resolve) => setTimeout(resolve, 10)));
   return {
     half,
@@ -167,14 +167,14 @@ test('the Waiting for you block holds the open waits and errors oldest first, an
 
 test('an Error closes at the next Prompt of its Session, and a wait that ends with no answer closes with no outcome', async () => {
   const inbox = await setup();
-  await inbox.emit({ type: 'error', sessionId: 's1', at: T + 1, text: 'The Engine ended during the turn.' }, { type: 'wait', sessionId: 's2', at: T + 2, kind: 'permission', text: 'Bash: rm -rf build' });
+  await inbox.emit({ type: 'error', sessionId: 's1', at: T + 1, text: 'Claude Code stopped during the Turn.' }, { type: 'wait', sessionId: 's2', at: T + 2, kind: 'permission', text: 'Bash: rm -rf build' });
   await inbox.emit({ type: 'prompt', sessionId: 's1', at: T + 3, text: 'Try again.' }, { type: 'wait-end', sessionId: 's2', at: T + 4, outcome: null });
   expect(brief(await inbox.events())).toEqual({
     waiting: [],
     list: [
       ['prompt', 'Try again.', false, null],
       ['permission', 'Bash: rm -rf build', false, null],
-      ['error', 'The Engine ended during the turn.', false, null],
+      ['error', 'Claude Code stopped during the Turn.', false, null],
     ],
   });
 });
@@ -233,6 +233,32 @@ test('an Alert keeps the id of its event when another code module writes to the 
   await inbox.emit({ type: 'wait', sessionId: 's1', at: Date.now(), kind: 'permission', text: 'Bash: git push' });
   const [row] = (await inbox.events()).waiting;
   expect(((await inbox.half.data.alerts()) as Array<{ id: number; kind: string }>).map((alert) => [alert.id, alert.kind])).toEqual([[row?.id, 'permission']]);
+});
+
+test('the Alerts and the rows of an incognito Session hold no word of it, and each new question makes its own Alert', async () => {
+  const inbox = await setup();
+  const at = Date.now();
+  await inbox.emit(
+    { type: 'prompt', sessionId: 'hidden', at, text: 'Buy the ring.' },
+    { type: 'wait', sessionId: 'hidden', at: at + 1, kind: 'question', text: 'Which ring?', target: 'q1' },
+    { type: 'wait-end', sessionId: 'hidden', at: at + 2, outcome: 'The gold ring', target: 'q1' },
+    { type: 'wait', sessionId: 'hidden', at: at + 3, kind: 'question', text: 'Which ring size?', target: 'q2' },
+    { type: 'finished', sessionId: 'hidden', at: at + 4, text: 'The ring is ready.', tasks: 0, start: 'prompt', target: 'p1' },
+    { type: 'finished', sessionId: 'hidden', at: at + 5, text: 'The second ring is ready.', tasks: 0, start: 'prompt', target: 'p2' },
+    { type: 'error', sessionId: 'hidden', at: at + 6, text: 'The ring broke.' },
+  );
+  await inbox.hit({ sessionId: 'hidden', limit: 'five_hour', resetsAt: null, time: at + 7 });
+  const alerts = (await inbox.half.data.alerts()) as Array<{ kind: string; name: string; project: string | null; text: string }>;
+  expect(alerts.map((alert) => [alert.kind, alert.name, alert.project, alert.text])).toEqual([
+    ['question', 'Incognito Session', null, 'An incognito Session needs you'],
+    ['question', 'Incognito Session', null, 'An incognito Session needs you'],
+    ['finished', 'Incognito Session', null, 'An incognito Session finished'],
+    ['finished', 'Incognito Session', null, 'An incognito Session finished'],
+    ['error', 'Incognito Session', null, 'An incognito Session stopped with an error'],
+    ['limit', 'Limits', null, '5-hour limit reached'],
+  ]);
+  const { waiting, list } = await inbox.events();
+  expect(JSON.stringify([...waiting, ...list].map((row) => [row.text, row.outcome, row.sessions]))).not.toMatch(/ring/i);
 });
 
 test('a wait that comes again after a restart opens its old event, not a new one', async () => {
@@ -399,6 +425,68 @@ test('the missed events wait for the Session states to start, so an open wait do
   await vi.waitFor(async () => expect(brief(await restarted.events()).waiting).toEqual([['question', 'Which file?', true, null]]));
 });
 
+test('an answer that comes while the Inbox still reads the missed events closes its wait at once, and the missed events add no second copy', async () => {
+  const store = memoryStore();
+  const first = await setup({ store });
+  const at = Date.now();
+  await first.emit({ type: 'wait', sessionId: 's1', at, kind: 'permission', text: 'Bash: git push', target: 't1' });
+
+  let ready = (): void => {};
+  const statesReady = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const restarted = await setup({ store, early: true, statesReady, past: () => [{ type: 'finished', sessionId: 's1', at: at + 30, text: 'The branch is on the remote.', tasks: 0, start: 'prompt', key: 'r1', target: 'p1' }] });
+  await restarted.emit(
+    { type: 'wait', sessionId: 's1', at: at + 10, kind: 'permission', text: 'Bash: git push', target: 't1' },
+    { type: 'wait-end', sessionId: 's1', at: at + 20, outcome: 'Allowed', target: 't1' },
+    { type: 'finished', sessionId: 's1', at: at + 31, text: 'The branch is on the remote.', tasks: 0, start: 'unknown' },
+  );
+  const answered = {
+    waiting: [],
+    list: [
+      ['finished', 'The branch is on the remote.', false, null],
+      ['permission', 'Bash: git push', false, 'Allowed'],
+    ],
+  };
+  expect(brief(await restarted.events())).toEqual(answered);
+
+  ready();
+  await vi.waitFor(async () => expect((await restarted.events()).list.map((row) => [row.kind, row.turnStart, row.target])).toEqual([['finished', 'prompt', 'p1'], ['permission', null, 't1']]));
+  expect(brief(await restarted.events())).toEqual(answered);
+  expect((await restarted.half.data.alerts()) as unknown[]).toHaveLength(1);
+});
+
+test('a missed event from before a new wait does not close that wait and gives it no second row', async () => {
+  const now = Date.now();
+  let ready = (): void => {};
+  const statesReady = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const store = memoryStore();
+  await setup({ store });
+  const restarted = await setup({
+    store,
+    early: true,
+    statesReady,
+    states: new Map([['s1', waitingFor('permission')]]),
+    past: () => [
+      { type: 'finished', sessionId: 's1', at: now - 3000, text: 'Part one is done.', tasks: 0, start: 'prompt', key: 'r1' },
+      { type: 'prompt', sessionId: 's1', at: now - 2000, text: 'Go on.', key: 'p2' },
+    ],
+  });
+  await restarted.emit({ type: 'wait', sessionId: 's1', at: now, kind: 'permission', text: 'Bash: npm test' });
+  ready();
+  await vi.waitFor(async () =>
+    expect(brief(await restarted.events())).toEqual({
+      waiting: [['permission', 'Bash: npm test', true, null]],
+      list: [
+        ['prompt', 'Go on.', false, null],
+        ['finished', 'Part one is done.', false, null],
+      ],
+    }),
+  );
+});
+
 test('two open waits of one Session that come again after a restart stay two rows, with no new Alert', async () => {
   const store = memoryStore();
   const first = await setup({ store });
@@ -504,7 +592,28 @@ test('with Unread only, each Session has one row, its most urgent unread event, 
   expect(await inbox.half.data.unread()).toBe(4);
 });
 
-test('Mark as unread makes the newest Alert event of the Session unread, the mark actions go to the seen rule of the core, and Mark all as read marks each Session with unread events', async () => {
+test('with Unread only, a wait that you saw stays in the Waiting for you block until it is answered, and it counts neither on the button nor in the number of more unread events', async () => {
+  const inbox = await setup();
+  await inbox.emit(
+    { type: 'finished', sessionId: 's1', at: T + 1, text: 'Old done.', tasks: 0, start: 'prompt' },
+    { type: 'wait', sessionId: 's1', at: T + 2, kind: 'question', text: 'Which file?' },
+    { type: 'finished', sessionId: 's2', at: T + 3, text: 'Done.', tasks: 0, start: 'prompt' },
+  );
+  const rows = async () => {
+    const list = await inbox.events({ unread: true });
+    return [list.waiting.map((row) => [row.text, row.unread, row.moreUnread ?? 0]), list.list.map((row) => row.text)];
+  };
+  expect(await rows()).toEqual([[['Which file?', true, 1]], ['Done.']]);
+
+  await inbox.state('s1', { state: 'needs-you', needs: { kind: 'question', detail: null }, seenAt: T + 5 });
+  expect(await rows()).toEqual([[['Which file?', false, 0]], ['Done.']]);
+  expect(await inbox.half.data.unread()).toBe(1);
+
+  await inbox.emit({ type: 'wait-end', sessionId: 's1', at: T + 6, outcome: 'Answered' });
+  expect(await rows()).toEqual([[], ['Done.']]);
+});
+
+test('Mark as unread makes the newest Alert event of the Session unread, the mark actions go to the seen rule of the core, and Mark all as read marks each unread Session, also one with no event left', async () => {
   const inbox = await setup();
   await inbox.emit({ type: 'finished', sessionId: 's1', at: T + 1, text: 'One.', tasks: 0, start: 'prompt' }, { type: 'prompt', sessionId: 's1', at: T + 2, text: 'Go.' }, { type: 'finished', sessionId: 's1', at: T + 3, text: 'Two.', tasks: 0, start: 'prompt' });
   await inbox.state('s1', { seenAt: T + 10, unread: true });
@@ -516,11 +625,60 @@ test('Mark as unread makes the newest Alert event of the Session unread, the mar
   expect(await inbox.half.data.unread()).toBe(1);
 
   await inbox.half.actions.mark({ sessionId: 's1', action: 'completed' });
+  await inbox.state('s4', { seenAt: null, unread: true });
   await inbox.half.actions.markAll({});
   expect(inbox.marked).toEqual([
     ['s1', 'completed'],
     ['s1', 'read'],
+    ['s4', 'read'],
   ]);
+});
+
+test('Undo of Mark all as read takes back the mark of each Session, also after two clicks in two windows, and the count is the number of the Inbox button', async () => {
+  const inbox = await setup();
+  await inbox.emit({ type: 'finished', sessionId: 's1', at: T + 1, text: 'One.', tasks: 0, start: 'prompt' }, { type: 'finished', sessionId: 's1', at: T + 2, text: 'Two.', tasks: 0, start: 'prompt' }, { type: 'finished', sessionId: 's2', at: T + 3, text: 'Three.', tasks: 0, start: 'prompt' });
+  const button = await inbox.half.data.unread();
+  const first = await inbox.half.actions.markAll({});
+  expect(first).toEqual({ sessions: ['s2', 's1'], events: [], count: button });
+
+  await inbox.state('s1', { seenAt: T + 10 });
+  await inbox.state('s2', { seenAt: T + 10 });
+  expect(await inbox.half.actions.markAll({})).toEqual({ sessions: [], events: [], count: 0 });
+
+  inbox.marked.length = 0;
+  await inbox.half.actions.undoMarkAll(first);
+  expect(inbox.marked).toEqual([
+    ['s2', 'undo read'],
+    ['s1', 'undo read'],
+  ]);
+
+  inbox.marked.length = 0;
+  await inbox.half.actions.undoMarkAll({ sessions: ['s1'], events: [] });
+  expect(inbox.marked).toEqual([['s1', 'unread']]);
+});
+
+test('Undo of Mark all as read puts an error back into Waiting for you, but not the one of a Session that you looked at since then', async () => {
+  const inbox = await setup();
+  const stopped: Partial<SessionState> = { state: 'needs-you', needs: { kind: 'error', detail: null }, unread: true };
+  await inbox.state('s1', stopped);
+  await inbox.state('s2', stopped);
+  await inbox.emit({ type: 'error', sessionId: 's1', at: T + 1, text: 'One stopped.' }, { type: 'error', sessionId: 's2', at: T + 2, text: 'Two stopped.' });
+  const first = (await inbox.half.actions.markAll({})) as { sessions: string[]; events: number[] };
+  await inbox.state('s1', { completed: true, seenAt: T + 10 });
+  await inbox.state('s2', { completed: true, seenAt: T + 10 });
+  expect((await inbox.events()).waiting).toEqual([]);
+
+  await inbox.state('s1', stopped);
+  await inbox.half.actions.undoMarkAll(first);
+  expect(brief(await inbox.events())).toEqual({ waiting: [['error', 'One stopped.', true, null]], list: [['error', 'Two stopped.', false, null]] });
+});
+
+test('an unread Session of another PC counts only while the Inbox there keeps its events', () => {
+  const state: SessionState = { ...idle, unread: true, turnEnd: T };
+  expect(countsOnPeer(state, T + keepMs)).toBe(true);
+  expect(countsOnPeer(state, T + keepMs + 1)).toBe(false);
+  expect(countsOnPeer({ ...idle, state: 'needs-you', needs: { kind: 'question', detail: null }, turnEnd: 0 }, T)).toBe(true);
+  expect(countsOnPeer(idle, T)).toBe(false);
 });
 
 test('the page keeps its last filters, events older than 30 days leave, and the events of a Session that left the Session list hide', async () => {
@@ -627,7 +785,7 @@ test('each Harness event of the core makes one Harness row with its place, also 
     ['The update failed: npm install failed.', 'updates', 'Harness', false],
     ['Updated to build 13.', 'updates', 'Harness', false],
     ['A field is new.', 'C:/data/logs', 'Harness', false],
-    ['The engine server crashed and restarted. The engine server ended with code 1.', 'C:/data/logs', 'Harness', false],
+    ['The Harness crashed and restarted. Your Sessions kept running.', 'C:/data/logs', 'Harness', false],
     ['Build 12 failed and rolled back: The UI did not load.', 'builds', 'Harness', false],
     ['Electron 44.8.0 is out', 'https://releases.electronjs.org/release/v44.8.0', 'Harness', false],
     ['settings.json has an error.', 'settings', 'Harness', false],
@@ -842,7 +1000,7 @@ test('a row text has no Markdown marks, keeps a command as typed, shows the Prom
   expect(alertText('finished', 'Finished · 2 tasks run', at, '**Fix** the build', at)).toBe('Finished: Fix the build · 2 tasks run');
   expect(alertText('finished', '```', at, undefined, at)).toBe('Finished');
   expect(alertText('permission', 'Bash: rm **/a_b_c/*.log', at, undefined, at)).toBe('Bash: rm **/a_b_c/*.log');
-  expect(alertText('error', '[ede_diagnostic] result_type=user stop_reason=null', at, undefined, at)).toBe('The Engine stopped the turn and gave no reason.');
+  expect(alertText('error', '[ede_diagnostic] result_type=user stop_reason=null', at, undefined, at)).toBe('Claude Code stopped the Turn and gave no reason.');
   expect(alertText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, at)).toBe('Weekly limit reached · resets today 14:05');
   expect(alertText('limit', 'Weekly limit reached · resets today 14:05', at, undefined, later)).toBe('Weekly limit reached · resets 14:05');
   expect(alertText('forecast', 'Weekly limit: at this pace you reach it tomorrow 02:20', at, undefined, later)).toBe('Weekly limit: at this pace you reach it 12 May 02:20');

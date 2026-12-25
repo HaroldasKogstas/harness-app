@@ -7,6 +7,29 @@ export const turnStarts = new Set<LineKind>(['prompt', 'peer', 'cross-session', 
 
 export const isPingLine = (line: { kind: LineKind; content?: unknown }): boolean => (line.kind === 'prompt' || line.kind === 'user') && isPingContent(line.content);
 
+const plainly: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Agent terminated early due to an API error: (?:API Error: (?:\d{3} )?)?/, ''],
+  [/^API Error: Claude's response exceeded the \d+ output token maximum\.[\s\S]*$/, 'The answer is cut, because it reached its maximum length. Ask Claude to go on.'],
+  [/^Failed to authenticate(?:\. API Error: 401 |: )[\s\S]*$/, 'Your sign-in is no longer valid.'],
+  [/^API Error: (?=[^\n]*\bsafeguards flagged\b)/, ''],
+  [/\n+(?:Request|Message) ID: \S+/g, ''],
+  [/\s*\(error type [^()]*\)$/, ''],
+];
+
+export const apiErrorText = (text: string): string => plainly.reduce((said, [pattern, words]) => said.replace(pattern, words), withoutJson(text));
+
+function withoutJson(text: string): string {
+  const at = text.indexOf('{');
+  if (at < 0) return text;
+  try {
+    const { error, message } = JSON.parse(text.slice(at)) as { error?: { message?: unknown }; message?: unknown };
+    const said = error?.message ?? message;
+    return typeof said === 'string' && said !== '' ? `${text.slice(0, at)}${said}` : text;
+  } catch {
+    return text;
+  }
+}
+
 export const lostParent = (line: Pick<TranscriptLine, 'parent' | 'isSidechain'>, has: (uuid: string) => boolean): boolean =>
   line.isSidechain !== true && line.parent !== null && !has(line.parent);
 

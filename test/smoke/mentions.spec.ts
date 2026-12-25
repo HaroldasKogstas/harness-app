@@ -24,7 +24,7 @@ test('@ lists the files of the folder of the Session, Tab puts the mention in th
     fs.mkdirSync(path.join(scratch, 'src'), { recursive: true });
     fs.writeFileSync(path.join(scratch, 'src', 'hello.ts'), 'export {};\n');
     await box.pressSequentially('Read @hel');
-    await expect(page.getByRole('listbox', { name: 'Files and folders' }).getByRole('option')).toHaveText(['filesrc/hello.ts']);
+    await expect(page.getByRole('listbox', { name: 'Files and folders' }).getByRole('option')).toHaveText(['hello.tssrc']);
     await box.press('Tab');
     await expect(box.locator('[data-mention]')).toHaveText('@src/hello.ts');
     await box.press('Enter');

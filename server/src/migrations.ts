@@ -182,4 +182,5 @@ export const migrations: Migration[] = [
   { number: 89, sql: 'CREATE TABLE agent_waits (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, target TEXT NOT NULL, device_id TEXT, name TEXT, prompt_id TEXT NOT NULL, since INTEGER NOT NULL)' },
   { number: 90, sql: 'CREATE TABLE settings_sync (item TEXT PRIMARY KEY, at INTEGER NOT NULL, device_id TEXT NOT NULL, value TEXT NOT NULL)' },
   { number: 91, sql: 'CREATE TABLE agent_sends (sender TEXT NOT NULL, sent_at INTEGER NOT NULL)' },
+  { number: 92, sql: ['ALTER TABLE tool_sessions ADD COLUMN parent_device TEXT', 'ALTER TABLE tool_sessions ADD COLUMN parent_name TEXT', 'ALTER TABLE session_marks ADD COLUMN notify INTEGER'].join('; ') },
 ];

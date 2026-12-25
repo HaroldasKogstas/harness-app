@@ -1,14 +1,16 @@
 import type { SystemHistory } from '@harness/extension-api';
 import { valueAt } from './series.ts';
 
-export type GraphLine = { key: string; color: string };
+export type Track = { series: SystemHistory | null; gap: number; late: number };
 
-export type Graph = {
-  series: SystemHistory | null;
-  lines: readonly GraphLine[];
-  range: number;
-  top: number;
-};
+export type GraphLine = { key: string; color: string; track: Track; top?: number };
+
+export type Graph = { lines: readonly GraphLine[]; range: number; top: number };
+
+export function lagOf(tracks: readonly Track[]): number | null {
+  const steps = tracks.flatMap(({ series }) => (series === null ? [] : [series.step]));
+  return steps.length === 0 ? null : Math.max(...steps) * 1.5 + Math.max(...tracks.map((track) => track.late));
+}
 
 export type Scale = { top: string; short: string; bottom: string; span: number; font: number };
 
@@ -41,15 +43,15 @@ function prepare(canvas: HTMLCanvasElement): { context: CanvasRenderingContext2D
 }
 
 function plot(context: CanvasRenderingContext2D, graph: Graph, box: Box, time: number, color: (name: string) => string, thin: boolean): void {
-  const { series } = graph;
-  if (series === null) return;
   const base = box.y + box.height - 1;
   const room = box.height - (thin ? 2 : 4);
-  const from = time - graph.range;
   const lineWidth = thin ? 1 : 1.5;
   for (let order = graph.lines.length - 1; order >= 0; order--) {
     const line = graph.lines[order];
-    if (line === undefined) continue;
+    if (line === undefined || line.track.series === null) continue;
+    const { series, gap } = line.track;
+    const from = time - gap - graph.range;
+    const top = line.top ?? graph.top;
     const accent = color(line.color);
     const runs: Array<Array<[number, number]>> = [];
     let run: Array<[number, number]> = [];
@@ -60,7 +62,7 @@ function plot(context: CanvasRenderingContext2D, graph: Graph, box: Box, time: n
         run = [];
         continue;
       }
-      run.push([box.x + Math.min(x, box.width), base - Math.min(1, Math.max(0, value / graph.top)) * room]);
+      run.push([box.x + Math.min(x, box.width), base - Math.min(1, Math.max(0, value / top)) * room]);
     }
     if (run.length > 0) runs.push(run);
     const fade = context.createLinearGradient(box.x, 0, box.x + box.width, 0);
@@ -159,7 +161,7 @@ export function evenColumns(width: number, count: number, cell: { width: number;
   return Math.ceil(count / Math.ceil(count / most));
 }
 
-export function drawCores(canvas: HTMLCanvasElement, series: SystemHistory | null, count: number, range: number, colorName: string, time: number): void {
+export function drawCores(canvas: HTMLCanvasElement, track: Track, count: number, range: number, colorName: string, time: number): void {
   const ready = prepare(canvas);
   if (ready === null) return;
   const { context, width, color } = ready;
@@ -170,6 +172,6 @@ export function drawCores(canvas: HTMLCanvasElement, series: SystemHistory | nul
     context.strokeStyle = color('--line');
     const box = { x: (index % columns) * (cell + coreCell.gap), y: Math.floor(index / columns) * (coreCell.height + coreCell.gap), width: cell, height: coreCell.height };
     context.strokeRect(Math.round(box.x) + 0.5, Math.round(box.y) + 0.5, Math.round(box.width) - 1, box.height - 1);
-    plot(context, { series, lines: [{ key: `cpu.${index}`, color: colorName }], range, top: 100 }, box, time, color, true);
+    plot(context, { lines: [{ key: `cpu.${index}`, color: colorName, track }], range, top: 100 }, box, time, color, true);
   }
 }

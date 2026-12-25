@@ -22,3 +22,9 @@ test('an older Prompt with the same text does not hide the new one, and one row 
 test('a slash command waits as a command row', () => {
   expect(stillSending([], [sent('c1', '/model opus')])).toMatchObject([{ kind: 'command', id: 'c1', command: '/model opus', sending: true }]);
 });
+
+test('a /compact says no more that it is on its way while Claude Code compacts, and it keeps its time', () => {
+  expect(stillSending([], [sent('c1', '/compact Keep the jump')], true)).toEqual([{ kind: 'command', id: 'c1', command: '/compact Keep the jump', output: '', time: '2026-12-01T10:00:00.000Z' }]);
+  expect(stillSending([], [sent('c1', '/compact')], false)).toMatchObject([{ sending: true }]);
+  expect(stillSending([], [sent('p1', 'Go on')], true)).toMatchObject([{ sending: true }]);
+});

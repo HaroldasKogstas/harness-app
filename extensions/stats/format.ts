@@ -7,6 +7,7 @@ export const compact = new Intl.NumberFormat('en', { notation: 'compact', maximu
 export const whole = (value: number): string => value.toLocaleString('en-US');
 export const cost = (value: number): string => dollars.format(value);
 export const amount = (value: number, measure: Choices['measure']): string => (measure === 'cost' ? cost(value) : compact.format(value));
+export const axisAmount = (value: number, measure: Choices['measure']): string => (measure === 'tokens' ? compact.format(value) : value < 1 ? cost(value) : `$${compact.format(value)}`);
 export const counted = (count: number, one: string, many: string): string => `${whole(count)} ${count === 1 ? one : many}`;
 export const percent = (share: number): string => (share > 0 && share < 0.005 ? '<1%' : `${Math.round(share * 100)}%`);
 
@@ -38,6 +39,13 @@ export function whenText(time: number, now: number): string {
 const originNames: Record<string, string> = { app: 'App', cli: 'CLI', rider: 'Rider', harness: 'Harness', unknown: 'Unknown' };
 const tokenNames: Record<string, string> = { input: 'Input', output: 'Output', 'cache-reads': 'Cache reads', 'cache-writes': 'Cache writes', 'web-searches': 'Web searches' };
 const agentNames: Record<string, string> = { main: 'Main Session', subagents: 'Subagents' };
+
+const errorNames: Record<string, string> = { authentication_failed: 'Sign-in failed', oauth_org_not_allowed: 'Organization not allowed' };
+
+export function errorName(error: string): string {
+  const words = error.replace(/_/g, ' ');
+  return errorNames[error] ?? `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
+}
 
 export const originName = (origin: string): string => originNames[origin] ?? origin;
 export const modelTitle = (model: string): string => (model === 'unknown' ? 'Unknown' : modelLabel(model));

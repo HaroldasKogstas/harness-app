@@ -24,6 +24,22 @@ function wait(seconds: number): string {
   return `in ${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m`;
 }
 
+const folderStep = /^\s*(?:cd|pushd|Set-Location)\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:2>\s*\S+\s*)?(?:&&|;)\s*(?=[^\s\\])/i;
+
+export const withoutFolder = (command: string): string => command.replace(folderStep, '');
+
+const words = (value: string): string => value.replaceAll('_', ' ').trim();
+
+const serverWords = (server: string): string => words(server.replace(/^plugin_(.+)_\1$/, '$1').replace(/^(plugin|claude_ai)_/, ''));
+
+const tellingKeys = ['description', 'title', 'query', 'url', 'command', 'path', 'file_path', 'filename', 'element', 'text', 'code', 'function', 'prompt', 'message', 'name'];
+
+function mcpArgument(tool: string, input: Input): string {
+  const telling = tellingKeys.map((key) => str(input[key]).trim()).find((value) => value !== '');
+  const says = firstLine(telling ?? words(str(input.action)));
+  return says === '' ? words(tool) : `${words(tool)}: ${says}`;
+}
+
 function argumentOf(name: string, input: Input, cwd: string | undefined): string {
   if (shellTools.has(name)) return firstLine(str(input.command));
   if (fileTools.has(name)) return shortPath(str(input.file_path) || str(input.notebook_path), cwd);
@@ -35,6 +51,7 @@ function argumentOf(name: string, input: Input, cwd: string | undefined): string
   if (name === 'SendMessage') return `${str(input.to)}: ${firstLine(str(input.message))}`;
   if (name === 'ScheduleWakeup' && typeof input.delaySeconds === 'number') return wait(input.delaySeconds);
   if (name === 'CronCreate') return str(input.cron);
+  if (name === 'CronDelete') return '';
   if (name === 'EnterWorktree') return str(input.name) || str(input.path);
   const first = Object.values(input).find((value) => typeof value === 'string');
   return firstLine(str(first));
@@ -47,8 +64,13 @@ export function toolLine(name: string, input: unknown, cwd?: string): ToolLine {
     const step = mcp[2] === 'run_as_admin' ? firstLine(str(values.command)) : mcp[2] === 'screen_prompts' ? 'read the open dialogs' : mcp[2] === 'press_prompt' ? `press "${str(values.button)}"` : null;
     if (step !== null) return { label: 'Admin', argument: step, quiet: false };
   }
-  if (mcp !== null) return { label: mcp[1] ?? name, argument: mcp[2] ?? '', quiet: false };
+  if (mcp !== null) return { label: serverWords(mcp[1] ?? name), argument: mcpArgument(mcp[2] ?? '', values), quiet: false };
   return { label: name, argument: argumentOf(name, values, cwd), quiet: quietTools.has(name) };
+}
+
+export function toolName(name: string): string {
+  const { label, argument } = toolLine(name, {});
+  return argument === '' ? label : `${label}: ${argument}`;
 }
 
 export function toolSummary(name: string, input: unknown, cwd?: string): string {

@@ -28,7 +28,7 @@ export function projectGroupItems(project: string, groups: readonly ProjectGroup
       run: () => null,
       items: [
         ...groups.map((group) => ({ id: `group-${group.id}`, label: group.name, checked: group.id === current?.id, run: () => (run({ do: 'place', project, group: group.id, order: [] }), null) })),
-        { id: 'new-group', label: 'New group...', run: () => (startNew(project), null) },
+        { id: 'new-group', label: 'New group…', run: () => (startNew(project), null) },
       ],
     },
     ...(current === undefined

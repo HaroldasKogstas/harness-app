@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { compileHelper } from '@harness/protocol/builds';
-import { walkFolders } from './folder-sizes.ts';
+import { walkFolders, watchFolders } from './folder-sizes.ts';
 import type { Command } from './registry/processes.ts';
 
 let tmp: string;
@@ -82,4 +82,56 @@ test('a background walk runs at the Idle priority class', async () => {
 
 test('a walk that the helper does not finish fails', async () => {
   await expect(walkFolders({ command: process.execPath, args: ['-e', 'process.exit(3)'] }, { walks: [tmp], skips: [], folders: [], background: false })).rejects.toThrow('code 3');
+});
+
+async function told(changes: { take(): Promise<string[] | null> }, wanted: readonly string[]): Promise<string[]> {
+  const seen = new Set<string>();
+  await vi.waitFor(async () => {
+    for (const folder of (await changes.take()) ?? []) seen.add(path.relative(tmp, folder));
+    expect([...seen]).toEqual(expect.arrayContaining([...wanted]));
+  }, 5000);
+  return [...seen].sort();
+}
+
+test('the watch tells the folders that changed since the last question, and no folder of a skipped part', async () => {
+  const project = path.join(tmp, 'live');
+  write(path.join(project, 'src', 'a.txt'), 10);
+  write(path.join(project, 'old', 'o.txt'), 10);
+  write(path.join(project, '.git', 'HEAD'), 3);
+  write(path.join(tmp, 'parts', 'deep', 'p.txt'), 10);
+  const changes = watchFolders(helper, { folders: [project], skips: [path.join(project, '.git')], most: 100 });
+  try {
+    await changes.take();
+    write(path.join(project, '.git', 'objects', 'x'), 5);
+    write(path.join(project, 'src', 'a.txt'), 25);
+    expect(await told(changes, [path.join('live', 'src')])).not.toContainEqual(expect.stringContaining('.git'));
+
+    fs.rmSync(path.join(project, 'old'), { recursive: true });
+    fs.renameSync(path.join(tmp, 'parts'), path.join(project, 'src', 'parts'));
+    expect(await told(changes, ['live', path.join('live', 'src', 'parts')])).not.toContain(path.join('live', 'old'));
+  } finally {
+    changes.stop();
+  }
+});
+
+test('a watch loses the changes above its cap and at the end of its folder, and then goes on', async () => {
+  const kept = path.join(tmp, 'kept');
+  const gone = path.join(tmp, 'removed');
+  write(path.join(kept, 'a.txt'), 1);
+  write(path.join(gone, 'b.txt'), 1);
+  const changes = watchFolders(helper, { folders: [kept, gone], skips: [], most: 3 });
+  try {
+    expect(await changes.take()).toEqual([]);
+    for (let index = 0; index < 5; index++) write(path.join(kept, `f${index}`, 'c.txt'), 1);
+    await vi.waitFor(async () => expect(await changes.take()).toBeNull());
+    await vi.waitFor(async () => expect(await changes.take()).toEqual([]));
+    fs.rmSync(gone, { recursive: true });
+    await vi.waitFor(async () => expect(await changes.take()).toBeNull());
+    await vi.waitFor(async () => expect(await changes.take()).toEqual([]));
+    write(path.join(kept, 'a.txt'), 2);
+    await told(changes, ['kept']);
+  } finally {
+    changes.stop();
+  }
+  await vi.waitFor(async () => expect(await changes.take()).toBeNull());
 });

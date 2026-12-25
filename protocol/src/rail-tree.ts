@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { scrollBars, type ScrollBar } from './scroll-bars.ts';
+import { scrollBars, standardBar, type ScrollBar } from './scroll-bars.ts';
 
 export type RailDir = 'row' | 'column';
 
@@ -177,7 +177,7 @@ export function barAt(tree: RailNode | null, path: readonly number[]): ScrollBar
     const node = nodeAt(tree, path.slice(0, depth));
     if (node !== null && isSplit(node) && node.bar !== undefined) return node.bar;
   }
-  return 'shown';
+  return standardBar;
 }
 
 export function setBar(tree: RailNode, path: readonly number[], bar: ScrollBar): RailNode | null {

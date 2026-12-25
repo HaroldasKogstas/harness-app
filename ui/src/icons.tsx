@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 const paths = {
   right: <path d="m9 18 6-6-6-6" />,
   check: <path d="M20 6 9 17l-5-5" />,
+  checkAll: <path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16" />,
   sidebar: (
     <>
       <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -32,6 +33,10 @@ const paths = {
     </>
   ),
   arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />,
+  arrowUp: <path d="M12 19V5M5 12l7-7 7 7" />,
+  gauge: <path d="M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0" />,
+  grip: <path d="M4 9h16M4 15h16" />,
+  sort: <path d="m21 16-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16" />,
   update: <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />,
   rewind: (
     <>
@@ -57,6 +62,12 @@ const paths = {
       <path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" />
     </>
   ),
+  camera: (
+    <>
+      <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z" />
+      <circle cx="12" cy="13" r="3" />
+    </>
+  ),
   minus: <path d="M5 12h14" />,
   external: <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />,
   lock: (
@@ -66,6 +77,7 @@ const paths = {
     </>
   ),
   shield: <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />,
+  ghost: <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z" />,
   unlock: (
     <>
       <rect x="3" y="11" width="18" height="11" rx="2" />
@@ -109,6 +121,12 @@ const paths = {
       <path d="M14 2v4a2 2 0 0 0 2 2h4M9 15h6M12 12v6" />
     </>
   ),
+  diff: (
+    <>
+      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+      <path d="M12 7v6M9 10h6M9 16.5h6" />
+    </>
+  ),
   edit: (
     <>
       <path d="M12 20h9" />
@@ -120,6 +138,12 @@ const paths = {
       <path d="M12 8V4H8" />
       <rect width="16" height="12" x="4" y="8" rx="2" />
       <path d="M2 14h2M20 14h2M15 13v2M9 13v2" />
+    </>
+  ),
+  agent: (
+    <>
+      <path d="M12 7V3.5" />
+      <path fill="currentColor" stroke="none" fillRule="evenodd" d="M6 7h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3zM8.2 11.6a1.2 1.2 0 0 0-1.2 1.2v1.9a1.2 1.2 0 0 0 2.4 0v-1.9a1.2 1.2 0 0 0-1.2-1.2zM15.8 11.6a1.2 1.2 0 0 0-1.2 1.2v1.9a1.2 1.2 0 0 0 2.4 0v-1.9a1.2 1.2 0 0 0-1.2-1.2z" />
     </>
   ),
   globe: (
@@ -151,6 +175,18 @@ const paths = {
     <>
       <circle cx="12" cy="12" r="10" />
       <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01" />
+    </>
+  ),
+  mail: (
+    <>
+      <rect width="20" height="16" x="2" y="4" rx="2" />
+      <path d="m22 7-9 5.7a2 2 0 0 1-2 0L2 7" />
+    </>
+  ),
+  mailOpen: (
+    <>
+      <path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0Z" />
+      <path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" />
     </>
   ),
   message: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
@@ -220,6 +256,12 @@ const paths = {
       <path d="m22 9-6 6M16 9l6 6" />
     </>
   ),
+  bellOff: (
+    <>
+      <path d="M8.7 3.6A6 6 0 0 1 18 8.5c0 2.3.4 4 1 5.3M5.8 7.2A6 6 0 0 0 6 8.5c0 5-3 6.5-3 8.5h14" />
+      <path d="M10.3 21a2 2 0 0 0 3.4 0M2.5 2.5l19 19" />
+    </>
+  ),
   pin: (
     <>
       <path d="M12 17v5" />
@@ -231,6 +273,18 @@ const paths = {
       <circle cx="12" cy="12" r="1" />
       <circle cx="19" cy="12" r="1" />
       <circle cx="5" cy="12" r="1" />
+    </>
+  ),
+  palette: (
+    <>
+      <path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4.5 4H15a2 2 0 0 0-1.6 3.2A1.8 1.8 0 0 1 12 22Z" />
+      <path d="M7.5 11h.01M10.5 7h.01M15.5 7.5h.01" />
+    </>
+  ),
+  keyboard: (
+    <>
+      <rect width="20" height="14" x="2" y="5" rx="2" />
+      <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M18 12.5h.01M9 15.5h6" />
     </>
   ),
   phone: (
@@ -251,6 +305,47 @@ const paths = {
       <path d="m15 5-3 3-3-3" />
     </>
   ),
+  inbox: (
+    <>
+      <path d="M22 12h-6l-2 3h-4l-2-3H2" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </>
+  ),
+  chats: (
+    <>
+      <path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" />
+      <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" />
+    </>
+  ),
+  sent: (
+    <>
+      <path d="M14.54 21.69a.5.5 0 0 0 .93-.03l6.5-19a.5.5 0 0 0-.63-.63l-19 6.5a.5.5 0 0 0-.03.93l7.93 3.18a2 2 0 0 1 1.11 1.12z" />
+      <path d="m21.85 2.15-10.94 10.94" />
+    </>
+  ),
+  tree: (
+    <>
+      <rect width="6" height="6" x="16" y="16" rx="1" />
+      <rect width="6" height="6" x="2" y="16" rx="1" />
+      <rect width="6" height="6" x="9" y="2" rx="1" />
+      <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8" />
+    </>
+  ),
+  chart: <path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3" />,
+  disk: (
+    <>
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0" />
+    </>
+  ),
+  trash: <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />,
+  archive: (
+    <>
+      <rect width="20" height="5" x="2" y="3" rx="1" />
+      <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4" />
+    </>
+  ),
+  play: <path d="M6 4v16l13-8z" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

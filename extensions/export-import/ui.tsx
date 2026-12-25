@@ -1,25 +1,15 @@
-import { useEffect } from 'react';
-import { defineUi, type PageProps } from '@harness/extension-api';
-import { ImportPage } from './import-ui.tsx';
+import { defineUi, type CommandInput, type PageProps } from '@harness/extension-api';
+import { ImportPage, importFiles } from './import-ui.tsx';
 import { shared, type Format } from './shared.ts';
 
 const formats = { markdown: { title: 'Markdown', extensions: ['md'] }, bundle: { title: 'Session bundle', extensions: ['zip'] } } as const;
 
 export default defineUi(shared, (api) => {
-  let pendingFile: string | null = null;
-  const importFile = (file: string): void => {
-    pendingFile = file;
-    api.openPage(`${api.name}.import`);
-  };
+  const importFile = (file: string): void => api.openPage(`${api.name}.import`, { state: { file } });
 
   function ImportSessionPage({ state, setState }: PageProps) {
     const file = typeof state === 'object' && state !== null && typeof (state as { file?: unknown }).file === 'string' ? (state as { file: string }).file : null;
-    useEffect(() => {
-      if (pendingFile === null) return;
-      setState({ file: pendingFile });
-      pendingFile = null;
-    }, []);
-    return <ImportPage api={api} file={file} />;
+    return <ImportPage api={api} file={file} onFile={(picked) => setState({ file: picked })} />;
   }
 
   const write = async (sessionId: string, format: Format, file: string, from: 'menu' | 'slash' | 'slash-dialog'): Promise<void> => {
@@ -56,7 +46,20 @@ export default defineUi(shared, (api) => {
     if (file !== null) await write(sessionId, format, file, 'menu');
   };
 
+  const copyAway = async (sessionId: string): Promise<void> => {
+    try {
+      const making = api.call('content', { sessionId, format: 'markdown' });
+      api.notice('Making the Markdown export…', undefined, making);
+      const { data } = await making;
+      api.copy(new TextDecoder().decode(Uint8Array.from(atob(data), (char) => char.charCodeAt(0))));
+      api.notice('Copied the Markdown export to the clipboard. Only a window on the PC can save it to a file.');
+    } catch (error) {
+      api.notice(`The export failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const slash = async (sessionId: string, args: string): Promise<void> => {
+    if (!api.canCall('write')) return copyAway(sessionId);
     if (args.trim() !== '') return write(sessionId, 'markdown', args, 'slash');
     api.notice('Export the Markdown of this Session: copy it to the clipboard, or save it to a file?', [
       {
@@ -84,20 +87,19 @@ export default defineUi(shared, (api) => {
     ]);
   };
 
+  const imports = api.canCall('inspect');
+
   return {
-    pages: [{ id: 'import', title: 'Import Session', component: ImportSessionPage }],
-    newSessionActions: [
-      {
-        id: 'import',
-        title: 'Import Session',
-        run: () => void api.openDialog({ filters: [{ name: 'Session bundle or transcript', extensions: ['zip', 'jsonl'] }] }).then((file) => file !== null && importFile(file)),
-        drop: { extensions: ['.zip', '.jsonl'], run: importFile },
-      },
-    ],
+    pages: imports ? [{ id: 'import', title: 'Import Session', component: ImportSessionPage }] : [],
+    newSessionActions: imports ? [{ id: 'import', title: 'Import Session', run: () => void api.openDialog(importFiles).then((file) => file !== null && importFile(file)), drop: { extensions: ['.zip', '.jsonl'], run: importFile } }] : [],
     commands: [
-      { name: 'export', title: 'Write the Markdown export', run: ({ sessionId, args }) => (sessionId === undefined ? undefined : slash(sessionId, args ?? '')) },
-      { name: 'export-markdown', title: 'Export as Markdown', sessionMenu: true, submenu: 'Export', run: ({ sessionId, device }) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'markdown', device)) },
-      { name: 'export-bundle', title: 'Export as bundle', sessionMenu: true, submenu: 'Export', run: ({ sessionId, device }) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'bundle', device)) },
+      { name: 'export', title: 'Export the chat as Markdown', run: ({ sessionId, args }) => (sessionId === undefined ? undefined : slash(sessionId, args ?? '')) },
+      ...(api.canCall('write')
+        ? [
+            { name: 'export-markdown', title: 'Export as Markdown', sessionMenu: true, submenu: 'Export', run: ({ sessionId, device }: CommandInput) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'markdown', device)) },
+            { name: 'export-bundle', title: 'Export as bundle', sessionMenu: true, submenu: 'Export', run: ({ sessionId, device }: CommandInput) => (sessionId === undefined ? undefined : fromMenu(sessionId, 'bundle', device)) },
+          ]
+        : []),
     ],
   };
 });

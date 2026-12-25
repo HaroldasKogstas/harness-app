@@ -5,7 +5,7 @@ import type { Log } from '@harness/protocol/log';
 
 export type Migration = { number: number; sql: string };
 
-export type SideStore = { db: DatabaseSync; version: number; close(): void };
+export type SideStore = { db: DatabaseSync; version: number; restored: string | null; close(): void };
 
 function versionOf(db: DatabaseSync): number {
   return Number(db.prepare('PRAGMA user_version').get()?.user_version);
@@ -45,15 +45,59 @@ export function copySideStore(db: DatabaseSync, copiesDir: string, version: numb
   }
 }
 
+const damageCodes = new Set([11, 26]);
+
+const isDamage = (error: unknown): boolean => damageCodes.has(Number((error as { errcode?: number }).errcode) & 0xff);
+
+function openFile(file: string): DatabaseSync {
+  const db = new DatabaseSync(file, { timeout: 5000 });
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 4194304; PRAGMA secure_delete = ON');
+    db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+const withLogs = (file: string): string[] => [file, `${file}-wal`, `${file}-shm`];
+
+function openOrRestore(file: string, copiesDir: string, log: Log): { db: DatabaseSync; restored: string | null } {
+  const copies = fs.existsSync(copiesDir) ? fs.readdirSync(copiesDir).filter((name) => /^side-store-.+\.db$/.test(name)).sort().reverse() : [];
+  if (fs.existsSync(file) || copies.length === 0) {
+    try {
+      return { db: openFile(file), restored: null };
+    } catch (error) {
+      if (!isDamage(error)) throw error;
+      log('side-store-damaged', { error: String(error) });
+      fs.mkdirSync(copiesDir, { recursive: true });
+      const kept = path.join(copiesDir, `damaged-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+      withLogs(file).forEach((from, index) => fs.existsSync(from) && fs.renameSync(from, withLogs(kept)[index] as string));
+    }
+  }
+  for (const name of copies) {
+    try {
+      fs.copyFileSync(path.join(copiesDir, name), file);
+      const db = openFile(file);
+      log('side-store-restored', { copy: name });
+      return { db, restored: name };
+    } catch (error) {
+      if (!isDamage(error)) throw error;
+      for (const left of withLogs(file)) fs.rmSync(left, { force: true });
+    }
+  }
+  return { db: openFile(file), restored: '' };
+}
+
 export function openSideStore(dataDir: string, migrations: Migration[], log: Log = () => {}): SideStore {
   fs.mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir, 'side-store.db'), { timeout: 5000 });
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 4194304');
+  const { db, restored } = openOrRestore(path.join(dataDir, 'side-store.db'), path.join(dataDir, 'side-store-copies'), log);
   const from = versionOf(db);
   const pending = migrations.filter((migration) => migration.number > from);
   if (pending.length > 0 && from > 0) copySideStore(db, path.join(dataDir, 'side-store-copies'), from, log);
   migrate(db, pending);
-  return { db, version: versionOf(db), close: () => db.close() };
+  return { db, version: versionOf(db), restored, close: () => db.close() };
 }
 
 export type SessionTable = { table: string; column: string; keptAfterDelete?: boolean };

@@ -19,7 +19,7 @@ type File = z.infer<typeof ChangedFile>;
 type RepoData = z.infer<typeof Repo>;
 type StatusData = z.infer<typeof Status>;
 type Kind = z.infer<typeof InProgressKind>;
-type Summary = { branch: string | null; commit: string | null; dirty: boolean; state: Kind | null; missing: boolean };
+type Summary = { branch: string | null; commit: string | null; dirty: boolean; changes: number; state: Kind | null; missing: boolean };
 
 export type ParsedStatus = {
   branch: string | null;
@@ -134,12 +134,19 @@ export function readInProgress(gitDir: string): InProgress | null {
   return null;
 }
 
+export function rewritten({ branch, upstream }: Pick<ParsedStatus, 'branch' | 'upstream'>, refsText: string | null, commonDir: string): boolean {
+  if (branch === null || upstream === null || upstream.ahead === 0 || upstream.behind === 0) return false;
+  const tip = refsText?.split('\n').find((line) => line.endsWith(` refs/remotes/${upstream.ref}`))?.split(' ')[0];
+  const log = tip === undefined ? null : textOf(path.join(commonDir, 'logs', 'refs', 'heads', ...branch.split('/')));
+  return tip !== undefined && log !== null && log.split('\n').some((line) => line.split(' ', 2).includes(tip));
+}
+
 type Entry = { repo: RepoData; status: StatusData; statusText: string; refsText: string | null; meta: Meta | null };
 
 const noFiles: StatusData = { version: 0, staged: [], unstaged: [], conflicted: [], more: { staged: 0, unstaged: 0 } };
 
 function errorText(result: Extract<GitReadResult, { ok: false }>): string {
-  if (result.reason === 'no-git') return 'git is not installed, or it is not on the PATH.';
+  if (result.reason === 'no-git') return 'Git is not installed. Get it from git-scm.com, and then restart the Harness.';
   if (result.reason === 'not-a-repo') return 'This folder is not in a git repository.';
   if (result.reason === 'timeout') return 'The read of the Repo took too long.';
   return result.stderr.trim() || 'git failed.';
@@ -269,7 +276,7 @@ export function createState(git: GitServer): State {
       main: path.resolve(found.gitDir).toLowerCase() === path.resolve(found.commonDir).toLowerCase(),
       bare: found.bare,
       head: { branch: parsed.branch, sha: parsed.sha, detached: parsed.detached, unborn: parsed.unborn },
-      upstream: parsed.upstream,
+      upstream: parsed.upstream !== null && rewritten(parsed, refsText, found.commonDir) ? { ...parsed.upstream, rewritten: true } : parsed.upstream,
       state: inProgress,
       counts: { staged: parsed.staged.length, unstaged: tracked, untracked: parsed.untracked, conflicted: parsed.conflicted.length },
       versions: versionOf(repo),
@@ -290,10 +297,12 @@ export function createState(git: GitServer): State {
 
   const summaryOf = (entry: Entry): Summary => {
     const { head, counts, state, error } = entry.repo;
+    const changes = counts.staged + counts.unstaged + counts.untracked + counts.conflicted;
     return {
       branch: head.branch,
       commit: head.detached && head.sha !== null ? head.sha.slice(0, 7) : null,
-      dirty: counts.staged + counts.unstaged + counts.untracked + counts.conflicted > 0,
+      dirty: changes > 0,
+      changes,
       state: state?.kind ?? null,
       missing: error === 'The folder is gone.',
     };

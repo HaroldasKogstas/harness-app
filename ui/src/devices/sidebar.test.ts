@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import type { DevicesView, DeviceView, PeerSession } from '@harness/protocol/devices';
 import { continueSessions } from '../ContinueList.tsx';
-import { homesOf, peerPart, peerProjects } from './sidebar.ts';
+import { peerItems } from './peerMenu.ts';
+import { homesOf, peerPart, peerProjects, type RowDevice } from './sidebar.ts';
 import type { DevicesState } from './state.ts';
 import { mergeBack } from './projectMenu.ts';
 
@@ -13,6 +14,16 @@ const state = (sessions: PeerSession[]): DevicesState => ({
   view: { self: { deviceId: 'desk', name: 'desk-pc', icon: 'tower', color: '#5b8def', kind: 'pc', origin: null }, devices: [{ deviceId: laptop, name: 'travel-laptop', icon: 'laptop', color: '#5b8def', kind: 'pc', state: 'trusted', online: true } as DeviceView] } as DevicesView,
   peers: { [laptop]: { type: 'peer-sessions', device: laptop, online: true, sessions, states: {} } },
   remote: null,
+});
+
+test('a PC whose build has no Mute for a Session does not promise it: the item is off and says why', () => {
+  const mute = (version: string): string | undefined => {
+    const devices = state([session('s1', 'D:\\code\\game')]);
+    const view = { ...devices.view, devices: devices.view?.devices.map((device) => ({ ...device, version })) } as DevicesView;
+    const device = peerPart({ ...devices, view }, 'all').devices?.of(`peer:${laptop}:s1`) as RowDevice;
+    return peerItems([{ id: 'mute', label: 'Mute notifications', run: () => null }], device)[0]?.off;
+  };
+  expect([mute('0.11.2'), mute('0.12.0'), mute('1.0.0')]).toEqual(['travel-laptop runs an older Harness. Update it there.', undefined, undefined]);
 });
 
 test('a joined Session sits in the Project of this PC and keeps the folder of its own PC for each action there', () => {

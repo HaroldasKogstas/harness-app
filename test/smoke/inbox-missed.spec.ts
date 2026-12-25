@@ -4,6 +4,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { systemTool } from '@harness/protocol/config';
 import { createTestInstance, repo } from '../helpers/instance.ts';
+import { reconnects } from '../helpers/reconnect.ts';
 import { launchWindow } from '../helpers/window.ts';
 
 type RunRecord = { dir: string; line: Record<string, unknown>; ms?: number };
@@ -39,8 +40,7 @@ test('a turn that ends while the engine server restarts shows one Prompt and one
     const input = path.join(instance.claudeDir, 'fake-engine-input.jsonl');
     await expect.poll(() => fs.existsSync(input) && fs.readFileSync(input, 'utf8').includes('"type":"user"')).toBe(true);
 
-    execFileSync(systemTool('taskkill.exe'), ['/PID', String(serverPids(instance.dataDir).at(-1)), '/F'], { stdio: 'ignore', windowsHide: true });
-    await expect(page.getByTestId('reconnecting')).toBeVisible();
+    await reconnects(page, () => execFileSync(systemTool('taskkill.exe'), ['/PID', String(serverPids(instance.dataDir).at(-1)), '/F'], { stdio: 'ignore', windowsHide: true }));
     await expect(page.getByTestId('reconnecting')).toHaveCount(0, { timeout: 15000 });
     await expect(page.getByTestId('reply')).toHaveText('mpor', { timeout: 15000 });
 
@@ -50,7 +50,7 @@ test('a turn that ends while the engine server restarts shows one Prompt and one
     await page.waitForTimeout(1500);
     await expect(rows).toHaveCount(3);
     await expect(rows.filter({ hasText: 'Run long.' })).toHaveCount(1);
-    await expect(rows.filter({ hasText: 'The engine server crashed and restarted.' })).toContainText('Harness');
+    await expect(rows.filter({ hasText: 'The Harness crashed and restarted.' })).toContainText('Harness');
   } finally {
     await harness.close();
     instance.dispose();

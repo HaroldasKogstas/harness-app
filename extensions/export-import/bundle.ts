@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import type { ContentBlock, ListedSession, SessionModel } from '@harness/extension-api';
+import type { ContentBlock, DataPlace, ListedSession, SessionModel } from '@harness/extension-api';
 import { renderMarkdown } from './markdown.ts';
 
 export const bundleFormat = 1;
 
-export type BundleEntry = { name: string; file: string; snapshot?: boolean } | { name: string; text: string } | { name: string; base64: string };
+export type BundleEntry = { name: string; file: string; snapshot?: boolean } | { name: string; text: string } | { name: string; base64: string } | { name: string; at: DataPlace };
 
 export type Manifest = {
   format: number;
@@ -78,7 +78,7 @@ export async function planBundle({ session, model, source, older = [], device, n
       const extension = imageTypes[str(source_.media_type)];
       if (source_.type !== 'base64' || extension === undefined) return `*[Image ${index}]*`;
       const name = `images/${index}.${extension}`;
-      images.push({ name, base64: str(source_.data) });
+      images.push(source_.at === undefined ? { name, base64: str(source_.data) } : { name, at: source_.at as DataPlace });
       return `![Image ${index}](${name})`;
     },
   });
@@ -105,7 +105,7 @@ export function writeBundle(target: string, entries: readonly BundleEntry[], pro
     });
     worker.on('error', reject);
     worker.on('exit', (code) => {
-      if (code !== 0) reject(new Error(`The bundle worker ended with code ${code}.`));
+      if (code !== 0) reject(new Error(`The export stopped with code ${code}. Try again.`));
     });
   });
 }

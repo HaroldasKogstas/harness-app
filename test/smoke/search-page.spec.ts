@@ -6,7 +6,7 @@ import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 const fixtureId = '5ea4c000-0000-4000-8000-0000000000a1';
 
-test('typing in the search box opens the Search page, a result opens its Session, Back returns to the same query, and a reload keeps it', async () => {
+test('a search of all text from the filter opens the Search page, a result opens its Session, Back returns to the same query, and a reload keeps it', async () => {
   const instance = await createTestInstance();
   let harness: HarnessWindow | undefined;
   try {
@@ -24,15 +24,17 @@ test('typing in the search box opens the Search page, a result opens its Session
     harness = await launchWindow(instance);
     let page = harness.page;
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
-    const box = page.getByRole('searchbox', { name: 'Search Sessions' });
-    await expect(page.getByTestId('top-module').locator('kbd')).toHaveText('Ctrl+,');
-
-    await box.press('z', { timeout: 10000 });
+    const filter = page.getByRole('textbox', { name: 'Filter Sessions' });
+    await filter.fill('zebu', { timeout: 10000 });
+    await expect(page.getByTestId('filter-empty')).toHaveText('No name has “zebu”.');
+    await expect(page.getByTestId('search-text').locator('kbd')).toHaveText('Enter');
+    await filter.fill('zebra');
+    await expect(page.getByTestId('search-text').locator('kbd')).toHaveText('Ctrl+Enter');
+    await filter.press('Control+Enter');
     const main = page.getByRole('searchbox', { name: 'Main box' });
-    await expect(main).toHaveValue('z');
-    await expect(main).toBeFocused();
-    await page.keyboard.type('ebra');
     await expect(main).toHaveValue('zebra');
+    await expect(main).toBeFocused();
+    await filter.fill('');
     const row = page.locator(`[data-testid="search-result"][data-session="${fixtureId}"]`);
     await expect(row).toBeVisible({ timeout: 15000 });
     await expect(row.getByTestId('snippet').first()).toContainText('zebra');

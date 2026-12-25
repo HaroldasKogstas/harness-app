@@ -20,8 +20,7 @@ class Quiet extends Component<{ fallback?: ReactNode; children: ReactNode }, { f
 }
 
 function viewOf(call: ChatToolCall): ChatToolView {
-  const lane = call.subagent === null ? null : (({ tools: _tools, ...rest }) => rest)(call.subagent);
-  return { id: call.id, name: call.name, label: call.label, argument: call.argument, result: call.result, error: call.error, images: call.images ?? 0, subagent: lane };
+  return { id: call.id, name: call.name, label: call.label, argument: call.argument, result: call.result, error: call.error, images: call.images ?? 0, subagent: call.subagent };
 }
 
 type Toggle = { open: boolean; onToggle(): void };
@@ -93,7 +92,7 @@ export function ToolRenderers({ renderers, ...toggle }: { renderers: ReturnType<
   const { rest, waiting } = renderers;
   return (
     <>
-      {waiting && <Wait text="Reading the details of the tool call…" className="px-3 py-1.5 text-[12.5px]" />}
+      {waiting && <Wait text="Reading the details of the tool call…" className="px-3 py-1.5 text-base" />}
       {rest.map(({ renderer: { id, component: Renderer }, props }) => (
         <Quiet key={id}>
           <div data-renderer={id}>

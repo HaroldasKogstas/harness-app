@@ -8,7 +8,7 @@ type Kept = { fields: Map<string, { value: unknown; t: number }>; engines: Set<s
 
 export function createSteady(): (sample: SystemSample) => SystemSample {
   const gpus = new Map<string, Kept>();
-  const done = new WeakMap<SystemSample, SystemSample>();
+  let busiest: { top: NonNullable<SystemSample['cpu']>['top']; t: number } | null = null;
   const steadyGpu = (gpu: SystemGpu, t: number): SystemGpu => {
     const kept = gpus.get(gpu.id) ?? { fields: new Map(), engines: new Set() };
     gpus.set(gpu.id, kept);
@@ -18,10 +18,12 @@ export function createSteady(): (sample: SystemSample) => SystemSample {
     return { ...held, ...gpu, engines: [...kept.engines].map((name) => ({ name, use: gpu.engines?.find((engine) => engine.name === name)?.use ?? 0 })) } as SystemGpu;
   };
   return (sample) => {
-    const known = done.get(sample);
-    if (known !== undefined) return known;
-    const next = sample.gpus === undefined ? sample : { ...sample, gpus: sample.gpus.map((gpu) => steadyGpu(gpu, sample.t)) };
-    done.set(sample, next);
-    return next;
+    if (sample.cpu?.top !== undefined) busiest = { top: sample.cpu.top, t: sample.t };
+    const held = busiest !== null && sample.t - busiest.t <= holdMs ? busiest.top : undefined;
+    return {
+      ...sample,
+      ...(sample.cpu === undefined || held === undefined ? {} : { cpu: { ...sample.cpu, top: held } }),
+      ...(sample.gpus === undefined ? {} : { gpus: sample.gpus.map((gpu) => steadyGpu(gpu, sample.t)) }),
+    };
   };
 }

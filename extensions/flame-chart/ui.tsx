@@ -43,7 +43,7 @@ export function useWidth(): [RefObject<HTMLDivElement | null>, number] {
   return [box, width];
 }
 
-const stepButton = 'grid h-5 min-w-5 place-items-center rounded-[3px] border border-line2 px-1 text-muted hover:text-text disabled:opacity-40 disabled:hover:text-muted';
+const stepButton = 'phone-hit grid h-6 min-w-6 place-items-center rounded-[3px] border border-line2 px-1 text-muted hover:text-text disabled:opacity-40 disabled:hover:text-muted';
 
 export default defineUi(shared, (api) => {
   function Header({ turn, count, now, current, onStep, onNow }: { turn: Turn; count: number; now: number; current: boolean; onStep(index: number): void; onNow(): void }) {
@@ -60,7 +60,7 @@ export default defineUi(shared, (api) => {
           <api.FitText forms={[`Turn ${turn.index} of ${count} · ${stamp(turn.startedAt)}`, `Turn ${turn.index} of ${count}`, `${turn.index} of ${count}`, String(turn.index)]} />
         </div>
         {!current && (
-          <button type="button" className={`${stepButton} text-[10px]`} title="Go to the current Turn" onClick={onNow}>
+          <button type="button" className={stepButton} title="Go to the current Turn" onClick={onNow}>
             Now
           </button>
         )}
@@ -71,6 +71,7 @@ export default defineUi(shared, (api) => {
 
   function Chart({ sessionId, flame, current, onStep, onNow }: { sessionId: string; flame: Flame & { turn: Turn }; current: boolean; onStep(index: number): void; onNow(): void }) {
     const [box, width] = useWidth();
+    const phone = api.usePhone();
     const gap = Math.min(1000, Math.max(66, Math.round(spanOf(flame.turn, Date.now()) / (2 * width))));
     const inView = useInView(box);
     const now = useClock(flame.turn.running && inView, reducedMotion(), gap);
@@ -80,7 +81,7 @@ export default defineUi(shared, (api) => {
     return (
       <div ref={box} className="flex min-h-0 flex-1 flex-col gap-2">
         <Header turn={flame.turn} count={flame.count} now={now} current={current} onStep={onStep} onNow={onNow} />
-        <FlameView turn={flame.turn} now={now} width={width} onPick={pick} />
+        <FlameView turn={flame.turn} now={now} width={width} phone={phone} onPick={pick} />
       </div>
     );
   }
@@ -92,16 +93,15 @@ export default defineUi(shared, (api) => {
     if (data !== undefined) kept.current = data;
     const flame = data ?? kept.current;
     if (flame === undefined) return <api.Wait text="Reading the Turns…" />;
-    if (flame === null) return <p className="font-sans text-[12.5px] text-faint">Nothing yet</p>;
-    if (flame.turn === null) return <p className="font-sans text-[12.5px] text-faint">No Turn yet</p>;
+    if (flame === null || flame.turn === null) return <p data-none>no Turn yet</p>;
     const step = (next: number): void => setIndex(next >= flame.count ? null : Math.max(1, next));
     return <Chart sessionId={sessionId} flame={flame as Flame & { turn: Turn }} current={index === null} onStep={step} onNow={() => setIndex(null)} />;
   }
 
   function FlamePart({ sessionId }: ModuleProps) {
-    if (sessionId === null) return <p className="text-[12.5px] text-faint">No Session is open</p>;
+    if (sessionId === null) return <p data-none>no Session</p>;
     return (
-      <div className="flex min-h-0 flex-1 flex-col font-mono text-[11px] leading-[18px]">
+      <div className="flex min-h-0 flex-1 flex-col font-mono text-xs leading-[18px]">
         <SessionFlame key={sessionId} sessionId={sessionId} />
       </div>
     );

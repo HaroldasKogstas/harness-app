@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { PipeMessage } from '@harness/protocol/pipe';
-import { createShutdown, recheckMs, type ShutdownState } from './shutdown.ts';
+import { createShutdown, handsOffMs, recheckMs, type ShutdownState } from './shutdown.ts';
 
 function fakeEngines(holds: Record<string, 'turn' | 'task' | null>, waits: string[] = []) {
   const listeners = new Set<(sessionId: string) => void>();
@@ -45,6 +45,17 @@ test('a Quit stops idle Engines at once, waits for the busy Sessions with what k
   engines.change('task', null);
   expect(sent).toEqual([{ __host: 'quit', cut: [] }]);
   expect(states.at(-1)).toEqual({ kind: 'quit', busy: [] });
+});
+
+test('an Engine that stopped by itself keeps the reason that its chat shows while a restart waits, and it holds nothing up', () => {
+  const sent: PipeMessage[] = [];
+  const engines = { ...fakeEngines({ crashed: null, idle: null, turn: 'turn' }), over: (id: string) => id === 'crashed' };
+  const shutdown = createShutdown({ engines, toHost: (message) => sent.push(message) });
+  shutdown.start('restart', true);
+  expect(engines.stopped).toEqual(['idle']);
+  engines.change('turn', null);
+  expect(engines.stopped).toEqual(['idle', 'turn']);
+  expect(sent).toEqual([{ __host: 'full-restart', cut: [] }]);
 });
 
 test('Restart now cuts the busy Sessions with a Full restart that names them, Cancel ends the wait, and a quiet wait shows no bar', () => {
@@ -101,29 +112,6 @@ test('a Session that waits for a permission, a question, or a plan neither block
   expect(sent).toEqual([{ __host: 'full-restart', cut: ['asks', 'turn'] }]);
 });
 
-test('a quiet Full restart waits while a Session has Admin mode on and stops no Engine for it, and a Full restart that you ask for does not wait for it', () => {
-  vi.useFakeTimers();
-  try {
-    const engines = fakeEngines({ idle: null });
-    const sent: PipeMessage[] = [];
-    let admin = true;
-    const shutdown = createShutdown({ engines, toHost: (message) => sent.push(message), adminOn: () => admin });
-    shutdown.start('restart', true);
-    vi.advanceTimersByTime(3 * recheckMs);
-    expect([engines.stopped, sent]).toEqual([[], []]);
-
-    admin = false;
-    vi.advanceTimersByTime(recheckMs);
-    expect([engines.stopped, sent]).toEqual([['idle'], [{ __host: 'full-restart', cut: [] }]]);
-
-    admin = true;
-    shutdown.start('restart', false);
-    expect(sent).toHaveLength(2);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
 test('a wait checks the Engines again on a timer, so a hold that ends with no event of the Engine, such as the wait for a Turn after a background task ends, lets the restart go on', () => {
   vi.useFakeTimers();
   try {
@@ -138,6 +126,29 @@ test('a wait checks the Engines again on a timer, so a hold that ends with no ev
     expect(sent).toEqual([{ __host: 'full-restart', cut: [] }]);
     vi.advanceTimersByTime(3 * recheckMs);
     expect(sent).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a quiet wait does not close the window while you type: it ends 15 seconds after your last key, and a Full restart that you start does not wait for that', () => {
+  vi.useFakeTimers();
+  try {
+    let input = Date.now();
+    const sent: PipeMessage[] = [];
+    const shutdown = createShutdown({ engines: fakeEngines({ idle: null }), toHost: (message) => sent.push(message), lastInput: () => input });
+    shutdown.start('restart', true);
+    vi.advanceTimersByTime(handsOffMs - 1000);
+    input = Date.now();
+    vi.advanceTimersByTime(handsOffMs - 1);
+    expect(sent).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(sent).toEqual([{ __host: 'full-restart', cut: [] }]);
+
+    input = Date.now();
+    const asked: PipeMessage[] = [];
+    createShutdown({ engines: fakeEngines({}), toHost: (message) => asked.push(message), lastInput: () => input }).start('restart', false);
+    expect(asked).toHaveLength(1);
   } finally {
     vi.useRealTimers();
   }

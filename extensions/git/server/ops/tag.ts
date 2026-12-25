@@ -1,5 +1,6 @@
 import type { GitServer } from '../../server.ts';
 import { s3Titles, type GitPart } from '../../shared.ts';
+import { nothingDeleted } from './restore.ts';
 
 export type TagPart = GitPart<never, 'tagCreate' | 'tagDelete' | 'tagDetails'>;
 
@@ -34,9 +35,12 @@ export function createTag(git: GitServer): TagPart {
         return git.queue.runOperation(repo, { kind: 'tagCreate', title: s3Titles.tagCreate, steps, network: push });
       },
 
-      tagDelete: ({ repo, names, remote }) => {
+      tagDelete: async ({ repo, names, remote }) => {
+        const found = await git.api.core.repos.read({ folder: folderOf(repo), args: ['for-each-ref', '--format=%(objectname) %(refname)', ...names.map((name) => `refs/tags/${name}`)], kind: 'refs', wait: 'user' });
+        const tags = found.ok ? found.stdout.split('\n').flatMap((line) => (line === '' ? [] : [{ name: line.slice(line.indexOf(' ') + 11), sha: line.slice(0, line.indexOf(' ')) }])) : [];
         const steps = [...(remote === null ? [] : [{ args: ['push', ...verbose(), '--progress', '--delete', '--end-of-options', remote, ...names.map((name) => `refs/tags/${name}`)] }]), { args: ['tag', '-d', '--end-of-options', ...names] }];
-        return git.queue.runOperation(repo, { kind: 'tagDelete', title: s3Titles.tagDelete, steps, network: remote !== null });
+        const { operation } = await git.queue.runOperation(repo, { kind: 'tagDelete', title: s3Titles.tagDelete, steps, network: remote !== null });
+        return { operation, deleted: { ...nothingDeleted, tags, remotes: remote === null ? [] : tags.map(({ name, sha }) => ({ remote, ref: `refs/tags/${name}`, sha })) } };
       },
 
       tagDetails: async ({ repo, name }) => {

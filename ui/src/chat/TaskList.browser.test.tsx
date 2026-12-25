@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
-import { commands } from 'vitest/browser';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { commands, page } from 'vitest/browser';
 import type { ChatTask } from '@harness/protocol/chat';
 import '../index.css';
 import { TaskList } from './TaskList.tsx';
@@ -11,6 +11,7 @@ declare module 'vitest/browser' {
   }
 }
 
+beforeEach(() => page.viewport(1280, 900));
 afterEach(async () => {
   cleanup();
   await commands.reduceMotion(false);
@@ -44,7 +45,7 @@ test('in a short chat view the card shows folded, and it opens again when the ch
   expect(screen.getByTestId('task-now').textContent).toBe('Made-up step 3');
 
   rerender(
-    <div data-testid="chat-view" style={{ height: '500px' }}>
+    <div data-testid="chat-view" style={{ height: '600px' }}>
       <TaskList sessionId="s3" tasks={tasks(2)} running />
     </div>,
   );

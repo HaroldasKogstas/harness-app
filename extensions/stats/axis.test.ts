@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fullLabel, needsYear, slotsOf, tickLabel, ticksOf } from './axis.ts';
+import { fullLabel, needsYear, scaleOf, slotsOf, tickLabel, ticksOf } from './axis.ts';
 
 const day = (date: string): number => new Date(`${date}T00:00:00`).getTime();
 
@@ -58,4 +58,12 @@ test('with 150 days and more, the ticks thin out until each label shows whole, w
   expect(ticksOf(150, 900, 56, 'day').length).toBeLessThanOrEqual(Math.floor(900 / 68));
   expect(ticksOf(0, 900, 56, 'day')).toEqual([]);
   expect(ticksOf(10, 0, 56, 'day')).toEqual([]);
+});
+
+test('the value axis has at most five round steps, its last step holds the highest bar, and a count never has a part of one', () => {
+  expect(scaleOf(2_100_000_000)).toEqual([500_000_000, 1_000_000_000, 1_500_000_000, 2_000_000_000, 2_500_000_000]);
+  expect(scaleOf(0.06)).toEqual([0.02, 0.04, 0.06]);
+  expect(scaleOf(910.29)).toEqual([200, 400, 600, 800, 1000]);
+  expect(scaleOf(3, true)).toEqual([1, 2, 3]);
+  expect(scaleOf(0)).toEqual([]);
 });

@@ -3,7 +3,9 @@ import { Range, Switch } from './controls.tsx';
 import { accentOf, colorTokens, hexOf, readableName, schemeColor, schemeColors, themeVariables, type SchemeColor } from './colorScheme.ts';
 import type { Change, Row } from './SettingsPage.tsx';
 
-const hint = 'Colors the page of the Harness. The title bar buttons, the Starting page, and the tray icon keep their colors. If a pick makes the app hard to use, turn this switch off, or set "on" of "colorScheme" to false in settings.json of the data folder.';
+const hint = 'The title bar buttons, the Starting page, and the tray icon keep their colors.';
+
+const rescue = 'If a color makes the app hard to read, turn this switch off.';
 
 function SingleColors({ scheme, onChange }: { scheme: ColorScheme; onChange(colors: ColorScheme['colors']): void }) {
   const variables = themeVariables();
@@ -47,15 +49,12 @@ export function colorRows(settings: PageSettings, change: Change): Row[] {
   const rows: Row[] = [
     {
       name: 'Custom color scheme',
-      words: 'Hue, Single colors, Reset all, theme, accent',
+      words: 'Hue, Single colors, Reset all, theme, accent, orange, dark, light, mode',
       note: hint,
       changed: scheme.on,
       reset: () => set({ on: false }),
-      control: (
-        <>
-          <Switch label="Custom color scheme" checked={scheme.on} onChange={(on) => set({ on })} />
-        </>
-      ),
+      control: <Switch label="Custom color scheme" checked={scheme.on} onChange={(on) => set({ on })} />,
+      ...(scheme.on ? { below: <p className="text-sm text-muted">{rescue}</p> } : {}),
     },
   ];
   if (!scheme.on) return rows;
@@ -67,13 +66,13 @@ export function colorRows(settings: PageSettings, change: Change): Row[] {
       reset: () => set({ hue: 0 }),
       control: (
         <>
-          <Range slow label="Hue" min={0} max={359} value={scheme.hue} onChange={(hue) => set({ hue })} className="w-[240px]" />
-          <span className="font-mono text-[11.5px] text-muted">{scheme.hue}°</span>
+          <Range slow label="Hue" min={0} max={359} value={scheme.hue} onChange={(hue) => set({ hue })} className="w-[200px]" />
+          <span className="w-10 text-right font-mono text-sm text-muted">{scheme.hue}°</span>
         </>
       ),
       note: 'Turns the orange and red colors of the theme. Grays and the colors of states, diffs, and charts stay.',
     },
-    { name: 'Single colors', changed: custom, reset: () => set({ colors: {} }), control: <SingleColors scheme={scheme} onChange={(colors) => set({ colors })} /> },
+    { name: 'Single colors', changed: custom, reset: () => set({ colors: {} }), below: <SingleColors scheme={scheme} onChange={(colors) => set({ colors })} /> },
     {
       name: 'Reset all',
       changed: false,

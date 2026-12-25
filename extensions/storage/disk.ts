@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { compareText, skippedFileEvent, skippedFolders, type ExtensionStore, type FolderSizes } from '@harness/extension-api';
+import { compareText, skippedFolders, type ExtensionStore, type FolderChanges, type FolderSizes } from '@harness/extension-api';
 import type { DiskView, FolderRow } from './shared.ts';
 
 export const tables = [
@@ -14,8 +14,6 @@ export const startDelayMs = 10 * 60 * 1000;
 
 export const dirtyMost = 10_000;
 
-export type Watch = (folder: string, onChange: (file: string | null) => void) => () => void;
-
 export type DiskOptions = {
   store: ExtensionStore;
   projects(): Array<{ path: string; name: string }>;
@@ -25,7 +23,7 @@ export type DiskOptions = {
   made(): Promise<string[]>;
   changed(): void;
   walk: FolderSizes['walk'];
-  watch?: Watch;
+  watch: FolderSizes['watch'];
   now?: () => number;
   pauseMs?: number;
 };
@@ -73,10 +71,7 @@ type Tree = { sizes: Map<string, number>; children: Map<string, Set<string>> };
 
 const unityAt = (root: string): boolean => fs.existsSync(path.join(root, 'ProjectSettings', 'ProjectVersion.txt'));
 
-const skippedAt = (relative: string, unity: boolean): boolean => {
-  const parts = relative.split(path.sep);
-  return parts.some((_, index) => skippedFileEvent(parts.slice(0, index + 1).join(path.sep), unity));
-};
+const skipsOf = (roots: readonly string[]): string[] => roots.flatMap((root) => skippedFolders(unityAt(root)).map((folder) => path.resolve(root, folder)));
 
 function setSize(tree: Tree, dir: string, size: number): void {
   tree.sizes.set(dir, size);
@@ -92,25 +87,17 @@ function drop(tree: Tree, dir: string): void {
   tree.children.get(key(path.dirname(dir)))?.delete(dir);
 }
 
-const defaultWatch: Watch = (folder, onChange) => {
-  if (!fs.existsSync(folder)) return () => {};
-  const watcher = fs.watch(folder, { recursive: true }, (_event, file) => onChange(file === null ? null : path.join(folder, file.toString())));
-  watcher.on('error', () => onChange(null));
-  return () => watcher.close();
-};
-
 type Folder = { path: string; branch: string | null; main: boolean };
 
 export function createDiskUse(options: DiskOptions): DiskUse {
   const now = options.now ?? Date.now;
   const sessionMeasureMs = 5000;
-  const watch = options.watch ?? defaultWatch;
   const trees = new Map<string, { roots: string[]; folders: Folder[]; tree: Tree }>();
   const sessionSizes = new Map<string, number>();
   const measuring = new Map<string, boolean>();
   const measuredAt = new Map<string, number>();
   const pending = new Map<string, NodeJS.Timeout>();
-  const watchers = new Map<string, { sessions: Set<string>; dirs: Set<string>; overflow: boolean; close: () => void }>();
+  const watchers = new Map<string, { sessions: Set<string>; changes: FolderChanges }>();
   const due = new Map<string, string>();
   const startedAt = now();
   const pauseMs = options.pauseMs ?? 60_000;
@@ -163,7 +150,7 @@ export function createDiskUse(options: DiskOptions): DiskUse {
     try {
       sizes = await options.walk({
         walks: starts.map((start) => path.resolve(start)),
-        skips: roots.flatMap((root) => skippedFolders(unityAt(root)).map((folder) => path.resolve(root, folder))),
+        skips: skipsOf(roots),
         folders: folders.map((folder) => path.resolve(folder.path)),
         background,
       });
@@ -234,6 +221,12 @@ export function createDiskUse(options: DiskOptions): DiskUse {
     }
     if (fresh.length > 0 && !(await walkInto(known.tree, known.roots, known.folders, fresh, true))) return;
     await save(project, null);
+  }
+
+  async function measureChanged(project: string, changes: FolderChanges): Promise<void> {
+    const folders = await changes.take();
+    if (folders === null) return walkAgain(project);
+    if (folders.length > 0) await later(() => measure(project, folders), true);
   }
 
   async function measureSession(sessionId: string): Promise<void> {
@@ -355,42 +348,18 @@ export function createDiskUse(options: DiskOptions): DiskUse {
         }
         if (!fs.existsSync(project)) return;
         const roots = trees.get(project)?.roots ?? [project];
-        const entry = { sessions: new Set([sessionId]), dirs: new Set<string>(), overflow: false, close: () => {} };
-        const closers = roots.map((root) => {
-          const unity = unityAt(root);
-          return watch(root, (file) => {
-            if (file === null) {
-              void walkAgain(project);
-              return;
-            }
-            if (entry.overflow || skippedAt(path.relative(root, file), unity)) return;
-            entry.dirs.add(path.dirname(file));
-            entry.dirs.add(file);
-            if (entry.dirs.size <= dirtyMost) return;
-            entry.dirs.clear();
-            entry.overflow = true;
-          });
-        });
-        entry.close = () => closers.forEach((close) => close());
-        watchers.set(key(project), entry);
+        const changes = options.watch({ folders: roots.map((root) => path.resolve(root)), skips: skipsOf(roots), most: dirtyMost });
+        watchers.set(key(project), { sessions: new Set([sessionId]), changes });
         return;
       }
       if (current === undefined || !current.sessions.delete(sessionId) || current.sessions.size > 0) return;
-      current.close();
       watchers.delete(key(project));
-      if (current.overflow) void walkAgain(project);
-      else if (current.dirs.size > 0) void later(() => measure(project, current.dirs), true).catch(() => {});
+      void measureChanged(project, current.changes).catch(() => {});
+      current.changes.stop();
     },
     async turnEnded(project) {
       const current = watchers.get(key(project));
-      if (current?.overflow === true) {
-        current.overflow = false;
-        return walkAgain(project);
-      }
-      if (current === undefined || current.dirs.size === 0) return;
-      const dirs = [...current.dirs];
-      current.dirs.clear();
-      await later(() => measure(project, dirs), true);
+      if (current !== undefined) await measureChanged(project, current.changes);
     },
     idle: async () => {
       await lane;

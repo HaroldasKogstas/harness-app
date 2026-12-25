@@ -278,7 +278,7 @@ export function openLimitReadings(options: LimitReadingsOptions): LimitReadings 
 
 export function limitHitOf(info: unknown, sessionId: string, at: number): { sessionId: string; limit: string; resetsAt: number | null; time: number } | null {
   const fields = obj(info);
-  if (fields?.status !== 'rejected') return null;
-  const resetsAt = num(fields.resetsAt);
+  const resetsAt = num(fields?.resetsAt);
+  if (fields?.status !== 'rejected' || (typeof fields.rateLimitType !== 'string' && resetsAt === undefined)) return null;
   return { sessionId, limit: typeof fields.rateLimitType === 'string' ? limitKind(fields.rateLimitType) : 'unknown', resetsAt: resetsAt === undefined ? null : resetsAt * 1000, time: at };
 }

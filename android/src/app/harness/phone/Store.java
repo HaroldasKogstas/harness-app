@@ -100,7 +100,7 @@ public final class Store {
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
-        SharedPreferences.Editor edit = prefs.edit().putString("pcs", out.toString()).remove("path:" + deviceId).remove("alertCursor:" + deviceId).remove("files:" + deviceId);
+        SharedPreferences.Editor edit = prefs.edit().putString("pcs", out.toString()).remove("path:" + deviceId).remove("alertCursor:" + deviceId).remove("files:" + deviceId).remove("entered:" + deviceId);
         if (deviceId.equals(prefs.getString("active", null))) edit.remove("active");
         edit.apply();
     }
@@ -123,6 +123,22 @@ public final class Store {
 
     public void setActive(String deviceId) {
         prefs.edit().putString("active", deviceId).apply();
+    }
+
+    public boolean closed() {
+        return prefs.getBoolean("closed", false);
+    }
+
+    public void setClosed(boolean on) {
+        if (closed() != on) prefs.edit().putBoolean("closed", on).commit();
+    }
+
+    public boolean entered(String deviceId) {
+        return prefs.getBoolean("entered:" + deviceId, false);
+    }
+
+    public void setEntered(String deviceId, boolean on) {
+        prefs.edit().putBoolean("entered:" + deviceId, on).apply();
     }
 
     public String path(String deviceId) {

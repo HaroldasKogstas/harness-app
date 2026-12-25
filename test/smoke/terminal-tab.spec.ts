@@ -48,7 +48,7 @@ test('Terminal mode runs a command line in a Terminal Tab that keeps its output 
     await expect(page.getByTestId('new-session')).toBeVisible();
     await terminalMode(page);
     for (const name of ['Name', 'Extra folder']) await expect(page.getByLabel(name, { exact: true })).toHaveCount(0);
-    await expect(page.getByTestId('engine-defaults')).toHaveCount(0);
+    await expect(page.getByTestId('prompt-box')).toHaveCount(0);
     await expect(page.getByTestId('command-shell')).toHaveText('Windows PowerShell');
 
     await page.getByRole('textbox', { name: 'Command line' }).fill("echo ('mark'+'-one')");
@@ -89,7 +89,7 @@ test('Terminal mode runs a command line in a Terminal Tab that keeps its output 
 
     await page.keyboard.press('Control+1');
     await expect(tabScreen(page)).toContainText('mark-one');
-    await focusScreen(page);
+    await page.getByRole('tab').first().click();
     await page.keyboard.type('ping -n 120 127.0.0.1 > $null');
     await page.keyboard.press('Enter');
     await page.waitForTimeout(1500);

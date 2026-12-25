@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { menuGroups, resumeCommand, type MenuItem } from './sessionMenu.ts';
+import { menuGroups, resumeCommand, tabMenuGroups, type MenuItem } from './sessionMenu.ts';
 
 const item = (id: string, off?: string): MenuItem => ({ id, label: id, run: () => null, ...(off === undefined ? {} : { off }) });
 
@@ -22,4 +22,12 @@ test('an Extension item takes its place by its command name, an off item keeps i
   const groups = menuGroups(core, extension);
   expect(groups.map((group) => group.map((entry) => entry.id))).toEqual([['open-new-tab'], ['open-in', 'info'], ['sample.open'], ['delete']]);
   expect(groups.at(-1)?.[0]?.off).toBe('The Session is Busy');
+});
+
+test('the Tab menu keeps the short list of Session items and holds each other one under More, with Delete last', () => {
+  const core = ['open-new-tab', 'rename', 'pin', 'mark-read', 'stop-turn', 'keep-going', 'admin-mode', 'fork', 'copy-id', 'info', 'archive', 'move-to-project', 'delete'].map((id) => item(id));
+  const extension = [item('export-import.export'), item('sample.open')];
+  const groups = tabMenuGroups(menuGroups(core, extension));
+  expect(groups.map((group) => group.map((entry) => entry.id))).toEqual([['rename', 'pin', 'mark-read', 'stop-turn'], ['fork-menu', 'copy-menu', 'session-more']]);
+  expect(groups.at(-1)?.at(-1)?.groups?.map((group) => group.map((entry) => entry.id))).toEqual([['modes'], ['export-import.export', 'info'], ['archive', 'move-to-project'], ['sample.open'], ['delete']]);
 });

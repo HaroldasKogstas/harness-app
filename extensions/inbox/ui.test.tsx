@@ -1,22 +1,32 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { BusyButtonProps, PageProps, UiApi, CheckProps, RangeProps, SelectProps } from '@harness/extension-api';
+import { peerWaitMs, type BusyButtonProps, type ListSort, type MenuSpec, type PageProps, type PeerAnswer, type UiApi, type CheckProps, type RangeProps, type SelectProps } from '@harness/extension-api';
+import { Segments } from '../../ui/src/controls.tsx';
+import { usePeerHold } from '../../ui/src/devices/peerHooks.tsx';
+import { Icon } from '../../ui/src/icons.tsx';
+import { Covered } from '../../ui/src/shown.tsx';
 import { defaultFilters, type Alert, type List, type Row, type shared } from './shared.ts';
 import definition, { dayLabel, openAt } from './ui.tsx';
 
 afterEach(cleanup);
 
 const noPeers: never[] = [];
-const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [] };
+const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [], list: () => [] };
 
 const parts = {
   usePeerDevices: () => noPeers,
   usePeerProjects: () => ownProjects,
   usePeerData: () => noPeers,
   usePeerCall: () => noPeers,
+  usePeerHold,
   DeviceFilter: () => null,
   DeviceLines: () => null,
+  usePhone: () => false,
+  useHandheld: () => false,
+  useSortEntries: () => [],
+  Icon,
+  Segments,
   Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
   BusyButton: ({ busy, busyText, children, onClick, disabled, ...rest }: BusyButtonProps) => (
     <button type="button" {...rest} disabled={disabled === true || busy === true} onClick={(event) => void onClick?.(event)}>
@@ -60,7 +70,7 @@ const FakeRow = ({ name, changed, onReset, children }: { name: string; changed?:
   </div>
 );
 
-const controls = { SettingRow: FakeRow, Checkbox: fakeCheck('checkbox'), Range: FakeRange, Select: FakeSelect, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
+const controls = { SettingRow: FakeRow, Checkbox: fakeCheck('checkbox'), Switch: fakeCheck('checkbox'), Range: FakeRange, Select: FakeSelect, SortHeader: ({ children }: { children: ReactNode }) => <th>{children}</th>, SortMenu: () => null, useListSort: () => null };
 
 const now = Date.now();
 const day = 24 * 60 * 60 * 1000;
@@ -88,17 +98,21 @@ const row = (id: number, fields: Partial<Row>): Row => ({
 const waiting = [row(1, { kind: 'permission', text: 'Bash: npm test', open: true, unread: true, target: 'toolu_1' }), row(2, { kind: 'error', text: 'API error', open: true, target: 'e2' })];
 const listed = [row(4, { text: 'Done.', unread: true, target: 'p4' }), row(3, { kind: 'prompt', text: 'Go.', target: 'p3', at: now - day - 10 }), row(5, { kind: 'question', text: 'Which file?', outcome: 'Answered', target: 'toolu_5', at: now - 5 * day })];
 
-async function renderPage(list: List = { waiting, list: listed, more: false, projects: [{ path: 'P:/motor', name: 'motor', sessions: 1 }] }, state: unknown = null, commands: readonly string[] = ['diff-review.open'], places: unknown[] = []) {
+async function renderPage(first: List = { waiting, list: listed, more: false, projects: [{ path: 'P:/motor', name: 'motor', sessions: 1 }] }, state: unknown = null, commands: readonly string[] = ['diff-review.open'], places: unknown[] = []) {
   const calls: Array<[string, unknown]> = [];
   const opened: unknown[] = [];
   const states: unknown[] = [];
+  const menus: MenuSpec[] = [];
+  let list = first;
+  let changes = 0;
   const api = {
     ...parts,
     name: 'inbox',
-    useData: (name: string) => (name === 'changes' ? 0 : name === 'last' ? null : 1),
+    useData: (name: string) => (name === 'changes' ? changes : name === 'last' ? null : 1),
+    openMenu: (menu: MenuSpec) => menus.push(menu),
     call: async (action: string, input: unknown) => {
       calls.push([action, input]);
-      return action === 'list' ? list : {};
+      return action === 'list' ? list : action === 'markAll' ? { sessions: ['s1'], events: [] } : {};
     },
     openSession: (sessionId: string, options: unknown) => opened.push([sessionId, options]),
     openSessionMenu: (sessionId: string) => opened.push(['menu', sessionId]),
@@ -111,22 +125,30 @@ async function renderPage(list: List = { waiting, list: listed, more: false, pro
     useSearchBox: () => () => {},
     usePopup: () => {},
     ProjectFilter: () => <button type="button">All Projects</button>,
+    StartedMark: () => null,
     StateDot: ({ state: dot }: { state: Row['state'] | undefined }) => <span data-testid="state-dot" data-state={dot?.state} />,
     ...controls,
   } as unknown as UiApi<typeof shared>;
   const page = definition.setup(api).pages?.[0];
   if (page === undefined) throw new Error('The Inbox has no page.');
   const Page = page.component;
+  const props: PageProps = { state, setState: (next: unknown) => states.push(next) };
+  let rerender = (_page: ReactNode): void => {};
   await act(async () => {
-    render(<Page {...({ state, setState: (next: unknown) => states.push(next) } satisfies PageProps)} />);
+    ({ rerender } = render(<Page {...props} />));
   });
-  return { page, calls, opened, states };
+  const next = async (value: List): Promise<void> => {
+    list = value;
+    changes += 1;
+    await act(async () => rerender(<Page {...props} />));
+  };
+  return { page, calls, opened, states, menus, next };
 }
 
 test('the Inbox page is the Inbox button with the unread count and the chip in its Tab label; the block comes before the list, which has day lines', async () => {
   const { page, calls } = await renderPage();
   expect(page).toMatchObject({ id: 'main', title: 'Inbox', button: { count: 'unread' } });
-  expect([page.label?.(null), page.label?.({ ...defaultFilters, chip: 'needs-you' })]).toEqual(['All', 'Needs you']);
+  expect([page.label?.(null), page.label?.({ ...defaultFilters, chip: 'needs-you' })]).toEqual([null, 'Needs you']);
   expect(calls[0]).toEqual(['list', { filters: defaultFilters, limit: 200, sort: null }]);
 
   const block = screen.getByRole('region', { name: 'Waiting for you' });
@@ -156,15 +178,26 @@ test('a chip, Unread only, and Mark all as read go to the page state and the sid
   ]);
 });
 
+test('a double-click on Mark all as read marks all as read: its second click does not press Undo, which takes the place of the button', async () => {
+  const { calls } = await renderPage();
+  const done = (): unknown[] => calls.map(([action]) => action).filter((action) => action !== 'list');
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Mark all as read' }), { detail: 1 }));
+  const undo = screen.getByRole('button', { name: 'Undo: 1 marked as read' });
+  await act(async () => void fireEvent.click(undo, { detail: 2 }));
+  expect(done()).toEqual(['markAll']);
+  await act(async () => void fireEvent.click(undo, { detail: 1 }));
+  expect(done()).toEqual(['markAll', 'undoMarkAll']);
+});
+
 test('a row shows its parts, unread rows are bold with a dot, and a click opens the Session at the event; Ctrl+click and a middle-click open a new Tab; a right-click opens the Session menu', async () => {
   const { opened, calls } = await renderPage();
   const [wait, , done, prompt] = screen.getAllByTestId('inbox-row') as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
   expect(within(done).getByRole('img', { name: 'Finished' })).toBeTruthy();
   expect(done.textContent).toContain('motor');
   expect(done.textContent).toContain('Fix the parser');
-  expect(done.className).toContain('font-semibold');
+  expect(within(done).getByText('Fix the parser').className).toContain('font-semibold');
   expect(within(done).getByTestId('unread-dot')).toBeTruthy();
-  expect(prompt.className).not.toContain('font-semibold');
+  expect(within(prompt).getByText('Fix the parser').className).not.toContain('font-semibold');
 
   fireEvent.click(wait);
   fireEvent.click(done, { ctrlKey: true });
@@ -196,6 +229,18 @@ test('a row that stands for more unread events of its Session shows how many mor
   expect(within(done).queryByTestId('inbox-more')).toBeNull();
   fireEvent.click(error);
   expect(opened).toEqual([['s1', { newTab: false, at: { kind: 'notice', uuid: 'e1' } }]]);
+});
+
+test('when the row with the focus leaves the list, the focus goes to the row that takes its place', async () => {
+  const rows = [1, 2, 3].map((id) => row(id, { sessionId: `s${id}`, name: `Session ${id}`, unread: true }));
+  const { next } = await renderPage({ waiting: [], list: rows, more: false, projects: [] });
+  screen.getAllByTestId('inbox-row')[1]?.focus();
+  await next({ waiting: [], list: [rows[0] as Row, rows[2] as Row], more: false, projects: [] });
+  expect(document.activeElement?.textContent).toContain('Session 3');
+  await next({ waiting: [], list: [rows[0] as Row], more: false, projects: [] });
+  expect(document.activeElement?.textContent).toContain('Session 1');
+  await next({ waiting: [], list: [], more: false, projects: [] });
+  expect(document.activeElement).toBe(screen.getByTestId('inbox-list'));
 });
 
 test('the jump of each event: an open wait at its card, a closed wait at its tool call, a Finished event at its Turn, a Prompt at the Prompt, and an Error at its notice', () => {
@@ -234,7 +279,7 @@ test('Limit and Harness rows show Limits or Harness in place of a Session; a Lim
   ];
   const places: unknown[] = [];
   const opened = vi.spyOn(window, 'open').mockImplementation((url) => (places.push(['window', url]), null));
-  const { calls, opened: runs } = await renderPage({ waiting: [], list: rows, more: false, projects: [] }, null, [], places);
+  const { calls, opened: runs, menus } = await renderPage({ waiting: [], list: rows, more: false, projects: [] }, null, [], places);
   const [limit, settings, builds, version, crash] = screen.getAllByTestId('inbox-row') as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
   expect(limit.textContent).toContain('Limits');
   expect(limit.textContent).toContain('Fix the parser');
@@ -243,9 +288,9 @@ test('Limit and Harness rows show Limits or Harness in place of a Session; a Lim
 
   fireEvent.click(limit);
   fireEvent.contextMenu(limit);
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Mark as read' }));
   fireEvent.contextMenu(settings);
-  expect(screen.queryByRole('menu')).toBeNull();
+  expect(menus.map((menu) => menu.groups.map((group) => group.map((item) => item.label)))).toEqual([[['Mark as read']]]);
+  void menus[0]?.groups[0]?.[0]?.run?.();
   for (const item of [settings, builds, version, crash]) fireEvent.click(item);
   opened.mockRestore();
 
@@ -258,7 +303,7 @@ test('Limit and Harness rows show Limits or Harness in place of a Session; a Lim
 });
 
 test('the Alert player of the hidden UI plays only the Alerts that come after it starts, and only those that alert', async () => {
-  let current: Alert[] = [{ run: 'r1', seq: 1, id: 1, kind: 'finished', sessionId: 's1', project: null, name: 's1', text: 'Old.', at: 0, seen: false, elsewhere: false, unimportant: false, quiet: false, late: false, reminder: false, away: false, focused: false, open: false, target: null }];
+  let current: Alert[] = [{ run: 'r1', seq: 1, id: 1, kind: 'finished', sessionId: 's1', project: null, name: 's1', text: 'Old.', at: 0, seen: false, elsewhere: false, unimportant: false, mutedSession: false, quiet: false, late: false, reminder: false, away: false, focused: false, open: false, target: null }];
   const played: Array<[string, number]> = [];
   const api = {
     ...parts,
@@ -283,7 +328,7 @@ test('the Alert player of the hidden UI plays only the Alerts that come after it
 });
 
 test('after a reload, the Alert player plays the recent Alerts that the UI before it did not hear, and reports each decision', async () => {
-  const base: Alert = { run: 'r1', seq: 1, id: 1, kind: 'finished', sessionId: 's1', project: null, name: 's1', text: 'Heard.', at: Date.now(), seen: false, elsewhere: false, unimportant: false, quiet: false, late: false, reminder: false, away: false, focused: true, open: false, target: null };
+  const base: Alert = { run: 'r1', seq: 1, id: 1, kind: 'finished', sessionId: 's1', project: null, name: 's1', text: 'Heard.', at: Date.now(), seen: false, elsewhere: false, unimportant: false, mutedSession: false, quiet: false, late: false, reminder: false, away: false, focused: true, open: false, target: null };
   const current: Alert[] = [base, { ...base, seq: 2, id: 2, kind: 'error', text: 'Old.', at: Date.now() - 10 * 60 * 1000 }, { ...base, seq: 3, id: 3, kind: 'question', text: 'During the reload.' }, { ...base, seq: 4, id: 4, text: 'Seen.', seen: true }];
   const played: string[] = [];
   const reports: unknown[] = [];
@@ -351,7 +396,7 @@ function player(options: { muted?: number | null; focused?: boolean } = {}) {
   };
 }
 
-const newAlert = (fields: Partial<Alert>): Alert => ({ run: 'r1', seq: 2, id: 7, kind: 'permission', sessionId: 's1', project: 'motor', name: 'Fix the parser', text: 'Bash: npm test', at: 0, seen: false, elsewhere: false, unimportant: false, quiet: false, late: false, reminder: false, away: false, focused: false, open: true, target: 'toolu_1', ...fields });
+const newAlert = (fields: Partial<Alert>): Alert => ({ run: 'r1', seq: 2, id: 7, kind: 'permission', sessionId: 's1', project: 'motor', name: 'Fix the parser', text: 'Bash: npm test', at: 0, seen: false, elsewhere: false, unimportant: false, mutedSession: false, quiet: false, late: false, reminder: false, away: false, focused: false, open: true, target: 'toolu_1', ...fields });
 
 test('an Alert while no Harness window is focused shows one silent Windows notification for its Session; a click opens the Session at the event, and a look at the Session closes it', async () => {
   const run = player();
@@ -396,6 +441,27 @@ test('while sounds are muted the tray gets the mute mark and no sound plays, but
   expect(run.log).toContainEqual(['tray-muted', true]);
   expect(run.log.some((item) => (item as string[])[0] === 'play')).toBe(false);
   vi.restoreAllMocks();
+});
+
+test('on a phone, the Audio section shows only the setting that a phone follows, and it says where the notifications of the phone are', () => {
+  const api = {
+    ...parts,
+    name: 'inbox',
+    useHandheld: () => true,
+    useData: () => undefined,
+    useSetting: () => undefined,
+    setSetting: vi.fn(),
+    call: vi.fn(),
+    ...controls,
+    SettingRow: ({ desk, ...row }: { desk?: boolean; name: string; children: ReactNode }) => (desk === true ? null : <FakeRow {...row} />),
+  } as unknown as UiApi<typeof shared>;
+  const half = definition.setup(api);
+  const Section = half.settings?.component as () => ReactNode;
+  render(<Section />);
+  expect(screen.getAllByRole('group').map((row) => row.getAttribute('aria-label'))).toEqual(['Notifications of Sessions that an agent started']);
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.getByText(/Alerts on this phone/)).toBeTruthy();
+  expect(half.settings?.names.filter((name) => half.settings?.deskNames?.includes(name) !== true)).toEqual(['Audio', 'Notifications of Sessions that an agent started']);
 });
 
 test('the Audio section shows, for each Alert kind, the sound switch, the pick, Play, Open folder, and the notification switch; a missing file says so, and Choose a file sets the pick', async () => {
@@ -453,7 +519,7 @@ test('the Audio section shows, for each Alert kind, the sound switch, the pick, 
   expect(calls).toContainEqual(['openFolder', { folder: null, kind: 'plan' }]);
 });
 
-test('the Inbox shows a wait while the events load and never "No events." before the answer, a filter change shows the wait again, and the sound section waits for each file count', async () => {
+test('the Inbox shows a wait while the events load and never "No events yet" before the answer, a filter change shows the wait again, and the sound section waits for each file count', async () => {
   const answers: Array<(list: List) => void> = [];
   const api = {
     ...parts,
@@ -470,20 +536,148 @@ test('the Inbox shows a wait while the events load and never "No events." before
   const Page = half.pages?.[0]?.component as (props: PageProps) => React.JSX.Element;
   const { rerender } = render(<Page state={null} setState={() => {}} />);
   expect(screen.getByRole('status').textContent).toBe('Reading the events…');
-  expect(screen.queryByText('No events.')).toBeNull();
+  expect(screen.queryByText(/No event/)).toBeNull();
   await act(async () => answers[0]?.({ waiting: [], list: [], more: false, projects: [] }));
   expect(screen.queryByRole('status')).toBeNull();
-  expect(screen.getByText('No events.')).toBeTruthy();
+  expect(screen.getByText(/^No events yet/)).toBeTruthy();
   rerender(<Page state={{ ...defaultFilters, chip: 'errors' }} setState={() => {}} />);
   expect(screen.getByRole('status').textContent).toBe('Reading the events…');
-  expect(screen.queryByText('No events.')).toBeNull();
+  expect(screen.queryByText(/No event/)).toBeNull();
   cleanup();
   const Section = half.settings?.component as () => React.JSX.Element;
   render(<Section />);
   expect(within(screen.getAllByTestId('sound-kind')[0] as HTMLElement).getByRole('status').textContent).toBe('Reading the files…');
 });
 
-test('a failed read of the events shows its error in place of the wait and of "No events."', async () => {
+test('while the list for another sort is on its way, the rows stay as they were, so no day line shows two times and no row of the old order stays', async () => {
+  const old = 5 * day;
+  const byKind = [row(1, { text: 'A' }), row(2, { text: 'B', at: now - old }), row(3, { kind: 'prompt', text: 'C' }), row(4, { kind: 'prompt', text: 'D', at: now - old - 1 })];
+  const byTime = [byKind[0], byKind[2], byKind[1], byKind[3]] as Row[];
+  let sort: ListSort | null = { by: 'kind', direction: 'asc' };
+  const answers: Array<(list: List) => void> = [];
+  const api = {
+    ...parts,
+    ...controls,
+    name: 'inbox',
+    useListSort: () => sort,
+    useData: () => null,
+    call: () => new Promise<List>((resolve) => answers.push(resolve)),
+    hasCommand: () => false,
+    useSearchBox: () => () => {},
+    ProjectFilter: () => null,
+    StartedMark: () => null,
+    StateDot: () => null,
+  } as unknown as UiApi<typeof shared>;
+  const Page = definition.setup(api).pages?.[0]?.component;
+  if (Page === undefined) throw new Error('The Inbox has no page.');
+  const props: PageProps = { state: null, setState: () => {} };
+  const texts = () => screen.getAllByTestId('inbox-text').map((item) => item.textContent);
+  const days = () => screen.queryAllByTestId('day-line').map((item) => item.textContent);
+  const answer = (rows: Row[]) => act(async () => answers.at(-1)?.({ waiting: [], list: rows, more: false, projects: [] }));
+  const { rerender } = render(<Page {...props} />);
+  await answer(byKind);
+  expect([texts(), days()]).toEqual([['A', 'B', 'C', 'D'], []]);
+
+  sort = null;
+  rerender(<Page {...props} />);
+  expect([texts(), days()]).toEqual([['A', 'B', 'C', 'D'], []]);
+  await answer(byTime);
+  expect([texts(), days()]).toEqual([['A', 'C', 'B', 'D'], ['Today', dayLabel(now - old, now)]]);
+});
+
+test('the events of another PC come in one step with the own ones, also after the page was covered, and a PC that gives no answer holds them only a short time', async () => {
+  vi.useFakeTimers();
+  const asking: Array<PeerAnswer<List>> = [{ device: 'd2', name: 'travel-laptop', state: 'asking' }];
+  const theirs: Array<PeerAnswer<List>> = [{ device: 'd2', name: 'travel-laptop', state: 'ok', value: { waiting: [], list: [row(1, { text: 'Theirs' })], more: false, projects: [] }, late: false }];
+  let answers = asking;
+  const api = {
+    ...parts,
+    ...controls,
+    name: 'inbox',
+    useData: () => null,
+    usePeerData: () => answers,
+    call: async () => ({ waiting: [], list: [row(2, { text: 'Own' })], more: false, projects: [] }),
+    hasCommand: () => false,
+    useSearchBox: () => () => {},
+    ProjectFilter: () => null,
+    DeviceIcon: () => null,
+    StartedMark: () => null,
+    StateDot: () => null,
+  } as unknown as UiApi<typeof shared>;
+  const Page = definition.setup(api).pages?.[0]?.component;
+  if (Page === undefined) throw new Error('The Inbox has no page.');
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const texts = () => screen.queryAllByTestId('inbox-text').map((item) => item.textContent);
+  const all: PageProps = { state: null, setState: () => {} };
+  const { rerender } = render(<Page {...all} />);
+  await pass(peerWaitMs - 50);
+  expect(texts()).toEqual([]);
+  answers = theirs;
+  rerender(<Page {...all} />);
+  await pass(0);
+  expect(texts()).toEqual(['Theirs', 'Own']);
+
+  cleanup();
+  answers = [...asking];
+  render(<Page state={{ ...defaultFilters, chip: 'finished' }} setState={() => {}} />);
+  await pass(0);
+  await pass(peerWaitMs - 50);
+  expect(texts()).toEqual([]);
+  await pass(60);
+  expect(texts()).toEqual(['Own']);
+
+  cleanup();
+  answers = [...asking];
+  const covered = (on: boolean) => (
+    <Covered covered={on}>
+      <Page state={{ ...defaultFilters, chip: 'errors' }} setState={() => {}} />
+    </Covered>
+  );
+  const { rerender: uncover } = render(covered(true));
+  await pass(5 * peerWaitMs);
+  uncover(covered(false));
+  await pass(50);
+  expect(texts()).toEqual([]);
+  answers = theirs;
+  uncover(covered(false));
+  await pass(0);
+  expect(texts()).toEqual(['Theirs', 'Own']);
+  vi.useRealTimers();
+});
+
+test('with a slow connection, the wait for another PC counts from the own events, so its rows do not push the own ones down a moment later', async () => {
+  vi.useFakeTimers();
+  let answers: Array<PeerAnswer<List>> = [{ device: 'd2', name: 'travel-laptop', state: 'asking' }];
+  const api = {
+    ...parts,
+    ...controls,
+    name: 'inbox',
+    useData: () => null,
+    usePeerData: () => answers,
+    call: () => new Promise((done) => setTimeout(() => done({ waiting: [], list: [row(2, { text: 'Own' })], more: false, projects: [] }), 2 * peerWaitMs)),
+    hasCommand: () => false,
+    useSearchBox: () => () => {},
+    ProjectFilter: () => null,
+    DeviceIcon: () => null,
+    StartedMark: () => null,
+    StateDot: () => null,
+  } as unknown as UiApi<typeof shared>;
+  const Page = definition.setup(api).pages?.[0]?.component;
+  if (Page === undefined) throw new Error('The Inbox has no page.');
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const texts = () => screen.queryAllByTestId('inbox-text').map((item) => item.textContent);
+  const page = <Page state={{ ...defaultFilters, chip: 'prompts' }} setState={() => {}} />;
+  const { rerender } = render(page);
+  await pass(2 * peerWaitMs + 40);
+  expect(texts()).toEqual([]);
+  answers = [{ device: 'd2', name: 'travel-laptop', state: 'ok', value: { waiting: [], list: [row(1, { text: 'Theirs' })], more: false, projects: [] }, late: false }];
+  rerender(<Page state={{ ...defaultFilters, chip: 'prompts' }} setState={() => {}} />);
+  await pass(0);
+  expect(texts()).toEqual(['Theirs', 'Own']);
+  vi.useRealTimers();
+});
+
+test('a failed read of the events shows its error in place of the wait and of "No events yet"', async () => {
   const api = {
     ...parts,
     ...controls,
@@ -501,5 +695,5 @@ test('a failed read of the events shows its error in place of the wait and of "N
   });
   expect(screen.getByRole('alert').textContent).toBe('The events could not be read: made-up list error');
   expect(screen.queryByRole('status')).toBeNull();
-  expect(screen.queryByText('No events.')).toBeNull();
+  expect(screen.queryByText(/No event/)).toBeNull();
 });

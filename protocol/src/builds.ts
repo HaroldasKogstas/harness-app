@@ -75,9 +75,9 @@ export function harnessPlugin(buildDir: string): string {
 
 export const adminHelperReferences = ['System.Web.Extensions.dll', 'WPF\\UIAutomationClient.dll', 'WPF\\UIAutomationTypes.dll', 'WPF\\WindowsBase.dll'];
 
-export function compileHelper(source: string, file: string, references: readonly string[] = [], target: 'exe' | 'winexe' = 'exe'): void {
+export function compileHelper(source: string, file: string, references: readonly string[] = [], target: 'exe' | 'winexe' = 'exe', icon?: string): void {
   const csc = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-  const result = spawnSync(csc, ['/nologo', `/target:${target}`, '/optimize+', '/warnaserror+', ...references.map((name) => `/r:${name}`), `/out:${file}`, source], {
+  const result = spawnSync(csc, ['/nologo', `/target:${target}`, '/optimize+', '/warnaserror+', ...references.map((name) => `/r:${name}`), ...(icon === undefined ? [] : [`/win32icon:${icon}`]), `/out:${file}`, source], {
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -107,7 +107,16 @@ function readJson<T>(file: string, schema: z.ZodType<T>): T {
 
 export function readCurrent(dataDir: string): CurrentBuilds | null {
   const file = path.join(dataDir, 'builds', 'current.json');
-  return fs.existsSync(file) ? readJson(file, CurrentBuilds) : null;
+  if (!fs.existsSync(file)) return null;
+  try {
+    return readJson(file, CurrentBuilds);
+  } catch (error) {
+    const whole = buildNumbers(dataDir).filter((number) => fs.existsSync(path.join(buildFolder(dataDir, number), 'build.json')));
+    const ran = readApplies(dataDir).at(-1)?.running;
+    const current = whole.find((number) => number === ran) ?? whole[0];
+    if (current === undefined) throw error;
+    return { current, lastGood: whole.find((number) => number < current) ?? current };
+  }
 }
 
 export function readBuildInfo(buildDir: string): BuildInfo {
@@ -159,6 +168,15 @@ function removeOlderThan(dir: string, hours: number): void {
   }
 }
 
+function adminBuild(dataDir: string): number | undefined {
+  try {
+    const { build } = JSON.parse(fs.readFileSync(path.join(dataDir, 'admin.json'), 'utf8')) as { build?: unknown };
+    return typeof build === 'number' ? build : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const runningFile = (dataDir: string): string => path.join(dataDir, 'builds', 'running.json');
 
 export function readRunning(dataDir: string): number[] {
@@ -199,7 +217,7 @@ export function applyKeepRules(dataDir: string): void {
   const nodeFolders = children(runtime).filter((name) => name.startsWith('node-'));
   const engineFolders = children(engines);
   const current = readCurrent(dataDir);
-  const named = [current?.current, current?.lastGood, ...readRunning(dataDir)];
+  const named = [current?.current, current?.lastGood, adminBuild(dataDir), ...readRunning(dataDir)];
   for (const number of buildNumbers(dataDir).slice(10)) {
     if (!named.includes(number)) removeBuild(dataDir, number);
   }
@@ -223,7 +241,7 @@ export function applyKeepRules(dataDir: string): void {
 export function writeCurrent(dataDir: string, current: CurrentBuilds): void {
   const file = path.join(dataDir, 'builds', 'current.json');
   const next = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(next, JSON.stringify(current));
+  fs.writeFileSync(next, JSON.stringify(current), { flush: true });
   replaceFile(next, file);
 }
 

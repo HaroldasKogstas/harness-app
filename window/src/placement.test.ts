@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
-import { canGrab, readWindowFile, readWindowState, recenterWindow, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
+import { canGrab, lookOf, readWindowFile, readWindowState, recenterWindow, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile } from './placement.ts';
 
 const left = { x: -2000, y: -200, width: 2000, height: 1200 };
 const main = { x: 0, y: 0, width: 2400, height: 1300 };
@@ -77,9 +77,18 @@ test('a window that was hidden when a restart or a window build stopped it start
   expect(startsHidden([], {})).toBe(false);
 });
 
-test('a restart of a window shell that the autostart opened hidden does not hide the window again, and keeps the other arguments', () => {
+test('a restart brings each window back as it was: a minimized window is not hidden, and a window behind your work does not come to the front', () => {
+  const window = (minimized: boolean, visible: boolean, focused: boolean) => ({ isMinimized: () => minimized, isVisible: () => visible, isFocused: () => focused });
+  expect(lookOf(window(true, false, false))).toBe('minimized');
+  expect(lookOf(window(true, true, false))).toBe('minimized');
+  expect(lookOf(window(false, false, false))).toBe('hidden');
+  expect(lookOf(window(false, true, false))).toBe('behind');
+  expect(lookOf(window(false, true, true))).toBe('front');
+});
+
+test('a restart of a window shell that the autostart or a window shortcut opened does not hide the main window again, and keeps the other arguments', () => {
   expect(relaunchArgs(['C:\\Harness\\window\\Harness.exe', '--hidden'])).toEqual([]);
-  expect(relaunchArgs(['C:\\Harness\\window\\Harness.exe', '--hidden', '--window=git'])).toEqual(['--window=git']);
+  expect(relaunchArgs(['C:\\Harness\\window\\Harness.exe', '--hidden', '--window=git', '--inspect=0'])).toEqual(['--inspect=0']);
   expect(startsHidden(relaunchArgs(['C:\\Harness\\window\\Harness.exe', '--hidden']), {})).toBe(false);
 });
 

@@ -9,6 +9,7 @@ import { restart } from '../../tools/restart.ts';
 import { sendToServer, snapshotOf } from '../helpers/client.ts';
 import { fixtureEnv } from '../helpers/git-repo.ts';
 import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
+import { reconnects } from '../helpers/reconnect.ts';
 import { launchWindow, type HarnessWindow } from '../helpers/window.ts';
 
 type RunRecord = { dir: string; line: Record<string, unknown>; ms?: number };
@@ -89,20 +90,27 @@ const frameIn = (page: Page, index = 0): FrameLocator => page.locator('[data-tes
 
 const ownRow = (page: Page, sessionId: string): Locator => page.getByTestId('sidebar-list').locator(`[data-session="${sessionId}"]`);
 
+const remoteError = (page: Page): Locator => page.getByTestId('remote-error').filter({ visible: true });
+
 const peerRow = (page: Page, device: string, sessionId: string): Locator => ownRow(page, `peer:${device}:${sessionId}`);
 
-function liveFrame(page: Page, origin: string, name: string): Frame {
-  const found = page.frames().find((frame) => frame.url().startsWith(`${origin}/?`) && frame.url().includes(encodeURIComponent(`:${name}`)));
-  if (found === undefined) throw new Error(`No frame of ${name}`);
+function liveFrame(page: Page, origin: string, session: string): Frame {
+  const found = page.frames().find((frame) => frame.url().startsWith(`${origin}/?`) && new URL(frame.url()).searchParams.get('session') === session);
+  if (found === undefined) throw new Error(`No frame of ${session}`);
   return found;
 }
 
 async function shareSwitch(page: Page, share: string): Promise<void> {
   await openDevices(page);
-  const card = page.getByTestId('device-card').filter({ hasText: 'travel-laptop' });
-  const toggle = card.getByRole('switch', { name: `${share} for travel-laptop` });
-  if (!(await toggle.isVisible())) await card.getByRole('button', { name: /^Shares/ }).click();
-  await toggle.click();
+  await page.getByTestId('device-card').filter({ hasText: 'travel-laptop' }).getByRole('button', { name: /^Sharing/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sharing with travel-laptop' });
+  await dialog.getByRole('switch', { name: `${share} for travel-laptop` }).click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+}
+
+async function cardMenu(page: Page, entry: string): Promise<void> {
+  await page.getByTestId('device-card').filter({ hasText: 'travel-laptop' }).getByRole('button', { name: 'More for travel-laptop' }).click();
+  await page.getByRole('menuitem', { name: entry }).click();
 }
 
 const setting = (instance: TestInstance, key: 'grouping' | 'sessionSort' | 'sessionDevices' | 'chatWrap', value: unknown): Promise<void> => sendToServer(instance, { type: 'settings-change', key, value });
@@ -140,6 +148,12 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
     for (const folder of [game, outside, notes]) fs.mkdirSync(folder);
     fs.writeFileSync(path.join(game, 'shot.png'), Buffer.from(onePixel, 'base64'));
     fs.writeFileSync(path.join(outside, 'secret.png'), Buffer.from(onePixel, 'base64'));
+    fs.writeFileSync(path.join(notes, 'plan.png'), Buffer.from(onePixel, 'base64'));
+    fs.writeFileSync(path.join(path.dirname(b.dataDir), 'loose.txt'), 'notes\n');
+    fs.writeFileSync(path.join(a.dataDir, 'shared-folders.json'), JSON.stringify({ computer: 'desk-pc', folders: [{ name: 'D', path: path.dirname(a.dataDir) }] }));
+    fs.writeFileSync(path.join(b.dataDir, 'mapped-drives.json'), JSON.stringify([{ letter: 'Q', target: '\\\\100.64.0.1\\D' }]));
+    fs.writeFileSync(path.join(b.dataDir, 'tailnet-names.json'), JSON.stringify([{ host: '127.0.0.1', addresses: ['100.64.0.1'] }]));
+    fs.writeFileSync(path.join(b.dataDir, 'shared-folders.json'), JSON.stringify({ computer: 'travel-laptop', folders: [{ name: 'notes', path: notes }] }));
     const gitA = (...args: string[]): string => execFileSync('git', args, { cwd: game, env: fixtureEnv(path.dirname(a.dataDir)), encoding: 'utf8', windowsHide: true });
     fs.writeFileSync(path.join(game, 'README.md'), '# Demo game\n');
     gitA('init', '-q', '-b', 'main');
@@ -220,10 +234,11 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
     });
 
     await test.step('search: the Search page of B finds a Session of A with the icon of A', async () => {
-      await pageB.getByRole('searchbox', { name: 'Search Sessions' }).press('s');
+      await pageB.getByRole('textbox', { name: 'Filter Sessions' }).fill('save menu');
+      await pageB.keyboard.press('Control+Enter');
       const main = pageB.getByRole('searchbox', { name: 'Main box' });
-      await expect(main).toHaveValue('s');
-      await pageB.keyboard.type('ave menu');
+      await expect(main).toHaveValue('save menu');
+      await pageB.getByRole('textbox', { name: 'Filter Sessions' }).fill('');
       const row = pageB.locator(`[data-testid="search-result"][data-device="${idA}"]`);
       await expect(row).toBeVisible({ timeout: 20000 });
       await expect(row.getByTestId('result-name')).toContainText('save menu');
@@ -286,38 +301,110 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       writeRun(a, helloRun());
     });
 
-    await test.step('4: the + of a Project of A and the menu of a Session of A open the New Session page of A with that folder, its Tab follows the new Session, and with no Control the page says why', async () => {
+    await test.step('4: the + of a Project of A and the menu of a Session of A open a New Session form that runs on A in that folder, the Session starts on A and its Tab shows it, a Terminal runs on A too, and with no Control the form says why', async () => {
       const tools = path.join(path.dirname(a.dataDir), 'demo-tools');
       fs.mkdirSync(tools);
       writeSession(a, toolsA, tools, ['Check the tools'], '2026-09-01T10:00:00.000Z');
       const groupOf = (page: Page, name: string): Locator => page.getByTestId('sidebar-list').getByRole('region', { name });
       await expect(peerRow(pageB, idA, toolsA)).toBeVisible({ timeout: 20000 });
       await groupOf(pageB, 'demo-tools').getByRole('button', { name: 'New Session on desk-pc' }).click();
-      const header = pageB.getByTestId('remote-page-device');
-      await expect(header).toContainText('New Session of desk-pc', { timeout: 15000 });
-      const folder = frameIn(pageB).getByRole('combobox', { name: 'Folder' });
-      await expect(folder).toHaveAttribute('data-value', tools, { timeout: 20000 });
-      const modelChip = frameIn(pageB).getByTestId('prompt-row').getByRole('button', { name: /^Model: / });
+      const runsOn = pageB.getByRole('group', { name: 'Runs on' });
+      const place = pageB.getByTestId('folder-path');
+      await expect(runsOn.getByRole('button', { name: 'desk-pc' })).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+      await expect(place).toHaveText(tools, { timeout: 15000 });
+      const modelChip = pageB.getByTestId('prompt-row').getByRole('button', { name: /^Model: / });
       await expect(modelChip).toBeVisible({ timeout: 20000 });
       await shot(windowB, '4-new-session-b');
-      const box = frameIn(pageB).getByRole('textbox', { name: 'Prompt' });
+      const box = pageB.getByRole('textbox', { name: 'Prompt' });
       await box.fill('Hello');
       await box.press('Enter');
-      await expect(header).toHaveCount(0, { timeout: 20000 });
       await expect(frameIn(pageB).getByTestId('reply')).toHaveText('mpor', { timeout: 20000 });
+      await expect(runsOn).toHaveCount(0);
       await expect(groupOf(pageA, 'demo-tools').locator('[data-session]')).toHaveCount(2, { timeout: 15000 });
+      expect((await snapshotOf(b)).sessions.some((session) => session.folder === tools)).toBe(false);
       await shot(windowB, '4-followed-b');
-      await peerRow(pageB, idA, menuA).click({ button: 'right' });
-      await pageB.getByRole('menu', { name: 'Session menu' }).getByRole('menuitem', { name: 'New Session on desk-pc' }).click();
-      await expect(header).toContainText('New Session of desk-pc', { timeout: 15000 });
-      await expect(folder).toHaveAttribute('data-value', game, { timeout: 20000 });
+      const newOnA = async (): Promise<void> => {
+        await peerRow(pageB, idA, menuA).click({ button: 'right' });
+        await pageB.getByRole('menu', { name: 'Session menu' }).getByRole('menuitem', { name: 'Open in', exact: true }).click();
+        await pageB.getByRole('menuitem', { name: 'New Session on desk-pc' }).click();
+        await expect(place).toHaveText(game, { timeout: 15000 });
+      };
+      await newOnA();
+      await pageB.getByRole('group', { name: 'New Session kind' }).getByRole('button', { name: 'Terminal' }).click();
+      await shot(windowB, '4-terminal-form-b');
+      await pageB.getByRole('button', { name: 'Run', exact: true }).click();
+      await expect(frameIn(pageB).locator('.xterm').first()).toBeVisible({ timeout: 20000 });
+      await expect(pageB.getByTestId('remote-page-device')).toContainText('Terminal of desk-pc', { timeout: 15000 });
+      await shot(windowB, '4-terminal-b');
+      await newOnA();
       await shareSwitch(pageA, 'Control');
-      await expect(frameIn(pageB).getByTestId('remote-no-control')).toHaveText('desk-pc does not share Control with this Device, so a new Session cannot start here.', { timeout: 20000 });
+      await expect(pageB.getByRole('status').filter({ hasText: 'desk-pc does not share Control with this PC.' })).toBeVisible({ timeout: 20000 });
       await shot(windowB, '4-no-control-b');
       await shareSwitch(pageA, 'Control');
-      await expect(folder).toHaveAttribute('data-value', game, { timeout: 20000 });
+      await expect(pageB.getByRole('status').filter({ hasText: 'does not share Control' })).toHaveCount(0, { timeout: 20000 });
+      await expect(place).toHaveText(game);
       await expect(modelChip).toBeVisible({ timeout: 20000 });
       await shot(windowB, '4-new-session-game-b');
+    });
+
+    await test.step('paths: when the form of B goes to A, the path of a picture becomes a network path and keeps its preview, a file in no shared folder stays with a line that says so, and the way back brings the local path', async () => {
+      await sendToServer(b, { type: 'tab-new-session', newTab: true, folder: notes });
+      const runsOn = pageB.getByRole('group', { name: 'Runs on' });
+      const box = pageB.getByRole('textbox', { name: 'Prompt' });
+      const loose = path.join(path.dirname(b.dataDir), 'loose.txt');
+      const local = `Look at ${path.join(notes, 'plan.png')} and ${loose}`;
+      const preview = pageB.getByTestId('prompt-box').getByRole('button', { name: 'Open plan.png' });
+      await expect(pageB.getByTestId('folder-path')).toHaveText(notes, { timeout: 15000 });
+      await box.fill(local);
+      await expect(preview).toBeVisible({ timeout: 15000 });
+      await runsOn.getByRole('button', { name: 'desk-pc' }).click();
+      await expect(box).toHaveText(`Look at \\\\travel-laptop\\notes\\plan.png and ${loose}`, { timeout: 15000 });
+      await expect(pageB.getByTestId('path-stays')).toHaveText('desk-pc cannot open loose.txt: no shared folder of travel-laptop holds it.Attach the file');
+      await expect(preview).toBeVisible();
+      await shot(windowB, '4-paths-b');
+      await runsOn.getByRole('button', { name: 'travel-laptop' }).click();
+      await expect(box).toHaveText(local, { timeout: 15000 });
+      await expect(pageB.getByTestId('path-stays')).toHaveCount(0);
+      await expect(preview).toBeVisible();
+      await box.fill('');
+    });
+
+    await test.step('drive: a folder that B picks on a drive of A, mapped by the tailnet address of A, runs on A, in the same Tab, with the buttons of the PCs and an icon in each row of the list', async () => {
+      const fresh = path.join(path.dirname(a.dataDir), 'fresh-idea');
+      fs.mkdirSync(fresh);
+      fs.writeFileSync(path.join(b.dataDir, 'dialog-stub.json'), JSON.stringify({ folder: 'Q:\\fresh-idea' }));
+      await sendToServer(b, { type: 'tab-new-session', newTab: true, folder: notes });
+      const runsOn = pageB.getByRole('group', { name: 'Runs on' });
+      const place = pageB.getByTestId('folder-path');
+      const list = pageB.getByRole('combobox', { name: 'Folder', exact: true });
+      await expect(place).toHaveText(notes, { timeout: 15000 });
+      const tabs = (await snapshotOf(b)).tabs;
+      await pageB.getByRole('button', { name: 'Browse', exact: true }).click();
+      await expect(runsOn.getByRole('button', { name: 'desk-pc' })).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+      await expect(place).toHaveText(fresh);
+      await expect(list.getByRole('img', { name: 'desk-pc' })).toBeVisible();
+      await expect(pageB.getByText('This folder is gone.')).toHaveCount(0);
+      const after = (await snapshotOf(b)).tabs;
+      expect([after.active, after.tabs.map((tab) => tab.id)]).toEqual([tabs.active, tabs.tabs.map((tab) => tab.id)]);
+      await shot(windowB, '4-drive-b');
+      await list.click();
+      const rows = pageB.getByRole('listbox', { name: 'Folder' }).getByRole('option');
+      await expect(rows.first()).toBeVisible();
+      expect(await rows.evaluateAll((items) => items.filter((item) => item.querySelector('[data-testid="device-icon"]') === null).map((item) => item.textContent))).toEqual([]);
+      await shot(windowB, '4-drive-list-b');
+      await pageB.keyboard.press('Escape');
+      await runsOn.getByRole('button', { name: 'travel-laptop' }).click();
+      await expect(place).toHaveText(notes, { timeout: 15000 });
+      await pageB.getByRole('button', { name: 'Browse', exact: true }).click();
+      await expect(place).toHaveText(fresh, { timeout: 15000 });
+      const box = pageB.getByRole('textbox', { name: 'Prompt' });
+      await box.fill('Hello');
+      await box.press('Enter');
+      await expect(frameIn(pageB).getByTestId('reply')).toHaveText('mpor', { timeout: 20000 });
+      await expect.poll(async () => (await snapshotOf(a)).sessions.some((session) => session.folder === fresh), { timeout: 15000 }).toBe(true);
+      expect((await snapshotOf(b)).sessions.some((session) => /fresh-idea/.test(session.folder ?? ''))).toBe(false);
+      await shot(windowB, '4-drive-session-b');
+      fs.rmSync(path.join(b.dataDir, 'dialog-stub.json'));
     });
 
     await test.step('5: in a remote Tab, a picture inside a Project shows, @ lists the files of the Project, and B answers a question card of A and stops the turn', async () => {
@@ -326,7 +413,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       const frame = frameIn(pageB);
       await expect(frame.getByText('Add the save menu').first()).toBeVisible({ timeout: 20000 });
       await narrowFrame(pageB, '500px');
-      await expect(frame.locator('html')).toHaveAttribute('data-layout', 'one');
+      await expect(frame.locator('html')).toHaveAttribute('data-layout', 'two');
       await expect(frame.getByTestId('phone-bar')).toHaveCount(0);
       await narrowFrame(pageB, '');
       await expect(frame.getByRole('button', { name: 'Open shot.png' })).toBeVisible({ timeout: 15000 });
@@ -359,18 +446,21 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await expect(frame.getByTestId('sidebar-list').locator(`[data-session="${buildA}"]`)).toBeVisible();
       await expect(frame.getByTestId('sidebar-list').locator('[data-session^="peer:"]')).toHaveCount(0);
       await shot(windowB, '6-whole-a-in-b');
+      await frame.getByRole('button', { name: 'New Session', exact: true }).click();
+      await expect(frame.getByRole('group', { name: 'Runs on' }).getByRole('button')).toHaveText(['desk-pc'], { timeout: 15000 });
+      await shot(windowB, '6-new-session-in-a');
       await narrowFrame(pageB, '500px');
-      await expect(frame.locator('html')).toHaveAttribute('data-layout', 'one');
-      await expect(frame.getByTestId('phone-bar')).toBeVisible({ timeout: 15000 });
+      await expect(frame.locator('html')).toHaveAttribute('data-layout', 'two');
+      await expect(frame.getByTestId('phone-bar')).toHaveCount(0);
       await shot(windowB, '6-whole-a-narrow');
       await narrowFrame(pageB, '');
-      await expect(frame.getByTestId('phone-bar')).toHaveCount(0, { timeout: 15000 });
+      await expect(frame.locator('html')).toHaveAttribute('data-layout', 'wide');
       await sendToServer(b, { type: 'open-remote', device: idA, view: 'page', page: 'git' });
       await expect(pageB.getByTestId('remote-page-device')).toContainText('of desk-pc', { timeout: 15000 });
       await expect(pageB.getByRole('tab', { selected: true }).getByTestId('tab-device')).toBeVisible();
       await expect(frameIn(pageB).getByTestId('page')).toBeVisible({ timeout: 20000 });
       await narrowFrame(pageB, '500px');
-      await expect(frameIn(pageB).locator('html')).toHaveAttribute('data-layout', 'one');
+      await expect(frameIn(pageB).locator('html')).toHaveAttribute('data-layout', 'two');
       await expect(frameIn(pageB).getByTestId('phone-bar')).toHaveCount(0);
       await narrowFrame(pageB, '');
       await expect(frameIn(pageB).locator('html')).toHaveAttribute('data-layout', 'wide');
@@ -447,7 +537,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await gitPage.getByRole('region', { name: 'Git sidebar' }).getByText('Local Changes').click();
       const changes = gitPage.getByTestId('local-changes');
       await changes.getByRole('button', { name: 'File list settings' }).click();
-      await frame.getByRole('menuitemcheckbox', { name: 'View as list' }).click();
+      await frame.getByRole('menuitemcheckbox', { name: 'View as List' }).click();
       const listMode = async (instance: TestInstance): Promise<unknown> => ((await snapshotOf(instance)).settings.extensionSettings as Record<string, Record<string, unknown> | undefined>).git?.localChangesListMode;
       await expect.poll(() => listMode(b), { timeout: 15000 }).toBe('list');
       expect(await listMode(a)).toBeUndefined();
@@ -513,13 +603,13 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await setting(b, 'chatWrap', false);
       expect((await snapshotOf(a)).settings.chatWrap).toBe(true);
       await openDevices(pageA);
-      await pageA.getByTestId('device-card').filter({ hasText: 'travel-laptop' }).getByRole('button', { name: /^Copy settings from travel-laptop/ }).click();
+      await cardMenu(pageA, 'Copy settings from it…');
       const dialog = pageA.getByRole('dialog', { name: 'Copy settings from travel-laptop' });
       await expect(dialog.getByTestId('copy-settings-groups')).toBeVisible({ timeout: 20000 });
       await dialog.getByRole('button', { name: 'Show the changes of Chat view' }).click();
       await expect(dialog.getByRole('group', { name: 'Chat view' })).toContainText('Wrap text in a narrow chat');
       await expect(dialog.getByRole('button', { name: 'Copy', exact: true })).toBeDisabled();
-      for (const group of ['Chat view', 'Zoom']) await dialog.getByRole('switch', { name: `Copy ${group}` }).click();
+      for (const group of ['Chat view', 'Zoom']) await dialog.getByRole('checkbox', { name: `Copy ${group}` }).click();
       await shot(windowA, 'copy-preview-a');
       await dialog.getByRole('button', { name: /^Copy \d/ }).click();
       await expect.poll(async () => (await snapshotOf(a)).settings.chatWrap, { timeout: 15000 }).toBe(false);
@@ -537,7 +627,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await shareSwitch(pageA, 'Terminal');
       await expect(frameIn(pageB).getByText('Fix the build').first()).toBeVisible({ timeout: 20000 });
       await expect(frameIn(pageB).getByRole('button', { name: 'Terminal', exact: true })).toHaveCount(0, { timeout: 15000 });
-      const refused = await liveFrame(pageB, originA, `s-${buildA}`).evaluate(
+      const refused = await liveFrame(pageB, originA, buildA).evaluate(
         (sessionId) =>
           new Promise<string>((resolve) => {
             const socket = new WebSocket(`ws://${location.host}/ws/probe`);
@@ -555,13 +645,12 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       expect(refused).toBe('desk-pc does not share Terminal with this Device.');
       await shot(windowB, '8-terminal-off-b');
       await shareSwitch(pageA, 'Sessions');
-      await expect(pageB.getByTestId('page').getByTestId('remote-error')).toContainText('ended', { timeout: 15000 });
+      await expect(remoteError(pageB)).toContainText('desk-pc does not share its Sessions with travel-laptop. Turn on Sessions for travel-laptop on the Devices page of desk-pc.', { timeout: 15000 });
       await expect(peerRow(pageB, idA, buildA)).toHaveCount(0, { timeout: 15000 });
       await shot(windowB, '8-sessions-off-b');
       await shareSwitch(pageA, 'Sessions');
       await expect(peerRow(pageB, idA, buildA)).toBeVisible({ timeout: 20000 });
-      await pageB.getByTestId('page').getByTestId('remote-error').getByRole('button', { name: 'Retry' }).click();
-      await expect(frameIn(pageB).getByText('Fix the build').first()).toBeVisible({ timeout: 20000 });
+      await expect(frameIn(pageB).getByText('Fix the build').first()).toBeVisible({ timeout: 30000 });
     });
 
     await test.step('10: after a restart of the engine server of A, two remote Tabs of A in one window of B show their own Sessions again', async () => {
@@ -572,8 +661,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await expect(pageB.locator('[data-testid="page"] [data-testid="remote-frame"]')).toHaveCount(2, { timeout: 15000 });
       await expect(frameIn(pageB, 0).getByText('Fix the build').first()).toBeVisible({ timeout: 20000 });
       await expect(frameIn(pageB, 1).getByText('Add the save menu').first()).toBeVisible({ timeout: 20000 });
-      await restart(loadConfig({ HARNESS_DATA_DIR: a.dataDir }), 'server');
-      await expect(frameIn(pageB, 0).getByTestId('reconnecting')).toBeVisible({ timeout: 15000 });
+      await reconnects(pageB, () => restart(loadConfig({ HARNESS_DATA_DIR: a.dataDir }), 'server'), 2, new URL(originA).host);
       await shot(windowB, '10-a-restarts-b');
       await expect(peerRow(pageB, idA, buildA).getByRole('img', { name: 'desk-pc' })).toBeVisible({ timeout: 90000 });
       await expect(frameIn(pageB, 0).getByTestId('reconnecting')).toHaveCount(0, { timeout: 60000 });
@@ -586,7 +674,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
     });
 
     await test.step('9: A removes B, an open remote Tab of B ends at once, a remote Tab with no socket ends after its check, and a new ticket ask of B fails', async () => {
-      await liveFrame(pageB, originA, `s-${buildA}`).evaluate(() => {
+      await liveFrame(pageB, originA, buildA).evaluate(() => {
         const Base = WebSocket;
         window.WebSocket = class extends Base {
           constructor(url: string | URL) {
@@ -600,17 +688,17 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await pageB.waitForTimeout(5000);
       await expect(frameIn(pageB, 0).getByTestId('reconnecting')).toBeVisible();
       await openDevices(pageA);
-      await pageA.getByTestId('device-card').filter({ hasText: 'travel-laptop' }).getByRole('button', { name: 'Remove' }).click();
+      await cardMenu(pageA, 'Remove…');
       await pageA.getByRole('dialog', { name: 'Remove travel-laptop?' }).getByRole('button', { name: 'Remove' }).click();
       await expect(pageA.getByTestId('device-card').filter({ hasText: 'travel-laptop' })).toHaveCount(0, { timeout: 15000 });
-      const errors = pageB.getByTestId('page').getByTestId('remote-error');
+      const errors = remoteError(pageB);
       await expect(errors).toHaveCount(2, { timeout: 20000 });
-      await expect(errors.nth(0)).toContainText('ended');
-      await expect(errors.nth(1)).toContainText('ended');
+      await expect(errors.nth(0)).toContainText(/ended|does not trust this PC now/);
+      await expect(errors.nth(1)).toContainText(/ended|does not trust this PC now/);
       await expect(peerRow(pageB, idA, buildA)).toHaveCount(0, { timeout: 15000 });
-      await pageB.getByTestId('page').getByTestId('remote-error').first().getByRole('button', { name: 'Retry' }).click();
+      await remoteError(pageB).first().getByRole('button', { name: 'Retry' }).click();
       const distrust = 'desk-pc does not trust this PC now. Pair the two again.';
-      await expect(pageB.getByTestId('page').getByTestId('remote-error').first()).toContainText(distrust, { timeout: 15000 });
+      await expect(remoteError(pageB).first()).toContainText(distrust, { timeout: 15000 });
       await shot(windowB, '9-removed-b');
       await openDevices(pageB);
       await expect(pageB.getByTestId('device-card').filter({ hasText: 'desk-pc' })).toContainText(distrust, { timeout: 30000 });

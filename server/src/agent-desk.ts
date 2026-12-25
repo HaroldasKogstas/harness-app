@@ -85,6 +85,7 @@ export type DeskOptions = {
   launch(sessionId: string): Pick<LaunchOptions, 'cwd' | 'model' | 'effort' | 'permissionMode'>;
   adminViews(): { [sessionId: string]: AdminView };
   runAsAdmin: AdminMode['run'];
+  leftAway?: AdminMode['leftAway'];
   notice(sessionId: string, text: string): void;
   deleted(sessionId: string): boolean;
   queue(sessionId: string): readonly { uuid: string }[];
@@ -212,7 +213,7 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
   const gate = promptGate(options.db, options.now);
   const knows = (sessionId: string): boolean => (options.sessions.get(sessionId) !== undefined || options.engine(sessionId) !== undefined) && !options.deleted(sessionId);
   const turnedAway = new Map<string, { bar: Bar; mode: string }>();
-  const jobs = createAwayJobs(options.runAsAdmin);
+  const jobs = createAwayJobs(options.runAsAdmin, options.leftAway);
   const adminOf = (sessionId: string): AdminView['state'] | undefined => options.adminViews()[sessionId]?.state;
   const modeOf = (sessionId: string): string => {
     const engine = options.engine(sessionId);
@@ -340,7 +341,7 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
     if (caller.admin !== true) return `Admin mode is not on for the Session that calls, so it runs no command on ${own}.`;
     if (adminOf(sessionId) === 'on') return null;
     const others = Object.keys(options.adminViews()).filter((id) => adminOf(id) === 'on' && knows(id));
-    return `Admin mode is not on for the Session "${nameOf(sessionId) ?? sessionId}" on ${own}, so no command runs there. ${others.length === 0 ? '' : `It is on there for: ${others.map((id) => `"${nameOf(id) ?? 'no name yet'}" (${id})`).join(', ')}. `}Only the user can turn it on, on ${own} itself, with the shield button in the Prompt row. Tell him.`;
+    return `Admin mode is not on for the Session "${nameOf(sessionId) ?? sessionId}" on ${own}, so no command runs there. ${others.length === 0 ? '' : `It is on there for: ${others.map((id) => `"${nameOf(id) ?? 'no name yet'}" (${id})`).join(', ')}. `}Only the user can turn it on, with the shield button in the Prompt row of that Session, and Windows asks him on the screen of ${own}. Tell him.`;
   }
 
   function runAway({ id, ...input }: z.infer<typeof awayInputs.run_as_admin>, caller: Caller): Promise<AwayFact> {
@@ -358,7 +359,7 @@ export function createAgentDesk(options: DeskOptions): AgentDesk {
       return ok(JSON.stringify(await turn(sessionId, id)));
     }
     if (tool === 'new_session') {
-      const started = await options.start(parsedFor(tool, agentInputs.new_session, input), { sessionId: caller.sessionId, mode: caller.mode, fromTool: caller.fromTool });
+      const started = await options.start(parsedFor(tool, agentInputs.new_session, input), { sessionId: caller.sessionId, mode: caller.mode, fromTool: caller.fromTool, device: caller.device, name: caller.name });
       return 'refused' in started ? no(started.refused) : ok(startedText(started, options.transcriptOf(started.folder, started.sessionId), options.own().name));
     }
     const missing = (sessionId: string): AgentAnswer | null => (knows(sessionId) ? null : no(unknown(sessionId)));

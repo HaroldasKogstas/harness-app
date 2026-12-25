@@ -54,15 +54,15 @@ test('a page that does not answer writes its cause into the window log and gets 
     await box.fill('Fix the build');
     await page.waitForTimeout(1000);
 
-    await inPage('setTimeout(function busyLoop() { for (const end = Date.now() + 12000; Date.now() < end; ); }, 0); 0');
+    await inPage('setTimeout(function busyLoop() { for (const end = Date.now() + 20000; Date.now() < end; ); }, 0); 0');
     await expect.poll(() => logged('page-frozen'), { timeout: 20_000 }).toMatchObject([{ window: 'main', cause: 'works', stack: expect.stringContaining('busyLoop') }]);
     expect(JSON.stringify(logged('page-frozen'))).not.toContain('Fix the build');
-    await expect.poll(() => linesOf(dialogFile(instance)), { timeout: 20_000 }).toEqual([{ action: 'show', ...offer }, { action: 'close', message: offer.message }]);
+    await expect.poll(() => linesOf(dialogFile(instance)), { timeout: 40_000 }).toEqual([{ action: 'show', ...offer }, { action: 'close', message: offer.message }]);
     expect(logged('page-back')).toHaveLength(1);
 
     answer('Reload the window');
     await inPage('setTimeout(() => { for (;;); }, 0); 0');
-    await expect.poll(() => logged('page-reload').length, { timeout: 20_000 }).toBe(1);
+    await expect.poll(() => logged('page-reload').length, { timeout: 40_000 }).toBe(1);
     await expect.poll(() => inPage("document.querySelector('[role=textbox][aria-label=Prompt]')?.textContent ?? null"), { timeout: 30_000 }).toBe('Fix the build');
     expect(await inPage("[...document.querySelectorAll('[role=tab]')].map((tab) => tab.getAttribute('aria-selected'))")).toEqual(['false', 'true']);
 

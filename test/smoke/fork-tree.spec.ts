@@ -39,7 +39,7 @@ test('the Fork tree button opens the page, the Project filter hides a family, Es
     const rows = tree.getByTestId('fork-tree-row');
 
     await page.getByTestId('sidebar-list').locator(`[data-session="${ids.alphaSource}"]`).click();
-    await expect(chat.getByText('The alpha question.')).toBeVisible();
+    await expect(chat.getByTestId('prompt-text').getByText('The alpha question.')).toBeVisible();
 
     await page.getByRole('button', { name: 'Fork tree' }).click();
     await expect(page.getByRole('tab').first()).toHaveText('Fork tree');
@@ -49,13 +49,13 @@ test('the Fork tree button opens the page, the Project filter hides a family, Es
 
     await tree.getByRole('button', { name: 'All Projects' }).click();
     await page.getByRole('dialog', { name: 'Projects' }).getByRole('checkbox').nth(1).uncheck();
-    await expect(tree.getByRole('button', { name: '1 of 2 Projects' })).toBeVisible();
+    await expect(tree.getByRole('button', { name: 'alpha', exact: true })).toBeVisible();
     await expect(rows).toHaveCount(2);
     await expect(tree.getByRole('region', { name: 'beta' })).toBeHidden();
     await tree.getByRole('heading', { name: 'Fork tree' }).click();
 
     await page.keyboard.press('Escape');
-    await expect(chat.getByText('The alpha question.')).toBeVisible();
+    await expect(chat.getByTestId('prompt-text').getByText('The alpha question.')).toBeVisible();
     await page.keyboard.press('Alt+Shift+ArrowRight');
     await expect(rows).toHaveCount(2);
 

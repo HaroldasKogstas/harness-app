@@ -3,10 +3,12 @@ import type { ChatPrompt } from '@harness/protocol/chat';
 import { picturePathsOf } from '@harness/protocol/file-refs';
 import { pasteLabel } from '@harness/protocol/draft';
 import { parseCommentsPrompt, type DiffComment } from '@harness/protocol/diff-comments';
+import { copyText } from '../bridge.ts';
 import { Icon } from '../icons.tsx';
 import { useFold } from './folds.ts';
 import { Stamp } from './Stamp.tsx';
 import { ChatContext } from './context.ts';
+import { rightClick, type Point } from './rowMenu.ts';
 import { revealEvent } from './Find.tsx';
 import { FileStrip } from './FileStrip.tsx';
 import { PictureGroup } from './PictureGroup.tsx';
@@ -15,6 +17,8 @@ import { PathPreview } from './PathPreview.tsx';
 import { CopyButton } from './CopyButton.tsx';
 import { ForkHere } from './rows.tsx';
 import { commandMarks, MarkedText } from '../SlashMenu.tsx';
+import { PromptFoot } from '../compact/ChatParts.tsx';
+import { usePhone } from '../compact/mode.ts';
 
 type Segment = { kind: 'text'; text: string; at: number } | { kind: 'paste'; id: number; text: string; at: number };
 
@@ -33,12 +37,13 @@ function segmentsOf(text: string, pastes: readonly string[]): Segment[] {
 }
 
 function CommentBlocks({ comments }: { comments: readonly DiffComment[] }) {
+  const phone = usePhone();
   return (
     <div className="flex flex-col gap-2">
       {comments.map((comment) => (
         <div key={comment.id} data-testid="comment-block" className="flex flex-col gap-1">
-          <p className="font-mono text-[11.5px] text-muted">{`${comment.path}${comment.from === null ? '' : `:${comment.from}${comment.to !== null && comment.to !== comment.from ? `-${comment.to}` : ''}`} · ${comment.diff}`}</p>
-          {comment.quote.length > 0 && <pre className="border-l-2 border-line2 pl-2 font-mono text-[12px] whitespace-pre-wrap text-muted">{comment.quote.join('\n')}</pre>}
+          <p className="font-mono text-sm text-muted">{`${phone ? comment.path.split(/[\\/]/).slice(-2).join('\\') : comment.path}${comment.from === null ? '' : `:${comment.from}${comment.to !== null && comment.to !== comment.from ? `-${comment.to}` : ''}`} · ${comment.diff}`}</p>
+          {comment.quote.length > 0 && <pre className="border-l-2 border-line2 pl-2 font-mono text-sm whitespace-pre-wrap text-muted">{comment.quote.join('\n')}</pre>}
           <p>{comment.text}</p>
         </div>
       ))}
@@ -82,7 +87,7 @@ function PromptImage({ src, place }: { src: string; place: number }) {
   return (
     <span data-testid="file-thumb" title={name} className="relative flex">
       <GroupedThumb src={src} name={name} height={56} />
-      <span className="absolute top-0.5 left-0.5 rounded-[2px] bg-bubble px-1 font-mono text-[10px] text-muted">{place}</span>
+      <span className="absolute top-0.5 left-0.5 rounded-[2px] bg-bubble px-1 font-mono text-2xs text-muted">{place}</span>
     </span>
   );
 }
@@ -99,7 +104,19 @@ function PromptImages({ sessionId, prompt }: { sessionId: string; prompt: ChatPr
 
 export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
   const comments = parseCommentsPrompt(prompt.text);
-  const { rewind, sessionId, commands, files } = useContext(ChatContext);
+  const { fork, openMenu, rewind: rewindTo, sessionId, commands, files } = useContext(ChatContext);
+  const rewind = prompt.copied === true ? undefined : rewindTo;
+  const openPromptMenu =
+    openMenu === undefined || prompt.sending === true
+      ? undefined
+      : (at: Point): void =>
+          openMenu('Actions of the Prompt', at, [
+            [{ id: 'copy', label: 'Copy the Prompt', run: () => copyText(prompt.text) }],
+            [
+              ...(fork === undefined ? [] : [{ id: 'fork', label: 'Fork from here', run: () => fork({ kind: 'prompt', uuid: prompt.id }, false) }]),
+              ...(rewind === undefined ? [] : [{ id: 'rewind', label: 'Rewind to here…', run: () => rewind(prompt.id) }]),
+            ],
+          ]);
   const marks = useMemo(() => (comments !== null || commands === undefined ? [] : commandMarks(prompt.text, commands)), [comments !== null, commands, prompt.text]);
   const [full, setFull] = useFold('long-prompt', prompt.id);
   const [folds, setFolds] = useState(false);
@@ -113,6 +130,7 @@ export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
   const folded = folds && !full;
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const [hot, setHot] = useState<string | null>(null);
+  const phone = usePhone();
   const pictureMarks: PictureMarks = { shown, hot, hover: setHot, show: (key) => setShown((before) => (before.has(key) ? before : new Set([...before, key]))) };
 
   useLayoutEffect(() => {
@@ -142,12 +160,12 @@ export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
   }, [full]);
 
   return (
-    <div data-testid="prompt" className="group flex max-w-[76%] flex-col items-end gap-1.5 self-end">
+    <div data-testid="prompt" onContextMenu={rightClick(openPromptMenu)} className="group flex max-w-[76%] flex-col items-end gap-1.5 self-end">
       <PictureGroup>
       <div data-testid="prompt-body" className="prompt-edge flex flex-col items-end gap-1.5">
         {(prompt.files?.length ?? 0) > 0 && <FileStrip files={prompt.files ?? []} />}
         {sessionId !== undefined && (prompt.images ?? 0) > 0 && <PromptImages sessionId={sessionId} prompt={prompt} />}
-        <div className={`min-w-0 rounded-[3px] border border-line2 bg-bubble px-3.5 py-2.5 ${prompt.text === '' && (prompt.images ?? 0) > 0 ? 'hidden' : ''}`}>
+        <div className={`min-w-0 rounded-[3px] border border-line2 bg-bubble px-3.5 py-2.5 ${prompt.text === '' ? 'hidden' : ''}`}>
           <div ref={text} data-testid="prompt-text" className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh] overflow-hidden'}`}>
             <div ref={content}>
               {comments !== null ? <CommentBlocks comments={comments} /> : segments.map((segment, index) =>
@@ -173,14 +191,15 @@ export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
             </div>
           )}
           {folds && (full || clipped) && (
-            <button type="button" onClick={() => setFull(!full)} className="mt-1.5 text-left font-mono text-[11.5px] text-acc2 [overflow-wrap:anywhere]">
+            <button type="button" aria-expanded={full} onClick={() => setFull(!full)} className="reach mt-1.5 text-left text-sm leading-4 text-acc2 hover:underline [overflow-wrap:anywhere]">
               {full ? 'Show less' : 'Show the full Prompt'}
             </button>
           )}
         </div>
       </div>
       </PictureGroup>
-      <div className="flex min-h-[22px] items-center gap-2 font-mono text-[11px] text-faint">
+      {phone ? <PromptFoot prompt={prompt} /> : (
+      <div className="flex min-h-[22px] items-center gap-2 font-mono text-xs text-faint">
         <div data-testid="prompt-actions" hidden={prompt.sending === true} className="flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
           <span data-testid="fork-place" className="contents">
             <ForkHere start={{ kind: 'prompt', uuid: prompt.id }} />
@@ -202,6 +221,7 @@ export const Prompt = memo(function Prompt({ prompt }: { prompt: ChatPrompt }) {
         </div>
         {prompt.sending === true ? <span data-testid="prompt-time">Sending…</span> : prompt.time !== null && <Stamp iso={prompt.time} testId="prompt-time" />}
       </div>
+      )}
     </div>
   );
 });

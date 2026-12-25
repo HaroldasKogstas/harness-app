@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { MenuEntry, z } from '@harness/extension-api';
-import type { InProgressKind, RepoTab } from '../shared.ts';
+import type { InProgressKind, PageState, RepoTab } from '../shared.ts';
 import type { RegionProps } from './Page.tsx';
+import { useRepoComing } from './coming.ts';
 import { registerCommand } from './commands.ts';
 import { forgetSelection, rememberedSelection } from './CommitList.tsx';
+import { keepLast } from './kept.ts';
 import { forgetFilter } from './sidebar/filter.ts';
+import { phoneMenu, repoFirst } from './phone/menus.ts';
+import { openItem } from './phone/parts.tsx';
+import { SidebarIcon } from './sidebar/icons.tsx';
 import { isUnsafe, trustFolder } from './remote/actions.tsx';
 import { openDialog } from './dialog/host.tsx';
 import { switchWorkspace, workspaceTree } from './workspace/actions.tsx';
+import { firstView } from './phone/stack.ts';
 
 type Tab = z.infer<typeof RepoTab>;
 type Target = Pick<Tab, 'id' | 'name'>;
@@ -51,6 +57,7 @@ export function openRenameRepo(api: RegionProps['api'], tab: Pick<Tab, 'id' | 'n
 }
 
 function RenameDialog({ api, tab, onClose }: { api: RegionProps['api']; tab: Pick<Tab, 'id' | 'name' | 'path'>; onClose(): void }) {
+  const phone = api.usePhone();
   const [name, setName] = useState(tab.name);
   const [error, setError] = useState<string | null>(null);
   const save = async (value: string | null): Promise<void> => {
@@ -63,7 +70,7 @@ function RenameDialog({ api, tab, onClose }: { api: RegionProps['api']; tab: Pic
   };
   return (
     <api.Dialog
-      title={`Rename the Repo tab ${tab.name}`}
+      title={phone ? `Rename ${tab.name}` : `Rename the Repo tab ${tab.name}`}
       onClose={onClose}
       footer={
         <>
@@ -80,7 +87,7 @@ function RenameDialog({ api, tab, onClose }: { api: RegionProps['api']; tab: Pic
       }
     >
       <label className="flex flex-col gap-1">
-        <span className="text-muted">Name of the Repo tab. The folder keeps its name.</span>
+        <span className="text-muted">{phone ? 'Name in the list. The folder keeps its name.' : 'Name of the Repo tab. The folder keeps its name.'}</span>
         <input
           autoFocus
           className="field h-7"
@@ -91,7 +98,7 @@ function RenameDialog({ api, tab, onClose }: { api: RegionProps['api']; tab: Pic
           }}
         />
       </label>
-      <p className="truncate font-mono text-[11px] text-faint" title={tab.path}>
+      <p className="truncate font-mono text-xs text-faint" title={tab.path}>
         {tab.path}
       </p>
       {error !== null && (
@@ -105,13 +112,13 @@ function RenameDialog({ api, tab, onClose }: { api: RegionProps['api']; tab: Pic
 
 const headText = (tab: Tab): string => (tab.branch !== null ? tab.branch : tab.commit !== null ? `HEAD detached at ${tab.commit}` : 'No branch');
 
-const tooltipOf = (tab: Tab): string => [tab.path, headText(tab), tab.state === null ? null : stateNames[tab.state], tab.missing ? 'The folder is gone' : null].filter(Boolean).join('\n');
+const tooltipOf = (tab: Tab): string => [tab.path, headText(tab), tab.state === null ? null : stateNames[tab.state], tab.signIn ? 'The automatic fetch needs a sign-in. Fetch by hand to sign in.' : null, tab.missing ? 'The folder is gone' : null].filter(Boolean).join('\n');
 
 function TabName({ name }: { name: string }) {
   const at = name.indexOf(': ');
-  if (at === -1) return <span className="min-w-0 flex-1 truncate text-center">{name}</span>;
+  if (at === -1) return <span className="min-w-0 flex-auto truncate text-center">{name}</span>;
   return (
-    <span className="flex min-w-0 flex-1 justify-center">
+    <span className="flex min-w-0 flex-auto justify-center">
       <span className="min-w-0 shrink-[1000] truncate">{name.slice(0, at + 1)}</span>
       <span className="max-w-full flex-none truncate pl-1">{name.slice(at + 2)}</span>
     </span>
@@ -146,8 +153,8 @@ function RepoList({ api, tabs, closed, current, workspace, others, onPick, onReo
       }}
       className={`flex w-full min-w-0 flex-col rounded-[3px] px-2 py-1 text-left outline-none hover:bg-hover focus:bg-hover ${active ? 'text-text' : 'text-muted'}`}
     >
-      <span className="truncate text-[12.5px]">{name}</span>
-      <span className="truncate font-mono text-[10.5px] text-faint">{detail}</span>
+      <span className="truncate text-base">{name}</span>
+      <span className="truncate font-mono text-xs text-faint">{detail}</span>
     </button>
   );
   return (
@@ -184,7 +191,7 @@ function RepoList({ api, tabs, closed, current, workspace, others, onPick, onReo
             onPick(first);
           }
         }}
-        className="field mb-1 h-7 text-[12.5px]"
+        className="field mb-1 h-7 text-base"
       />
       <p className="type-module-title px-2 pt-1 pb-1 text-faint">{workspace === null ? 'Repo tabs' : `Repo tabs: ${workspace}`}</p>
       {shown.map((tab) => row(tab.id, tab.name, `${tab.path} · ${headText(tab)}`, () => onPick(tab), tab.id === current))}
@@ -206,19 +213,34 @@ function RepoList({ api, tabs, closed, current, workspace, others, onPick, onReo
 }
 
 let restoring: string | null = null;
+let entered: string | null = null;
+
+export const enteredAlone = (repo: string | null): boolean => repo !== null && entered === repo;
+
+export const repoTabActions: { menu(tab: Tab, at: { x: number; y: number }): void; reopen(path: string): void } = { menu: () => {}, reopen: () => {} };
 
 export function showRepoTab({ api, page, setPage }: RegionProps, tab: Target): void {
   if (tab.id !== page.repo) restoring = tab.id;
-  setPage({ repo: tab.id, name: tab.name, view: page.view === 'open' ? 'commits' : page.view, ...rememberedSelection(tab.id) });
+  entered = null;
+  const view = keepLast<{ view: PageState['view'] }>('view', tab.id, undefined)?.view ?? (page.view === 'open' ? 'commits' : page.view);
+  setPage({ repo: tab.id, name: tab.name, view, ...rememberedSelection(tab.id) });
   void api.call('activateRepo', { repo: tab.id });
 }
 
-export function RepoTabs({ api, page, setPage }: RegionProps) {
+export function enterRepo({ api, setPage }: RegionProps, tab: Target & { dirty: boolean }): void {
+  entered = null;
+  setPage({ repo: tab.id, name: tab.name, view: firstView(tab.id, tab.dirty), commit: null, commits: [] });
+  void api.call('activateRepo', { repo: tab.id });
+}
+
+export function RepoTabs({ api, page, setPage, phone = false }: RegionProps & { phone?: boolean }) {
   const data = api.useData('tabs');
   const view = api.useData('view', page.repo);
+  keepLast('view', page.repo, view ?? undefined);
   const repo = api.useData('repo', page.repo);
   const workspaces = api.useData('workspaces');
   const keysOf = api.useKeys();
+  const coming = useRepoComing();
   const tabs = data?.tabs ?? [];
   const waiting = useRef<{ repo: string; save(): void } | null>(null);
   const pageId = useRef(`git-page-${Math.random().toString(36).slice(2)}`);
@@ -238,7 +260,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
     if (page.repo === null || !closing.has(page.repo)) return;
     const at = tabs.findIndex((tab) => tab.id === page.repo);
     const next = [...tabs.slice(at + 1), ...tabs.slice(0, Math.max(0, at)).reverse()].find((tab) => !closing.has(tab.id));
-    if (next === undefined) setPage({ repo: null, name: null, view: 'commits', commit: null, commits: [] });
+    if (phone || next === undefined) setPage({ repo: next?.id ?? null, name: next?.name ?? null, view: 'open', commit: null, commits: [] });
     else show(next);
   };
 
@@ -268,7 +290,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
 
   useEffect(() => {
     if (waiting.current?.repo === page.repo) waiting.current = null;
-    if (page.repo === null || view == null) return;
+    if (page.repo === null || view == null || phone) return;
     if (restoring === page.repo) {
       restoring = null;
       if (view.view !== page.view) setPage({ view: view.view });
@@ -284,7 +306,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
     const timer = setTimeout(save, saveDelayMs);
     waiting.current = { repo: target, save };
     return () => clearTimeout(timer);
-  }, [page.repo, page.view, view]);
+  }, [page.repo, page.view, view, phone]);
 
   useEffect(() => {
     const own = page.repo;
@@ -301,7 +323,10 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
     if (data === undefined) return;
     if (page.repo === null) {
       const last = data.tabs.find((tab) => tab.id === data.active);
-      if (page.view !== 'open' && last !== undefined) show(last);
+      if (coming || page.view === 'open' || last === undefined) return;
+      if (phone) enterRepo({ api, page, setPage }, last);
+      else show(last);
+      entered = last.id;
       return;
     }
     if (page.view === 'open' || data.tabs.some((tab) => tab.id === page.repo)) return;
@@ -309,12 +334,13 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
     const timer = setTimeout(() => {
       if (data.closed.some((tab) => tab.id === missing)) {
         const last = data.tabs.find((tab) => tab.id === data.active) ?? data.tabs[0];
-        if (last === undefined) setPage({ repo: null, name: null, view: 'commits', commit: null });
+        if (phone) setPage({ repo: null, name: null, view: 'open', commit: null });
+        else if (last === undefined) setPage({ repo: null, name: null, view: 'commits', commit: null });
         else show(last);
       } else void api.call('openRepo', { path: missing, activate: false });
     }, fixDelayMs);
     return () => clearTimeout(timer);
-  }, [data, page.repo, page.view]);
+  }, [data, page.repo, page.view, coming]);
 
   useEffect(() => {
     const id = pageId.current;
@@ -393,7 +419,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
         {
           id: 'move',
           label: 'Move to Workspace',
-          ...((workspaces?.rows.length ?? 0) < 2 ? { off: 'There is no other workspace. Make one with "Configure workspaces…".' } : {}),
+          ...((workspaces?.rows.length ?? 0) < 2 ? { off: 'There is no other workspace. Make one with "Configure Workspaces…".' } : {}),
           items: workspaceTree(
             (workspaces?.rows ?? []).filter((row) => row.name !== workspaces?.current).map((row) => row.name),
             (name, label) => ({ id: `move:${name}`, label, run: () => moveTab(tab, name) }),
@@ -406,9 +432,12 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
         { id: 'copy-path', label: 'Copy Repository Path', run: () => api.copy(tab.path) },
       ],
     ];
+    if (phone) return openItem(api, tab.name, phoneMenu(api, groups, repoFirst), at);
     api.openMenu({ groups, at, label: `Repo tab menu: ${tab.name}` });
   };
 
+  repoTabActions.menu = openMenu;
+  repoTabActions.reopen = (path) => void reopen(path);
   const closeKey = keysOf(`${api.name}.close-repo`)[0];
   const current = tabs.find((tab) => tab.id === page.repo);
   const highlighted = page.view === 'open' ? null : (current?.id ?? null);
@@ -472,30 +501,28 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
                 setDropAt(null);
                 if (moved !== '' && moved !== tab.id) void api.call('moveRepo', { repo: moved, index });
               }}
-              className={`group relative flex min-w-[110px] flex-[1_1_0px] cursor-default items-center gap-2 border-r border-line px-3 text-[12.5px] outline-none focus-visible:bg-hover ${active ? 'bg-active text-text' : 'text-muted hover:bg-hover hover:text-text'} ${tab.missing ? 'italic' : ''}`}
+              className={`group @container/repotab relative flex min-w-[110px] flex-[1_1_0px] cursor-default items-center gap-2 border-r border-line px-3 text-base outline-none focus-visible:bg-hover ${active ? 'bg-active text-text' : 'text-muted hover:bg-hover hover:text-text'} ${tab.missing ? 'italic' : ''}`}
             >
               {active && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-[image:var(--grad)]" />}
               {barOf(tab.color) !== null && <span aria-hidden="true" data-testid="repo-tab-color" className={`absolute inset-x-0 top-0 h-[3px] ${barOf(tab.color)}`} />}
               {dropAt === index && dragged !== null && dragged !== tab.id && <span aria-hidden="true" className={`absolute inset-y-1 w-0.5 rounded-full bg-acc ${tabs.findIndex((other) => other.id === dragged) < index ? 'right-0' : 'left-0'}`} />}
-              <span aria-label={tab.dirty ? 'Uncommitted changes' : undefined} role={tab.dirty ? 'img' : undefined} className={`size-1.5 flex-none rounded-full ${tab.dirty ? 'bg-acc' : ''}`} />
+              <span aria-label={tab.dirty ? 'Uncommitted changes' : undefined} role={tab.dirty ? 'img' : undefined} className={`size-1.5 flex-none rounded-full ${tab.dirty ? 'bg-acc' : ''} ${tab.state === null && !tab.signIn ? '' : '@max-[210px]/repotab:hidden'}`} />
+              {(tab.state !== null || tab.signIn) && <SidebarIcon name="warning" className={`-ml-1 hidden size-3.5 @max-[210px]/repotab:block ${tab.state === null ? 'text-acc2' : 'text-acc'}`} />}
               <TabName name={tab.name} />
               {tab.state !== null && (
-                <span data-testid="repo-tab-state" className="flex-none rounded-[3px] border border-acc px-1 font-mono text-[10px] leading-4 text-acc">
+                <span data-testid="repo-tab-state" className="flex-none rounded-[3px] border border-acc px-1 font-mono text-xs leading-4 text-acc @max-[210px]/repotab:hidden">
                   {stateNames[tab.state]}
                 </span>
               )}
-              {tab.signIn && (
-                <span title="The automatic fetch needs a sign-in. Fetch by hand to sign in." className="flex-none rounded-[3px] border border-acc2 px-1 text-[10px] leading-4 text-acc2">
-                  Sign in needed
-                </span>
-              )}
+              {tab.signIn && <span className="flex-none rounded-[3px] border border-acc2 px-1 text-xs leading-4 text-acc2 @max-[210px]/repotab:hidden">Sign in needed</span>}
+              {!active && <span aria-hidden="true" className="-ml-2 w-[22px] shrink-[100000]" />}
               <button
                 type="button"
                 aria-label={`Close ${tab.name}`}
                 title={closeKey === undefined ? 'Close' : `Close (${closeKey})`}
                 onMouseDown={(event) => event.stopPropagation()}
                 onClick={() => closeTabs([tab.id])}
-                className={`flex-none text-faint hover:text-text ${active ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+                className={`text-faint hover:text-text ${active ? 'flex-none' : 'absolute inset-y-0 right-0 flex items-center bg-hover px-2.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
               >
                 <Glyph name="x" />
               </button>
@@ -504,7 +531,7 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
         })}
       </div>
       {repo?.error != null && page.view !== 'open' && current?.missing !== true && (
-        <div role="alert" className="flex max-w-[50%] flex-none items-center gap-2 border-l border-line px-3 text-[12px]">
+        <div role="alert" className="flex max-w-[50%] flex-none items-center gap-2 border-l border-line px-3 text-sm">
           <span title={repo.error} className="truncate text-red">
             {repo.error}
           </span>
@@ -518,7 +545,14 @@ export function RepoTabs({ api, page, setPage }: RegionProps) {
           </button>
         </div>
       )}
-      <StripButton label="Open a Repo" pressed={page.view === 'open'} onClick={() => setPage({ view: 'open' })}>
+      <StripButton
+        label="Open a Repo"
+        pressed={page.view === 'open'}
+        onClick={(event) => {
+          setPage({ view: 'open' });
+          event.currentTarget.closest('[data-testid="git-page"]')?.querySelector<HTMLElement>('[data-testid="git-open-page"] input')?.focus();
+        }}
+      >
         <Glyph name="plus" />
       </StripButton>
       <div className="relative flex flex-none">

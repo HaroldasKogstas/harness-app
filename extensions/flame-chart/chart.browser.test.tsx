@@ -30,7 +30,7 @@ const turn: Turn = { index: 1, startedAt: start, endedAt: start + 236 * second, 
 function Part() {
   const [box, width] = useWidth();
   return (
-    <div className="flex min-h-0 flex-1 flex-col font-mono text-[11px] leading-[18px]">
+    <div className="flex min-h-0 flex-1 flex-col font-mono text-xs leading-[18px]">
       <div ref={box} className="flex min-h-0 flex-1 flex-col gap-2">
         <p>Turn 1 of 1</p>
         <FlameView turn={turn} now={turn.lastAt} width={width} onPick={() => {}} />
@@ -70,9 +70,31 @@ test('a scrollbar of the rail never changes the width of a rail part, so the Tim
   const layouts = new Set<string>();
   for (let k = 0; k < 10; k += 1) {
     await frames(1);
-    layouts.add(`${container.querySelector('svg')?.getAttribute('width')} ${container.querySelector('svg')?.getAttribute('height')} ${container.querySelector('ul')?.offsetHeight}`);
+    layouts.add(`${container.querySelector('svg[role="img"]')?.getAttribute('width')} ${container.querySelector('svg[role="img"]')?.getAttribute('height')} ${container.querySelector('ul')?.offsetHeight}`);
   }
   expect(layouts.size).toBe(1);
+});
+
+test('a new Turn with one row keeps the height of the last Turn, so the Modules below do not jump, and a very tall Turn leaves no large empty part behind', async () => {
+  await page.viewport(1200, 900);
+  const short: Turn = { ...turn, index: 2, rows: rows.slice(0, 1), bars: bars.filter((item) => item.row === 'model') };
+  const tall: Turn = { ...turn, rows: [...rows, ...Array.from({ length: 20 }, (_, at): Row => ({ id: `agent:${at}`, lane: 'agents', title: `Agent ${at}`, depth: 1 }))] };
+  const place = (shown: Turn) => (
+    <div data-testid="part" style={{ width: 320 }} className="flex flex-col">
+      <FlameView turn={shown} now={shown.lastAt} width={320} onPick={() => {}} />
+    </div>
+  );
+  const { getByTestId, rerender } = render(place(turn));
+  const heightOf = async (shown: Turn): Promise<number> => {
+    rerender(place(shown));
+    await frames(4);
+    return getByTestId('part').offsetHeight;
+  };
+  const first = await heightOf(turn);
+  expect(await heightOf(short)).toBe(first);
+  expect(await heightOf(turn)).toBe(first);
+  expect(await heightOf(tall)).toBeGreaterThan(500);
+  expect(await heightOf(short)).toBe(360);
 });
 
 test('a Timeline taller than its rail part keeps its natural height and never creeps one step each frame after its part gets lower', async () => {
@@ -90,12 +112,12 @@ test('a Timeline taller than its rail part keeps its natural height and never cr
   );
   const { container, rerender } = render(place(500));
   await frames(6);
-  const tall = Number(container.querySelector('svg')?.getAttribute('height'));
+  const tall = Number(container.querySelector('svg[role="img"]')?.getAttribute('height'));
   rerender(place(150));
   const heights: number[] = [];
   for (let k = 0; k < 40; k += 1) {
     await frames(1);
-    heights.push(Number(container.querySelector('svg')?.getAttribute('height')));
+    heights.push(Number(container.querySelector('svg[role="img"]')?.getAttribute('height')));
   }
   expect(new Set(heights).size).toBeLessThanOrEqual(2);
   expect(heights.at(-1)).toBeLessThan(tall);

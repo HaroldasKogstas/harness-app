@@ -36,7 +36,7 @@ const stripParts = (page: Page): Promise<{ inside: boolean; plusAfterTabs: boole
     };
   });
 
-test('a Tab is as wide as its whole name while all Tabs fit, the widest shrink first down to 120 px when they do not, then the row scrolls, the strip buttons stay, and the name letters show whole at each zoom', async () => {
+test('a Tab is as wide as its whole name while all Tabs fit, the widest shrink first down to 140 px when they do not, a short name keeps its whole Tab, then the row scrolls, the strip buttons stay, and the name letters show whole at each zoom', async () => {
   const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
@@ -105,7 +105,7 @@ test('a Tab is as wide as its whole name while all Tabs fit, the widest shrink f
       const facts = await tabFacts(page);
       const long = [0, 1, 4, 5].map((index) => facts[index] as TabFacts);
       const widths = long.map((tab) => tab.width);
-      return { shortWhole: facts[3]?.cut === false, longCut: long.every((tab) => tab.cut), sameWidth: Math.max(...widths) - Math.min(...widths) <= 1, floor: facts.every((tab) => tab.width >= 119.5) };
+      return { shortWhole: facts[3]?.cut === false, longCut: long.every((tab) => tab.cut), sameWidth: Math.max(...widths) - Math.min(...widths) <= 1, floor: long.every((tab) => tab.width >= 139.5) };
     }, 'widest Tabs shrink first').toEqual({ shortWhole: true, longCut: true, sameWidth: true, floor: true });
 
     for (let index = 4; index < 15; index++) await open(idOf(index), index + 3);
@@ -116,14 +116,23 @@ test('a Tab is as wide as its whole name while all Tabs fit, the widest shrink f
       await resize(width, height);
       await expect.poll(async () => {
         const facts = await tabFacts(page);
-        return { longCut: facts.filter((_, index) => index !== 3 && index !== 2).every((tab) => tab.cut), floor: facts.every((tab) => tab.width >= 119.5 && tab.width <= 121) };
-      }, `many Tabs at ${width}`).toEqual({ longCut: true, floor: true });
+        const long = facts.filter((_, index) => index !== 3 && index !== 2);
+        return { longCut: long.every((tab) => tab.cut), floor: long.every((tab) => tab.width >= 139.5 && tab.width <= 141), shortWhole: facts[3]?.cut === false && (facts[3]?.width ?? 0) < 139 };
+      }, `many Tabs at ${width}`).toEqual({ longCut: true, floor: true, shortWhole: true });
       expect((await stripParts(page)).inside, `strip buttons at ${width}`).toBe(true);
       expect(await page.getByTestId('logo').evaluate((element) => [element.getBoundingClientRect().left >= 0, Math.round(element.getBoundingClientRect().width)]), `logo at ${width}`).toEqual([true, 28]);
       expect(await page.getByRole('tablist', { name: 'Tabs' }).evaluate((element) => element.scrollWidth > element.clientWidth), `row scrolls at ${width}`).toBe(true);
     }
     await resize(1400, 800);
     await page.getByTestId('tab-strip').screenshot({ path: path.join(repo, 'test-results', 'a7-tabs-many.png') });
+    await tabs.nth(3).hover();
+    await expect.poll(() => tabs.nth(3).evaluate((tab) => {
+      const box = tab.getBoundingClientRect();
+      return [...tab.querySelectorAll('.tab-buttons > *')].every((button) => button.getBoundingClientRect().left >= box.left + box.width / 2 - 0.5);
+    }), 'the buttons lie over the right half of a short Tab').toBe(true);
+    await tabs.nth(3).click();
+    await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs).toHaveCount(17);
   } finally {
     await harness?.close();
     instance.dispose();

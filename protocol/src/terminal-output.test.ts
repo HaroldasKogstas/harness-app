@@ -31,6 +31,22 @@ test('a tail with few line ends keeps at most 2 MB of text, the end of it', () =
   expect(tail.text().startsWith('8')).toBe(true);
 });
 
+test('the tail holds the newest lines at each moment of a flood of small pieces, and the flood costs next to nothing', () => {
+  const small = createOutputTail(4);
+  const all: string[] = [];
+  for (let index = 0; index < 40; index++) {
+    all.push(`line ${index}`);
+    small.append(`line ${index}\n`);
+    expect(small.text()).toBe(`${all.slice(-3).join('\n')}\n`);
+  }
+  const tail = createOutputTail();
+  const from = performance.now();
+  for (let index = 0; index < 60_000; index++) tail.append(`[${index}] ${'x'.repeat(90)}\r\n`);
+  expect(performance.now() - from).toBeLessThan(2000);
+  expect(tail.text().split('\n')).toHaveLength(5000);
+  expect(tail.text().startsWith('[55001] ')).toBe(true);
+});
+
 test('the saved output of a Terminal of the New Session page goes to a folder name that Windows takes', () => {
   expect(outputFolderName('tab:abc')).toBe('new-abc');
   expect(outputFolderName('run:abc')).toBe('run-abc');

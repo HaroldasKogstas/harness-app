@@ -26,6 +26,7 @@ function fakeApi() {
   const api = {
     name: 'git',
     call,
+    usePhone: () => false,
     useData: (name: string) => (name === 'repo' ? repo : name === 'refs' ? refs : name === 'dialogMemory' ? {} : undefined),
     useSetting: (name: string) => defaults[name]?.parse(undefined),
     usePopup: () => {},

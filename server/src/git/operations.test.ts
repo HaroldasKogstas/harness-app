@@ -106,6 +106,11 @@ test('an operation whose HEAD or branch differs from what the page saw does not 
   const branch = await operations.run({ folder: repo.path, kind: 'commit', title: 'Commit', steps: [{ args: slow(log, '2', 10) }], network: false, expect: { head, branch: 'other' } });
   expect(branch).toMatchObject({ state: 'failed', failure: 'moved' });
   expect(fs.existsSync(log)).toBe(false);
+
+  const name = repo.git('branch', '--show-current').trim();
+  repo.git('tag', name);
+  const same = await operations.run({ folder: repo.path, kind: 'commit', title: 'Commit', steps: [{ args: slow(log, '3', 10) }], network: false, expect: { branch: name } });
+  expect(same).toMatchObject({ state: 'done' });
 });
 
 test('an operation gets no GIT_ variable of the caller, no terminal prompt, and the askpass and editor of the git helper', async () => {
@@ -122,29 +127,34 @@ test('an operation gets no GIT_ variable of the caller, no terminal prompt, and 
   }
 });
 
-test('a held index.lock fails a stage as locked after 3 tries; a fresh lock and a running git process refuse the removal; an old lock with no git process goes', async () => {
+test('a held index.lock fails a stage as locked after 3 tries; a fresh lock and a git process that is older than the lock refuse the removal; an old lock goes when no git process is older, or when the user is sure', async () => {
   repo = makeRepo({ commits: 1 });
   const lock = path.join(repo.path, '.git', 'index.lock');
   fs.writeFileSync(lock, '');
   fs.writeFileSync(path.join(repo.path, 'new.txt'), 'new\n');
-  let gitRuns = true;
-  const operations = createOperations({ limits: { lockGapMs: 100 }, processes: async () => new Map(gitRuns ? [[1, { pid: 1, parent: 0, name: 'git.exe', start: null }]] : []) });
+  let started: number | null = Date.now() - 3_600_000;
+  const operations = createOperations({ limits: { lockGapMs: 100 }, processes: async () => new Map(started === null ? [] : [[1, { pid: 1, parent: 0, name: 'git.exe', start: String(BigInt(started + 11_644_473_600_000) * 10_000n) }]]) });
   const view = await operations.run({ folder: repo.path, kind: 'stage', title: 'Stage', steps: [{ args: ['add', '--', 'new.txt'] }], network: false });
   expect(view).toMatchObject({ state: 'failed', failure: 'locked' });
   expect(view.output).toContain('Try 3 of 3');
   expect(view.output).not.toContain('Try 4');
 
-  expect(await operations.locks.check(repo.path)).toMatchObject({ path: lock, gitRuns: true });
-  gitRuns = false;
+  expect(await operations.locks.check(repo.path)).toMatchObject({ path: lock, gitRuns: false, older: [started] });
+  started = null;
   fs.utimesSync(lock, new Date(), new Date());
   expect((await operations.locks.check(repo.path))?.age).toBeLessThan(10_000);
   expect((await operations.locks.remove(repo.path)).error).not.toBeNull();
   const old = new Date(Date.now() - 60_000);
   fs.utimesSync(lock, old, old);
-  gitRuns = true;
+  started = Date.now() - 3_600_000;
   expect((await operations.locks.remove(repo.path)).error).not.toBeNull();
   expect(fs.existsSync(lock)).toBe(true);
-  gitRuns = false;
+  expect(await operations.locks.remove(repo.path, true)).toEqual({ error: null });
+  expect(fs.existsSync(lock)).toBe(false);
+  fs.writeFileSync(lock, '');
+  fs.utimesSync(lock, old, old);
+  started = Date.now() - 30_000;
+  expect(await operations.locks.check(repo.path)).toMatchObject({ gitRuns: false, older: [] });
   expect(await operations.locks.remove(repo.path)).toEqual({ error: null });
   expect(fs.existsSync(lock)).toBe(false);
 });
@@ -226,6 +236,8 @@ test('the failure kinds come from the text of git', () => {
   expect(failureOf('error: could not write index')).toBe('locked');
   expect(failureOf('Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nAutomatic merge failed; fix conflicts and then commit the result.')).toBe('conflict');
   expect(failureOf('error: could not apply 1a2b3c4... Change\nhint: Resolve all conflicts manually')).toBe('conflict');
+  expect(failureOf('error: could not write index\na.txt: needs merge')).toBe('other');
+  expect(failureOf('error: you need to resolve your current index first\na.txt: needs merge')).toBe('other');
   expect(failureOf(' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to \'origin\'')).toBe('rejected');
   expect(failureOf(' ! [remote rejected] main -> main (pre-receive hook declined)')).toBe('rejected');
   expect(failureOf("fatal: could not read Username for 'https://github.com': terminal prompts disabled")).toBe('auth');

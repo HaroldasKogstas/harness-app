@@ -312,7 +312,7 @@ export function DeviceIconPicker({ icon, color, seed, kind = null, onIcon, onCol
       onClick={() => onColor(value)}
       className={`grid size-7 place-items-center rounded-[3px] border ${color === value ? 'border-text' : 'border-line2 hover:border-faint'}`}
     >
-      {value === null ? <span className="font-mono text-[9.5px] text-muted">Auto</span> : <span className="size-3.5 rounded-full" style={{ background: value }} />}
+      {value === null ? <span className="font-mono text-2xs text-muted">Auto</span> : <span className="size-3.5 rounded-full" style={{ background: value }} />}
     </button>
   );
   return (
@@ -323,7 +323,7 @@ export function DeviceIconPicker({ icon, color, seed, kind = null, onIcon, onCol
       </div>
       {deviceIconGroups.map((group) => (
         <div key={group.name} className="flex flex-col gap-1.5">
-          <span id={`${id}-${group.name}`} className="font-mono text-[10.5px] tracking-[0.06em] text-faint uppercase">
+          <span id={`${id}-${group.name}`} className="font-mono text-xs tracking-[0.06em] text-faint uppercase">
             {group.name}
           </span>
           <div role="radiogroup" aria-labelledby={`${id}-${group.name}`} className="grid grid-cols-[repeat(auto-fill,minmax(34px,1fr))] gap-1">

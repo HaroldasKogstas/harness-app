@@ -1,6 +1,8 @@
-import { defineShared, ListSort, z, type SortValue } from '@harness/extension-api';
+import { defineShared, ListSort, z, type SessionState, type SortValue } from '@harness/extension-api';
 
 export const muteForever = 8_640_000_000_000_000;
+
+export const keepMs = 30 * 24 * 60 * 60 * 1000;
 
 export const kinds = ['permission', 'question', 'plan', 'finished', 'error', 'prompt', 'limit', 'forecast', 'harness'] as const;
 
@@ -13,6 +15,11 @@ export const alertKinds: readonly Kind[] = ['permission', 'question', 'plan', 'f
 export const otherKinds: readonly Kind[] = ['limit', 'forecast', 'harness'];
 
 export const waitKinds: readonly Kind[] = ['permission', 'question', 'plan'];
+
+export function countsOnPeer(state: SessionState, now: number): boolean {
+  if (state.unread === true) return state.turnEnd === null || state.turnEnd >= now - keepMs;
+  return state.state === 'needs-you' && state.viewing !== true && state.waitRead !== true && waitKinds.some((kind) => kind === state.needs?.kind);
+}
 
 export const blockKinds: readonly Kind[] = ['permission', 'question', 'plan', 'error'];
 
@@ -30,7 +37,7 @@ export const Filters = z.object({ chip: z.enum(chips), unread: z.boolean(), offP
 
 export type Filters = z.infer<typeof Filters>;
 
-export const PageState = Filters.extend({ scroll: z.number().optional(), limit: z.number().int().min(1).optional() });
+export const PageState = Filters.extend({ scroll: z.number().optional(), limit: z.number().int().min(1).optional(), row: z.string().optional() });
 
 export type PageState = z.infer<typeof PageState>;
 
@@ -80,7 +87,7 @@ export type List = z.infer<typeof List>;
 
 export const ListRequest = z.object({ filters: Filters, limit: z.number().int().min(1), sort: ListSort.nullable().optional() });
 
-export const Marked = z.object({ sessions: z.array(z.string()), events: z.array(z.number().int()) });
+export const Marked = z.object({ sessions: z.array(z.string()), events: z.array(z.number().int()), count: z.number().int().optional() });
 
 export type Marked = z.infer<typeof Marked>;
 
@@ -101,6 +108,7 @@ export const Alert = z.object({
   seen: z.boolean(),
   elsewhere: z.boolean(),
   unimportant: z.boolean(),
+  mutedSession: z.boolean(),
   quiet: z.boolean(),
   late: z.boolean(),
   reminder: z.boolean(),
@@ -121,7 +129,7 @@ export const BuiltInSound = z.object({ id: z.string(), name: z.string(), file: z
 
 export type BuiltInSound = z.infer<typeof BuiltInSound>;
 
-export const alertResults = ['queued', 'merged', 'muted', 'off', 'seen', 'late', 'unimportant', 'quiet', 'stale', 'played', 'failed', 'no-file'] as const;
+export const alertResults = ['queued', 'merged', 'muted', 'off', 'seen', 'late', 'unimportant', 'session-muted', 'quiet', 'stale', 'played', 'failed', 'no-file'] as const;
 
 export type AlertResult = (typeof alertResults)[number];
 
@@ -133,6 +141,7 @@ export const shared = defineShared({
     sounds: z.object(Object.fromEntries(soundKinds.map((kind) => [kind, z.boolean()])) as Record<SoundKind, z.ZodBoolean>).partial().optional(),
     notifications: z.object(Object.fromEntries(soundKinds.map((kind) => [kind, z.boolean()])) as Record<SoundKind, z.ZodBoolean>).partial().optional(),
     soundPicks: z.object(Object.fromEntries(soundKinds.map((kind) => [kind, z.string().min(1)])) as Record<SoundKind, z.ZodString>).partial().optional(),
+    agentSessions: z.boolean().optional(),
   },
   data: {
     alerts: { scope: 'all', schema: z.array(Alert) },
@@ -145,7 +154,7 @@ export const shared = defineShared({
     last: { scope: 'all', schema: Filters.nullable() },
   },
   actions: {
-    list: { input: ListRequest, output: List },
+    list: { input: ListRequest, output: List, read: true },
     remember: { input: Filters, output: z.object({}) },
     mark: { input: z.object({ sessionId: z.string(), action: z.enum(['read', 'unread', 'completed']) }), output: z.object({}) },
     markAll: { input: z.object({}), output: Marked },

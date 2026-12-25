@@ -4,6 +4,7 @@ import type { GitOperationView, z } from '@harness/extension-api';
 import type { GitServer } from '../../server.ts';
 import { hasGitPart, type ChangedFile, type ChangesView, type GitPart } from '../../shared.ts';
 import { listLimit, parseStatus, type ParsedStatus } from '../state.ts';
+import { behindLinks } from './links.ts';
 import type { OperationStart } from './queue.ts';
 
 export type ChangesPart = GitPart<'changesView', 'stage' | 'unstage' | 'discard' | 'discardPlan' | 'ignore' | 'untrack' | 'setChangesView'>;
@@ -29,6 +30,7 @@ export function discardWork(status: Pick<ParsedStatus, 'staged' | 'unstaged' | '
     const tree = inTree.get(file);
     if (conflicted.has(file)) work.refused.push({ path: file, reason: 'A conflict. Resolve it first.' });
     else if (index?.submodule === true || tree?.submodule === true) work.refused.push({ path: file, reason: 'A submodule. Use the menu of the submodule.' });
+    else if (tree?.status === '?' && repoFolder(file)) work.refused.push({ path: file, reason: 'The folder is a repository of its own. Open it as a Repo to discard its changes.' });
     else if (tree?.status === '?') work.bin.push(file);
     else if (!staged) {
       if (tree === undefined) continue;
@@ -54,9 +56,13 @@ export function parseNumstat(output: string): Map<string, { added: number; remov
   return counts;
 }
 
+const repoFolder = (file: string): boolean => file.endsWith('/');
+
 export function stagePaths(status: Pick<ParsedStatus, 'unstaged'>, untracked: boolean): string[] {
-  return status.unstaged.filter((file) => file.status !== '!' && (untracked || file.status !== '?')).map((file) => file.path);
+  return status.unstaged.filter((file) => file.status !== '!' && !repoFolder(file.path) && (untracked || file.status !== '?')).map((file) => file.path);
 }
+
+const leftOut = (folders: readonly string[]): string => `${folders.length === 1 ? `${folders[0]?.replace(/\/$/, '')} is a repository of its own` : `These ${folders.length} folders are repositories of their own`}, so git can add only a link to ${folders.length === 1 ? 'it' : 'them'}. "Add Submodule…" adds one as a submodule.`;
 
 const pathspec = (args: string[], paths: readonly string[]): OperationStart['steps'][number] => ({ args: ['--literal-pathspecs', ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], input: paths.join('\0') });
 
@@ -127,10 +133,18 @@ export function createChanges(git: GitServer): ChangesPart {
     return big.filter((file) => !lfs.has(file));
   }
 
+  async function workOf(folder: string, status: ParsedStatus, input: FileSet & { staged: boolean }): Promise<DiscardWork> {
+    const work = discardWork(status, pathsOf(input), input.staged);
+    const linked = await behindLinks(folder, work.bin);
+    if (linked.size === 0) return work;
+    const own = (file: string): boolean => !linked.has(file);
+    return { ...work, uncache: work.uncache.filter(own), bin: work.bin.filter(own), refused: [...work.refused, ...[...linked].map(([file, link]) => ({ path: file, reason: `${link} is a link to another folder, so its files stay.` }))] };
+  }
+
   async function plan(input: FileSet & { staged: boolean }) {
     const folder = folderOf(input.repo);
     const status = await freshStatus(folder);
-    const work = discardWork(status, pathsOf(input), input.staged);
+    const work = await workOf(folder, status, input);
     const args = input.staged ? (status.unborn ? null : ['diff', 'HEAD', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv']) : ['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv'];
     const result = args === null ? null : await core().repos.read({ folder, args, kind: 'diff', wait: 'user' });
     const counts = result?.ok === true ? parseNumstat(result.stdout) : new Map<string, { added: number; removed: number }>();
@@ -150,11 +164,14 @@ export function createChanges(git: GitServer): ChangesPart {
     },
     actions: {
       stage: async (input) => {
-        let paths = pathsOf(input);
+        const asked = pathsOf(input);
+        let paths = asked?.filter((file) => !repoFolder(file)) ?? null;
+        if (asked !== null && paths?.length === 0) throw new Error(leftOut(asked));
         if (paths === null) {
           const [status, { hideUntracked }] = await Promise.all([freshStatus(folderOf(input.repo)), readView(input.repo)]);
-          if (status.conflicted.length > 0 || hideUntracked) paths = stagePaths(status, !hideUntracked);
-          if (paths?.length === 0) throw new Error(status.conflicted.length > 0 ? 'Only conflicts are left. Resolve them first.' : 'No file to stage. Untracked files are hidden.');
+          const folders = hideUntracked ? [] : status.unstaged.flatMap((file) => (repoFolder(file.path) ? [file.path] : []));
+          if (status.conflicted.length > 0 || hideUntracked || folders.length > 0) paths = stagePaths(status, !hideUntracked);
+          if (paths?.length === 0) throw new Error(status.conflicted.length > 0 ? 'Only conflicts are left. Resolve them first.' : folders.length > 0 ? leftOut(folders) : 'No file to stage. Untracked files are hidden.');
         }
         const steps = paths === null ? [{ args: ['add', '-A'] }] : [pathspec(['add', '-A'], paths)];
         return { operation: await run(input.repo, { kind: 'stage', title: 'Stage', steps, network: false }) };
@@ -172,11 +189,11 @@ export function createChanges(git: GitServer): ChangesPart {
         const { work, counts } = await plan(input);
         const tracked = [...work.restore, ...work.restoreHead].map((file) => ({ path: file, ...(counts.get(file) ?? { added: 0, removed: 0 }), untracked: false }));
         const binned = work.bin.map((file) => ({ path: file, added: 0, removed: 0, untracked: true }));
-        return { files: [...tracked, ...binned].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) };
+        return { files: [...tracked, ...binned].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)), refused: work.refused };
       },
       discard: async (input) => {
         const folder = folderOf(input.repo);
-        const work = discardWork(await freshStatus(folder), pathsOf(input), input.staged);
+        const work = await workOf(folder, await freshStatus(folder), input);
         const steps: OperationStart['steps'] = [];
         if (work.uncache.length > 0) steps.push(pathspec(['rm', '--cached', '-f', '-q', '--ignore-unmatch'], work.uncache));
         if (work.restore.length > 0) steps.push(pathspec(['restore', '--worktree'], work.restore));

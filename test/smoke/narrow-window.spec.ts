@@ -59,8 +59,10 @@ test('in a narrow window the rail button opens the Session rail over the chat, t
       expect(map?.x).toBe(environment?.x);
       expect(map?.width).toBe(environment?.width);
 
+      await page.waitForTimeout(350);
       await page.getByRole('button', { name: 'Hide the Session rail' }).click();
       await expect(rail).toHaveCount(0);
+      await page.waitForTimeout(350);
       await page.getByRole('button', { name: 'Show the Session rail' }).click();
       await expect(rail).toBeVisible();
       await prompt.focus();
@@ -88,7 +90,7 @@ test('in a narrow window the rail button opens the Session rail over the chat, t
   }
 });
 
-test('a drag of the overlay edge widens the rail until the chat keeps 200 px, the overlay keeps its own width after a reload, and the rail button works at the smallest, the default, and the largest window zoom', async () => {
+test('a drag of the overlay edge widens the rail until the chat keeps 200 px, the overlay keeps its own width after a reload, the rail button works at a small, a large, and the default window zoom, and at a zoom that gives the phone layout the rail is the Session panel', async () => {
   const instance = await createTestInstance({ settings: oldLook });
   let harness: HarnessWindow | undefined;
   try {
@@ -126,13 +128,25 @@ test('a drag of the overlay edge widens the rail until the chat keeps 200 px, th
     await expect.poll(async () => (await boxOf(page, 'rail')).width).toBe(narrow);
     await page.getByRole('button', { name: 'Hide the Session rail' }).click();
 
-    for (const zoom of [25, 500, 100]) {
+    const zoomTo = async (zoom: number): Promise<void> => {
       await sendToServer(instance, { type: 'settings-change', key: 'zoom', value: zoom });
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => Math.round((BrowserWindow.getAllWindows()[0]?.webContents.getZoomFactor() ?? 0) * 100))).toBe(zoom);
+    };
+    await zoomTo(300);
+    await expect(page.locator('html')).toHaveAttribute('data-layout', 'one');
+    await page.getByTestId('main-area').getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Session panel' }).click();
+    await expect(rail.getByRole('region', { name: 'Environment' })).toBeVisible();
+    await page.getByTestId('main-area').getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(rail).toHaveCount(0);
+
+    for (const zoom of [25, 150, 100]) {
+      await zoomTo(zoom);
       const button = page.getByRole('button', { name: /the Session rail$/ });
       for (let step = 0; step < 2; step++) {
         const open = (await button.getAttribute('aria-pressed')) === 'true';
         await expect(rail).toHaveCount(open ? 1 : 0);
+        await page.waitForTimeout(350);
         await button.click();
         await expect(button).toHaveAttribute('aria-pressed', open ? 'false' : 'true');
         await expect(rail).toHaveCount(open ? 0 : 1);

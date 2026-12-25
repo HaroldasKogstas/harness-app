@@ -1,14 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react';
 import type { FormWait, GoalWait, PendingWait, PermissionWait, PlanWait, QuestionWait, WaitAnswer, WaitQuestion } from '@harness/protocol/waits';
 import { keyOf } from '@harness/protocol/keys';
+import { toolName } from '@harness/protocol/tools';
 import { resetTime } from '@harness/protocol/usage';
 import { stamp } from '@harness/protocol/when';
 import { Icon } from '../icons.tsx';
 import { KeyHint, useKeyPart } from '../keys.tsx';
 import { InputRenderers } from './renderers.tsx';
 import { Markdown } from './Markdown.tsx';
-import { BusyButton, useAnswerWait } from '../Wait.tsx';
+import { BusyButton, useAnswerWait, useLate, Wait } from '../Wait.tsx';
 import { Checkbox, Mark, Select } from '../controls.tsx';
+import { touchFirst, usePhone, useTooSoon } from '../compact/mode.ts';
+import { storageOf } from '../compact/nav.ts';
+import { Sheet } from '../compact/Sheet.tsx';
 import { renderDraft } from '../PromptBox.tsx';
 import { Stamp } from './Stamp.tsx';
 
@@ -20,7 +24,7 @@ type HandlersRef = { current: CardHandlers | null };
 
 const CardContext = createContext<HandlersRef>({ current: null });
 
-const BoxContext = createContext<{ typed: string; submit(): void; fill(text: string): void }>({ typed: '', submit: () => {}, fill: () => {} });
+const BoxContext = createContext<{ typed: string; submit(): void; focus(): void; fill(text: string): void }>({ typed: '', submit: () => {}, focus: () => {}, fill: () => {} });
 
 const promptBox = '[role="textbox"][aria-label="Prompt"]';
 
@@ -42,7 +46,7 @@ function Frame({ label, title, aside, children }: { label: string; title: ReactN
   return (
     <section aria-label={label} className="dock-card flex flex-col gap-3 rounded-[3px] px-4 py-3.5">
       <div className="flex items-baseline gap-3">
-        <h2 className="min-w-0 flex-1 text-[14px] font-semibold text-text">{title}</h2>
+        <h2 className="min-w-0 flex-1 text-md font-semibold text-text">{title}</h2>
         {aside}
       </div>
       {children}
@@ -50,11 +54,34 @@ function Frame({ label, title, aside, children }: { label: string; title: ReactN
   );
 }
 
+const inView = (chip: HTMLElement | null): void => chip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+
 type Row = { label: ReactNode; detail?: ReactNode; hint: number | 'card.no'; note?: string; mark?: 'radio' | 'check'; on?: boolean; pick(): void };
 
-function Rows({ rows, selected, onSelect }: { rows: Row[]; selected: number; onSelect(index: number): void }) {
+function Rows({ rows, selected, onSelect, onOver, className = 'flex-none' }: { rows: Row[]; selected: number; onSelect(index: number): void; onOver?(index: number): void; className?: string }) {
+  const list = useRef<HTMLDivElement>(null);
+  const shown = useRef(selected);
+  const tooSoon = useTooSoon();
+  useLayoutEffect(() => {
+    if (shown.current === selected) return;
+    shown.current = selected;
+    list.current?.children[selected]?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
+  const picked = rows[selected]?.on === true;
+  useEffect(() => {
+    const row = list.current?.children[selected];
+    const card = list.current?.closest('.dock-card');
+    if (!picked || row === undefined || card == null || typeof ResizeObserver === 'undefined') return;
+    let seen = false;
+    const sizes = new ResizeObserver(() => {
+      if (seen) row.scrollIntoView({ block: 'nearest' });
+      seen = true;
+    });
+    for (const part of [card, row, card.lastElementChild ?? card]) sizes.observe(part);
+    return () => sizes.disconnect();
+  }, [picked, selected]);
   return (
-    <div role="listbox" aria-label="Answers" className="flex flex-col gap-1.5">
+    <div ref={list} role="listbox" aria-label="Answers" className={`flex flex-col gap-1.5 ${className}`}>
       {rows.map((row, index) => (
         <div
           key={index}
@@ -62,8 +89,10 @@ function Rows({ rows, selected, onSelect }: { rows: Row[]; selected: number; onS
           aria-selected={index === selected}
           aria-checked={row.mark === undefined ? undefined : row.on === true}
           data-on={row.on === true || undefined}
+          onMouseEnter={() => onOver?.(index)}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
+          onClick={(event) => {
+            if ((event.detail > 1 && row.mark !== 'check') || tooSoon()) return;
             onSelect(index);
             row.pick();
           }}
@@ -84,7 +113,15 @@ function Rows({ rows, selected, onSelect }: { rows: Row[]; selected: number; onS
   );
 }
 
-const kept = new Map<string, unknown>();
+const keptKey = 'harness-cards';
+
+const kept = new Map(JSON.parse(storageOf('sessionStorage')?.getItem(keptKey) ?? '[]') as Array<[string, unknown]>);
+
+const unkept = new Set<string>();
+
+export function keepCards(): void {
+  storageOf('sessionStorage')?.setItem(keptKey, JSON.stringify([...kept].filter(([key]) => !unkept.has(key.slice(0, key.lastIndexOf(':'))))));
+}
 
 function useKept<T>(key: string, initial: T): [T, (next: SetStateAction<T>) => void] {
   const [value, setValue] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : initial));
@@ -102,7 +139,7 @@ function useSelection(count: number, key: string): [number, (index: number) => v
   return [selected, setSelected, { up: () => setSelected((index) => Math.max(0, index - 1)), down: () => setSelected((index) => Math.min(count - 1, index + 1)) }];
 }
 
-const inputBox = 'max-h-60 overflow-y-auto rounded-[3px] bg-well px-2 py-1.5 font-mono text-[12px] whitespace-pre-wrap text-text [overflow-wrap:anywhere]';
+const inputBox = 'max-h-60 overflow-y-auto rounded-[3px] bg-well px-2 py-1.5 font-mono text-sm whitespace-pre-wrap text-text [overflow-wrap:anywhere]';
 
 function InputFields({ input }: { input: Record<string, unknown> }) {
   return (
@@ -117,11 +154,11 @@ function InputFields({ input }: { input: Record<string, unknown> }) {
   );
 }
 
-function PermissionCard({ wait, project, onAnswer }: { wait: PermissionWait; project: string; onAnswer(answer: WaitAnswer): void }) {
+function PermissionCard({ wait, project, incognito, onAnswer }: { wait: PermissionWait; project: string; incognito: boolean; onAnswer(answer: WaitAnswer): void }) {
   const rows: Row[] = [
     { label: 'Allow once', hint: 1, pick: () => onAnswer('once') },
     { label: 'Allow for this Session', hint: 2, pick: () => onAnswer('session') },
-    { label: `Always allow in ${project}`, hint: 3, pick: () => onAnswer('always') },
+    ...(incognito ? [] : [{ label: `Always allow in ${project}`, hint: 3 as const, pick: () => onAnswer('always') }]),
     { label: 'Deny', hint: 'card.no', pick: () => onAnswer('deny') },
   ];
   const [selected, setSelected, moves] = useSelection(rows.length, wait.id);
@@ -130,42 +167,42 @@ function PermissionCard({ wait, project, onAnswer }: { wait: PermissionWait; pro
   useCardHandlers({
     ...moves,
     pick: () => rows[selected]?.pick(),
-    number: (n) => n <= 3 && (rows[n - 1]?.pick(), true),
+    number: (n) => n < rows.length && (rows[n - 1]?.pick(), true),
     no: () => onAnswer('deny'),
     text: (text) => onAnswer({ text }),
   });
   return (
     <Frame label="Permission prompt" title={command !== null ? 'Allow this command?' : changes ? 'Allow this change?' : 'Allow this tool call?'}>
-      <div className="flex flex-col gap-1.5">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="font-mono text-[11.5px] text-acc2">{wait.tool}</span>
-          {command !== null
-            ? typeof wait.input.description === 'string' && <span className="min-w-0 truncate text-[12.5px] text-muted">{wait.input.description}</span>
-            : wait.target !== null && <code className="min-w-0 truncate rounded-[2px] bg-well px-1.5 py-0.5 font-mono text-[12.5px] text-text">{wait.target}</code>}
-        </div>
-        {command !== null ? (
-          <pre data-testid="permission-input" className={inputBox}>
-            {command}
-          </pre>
-        ) : changes ? (
-          <div data-testid="permission-input" className="max-h-60 overflow-y-auto rounded-[3px] border border-line2">
-            <InputRenderers id={wait.id} name={wait.tool} input={wait.input} fallback={<InputFields input={wait.input} />} />
-          </div>
-        ) : (
-          Object.keys(wait.input).length > 0 && (
-            <div data-testid="permission-input">
-              <InputFields input={wait.input} />
-            </div>
-          )
-        )}
-        {wait.reason !== null && <p className="text-[12.5px] text-muted [overflow-wrap:anywhere]">{wait.reason}</p>}
+      <div className="flex min-w-0 flex-none items-baseline gap-2">
+        <span title={wait.tool} className="font-mono text-sm text-acc2">{toolName(wait.tool)}</span>
+        {command !== null
+          ? typeof wait.input.description === 'string' && <span className="min-w-0 truncate text-base text-muted">{wait.input.description}</span>
+          : wait.target !== null && <code className="min-w-0 truncate rounded-[2px] bg-well px-1.5 py-0.5 font-mono text-base text-text">{wait.target}</code>}
       </div>
+      {command !== null ? (
+        <pre data-testid="permission-input" className={`-mt-1.5 min-h-8 ${inputBox}`}>
+          {command}
+        </pre>
+      ) : changes ? (
+        <div data-testid="permission-input" className="-mt-1.5 max-h-60 min-h-8 overflow-y-auto rounded-[3px] border border-line2 *:m-0">
+          <InputRenderers id={wait.id} name={wait.tool} input={wait.input} fallback={<InputFields input={wait.input} />} />
+        </div>
+      ) : (
+        Object.keys(wait.input).length > 0 && (
+          <div data-testid="permission-input" className="-mt-1.5 flex min-h-8 flex-col">
+            <InputFields input={wait.input} />
+          </div>
+        )
+      )}
+      {wait.reason !== null && <p className="-mt-1.5 flex-none text-base text-muted [overflow-wrap:anywhere]">{wait.reason}</p>}
       <Rows rows={rows} selected={selected} onSelect={setSelected} />
     </Frame>
   );
 }
 
 const recommended = / \(Recommended\)$/;
+
+const unfenced = (preview: string): string => preview.replace(/^[ \t]*```.*\n?/gm, '').trimEnd();
 
 function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer: WaitAnswer): void }) {
   const box = useContext(BoxContext);
@@ -181,7 +218,19 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
   const otherOn = other || custom !== undefined || box.typed !== '';
   const count = question.options.length + 1 + (question.multiSelect ? 1 : 0);
   const [selected, setSelected, moves] = useSelection(count, wait.id);
+  const phone = usePhone();
+  const previews = question.options.map((option) => unfenced(option.preview ?? ''));
+  const beside = !phone && previews.some((preview) => preview !== '');
+  const [looked, setLooked] = useState(selected);
+  useEffect(() => {
+    if (selected <= question.options.length) setLooked(selected);
+  }, [selected, step]);
   const shown = useRef(step);
+  const text = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const card = text.current?.closest('.dock-card');
+    if (card != null) card.scrollTop = 0;
+  }, [step]);
   useEffect(() => {
     if (shown.current === step) return;
     shown.current = step;
@@ -229,8 +278,13 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
     setOther(true);
     const text = custom ?? texts[question.question];
     if (box.typed === '' && text !== undefined) box.fill(text);
+    box.focus();
   }
 
+  const focusAfter = (index: number): void => {
+    setLooked(index);
+    setSelected(question.multiSelect && index < labels.length ? rows.length : index);
+  };
   const mark: Row['mark'] = question.multiSelect ? 'check' : 'radio';
   const rows: Row[] = [
     ...question.options.map((option, index) => ({
@@ -239,7 +293,12 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
       on: picks.includes(option.label) && (question.multiSelect || !otherOn),
       note: recommended.test(option.label) ? 'Recommended' : undefined,
       label: option.label.replace(recommended, ''),
-      detail: option.description === '' ? undefined : <span className="text-[12.5px] text-muted">{option.description}</span>,
+      detail: (
+        <>
+          {option.description !== '' && <span className="text-base text-muted">{option.description}</span>}
+          {!beside && previews[index] !== '' && <pre data-testid="option-preview" className="mt-1 overflow-x-auto rounded-[2px] bg-well px-2 py-1.5 font-mono text-sm text-text">{previews[index]}</pre>}
+        </>
+      ),
       pick: () => choose(option.label),
     })),
     {
@@ -248,11 +307,11 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
       on: otherOn,
       label: 'Other',
       detail: !otherOn ? undefined : box.typed !== '' || custom !== undefined ? (
-        <span data-testid="other-text" className="line-clamp-3 text-[12.5px] whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
+        <span data-testid="other-text" className="line-clamp-3 text-base whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
           {box.typed !== '' ? box.typed : custom}
         </span>
       ) : (
-        <span className="text-[12.5px] text-faint">Type your answer in the Prompt box</span>
+        <span className="text-base text-faint">Type your answer in the Prompt box</span>
       ),
       pick: pickOther,
     },
@@ -262,7 +321,7 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
   useCardHandlers({
     ...moves,
     pick: () => (selected === rows.length ? forward() : rows[selected]?.pick()),
-    number: (n) => n <= rows.length && (setSelected(n - 1), rows[n - 1]?.pick(), true),
+    number: (n) => n <= rows.length && (focusAfter(n - 1), rows[n - 1]?.pick(), true),
     no: () => onAnswer('deny'),
     text: (text) => {
       const next = { ...chosen, [question.question]: question.multiSelect ? [...picks.filter((pick) => labels.includes(pick)), text] : [text] };
@@ -277,9 +336,9 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
       label="Question"
       title={
         <>
-          {`Claude asks ${total} question${total === 1 ? '' : 's'}`}
+          {total === 1 ? 'Claude asks a question' : `Claude asks ${total} questions`}
           {wait.at !== undefined && (
-            <span className="ml-2.5 font-mono text-[11px] font-normal text-faint">
+            <span className="ml-2.5 font-mono text-xs font-normal text-faint">
               <Stamp iso={wait.at} testId="ask-time" />
             </span>
           )}
@@ -287,7 +346,7 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
       }
       aside={
         total > 1 && (
-          <span data-testid="step-count" className="flex-none font-mono text-[11px] text-faint">
+          <span data-testid="step-count" className="flex-none font-mono text-xs text-faint">
             {step + 1} of {total}
           </span>
         )
@@ -302,12 +361,13 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
               <button
                 key={index}
                 type="button"
+                ref={index === step ? inView : undefined}
                 aria-current={index === step ? 'step' : undefined}
                 data-done={done || undefined}
                 disabled={!done && open !== -1 && index > open}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => index !== step && to(index)}
-                className="step-chip"
+                className="step-chip reach"
               >
                 {done && <Icon name="check" className="size-3 [stroke-width:2.5]" />}
                 {item.header}
@@ -316,9 +376,22 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
           })}
         </div>
       )}
-      <p className="text-[13.5px] leading-normal font-medium text-text [overflow-wrap:anywhere]">{question.question}</p>
-      <Rows rows={rows} selected={selected} onSelect={setSelected} />
-      <div className="flex items-center justify-end gap-2">
+      <p ref={text} className="text-md leading-normal font-medium text-text [overflow-wrap:anywhere]">{question.question}</p>
+      {beside ? (
+        <div className="flex min-h-20 gap-3">
+          <Rows key={step} rows={rows} selected={selected} onSelect={focusAfter} onOver={setLooked} className="min-w-0 flex-[2] overflow-y-auto" />
+          <div className="grid min-w-0 flex-[3] content-start overflow-auto rounded-[3px] bg-well px-2.5 py-2">
+            {previews.map((preview, index) => (
+              <pre key={index} data-testid="option-preview" aria-hidden={index !== looked} className={`font-mono text-sm text-text [grid-area:1/1] ${index === looked ? '' : 'invisible'}`}>
+                {preview}
+              </pre>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <Rows key={step} rows={rows} selected={selected} onSelect={focusAfter} className="min-h-20 overflow-y-auto" />
+      )}
+      <div className="flex flex-none items-center justify-end gap-2">
         {step > 0 && (
           <button
             type="button"
@@ -331,7 +404,11 @@ function QuestionCard({ wait, onAnswer }: { wait: QuestionWait; onAnswer(answer:
         )}
         <button type="button" disabled={!ready} data-focus={selected === rows.length || undefined} onMouseDown={(event) => event.preventDefault()} onClick={forward} className="btn btn-primary">
           {last ? 'Send answers' : 'Next'}
-          {question.multiSelect && <KeyHint action="card.pick" />}
+          {question.multiSelect && (
+            <span className={selected === rows.length ? 'contents' : 'inline-flex opacity-40'}>
+              <KeyHint action="card.pick" />
+            </span>
+          )}
         </button>
       </div>
     </Frame>
@@ -358,30 +435,35 @@ function FormCard({ wait, onAnswer }: { wait: FormWait; onAnswer(answer: WaitAns
   useCardHandlers(wait.url !== null ? { ...moves, pick: () => rows[selected]?.pick(), number: (n) => n === 1 && (open(), true), no: () => onAnswer('deny') } : { pick: send, no: () => onAnswer('deny') });
   const set = (name: string, value: FormValue | undefined): void => setValues((current) => (value === undefined ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== name)) : { ...current, [name]: value }));
   return (
-    <Frame label="MCP form" title={wait.server}>
-      <p className="text-[13px] text-text">{wait.message}</p>
+    <Frame label="MCP form" title={`The MCP server ${wait.server} asks`}>
+      <p className="text-base text-text">{wait.message}</p>
       {wait.url !== null ? (
         <Rows rows={rows} selected={selected} onSelect={setSelected} />
       ) : (
         <form
-          className="flex flex-col gap-2"
+          className="flex flex-col gap-3"
           onSubmit={(event) => {
             event.preventDefault();
             send();
           }}
         >
-          {wait.fields.map((field) => (
-            <label key={field.name} className="flex flex-col gap-1 text-[12.5px] text-muted">
+          {wait.fields.map((field) => field.type === 'boolean' ? (
+            <label key={field.name} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 text-base text-text">
+              <Checkbox checked={values[field.name] === true} onChange={(checked) => set(field.name, checked)} />
               <span>
                 {field.title}
                 {field.required ? ' *' : ''}
               </span>
-              {field.type === 'boolean' ? (
-                <span className="flex">
-                  <Checkbox checked={values[field.name] === true} onChange={(checked) => set(field.name, checked)} />
-                </span>
-              ) : field.type === 'choice' ? (
-                <Select label={field.title} value={String(values[field.name] ?? '')} options={[{ value: '', label: 'Pick one' }, ...field.choices.map((choice) => ({ value: choice, label: choice }))]} onChange={(value) => set(field.name, value === '' ? undefined : value)} className="h-8 text-[13px]" />
+              {field.description !== null && <span className="col-start-2 text-sm text-faint">{field.description}</span>}
+            </label>
+          ) : (
+            <label key={field.name} className="flex flex-col gap-1 text-base text-muted">
+              <span>
+                {field.title}
+                {field.required ? ' *' : ''}
+              </span>
+              {field.type === 'choice' ? (
+                <Select label={field.title} value={String(values[field.name] ?? '')} options={[{ value: '', label: 'Pick one' }, ...field.choices.map((choice) => ({ value: choice, label: choice }))]} onChange={(value) => set(field.name, value === '' ? undefined : value)} className="h-8 text-base" />
               ) : (
                 <input
                   type={field.type === 'number' ? 'number' : 'text'}
@@ -390,7 +472,7 @@ function FormCard({ wait, onAnswer }: { wait: FormWait; onAnswer(answer: WaitAns
                   className="field h-8"
                 />
               )}
-              {field.description !== null && <span className="text-[11.5px] text-faint">{field.description}</span>}
+              {field.description !== null && <span className="text-sm text-faint">{field.description}</span>}
             </label>
           ))}
           <div className="flex justify-end gap-2">
@@ -407,35 +489,53 @@ function FormCard({ wait, onAnswer }: { wait: FormWait; onAnswer(answer: WaitAns
   );
 }
 
-function PlanCard({ wait, onAnswer }: { wait: PlanWait; onAnswer(answer: WaitAnswer): void }) {
+function PlanCard({ wait, incognito, onAnswer }: { wait: PlanWait; incognito: boolean; onAnswer(answer: WaitAnswer): void }) {
   const [editing, setEditing] = useKept(`${wait.id}:editing`, false);
   const [plan, setPlan] = useKept(`${wait.id}:plan`, wait.plan);
+  const inSheet = usePhone();
   const approve = (mode: 'auto' | 'ask' | 'clear'): void => onAnswer(plan === wait.plan ? { approve: mode } : { approve: mode, plan });
   const rows: Row[] = [
     { label: 'Approve, auto edits', hint: 1, pick: () => approve('auto') },
     { label: 'Approve, ask before edits', hint: 2, pick: () => approve('ask') },
-    { label: 'Approve, clear context', hint: 3, pick: () => approve('clear') },
+    ...(incognito ? [] : [{ label: 'Approve, clear context', hint: 3 as const, pick: () => approve('clear') }]),
     { label: 'Keep planning', hint: 'card.no', pick: () => onAnswer('deny') },
   ];
   const [selected, setSelected, moves] = useSelection(rows.length, wait.id);
   useCardHandlers({
     ...moves,
     pick: () => rows[selected]?.pick(),
-    number: (n) => n <= 3 && (rows[n - 1]?.pick(), true),
+    number: (n) => n < rows.length && (rows[n - 1]?.pick(), true),
     no: () => onAnswer('deny'),
     edit: () => setEditing(true),
     text: (text) => onAnswer({ text }),
   });
   return (
-    <Frame label="Plan" title="Plan ready">
-      {editing ? (
-        <textarea aria-label="Plan text" autoFocus value={plan} onChange={(event) => setPlan(event.target.value)} className="type-prose h-[50vh] resize-none rounded-[3px] border border-acc-line bg-well p-2.5 text-text outline-none" />
+    <Frame
+      label="Plan"
+      title="Plan ready"
+      aside={
+        !editing && (
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setEditing(true)} className="plan-edit flex flex-none items-center gap-1.5 self-center text-sm text-muted hover:text-text">
+            <Icon name="edit" className="size-3.5" />
+            Edit the plan
+            <KeyHint action="card.edit" />
+          </button>
+        )
+      }
+    >
+      {editing && inSheet && (
+        <Sheet label="Edit the plan" full onClose={() => setEditing(false)}>
+          <textarea aria-label="Plan text" autoFocus value={plan} onChange={(event) => setPlan(event.target.value)} className="plan-field" />
+        </Sheet>
+      )}
+      {editing && !inSheet ? (
+        <textarea aria-label="Plan text" autoFocus value={plan} onChange={(event) => setPlan(event.target.value)} className="type-prose h-[50vh] min-h-11 resize-none rounded-[3px] border border-acc-line bg-well p-2.5 text-text outline-none" />
       ) : (
-        <div data-testid="plan-text" className="max-h-[50vh] overflow-y-auto rounded-[3px] border border-line2 bg-well p-2.5">
+        <div data-testid="plan-text" className="max-h-[50vh] min-h-11 overflow-y-auto rounded-[3px] border border-line2 bg-well p-2.5">
           <Markdown text={plan} className="type-prose leading-[1.62] text-text" />
         </div>
       )}
-      <span className="font-mono text-[11px] text-faint">{editing ? 'The answer sends the edited plan' : <><KeyHint action="card.edit" /> edits it</>}</span>
+      {(editing || plan !== wait.plan) && <p className="flex-none text-sm text-faint">The answer sends the edited plan</p>}
       <Rows rows={rows} selected={selected} onSelect={setSelected} />
     </Frame>
   );
@@ -450,7 +550,7 @@ function GoalCard({ wait, onAnswer }: { wait: GoalWait; onAnswer(answer: WaitAns
   useCardHandlers({ ...moves, pick: () => rows[selected]?.pick(), number: (n) => n === 1 && (onAnswer('approve'), true), no: () => onAnswer('deny') });
   return (
     <Frame label="Goal proposal" title="Claude proposes a goal">
-      <div className="type-prose rounded-[3px] border border-line2 bg-well p-2.5 whitespace-pre-wrap text-text">{wait.goal}</div>
+      <div className="type-prose min-h-11 overflow-y-auto rounded-[3px] border border-line2 bg-well p-2.5 whitespace-pre-wrap text-text">{wait.goal}</div>
       <Rows rows={rows} selected={selected} onSelect={setSelected} />
     </Frame>
   );
@@ -462,11 +562,11 @@ export function ContinueBanner({ cutAt, answer, onContinue }: { cutAt: number; a
   const time = stamp(cutAt);
   const wait = useAnswerWait(`${cutAt}|${String(answer)}`, continueLimitMs);
   return (
-    <Frame label="Continue banner" title="The turn stopped before its end">
-      <p className="text-[12.5px] text-muted">The Engine ended at {time} while Claude worked. Continue resumes the turn, or send a new Prompt.</p>
+    <Frame label="Continue banner" title="The Turn stopped before its end">
+      <p className="text-base text-muted">Claude Code stopped at {time}, while it worked. Continue the Turn, or send a new Prompt.</p>
       {wait.late && (
-        <p role="alert" className="text-[12.5px] text-red">
-          The turn did not continue. Try again, or send a new Prompt.
+        <p role="alert" className="text-base text-red">
+          The Turn did not continue. Try again, or send a new Prompt.
         </p>
       )}
       <div className="flex justify-end">
@@ -499,45 +599,63 @@ export function LimitNotice({ name, resetsAt, onWait }: { name: string | null; r
         </button>
       }
     >
-      <p className="text-[12.5px] text-muted">
-        {resetsAt === null ? 'The usage page of claude.ai shows your Limits.' : `The Session waits until the reset, ${resetTime(resetsAt, Date.now())}. Then it continues, and its Queue goes out.${name?.startsWith('Weekly limit, ') === true ? ' When you change to another model, the wait ends, and the Queue goes out with that model.' : ''}`}
+      <p className="text-base text-muted">
+        {resetsAt === null ? 'The usage page of claude.ai shows your Limits.' : `At the reset, the Session goes on by itself, and its Queue goes out.${name?.startsWith('Weekly limit, ') === true ? ' Pick another model to go on now.' : ''}`}
       </p>
       <div className="flex items-center justify-end gap-2">
         <a href={usagePage} target="_blank" rel="noreferrer" className="btn btn-secondary">
           Usage page
         </a>
-        <button type="button" onClick={onWait} className="btn btn-primary">
-          Wait
-        </button>
+        {resetsAt !== null && (
+          <button type="button" onClick={onWait} className="btn btn-primary">
+            Wait
+          </button>
+        )}
       </div>
     </Frame>
   );
 }
 
-export function WaitCard({ wait, project, onAnswer: answer }: { wait: PendingWait; project: string; onAnswer(answer: WaitAnswer): void }) {
+export function WaitCard({ wait, project, incognito = false, onAnswer: answer }: { wait: PendingWait; project: string; incognito?: boolean; onAnswer(answer: WaitAnswer): void }) {
+  useLayoutEffect(() => {
+    if (incognito) unkept.add(wait.id);
+  }, [incognito, wait.id]);
   const onAnswer = (given: WaitAnswer): void => {
     for (const key of kept.keys()) if (key.startsWith(`${wait.id}:`)) kept.delete(key);
     answer(given);
   };
-  if (wait.kind === 'permission') return <PermissionCard key={wait.id} wait={wait} project={project} onAnswer={onAnswer} />;
+  if (wait.kind === 'permission') return <PermissionCard key={wait.id} wait={wait} project={project} incognito={incognito} onAnswer={onAnswer} />;
   if (wait.kind === 'question') return wait.questions.length === 0 ? null : <QuestionCard key={wait.id} wait={wait} onAnswer={onAnswer} />;
-  if (wait.kind === 'plan') return <PlanCard key={wait.id} wait={wait} onAnswer={onAnswer} />;
+  if (wait.kind === 'plan') return <PlanCard key={wait.id} wait={wait} incognito={incognito} onAnswer={onAnswer} />;
   if (wait.kind === 'goal') return <GoalCard key={wait.id} wait={wait} onAnswer={onAnswer} />;
   return <FormCard key={wait.id} wait={wait} onAnswer={onAnswer} />;
 }
 
-export function WaitCards({ waits, project, onAnswer }: { waits: readonly PendingWait[]; project: string; onAnswer(id: string, answer: WaitAnswer): void }) {
+const noneSent: ReadonlySet<string> = new Set();
+
+export function WaitCards({ waits, sent = noneSent, project, incognito = false, onAnswer }: { waits: readonly PendingWait[]; sent?: ReadonlySet<string>; project: string; incognito?: boolean; onAnswer(id: string, answer: WaitAnswer): void }) {
   const [picked, setPicked] = useState<string | null>(null);
-  const index = Math.max(0, waits.findIndex((wait) => wait.id === picked));
+  const at = waits.findIndex((wait) => wait.id === picked);
+  const index = at >= 0 ? at : Math.max(0, waits.findIndex((wait) => !sent.has(wait.id)));
   const wait = waits[index];
+  const going = wait !== undefined && sent.has(wait.id);
+  const late = useLate(going ? wait.id : null);
   if (wait === undefined) return null;
-  const card = <WaitCard wait={wait} project={project} onAnswer={(answer) => onAnswer(wait.id, answer)} />;
-  if (waits.length < 2) return card;
+  const card = <WaitCard wait={wait} project={project} incognito={incognito} onAnswer={(answer) => !going && onAnswer(wait.id, answer)} />;
+  const frame = { inert: waits.every((item) => sent.has(item.id)), 'data-going': late || undefined };
+  const words = late && <Wait delay={0} text="Sending your answer…" className="absolute top-1/2 left-1/2 -translate-1/2 rounded-full border border-line2 bg-raised px-3.5 py-1.5" />;
+  if (waits.length < 2)
+    return (
+      <div {...frame} className="relative flex min-h-0 flex-col">
+        {card}
+        {words}
+      </div>
+    );
   const go = (by: number): void => setPicked(waits[(index + by + waits.length) % waits.length]?.id ?? null);
   const step = 'rounded-[2px] px-1.5 hover:bg-hover hover:text-text';
   return (
-    <div className="flex flex-col gap-1">
-      <div data-testid="card-steps" className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-faint">
+    <div {...frame} className="relative flex min-h-0 flex-col gap-1">
+      <div data-testid="card-steps" className="flex flex-none items-center justify-end gap-1.5 font-mono text-xs text-faint">
         <button type="button" aria-label="Previous card" onMouseDown={(event) => event.preventDefault()} onClick={() => go(-1)} className={step}>
           ‹
         </button>
@@ -549,11 +667,16 @@ export function WaitCards({ waits, project, onAnswer }: { waits: readonly Pendin
         </button>
       </div>
       {card}
+      {words}
     </div>
   );
 }
 
-export function DockedArea({ card, items = [], notes = [], handlers, children }: { card: ReactNode; items?: ReactNode[]; notes?: DockedNote[]; handlers?: HandlersRef; children: ReactNode }) {
+const promptKey = (wait: string): string => `${wait}:prompt`;
+
+export const holdsPrompt = (wait: string): boolean => kept.get(promptKey(wait)) === true;
+
+export function DockedArea({ card, wait = null, items = [], notes = [], handlers, children }: { card: ReactNode; wait?: string | null; items?: ReactNode[]; notes?: DockedNote[]; handlers?: HandlersRef; children: ReactNode }) {
   const own = useRef<CardHandlers | null>(null);
   const ref = handlers ?? own;
   const run = (event: Event, action: (current: CardHandlers) => boolean | void): boolean | void => {
@@ -561,12 +684,13 @@ export function DockedArea({ card, items = [], notes = [], handlers, children }:
     if (current === null || !boxEmpty(event)) return false;
     return action(current);
   };
+  const once = (event: Event, action: (current: CardHandlers) => boolean | void): boolean | void => run(event, (current) => ((event as KeyboardEvent).repeat ? undefined : action(current)));
   const keys = useKeyPart('Card', {
     'card.up': (event) => run(event, (current) => (inField(event) || current.up === undefined ? false : current.up())),
     'card.down': (event) => run(event, (current) => (inField(event) || current.down === undefined ? false : current.down())),
-    'card.pick': (event) => run(event, (current) => (inField(event) || current.pick === undefined ? false : current.pick())),
-    'card.number': (event) => run(event, (current) => !inField(event) && (event as KeyboardEvent).key === keyOf(event as KeyboardEvent) && current.number?.(Number((event as KeyboardEvent).key)) === true),
-    'card.no': (event) => run(event, (current) => (current.no === undefined ? false : current.no())),
+    'card.pick': (event) => once(event, (current) => (inField(event) || event.target instanceof HTMLButtonElement || current.pick === undefined ? false : current.pick())),
+    'card.number': (event) => once(event, (current) => !inField(event) && (event as KeyboardEvent).key === keyOf(event as KeyboardEvent) && current.number?.(Number((event as KeyboardEvent).key)) === true),
+    'card.no': (event) => once(event, (current) => (current.no === undefined ? false : current.no())),
     'card.edit': () => {
       const edit = ref.current?.edit;
       if (edit === undefined) return false;
@@ -575,6 +699,7 @@ export function DockedArea({ card, items = [], notes = [], handlers, children }:
   });
   const area = useRef<HTMLDivElement | null>(null);
   const [typed, setTyped] = useState('');
+  const [isPrompt, setPrompt] = useState(false);
   const setArea = useCallback(
     (element: HTMLDivElement | null) => {
       area.current = element;
@@ -582,22 +707,37 @@ export function DockedArea({ card, items = [], notes = [], handlers, children }:
     },
     [keys],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = area.current;
     if (root === null) return;
-    const read = (): void => setTyped((root.querySelector(promptBox)?.textContent ?? '').trim());
+    const read = (): void => {
+      const field = root.querySelector<HTMLElement>(promptBox);
+      const text = (field?.textContent ?? '').trim();
+      if (wait !== null && (text === '' ? field?.dataset.hint !== undefined : !kept.has(promptKey(wait)))) kept.set(promptKey(wait), text !== '');
+      setTyped(text);
+      setPrompt(wait !== null && holdsPrompt(wait));
+    };
     read();
     const observer = new MutationObserver(read);
-    observer.observe(root, { subtree: true, childList: true, characterData: true });
+    observer.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: ['data-hint'] });
     return () => observer.disconnect();
-  }, []);
+  }, [wait]);
   const box = {
-    typed,
-    submit: () => area.current?.querySelector(promptBox)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })),
+    typed: isPrompt ? '' : typed,
+    focus: () => {
+      if (wait !== null) kept.set(promptKey(wait), false);
+      setPrompt(false);
+      area.current?.querySelector<HTMLElement>(promptBox)?.focus();
+    },
+    submit: () => {
+      const send = area.current?.querySelector<HTMLElement>('[data-send]');
+      if (touchFirst()) send?.focus();
+      send?.click();
+    },
     fill: (text: string) => {
       const root = area.current?.querySelector<HTMLElement>(promptBox);
-      if (root === null || root === undefined) return;
-      root.focus();
+      if (root === null || root === undefined || isPrompt) return;
+      if (!touchFirst()) root.focus();
       renderDraft(root, { parts: text === '' ? [] : [{ kind: 'text', text }], cursor: text.length });
       root.dispatchEvent(new Event('input', { bubbles: true }));
       setTyped(text.trim());
@@ -606,8 +746,13 @@ export function DockedArea({ card, items = [], notes = [], handlers, children }:
   return (
     <CardContext value={ref}>
       <BoxContext value={box}>
-        <div ref={setArea} data-testid="docked-area" className="flex flex-col gap-2">
+        <div ref={setArea} data-testid="docked-area" className="flex min-h-0 flex-col gap-2">
           {card}
+          {isPrompt && (
+            <p data-testid="prompt-first" className="font-mono text-xs text-faint">
+              You began this text before Claude asked. It goes to the Queue, not to the card.
+            </p>
+          )}
           {items}
           {notes.map((note) => (
             <p key={note.key} role="alert" className="flex items-center gap-3 rounded-[3px] border border-red px-3 py-2 text-red">

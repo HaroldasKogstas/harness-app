@@ -17,7 +17,7 @@ test('the rescue page shows a dollar sign of the error and the log as it is', ()
 test('the rescue page names the failed part and the build of Roll back, and has no Roll back when no older good build is there', () => {
   const template = fs.readFileSync(path.join(import.meta.dirname, 'rescue.html'), 'utf8');
   const older = rescuePage(template, 'host', 'It ended.', '', 5);
-  expect(older).toContain('<h1>The Session host failed</h1>');
+  expect(older).toContain('<h1>The Harness stopped</h1>');
   expect(older).toContain('Roll back to build 5</a>');
   const none = rescuePage(template, 'server', 'It ended.', '', null);
   expect(none).toContain('id="retry"');

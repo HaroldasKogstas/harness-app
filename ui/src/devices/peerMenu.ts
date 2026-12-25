@@ -1,7 +1,7 @@
 import type { MenuItem } from '../sessionMenu.ts';
 import { olderText, type RowDevice } from './sidebar.ts';
 
-export type PeerRule = 'here' | 'sessions' | 'control' | 'new' | 'start' | 'terminal' | 'read' | 'itself';
+export type PeerRule = 'here' | 'sessions' | 'control' | 'mute' | 'new' | 'start' | 'terminal' | 'admin' | 'read' | 'itself';
 
 const rules: Readonly<Record<string, PeerRule>> = {
   'open-new-tab': 'sessions',
@@ -11,7 +11,7 @@ const rules: Readonly<Record<string, PeerRule>> = {
   'mark-completed': 'sessions',
   'stop-turn': 'control',
   'keep-going': 'control',
-  'admin-mode': 'itself',
+  'admin-mode': 'admin',
   'keep-warm': 'control',
   fork: 'new',
   'fork-worktree': 'new',
@@ -26,6 +26,7 @@ const rules: Readonly<Record<string, PeerRule>> = {
   'export-import.export': 'read',
   'run-start': 'start',
   info: 'sessions',
+  mute: 'mute',
   unimportant: 'control',
   archive: 'control',
   'move-to-project': 'new',
@@ -46,12 +47,13 @@ export function peerOff(device: RowDevice, rule: PeerRule | undefined): string |
   if (rule === 'here') return null;
   if (!device.online) return `${device.name} is offline`;
   if (rule === undefined || rule === 'itself') return itselfText(device.name);
+  if (rule === 'admin') return device.admin === true ? null : device.terminals === false ? `${device.name} does not share Terminal with this PC` : olderText(device.name);
   if (rule !== 'sessions' && rule !== 'read' && device.controls === false) return `${device.name} does not share Control with this PC`;
   if ((rule === 'start' || rule === 'terminal') && device.terminals === false) return `${device.name} does not share Terminal with this PC`;
-  return (rule === 'new' || rule === 'terminal' || rule === 'read') && device.older === true ? olderText(device.name) : null;
+  return ((rule === 'new' || rule === 'terminal' || rule === 'read') && device.older === true) || (rule === 'mute' && device.mutes === false) ? olderText(device.name) : null;
 }
 
-const holders: ReadonlySet<string> = new Set(['fork-menu', 'open-in', 'copy-menu']);
+const holders: ReadonlySet<string> = new Set(['fork-menu', 'open-in', 'copy-menu', 'modes']);
 
 export function peerItems(items: readonly MenuItem[], device: RowDevice): MenuItem[] {
   return items.map((item) => {

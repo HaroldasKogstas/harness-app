@@ -3,6 +3,7 @@ import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import '../../ui/src/index.css';
+import '../../ui/src/compact/pages2.css';
 import type { PageProps, UiApi } from '@harness/extension-api';
 import { type ListAnswer, type ListRequest, type Row, type shared } from './shared.ts';
 import definition from './ui.tsx';
@@ -34,7 +35,7 @@ const answer = ({ filters, from, count }: ListRequest, all: readonly Row[]): Lis
 const frame = (): Promise<number> => new Promise((done) => requestAnimationFrame(done));
 
 const noPeers: never[] = [];
-const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [] };
+const ownProjects = { home: (_device: string, project: { path: string; name: string }) => ({ ...project, here: false }), folders: () => [], list: () => [] };
 
 const laptop = [{ deviceId: 'laptop', name: 'travel-laptop', online: true }];
 
@@ -52,7 +53,11 @@ function mount({ all = rows, width = 1000, theirs = null }: { all?: readonly Row
     useListSort: () => null,
     ProjectFilter: () => null,
     SortMenu: () => null,
-    Checkbox: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+    FilterMenu: () => null,
+    Segments: () => null,
+    usePhone: () => false,
+    useSortEntries: () => noPeers,
+    Icon: () => null,
     Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
     GlyphWater: () => null,
   };

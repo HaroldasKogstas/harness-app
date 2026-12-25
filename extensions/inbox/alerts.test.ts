@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { createAlertQueue, notifies, soundDecision } from './alerts.ts';
 import type { Alert } from './shared.ts';
 
-const alert = (fields: Partial<Alert>): Alert => ({ run: 'r1', seq: 1, id: 1, kind: 'finished', sessionId: 's1', project: 'motor', name: 'Fix the parser', text: 'Done.', at: 0, seen: false, elsewhere: false, unimportant: false, quiet: false, late: false, reminder: false, away: false, focused: false, open: false, target: null, ...fields });
+const alert = (fields: Partial<Alert>): Alert => ({ run: 'r1', seq: 1, id: 1, kind: 'finished', sessionId: 's1', project: 'motor', name: 'Fix the parser', text: 'Done.', at: 0, seen: false, elsewhere: false, unimportant: false, mutedSession: false, quiet: false, late: false, reminder: false, away: false, focused: false, open: false, target: null, ...fields });
 
 test('an event alerts only when you do not see its Session, or when it is open elsewhere; never when Unimportant, quiet, late, muted, or with its sound off, and the decision names the reason', () => {
   const on = (): boolean => true;
@@ -10,6 +10,8 @@ test('an event alerts only when you do not see its Session, or when it is open e
   expect(soundDecision(alert({ seen: true }), on, false)).toBe('seen');
   expect(soundDecision(alert({ seen: true, elsewhere: true }), on, false)).toBe('queued');
   expect(soundDecision(alert({ unimportant: true }), on, false)).toBe('unimportant');
+  expect(soundDecision(alert({ mutedSession: true, elsewhere: true }), on, false)).toBe('session-muted');
+  expect(notifies(alert({ mutedSession: true, elsewhere: true }), on)).toBe(false);
   expect(soundDecision(alert({ quiet: true }), on, false)).toBe('quiet');
   expect(soundDecision(alert({ late: true }), on, false)).toBe('late');
   expect(soundDecision(alert({ kind: 'error' }), (kind) => kind !== 'error', false)).toBe('off');

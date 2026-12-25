@@ -17,7 +17,7 @@ function writeSession(instance: TestInstance, sessionId: string, folder: string,
 
 const options = (page: Page) => page.getByRole('region', { name: 'Launch options' });
 
-test('pick a folder, a name, and an extra folder, keep them over a restart with Keep going but with no Admin mode, send, see the Tab hold the new Session with both modes on, and go Back to the page before', async () => {
+test('pick a folder, a name, and an extra folder, keep them over a quit and a start with Keep going, while the Admin mode shows that its rights ended, turn it on again, send, see the Tab hold the new Session with both modes on, and go Back to the page before', async () => {
   const instance = await createTestInstance();
   const root = path.dirname(instance.dataDir);
   const alpha = path.join(root, 'alpha-project');
@@ -43,7 +43,9 @@ test('pick a folder, a name, and an extra folder, keep them over a restart with 
     await expect(folder).toHaveAttribute('data-value', alpha);
     expect(await optionTexts(folder)).toEqual([`beta-project${beta}`, `alpha-project${alpha}`]);
     await choose(folder, beta);
+    await options(page).getByRole('button', { name: '+ Name' }).click();
     await options(page).getByRole('textbox', { name: 'Name' }).fill('Made-up beta task');
+    await options(page).getByRole('button', { name: '+ Extra folder' }).click();
     await options(page).getByRole('textbox', { name: 'Extra folder' }).fill(shared);
     await options(page).getByRole('button', { name: 'Add' }).click();
     await expect(options(page)).toContainText(shared);
@@ -60,7 +62,7 @@ test('pick a folder, a name, and an extra folder, keep them over a restart with 
     await expect(options(page).getByRole('textbox', { name: 'Name' })).toHaveValue('Made-up beta task');
     await expect(options(page)).toContainText(shared);
     await expect(page.getByTestId('keep-going-toggle')).toHaveAttribute('data-on', 'true');
-    await expect(page.getByTestId('admin-toggle')).toHaveAttribute('data-state', 'off');
+    await expect(page.getByTestId('admin-toggle')).toHaveAttribute('data-state', 'ended');
     await page.getByTestId('admin-toggle').click();
     await expect(page.getByTestId('admin-toggle')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
 

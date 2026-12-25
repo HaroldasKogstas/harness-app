@@ -110,6 +110,22 @@ test('the later change wins after two PCs were apart, also when the clock of one
   expect([desk, laptop].map((at) => at.settings.current().keepGoingMinutes)).toEqual([90, 90]);
 });
 
+test('the look of each Device is one item, so all PCs show the same icons, also after a PC was off', async () => {
+  const [desk, laptop] = [pc(1, {}), pc(2, {})];
+  const look = (name: string, icon: string) => ({ name, icon, color: null });
+  await change(desk, { deviceLooks: { [desk.id]: look('desk-pc', 'tower'), [laptop.id]: look('travel-laptop', 'rocket') } });
+  join(desk, laptop);
+  expect(laptop.settings.current().deviceLooks).toEqual(desk.settings.current().deviceLooks);
+  part(desk, laptop);
+  await change(laptop, { deviceLooks: { ...laptop.settings.current().deviceLooks, [desk.id]: look('desk-pc', 'moon') } });
+  await change(desk, { deviceLooks: { ...desk.settings.current().deviceLooks, [laptop.id]: look('travel-laptop', 'laptop') } });
+  join(desk, laptop);
+  for (const at of [desk, laptop]) expect(at.settings.current().deviceLooks).toEqual({ [desk.id]: look('desk-pc', 'moon'), [laptop.id]: look('travel-laptop', 'laptop') });
+  laptop.shares = { devices: false };
+  await change(desk, { deviceLooks: { ...desk.settings.current().deviceLooks, [laptop.id]: look('travel-laptop', 'star') } });
+  expect(laptop.settings.current().deviceLooks[laptop.id]?.icon).toBe('laptop');
+});
+
 test('a change goes to a third PC one time and never comes back', async () => {
   const [desk, laptop, office] = [pc(1, {}), pc(2, {}), pc(3, {})] as [Pc, Pc, Pc];
   join(desk, laptop);

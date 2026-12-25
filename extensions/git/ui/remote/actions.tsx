@@ -1,11 +1,14 @@
 import type { MenuEntry } from '@harness/extension-api';
 import type { GitUi, RegionProps } from '../Page.tsx';
-import { selectHeadAfterPull } from '../CommitList.tsx';
+import { followHead } from '../CommitList.tsx';
 import { confirm } from '../confirm.tsx';
 import { openDialog } from '../dialog/host.tsx';
+import { markFailureShown } from '../failures.ts';
 import { plans3 } from '../dialog/plans.ts';
+import { inTheWay } from '../dialog/texts.ts';
 import { currentBranchOf, defaultRemoteOf, factsOf, remoteBranchesOf, upstreamOf } from './facts.ts';
 import { FetchDialog, PullDialog, PushDialog } from './dialogs.tsx';
+import { pushWithConfirm } from './push.ts';
 import { CloneDialog, InitDialog, RemoteDialog } from './setup.tsx';
 
 export type WebTarget = { commit: string } | { branch: string } | { home: true };
@@ -27,7 +30,7 @@ export function openFetch(region: RegionProps, remote: string | null = null): vo
 export function openPull(region: RegionProps, branch: string | null = null): void {
   const repo = region.page.repo;
   if (repo === null) return;
-  openDialog((close) => <PullDialog api={region.api} repo={repo} branch={branch} onDone={() => selectHeadAfterPull(repo)} onClose={close} />);
+  openDialog((close) => <PullDialog api={region.api} repo={repo} branch={branch} onDone={() => followHead(repo)} onClose={close} />);
 }
 
 export function openPush(region: RegionProps, options: { branches?: readonly string[]; upTo?: string | null } = {}): void {
@@ -53,8 +56,14 @@ export async function quickPull(region: RegionProps): Promise<void> {
     openPull(region);
     return;
   }
-  const { operation } = await region.api.call('pull', { repo, ...upstream, rebase: facts.choices.pullRebase, stash: facts.choices.pullStash, into: null });
-  if (operation.state === 'done') selectHeadAfterPull(repo);
+  const pull = (stash: boolean) => region.api.call('pull', { repo, ...upstream, rebase: facts.choices.pullRebase, stash, into: null });
+  let { operation } = await pull(facts.choices.pullStash);
+  if (operation.state === 'failed' && !facts.choices.pullStash && inTheWay(operation)) {
+    markFailureShown(operation.id);
+    if (!(await confirm(plans3.stashAndPull(operation.output)))) return;
+    ({ operation } = await pull(true));
+  }
+  if (operation.state === 'done') followHead(repo);
 }
 
 export async function quickPush(region: RegionProps): Promise<void> {
@@ -71,8 +80,18 @@ export async function quickPush(region: RegionProps): Promise<void> {
   await region.api.call('push', { repo, branches: [{ local: branch, remote, name: upstream?.branch ?? branch }], tags: facts.choices.pushTags, force: false, track: upstream === null, refspec: null, upTo: null });
 }
 
-export async function pushAfterCommit(region: RegionProps): Promise<void> {
-  await quickPush(region);
+export async function forcePush(api: GitUi, repo: string | null): Promise<void> {
+  const facts = factsOf(repo);
+  const branch = currentBranchOf(facts);
+  const upstream = upstreamOf(facts);
+  if (repo === null || facts === null || branch === null || upstream === null) return;
+  const input = { repo, branches: [{ local: branch, remote: upstream.remote, name: upstream.branch }], tags: facts.choices.pushTags, force: true, track: false, refspec: null, upTo: null };
+  await pushWithConfirm({ plan: (branches) => api.call('pushPlan', { repo, branches }), ask: confirm, push: (value) => api.call('push', value) }, input);
+}
+
+export async function pushAfterCommit(region: RegionProps, rewrites: boolean): Promise<void> {
+  const { api, page } = region;
+  await (rewrites && upstreamOf(factsOf(page.repo)) !== null ? forcePush(api, page.repo) : quickPush(region));
 }
 
 export function openClone(region: RegionProps): void {
@@ -171,7 +190,7 @@ export function remoteMenu(region: RegionProps, remote: string | null): MenuEntr
     [{ id: 'fetch-dialog', label: `Fetch '${remote}'…`, run: () => openFetch(region, remote) }],
     [
       { id: 'edit-remote', label: `Edit '${remote}'…`, run: () => openRemote(region, remote) },
-      { id: 'remove-remote', label: `Delete '${remote}'…`, run: () => removeRemote(region, remote) },
+      { id: 'remove-remote', label: `Delete '${remote}'…`, danger: true, run: () => removeRemote(region, remote) },
     ],
     [add],
     [{ id: 'copy-url', label: 'Copy Remote Address', ...(url === '' ? { off: 'The remote has no URL' } : {}), run: () => api.copy(url) }],

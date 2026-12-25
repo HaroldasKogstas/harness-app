@@ -44,7 +44,7 @@ export type Finder = {
   input: RefObject<HTMLInputElement | null>;
   places(): Place[];
   counted(index: number, count: number): void;
-  show(query?: string): void;
+  show(query?: string, at?: string): void;
   close(): void;
   change(query: string): void;
   choose(scope: FindScope): void;
@@ -73,6 +73,8 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
   const input = useRef<HTMLInputElement>(null);
   const asked = useRef(0);
   const start = useRef<{ row: string | null } | null>(null);
+  const given = useRef<{ at: string | undefined } | null>(null);
+  const [asks, setAsks] = useState(0);
   const seen = useRef(new Map<string, number>());
   const shown = useMemo(() => found?.hits.filter((hit) => inScope(hit, scope)) ?? null, [found, scope]);
   const placeOfRow = (row: string | null): number => (row === null ? Number.POSITIVE_INFINITY : (placeOf(row) ?? Number.POSITIVE_INFINITY));
@@ -99,20 +101,25 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
       setTally(null);
       return;
     }
+    const opened = given.current;
+    given.current = null;
     const timer = setTimeout(() => {
       void find(query).then((hits) => {
         if (ask !== asked.current) return;
         seen.current = new Map();
         const places = list(hits.filter((hit) => inScope(hit, scope)), query, scope);
+        const message = opened?.at;
+        const named = message === undefined ? -1 : places.findIndex((item) => item.hit !== null && (item.hit.target === message || item.hit.target.startsWith(`${message}#`)));
+        if (named >= 0) start.current = { row: places[named]?.row ?? null };
         const from = start.current;
         const place = from === null ? null : from.row !== null && placeOf(from.row) === null ? visible() : placeOfRow(from.row);
-        const current = place === null ? 0 : (nearestHit(places.map((item) => (item.row === null ? null : placeOf(item.row))), place) ?? 0);
+        const current = named >= 0 ? named : place === null ? 0 : (nearestHit(places.map((item) => (item.row === null ? null : placeOf(item.row))), place) ?? 0);
         setFound({ hits, query });
         go(places[current]);
       });
-    }, findMs);
+    }, opened === null ? findMs : 0);
     return () => clearTimeout(timer);
-  }, [open, query, find, jump]);
+  }, [open, query, find, jump, asks]);
 
   function close(): void {
     setOpen(false);
@@ -138,11 +145,13 @@ export function useFinder(find: (query: string) => Promise<FindHit[]>, jump: (ta
     counted(index, count) {
       setTally((before) => (before?.index === index && before.count === count ? before : { index, count }));
     },
-    show(text) {
+    show(text, at) {
       setOpen(true);
       if (text !== undefined) {
         start.current = null;
+        given.current = { at };
         setQuery(text);
+        setAsks((count) => count + 1);
         return;
       }
       if (!open) start.current = { row: top() };
@@ -200,7 +209,7 @@ export function FindBar({ finder }: { finder: Finder }) {
         placeholder="Find in this Session"
         aria-label="Find in this Session"
         spellCheck={false}
-        className="w-[220px] min-w-[56px] shrink bg-transparent text-[13px] text-text outline-none placeholder:text-faint"
+        className="w-[220px] min-w-[56px] shrink bg-transparent text-base text-text outline-none placeholder:text-faint"
       />
       <div role="group" aria-label="Find in" className="flex h-[22px] flex-none overflow-hidden rounded-[3px] border border-line2">
         {scopeNames.map(([scope, label]) => (
@@ -214,13 +223,13 @@ export function FindBar({ finder }: { finder: Finder }) {
               finder.choose(scope);
               if (event.detail > 0) finder.input.current?.focus();
             }}
-            className={`px-1.5 text-[11.5px] ${finder.scope === scope ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-faint hover:text-muted'}`}
+            className={`px-1.5 text-sm ${finder.scope === scope ? 'bg-raised text-text shadow-[inset_0_-2px_0_var(--acc)]' : 'text-faint hover:text-muted'}`}
           >
             {label}
           </button>
         ))}
       </div>
-      <span data-testid="find-count" className="min-w-12 flex-none text-right font-mono text-[11.5px] text-faint">
+      <span data-testid="find-count" className="min-w-12 flex-none text-right font-mono text-sm text-faint">
         {finder.searching ? <Wait text="Finding…" className="justify-end" /> : count}
       </span>
       <button type="button" aria-label="Previous hit" title="Previous hit (Shift+Enter)" disabled={none} onClick={() => finder.step(-1)} className={button}>
@@ -236,9 +245,17 @@ export function FindBar({ finder }: { finder: Finder }) {
   );
 }
 
-function lineOf(element: Element): Range {
+function linkOf(element: Element, terms: readonly FindTerm[]): Element | undefined {
+  const wanted = terms.flatMap(({ text, stem }) => (stem == null ? [text] : [text, stem])).map((text) => text.toLowerCase());
+  return [...element.querySelectorAll('a[href], [data-testid="file-link"]')].find((link) => {
+    const address = `${link.getAttribute('href') ?? ''} ${link.getAttribute('title') ?? ''}`.toLowerCase();
+    return wanted.some((text) => address.includes(text));
+  });
+}
+
+function lineOf(element: Element, terms: readonly FindTerm[]): Range {
   const range = new Range();
-  range.selectNodeContents(element.querySelector('button') ?? element);
+  range.selectNodeContents(linkOf(element, terms) ?? element.querySelector('button') ?? element);
   return range;
 }
 
@@ -248,18 +265,39 @@ function startOf(element: Element): Range {
   return range;
 }
 
-function rangesOf(root: HTMLElement, terms: readonly FindTerm[], scope: FindScope): Range[] {
-  const ranges: Range[] = [];
+function runsOf(root: HTMLElement): Node[][] {
+  const runs: Node[][] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (scope !== 'all' && (node.parentElement?.closest('[data-testid="prompt-body"]') != null) !== (scope === 'you')) continue;
-    const text = node.nodeValue?.toLowerCase() ?? '';
-    const kept = formSpans(text, terms);
-    if (kept.length > 0 && node.parentElement?.closest('.opacity-0') != null) continue;
+    const run = runs.at(-1);
+    if (run !== undefined && node.previousSibling?.nodeName === 'WBR' && node.previousSibling.previousSibling === run.at(-1)) run.push(node);
+    else runs.push([node]);
+  }
+  return runs;
+}
+
+function placeIn(run: readonly Node[], at: number, end: boolean): [Node, number] {
+  let left = at;
+  for (const node of run) {
+    const length = node.nodeValue?.length ?? 0;
+    if (left < length || (end && left === length)) return [node, left];
+    left -= length;
+  }
+  const last = run.at(-1) as Node;
+  return [last, last.nodeValue?.length ?? 0];
+}
+
+function rangesOf(root: HTMLElement, terms: readonly FindTerm[], scope: FindScope): Range[] {
+  const ranges: Range[] = [];
+  for (const run of runsOf(root)) {
+    const parent = run[0]?.parentElement;
+    if (scope !== 'all' && (parent?.closest('[data-testid="prompt-body"]') != null) !== (scope === 'you')) continue;
+    const kept = formSpans(run.map((node) => node.nodeValue ?? '').join('').toLowerCase(), terms);
+    if (kept.length > 0 && parent?.closest('.opacity-0') != null) continue;
     for (const [from, to] of kept) {
       const range = new Range();
-      range.setStart(node, from);
-      range.setEnd(node, to);
+      range.setStart(...placeIn(run, from, false));
+      range.setEnd(...placeIn(run, to, true));
       ranges.push(range);
     }
   }
@@ -304,7 +342,7 @@ export function placesOf(root: HTMLElement, terms: readonly FindTerm[], scope: F
       continue;
     }
     const element = elements.get(mark);
-    const line = element === undefined ? null : lineOf(element);
+    const line = element === undefined ? null : lineOf(element, terms);
     const row = elements.get(hit.row);
     const at = line ?? (row === undefined ? null : startOf(row));
     for (let nth = 0; nth < (seen.get(mark) ?? 1); nth++) listed.push({ key: mark, nth, hit, range: line, exact: false, at, row: hit.row });
@@ -350,7 +388,12 @@ function bring(box: HTMLElement, range: Range, part: number, cover = 0): void {
 
 export const revealEvent = 'find-reveal';
 
-const barRoom = 48;
+const barGap = 4;
+
+function barRoom(root: HTMLElement): number {
+  const bar = root.closest('[data-chat-view]')?.querySelector('[data-testid="find-bar"]');
+  return bar == null ? 0 : Math.max(0, bar.getBoundingClientRect().bottom - root.getBoundingClientRect().top) / zoomOf(root) + barGap;
+}
 
 function reveal(range: Range, root: HTMLElement, open: boolean): boolean {
   let opened = false;
@@ -362,7 +405,7 @@ function reveal(range: Range, root: HTMLElement, open: boolean): boolean {
     }
     bring(box, range, 1 / 2);
   }
-  bring(root, range, 1 / 3, barRoom);
+  bring(root, range, 1 / 3, barRoom(root));
   return opened;
 }
 
@@ -381,7 +424,7 @@ function paint(): void {
   }
 }
 
-export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Finder, focus: number | null, rendered: unknown): void {
+export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Finder, focus: number | null, rendered: unknown, onShown: () => void, onMoved: () => void): void {
   const key = finder.open ? termsOf(finder.query).map((term) => `${term.text}\u0001${term.stem ?? ''}`).join('\u0000') : '';
   const asked = useRef<{ focus: number | null; far: boolean; shown?: true; opened?: true } | null>(null);
 
@@ -405,15 +448,19 @@ export function useFindMarks(scroller: RefObject<HTMLElement | null>, finder: Fi
       painted.set(root, { hits: places.flatMap((item) => (item.exact && item.range !== null ? [item.range] : [])), current: place?.range ?? null });
       paint();
       finder.counted(index, places.length);
+      if (places.length === 0 && finder.hits !== null) onShown();
       const ask = asked.current;
       if (place?.range == null || ask === null || (ask.far && ask.focus === focus) || (!place.exact && ask.shown === true)) return;
-      if (reveal(place.range, root, ask.opened !== true)) {
+      const opened = reveal(place.range, root, ask.opened !== true);
+      onMoved();
+      if (opened) {
         asked.current = { ...ask, opened: true };
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(run);
         return;
       }
       asked.current = place.exact ? null : { ...ask, shown: true };
+      onShown();
     };
     run();
     const observer = new MutationObserver(() => {

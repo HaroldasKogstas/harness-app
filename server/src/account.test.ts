@@ -7,6 +7,6 @@ test('the JSON of claude auth status gives the sign-in state and the account', (
 });
 
 test('output that is not the JSON of claude auth status gives an unknown state with the reason', () => {
-  expect(accountOf('Not logged in. Run claude auth login to authenticate.')).toMatchObject({ signedIn: null, error: 'claude auth status gave no JSON: Not logged in. Run claude auth login to authenticate.' });
-  expect(accountOf('{}')).toMatchObject({ signedIn: null, error: 'claude auth status gave no sign-in state.' });
+  expect(accountOf('Not logged in. Run claude auth login to authenticate.')).toMatchObject({ signedIn: null, error: 'Claude Code gave an answer that the Harness cannot read: Not logged in. Run claude auth login to authenticate.' });
+  expect(accountOf('{}')).toMatchObject({ signedIn: null, error: 'Claude Code gave no sign-in state.' });
 });

@@ -133,6 +133,19 @@ test('a Terminal that the engine server lets go of runs on, and the end of a pro
   expect(JSON.parse(lines.at(-2) as string).data).toBe('last words');
 });
 
+test('a new size for a shell that has just ended is no error, and its exit still arrives', () => {
+  const lines: string[] = [];
+  const terminals = terminalsWith(null);
+  terminals.spawn({ write: (text: string) => (lines.push(text), true) } as unknown as net.Socket, spawnMessage);
+  const pty = made[0] as FakePty;
+  pty.resize = () => {
+    throw new Error('Cannot resize a pty that has already exited');
+  };
+  expect(() => terminals.resize('t1', 90, 30)).not.toThrow();
+  pty.exit({ exitCode: 0 });
+  expect(JSON.parse(lines.at(-1) as string).__host).toBe('terminal-exit');
+});
+
 test('when the process helper is missing or fails, the list says that it cannot tell which Terminals run a command', async () => {
   for (const helper of [path.join(tmp, 'missing.exe'), null]) {
     const terminals = terminalsWith(helper);

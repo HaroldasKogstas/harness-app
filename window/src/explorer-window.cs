@@ -3,9 +3,16 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+
+[assembly: AssemblyTitle("Harness Explorer helper")]
+[assembly: AssemblyDescription("Opens folders in Explorer and copies files for the Harness.")]
+[assembly: AssemblyProduct("Harness")]
+[assembly: AssemblyCompany("Harness")]
+[assembly: AssemblyVersion("1.0.0.0")]
 
 static class ExplorerWindow
 {

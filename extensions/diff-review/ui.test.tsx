@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { commentsPrompt, linesOfHunks, type BusyButtonProps, type FileChange, type UiApi, type SelectProps, type SelectValue } from '@harness/extension-api';
-import type { shared } from './shared.ts';
+import { folderIn, type shared } from './shared.ts';
 import { DiffView } from '../../ui/src/diff/DiffView.tsx';
 import definition, { movedLine } from './ui.tsx';
 
@@ -45,12 +45,14 @@ const file = (path: string, change: Partial<FileChange> = {}): FileChange => ({
 });
 
 const diffs = {
+  folder: 'C:\\work',
   session: [file('C:\\work\\a.ts'), file('C:\\work\\Scene.unity.meta'), file('C:\\work\\logo.png', { hunks: [], added: 0, removed: 0, binary: { oldSize: 100, newSize: 2048 } }), file('C:\\work\\big.ts', { added: 400, removed: 200 })],
   turns: [{ id: 'p3', index: 3, prompt: 'Fix the parser', tools: ['toolu_9'], files: [file('C:\\work\\a.ts', { added: 4, removed: 2 })] }],
 };
 
 function setup(data: Record<string, unknown> = {}) {
   const api = {
+    Icon: () => null,
     name: 'diff-review',
     useData: vi.fn((name: string) => ({ diffs, counts: { session: { files: 2, added: 40, removed: 2, names: ['C:\\work\\a.ts', 'C:\\work\\b.ts'] }, turns: {} }, ...data })[name]),
     openPane: vi.fn(),
@@ -59,7 +61,12 @@ function setup(data: Record<string, unknown> = {}) {
     call: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
     send: vi.fn(async (..._args: unknown[]): Promise<string | null> => null),
     openRewind: vi.fn(),
+    usePhone: () => false as boolean,
+    PhoneTitle: () => null,
+    PhoneMenu: () => null,
+    PhoneActions: () => null,
     openPathMenu: vi.fn(),
+    opensPaths: () => true as boolean,
     notice: vi.fn(),
     Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
     BusyButton: ({ busy, busyText, children, onClick, disabled, ...rest }: BusyButtonProps) => (
@@ -113,14 +120,14 @@ test('the picker changes the diff, a Turn diff shows its own files, and a tool I
   expect(found).toHaveBeenCalledWith({ diff: 'p3', file: 'C:\\work\\a.ts' });
 });
 
-test('the chip shows the Session counts with the files on hover, or a dim "No changes", and opens the pane with the Session diff', () => {
+test('the chip shows the Session counts with the files on hover, or only its icon, and opens the pane with the Session diff', () => {
   const { api, half } = setup();
   const Chip = half.chatHeaderItems?.[0]?.component;
   if (Chip === undefined) throw new Error('no chip');
   render(<Chip sessionId="s1" />);
   const chip = screen.getByTestId('diff-chip');
   expect(chip.textContent).toBe('+40 −2');
-  expect(chip.getAttribute('title')).toBe('C:\\work\\a.ts\nC:\\work\\b.ts');
+  expect(chip.getAttribute('title')).toBe('2 files changed in this Session\nC:\\work\\a.ts\nC:\\work\\b.ts');
   fireEvent.click(chip);
   expect(api.openPane).toHaveBeenCalledWith('s1', 'diff-review.diff', { state: { diff: 'session' }, focus: true });
   cleanup();
@@ -130,7 +137,8 @@ test('the chip shows the Session counts with the files on hover, or a dim "No ch
   if (EmptyChip === undefined) throw new Error('no chip');
   render(<EmptyChip sessionId="s1" />);
   fireEvent.click(screen.getByTestId('diff-chip'));
-  expect(screen.getByTestId('diff-chip').textContent).toBe('No changes');
+  expect(screen.getByTestId('diff-chip').textContent).toBe('');
+  expect(screen.getByRole('button', { name: 'No changes' })).toBeTruthy();
   expect(empty.api.openPane).toHaveBeenCalled();
   cleanup();
 
@@ -138,7 +146,7 @@ test('the chip shows the Session counts with the files on hover, or a dim "No ch
   const LoadingChip = loading.half.chatHeaderItems?.[0]?.component;
   if (LoadingChip === undefined) throw new Error('no chip');
   render(<LoadingChip sessionId="s1" />);
-  expect(within(screen.getByTestId('diff-chip')).getByRole('status').textContent).toBe('Reading the changes…');
+  expect(screen.getByTestId('diff-chip').getAttribute('title')).toBe('Reading the changes…');
 });
 
 test('the Turn-end link shows the counts of a Turn that changed files and opens its Turn diff, and a Turn with no changes shows nothing', () => {
@@ -175,7 +183,7 @@ test('the git diffs join the picker, the marks show Subagent edits and changes f
 
   expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Session diff', 'T3 Fix the parser · 1 file +4 −2', 'Uncommitted']);
   expect(within(screen.getByRole('region', { name: 'C:\\work\\x.ts' })).getByText('Rewind does not restore')).toBeTruthy();
-  expect(within(screen.getByRole('region', { name: 'C:\\work\\y.ts' })).getByText('changed outside this Session')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: 'C:\\work\\y.ts' })).getByText('changed outside')).toBeTruthy();
 
   const run = (name: string) => half.commands?.find((command) => command.name === name)?.run({ sessionId: 's1' });
   const current = () => document.querySelector('[data-current]')?.textContent;
@@ -211,6 +219,26 @@ test('a click on the + of a line opens a comment field: Enter adds the comment w
   fireEvent.click(screen.getByRole('button', { name: 'Comment on a.ts' }));
   fireEvent.keyDown(screen.getByRole('textbox', { name: 'Diff comment' }), { key: 'Escape' });
   expect(screen.queryByRole('textbox', { name: 'Diff comment' })).toBeNull();
+});
+
+test('a comment that you type stays when you start one at another line: it is added at its own line, and a second click on the same + puts the cursor back into the field with the text', () => {
+  const { api, half } = setup({ comments: [] });
+  showPane({ diff: 'p3' }, half);
+  const plus = (name: string) => screen.getAllByRole('button', { name })[0] as HTMLElement;
+  const field = () => screen.getByRole('textbox', { name: 'Diff comment' }) as HTMLTextAreaElement;
+  fireEvent.click(plus('Comment on line 2'));
+  fireEvent.change(field(), { target: { value: 'Name it.' } });
+  field().blur();
+  fireEvent.click(plus('Comment on line 2'));
+  expect(field().value).toBe('Name it.');
+  expect(document.activeElement).toBe(field());
+  expect(api.call).not.toHaveBeenCalled();
+
+  fireEvent.click(plus('Comment on a.ts'));
+  expect(api.call.mock.calls).toEqual([['saveComment', { sessionId: 's1', comment: expect.objectContaining({ from: 2, to: 2, text: 'Name it.' }) }]]);
+  expect(field().value).toBe('');
+  fireEvent.click(plus('Comment on line 1'));
+  expect(api.call).toHaveBeenCalledTimes(1);
 });
 
 test('a drag over the line numbers comments a range, saved comments show with an outdated mark when their lines changed, and Send sends them all as one Prompt', async () => {
@@ -357,7 +385,7 @@ test('a second Send while the first waits sends nothing, and Send is on again af
   expect(api.notice).toHaveBeenCalledWith('Folder trust was refused');
 });
 
-test('each file opens in Rider and has the Path menu, a Turn diff has "Rewind to before this turn", and the rewind preview shows the files of the restore', async () => {
+test('each file opens in Rider and has the Path menu, a Turn diff has "Rewind to before this Turn", and the rewind preview shows the files of the restore', async () => {
   const { api, half } = setup({ comments: [] });
   api.call.mockImplementation(async (...args: unknown[]) => { const action = args[0]; return (action === 'openInRider' ? { error: 'No rider64.exe found.' } : action === 'rewindPreview' ? [file('C:\\work\\back.ts')] : null) as never; });
   showPane({ diff: 'p3' }, half);
@@ -366,7 +394,7 @@ test('each file opens in Rider and has the Path menu, a Turn diff has "Rewind to
   await vi.waitFor(() => expect(api.notice).toHaveBeenCalledWith('No rider64.exe found.'));
   fireEvent.click(screen.getByRole('button', { name: 'Path menu of a.ts' }));
   expect(api.openPathMenu).toHaveBeenCalledWith('C:\\work\\a.ts', expect.objectContaining({ sessionId: 's1', line: 2 }));
-  fireEvent.click(screen.getByRole('button', { name: 'Rewind to before this turn' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Rewind to before this Turn' }));
   expect(api.openRewind).toHaveBeenCalledWith('s1', 'p3');
   expect(screen.queryByRole('button', { name: /Revert/ })).toBeNull();
   cleanup();
@@ -381,7 +409,7 @@ test('each file opens in Rider and has the Path menu, a Turn diff has "Rewind to
 
   api.guard = { on: false, reason: 'Rewind is off while the Session runs in the Terminal fallback' };
   showPane({ diff: 'p3' }, half);
-  expect(screen.getByRole('button', { name: 'Rewind to before this turn' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Rewind to before this Turn' })).toHaveProperty('disabled', true);
 });
 
 test('the pane shows a wait while the diffs, the git diff, or the rewind preview load, and "No changes" only after the load', () => {
@@ -428,4 +456,99 @@ test('a comment that you type stays when the pane closes and shows again, and it
   expect(movedLine(lines('a', 'b', 'c'), lines('new', 'a', 'b', 'c'), 1)).toBe(2);
   expect(movedLine(lines('a', 'b', 'c'), lines('b', 'x', 'y', 'b'), 1)).toBe(0);
   expect(movedLine(lines('a', 'b', 'c'), lines('a'), 2)).toBe(0);
+});
+
+test('a half-typed comment stays when the page loads again, at its line and with no focus of its own; the text of an incognito Session goes to no storage', () => {
+  const type = (text: string): void => {
+    fireEvent.click(screen.getAllByLabelText(/^Comment on line/)[2] as HTMLElement);
+    fireEvent.change(screen.getByLabelText('Diff comment'), { target: { value: text } });
+    window.dispatchEvent(new Event('pagehide'));
+    fireEvent.keyDown(screen.getByLabelText('Diff comment'), { key: 'Escape' });
+    expect(screen.queryByLabelText('Diff comment')).toBeNull();
+    cleanup();
+  };
+  showPane({ diff: 'p3' }, setup({ comments: [] }).half);
+  type('half a thought');
+  const longer = { ...diffs, turns: [{ ...diffs.turns[0], files: [file('C:\\work\\a.ts', { hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: [' keep', ' more', '-old', '+new'] }] })] }] };
+  showPane({ diff: 'p3' }, setup({ comments: [], diffs: longer }).half);
+  const field = screen.getByLabelText<HTMLTextAreaElement>('Diff comment');
+  expect(field.value).toBe('half a thought');
+  expect(document.activeElement).not.toBe(field);
+  expect(field.compareDocumentPosition(screen.getByText('new')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  fireEvent.keyDown(field, { key: 'Escape' });
+  cleanup();
+
+  showPane({ diff: 'p3' }, setup({ comments: [], diffs: { ...diffs, incognito: true } }).half);
+  type('a secret thought');
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain('secret');
+  showPane({ diff: 'p3' }, setup({ comments: [] }).half);
+  expect(screen.queryByLabelText('Diff comment')).toBeNull();
+});
+
+test('on a phone Enter goes on writing, "Add comment" saves, and Send goes back to the chat', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
+  const { api, half } = setup({ comments: [{ id: 'c1', path: 'C:\\work\\a.ts', from: null, to: null, diff: 'Session diff', diffId: 'session', quote: [], text: 'Keep it.' }] });
+  api.usePhone = () => true;
+  const onClose = vi.fn();
+  showPane({ diff: 'session' }, half, { onClose });
+  fireEvent.click(screen.getByLabelText('Comment on big.ts'));
+  const field = screen.getByRole('textbox', { name: 'Diff comment' });
+  fireEvent.change(field, { target: { value: 'Two lines' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(api.call).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+  expect(api.call).toHaveBeenCalledWith('saveComment', { sessionId: 's1', comment: expect.objectContaining({ path: 'C:\\work\\big.ts', text: 'Two lines' }) });
+  fireEvent.click(screen.getByRole('button', { name: 'Send 1 comment' }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  vi.unstubAllGlobals();
+});
+
+test('Find counts the hits in folded files, a folded file says how many changed lines it holds, and Enter opens the first one with a hit', async () => {
+  const { half } = setup({ diffs: { ...diffs, session: [file('C:\\work\\src\\a.ts'), file('C:\\work\\src\\big.ts', { added: 400, removed: 200, hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ['-far', '+Far and FAR away', '\\ No far newline'] }] })] } });
+  showPane({ diff: 'session' }, half);
+  expect(within(screen.getByRole('list', { name: 'Files' })).getAllByRole('button').map((button) => button.textContent)).toEqual(['a.tssrc+1 −1', 'big.tssrc+400 −200']);
+  const big = within(screen.getByLabelText('C:\\work\\src\\big.ts'));
+  expect(big.getByRole('button', { name: 'Show 600 changed lines' })).toBeTruthy();
+
+  await half.commands?.find((command) => command.name === 'find')?.run({ sessionId: 's1' });
+  const box = await screen.findByRole('textbox', { name: 'Find in the diff' });
+  fireEvent.change(box, { target: { value: 'far' } });
+  expect(box.nextElementSibling?.textContent).toBe('2 in folded files');
+  expect(big.getByRole('button', { name: 'Show 600 changed lines · 2 hits' })).toBeTruthy();
+  fireEvent.keyDown(box, { key: 'Enter' });
+  expect(box.nextElementSibling?.textContent).toBe('2');
+  fireEvent.keyDown(box, { key: 'Enter' });
+  expect(box.nextElementSibling?.textContent).toBe('1 of 2');
+  fireEvent.change(box, { target: { value: 'nowhere' } });
+  expect(box.nextElementSibling?.textContent).toBe('No hits');
+});
+
+test('Find counts and reaches each hit of a long file, also where the view did not draw the lines yet', async () => {
+  const lines = Array.from({ length: 2_000 }, (_, at) => `${at % 400 === 0 ? '+' : ' '}${at === 5 || at === 900 || at === 1_990 ? 'needle' : 'hay'} ${at}`);
+  const { half } = setup({ diffs: { ...diffs, session: [file('C:\\work\\long.ts', { hunks: [{ oldStart: 1, oldLines: 1_995, newStart: 1, newLines: 2_000, lines }] })] } });
+  showPane({ diff: 'session' }, half);
+  const run = (name: string) => half.commands?.find((command) => command.name === name)?.run({ sessionId: 's1' });
+  await run('find');
+  const box = await screen.findByRole('textbox', { name: 'Find in the diff' });
+  expect(document.querySelectorAll('[data-row]').length).toBeLessThan(500);
+  fireEvent.change(box, { target: { value: 'needle' } });
+  expect(box.nextElementSibling?.textContent).toBe('3');
+  for (const count of ['1 of 3', '2 of 3', '3 of 3', '1 of 3']) {
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(box.nextElementSibling?.textContent).toBe(count);
+  }
+  expect(document.querySelectorAll('[data-change]')).toHaveLength(5);
+});
+
+test('a pick in the file list opens a folded file, and a folder shows from the folder of the Session', () => {
+  showPane({ diff: 'session' }, setup().half);
+  const head = () => within(screen.getByLabelText('C:\\work\\big.ts')).getAllByRole('button')[0];
+  expect(head()?.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(within(screen.getByRole('list', { name: 'Files' })).getByRole('button', { name: /^big\.ts/ }));
+  expect(head()?.getAttribute('aria-expanded')).toBe('true');
+
+  expect(folderIn('C:\\work\\demo\\src\\a.ts', 'c:/work/demo')).toBe('src');
+  expect(folderIn('C:\\work\\demo\\a.ts', 'C:\\work\\demo\\')).toBe('');
+  expect(folderIn('C:\\work\\demo-two\\a.ts', 'C:\\work\\demo')).toBe('C:\\work\\demo-two');
+  expect(folderIn('C:\\work\\a.ts', null)).toBe('C:\\work');
 });

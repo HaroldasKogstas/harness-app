@@ -20,7 +20,7 @@ const switches: Array<[Name, string]> = [
   ['imageDiffHighlightPixels', 'Start an image diff in the Difference mode'],
   ['activityDetail', 'Open the rows of the Activity log'],
   ['commitSpellCheck', 'Spell check in the commit box'],
-  ['stashStageNewFiles', 'Save stash takes the untracked files'],
+  ['stashStageNewFiles', 'Put the untracked files into a stash too'],
   ['applyStashDelete', 'Delete the stash after the apply'],
 
   ['autoFetch', 'Fetch the Repo that shows every 10 minutes'],
@@ -48,7 +48,7 @@ const numbers: Array<[Name, string]> = [
   ['maxCommits', 'Most commits in the commit list'],
   ['diffFontSize', 'Font size of code (px)'],
   ['diffTabWidth', 'Tab width in a diff (columns)'],
-  ['statusRefreshSeconds', 'Status read of the other Repo tabs (seconds)'],
+  ['statusRefreshSeconds', 'Refresh the other Repo tabs every (seconds)'],
   ['commitSubjectSoft', 'Subject length for the warning color'],
   ['commitSubjectHard', 'Subject length for the error color'],
   ['commitPageGuide', 'Column of the guide line in the description'],
@@ -120,13 +120,33 @@ export const settingNames = [
   ...numbers.map(([, label]) => label),
 ];
 
+export const settingWords: Readonly<Record<string, string>> = {
+  'Fetch the Repo that shows every 10 minutes': 'automatic auto',
+  ...Object.fromEntries(toolLists.map(([, label]) => [label, 'vs code rider beyond compare'])),
+  ...Object.fromEntries(places.map(([, label]) => [label, 'side by side split unified'])),
+};
+
+export const deskNames: readonly string[] = [
+  'Commit list layout',
+  'File list mode',
+  'File list mode of Local Changes',
+  'Open the rows of the Activity log',
+  ...places.map(([, label]) => label),
+  'Wrap lines',
+  'Font size of code (px)',
+  'Tab width in a diff (columns)',
+  'Layout of the conflict resolver',
+  'Folders of the Repository manager',
+  ...toolLists.map(([, label]) => label),
+];
+
 const defaultOf = <N extends Name>(name: N): Value<N> => schemas[name].parse(undefined) as Value<N>;
 
 const same = (one: unknown, two: unknown): boolean => JSON.stringify(one) === JSON.stringify(two);
 
-function Row({ api, name, label, note, children }: { api: GitUi; name: Name; label: string; note?: ReactNode; children: ReactNode }) {
+function Row({ api, name, label, note, below, children }: { api: GitUi; name: Name; label: string; note?: ReactNode; below?: ReactNode; children?: ReactNode }) {
   return (
-    <api.SettingRow name={label} changed={!same(api.useSetting(name), defaultOf(name))} onReset={() => api.setSetting(name, undefined)} note={note}>
+    <api.SettingRow name={label} desk={deskNames.includes(label)} changed={!same(api.useSetting(name), defaultOf(name))} onReset={() => api.setSetting(name, undefined)} note={note} below={below}>
       {children}
     </api.SettingRow>
   );
@@ -157,11 +177,16 @@ function NumberRow({ api, name }: { api: GitUi; name: Name }) {
   const parsed = schemas[name].safeParse(shown.trim() === '' ? undefined : Number(shown));
   return (
     <Row api={api} name={name} label={label}>
+      {!parsed.success && (
+        <span role="alert" className="text-sm text-red">
+          {limitText(name)}
+        </span>
+      )}
       <input
         type="number"
         aria-label={label}
         aria-invalid={!parsed.success}
-        className="field h-7 w-32"
+        className="field h-7 w-20 px-2 text-right [&::-webkit-inner-spin-button]:appearance-none"
         value={shown}
         onBlur={() => setText(null)}
         onChange={(event) => {
@@ -170,11 +195,6 @@ function NumberRow({ api, name }: { api: GitUi; name: Name }) {
           if (event.target.value.trim() !== '' && next.success) change(api, name, next.data as Value<typeof name>);
         }}
       />
-      {!parsed.success && (
-        <span role="alert" className="text-red">
-          {limitText(name)}
-        </span>
-      )}
     </Row>
   );
 }
@@ -186,7 +206,7 @@ function limitText(name: Name): string {
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div role="group" aria-label={title} data-part="" className="flex flex-col gap-1 pb-3">
+    <div role="group" aria-label={title} data-part="" className="flex flex-col pb-3">
       <h3 className="py-1 pl-3.5 text-muted">{title}</h3>
       {children}
     </div>
@@ -221,49 +241,54 @@ function ToolsRow({ api, name, label }: { api: GitUi; name: 'externalDiffTools' 
   const ready = draft.name.trim() !== '' && draft.program.trim() !== '';
   const merge = name === 'externalMergeTools';
   return (
-    <Row api={api} name={name} label={label}>
-      <div className="flex w-[52rem] flex-col gap-1">
-      {tools.map((tool, index) => (
-        <div key={`${tool.name}-${index}`} className="flex items-center gap-2 font-mono text-[12px]">
-          <span className="w-32 truncate">{tool.name}</span>
-          <span className="min-w-0 flex-1 truncate text-muted" title={`${tool.program} ${tool.args}`}>
-            {tool.program} {tool.args}
-          </span>
-          <button type="button" className="btn btn-secondary h-6" onClick={() => change(api, name, tools.filter((_, at) => at !== index))}>
-            Remove
-          </button>
-        </div>
-      ))}
-      <div className="flex flex-wrap items-center gap-2">
-        <api.Select
-          label={`${label}: preset`}
-          value={preset}
-          options={[...toolPresets.map((item) => ({ value: item.id, label: item.name })), { value: custom, label: 'Custom' }]}
-          onChange={(id) => {
-            setPreset(id);
-            const found = toolPresets.find((item) => item.id === id);
-            setDraft(found === undefined ? { name: '', program: '', args: '' } : { name: found.name, program: found.program, args: merge ? found.merge : found.diff });
-          }}
-          className="w-40 flex-none"
-        />
-        <input aria-label={`${label}: name`} placeholder="Name" className="field h-7 w-32" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-        <input aria-label={`${label}: program`} placeholder="Program, or rider" className="field h-7 min-w-40 flex-1" value={draft.program} onChange={(event) => setDraft({ ...draft, program: event.target.value })} />
-        <input aria-label={`${label}: arguments`} placeholder="${local} ${remote} ${base} ${merged}" className="field h-7 min-w-40 flex-1 font-mono" value={draft.args} onChange={(event) => setDraft({ ...draft, args: event.target.value })} />
-        <button
-          type="button"
-          className="btn btn-secondary h-7"
-          disabled={!ready}
-          onClick={() => {
-            change(api, name, [...tools, { name: draft.name.trim(), program: draft.program.trim(), args: draft.args.trim() }]);
-            setDraft({ name: '', program: '', args: '' });
-            setPreset(custom);
-          }}
-        >
-          Add
-        </button>
-      </div>
-      </div>
-    </Row>
+    <Row
+      api={api}
+      name={name}
+      label={label}
+      below={
+        <>
+          {tools.map((tool, index) => (
+            <div key={`${tool.name}-${index}`} className="flex items-center gap-2">
+              <span className="w-32 truncate">{tool.name}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-sm text-muted" title={`${tool.program} ${tool.args}`}>
+                {tool.program} {tool.args}
+              </span>
+              <button type="button" className="btn btn-secondary h-7" onClick={() => change(api, name, tools.filter((_, at) => at !== index))}>
+                Remove
+              </button>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <api.Select
+              label={`${label}: preset`}
+              value={preset}
+              options={[...toolPresets.map((item) => ({ value: item.id, label: item.name })), { value: custom, label: 'Custom' }]}
+              onChange={(id) => {
+                setPreset(id);
+                const found = toolPresets.find((item) => item.id === id);
+                setDraft(found === undefined ? { name: '', program: '', args: '' } : { name: found.name, program: found.program, args: merge ? found.merge : found.diff });
+              }}
+              className="w-40 flex-none"
+            />
+            <input aria-label={`${label}: name`} placeholder="Name" className="field h-7 w-32" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+            <input aria-label={`${label}: program`} placeholder="Program, or rider" className="field h-7 min-w-40 flex-1" value={draft.program} onChange={(event) => setDraft({ ...draft, program: event.target.value })} />
+            <input aria-label={`${label}: arguments`} placeholder={merge ? '${local} ${remote} ${base} ${merged}' : '${local} ${remote}'} className="field h-7 min-w-40 flex-1 font-mono" value={draft.args} onChange={(event) => setDraft({ ...draft, args: event.target.value })} />
+            <button
+              type="button"
+              className="btn btn-secondary h-7"
+              disabled={!ready}
+              onClick={() => {
+                change(api, name, [...tools, { name: draft.name.trim(), program: draft.program.trim(), args: draft.args.trim() }]);
+                setDraft({ name: '', program: '', args: '' });
+                setPreset(custom);
+              }}
+            >
+              Add
+            </button>
+          </div>
+        </>
+      }
+    />
   );
 }
 
@@ -271,31 +296,35 @@ function FoldersRow({ api }: { api: GitUi }) {
   const folders = api.useSetting('repoSourceFolders');
   const label = 'Folders of the Repository manager';
   return (
-    <Row api={api} name="repoSourceFolders" label={label} note="The Repository manager looks for Repos in these folders.">
-      <div className="flex w-[40rem] flex-col gap-1">
-      {folders === null && <span className="text-muted">Your home folder</span>}
-      {(folders ?? []).map((folder) => (
-        <div key={folder} className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{folder}</span>
-          <button type="button" className="btn btn-secondary h-6" onClick={() => change(api, 'repoSourceFolders', (folders ?? []).filter((item) => item !== folder))}>
-            Remove
-          </button>
-        </div>
-      ))}
-      <div>
-        <button
-          type="button"
-          className="btn btn-secondary h-7"
-          onClick={() => {
-            void api.pickFolder().then((folder) => {
-              if (folder !== null && !(folders ?? []).includes(folder)) change(api, 'repoSourceFolders', [...(folders ?? []), folder]);
-            });
-          }}
-        >
-          Add a folder…
-        </button>
-      </div>
-      </div>
+    <Row
+      api={api}
+      name="repoSourceFolders"
+      label={label}
+      note={folders === null ? 'The Repository manager looks for Repos in your home folder.' : folders.length === 0 ? 'The Repository manager looks in no folder.' : 'The Repository manager looks for Repos in these folders.'}
+      {...(folders === null || folders.length === 0
+        ? {}
+        : {
+            below: folders.map((folder) => (
+              <div key={folder} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-sm">{folder}</span>
+                <button type="button" className="btn btn-secondary h-7" onClick={() => change(api, 'repoSourceFolders', folders.filter((item) => item !== folder))}>
+                  Remove
+                </button>
+              </div>
+            )),
+          })}
+    >
+      <button
+        type="button"
+        className="btn btn-secondary h-7"
+        onClick={() => {
+          void api.pickFolder().then((folder) => {
+            if (folder !== null && !(folders ?? []).includes(folder)) change(api, 'repoSourceFolders', [...(folders ?? []), folder]);
+          });
+        }}
+      >
+        Add a folder…
+      </button>
     </Row>
   );
 }
@@ -335,7 +364,7 @@ export function GitSettings({ api }: { api: GitUi }) {
       <Part title="Diffs">
         <PickRow api={api} name="diffContext" label="Context lines" options={([1, 3, 6, 12, 25] as const).map((value) => ({ value, label: String(value) }))} />
         {places.map(([place, label]) => (
-          <api.SettingRow key={place} name={label} changed={diffLayout[place] !== layoutDefault[place]} onReset={() => putBack('diffLayout', { ...diffLayout, [place]: layoutDefault[place] })}>
+          <api.SettingRow key={place} name={label} desk changed={diffLayout[place] !== layoutDefault[place]} onReset={() => putBack('diffLayout', { ...diffLayout, [place]: layoutDefault[place] })}>
             <api.Select label={label} value={diffLayout[place]} options={layouts} onChange={(value) => change(api, 'diffLayout', { ...diffLayout, [place]: value })} />
           </api.SettingRow>
         ))}

@@ -1,5 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import type { ChatFile } from '@harness/protocol/chat';
+import { usePhone } from '../compact/mode.ts';
+import { Icon } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
 import { showsKind } from '../remote/access.ts';
 import { ChatContext } from './context.ts';
@@ -72,7 +74,7 @@ function Preview({ sessionId, file, height, part }: { sessionId: string; file: C
       className="flex w-fit max-w-full"
     >
       {broken === src ? (
-        <span data-testid="image-broken" className="flex h-16 w-64 max-w-full items-center justify-center rounded-[3px] border border-line2 bg-field font-mono text-[11px] text-faint">
+        <span data-testid="image-broken" style={boxOf(file, height, natural)} className="flex max-w-full items-center justify-center overflow-hidden rounded-[3px] border border-line2 bg-field font-mono text-xs text-faint">
           {file.name}
         </span>
       ) : (
@@ -101,36 +103,68 @@ export function TurnFiles({ files }: { files: readonly ChatFile[] }) {
       actions?.resize('smaller');
     },
   });
+  const phone = usePhone();
   const height = actions?.previewHeight ?? 400;
   const box = useRef<HTMLDivElement>(null);
   useHeldPicture(box, height);
   if (sessionId === undefined || files.length === 0) return null;
   return (
     <div ref={box} data-testid="turn-files" className="flex flex-col gap-3">
-      {files.map((file) =>
-        file.image && file.exists ? (
-          <figure key={file.path} data-testid="image-preview" className="flex flex-col gap-1.5">
-            {file.caption !== null && <figcaption className="text-[13px] text-muted">{file.caption}</figcaption>}
-            <Preview sessionId={sessionId} file={file} height={height} part={part} />
-            <span className="font-mono text-[11px] text-faint">{file.name}</span>
-          </figure>
-        ) : (
-          <div key={file.path} data-testid="turn-file-card" className={`flex items-center gap-2.5 rounded-[3px] border border-line2 bg-field p-2 text-[12.5px] ${file.exists ? '' : 'opacity-50'}`}>
-            <b className="min-w-0 flex-1 truncate font-semibold text-text">{file.name}</b>
-            <span className="font-mono text-[11px] text-faint">{file.exists ? sizeText(file.size) : 'Not found'}</span>
-            {file.exists && showsKind('path-action') && (
-              <>
-                <button type="button" onClick={() => actions?.open(file.path)} className="btn btn-secondary">
-                  Open
+      {files.map((file, index) => (
+        <figure key={file.path} data-testid={file.image && file.exists ? 'image-preview' : undefined} className="flex flex-col gap-1.5">
+          {file.caption !== null && file.caption !== files[index - 1]?.caption && <figcaption className="text-base text-muted">{file.caption}</figcaption>}
+          {file.image && file.exists ? (
+            <>
+              <Preview sessionId={sessionId} file={file} height={height} part={part} />
+              <span className="font-mono text-xs text-faint">{file.name}</span>
+            </>
+          ) : phone ? (
+            <button type="button" data-testid="turn-file-card" disabled={!file.exists} onClick={() => actions?.open(file.path)} className="turn-file-row">
+              <Icon name="file" className="size-4 flex-none text-faint" />
+              <b className="min-w-0 flex-1 truncate font-semibold text-text">{file.name}</b>
+              <span className="flex-none text-sm text-faint">{file.exists ? sizeText(file.size) : 'Not found'}</span>
+            </button>
+          ) : (
+            <div
+              data-testid="turn-file-card"
+              onContextMenu={(event) => {
+                if (!file.exists || actions === undefined) return;
+                event.preventDefault();
+                event.stopPropagation();
+                actions.menu(file.path, { x: event.clientX, y: event.clientY }, { image: false, preview: false });
+              }}
+              className={`flex h-10 items-center gap-2 rounded-[3px] border border-line bg-field pr-1.5 pl-3 text-base ${file.exists ? '' : 'opacity-50'}`}
+            >
+              <Icon name="file" className="size-3.5 flex-none text-faint" />
+              {file.exists && !showsKind('path-action') ? (
+                <button type="button" title={file.path} onClick={() => actions?.open(file.path)} className="min-w-0 truncate font-medium text-text hover:text-acc2">
+                  {file.name}
                 </button>
-                <button type="button" onClick={() => actions?.show(file.path)} className="btn btn-secondary">
-                  Show in Explorer
+              ) : (
+                <span title={file.path} className="min-w-0 truncate font-medium text-text">
+                  {file.name}
+                </span>
+              )}
+              <span className="mr-auto flex-none font-mono text-xs text-faint">{file.exists ? sizeText(file.size) : 'Not found'}</span>
+              {file.exists && showsKind('path-action') && (
+                <>
+                  <button type="button" onClick={() => actions?.open(file.path)} className="btn btn-secondary h-7 flex-none px-2.5">
+                    Open
+                  </button>
+                  <button type="button" onClick={() => actions?.show(file.path)} className="btn btn-secondary h-7 flex-none px-2.5">
+                    Show in Explorer
+                  </button>
+                </>
+              )}
+              {file.exists && !showsKind('path-action') && (
+                <button type="button" onClick={() => actions?.save?.(file.path)} className="btn btn-secondary h-7 flex-none px-2.5">
+                  Save
                 </button>
-              </>
-            )}
-          </div>
-        ),
-      )}
+              )}
+            </div>
+          )}
+        </figure>
+      ))}
     </div>
   );
 }

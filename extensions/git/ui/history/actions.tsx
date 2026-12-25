@@ -20,7 +20,7 @@ export function lineHistoryMenu(region: RegionProps, path: string, rev: string |
   if (line == null) return [];
   const host = document.elementFromPoint(at.x, at.y)?.closest('[data-diff-host]') ?? null;
   const lines = selectedLines(host, line);
-  return [[{ id: 'history-lines', label: lines[0] === lines[1] ? 'History of this line' : `History of the selected lines (${lines[0]}–${lines[1]})`, run: () => openLineHistory(region, path, lines, rev) }]];
+  return [[{ id: 'history-lines', label: lines[0] === lines[1] ? 'History of This Line' : `History of the Selected Lines (${lines[0]}–${lines[1]})`, run: () => openLineHistory(region, path, lines, rev) }]];
 }
 
 const mostItems = 200;

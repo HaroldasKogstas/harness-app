@@ -89,10 +89,10 @@ export const closeAfter = (req: http.IncomingMessage, res: http.ServerResponse):
   else res.once('finish', () => req.destroy());
 };
 
-export const refuseUpgrade = (socket: Duplex, status: 400 | 401 | 403 | 404 | 429): void => {
+export const refuseUpgrade = (socket: Duplex, status: 400 | 401 | 403 | 404 | 429, headers: Record<string, string> = {}): void => {
   const text = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 429: 'Too Many Requests' }[status];
   socket.on('error', () => {});
-  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\n\r\n`);
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\n${Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`);
 };
 
 export type ListenerAddress = { hosts: string[]; origins: string[]; owner: string | null };
@@ -160,8 +160,9 @@ export async function startDeviceListener(options: { port: number; routes: Devic
     pairTimes.push(at);
     return true;
   };
-  const refuse = (req: http.IncomingMessage, res: http.ServerResponse, status: number, reason: string) => {
+  const refuse = (req: http.IncomingMessage, res: http.ServerResponse, status: number, reason: string, headers: Record<string, string> = {}) => {
     log('device-refused', { path: pathnameOf(req.url) ?? '?', status, reason });
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
     sendJson(res, status, { error: reason });
   };
 
@@ -182,7 +183,7 @@ export async function startDeviceListener(options: { port: number; routes: Devic
     if (route.proof === 'stream') {
       const verified = options.signer.verifyStream(req);
       if (!verified.ok) {
-        refuse(req, res, verified.status, verified.reason);
+        refuse(req, res, verified.status, verified.reason, verified.headers);
         return closeAfter(req, res);
       }
       streams();
@@ -197,7 +198,7 @@ export async function startDeviceListener(options: { port: number; routes: Devic
     let device: Device | null = null;
     if (route.proof === 'signed') {
       const verified = options.signer.verifySigned(req, body);
-      if (!verified.ok) return refuse(req, res, verified.status, verified.reason);
+      if (!verified.ok) return refuse(req, res, verified.status, verified.reason, verified.headers);
       device = verified.device;
     }
     await route.handle(req, res, { device, body });
@@ -236,7 +237,7 @@ export async function startDeviceListener(options: { port: number; routes: Devic
     const verified = options.signer.verifySigned(req);
     if (!verified.ok) {
       log('device-refused', { path: pathname, status: verified.status, reason: verified.reason });
-      return refuseUpgrade(socket, verified.status);
+      return refuseUpgrade(socket, verified.status, verified.headers);
     }
     route.upgrade(req, socket, head, { device: verified.device });
   });

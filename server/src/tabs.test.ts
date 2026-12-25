@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { mainWindow, terminalPageOf, type TabsState, type WindowPreset } from '@harness/protocol/tabs';
+import { newSessionStateOf } from '@harness/protocol/launch';
+import { mainWindow, remoteTabOf, terminalPageOf, type TabsState, type WindowPreset } from '@harness/protocol/tabs';
 import { migrations } from './migrations.ts';
 import { openSideStore, type SideStore } from './side-store.ts';
 import { groupsOf, layoutOf } from '@harness/protocol/tab-groups';
@@ -275,6 +276,28 @@ test('Session takes a Tab with no Session back to its New Session form with its 
   expect([tabs.state().tabs.length, pageOf(tabs.state())]).toEqual([3, undefined]);
 });
 
+test('a Session of another PC counts as a Session: Session leaves it there, goes back to it from a page, and Back to one that is open in another Tab shows that Tab', () => {
+  const tabs = openTabs(store.db, clock);
+  const remote = { device: '6f1c2a90-3b4d-4e5f-8a7b-1c2d3e4f5a6b', view: 'session', sessionId: 'c3d4e5f6-0000-4000-8000-000000000001' } as const;
+  const shown = (): string | null | undefined => remoteTabOf(tabs.state().tabs.find((tab) => tab.id === tabs.state().active)?.page)?.sessionId;
+  tabs.openSession('session-a');
+  tabs.openRemote(remote, undefined, false);
+  tabs.toSession();
+  expect(shown()).toBe(remote.sessionId);
+  tabs.openPage({ id: 'git.main' });
+  tabs.toSession();
+  expect([tabs.state().tabs.length, shown()]).toEqual([1, remote.sessionId]);
+  tabs.forward();
+  expect(pageOf(tabs.state())).toBe('git.main');
+  tabs.openSession('session-b');
+  tabs.openRemote(remote, undefined, true);
+  const other = tabs.state().active;
+  tabs.activate(tabs.state().tabs[0]?.id ?? '');
+  tabs.back();
+  tabs.back();
+  expect([tabs.state().tabs.length, tabs.state().active, shown()]).toEqual([2, other, remote.sessionId]);
+});
+
 test('a switch to another Session is a step, a new step clears Forward, and Back does nothing with no history', () => {
   const tabs = openTabs(store.db, clock);
   tabs.back();
@@ -370,6 +393,18 @@ test('a locked Tab that already shows the page keeps it in place', () => {
   tabs.lock(tabs.state().active, true);
   tabs.openPage({ id: 'settings', state: { section: 'keys' } });
   expect(tabs.state().tabs.map((tab) => tab.page)).toEqual([{ id: 'settings', state: { section: 'keys' } }]);
+});
+
+test('a page that opens again with no state while it shows keeps its state, and one Back leaves it', () => {
+  const tabs = openTabs(store.db, clock);
+  tabs.openSession('session-a');
+  const tab = tabs.state().active;
+  tabs.openPage({ id: 'search.main' });
+  tabs.setPageState(tab, { main: 'alpha' });
+  tabs.openPage({ id: 'search.main' });
+  expect(tabs.state().tabs.map((item) => item.page)).toEqual([{ id: 'search.main', state: { main: 'alpha' } }]);
+  tabs.back();
+  expect(tabs.state().tabs.map((item) => [item.sessionId, item.page])).toEqual([['session-a', null]]);
 });
 
 test('Back and Forward do nothing while the Tab is locked', () => {
@@ -636,7 +671,7 @@ test('the window of a sent form goes after an hour, and a form with no Session s
   const tabs = openTabs(store.db, () => time);
   const sent = 'remote:travel-laptop:p-new-session-a1b2c3d4e5';
   const open = 'remote:travel-laptop:p-new-session-f6a7b8c9d0';
-  for (const window of [sent, open]) tabs.touch(window);
+  for (const window of [sent, open]) tabs.touch(window)();
   tabs.window(sent).openSession('session-a');
   const windows = (): boolean[] => [sent, open].map((window) => tabs.window(window).state().tabs.length > 0);
   time += 30 * 60 * 1000;
@@ -645,6 +680,29 @@ test('the window of a sent form goes after an hour, and a form with no Session s
   time += 60 * 60 * 1000;
   tabs.touch('remote:travel-laptop:s-session-a');
   expect(windows()).toEqual([false, true]);
+});
+
+test('the window of a frame stays while a client uses it, also after hours, and goes an hour after its last client left', () => {
+  let time = 1000;
+  const tabs = openTabs(store.db, () => time);
+  const frame = 'remote:travel-laptop:f-a1b2c3d4e5f6';
+  const other = 'remote:travel-laptop:p-git.main';
+  const [first, second] = [tabs.touch(frame), tabs.touch(frame)];
+  tabs.window(frame).openSession('session-a');
+  const kept = (): boolean => {
+    tabs.touch(other);
+    return tabs.window(frame).state().tabs.length > 0;
+  };
+  time += 5 * 60 * 60 * 1000;
+  expect(kept()).toBe(true);
+  first();
+  time += 5 * 60 * 60 * 1000;
+  expect(kept()).toBe(true);
+  second();
+  time += 50 * 60 * 1000;
+  expect(kept()).toBe(true);
+  time += 11 * 60 * 1000;
+  expect(kept()).toBe(false);
 });
 
 test('a remote window stays through a restart and goes after 30 days with no client', () => {
@@ -708,6 +766,17 @@ test('a pick of another PC turns the New Session Tab into its remote page in pla
   expect(tabs.state().tabs.find((tab) => tab.id === id)?.page).toEqual(form);
   tabs.back(moved ?? '');
   expect(tabs.state().tabs.find((tab) => tab.id === moved)?.page).toEqual(form);
+});
+
+test('a New Session page of another PC that an older build saved comes back as a form of this PC that runs there, and a Terminal there stays a remote Tab', () => {
+  const tabs = openTabs(store.db, clock);
+  const device = '6f1c2a90-3b4d-4e5f-8a7b-1c2d3e4f5a6b';
+  const page = { device, view: 'page' as const, page: 'new-session', folder: 'D:\\code\\demo' };
+  tabs.openRemote({ ...page, place: 'D:\\code\\demo-fix', form: 'a1b2c3d4e5' });
+  tabs.openRemote({ ...page, terminal: 'f6e5d4c3b2' });
+  const saved = openTabs(store.db, clock).state().tabs.map((tab) => tab.page);
+  expect(newSessionStateOf(saved[1]?.state).away).toEqual({ device, folder: 'D:\\code\\demo', worktreeFolder: 'D:\\code\\demo-fix', extraFolders: [] });
+  expect(saved.map((item) => item?.id ?? null)).toEqual([null, 'new-session', 'remote']);
 });
 
 test('the form of a Tab stays the same through a change of its state and under a page that covers it, and another form, a Session, a remote page, a Terminal, and a closed Tab are not that form', () => {

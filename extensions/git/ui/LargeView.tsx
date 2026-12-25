@@ -83,15 +83,15 @@ export function LargeView(region: RegionProps) {
         }
       }}
       style={place}
-      className="fixed z-40 flex min-h-0 flex-col bg-raised outline-none"
+      className="fixed z-40 flex min-h-0 flex-col bg-raised outline-none [--diff-ground:var(--raised)]"
     >
       <div className="flex h-9 flex-none items-center gap-3 border-b border-line px-3">
         {large !== null ? (
           <DiffTitle path={large.file.path} note={large.spec.kind === 'worktree' ? 'Unstaged' : large.spec.kind === 'index' ? 'Staged' : undefined} />
         ) : (
           <>
-            <span className="text-[12.5px] font-semibold text-text">Large view</span>
-            <span className="font-mono text-[12px] text-muted">{title}</span>
+            <span className="text-base font-semibold text-text">Large view</span>
+            <span className="font-mono text-sm text-muted">{title}</span>
           </>
         )}
         <span className="flex-1" />

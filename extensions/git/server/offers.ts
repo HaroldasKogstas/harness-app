@@ -44,7 +44,14 @@ export function createOffers(git: GitServer): OffersPart {
           ];
         }),
     );
-    return groups.flat();
+    const own = new Set(groups.flatMap(([project]) => (project === undefined ? [] : [keyOf(project.path)])));
+    const shown = new Set<string>();
+    return groups.flat().filter((row) => {
+      const key = keyOf(row.path);
+      if (shown.has(key) || (row.source === 'worktree' && own.has(key))) return false;
+      shown.add(key);
+      return true;
+    });
   }
 
   async function forkRows(): Promise<OfferRow[]> {

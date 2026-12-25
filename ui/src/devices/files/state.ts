@@ -16,7 +16,7 @@ export type PhoneFilesLink = {
   end(transfer: string): void;
 };
 
-const lost: PhoneFilesAnswer = { ok: false, fault: 'failed', error: 'The engine server started again. Try again.' };
+const lost: PhoneFilesAnswer = { ok: false, fault: 'failed', error: 'The Harness restarted. Try again.' };
 
 export function usePhoneFiles(post: (message: PhoneFilesClientMessage) => void): PhoneFilesLink {
   const [transfers, setTransfers] = useState<readonly PhoneTransfer[]>([]);

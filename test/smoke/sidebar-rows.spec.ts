@@ -63,18 +63,17 @@ test('at each Sidebar width and zoom, a row with a long name and a long worktree
       expect(facts.inside, `row inside the Sidebar at ${at}`).toBe(true);
       if (facts.nameCut) expect(facts.shown, `Flairs next to a cut name at ${at}`).toEqual([]);
 
-      const buttons = await page.getByTestId('page-buttons').evaluate((element) => {
-        const right = element.getBoundingClientRect().right;
-        return [...element.querySelectorAll<HTMLElement>('button')].map((button) => {
-          const count = button.querySelector<HTMLElement>('.count');
-          return {
-            label: button.getAttribute('aria-label') ?? button.textContent ?? '',
-            fits: button.scrollWidth <= button.clientWidth + 1 && button.getBoundingClientRect().right <= right + 1,
-            countWhole: count === null || (count.getBoundingClientRect().right <= button.getBoundingClientRect().right && count.scrollWidth <= count.clientWidth + 1),
+      const cutButtons = () =>
+        page.getByTestId('page-buttons').evaluate((element) => {
+          const right = element.getBoundingClientRect().right;
+          const whole = (button: HTMLElement): boolean => {
+            const box = button.getBoundingClientRect();
+            const count = button.querySelector<HTMLElement>('.count');
+            return box.width / (button.currentCSSZoom ?? 1) >= 23 && box.right <= right + 1 && (count === null || (count.getBoundingClientRect().right <= box.right + 1 && count.scrollWidth <= count.clientWidth + 1));
           };
+          return [...element.querySelectorAll<HTMLElement>('button')].filter((button) => !whole(button)).map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
         });
-      });
-      for (const button of buttons) expect(button, `page button ${button.label} at ${at}`).toMatchObject({ fits: true, countWhole: true });
+      await expect.poll(cutButtons, { message: `page buttons at ${at}` }).toEqual([]);
 
       if (width === 320) {
         await page.getByRole('button', { name: 'View menu' }).click();

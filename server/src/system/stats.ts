@@ -34,14 +34,22 @@ export function createSystemStats(options: SystemStatsOptions): SystemStats & { 
     restart = undefined;
     if (child !== null || gaveUp || listeners.size === 0) return;
     if (options.helper === null) {
-      error = 'The system sampler is not in this build.';
+      error = 'This version cannot read the numbers of the PC.';
       notify();
       return;
     }
     let stderr = '';
     let done = false;
     let warm = false;
-    const own = start(options.helper.command, [...options.helper.args, '--interval', String(sampleMs)], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    let own: ChildProcess;
+    try {
+      own = start(options.helper.command, [...options.helper.args, '--interval', String(sampleMs)], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    } catch (failure) {
+      gaveUp = true;
+      error = `Windows did not start the program that reads these numbers: ${failure instanceof Error ? failure.message : String(failure)}`;
+      notify();
+      return;
+    }
     child = own;
     own.stdin?.on('error', () => {});
     own.stderr?.setEncoding('utf8').on('data', (text: string) => (stderr = (stderr + text).slice(-2000)));
@@ -69,7 +77,7 @@ export function createSystemStats(options: SystemStatsOptions): SystemStats & { 
       ends = [...ends.filter((time) => time > at - restartWindowMs), at];
       if (ends.length >= restartLimit) {
         gaveUp = true;
-        error = `The system sampler stopped ${ends.length} times in 10 minutes. Last: ${reason}${stderr.trim() === '' ? '' : ` ${stderr.trim()}`}`;
+        error = `The program that reads these numbers stopped ${ends.length} times in 10 minutes. Last: ${reason}${stderr.trim() === '' ? '' : ` ${stderr.trim()}`}`;
         notify();
         return;
       }

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { GitRead, z } from '@harness/extension-api';
 import type { GitServer } from '../server.ts';
 import type { GitPart, Refs } from '../shared.ts';
@@ -103,17 +105,16 @@ export function parseSubmodules(output: string): Content['submodules'] {
   return rows;
 }
 
-export async function readRefs(read: (request: GitRead) => Promise<{ ok: boolean; stdout?: string }>, folder: string): Promise<Content | null> {
+export async function readRefs(read: (request: GitRead) => Promise<{ ok: boolean; stdout?: string }>, folder: string): Promise<Omit<Content, 'submodules'> | null> {
   const ask = async (key: string, args: string[]): Promise<string | null> => {
     const result = await read({ folder, args, kind: 'refs', key, wait: 'background' });
     return result.ok ? (result.stdout ?? '') : null;
   };
-  const [refs, remotes, stashes, worktrees, submodules] = await Promise.all([
+  const [refs, remotes, stashes, worktrees] = await Promise.all([
     ask('refs', ['for-each-ref', `--format=${refsFormat}`, 'refs/heads', 'refs/remotes', 'refs/tags']),
     ask('remotes', ['remote', '-v']),
     ask('stashes', ['stash', 'list', `--format=${stashFormat}`]),
     ask('worktrees', ['worktree', 'list', '--porcelain', '-z']),
-    ask('submodules', ['submodule', 'status']),
   ]);
   if (refs === null) return null;
   const urls = parseRemoteUrls(remotes ?? '');
@@ -122,31 +123,52 @@ export async function readRefs(read: (request: GitRead) => Promise<{ ok: boolean
     ...parsed,
     remotes: parsed.remotes.map((remote) => ({ ...remote, url: urls.get(remote.name) ?? '' })),
     stashes: parseStashes(stashes ?? ''),
-    submodules: parseSubmodules(submodules ?? ''),
     worktrees: parseWorktrees(worktrees ?? ''),
   };
 }
 
-type Entry = { content: Content; text: string; version: number; fresh: boolean };
+type Entry = { content: Content; text: string; version: number };
 
 export function createRefs(git: GitServer): RefsPart {
   const cache = new Map<string, Entry>();
   const running = new Map<string, { version: number; entry: Promise<Entry | null> }>();
+  const submoduleReads = new Map<string, Promise<void>>();
   const folderOf = (repo: string): string => git.repos.pathOf(repo) ?? repo;
+
+  const keep = (repo: string, content: Content, version: number): Entry => {
+    const entry: Entry = { content, text: JSON.stringify(content), version };
+    cache.set(repo, entry);
+    return entry;
+  };
+
+  const readSubmodules = (repo: string): void => {
+    const next: Promise<void> = (submoduleReads.get(repo) ?? Promise.resolve())
+      .then(async () => {
+        if (submoduleReads.get(repo) !== next) return;
+        const result = await git.api.core.repos.read({ folder: folderOf(repo), args: ['submodule', 'status'], kind: 'refs', key: 'submodules', wait: 'background' });
+        const old = cache.get(repo);
+        if (!result.ok || old === undefined) return;
+        if (keep(repo, { ...old.content, submodules: parseSubmodules(result.stdout) }, old.version).text !== old.text) git.api.changed('refs', repo);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (submoduleReads.get(repo) === next) submoduleReads.delete(repo);
+      });
+    submoduleReads.set(repo, next);
+  };
 
   const fetch = (repo: string): Promise<Entry | null> => {
     const version = git.refresh.versionsOf(repo).refs;
     const now = running.get(repo);
     if (now !== undefined && now.version === version) return now.entry;
-    const read = (): Promise<Content | null> => readRefs((request) => git.api.core.repos.read(request), folderOf(repo));
+    const folder = folderOf(repo);
+    const read = () => readRefs((request) => git.api.core.repos.read(request), folder);
     const next: Promise<Entry | null> = (now === undefined ? read() : now.entry.catch(() => null).then(read))
       .then((content) => {
         if (content === null) return null;
-        const old = cache.get(repo);
-        const text = JSON.stringify(content);
-        const entry: Entry = old?.text === text ? { ...old, fresh: true } : { content, text, version: -1, fresh: true };
-        cache.set(repo, entry);
-        return entry;
+        const modules = fs.existsSync(path.join(folder, '.gitmodules'));
+        if (modules) readSubmodules(repo);
+        return keep(repo, { ...content, submodules: modules ? (cache.get(repo)?.content.submodules ?? []) : [] }, version);
       })
       .finally(() => {
         if (running.get(repo)?.entry === next) running.delete(repo);
@@ -160,11 +182,8 @@ export function createRefs(git: GitServer): RefsPart {
       refs: async (repo) => {
         const version = git.refresh.versionsOf(repo).refs;
         let entry = cache.get(repo) ?? null;
-        if (entry === null || (!entry.fresh && entry.version !== version)) entry = await fetch(repo);
-        if (entry === null) return null;
-        entry.version = version;
-        entry.fresh = false;
-        return { version, ...entry.content };
+        if (entry === null || entry.version !== version) entry = await fetch(repo);
+        return entry === null ? null : { version, ...entry.content };
       },
     },
     actions: {},

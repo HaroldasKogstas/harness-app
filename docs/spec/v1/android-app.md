@@ -31,19 +31,26 @@ The Android app shows the UI of a PC of the user on his phone. It is a thin shel
 ## Main screen
 
 - The app makes the signed `POST /device/ticket` with the body `{"window":"main","hostOrigin":null}` (the window `remote:<own Device ID>:main`), then loads `/device/enter`. The device listener sets the remote session cookie. The app keeps the cookies over a restart of the app.
-- When the remote session ends (the socket closes with code 4403), the UI calls `HarnessPhone.reenter()`. The app gets a new ticket and enters again at the same path. A second call within 10 seconds shows the error screen.
-- The WebView: JavaScript and DOM storage on, wide viewport and overview mode off, zoom off, text zoom 100, a file chooser with the camera, downloads through the Download Manager.
+- After the first entry, the app loads the page of that PC directly with the cookie, and one short `GET /device/hello` beside it says fast when the PC does not answer. A 401 or 403 for the page gets one new ticket.
+- **A wrong clock of the phone or of the PC:** the 401 of the PC gives its time with its signature ([Signed requests](devices.md#signed-requests)). The app checks the signature, signs the request again with the time of the PC, and uses the difference for each next request to that PC and for the time of a notification. So the phone connects and gets its Alerts. An older Harness gives no time: then the app says that the clocks are more than two minutes apart.
+- When the remote session ends (the socket closes with code 4403), the UI calls `HarnessPhone.reenter()`. The app gets a new ticket and enters again at the same path. When the PC gives no ticket, the PC screen says the reason of the PC. When the PC gives a ticket and ends the session again two times in 30 seconds, the app waits on the PC screen.
+- The WebView: JavaScript and DOM storage on, wide viewport and overview mode off, zoom off, downloads through the Download Manager, each with the name that the file has on the PC. A page that asks for files opens one screen of Android with no chooser before it: Camera the camera app, Photos the photo picker (Android 13 and later), Files the files of the phone. The text follows the font size of the phone, from 85% to 130%.
 - The WebView loads pages only from a paired PC. A link to another site opens in the browser of the phone. A request to another origin gets 403.
 - The app keeps the last path of each PC and opens it again.
+- **One picture at the start:** the mark of the Harness stays until the page is drawn. The app draws the same mark at the same place, so the start picture of Android goes with no blink, and the mark also shows when Android opens the app with an empty start picture (from an Alert, or from the list of open apps). The page calls `HarnessPhone.drawn(<origin>)` when the Session list with the Sessions of each online PC, or the open chat, stands complete. After 2 seconds the words "Connecting to <PC>" come under the mark, and after 12 seconds a Menu button. A page of an older PC that does not know the call shows when it is loaded.
+- **The same screen again:** a start within 12 hours opens the screen that was open (the Session list or the view), with the same place and the same Draft, also after Android ended the process or the page process. After a swipe out of the recent apps, or after 12 hours, the app starts at the Session list. `HarnessPhone.again()` gives this rule to the page.
+- When the page process ends, the app makes a new WebView and opens the same screen. When this happens three times in one minute, a screen says that the phone has too little memory.
+- **Back** is one step in the page, and at the Session list it puts the app into the background. The page puts its Back entry into the history only after the app said that it shows the page (`harnessPage.shown()`). Back on the screen of a PC that does not answer returns to the PC that was open before.
 - A thin tab at the right edge opens the menu: Reload, Switch to another PC, Add a PC, Forget this PC, Check for an update, Lock the app, Alerts on this phone, Files for my PCs, Diagnostics, Copy diagnostics, Open Tailscale. A long press on Back opens the menu too. The tab can be moved up and down.
-- An error screen names the address that the app tried, the cause in plain words, and the checks: Tailscale on, the PC on, the device link on, no other VPN.
+- **The PC screen** shows when a PC does not answer (after about 4 seconds), or does not let the phone in. When the PC answers and only its page is slow, the app waits for the page for up to 10 seconds. It says the name of the PC, what is wrong in plain words, and what to do: the phone is offline, the phone does not find the PC, the PC does not answer, the Harness does not run there, the phone is not trusted (with Pair again), or the share Sessions is off. Its buttons are Open for each other PC (in the accent color when that PC answers), Open Tailscale, and Menu. The app tries again each 1.5 seconds, at each return to the app, and at each change of the network (after a refusal each 10 seconds), and it opens the same screen by itself when the PC answers. While the page opens, another change of the network starts no second load. The addresses and the technical causes are only in Copy diagnostics.
 
 ## Fold
 
 A fold phone has a cover screen (about 360 dp wide) and an inner screen (about 720 dp wide), both at the same density.
 
-- The Activity handles `orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation` itself. A fold or an unfold only resizes the WebView: no reload, no lost state, no new connection.
-- A change of the density, the font size, or the dark mode recreates the Activity. The page loads again from the saved path.
+- **A still picture:** when the page loads again by itself (a new build, or a login that is too old), the app first lays a picture of the page over it. It keeps its place when the keyboard closes in that time. The picture goes when the new page has drawn, after 6 seconds at the latest.
+- The Activity handles each change of the configuration itself: the size, the density, the font size, the dark mode, the language, and the keyboard. So a fold, an unfold, or a change in the settings of the phone never loads the page again: no lost state, no new connection.
+- When the width goes over 600 dp in one or the other direction, the app covers the page with its background until the page drew its new layout (`HarnessPhone.resized()`), at most 800 ms. Else the old picture shows in the corner of the new screen.
 - The UI reads its size from `innerWidth`, not from `screen.*`: `screen.*` changes about 100 ms later.
 - On some fold phones, the display settings of the phone must let Harness continue on the cover screen. Else the phone locks when you fold it.
 
@@ -51,6 +58,7 @@ A fold phone has a cover screen (about 360 dp wide) and an inner screen (about 7
 
 - "Lock the app" is on by default: a lost phone must not control the PCs.
 - The app asks for the fingerprint or the screen lock of the phone (`BiometricPrompt`) at the start and after 5 minutes in the background.
+- The page loads under the lock and stays invisible, so it is there at once after the unlock.
 - To turn the lock off, the app asks for the fingerprint or the screen lock first.
 
 ## Update
@@ -65,10 +73,12 @@ A fold phone has a cover screen (about 360 dp wide) and an inner screen (about 7
 - The menu switch "Alerts on this phone" is off by default. On Android 13 and later, turning it on asks for the notification permission.
 - While the switch is on and Android blocks the notifications of the app (the permission is refused, or the notifications of the app or of its Alerts channel are off), the menu shows the line "Android blocks the notifications of this app, so you see no Alerts." and a Notification settings button that opens the notification settings of the app. The menu checks it each time it opens, and when you come back from that settings page, a short message says whether Android shows the Alerts now.
 - While it is on, a foreground service (type `dataSync`) asks each paired PC with the signed long poll `GET /device/alerts?cursor=<c>`. The first call has no cursor and gets only the newest cursor, so old Alerts never show. The app keeps the cursor of each PC.
-- Each Alert is a notification: the Session name and what it needs, with the PC name. A newer Alert of the same Session replaces the older one. On the lock screen it shows only "A Session needs you".
-- A tap on the notification opens the app at that PC with `&session=<id>` added to the path of the remote window.
+- Each Alert is a notification: the title is the Session name, and the line below it says what the Session needs and the name of the PC, such as "Asks you a question · desk-pc". A newer Alert of the same Session replaces the older one. On the lock screen it shows only "A Session needs you".
+- A tap on the notification opens the app at that PC with `&session=<id>` added to the path of the remote window. The UI opens that Session at once, in front of the Session list, and takes the ID out of its address, so a later start of the app does not open it again. When a page is open already, the app first calls `harnessPage.open(<id>, <Device ID of the PC>)`: the page opens the Session with no new load, also a Session of another PC that is online. When the page says no, or gives no answer in 4 seconds, the app opens at that PC. An Alert with no Session, such as a usage limit, opens the Inbox in the same way.
+- Two or more Alerts stand in one group. A tap on the closed group opens the Inbox (`harnessPage.inbox()`, else `&page=inbox` in the path), and the Alerts stay.
 - When a PC refuses (401 or 403), the app asks again after 5 minutes. After a network fault it waits 5 seconds, then twice as long each time, at most 5 minutes. The service notification names each problem.
-- After a restart of the phone, the alerts start again when you open the app.
+- After a restart of the phone, and after an update of the app, the Alerts and the files start again by themselves.
+- A Session that shows on the screen of the phone gives no notification. A notification goes away by itself when you open its Session on the phone or on a PC, answer it, or mark it as read ([Alerts for a phone](device-link.md#alerts-for-a-phone)).
 - When the network comes back, and when you open the app, the service asks each PC at once, with no wait.
 
 ## Files for my PCs

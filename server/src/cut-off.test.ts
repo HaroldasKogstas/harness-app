@@ -113,7 +113,7 @@ test('an Engine that ends during a running tool call is a cut that shows the Con
 
   expect(cut).toEqual([session.id]);
   expect(records.open()).toEqual([{ sessionId: session.id, tools: { toolu_b: 'runs' }, updatedAt: expect.any(Number), cutAt: null }]);
-  expect(cutOffRule(records.open(), new Set(), Date.now())).toEqual({ continue: [], banner: [{ sessionId: session.id, cutAt: expect.any(Number) }] });
+  expect(cutOffRule(records.open(), new Set(), Date.now())).toEqual({ continue: [], banner: [{ sessionId: session.id, cutAt: expect.any(Number), told: false }] });
 });
 
 test('a turn cut while a permission prompt waits continues by itself, and so does a turn cut with no tool call', async () => {

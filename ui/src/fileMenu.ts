@@ -1,3 +1,4 @@
+import { isNetworkPath } from '@harness/protocol/network-paths';
 import type { MenuItem } from './sessionMenu.ts';
 
 export type FileMenuTarget = { path: string; image: boolean; preview: boolean; sessionId: string | null; folder: string | null; isFolder?: boolean; line?: number };
@@ -5,6 +6,7 @@ export type FileMenuTarget = { path: string; image: boolean; preview: boolean; s
 export type FileMenuRun = {
   copyImage(path: string): Promise<string | null> | null;
   saveImage(path: string): Promise<string | null> | null;
+  saveFile(sessionId: string, path: string): Promise<string | null> | null;
   open(path: string): Promise<string | null> | null;
   editor(path: string, line: number | null): Promise<string | null> | null;
   attach(sessionId: string, path: string): void;
@@ -28,6 +30,7 @@ export function relativePath(target: string, folder: string | null): string | nu
 export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun, home: string | null = null): MenuItem[][] {
   const relative = relativePath(target.path, target.folder);
   const name = partsOf(target.path).at(-1) ?? target.path;
+  const far = home !== null || isNetworkPath(target.path);
   const image: MenuItem[] = [
     { id: 'file.copy-image', label: 'Copy image', run: () => run.copyImage(target.path) },
     { id: 'file.save-image', label: 'Save image', run: () => run.saveImage(target.path) },
@@ -38,12 +41,12 @@ export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun, home: s
       id: 'file.copy',
       label: 'Copy',
       clickRuns: true,
-      run: () => (home === null ? run.copyFile(target.path) : (run.copy(target.path), null)),
+      run: () => (far ? (run.copy(target.path), null) : run.copyFile(target.path)),
       items: [
-        ...(home === null ? [{ id: 'file.copy-file', label: target.isFolder === true ? 'Folder' : 'File', run: () => run.copyFile(target.path) }] : []),
+        ...(!far ? [{ id: 'file.copy-file', label: target.isFolder === true ? 'Folder' : 'File', run: () => run.copyFile(target.path) }] : []),
         { id: 'file.copy-path', label: 'Absolute path', run: () => (run.copy(target.path), null) },
         { id: 'file.copy-relative', label: 'Relative path', ...(relative === null ? { off: 'The file is on another drive than the Session folder' } : {}), run: () => (relative !== null && run.copy(relative), null) },
-        { id: 'file.copy-name', label: 'Filename', run: () => (run.copy(name), null) },
+        { id: 'file.copy-name', label: 'File name', run: () => (run.copy(name), null) },
       ],
     },
   ];
@@ -58,7 +61,8 @@ export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun, home: s
       ],
     },
   ];
-  if (home !== null) return [...(target.preview ? [image] : []), context, [{ id: 'file.home', label: `Opens only on ${home}`, off: `The file is on ${home}. A remote window cannot open it in a program.`, run: () => null }]];
+  const save: MenuItem[] = target.sessionId === null || target.isFolder === true ? [] : [{ id: 'file.save', label: 'Save file', run: () => run.saveFile(target.sessionId ?? '', target.path) }];
+  if (home !== null) return [target.preview ? image : save, context, [{ id: 'file.home', label: `Opens only on ${home}`, off: `The file is on ${home}. Only ${home} can open it in a program.`, run: () => null }]];
   const show: MenuItem[] = [{ id: 'file.explorer', label: 'Show in Explorer', run: () => run.show(target.path) }];
   return target.preview ? [image, context, open, show] : [context, open, show];
 }

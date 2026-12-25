@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { defineServer } from '@harness/extension-api';
+import { defineServer, turnRuns } from '@harness/extension-api';
 import { shared } from './shared.ts';
 
 const keptWatches = 4;
@@ -67,7 +67,7 @@ export default defineServer(shared, (api) => {
         shownTotals.add(sessionId);
         for (const oldest of shownTotals) if (shownTotals.size > keptTotals) shownTotals.delete(oldest);
         const { input, output, cached, total, cost, noPrice, workMs, words } = await usage.totals(sessionId);
-        return { input, output, cached, total, cost, noPrice, workMs, words, running: states.state(sessionId).state !== 'idle', at: Date.now() };
+        return { input, output, cached, total, cost, noPrice, workMs, words, running: turnRuns(states.state(sessionId)), at: Date.now() };
       },
       limits: () => limits.latest(),
       usageRun: async () => ({ failedAt: await limits.failedAt() }),

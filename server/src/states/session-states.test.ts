@@ -144,6 +144,17 @@ test('a CLI Session runs from its Prompt to its end_turn reply, and the turn end
   expect(states.all()[id(1)]).toEqual(states.state(id(1)));
 });
 
+test('a new Fork is idle and finishes no Turn, although its last copied reply has the time of the Fork', async () => {
+  const forkedFrom = { sessionId: id(1), messageUuid: 'r1' };
+  await write(id(2), [
+    { ...prompt('p2', null, 1), forkedFrom },
+    { ...reply('r2', 'p2', 50, 'end_turn'), forkedFrom },
+  ]);
+  await vi.waitFor(() => expect(states.all()[id(2)]).toEqual({ ...idle, turnEnd: null }));
+
+  expect(events.filter((event) => event.type === 'turn-finished')).toEqual([]);
+});
+
 test.each([
   ['permission prompt', 'Bash', 'permission'],
   ['permission prompt', 'AskUserQuestion', 'question'],
@@ -335,6 +346,38 @@ test('an Engine that reports to its state before the tails are read keeps the tu
   expect(states.state(id(1))).toMatchObject({ state: 'idle', tasks: true, turnEnd: Date.parse(at(5)) });
 });
 
+test('an Engine that reports its background tasks after an engine server restart does not hide the API error of its last turn, and the next Prompt clears the error', async () => {
+  writeNow(id(1), [prompt('p1', null, 1), apiError('e1', 'p1', 3)]);
+  let listed: () => void = () => {};
+  states.close();
+  states = openSessionStates({
+    transcripts: watcher,
+    sessions: { ready: new Promise<void>((resolve) => (listed = resolve)), list: () => [{ sessionId: id(1), file: fileOf(id(1)) }] },
+    registry: { processes: () => [], subscribe: () => () => {} },
+    now: () => Date.parse(at(60)),
+  });
+  states.harness(id(1)).tasks(0);
+  listed();
+  await states.ready;
+  expect(states.state(id(1))).toMatchObject({ state: 'needs-you', needs: { kind: 'error' }, turnEnd: Date.parse(at(3)) });
+
+  states.harness(id(1)).tasks(0);
+  expect(states.state(id(1))).toMatchObject({ state: 'needs-you', needs: { kind: 'error' } });
+
+  states.harness(id(1)).prompt();
+  states.harness(id(1)).result('done', Date.parse(at(70)));
+  expect(states.state(id(1))).toMatchObject({ state: 'idle', needs: null });
+});
+
+test('a Session that waits for the reset of a limit needs nobody, also when the last line of its transcript is an API error', async () => {
+  writeNow(id(1), [prompt('p1', null, 1), apiError('e1', 'p1', 3)]);
+  await openStates([{ sessionId: id(1), file: fileOf(id(1)) }]);
+
+  states.harness(id(1)).limitWait(Date.parse(at(90)), '5-hour limit');
+
+  expect(states.state(id(1))).toMatchObject({ state: 'idle', needs: null, limitWait: Date.parse(at(90)) });
+});
+
 test('a lines event for a Session with no tail that starts after the top of the file reads the tail first', async () => {
   await write(id(1), [prompt('p1', null, 1), reply('r1', 'p1', 5, 'end_turn')]);
   await openStates([]);
@@ -413,6 +456,16 @@ test('at start, a turn whose last reply is more than 256 KB before the end of it
   expect(states.state(id(4))).toMatchObject({ state: 'running', tasks: false, busy: true });
 });
 
+test('at start, the turn end is the time of the first line of the last reply, also when that line, or the whole last ended turn, is before the last 32 KB of the transcript', async () => {
+  const long = 'x'.repeat(20_000);
+  const one = (uuid: string, parentUuid: string, second: number, content: unknown): Line => ({ ...reply(uuid, parentUuid, second, 'end_turn'), message: { id: 'msg_one', role: 'assistant', content: [content], stop_reason: 'end_turn' } });
+  writeNow(id(1), [prompt('p1', null, 1), one('r1', 'p1', 4, { type: 'thinking', thinking: 'Think.' }), one('r2', 'r1', 9, { type: 'text', text: long }), one('r3', 'r2', 10, { type: 'text', text: long })]);
+  writeNow(id(2), [prompt('p1', null, 1), reply('r1', 'p1', 5, 'end_turn'), prompt('p2', 'r1', 6), reply('r2', 'p2', 7, 'tool_use', [{ type: 'text', text: long }]), reply('r3', 'r2', 8, 'tool_use', [{ type: 'text', text: long }])]);
+  await openStates([id(1), id(2)].map((sessionId) => ({ sessionId, file: fileOf(sessionId) })));
+  expect(states.state(id(1)).turnEnd).toBe(Date.parse(at(4)));
+  expect(states.state(id(2))).toMatchObject({ needs: { kind: 'cut-off' }, turnEnd: Date.parse(at(5)) });
+});
+
 test('a process that writes its end_turn reply and exits at once is not a cut-off', async () => {
   setProcesses([{ sessionId: id(1), status: 'busy' }]);
   await write(id(1), [prompt('p1', null, 1)]);
@@ -447,6 +500,30 @@ test('a cut-off shows as Needs you only for 7 days: an open last turn 8 days old
   expect(seen).toEqual(['idle']);
 });
 
+test('an API error that no process holds open shows as Needs you only for 7 days', async () => {
+  const day = 24 * 60 * 60 * 1000;
+  let now = Date.parse(at(2)) + 6 * day;
+  writeNow(id(1), [prompt('p1', null, 1), apiError('e1', 'p1', 2)]);
+  await openStates([{ sessionId: id(1), file: fileOf(id(1)) }], () => now);
+  expect(states.state(id(1))).toMatchObject({ state: 'needs-you', needs: { kind: 'error', detail: null } });
+
+  now = Date.parse(at(2)) + 8 * day;
+  await openStates([{ sessionId: id(1), file: fileOf(id(1)) }], () => now);
+  expect(states.state(id(1))).toMatchObject({ state: 'idle', needs: null });
+});
+
+test('a cut-off that was told before the start needs you with no second Error event', async () => {
+  await openStates([], () => 500);
+  const told: string[] = [];
+  states.subscribeEvents((event) => told.push(event.sessionId));
+
+  states.harness('h1').stopped('cut-off');
+  states.harness('h2').stopped('cut-off', undefined, true);
+
+  expect(told).toEqual(['h1']);
+  expect(states.state('h2')).toMatchObject({ state: 'needs-you', needs: { kind: 'cut-off' } });
+});
+
 test('the Harness state input gives each live event before the state that it changes, with the time of the core clock', async () => {
   await openStates([], () => 500);
   const order: string[] = [];
@@ -464,11 +541,11 @@ test('the Harness state input gives each live event before the state that it cha
   const live: unknown[] = [];
   states.subscribeEvents((event) => live.push(event));
   harness.sent('Again.');
-  harness.stopped('cut-off', 'The Engine ended during the turn.');
+  harness.stopped('cut-off', 'Claude Code stopped during the Turn.');
   harness.prompt();
   expect(live).toEqual([
     { type: 'prompt', sessionId: 'h1', at: 500, text: 'Again.' },
-    { type: 'error', sessionId: 'h1', at: 500, text: 'The Engine ended during the turn.' },
+    { type: 'error', sessionId: 'h1', at: 500, text: 'Claude Code stopped during the Turn.' },
   ]);
 });
 
@@ -508,7 +585,7 @@ test('a registry wait gives a wait event with the question of the open AskUserQu
     { type: 'wait', sessionId: id(2), kind: 'permission', text: 'Bash: npm test', target: 'toolu_c1' },
     { type: 'wait-end', sessionId: id(1), outcome: null },
     { type: 'wait-end', sessionId: id(2), outcome: null },
-    { type: 'error', sessionId: id(2), text: 'The process ended during the turn.' },
+    { type: 'error', sessionId: id(2), text: 'Claude Code stopped during the Turn.' },
   ]));
 });
 

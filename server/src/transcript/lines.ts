@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import type { ContentBlock, LineKind, QueueOperation, ReadOptions, TranscriptLine } from '@harness/extension-api';
+import type { ContentBlock, DataPlace, LineKind, QueueOperation, ReadOptions, TranscriptLine } from '@harness/extension-api';
+import { hookWordsOf } from './hook-words.ts';
 import { lostParent } from './rules.ts';
 import { readAgentMessage } from '@harness/protocol/agent-message';
 import { noteTag, withoutNote } from '@harness/protocol/directives';
@@ -23,8 +24,14 @@ export type FileRead = {
 const messageTypes = new Set(['user', 'assistant', 'attachment', 'system']);
 const interrupts = new Set(['[Request interrupted by user]', '[Request interrupted by user for tool use]']);
 const commandStart = /^\s*<(command-name|command-message|bash-input)>/;
+const plainCommand = /^\/\S/;
 const commandOutputStart = /^\s*<(local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>/;
 const keptResults = new Set(['Edit', 'Write', 'Agent', 'Task', 'AskUserQuestion']);
+const quote = 34;
+const dataSource = Buffer.from('"source":{"type":"base64","');
+const dataStart = Buffer.from('"data":"');
+const emptyThought = Buffer.from('"thinking":"","signature":"');
+const mostToData = 128;
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 const num = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined);
@@ -33,13 +40,34 @@ const obj = (value: unknown): Raw | undefined =>
 const blocks = (content: unknown): Raw[] => (Array.isArray(content) ? content.map(obj).filter((block) => block !== undefined) : []);
 const isContentBlock = (block: Raw): block is ContentBlock => typeof block.type === 'string';
 
-function* splitLines(buffer: Buffer): Generator<string> {
+export type ReadPlace = { file: string; from: number };
+
+function textOfLine(line: Buffer, place: ReadPlace | undefined): string {
+  let text = '';
+  let done = 0;
+  const cut = (from: number, kept: (length: number) => string): void => {
+    const end = line.indexOf(quote, from);
+    if (from < done || end < 0) return;
+    text += line.toString('utf8', done, from) + kept(end - from);
+    done = end + 1;
+  };
+  for (let at = line.indexOf(dataSource); at >= 0; at = line.indexOf(dataSource, at + dataSource.length)) {
+    const data = line.indexOf(dataStart, at);
+    if (data < 0 || data - at > mostToData) continue;
+    const from = data + dataStart.length;
+    cut(from, (length) => (place === undefined ? '"' : `","at":${JSON.stringify({ file: place.file, from: place.from + from, length } satisfies DataPlace)}`));
+  }
+  for (let at = line.indexOf(emptyThought); at >= 0; at = line.indexOf(emptyThought, at + emptyThought.length)) cut(at + emptyThought.length, () => '"');
+  return done === 0 ? line.toString('utf8') : text + line.toString('utf8', done);
+}
+
+function* splitLines(buffer: Buffer, place: ReadPlace | undefined): Generator<string> {
   let start = 0;
   while (start < buffer.length) {
     let end = buffer.indexOf(10, start);
     if (end < 0) end = buffer.length;
     const stop = end > start && buffer[end - 1] === 13 ? end - 1 : end;
-    if (stop > start) yield buffer.toString('utf8', start, stop);
+    if (stop > start) yield textOfLine(buffer.subarray(start, stop), place === undefined ? undefined : { file: place.file, from: place.from + start });
     start = end + 1;
   }
 }
@@ -72,7 +100,7 @@ function userKind(raw: Raw, content: unknown, uuid: string, sentPrompts: Readonl
   if (commandStart.test(text)) return 'command';
   if (commandOutputStart.test(text)) return 'command-output';
   const origin = str(obj(raw.origin)?.kind);
-  if (origin === 'human' || sentPrompts?.has(uuid) === true) return raw.isMeta === true ? 'meta' : 'prompt';
+  if (origin === 'human' || sentPrompts?.has(uuid) === true || sentPrompts?.has(forkedFromOf(raw.forkedFrom)?.messageUuid ?? '') === true) return raw.isMeta === true ? 'meta' : 'prompt';
   if (origin === 'peer' && readAgentMessage(text) !== null) return 'cross-session';
   if (origin === 'task-notification' || origin === 'peer' || origin === 'auto-continuation' || origin === 'coordinator') return origin;
   if (text.includes('<cross-session-message')) return 'cross-session';
@@ -97,14 +125,22 @@ function arrivalIn(raw: Raw): TranscriptLine['arrival'] {
   return kind === 'peer' || kind === 'task-notification' ? { kind, text: textOf(attachment.prompt) } : undefined;
 }
 
+function lostServersIn(attachment: Raw | undefined): TranscriptLine['lostServers'] {
+  if (attachment?.type !== 'deferred_tools_delta') return undefined;
+  const lost = blocks(attachment.failedMcpServers).flatMap((server) => (str(server.name) === undefined ? [] : [{ name: str(server.name) ?? '', reason: str(server.error) ?? '' }]));
+  return lost.length === 0 ? undefined : lost;
+}
+
+const isNoResponse = (raw: Raw, content: unknown): boolean => obj(raw.message)?.model === '<synthetic>' && textOf(content).trim() === 'No response requested.';
+
 function kindOf(raw: Raw, type: string, content: unknown, uuid: string, sentPrompts: ReadonlySet<string> | undefined): LineKind {
   if (type === 'user') return userKind(raw, content, uuid, sentPrompts);
-  if (type === 'assistant') return raw.isApiErrorMessage === true ? 'api-error' : 'reply';
+  if (type === 'assistant') return raw.isApiErrorMessage === true ? 'api-error' : isNoResponse(raw, content) ? 'meta' : 'reply';
   if (type === 'attachment') return queuedPrompt(raw, sentPrompts) === undefined ? 'attachment' : 'queued-prompt';
   if (raw.subtype === 'compact_boundary') return 'compaction';
   if (raw.subtype === 'turn_duration') return 'turn-duration';
   if (raw.subtype === 'api_error') return 'retry';
-  if (raw.subtype === 'local_command' && commandStart.test(textOf(content))) return 'command';
+  if (raw.subtype === 'local_command' && (commandStart.test(textOf(content)) || plainCommand.test(textOf(content)))) return 'command';
   if (raw.subtype === 'local_command' && commandOutputStart.test(textOf(content))) return 'command-output';
   return 'system';
 }
@@ -114,6 +150,10 @@ function pastesOf(raw: Raw, message: Raw | undefined): string[] | undefined {
   const pastes = [...strings(raw.inline_pastes ?? message?.inline_pastes), ...strings(raw.pasted_content ?? message?.pasted_content)];
   return pastes.length === 0 ? undefined : pastes;
 }
+
+const refusedByUser = (decision: Raw | undefined): true | undefined => (decision?.source === 'user_reject' && decision.reasonType !== 'rule' ? true : undefined);
+
+const goesOn = (raw: Raw, content: unknown): true | undefined => (raw.type === 'user' && raw.isMeta === true && textOf(content).trim() === 'Continue from where you left off.' ? true : undefined);
 
 function definedOnly<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
@@ -140,7 +180,7 @@ function toLine(raw: Raw, uuid: string, read: Reading, sentPrompts: ReadonlySet<
     type,
     kind,
     sidePath: false,
-    timestamp: str(raw.timestamp),
+    timestamp: raw.toolCallEnded === 'end_unknown' ? undefined : str(raw.timestamp),
     sessionId: str(raw.sessionId),
     forkedFrom: forkedFromOf(raw.forkedFrom),
     cwd: str(raw.cwd),
@@ -155,7 +195,10 @@ function toLine(raw: Raw, uuid: string, read: Reading, sentPrompts: ReadonlySet<
     origin: obj(raw.origin),
     isMeta: typeof raw.isMeta === 'boolean' ? raw.isMeta : undefined,
     subtype: str(raw.subtype),
+    level: str(raw.level),
     attachmentType: str(obj(raw.attachment)?.type),
+    hook: type === 'attachment' ? hookWordsOf(obj(raw.attachment) ?? {}) : undefined,
+    lostServers: type === 'attachment' ? lostServersIn(obj(raw.attachment)) : undefined,
     arrival: type === 'attachment' ? arrivalIn(raw) : undefined,
     content: typeof content === 'string' ? content : Array.isArray(content) ? blocks(content).filter(isContentBlock) : undefined,
     messageId: str(message?.id),
@@ -173,6 +216,8 @@ function toLine(raw: Raw, uuid: string, read: Reading, sentPrompts: ReadonlySet<
     maxRetries: num(raw.maxRetries),
     toolName,
     toolUseResult: toolName !== undefined && keptResults.has(toolName) ? obj(raw.toolUseResult) : undefined,
+    refusedByUser: refusedByUser(obj(raw.permissionDecision)),
+    goesOn: goesOn(raw, content),
     pastes: pastesOf(raw, message),
   });
 }
@@ -232,8 +277,8 @@ export function createReading(toolNames = new Map<string, string>()): Reading {
   };
 }
 
-export function readBuffer(buffer: Buffer, read: Reading, sentPrompts?: ReadonlySet<string>): void {
-  for (const text of splitLines(buffer)) {
+export function readBuffer(buffer: Buffer, read: Reading, sentPrompts?: ReadonlySet<string>, place?: ReadPlace): void {
+  for (const text of splitLines(buffer, place)) {
     const raw = parse(text);
     if (raw !== undefined) readLine(raw, read, sentPrompts);
   }
@@ -252,6 +297,6 @@ export function fileReadOf(read: Reading): FileRead {
 
 export function readFile(file: string, options: ReadOptions): FileRead {
   const read = createReading();
-  readBuffer(fs.readFileSync(file), read, options.sentPrompts);
+  readBuffer(fs.readFileSync(file), read, options.sentPrompts, { file, from: 0 });
   return fileReadOf(read);
 }

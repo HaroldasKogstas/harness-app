@@ -7,7 +7,7 @@ import { migrations } from '../migrations.ts';
 import { openSideStore, type SideStore } from '../side-store.ts';
 import { openDevices, type Devices } from './devices.ts';
 import { joinOffer } from './pairing.ts';
-import { devicePlacesPath, openDevicePlaces, readPlaces, type DevicePlacesLink } from './places.ts';
+import { devicePlacesPath, openDevicePlaces } from './places.ts';
 import { fakeTailscale } from './tailscale.ts';
 
 let tmp: string;
@@ -31,7 +31,7 @@ const rows = [
   { path: 'D:\\code\\game-menu', name: 'game-menu', branch: 'menu-work', commit: null, main: false, off: null },
 ];
 
-async function device(name: string, options: { places?: boolean; knows?: (folder: string) => boolean } = {}): Promise<{ devices: Devices; settings: Settings; places: DevicePlacesLink | null; read: string[] }> {
+async function device(name: string): Promise<{ devices: Devices; read: string[] }> {
   const settings: Settings = { ...defaultSettings, devicePort: 0, devices: { ...defaultSettings.devices, enabled: true, name } };
   const store = openSideStore(path.join(tmp, name), migrations);
   stores.push(store);
@@ -39,11 +39,8 @@ async function device(name: string, options: { places?: boolean; knows?: (folder
   opened.push(devices);
   await expect.poll(() => devices.link().state).toBe('on');
   const read: string[] = [];
-  const places =
-    options.places === false
-      ? null
-      : openDevicePlaces({ routes: devices.routes, trust: devices.trust, signer: devices.signer, settings: () => settings.devices, on: () => devices.link().state === 'on', projects: () => ['D:\\code\\game', 'D:\\code\\notes'], worktrees: async (folder) => (read.push(folder), folder.endsWith('game') ? rows : null), knows: (_device, folder) => options.knows?.(folder) ?? true });
-  return { devices, settings, places, read };
+  openDevicePlaces({ routes: devices.routes, settings: () => settings.devices, projects: () => ['D:\\code\\game', 'D:\\code\\notes'], worktrees: async (folder) => (read.push(folder), folder.endsWith('game') ? rows : null) });
+  return { devices, read };
 }
 
 async function pair(home: Devices, asker: Devices): Promise<void> {
@@ -53,26 +50,20 @@ async function pair(home: Devices, asker: Devices): Promise<void> {
 
 test('a PC tells its places only for a Project folder of its Sessions, and only to a Device that may control it', async () => {
   const laptop = await device('travel-laptop');
-  const desk = await device('desk-pc', { knows: (folder) => folder !== 'D:\\free' });
+  const desk = await device('desk-pc');
   await pair(laptop.devices, desk.devices);
-  const id = laptop.devices.identity().deviceId;
-  expect(await desk.places?.ask(id, 'd:/code/game/')).toEqual({ state: 'ok', git: true, places: rows });
-  expect(await desk.places?.ask(id, 'D:\\code\\notes')).toEqual({ state: 'ok', git: false, places: [] });
+  const home = { deviceId: laptop.devices.identity().deviceId, origin: laptop.devices.origin() };
+  const ask = async (folder: string): Promise<{ status: number; body: unknown }> => {
+    const answer = await desk.devices.signer().signedFetch(home, 'POST', devicePlacesPath, { v: 1, folder });
+    return { status: answer.status, body: await answer.json() };
+  };
+  expect(await ask('d:/code/game/')).toEqual({ status: 200, body: { v: 1, git: true, places: rows } });
+  expect(await ask('D:\\code\\notes')).toEqual({ status: 200, body: { v: 1, git: false, places: [] } });
   expect(laptop.read).toEqual(['D:\\code\\game', 'D:\\code\\notes']);
-  expect(await desk.places?.ask(id, 'D:\\code\\game\\Assets')).toMatchObject({ state: 'silent', places: [] });
-  expect(await desk.places?.ask(id, 'D:\\free')).toMatchObject({ state: 'off', places: [] });
-  laptop.devices.trust.update(desk.devices.identity().deviceId, { shares: { control: false } });
-  expect(await desk.places?.ask(id, 'D:\\code\\game')).toMatchObject({ state: 'refused', places: [] });
+  expect((await ask('D:\\code\\game\\Assets')).status).toBe(404);
+  laptop.devices.trust.setShares(desk.devices.identity().deviceId, { control: false });
+  expect((await ask('D:\\code\\game')).status).toBe(403);
   expect(laptop.read).toHaveLength(2);
   const plain = await fetch(new URL(devicePlacesPath, laptop.devices.origin() ?? ''), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ v: 1, folder: 'D:\\code\\game' }) });
   expect(plain.status).toBe(401);
-});
-
-test('a PC of an older version gives no places, and a bad place drops alone', async () => {
-  const laptop = await device('travel-laptop', { places: false });
-  const desk = await device('desk-pc');
-  await pair(laptop.devices, desk.devices);
-  expect(await desk.places?.ask(laptop.devices.identity().deviceId, 'D:\\code\\game')).toEqual({ state: 'silent', git: false, places: [] });
-  expect(readPlaces(JSON.stringify({ v: 2, git: true, later: 1, places: [rows[0], { path: 7 }, { path: 'D:\\a\nb', name: 'x' }] }))).toEqual({ git: true, places: [rows[0]] });
-  expect(readPlaces('no')).toBeNull();
 });

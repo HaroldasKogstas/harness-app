@@ -7,6 +7,10 @@ import { StringDecoder } from 'node:string_decoder';
 import { appendApply, buildFolder, changedParts, partsToSwitch, processHelper, readCurrent, pendingStage, startCommand, switchWindow, writeCurrent, writeRunning, type BuildPart } from '@harness/protocol/builds';
 import { defaultClaudeFolder, systemTool, userSid, type HarnessConfig } from '@harness/protocol/config';
 import { childEnvironment } from '@harness/protocol/environment';
+import { createLineLog, inputLogLine, outputLogLine, type LineLog } from '@harness/protocol/incognito';
+import { sweepOwnFolders } from '@harness/protocol/incognito-folder';
+import { createJobs, serverLimits, type Jobs } from '@harness/protocol/jobs';
+import { killChild, killTree } from '@harness/protocol/kill-tree';
 import { createLineSplitter } from '@harness/protocol/lines';
 import { createLog } from '@harness/protocol/log';
 import { hostLine, isHostLine, parseHostLine, usageRunPrefix, type PipeMessage } from '@harness/protocol/pipe';
@@ -16,7 +20,6 @@ import { openChildList, processStarts } from './child-list.ts';
 import { crashCause } from './crash-cause.ts';
 import { crashLimit, crashLoop } from '@harness/protocol/crash-loop';
 import { freshEnvironment, keptEnvironment } from './environment.ts';
-import { createJobs, serverLimits, type Jobs } from './jobs.ts';
 import { createTerminals } from './terminals.ts';
 import { createUpdates, type UpdateCommand } from './updates.ts';
 import { checkDue, readUpdateRule, updateTickMs } from '@harness/protocol/update';
@@ -46,7 +49,7 @@ export type HostOptions = {
 
 const defaultEngineBuffer = 8 * 1024 * 1024;
 
-type Engine = { child: ChildProcess; cwd: string | null; command: string[]; client: net.Socket | null; kept: string[]; keptBytes: number; exited: boolean; closed: Promise<void> };
+type Engine = { child: ChildProcess; cwd: string | null; command: string[]; client: net.Socket | null; kept: string[]; keptBytes: number; exited: boolean; closed: Promise<void>; log: LineLog | null };
 
 type SpawnEngine = Extract<PipeMessage, { __host: 'spawn-engine' }>;
 
@@ -57,6 +60,8 @@ type Command = { child: ChildProcess; id: string; session: string; label: string
 const keptDrainMs = 1000;
 
 const commandBuffer = 1024 * 1024;
+
+const linesPart = 1024 * 1024;
 
 type Applied = Extract<PipeMessage, { __host: 'applied' }>;
 
@@ -69,13 +74,6 @@ function ensureToken(file: string): string {
   fs.writeFileSync(file, token);
   execFileSync(systemTool('icacls.exe'), [file, '/inheritance:r', '/grant:r', `*${userSid()}:F`], { stdio: 'ignore', windowsHide: true });
   return token;
-}
-
-function killTree(pid: number | undefined): void {
-  if (pid === undefined) return;
-  try {
-    execFileSync(systemTool('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-  } catch {}
 }
 
 function harnessVariables(env: Record<string, string | undefined>): Record<string, string> {
@@ -107,6 +105,9 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   const log = createLog(config.logsDir, 'host');
   if (config.settingsProblem !== null) log('settings-defaults', { problem: config.settingsProblem });
   const engines = new Map<string, Engine>();
+  const memory = new Map<string, string>();
+  const lineLogs = new Map<string, LineLog>();
+  const shownId = (session: string): string => (lineLogs.has(session) ? 'incognito' : session);
   const commands = new Map<string, Command>();
   const sockets = new Set<net.Socket>();
   const watchers = new Set<net.Socket>();
@@ -123,14 +124,14 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   const children = openChildList(path.join(config.dataDir, 'child-list.json'), Date.now, log);
   const jobs = options.jobs ?? createJobs(log);
   const cutTree = (child: ChildProcess): void => {
-    killTree(child.pid);
+    killChild(child);
     jobs.stop(child);
   };
   const cutCommand = (command: Command): void => {
     if (!command.env || !jobs.stop(command.child)) cutTree(command.child);
   };
   const idleStop = (child: ChildProcess): void => {
-    killTree(child.pid);
+    killChild(child);
     jobs.release(child);
   };
   const updates = createUpdates({ dataDir: config.dataDir, env: processEnv, command: options.updateCommand, log, send: (state) => { for (const watcher of watchers) watcher.write(hostLine({ __host: 'update-state', state })); } });
@@ -195,7 +196,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       serverCrashes.reset();
       const ready = waitFor(serverWaiters, false);
       restartServer();
-      if (!(await ready)) return 'The engine server did not answer in time.';
+      if (!(await ready)) return 'The new build did not answer in time.';
     } else if (parts.includes('ui')) {
       recordRunning(inUse());
       serverSocket?.write(hostLine({ __host: 'ui-build', build }));
@@ -248,6 +249,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       return { __host: 'applied', ok: false, build, running: readCurrent(config.dataDir)?.current ?? build, parts: [], error: message, log: '' };
     });
     applying = false;
+    tellFailure();
     const { __host: _host, ...record } = result;
     appendApply(config.dataDir, { ...record, time: new Date().toISOString() });
     return result;
@@ -335,12 +337,15 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       return null;
     }
     jobs.add(child);
-    const engine: Engine = { child, cwd: message.cwd ?? null, command: [message.command, ...message.args], client: socket, kept: [], keptBytes: 0, exited: false, closed: new Promise((resolve) => child.once('close', () => resolve())) };
+    const lineLog = message.incognito === true ? createLineLog() : null;
+    if (lineLog !== null) lineLogs.set(message.session, lineLog);
+    const engine: Engine = { child, cwd: message.cwd ?? null, command: [message.command, ...message.args], client: socket, kept: [], keptBytes: 0, exited: false, closed: new Promise((resolve) => child.once('close', () => resolve())), log: lineLog };
     engines.set(message.session, engine);
     children.add(child.pid);
-    log('engine-started', { session: message.session, pid: child.pid, command: path.basename(message.command) });
+    log('engine-started', { session: shownId(message.session), pid: child.pid, command: path.basename(message.command) });
     let stderrLog: fs.WriteStream | null = null;
     child.stderr?.on('data', (chunk: Buffer) => {
+      if (engine.log !== null) return;
       if (stderrLog === null) {
         stderrLog = fs.createWriteStream(path.join(config.logsDir, `engine-${message.session}-${child.pid}.log`));
         stderrLog.on('error', (error) => log('engine-log-failed', { session: message.session, error: error.message }));
@@ -351,6 +356,8 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     child.stdout?.on(
       'data',
       createLineSplitter((line) => {
+        const logged = engine.log === null ? null : outputLogLine(line);
+        if (logged !== null) engine.log?.add(logged);
         if (engine.client === null) keep(engine, line);
         else engine.client.write(`${line}\n`);
       }),
@@ -361,11 +368,25 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       engines.delete(message.session);
       if (child.pid !== undefined) children.remove(child.pid);
       jobs.release(child);
-      log('engine-exit', { session: message.session, pid: child.pid, code, signal });
+      log('engine-exit', { session: shownId(message.session), pid: child.pid, code, signal });
       engine.client?.end(hostLine({ __host: 'engine-exit', code, signal }));
     });
     socket.write(hostLine({ __host: 'engine-started', pid: child.pid }));
     return engine;
+  }
+
+  function sendLines(socket: net.Socket, lines: readonly string[]): void {
+    let part: string[] = [];
+    let size = 0;
+    for (const line of lines) {
+      part.push(line);
+      size += line.length;
+      if (size < linesPart) continue;
+      socket.write(hostLine({ __host: 'engine-lines', lines: part, last: false }));
+      part = [];
+      size = 0;
+    }
+    socket.write(hostLine({ __host: 'engine-lines', lines: part, last: true }));
   }
 
   function attachEngine(socket: net.Socket, session: string): Engine | null {
@@ -375,7 +396,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
       return null;
     }
     engine.client = socket;
-    log('engine-attached', { session, kept: engine.kept.length });
+    log('engine-attached', { session: shownId(session), kept: engine.kept.length });
     socket.write(hostLine({ __host: 'engine-started', pid: engine.child.pid }));
     for (const line of engine.kept) socket.write(`${line}\n`);
     engine.kept = [];
@@ -408,7 +429,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     const command: Command = { child, id: message.id, session: message.session, label: message.label, cwd: message.cwd, startedAt: Date.now(), client: socket, output: [], outputBytes: 0, exit: null, closed: ended, keep, env: message.env !== undefined };
     commands.set(message.id, command);
     if (!keep) children.add(child.pid);
-    log('command-started', { id: message.id, session: message.session, pid: child.pid });
+    log('command-started', { id: message.id, session: shownId(message.session), pid: child.pid });
     const pass = (stream: 'stdout' | 'stderr') => {
       const decoder = new StringDecoder('utf8');
       return (chunk: Buffer) => {
@@ -466,7 +487,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   function restartServer(): void {
     if (serverChild !== null && serverChild.exitCode === null) {
       plannedServerExit = true;
-      killTree(serverChild.pid);
+      killChild(serverChild);
     } else if (options.server !== null) {
       serverCrashes.reset();
       serverFailure = null;
@@ -552,14 +573,18 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
           return;
         }
         if (message === null) {
-          if (!isHostLine(line) && engine?.client === socket && !engine.exited) engine.child.stdin?.write(`${line}\n`);
+          if (!isHostLine(line) && engine?.client === socket && !engine.exited) {
+            const logged = engine.log === null ? null : inputLogLine(line);
+            if (logged !== null) engine.log?.add(logged);
+            engine.child.stdin?.write(`${line}\n`);
+          }
           return;
         }
         switch (message.__host) {
           case 'watch':
             watchers.add(socket);
             if (serverPort !== null) socket.write(hostLine({ __host: 'server-ready', port: serverPort }));
-            if (serverFailure !== null) socket.write(hostLine(serverFailure));
+            if (serverFailure !== null && !applying) socket.write(hostLine(serverFailure));
             socket.write(hostLine({ __host: 'update-state', state: updates.state() }));
             break;
           case 'update':
@@ -593,7 +618,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
           case 'status': {
             const current = readCurrent(config.dataDir);
             const server = serverFailure !== null ? 'failed' : serverPort !== null ? 'ready' : options.server === null ? 'off' : 'starting';
-            socket.write(hostLine({ __host: 'status-result', current: current?.current ?? null, lastGood: current?.lastGood ?? null, parts: { host: 'running', server, window: watchers.size > 0 ? 'connected' : 'none' }, keptCommands: true, keptWindows: true, commandEnv: true }));
+            socket.write(hostLine({ __host: 'status-result', current: current?.current ?? null, lastGood: current?.lastGood ?? null, parts: { host: 'running', server, window: watchers.size > 0 ? 'connected' : 'none' }, keptCommands: true, keptWindows: true, commandEnv: true, incognito: true }));
             break;
           }
           case 'spawn-engine':
@@ -613,7 +638,20 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
             socket.write(hostLine({ __host: 'commands', commands: [...commands.values()].flatMap((item) => (item.child.pid === undefined || item.keep || item.env !== (message.env === true) ? [] : [{ id: item.id, session: item.session, label: item.label, cwd: item.cwd, pid: item.child.pid, startedAt: item.startedAt, exited: item.exit !== null }])) }));
             break;
           case 'list-engines':
-            socket.write(hostLine({ __host: 'engines', engines: [...engines].flatMap(([session, item]) => (item.child.pid === undefined ? [] : [{ session, pid: item.child.pid, cwd: item.cwd, command: item.command }])) }));
+            socket.write(hostLine({ __host: 'engines', engines: [...engines].flatMap(([session, item]) => (item.child.pid === undefined ? [] : [{ session, pid: item.child.pid, cwd: item.cwd, command: item.command, ...(item.log === null ? {} : { incognito: true }) }])) }));
+            break;
+          case 'keep-memory':
+            if (message.data !== null) memory.set(message.key, message.data);
+            else {
+              memory.delete(message.key);
+              lineLogs.delete(message.key);
+            }
+            break;
+          case 'read-memory':
+            socket.write(hostLine({ __host: 'memory', entries: [...memory].map(([key, data]) => ({ key, data })) }));
+            break;
+          case 'read-engine-lines':
+            sendLines(socket, lineLogs.get(message.session)?.lines() ?? []);
             break;
           case 'restart':
             log('restart', { part: message.part });
@@ -694,8 +732,13 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   function serverFails(error: string): void {
     const tail = logTail();
     serverFailure = { __host: 'part-failed', part: 'server', error: `${error}${crashCause(tail, config.settingsFile)}`, log: tail };
-    for (const watcher of watchers) watcher.write(hostLine(serverFailure));
+    tellFailure();
     for (const waiter of [...serverWaiters]) waiter(false);
+  }
+
+  function tellFailure(): void {
+    if (serverFailure === null || applying) return;
+    for (const watcher of watchers) watcher.write(hostLine(serverFailure));
   }
 
   function startServer(crash?: string): void {
@@ -757,6 +800,11 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     });
   }
 
+  function sweepIncognito(): void {
+    const left = sweepOwnFolders(config.dataDir, new Set());
+    if (left.length > 0) log('incognito-sweep-left', { folders: left.length });
+  }
+
   async function stopChildren(cut?: string[]): Promise<void> {
     closing = true;
     const waiting = new Map<string, Promise<void>>();
@@ -767,7 +815,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     for (const [, command] of stopped) cutCommand(command);
     if (serverChild !== null && serverChild.exitCode === null) {
       waiting.set(`server ${serverChild.pid ?? ''}`, new Promise((resolve) => serverChild?.once('exit', () => resolve())));
-      killTree(serverChild.pid);
+      killChild(serverChild);
     }
     const open = new Set(waiting.keys());
     for (const [name, exit] of waiting) void exit.then(() => open.delete(name));
@@ -775,6 +823,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
     const limit = new Promise<'limit'>((resolve) => (timer = setTimeout(() => resolve('limit'), options.stopLimitMs ?? 10_000)));
     if ((await Promise.race([Promise.all(waiting.values()), limit])) === 'limit') log('stop-limit', { waiting: [...open] });
     clearTimeout(timer);
+    sweepIncognito();
   }
 
   async function close(): Promise<void> {
@@ -794,6 +843,7 @@ export async function startHost(options: HostOptions): Promise<Host | 'pipe-in-u
   const starts = options.processStarts ?? (() => (current === null ? new Map<number, number>() : processStarts(processHelper(buildFolder(config.dataDir, current.current)))));
   const ended = children.endLeftovers(starts(), killTree);
   if (ended.length > 0) log('children-ended', { pids: ended });
+  sweepIncognito();
   log('listening', { pipe: config.pipeName, node: process.version, exe: process.execPath, main: process.argv[1] });
   startServer();
   if (processEnv.HARNESS_DATA_DIR === undefined) {

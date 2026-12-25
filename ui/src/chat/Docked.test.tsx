@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
 import { resetTime } from '@harness/protocol/usage';
 import type { PendingWait, PermissionWait, QuestionWait, WaitAnswer } from '@harness/protocol/waits';
@@ -7,7 +7,7 @@ import type { ChatRendererProps } from '@harness/extension-api';
 import { KeyMap } from '../keys.tsx';
 import { PromptBox } from '../PromptBox.tsx';
 import { ChatContext } from './context.ts';
-import { ContinueBanner, continueLimitMs, DockedArea, LimitNotice, usagePage, WaitCard, WaitCards, type CardHandlers } from './Docked.tsx';
+import { ContinueBanner, continueLimitMs, DockedArea, keepCards, LimitNotice, usagePage, WaitCard, WaitCards, type CardHandlers } from './Docked.tsx';
 
 afterEach(cleanup);
 
@@ -19,7 +19,7 @@ function renderCard(text = '', shown: PendingWait = wait) {
   const onSend = vi.fn((draft: { parts: { text: string }[] }) => handlers.current?.text?.(draft.parts.map((part) => part.text).join('')));
   render(
     <KeyMap rows={keyMap} runCommand={() => {}}>
-      <DockedArea card={<WaitCard wait={shown} project="demo" onAnswer={(answer) => answers.push(answer)} />} handlers={handlers} notes={[{ key: 'stop', text: 'The Engine stopped.' }]}>
+      <DockedArea card={<WaitCard wait={shown} project="demo" onAnswer={(answer) => answers.push(answer)} />} handlers={handlers} notes={[{ key: 'stop', text: 'Claude Code stopped.' }]}>
         <PromptBox draft={{ parts: text === '' ? [] : [{ kind: 'text', text }], cursor: text.length }} card running onSend={onSend} onSave={() => {}} />
       </DockedArea>
     </KeyMap>,
@@ -38,7 +38,7 @@ test('the permission card docks above the Prompt box with the tool, its target, 
   expect(card.textContent).toContain('git push');
   expect(card.textContent).toContain('git push changes the remote.');
   expect(within(card).getAllByRole('option').map((option) => option.textContent)).toEqual(['Allow once1', 'Allow for this Session2', 'Always allow in demo3', 'DenyEsc']);
-  const order = [card, screen.getByText('The Engine stopped.'), screen.getByRole('textbox', { name: 'Prompt' })];
+  const order = [card, screen.getByText('Claude Code stopped.'), screen.getByRole('textbox', { name: 'Prompt' })];
   expect(order.every((node, index) => index === 0 || (order[index - 1] as Node).compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
 
   fireEvent.click(within(card).getByRole('option', { name: /Allow for this Session/ }));
@@ -164,6 +164,34 @@ test('the question card shows the steps, the question, and the option tiles with
   expect(answers).toEqual([{ answers: { 'Which file?': 'a.ts (Recommended)', 'Which checks?': 'types' } }]);
 });
 
+test('a double-click or a key that you hold answers only one question and one permission card', () => {
+  const two: QuestionWait = {
+    kind: 'question',
+    id: 'toolu_two',
+    questions: [
+      { question: 'Which format?', header: 'Format', multiSelect: false, options: [{ label: '24 hours', description: '' }, { label: '12 hours', description: '' }] },
+      { question: 'Which price?', header: 'Price', multiSelect: false, options: [{ label: 'Five', description: '' }, { label: 'Six', description: '' }] },
+    ],
+  };
+  const { answers, box } = renderCard('', two);
+  fireEvent.click(screen.getAllByRole('option')[0] as Element, { detail: 1 });
+  fireEvent.click(screen.getAllByRole('option')[0] as Element, { detail: 2 });
+  expect(screen.getByText('Which price?')).toBeDefined();
+  expect(answers).toEqual([]);
+  expect(fireEvent.keyDown(box, { key: '1', code: 'Digit1', repeat: true })).toBe(false);
+  fireEvent.keyDown(box, { key: 'Enter', code: 'Enter', repeat: true });
+  expect(answers).toEqual([]);
+  press(box, 'Digit2', '2');
+  expect(answers).toEqual([{ answers: { 'Which format?': '24 hours', 'Which price?': 'Six' } }]);
+  cleanup();
+
+  const given: string[] = [];
+  render(<WaitCards waits={[wait, { ...wait, id: 'toolu_2' }]} project="demo" onAnswer={(id) => given.push(id)} />);
+  fireEvent.click(screen.getByRole('option', { name: /Allow once/ }), { detail: 1 });
+  fireEvent.click(screen.getByRole('option', { name: /Allow once/ }), { detail: 2 });
+  expect(given).toEqual(['toolu_1']);
+});
+
 test('the current step stands out, a step with an answer shows a check, and Back shows the chosen option of that step with its radio mark', () => {
   renderCard('', { ...questionWait, id: 'toolu_steps' });
   const steps = (): (string | null)[][] => Array.from(screen.getByTestId('step-bar').children, (chip) => [chip.textContent, chip.getAttribute('aria-current'), chip.hasAttribute('data-done') ? 'done' : null, chip.querySelector('svg') === null ? null : 'check']);
@@ -177,15 +205,25 @@ test('the current step stands out, a step with an answer shows a check, and Back
   expect(screen.getByRole('button', { name: 'Next' }).className).toContain('btn-primary');
 });
 
-test('a click moves the keyboard focus to that option, and the hover does not move it', () => {
-  renderCard('', { ...questionWait, id: 'toolu_focus', questions: questionWait.questions.slice(1) });
-  const focused = (): string | undefined => screen.getAllByRole('option').find((option) => option.getAttribute('aria-selected') === 'true')?.textContent ?? undefined;
+test('in a question with check boxes, Enter after a number or a click goes on, as the button says, and keeps each tick; after Up or Down, Enter toggles that answer; the hover does not move the keyboard focus', () => {
+  const { answers, box } = renderCard('', { ...questionWait, id: 'toolu_focus', questions: questionWait.questions.slice(1) });
+  const focused = (): string => (screen.getByRole('button', { name: 'Send answersEnter' }).hasAttribute('data-focus') ? 'button' : (screen.getAllByRole('option').find((option) => option.getAttribute('aria-selected') === 'true')?.textContent ?? ''));
 
   fireEvent.mouseEnter(screen.getByRole('option', { name: /types/ }));
   expect(focused()).toBe('lintThe style rules1');
+  press(box, 'ArrowDown');
+  press(box, 'Enter');
+  expect([focused(), chosen()]).toEqual(['typestsc2', ['typestsc2']]);
   fireEvent.click(screen.getByRole('option', { name: /types/ }));
+  expect([focused(), chosen()]).toEqual(['button', []]);
+  press(box, 'ArrowUp');
+  press(box, 'ArrowUp');
   expect(focused()).toBe('typestsc2');
-  expect(chosen()).toEqual(['typestsc2']);
+  press(box, 'Digit1', '1');
+  press(box, 'Digit2', '2');
+  expect([focused(), chosen()]).toEqual(['button', ['lintThe style rules1', 'typestsc2']]);
+  press(box, 'Enter');
+  expect(answers).toEqual([{ answers: { 'Which checks?': 'lint, types' } }]);
 });
 
 test('Back goes to the last question, and Other takes the text of the Prompt box as the answer', async () => {
@@ -267,6 +305,25 @@ test('a question card and a plan card keep their state when they mount again, as
   expect(again.answers).toEqual([{ approve: 'auto', plan: 'Fix the parser first.' }]);
 });
 
+test('a half answer lasts over a reload of the page, as at an update, and the storage of the browser never holds one of an incognito Session', async () => {
+  onTestFinished(() => sessionStorage.clear());
+  const write = (id: string, text: string, incognito: boolean): void => {
+    render(<WaitCard wait={{ kind: 'plan', id, plan: 'Fix the parser.', file: null }} project="demo" incognito={incognito} onAnswer={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Edit/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Plan text' }), { target: { value: text } });
+    cleanup();
+  };
+  write('toolu_open', 'Fix the parser first.', false);
+  write('toolu_secret', 'The secret lantern.', true);
+  keepCards();
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain('lantern');
+
+  vi.resetModules();
+  const { WaitCard: NextCard } = await import('./Docked.tsx');
+  render(<NextCard wait={{ kind: 'plan', id: 'toolu_open', plan: 'Fix the parser.', file: null }} project="demo" onAnswer={() => {}} />);
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Plan text' }).value).toBe('Fix the parser first.');
+});
+
 test('with several cards, the first shows with "1 of N", and the arrows step through them', () => {
   const answers: [string, WaitAnswer][] = [];
   const second: PermissionWait = { ...wait, id: 'toolu_2', target: 'git push --tags', input: { command: 'git push --tags' } };
@@ -291,6 +348,50 @@ test('with several cards, the first shows with "1 of N", and the arrows step thr
   );
   expect(screen.queryByTestId('card-steps')).toBeNull();
   expect(screen.getByRole('region', { name: 'Permission prompt' }).textContent).toContain('git push');
+});
+
+test('an answer that is on its way keeps its card in place, a second tap sends nothing, and the next open card shows first', () => {
+  const answers: string[] = [];
+  const cards = (sent: string[]) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <WaitCards waits={[wait, { ...wait, id: 'toolu_2' }]} sent={new Set(sent)} project="demo" onAnswer={(id) => answers.push(id)} />
+    </KeyMap>
+  );
+  const { rerender } = render(cards([]));
+  fireEvent.click(screen.getByRole('option', { name: /Allow once/ }));
+  rerender(cards(['toolu_1']));
+  expect(screen.getByTestId('card-steps').textContent).toBe('‹Card 2 of 2›');
+  fireEvent.click(screen.getByRole('option', { name: /Allow once/ }));
+  rerender(cards(['toolu_1', 'toolu_2']));
+  fireEvent.click(screen.getByRole('option', { name: /Allow once/, hidden: true }));
+  expect(answers).toEqual(['toolu_1', 'toolu_2']);
+});
+
+test('on a touch screen, a card that takes the place of another one takes no tap in its first moment, so a second tap on "Allow once" never allows a command that you did not read', () => {
+  let now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)', media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const answers: string[] = [];
+  const cards = (sent: string[]) => (
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <WaitCards waits={[wait, { ...wait, id: 'toolu_2' }]} sent={new Set(sent)} project="demo" onAnswer={(id) => answers.push(id)} />
+    </KeyMap>
+  );
+  const tap = (after: number): void => {
+    now += after;
+    fireEvent.click(screen.getByRole('option', { name: /Allow once/ }), { detail: 1 });
+  };
+  const { rerender } = render(cards([]));
+  tap(3000);
+  rerender(cards(['toolu_1']));
+  tap(500);
+  expect(answers).toEqual(['toolu_1']);
+  tap(400);
+  expect(answers).toEqual(['toolu_1', 'toolu_2']);
 });
 
 test('the keys of the next card work at once when the card before it goes', () => {
@@ -357,7 +458,7 @@ test('the plan card shows Plan ready, the plan text, and its four answers, and C
 
   expect(within(card).getByText('Plan ready')).toBeDefined();
   expect(screen.getByTestId('plan-text').textContent).toBe('Fix the parser.');
-  expect(card.textContent).toContain('Ctrl+G edits it');
+  expect(within(card).getByRole('button', { name: /^Edit the plan/ }).textContent).toContain('Ctrl+G');
   expect(within(card).getAllByRole('option').map((option) => option.textContent)).toEqual(['Approve, auto edits1', 'Approve, ask before edits2', 'Approve, clear context3', 'Keep planningEsc']);
   press(box, 'Digit2', '2');
 
@@ -377,7 +478,8 @@ test('the plan card renders the plan as Markdown in a tall box that scrolls', ()
 
   expect(within(plan).getByRole('heading', { name: 'Steps' }).tagName).toBe('H2');
   expect(within(plan).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Fix the parser.', 'Run npm test.']);
-  expect(plan.className).toContain('max-h-[50vh] overflow-y-auto');
+  expect(plan.className).toContain('max-h-[50vh]');
+  expect(plan.className).toContain('overflow-y-auto');
 });
 
 test('Ctrl+G does nothing on a card that is not a plan card, and a goal proposal docks in the plan card frame with its goal and answers', () => {
@@ -398,6 +500,7 @@ test('the Limit notice shows the Limit and its reset time with the day, Wait, Cl
   const notice = screen.getByRole('region', { name: 'Limit notice' });
 
   expect(notice.textContent).toContain(`5-hour limit reached · resets ${resetTime(resetsAt, Date.now())}`);
+  expect(notice.textContent?.split(resetTime(resetsAt, Date.now()))).toHaveLength(2);
   expect(screen.getByRole('link', { name: 'Usage page' }).getAttribute('href')).toBe(usagePage);
   expect(screen.getByRole('link', { name: 'Usage page' }).getAttribute('target')).toBe('_blank');
   expect(notice.textContent).not.toMatch(/buy|purchase|upgrade/i);
@@ -407,12 +510,19 @@ test('the Limit notice shows the Limit and its reset time with the day, Wait, Cl
   expect(onWait).toHaveBeenCalledTimes(2);
 });
 
-test('Continue is busy after its click until the turn stops being cut off', () => {
+test('with no Limit, /rate-limit-options shows the link to the usage page and Close, and no Wait, because nothing waits', () => {
+  render(<LimitNotice name={null} resetsAt={null} onWait={() => {}} />);
+  expect(screen.getByRole('region', { name: 'Limit notice' }).textContent).toContain('No Limit stops this Session');
+  expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Close']);
+  expect(screen.getByRole('link', { name: 'Usage page' })).toBeDefined();
+});
+
+test('Continue is busy after its click until the turn stops being cut off', async () => {
   const onContinue = vi.fn();
   render(<ContinueBanner cutAt={1000} onContinue={onContinue} />);
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
   expect(onContinue).toHaveBeenCalledTimes(1);
-  expect((screen.getByRole('button', { name: 'Continuing…' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(((await screen.findByRole('button', { name: 'Continuing…' })) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test('Continue stops being busy when the engine server answers, such as with a notice, and after its time limit it shows that the turn did not continue', () => {
@@ -420,13 +530,14 @@ test('Continue stops being busy when the engine server answers, such as with a n
   try {
     const { rerender } = render(<ContinueBanner cutAt={1000} answer="0" onContinue={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    act(() => vi.advanceTimersByTime(200));
     expect(screen.getByRole('button', { name: 'Continuing…' })).toBeTruthy();
     rerender(<ContinueBanner cutAt={1000} answer="1" onContinue={() => {}} />);
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     act(() => vi.advanceTimersByTime(continueLimitMs));
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByRole('alert').textContent).toBe('The turn did not continue. Try again, or send a new Prompt.');
+    expect(screen.getByRole('alert').textContent).toBe('The Turn did not continue. Try again, or send a new Prompt.');
   } finally {
     vi.useRealTimers();
   }

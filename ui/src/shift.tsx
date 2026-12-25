@@ -106,25 +106,34 @@ function fadeOut(section: HTMLElement, ghost: HTMLElement, leaf: Leaf, origin: D
   ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: shiftMs, easing: 'ease-out', fill: 'forwards' }).finished.then(done, done);
 }
 
-function play(before: Picture, root: HTMLElement, still: boolean): void {
+const changes: Array<() => void> = [];
+
+function afterReads(change: () => void): void {
+  if (changes.push(change) > 1) return;
+  queueMicrotask(() => {
+    for (const run of changes.splice(0)) run();
+  });
+}
+
+function play(before: Picture, root: HTMLElement, still: boolean, moves: boolean): void {
   const section = root.parentElement;
   if (section === null) return;
   const frame = section.getBoundingClientRect();
   const scale = section.offsetWidth > 0 ? frame.width / section.offsetWidth : 1;
   const rise = before.frame.top - frame.top;
-  if (Math.abs(rise) >= 1) section.animate([{ transform: `translateY(${rise / scale}px)` }, { transform: 'none' }], { duration: shiftMs, easing });
+  if (moves && Math.abs(rise) >= 1) afterReads(() => section.animate([{ transform: `translateY(${rise / scale}px)` }, { transform: 'none' }], { duration: shiftMs, easing }));
   if (still) return;
   const faded = new Set<Element>();
   const fadeIn = (element: Element | null): void => {
     if (element === null || faded.has(element)) return;
     faded.add(element);
-    element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: shiftMs, easing: 'ease-out' });
+    afterReads(() => element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: shiftMs, easing: 'ease-out' }));
   };
   const ghostText = (leaf: Leaf): void => {
     const ghost = document.createElement('span');
     ghost.dataset.text = leaf.text ?? '';
     Object.assign(ghost.style, leaf.look, { whiteSpace: 'pre', overflow: 'hidden', lineHeight: `${leaf.rect.height / scale}px` });
-    fadeOut(section, ghost, leaf, before.frame, scale);
+    afterReads(() => fadeOut(section, ghost, leaf, before.frame, scale));
   };
   const seen = new Set<string>();
   walk(root, (node, path) => {
@@ -136,15 +145,17 @@ function play(before: Picture, root: HTMLElement, still: boolean): void {
       seen.add(path);
       if (old?.text === undefined) return fadeIn(node.parentElement);
       if (old.text === text) {
-        if (node.data !== text) node.data = text;
+        if (node.data !== text) afterReads(() => (node.data = text));
         return;
       }
-      if (between(old.text, text, 0) !== null) return count(node, old.text, text);
+      const from = old.text;
+      if (between(from, text, 0) !== null) return afterReads(() => count(node, from, text));
       ghostText(old);
       fadeIn(node.parentElement);
     } else if (node instanceof HTMLCanvasElement) {
       seen.add(path);
-      if (old?.copy !== undefined) fadeOut(section, old.copy, old, before.frame, scale);
+      const copy = old?.copy;
+      if (old !== undefined && copy !== undefined) afterReads(() => fadeOut(section, copy, old, before.frame, scale));
       else fadeIn(node);
     } else if (node instanceof SVGSVGElement) {
       if (old?.drawing !== node.outerHTML) fadeIn(node);
@@ -152,14 +163,14 @@ function play(before: Picture, root: HTMLElement, still: boolean): void {
       const rect = node.getBoundingClientRect();
       const wide = Math.abs(old.rect.width - rect.width) > 0.5;
       const high = Math.abs(old.rect.height - rect.height) > 0.5;
-      if (wide && !high && rect.width > 0) node.animate([{ transform: `scaleX(${old.rect.width / rect.width})`, transformOrigin: 'left center' }, { transform: 'none', transformOrigin: 'left center' }], { duration: shiftMs, easing });
-      else if (high && !wide && rect.height > 0) node.animate([{ transform: `scaleY(${old.rect.height / rect.height})`, transformOrigin: 'center bottom' }, { transform: 'none', transformOrigin: 'center bottom' }], { duration: shiftMs, easing });
+      if (wide && !high && rect.width > 0) afterReads(() => node.animate([{ transform: `scaleX(${old.rect.width / rect.width})`, transformOrigin: 'left center' }, { transform: 'none', transformOrigin: 'left center' }], { duration: shiftMs, easing }));
+      else if (high && !wide && rect.height > 0) afterReads(() => node.animate([{ transform: `scaleY(${old.rect.height / rect.height})`, transformOrigin: 'center bottom' }, { transform: 'none', transformOrigin: 'center bottom' }], { duration: shiftMs, easing }));
     }
   });
   for (const [path, leaf] of before.leaves) if (leaf.text !== undefined && !seen.has(path)) ghostText(leaf);
 }
 
-export class Shift extends Component<{ session: string | null; still: boolean; children: ReactNode }> {
+export class Shift extends Component<{ session: string | null; still: boolean; moves?: boolean; children: ReactNode }> {
   private box = createRef<HTMLDivElement>();
 
   getSnapshotBeforeUpdate(previous: { session: string | null }): Picture | null {
@@ -168,7 +179,7 @@ export class Shift extends Component<{ session: string | null; still: boolean; c
   }
 
   componentDidUpdate(_props: unknown, _state: unknown, picture: Picture | null): void {
-    if (picture !== null && this.box.current !== null) play(picture, this.box.current, this.props.still);
+    if (picture !== null && this.box.current !== null) play(picture, this.box.current, this.props.still, this.props.moves !== false);
   }
 
   render(): ReactNode {

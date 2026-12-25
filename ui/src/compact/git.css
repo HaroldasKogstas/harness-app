@@ -1,0 +1,106 @@
+[data-phone] [data-testid='image-diff'] > div:has(> figure) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+[data-phone] [data-testid='git-command'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-phone] .sheet-content :is(.field, .select) {
+  min-height: var(--phone-hit);
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: var(--t-md);
+}
+
+[data-phone] .sheet-content textarea.field {
+  padding-block: 10px;
+}
+
+[data-phone] .sheet-content .toggle-label {
+  min-height: 36px;
+}
+
+[data-phone] .sheet-content [data-git-field] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+[data-phone] .sheet-content [data-git-field] > :first-child {
+  width: auto;
+}
+
+[data-phone] .sheet-content [data-git-field] > :first-child:empty {
+  display: none;
+}
+
+[data-phone] .sheet-content [data-git-field] .select-box {
+  flex: 1;
+}
+
+[data-phone] .sheet-content [class~='pl-[132px]'] {
+  padding-left: 0;
+}
+
+[data-phone] .sheet-foot > [role='status'] {
+  flex: 1 0 100%;
+}
+
+[data-phone] .sheet-content li[class~='justify-between'] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+[data-phone] .sheet-content li[class~='justify-between'] > :first-child {
+  flex: 1 1 65%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-phone] [data-testid='image-diff'] button {
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .sheet-content [aria-label='Your GitHub repositories'] {
+  height: auto;
+  max-height: 40vh;
+}
+
+[data-phone] .sheet-content [role='listbox'] > [role='option'] {
+  align-items: center;
+  min-height: var(--phone-hit);
+  padding-inline: 12px;
+}
+
+[data-phone] .sheet-content :is(p, li)[class~='truncate'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-phone] .sheet-content th button {
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .git-dock {
+  anchor-name: --git-dock;
+}
+
+[data-phone] [data-testid='page-notices'][data-page='git.main'] {
+  position: absolute;
+  bottom: calc(anchor(--git-dock top, 0px) + 12px);
+}
+
+@media (max-height: 260px) {
+  [data-phone][data-keyboard] [data-testid='phone-git-home']:focus-within > :is([role='tablist'], [data-testid='phone-git-state']) {
+    display: none;
+  }
+
+  [data-phone][data-keyboard] [data-testid='phone-commit-dock'] {
+    flex-shrink: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}

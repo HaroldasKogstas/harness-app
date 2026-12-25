@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
 import { strToU8, Zip, ZipDeflate } from 'fflate';
+import type { DataPlace } from '@harness/extension-api';
 import type { BundleEntry } from './bundle.ts';
 
 const chunk = 4 * 1024 * 1024;
@@ -24,6 +25,17 @@ function snapshotSize(file: string): number {
   }
 }
 
+function base64At({ file, from, length }: DataPlace): string {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const data = Buffer.alloc(length);
+    fs.readSync(fd, data, 0, length, from);
+    return data.toString('latin1');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 let out: number | null = null;
 
 try {
@@ -42,7 +54,7 @@ try {
     const file = new ZipDeflate(entry.name, { level: 6 });
     zip.add(file);
     if ('text' in entry) file.push(strToU8(entry.text), true);
-    else if ('base64' in entry) file.push(Buffer.from(entry.base64, 'base64'), true);
+    else if ('base64' in entry || 'at' in entry) file.push(Buffer.from('at' in entry ? base64At(entry.at) : entry.base64, 'base64'), true);
     else {
       const size = sizes[index] ?? 0;
       const fd = fs.openSync(entry.file, 'r');

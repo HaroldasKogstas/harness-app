@@ -1,0 +1,212 @@
+.arrange-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.arrange-title {
+  padding-block: 8px 4px;
+  color: var(--faint);
+  font-size: var(--t-sm);
+}
+
+.arrange-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin-inline: -8px;
+  border-top: 1px solid var(--line);
+}
+
+.arrange-row {
+  position: relative;
+  display: flex;
+  flex: none;
+  height: 52px;
+  padding-left: 8px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.arrange-row[data-lifted] {
+  z-index: 1;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--acc-line);
+}
+
+.arrange-name {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  text-align: left;
+}
+
+.arrange-row[data-off] .arrange-name > :first-child {
+  color: var(--faint);
+}
+
+.arrange-grip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 56px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.arrange-row[data-lifted] .arrange-grip {
+  color: var(--acc);
+  cursor: grabbing;
+}
+
+.phone-status.status-low {
+  flex: none;
+  height: 30px;
+  padding-inline: 4px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  border: 0;
+  border-top: 1px solid var(--line2);
+  border-radius: 0;
+  background: var(--bg);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-x;
+}
+
+.phone-status.status-low .slot {
+  flex: none;
+  width: auto;
+  max-width: none;
+  height: 29px;
+  padding-inline: 7px;
+}
+
+.phone-status .status-brief {
+  gap: 5px;
+}
+
+.phone-status.status-low .meter {
+  width: 24px;
+}
+
+.phone-status[data-empty] {
+  height: 0;
+  border: 0;
+}
+
+.phone-status[data-before] {
+  mask-image: linear-gradient(to right, transparent, var(--text) 28px), linear-gradient(var(--text) 1px, transparent 1px);
+}
+
+.phone-status[data-after] {
+  mask-image: linear-gradient(to left, transparent, var(--text) 28px), linear-gradient(var(--text) 1px, transparent 1px);
+}
+
+.phone-status[data-before][data-after] {
+  mask-image: linear-gradient(to right, transparent, var(--text) 28px, var(--text) calc(100% - 28px), transparent), linear-gradient(var(--text) 1px, transparent 1px);
+}
+
+html[data-keyboard] .phone-status {
+  display: none;
+}
+
+.phone-panel-parts {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.phone-panel-parts [data-testid='rail-columns'] {
+  display: block;
+  overflow: visible;
+}
+
+.phone-panel-parts [data-rail-column] > div {
+  overflow: visible;
+}
+
+.phone-panel-parts [data-drag-item][data-of-pc] {
+  order: 0;
+}
+
+.phone-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px var(--phone-pad) 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.phone-tiles .slot {
+  position: relative;
+  flex: 1 1 min(150px, calc(50% - 4px));
+  min-height: 52px;
+}
+
+[data-phone] [data-testid^='system-'] > section:has(> [aria-expanded='false']:only-child) {
+  padding-top: 0;
+}
+
+[data-phone] [data-testid^='system-'] > section:has(> [aria-expanded='false']:only-child) + section {
+  margin-top: -12px;
+}
+
+.phone-tiles .slot button.flex-1::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.phone-tiles .slot button:not(.flex-1) {
+  position: relative;
+  z-index: 1;
+}
+
+.phone-tiles .slot[data-tall] {
+  min-height: 112px;
+}
+
+.phone-tiles .slot[data-wide] {
+  flex-basis: min(100%, 308px);
+}
+
+.phone-tiles .slot:has([data-refused]) {
+  flex-basis: 100%;
+}
+
+.phone-tiles .slot:has([data-refused]) ~ .slot:has([data-refused]) {
+  display: none;
+}
+
+.phone-tiles [data-refused] {
+  white-space: normal;
+}
+
+.phone-tiles .slot[data-found] {
+  border-color: var(--acc-line);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .arrange-list[data-arranging] .arrange-row:not([data-lifted]) {
+    transition: transform .14s ease-out;
+  }
+
+  .arrange-row[data-found],
+  .phone-tiles .slot[data-found] {
+    animation: phone-found 1.2s ease-out;
+  }
+}
+
+@keyframes phone-found {
+  from {
+    background: var(--tint);
+    box-shadow: 0 0 0 1px var(--acc);
+  }
+}

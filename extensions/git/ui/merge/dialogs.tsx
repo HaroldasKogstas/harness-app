@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { GitOperationView } from '@harness/extension-api';
 import type { GitUi } from '../Page.tsx';
-import { confirm } from '../confirm.tsx';
+import { confirmLosses, pushedNote } from '../confirm.tsx';
 import { GitDialog } from '../dialog/GitDialog.tsx';
-import { ChangesChoicePicker, ForecastLine, useMemoryChoice, useSettingChoice, type ChangesChoice } from '../dialog/parts.tsx';
-import { plans3 } from '../dialog/plans.ts';
+import { ChangesChoicePicker, endAtConflict, ForecastLine, stashHelp, useMemoryChoice, useSettingChoice, type ChangesChoice } from '../dialog/parts.tsx';
+import { confirmCheckoutDiscard } from '../dialog/losses.ts';
+import { plans3, type LossList } from '../dialog/plans.ts';
 import { waitTexts } from '../dialog/texts.ts';
 import { branchLabel, type RepoData } from './facts.ts';
 
@@ -12,17 +12,12 @@ type Base = { api: GitUi; repo: string; close(): void };
 type Commit = { sha: string; subject: string; parents: Array<{ sha: string; subject: string }> };
 type MergeType = 'default' | 'no-ff' | 'squash' | 'ff-only';
 type ResetMode = 'soft' | 'mixed' | 'hard';
-type Plan = { files: number; commits: Array<{ sha: string; subject: string }>; more: number; pushed: boolean; remote: string | null };
+type Plan = { lost: LossList; commits: Array<{ sha: string; subject: string }>; more: number; pushed: boolean; remote: string | null };
 
 const short = (sha: string): string => (/^[0-9a-f]{40,64}$/.test(sha) ? sha.slice(0, 7) : sha);
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 const expectOf = (data: RepoData | null | undefined) => (data?.head.sha == null ? {} : { head: data.head.sha });
 const shownCommits = 10;
-
-const endAtConflict = async (run: Promise<{ operation: GitOperationView }>): Promise<{ operation: GitOperationView } | null> => {
-  const answer = await run;
-  return answer.operation.failure === 'conflict' ? null : answer;
-};
 
 function Ref({ children }: { children: ReactNode }) {
   return <span className="font-mono text-text">{children}</span>;
@@ -60,7 +55,7 @@ const findCommit = (commits: Map<string, Commit> | null, sha: string): Commit | 
 function ParentPicker({ api, commit, value, onChange }: { api: GitUi; commit: Commit | undefined; value: number; onChange(value: number): void }) {
   if (commit === undefined || commit.parents.length < 2) return null;
   return (
-    <fieldset className="flex flex-col gap-1">
+    <fieldset className="flex flex-col gap-1.5">
       <legend className="pb-1 text-muted">The commit is a merge. Take the changes relative to:</legend>
       {commit.parents.map((parent, index) => (
         <api.Radio key={parent.sha} name="git-parent" checked={value === index + 1} onChange={() => onChange(index + 1)}>
@@ -104,7 +99,7 @@ export function MergeDialog({ api, repo, close, ref, into }: Base & { ref: strin
       <p>
         Merge <Ref>{ref}</Ref> into <Ref>{target}</Ref>
       </p>
-      <fieldset className="flex flex-col gap-1">
+      <fieldset className="flex flex-col gap-1.5">
         <legend className="pb-1 text-muted">Kind of merge</legend>
         {mergeTypes.map(([value, label]) => (
           <api.Radio key={value} name="git-merge-type" checked={type === value} onChange={() => setType(value)}>
@@ -129,7 +124,7 @@ export function RebaseDialog({ api, repo, close, onto, branch }: Base & { onto: 
   const [updateRefs, setUpdateRefs] = useSettingChoice(api, 'rebaseUpdateRefs');
   const command = ['git rebase', autostash ? '--autostash' : '--no-autostash', updateRefs ? '--update-refs' : '--no-update-refs', onto, ...(branch === null ? [] : [branch])].join(' ');
   return (
-    <GitDialog api={api} repo={repo} title="Rebase" command={command} confirm="Rebase" sessions onClose={close} onRun={() => endAtConflict(api.call('rebase', { repo, onto, branch, autostash, updateRefs, expect: expectOf(data) }))}>
+    <GitDialog api={api} repo={repo} title="Rebase" command={command} confirm="Rebase" sessions onClose={close} onRun={() => endAtConflict(api.call('rebase', { repo, onto, branch, autostash, updateRefs, expect: expectOf(data) }))} help={stashHelp('Stash and Rebase', autostash, () => setAutostash(true))}>
       <p>
         Rebase <Ref>{branch ?? branchLabel(data)}</Ref> on <Ref>{short(onto)}</Ref>
       </p>
@@ -164,7 +159,8 @@ export function CherryPickDialog({ api, repo, close, shas }: Base & { shas: read
       onRun={() => endAtConflict(api.call('cherryPick', { repo, shas: [...shas], origin, noCommit, parent: parentArg, expect: expectOf(data) }))}
     >
       <p>
-        Onto <Ref>{branchLabel(data)}</Ref>, the oldest first:
+        Onto <Ref>{branchLabel(data)}</Ref>
+        {shas.length === 1 ? ':' : ', the oldest first:'}
       </p>
       <ul className="flex flex-col gap-0.5">
         {shas.slice(0, shownCommits).map((sha) => (
@@ -218,6 +214,7 @@ const resetModes: ReadonlyArray<[ResetMode, string, string]> = [
 export function ResetDialog({ api, repo, close, sha }: Base & { sha: string }) {
   const data = api.useData('repo', repo);
   const commits = useCommits(api, repo, [sha]);
+  const phone = api.usePhone();
   const [mode, setMode] = useMemoryChoice<string>(api, 'reset.mode', 'mixed');
   const chosen: ResetMode = mode === 'soft' || mode === 'hard' ? mode : 'mixed';
   const [plan, setPlan] = useState<Plan | string | null>(null);
@@ -236,8 +233,7 @@ export function ResetDialog({ api, repo, close, sha }: Base & { sha: string }) {
   const branch = branchLabel(data);
   const run = async () => {
     if (chosen === 'hard') {
-      const fresh = await api.call('resetPlan', { repo, to: sha });
-      if (!(await confirm(plans3.resetHard(branch, fresh.files, fresh.commits, fresh.more)))) return false;
+      if ((await confirmLosses({ load: () => api.call('resetPlan', { repo, to: sha }), lost: ({ lost }) => lost, plan: ({ lost, commits: leaving, more }) => plans3.resetHard(branch, lost, leaving, more, phone) })) === null) return false;
     }
     return api.call('reset', { repo, to: sha, mode: chosen, expect: expectOf(data) });
   };
@@ -247,7 +243,7 @@ export function ResetDialog({ api, repo, close, sha }: Base & { sha: string }) {
         Move <Ref>{branch}</Ref> to:
       </p>
       <CommitLine sha={sha} commit={findCommit(commits, sha)} />
-      <fieldset className="flex flex-col gap-1">
+      <fieldset className="flex flex-col gap-1.5">
         <legend className="pb-1 text-muted">The changes of the files</legend>
         {resetModes.map(([value, label, text]) => (
           <api.Radio key={value} name="git-reset-mode" checked={chosen === value} onChange={() => setMode(value)}>
@@ -261,7 +257,9 @@ export function ResetDialog({ api, repo, close, sha }: Base & { sha: string }) {
         <div className="flex flex-col gap-1">
           {plan.commits.length > 0 ? (
             <>
-              <p className="text-muted">{plural(plan.commits.length + plan.more, 'commit')} leave the branch:</p>
+              <p className="text-muted">
+                {plural(plan.commits.length + plan.more, 'commit')} {plan.commits.length + plan.more === 1 ? 'leaves' : 'leave'} the branch:
+              </p>
               <ul className="flex flex-col gap-0.5">
                 {plan.commits.map((commit) => (
                   <li key={commit.sha}>
@@ -274,8 +272,8 @@ export function ResetDialog({ api, repo, close, sha }: Base & { sha: string }) {
           ) : (
             <p className="text-muted">No commit leaves the branch.</p>
           )}
-          {plan.pushed && <p className="text-acc2">These commits are on {plan.remote ?? 'the remote'}. The branch then needs a force push.</p>}
-          {chosen === 'hard' && plan.files > 0 && <p className="text-red">The changes of {plural(plan.files, 'changed file')} are lost.</p>}
+          {plan.pushed && <p className="text-acc2">{pushedNote(plan.commits.length + plan.more, plan.remote ?? 'the remote')}</p>}
+          {chosen === 'hard' && plan.lost.total > 0 && <p className="text-red">The changes of {plural(plan.lost.total, 'file')} are lost.</p>}
         </div>
       )}
     </GitDialog>
@@ -291,11 +289,11 @@ export function CheckoutCommitDialog({ api, repo, close, sha }: Base & { sha: st
   const changed = (data?.counts.staged ?? 0) + (data?.counts.unstaged ?? 0) + (data?.counts.conflicted ?? 0);
   const command = changes === 'stash' ? `git stash && git checkout --detach ${short(sha)} && git stash pop` : changes === 'discard' ? `git checkout --force --detach ${short(sha)}` : `git checkout --detach ${short(sha)}`;
   const run = async () => {
-    if (changes === 'discard' && changed > 0 && !(await confirm(plans3.checkoutDiscard(changed)))) return false;
-    return api.call('checkout', { repo, ref: sha, changes, track: null, detach: true, sync: 'none', submodules, expect: expectOf(data) });
+    if (changes === 'discard' && changed > 0 && !(await confirmCheckoutDiscard(api, repo, sha))) return false;
+    return endAtConflict(api.call('checkout', { repo, ref: sha, changes, track: null, detach: true, sync: 'none', submodules, expect: expectOf(data) }));
   };
   return (
-    <GitDialog api={api} repo={repo} title="Checkout commit" command={command} confirm="Check out" sessions onClose={close} onRun={run}>
+    <GitDialog api={api} repo={repo} title="Checkout commit" command={command} confirm="Check out" sessions onClose={close} onRun={run} help={stashHelp('Stash and reapply', changes === 'stash', () => setChanges('stash'))}>
       <CommitLine sha={sha} commit={findCommit(commits, sha)} />
       <p className="text-muted">HEAD becomes detached. A commit there is on no branch.</p>
       <ChangesChoicePicker api={api} repo={repo} value={changes} onChange={setChanges} />

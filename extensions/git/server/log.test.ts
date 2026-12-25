@@ -65,6 +65,33 @@ test('a message search also finds a commit by the names of its branches, remote 
   }
 });
 
+test('a commit that a collapsed merge hides has no row, and the answer names the merge to open', async () => {
+  const sha = (char: string): string => char.repeat(40);
+  const commit = (id: string, parents: string, subject: string): string => [sha(id), [...parents].map(sha).join(' '), 'Demo', 'demo@example.com', '1700000000', subject, ''].join('\0') + '\0';
+  const worker = new Worker(new URL('./log-worker.ts', import.meta.url));
+  try {
+    const answers = new Map<number, (value: unknown) => void>();
+    worker.on('message', (message: { type: string; ask?: number; value?: unknown }) => {
+      if (message.type === 'answer' && message.ask !== undefined) answers.get(message.ask)?.(message.value);
+    });
+    const find = (ask: number, id: string): Promise<unknown> =>
+      new Promise((resolve) => {
+        answers.set(ask, resolve);
+        worker.postMessage({ type: 'find', id: 'log', ask, sha: id });
+      });
+    worker.postMessage({ type: 'start', id: 'log', head: sha('a'), upstream: null, stashes: [], labels: {}, tips: [sha('a')], collapsed: ['*'], lost: false });
+    worker.postMessage({ type: 'text', id: 'log', text: commit('a', 'b', 'Fix the build') + commit('b', 'dc', 'Merge the menu') + commit('c', 'de', 'Merge the icons') + commit('e', 'd', 'Add the icons') + commit('d', '', 'Start') });
+    worker.postMessage({ type: 'end', id: 'log' });
+    expect(await find(1, sha('d'))).toEqual({ row: 2, merge: null });
+    expect(await find(2, sha('c'))).toEqual({ row: null, merge: sha('b') });
+    expect(await find(3, sha('e'))).toEqual({ row: null, merge: sha('b') });
+    expect(await find(4, 'eeeeeee')).toEqual({ row: null, merge: sha('b') });
+    expect(await find(5, sha('f'))).toEqual({ row: null, merge: null });
+  } finally {
+    await worker.terminate();
+  }
+});
+
 test('the bisect state reads the bisect refs and the steps that are left', () => {
   expect(parseBisectRefs('refs/bisect/bad\0bbb\nrefs/bisect/good-aaa\0aaa\nrefs/bisect/good-ccc\0ccc\nrefs/bisect/skip-ddd\0ddd\n')).toEqual({ good: ['aaa', 'ccc'], bad: ['bbb'], skipped: ['ddd'] });
   expect(bisectStepsLeft("bisect_rev='eee'\nbisect_nr=6\nbisect_good=3\nbisect_bad=2\nbisect_all=13\nbisect_steps=3\n")).toBe(4);

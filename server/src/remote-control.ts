@@ -25,7 +25,7 @@ const clause = (value: string): string => value.replace(/[.\s]+$/, '');
 
 export function reasonOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return clause(message.split('\n').find((line) => line.trim() !== '')?.trim() ?? '') || 'the Engine gave no reason';
+  return clause(message.split('\n').find((line) => line.trim() !== '')?.trim() ?? '') || 'Claude Code gave no reason';
 }
 
 export function onText(name: string | null, url: string | null): string {
@@ -124,7 +124,7 @@ export function openRemoteControl({ db, notice, now = Date.now }: RemoteControlO
     ended(sessionId) {
       if (!views.has(sessionId)) return;
       drop(sessionId);
-      notice(sessionId, 'Remote Control ended, because the Engine stopped.');
+      notice(sessionId, 'Remote Control ended, because the Session stopped.');
     },
     subscribe(listener) {
       listeners.add(listener);

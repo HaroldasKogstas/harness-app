@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { SessionLink } from '@harness/extension-api';
 import type { Log } from '@harness/protocol/log';
 import { callEach } from '../listeners.ts';
+import { watchFolder } from '../watch-tree.ts';
 import { appDataFolder } from './place.ts';
 import { entries } from '../transcript/chunks.ts';
 
@@ -114,7 +115,7 @@ export function openAppRecords(options: AppRecordsOptions): AppRecords {
   let newest = new Map<string, string>();
   let off = new Set<Field>();
   let store: string | null = null;
-  let tree: fs.FSWatcher | undefined;
+  let stopTree: (() => void) | undefined;
   let queue = Promise.resolve();
   let closed = false;
 
@@ -212,26 +213,22 @@ export function openAppRecords(options: AppRecordsOptions): AppRecords {
   }
 
   function watch(): void {
-    if (tree !== undefined || store === null || closed) return;
+    if (stopTree !== undefined || store === null || closed) return;
     const watched = store;
     try {
-      tree = fs.watch(watched, { recursive: true }, (event, name) => onChange(watched, event, name));
-    } catch {
-      return;
-    }
-    tree.on('error', () => {
-      tree?.close();
-      tree = undefined;
-      settle(watched, statPass);
-    });
+      stopTree = watchFolder(watched, true, (event, name) => onChange(watched, event, name), () => {
+        stopTree = undefined;
+        settle(watched, statPass);
+      });
+    } catch {}
   }
 
   async function statPass(): Promise<void> {
     const place = appDataFolder(options.env);
     const next = place === null ? null : path.join(place, 'claude-code-sessions');
     if (next !== store) {
-      tree?.close();
-      tree = undefined;
+      stopTree?.();
+      stopTree = undefined;
       picks.clear();
       store = next;
       options.log?.('app-records-place', { folder: store });
@@ -258,7 +255,7 @@ export function openAppRecords(options: AppRecordsOptions): AppRecords {
     },
     async close() {
       closed = true;
-      tree?.close();
+      stopTree?.();
       clearInterval(passes);
       for (const timer of settling.values()) clearTimeout(timer);
       await queue;

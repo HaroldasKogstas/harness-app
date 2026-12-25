@@ -47,6 +47,13 @@ export function useLoaded<T>(held: Held, name: string, value: T | undefined, rou
   return kept?.value;
 }
 
+export function keepShown<T>(held: Held, name: string, waits: boolean, value: T | undefined): T | undefined {
+  if (waits) return held.get(name)?.value as T | undefined;
+  if (value === undefined) held.delete(name);
+  else held.set(name, { key: name, value, at: Date.now() });
+  return value;
+}
+
 export function useLast<T>(held: Held, name: string, value: T | undefined): T | undefined {
   if (value === undefined) return held.get(name)?.value as T | undefined;
   held.set(name, { key: name, value, at: Date.now() });

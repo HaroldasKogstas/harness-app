@@ -37,8 +37,8 @@ export function PromptMenu({ label, keys, selected, soft, row, onPick, onHover, 
     hovered.current = -1;
   }, [selected, key]);
   return (
-    <div ref={frame} className={`absolute bottom-full z-20 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float) ${className}`}>
-      {head !== undefined && <div className="flex-none border-b border-line px-3 py-1 font-mono text-[11px] text-faint">{head}</div>}
+    <div ref={frame} className={`prompt-menu absolute bottom-full z-20 mb-1.5 flex max-h-72 flex-col overflow-hidden rounded-[3px] border border-line2 bg-raised shadow-(--shadow-float) ${className}`}>
+      {head !== undefined && <div className="flex-none border-b border-line px-3 py-1 font-mono text-xs text-faint">{head}</div>}
       <div ref={list} role="listbox" aria-label={label} className="relative min-h-0 overflow-x-hidden overflow-y-auto py-1">
         {mark !== null && <div aria-hidden="true" data-soft={soft || undefined} className={`pointer-events-none absolute inset-x-0 top-0 duration-180 ease-(--hover-ease) ${soft ? 'shadow-[inset_0_0_0_1px_var(--line2)]' : 'bg-tint'}`} style={{ height: mark.height, transform: `translateY(${mark.top}px)` }} />}
         {keys.map((item, index) => (
@@ -59,13 +59,13 @@ export function PromptMenu({ label, keys, selected, soft, row, onPick, onHover, 
               event.preventDefault();
               onContext?.(index, { x: event.clientX, y: event.clientY });
             }}
-            className={`group relative flex cursor-pointer items-baseline gap-2 px-3 py-1 text-[13px] ${index !== selected ? 'text-muted' : soft ? "text-muted after:ml-auto after:flex-none after:pl-2 after:font-mono after:text-[11px] after:text-faint after:content-['Tab']" : 'text-text'}`}
+            className={`group relative flex cursor-pointer items-baseline gap-2 px-3 py-1 text-base ${index !== selected ? 'text-muted' : soft ? "text-muted after:ml-auto after:flex-none after:pl-2 after:font-mono after:text-xs after:text-faint after:content-['Tab']" : 'text-text'}`}
           >
             {row(index)}
           </div>
         ))}
       </div>
-      {footer !== undefined && <div className="flex-none border-t border-line px-3 py-1.5 text-[12px] text-faint">{footer}</div>}
+      {footer !== undefined && <div className="flex-none border-t border-line px-3 py-1.5 text-sm text-faint">{footer}</div>}
     </div>
   );
 }

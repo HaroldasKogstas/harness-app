@@ -72,9 +72,59 @@ for (const place of ['main', 'linked'] as const) {
   });
 }
 
+test('a folder with no Repo gives flags as soon as it becomes one, two watches of one folder both get them, and an ignored node_modules gives none', async () => {
+  const own = makeRepo({ commits: 1 });
+  onTestFinished(() => own.dispose());
+  const folder = path.join(own.root, 'late');
+  fs.mkdirSync(path.join(folder, 'node_modules', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(folder, '.gitignore'), 'node_modules/\n');
+  let second = 0;
+  onTestFinished(watchRepo(folder, () => (second += 1)));
+
+  await watching(folder, async (after) => {
+    expect(await after(() => execFileSync('git', ['init', '-q'], { cwd: folder, env: fixtureEnv(own.root), windowsHide: true, stdio: 'ignore' }))).toMatchObject({ tree: true, head: true, refs: true });
+    expect(second).toBeGreaterThan(0);
+    expect(await after(() => fs.writeFileSync(path.join(folder, 'node_modules', 'lib', 'index.js'), 'x'))).toEqual(none());
+    expect(await after(() => fs.writeFileSync(path.join(folder, 'a.txt'), 'x'))).toEqual({ ...none(), tree: true });
+  });
+});
+
+test('a Repo that is deleted and made again at the same path is read again as soon as its watch opens again, and the watch then runs as before', async () => {
+  const own = makeRepo({ commits: 1 });
+  onTestFinished(() => own.dispose());
+  const whole = { ...none(), tree: true, index: true, head: true, refs: true, state: true };
+  const got: Array<Partial<RepoFlags>> = [];
+  onTestFinished(watchRepo(own.path, (flags) => got.push(flags)));
+  await sleep(300);
+  fs.rmSync(own.path, { recursive: true, force: true });
+  fs.mkdirSync(own.path);
+  own.git('init', '-q');
+  got.length = 0;
+  await expect.poll(() => got, { timeout: 5000 }).toContainEqual(whole);
+  await sleep(1000);
+  got.length = 0;
+  fs.writeFileSync(path.join(own.path, 'a.txt'), 'x');
+  own.git('add', '.');
+  await expect.poll(() => got, { timeout: 5000 }).toEqual(expect.arrayContaining([{ tree: true }, { index: true }]));
+});
+
 function makeOld(folder: string, when: Date): void {
   for (const entry of fs.readdirSync(folder, { withFileTypes: true, recursive: true })) fs.utimesSync(path.join(entry.parentPath, entry.name), when, when);
 }
+
+test('git moves a linked worktree with folders in it while the Harness watches it', async () => {
+  const repo = makeRepo({ commits: 1, worktrees: ['moving'] });
+  onTestFinished(() => repo.dispose());
+  const folder = repo.worktrees[0] ?? '';
+  const target = `${folder}-moved`;
+  fs.mkdirSync(path.join(folder, 'src', 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'src', 'deep', 'a.txt'), 'a');
+  await watching(folder, async () => {
+    repo.git('worktree', 'move', folder, target);
+    return Promise.resolve();
+  });
+  expect(fs.existsSync(path.join(target, 'src', 'deep', 'a.txt'))).toBe(true);
+});
 
 test('no read of the page gives a flag while the watch runs, in a Repo with a changed LFS file and files that were last read hours ago', async () => {
   const own = makeRepo({ commits: 3, branches: ['feature/a'], merges: 1, tags: ['v1'], stashes: 1, lfs: { objects: true } });

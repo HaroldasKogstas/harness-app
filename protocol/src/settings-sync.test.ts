@@ -21,6 +21,8 @@ test('each settings key has a decision: only settings of the work travel, and no
       'autoCompactWindow',
       'defaultEffort',
       'defaultModel',
+      'deviceLooks',
+      'extensionSettings.inbox.agentSessions',
       'extensionSettings.inbox.notifications',
       'extensionSettings.inbox.soundPicks',
       'extensionSettings.inbox.sounds',
@@ -39,7 +41,7 @@ test('each settings key has a decision: only settings of the work travel, and no
   );
   for (const [key, group] of Object.entries(settingClasses)) expect([key, syncItems.some((item) => item.key === key)]).toEqual([key, syncDefaults[group] !== null]);
   expect(copyItems.length).toBeGreaterThan(syncItems.length);
-  expect(syncGroups.filter((group) => syncOn({}, group))).toEqual(['prompts', 'new-session', 'helpers', 'stats']);
+  expect(syncGroups.filter((group) => syncOn({}, group))).toEqual(['prompts', 'new-session', 'helpers', 'stats', 'devices']);
   expect(syncOn({ look: true }, 'look')).toBe(false);
   expect(withSyncGroup(withSyncGroup({}, 'alerts', true), 'prompts', false)).toEqual({ alerts: true, prompts: false });
   expect(withSyncGroup({ alerts: true }, 'alerts', false)).toEqual({});
@@ -53,6 +55,7 @@ test('a change needs the share Settings, a Prompt template also Control, an Exte
   expect(syncAllowed('promptTemplates/review', shares({}))).toBe(true);
   expect(syncAllowed('promptTemplates/review', shares({ control: false }))).toBe(false);
   expect(syncAllowed('extensions/git', shares({ plugins: false }))).toBe(false);
+  expect(syncAllowed('deviceLooks/00000000-0000-4000-8000-000000000001', shares({ devices: false }))).toBe(false);
   for (const id of ['defaultPermissionMode', 'riderPath', 'keepGoingPrompt', 'devices', 'port', 'tabDesign', 'extensionSettings', 'extensionSettings.inbox.soundFolder', 'extensionSettings.git.externalDiffTools', 'promptTemplates', 'defaultModel/x', '__proto__']) expect([id, syncAllowed(id, shares({}))]).toEqual([id, false]);
 });
 

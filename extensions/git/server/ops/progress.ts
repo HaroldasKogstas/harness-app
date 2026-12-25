@@ -3,9 +3,10 @@ import path from 'node:path';
 import type { GitServer } from '../../server.ts';
 import { s3Titles, type GitPart } from '../../shared.ts';
 import { readInProgress, type InProgress } from '../state.ts';
+import { madeInRebase, stepLossesOf } from './losses.ts';
 import { readerOf, textOf, type Reader } from './merge.ts';
 
-export type ProgressPart = GitPart<never, 'progress' | 'stateNames' | 'resolveWith' | 'markResolved'>;
+export type ProgressPart = GitPart<never, 'progress' | 'stateNames' | 'stepLosses' | 'resolveWith' | 'markResolved'>;
 
 type Step = 'continue' | 'skip' | 'abort';
 type Facts = { gitDir: string; state: InProgress; staged: boolean; sequencer: boolean; message?: string | null };
@@ -59,8 +60,26 @@ export function createProgress(git: GitServer): ProgressPart {
     return state === null ? null : { reader, gitDir: meta.gitDir, state };
   }
 
-  const pathsInput = (paths: readonly string[]): string => paths.join('\0');
-  const fromFile = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+  type Open = ReadonlyMap<string, ReadonlyMap<string, { mode: string; sha: string }>>;
+
+  async function openConflicts(repo: string): Promise<Open> {
+    const files = new Map<string, Map<string, { mode: string; sha: string }>>();
+    for (const entry of textOf(await readerOf(git, repo).read(['ls-files', '-u', '-z'], 'status')).split('\0')) {
+      const match = /^(\d+) ([0-9a-f]+) (\d)\t(.+)$/s.exec(entry);
+      if (match === null) continue;
+      const [, mode = '', sha = '', stage = '', file = ''] = match;
+      files.set(file, (files.get(file) ?? new Map()).set(stage, { mode, sha }));
+    }
+    return files;
+  }
+
+  const inConflict = (open: Open, paths: readonly string[]): string[] => {
+    const files = paths.filter((file) => open.has(file));
+    if (files.length === 0) throw new Error(paths.length === 1 ? `${paths[0]} is not in conflict.` : 'These files are not in conflict.');
+    return files;
+  };
+
+  const onPaths = (args: string[], paths: readonly string[]): ProgressStep[] => (paths.length === 0 ? [] : [{ args: ['--literal-pathspecs', ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], input: paths.join('\0') }]);
 
   return {
     data: {},
@@ -80,7 +99,12 @@ export function createProgress(git: GitServer): ProgressPart {
       },
       stateNames: async ({ repo }) => {
         const found = await stateOf(repo);
-        if (found === null) return { ours: null, theirs: null, commit: null, done: 0 };
+        if (found === null) {
+          const { folder, read } = readerOf(git, repo);
+          const file = textOf(await read(['diff', '--name-only', '--diff-filter=U', '-z'], 'status')).split('\0')[0] ?? '';
+          const mark = file === '' ? undefined : /^>{7} (.+?)\r?$/m.exec(fileText(path.join(folder, file)) ?? '')?.[1];
+          return { ours: file === '' ? null : textOf(await read(['symbolic-ref', '--short', '-q', 'HEAD'])) || null, theirs: mark ?? null, commit: null, done: 0 };
+        }
         const { reader, gitDir, state } = found;
         const { read } = reader;
         const branch = textOf(await read(['symbolic-ref', '--short', '-q', 'HEAD'])) || null;
@@ -103,24 +127,30 @@ export function createProgress(git: GitServer): ProgressPart {
         const done = start === null ? 0 : Number(textOf(await read(['rev-list', '--count', `${start}..HEAD`], 'log'))) || 0;
         return { ours: branch ?? 'HEAD', theirs: commit === null ? null : commit.sha.slice(0, 7), commit, done };
       },
+      stepLosses: async ({ repo, step }) => {
+        const found = await stateOf(repo);
+        if (found === null) return { files: [], total: 0, made: { commits: [], more: 0 } };
+        const { reader, gitDir, state } = found;
+        const [lost, made] = await Promise.all([
+          stepLossesOf(reader, gitDir, state, step, async (paths) => (await git.conflict.actions.conflictEdits({ repo, paths })).edited),
+          step === 'abort' ? madeInRebase(reader, gitDir, state) : { commits: [], more: 0 },
+        ]);
+        return { ...lost, made };
+      },
       resolveWith: async ({ repo, paths, side }) => {
-        const { read } = readerOf(git, repo);
-        const listed = await read(['ls-files', '-u', '-z'], 'status');
-        const stage = side === 'ours' ? '2' : '3';
-        const have = new Set<string>();
-        for (const entry of textOf(listed).split('\0')) {
-          const tab = entry.indexOf('\t');
-          if (tab > 0 && entry.slice(0, tab).split(' ')[2] === stage) have.add(entry.slice(tab + 1));
-        }
-        const keep = paths.filter((file) => have.has(file));
-        const gone = paths.filter((file) => !have.has(file));
+        const open = await openConflicts(repo);
+        const files = inConflict(open, paths).map((file) => ({ file, taken: open.get(file)?.get(side === 'ours' ? '2' : '3') }));
+        const keep = files.flatMap(({ file, taken }) => (taken === undefined || taken.mode === '160000' ? [] : [file]));
+        const gone = files.flatMap(({ file, taken }) => (taken === undefined ? [file] : []));
         const steps = [
-          ...(keep.length > 0 ? [{ args: ['checkout', `--${side}`, ...fromFile], input: pathsInput(keep) }, { args: ['add', ...fromFile], input: pathsInput(keep) }] : []),
-          ...(gone.length > 0 ? [{ args: ['rm', '--quiet', ...fromFile], input: pathsInput(gone) }] : []),
+          ...onPaths(['checkout', `--${side}`], keep),
+          ...onPaths(['add'], keep),
+          ...onPaths(['rm', '--quiet'], gone),
+          ...files.flatMap(({ file, taken }) => (taken?.mode === '160000' ? [{ args: ['update-index', '--cacheinfo', `160000,${taken.sha},${file}`] }] : [])),
         ];
         return git.queue.runOperation(repo, { kind: 'resolveWith', title: s3Titles.resolveWith, network: false, steps });
       },
-      markResolved: ({ repo, paths }) => git.queue.runOperation(repo, { kind: 'markResolved', title: s3Titles.markResolved, network: false, steps: [{ args: ['add', '-A', ...fromFile], input: pathsInput(paths) }] }),
+      markResolved: async ({ repo, paths }) => git.queue.runOperation(repo, { kind: 'markResolved', title: s3Titles.markResolved, network: false, steps: onPaths(['add', '-A'], inConflict(await openConflicts(repo), paths)) }),
     },
   };
 }

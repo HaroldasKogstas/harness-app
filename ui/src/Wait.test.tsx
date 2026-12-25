@@ -44,7 +44,7 @@ test('a wait that ends before its delay never shows', () => {
   expect(screen.queryByText('Reading')).toBeNull();
 });
 
-test('a busy button shows the spinner and its busy text and is off', () => {
+test('a busy button is off at once, and shows the spinner and its busy text only when the wait lasts', async () => {
   const click = vi.fn();
   const { rerender } = render(
     <BusyButton busyText="Applying…" onClick={click} className="btn">
@@ -59,8 +59,9 @@ test('a busy button shows the spinner and its busy text and is off', () => {
       Apply
     </BusyButton>,
   );
-  expect(button.textContent).toBe('Applying…');
+  expect(button.textContent).toBe('Apply');
   expect((button as HTMLButtonElement).disabled).toBe(true);
+  await vi.waitFor(() => expect(button.textContent).toBe('Applying…'));
   expect(button.getAttribute('aria-busy')).toBe('true');
   expect(button.querySelector('[data-testid="spinner"]')).not.toBeNull();
   expect(button.className).toBe('btn');
@@ -74,19 +75,52 @@ test('a busy button whose click gives a promise is busy until the promise ends, 
   fireEvent.click(button);
   expect(button.disabled).toBe(true);
   expect(button.textContent).toBe('Refresh');
-  expect(button.querySelector('[data-testid="spinner"]')).not.toBeNull();
+  expect(button.querySelector('[data-testid="spinner"]')).toBeNull();
+  await vi.waitFor(() => expect(button.querySelector('[data-testid="spinner"]')).not.toBeNull());
   await act(async () => finish());
   expect(button.disabled).toBe(false);
   expect(button.querySelector('[data-testid="spinner"]')).toBeNull();
   rerender(<BusyButton onClick={() => new Promise<void>((_resolve, reject) => (fail = reject))}>Refresh</BusyButton>);
   fireEvent.click(button);
   expect(button.disabled).toBe(true);
-  await act(async () => fail(new Error('The engine server is not connected. Try again.')));
+  await act(async () => fail(new Error('The Harness is reconnecting. Try again in a moment.')));
   expect(button.disabled).toBe(false);
-  expect(screen.getByRole('alert').textContent).toBe('The engine server is not connected. Try again.');
+  expect(screen.getByRole('alert').textContent).toBe('The Harness is reconnecting. Try again in a moment.');
   rerender(<BusyButton onClick={() => new Promise<void>(() => {})}>Refresh</BusyButton>);
   fireEvent.click(button);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a busy button gives the focus back when its work ends, and never takes it from another part', async () => {
+  let finish: () => void = () => {};
+  render(
+    <>
+      <BusyButton onClick={() => new Promise<void>((resolve) => (finish = resolve))}>Refresh</BusyButton>
+      <input aria-label="Filter" />
+    </>,
+  );
+  const button = screen.getByRole('button');
+  const field = screen.getByRole('textbox');
+  const toBody = (): void => {
+    field.focus();
+    field.blur();
+    expect(document.activeElement).toBe(document.body);
+  };
+  button.focus();
+  fireEvent.click(button);
+  toBody();
+  await act(async () => finish());
+  expect(document.activeElement).toBe(button);
+
+  fireEvent.click(button);
+  field.focus();
+  await act(async () => finish());
+  expect(document.activeElement).toBe(field);
+
+  fireEvent.click(button);
+  toBody();
+  await act(async () => finish());
+  expect(document.activeElement).toBe(document.body);
 });
 
 test('a busy button with no promise and no busy state stays on, and an off button stays off', () => {

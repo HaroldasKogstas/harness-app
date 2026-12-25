@@ -4,12 +4,8 @@ import { registerCommand } from '../commands.ts';
 import type { RegionProps } from '../Page.tsx';
 import { setQuickLaunch } from '../QuickLaunch.tsx';
 import { BranchIcon } from '../OpenPage.tsx';
-import { ToolbarButton } from './button.tsx';
+import { noRepo, ToolbarButton } from './button.tsx';
 import { openParentRepo, parentOfSubmodule } from '../submodule/actions.tsx';
-
-const noRepo = 'No Repo is open';
-
-const sameFolder = (one: string, two: string): boolean => one.replace(/[\\/]+$/, '').toLowerCase() === two.replace(/[\\/]+$/, '').toLowerCase();
 
 export function webLink(url: string): string | null {
   const text = url.trim();
@@ -42,47 +38,39 @@ function useFolderCommand(name: string, folder: string | null, run: (folder: str
   );
 }
 
-export function QuickLaunchButton(_props: RegionProps) {
-  return <ToolbarButton label="Quick Launch" icon="launch" onClick={() => setQuickLaunch(true)} />;
+export function QuickLaunchButton({ api }: RegionProps) {
+  const keysOf = api.useKeys();
+  return <ToolbarButton label="Quick Launch" icon="launch" keys={keysOf(`${api.name}.quick-launch`)} onClick={() => setQuickLaunch(true)} />;
 }
 
 export function RepoBox(props: RegionProps) {
   const { api, page, setPage } = props;
   const tabs = api.useData('tabs');
   const repo = api.useData('repo', page.repo);
-  const operations = api.useData('operations');
   const tab = tabs?.tabs.find((item) => item.id === page.repo);
   const folder = repo?.path ?? tab?.path ?? null;
   useEffect(() => {
     if (tab !== undefined && tab.name !== page.name) setPage({ name: tab.name });
   }, [tab?.name, page.name]);
 
-  if (page.repo === null) return <p className="min-w-0 truncate text-center text-faint">{tabs === undefined || (tabs.tabs.length > 0 && page.view !== 'open') ? '' : noRepo}</p>;
-  const running = folder === null ? undefined : operations?.find((operation) => (operation.state === 'running' || operation.state === 'waiting') && sameFolder(operation.folder, folder));
+  if (page.repo === null) return <p className="min-w-0 truncate text-center text-faint">{tabs === undefined || (tabs.tabs.length > 0 && page.view !== 'open') ? '' : 'No Repo is open'}</p>;
   const head = repo?.head;
-  const branch = head === undefined ? (tab?.branch ?? null) : head.detached ? `HEAD detached at ${(head.sha ?? '').slice(0, 8)}` : head.unborn ? `${head.branch ?? 'HEAD'} (no commits yet)` : head.branch;
+  const branch = head === undefined ? (tab?.branch ?? null) : head.detached ? `HEAD detached at ${(head.sha ?? '').slice(0, 7)}` : head.unborn ? `${head.branch ?? 'HEAD'} (no commits yet)` : head.branch;
   const read = repo === undefined || repo === null ? null : clock(repo.readAt);
   return (
     <div data-testid="git-repo-box" className="flex min-w-0 flex-col items-center leading-tight" title={`${folder ?? page.repo}${branch === null ? '' : `\n${branch}`}`}>
       {repo != null && parentOfSubmodule(repo.gitDir) !== null ? (
-        <button type="button" title="Open the parent repository" onClick={() => void openParentRepo(props, repo.gitDir)} className="max-w-full truncate text-[12.5px] font-semibold text-text hover:underline">
+        <button type="button" title="Open the parent repository" onClick={() => void openParentRepo(props, repo.gitDir)} className="max-w-full truncate text-base font-semibold text-text hover:underline">
           {tab?.name ?? page.name ?? page.repo}
         </button>
       ) : (
-        <span className="max-w-full truncate text-[12.5px] font-semibold text-text">{tab?.name ?? page.name ?? page.repo}</span>
+        <span className="max-w-full truncate text-base font-semibold text-text">{tab?.name ?? page.name ?? page.repo}</span>
       )}
-      {running !== undefined ? (
-        <span className="flex max-w-full items-center gap-1.5 truncate text-[11.5px] text-muted">
-          <api.Spinner className="size-3" />
-          <span className="truncate">{running.state === 'waiting' && running.waitsFor !== null ? `Waits for: ${running.waitsFor}` : `${running.progress?.phase ?? running.title}${running.progress?.percent == null ? '' : ` ${Math.round(running.progress.percent)}%`}`}</span>
-        </span>
-      ) : (
-        <span className="flex max-w-full items-center gap-1 truncate font-mono text-[11.5px] text-muted">
-          {branch !== null && <BranchIcon />}
-          <span className="truncate">{branch ?? (repo?.error ?? '')}</span>
-          {repo?.slow === true && read !== null && <span className="flex-none font-sans text-faint">· Slow refresh, read at {read}</span>}
-        </span>
-      )}
+      <span className="flex max-w-full items-center gap-1 truncate font-mono text-sm text-muted">
+        {branch !== null && <BranchIcon />}
+        <span className="truncate">{branch ?? (repo?.error ?? '')}</span>
+        {repo?.slow === true && read !== null && <span className="flex-none font-sans text-faint">· Slow refresh, read at {read}</span>}
+      </span>
     </div>
   );
 }
@@ -104,7 +92,7 @@ export function OpenInButton(props: RegionProps) {
         if (folder === null) return;
         const rect = event.currentTarget.getBoundingClientRect();
         const extra: MenuEntry[] = [
-          { id: 'open-remote', label: 'Open the remote in the browser', ...(link === null ? { off: remote === undefined ? 'The Repo has no remote' : 'The remote has no web page' } : {}), run: () => link !== null && window.open(link, '_blank') },
+          { id: 'open-remote', label: 'Open the Remote in the Browser', ...(link === null ? { off: remote === undefined ? 'The Repo has no remote' : 'The remote has no web page' } : {}), run: () => link !== null && window.open(link, '_blank') },
           { id: 'console', label: 'Console', hint: `${api.name}.console`, run: () => api.openTerminalTab(folder, { newTab: true }) },
         ];
         api.openPathMenu(folder, { at: { x: rect.left, y: rect.bottom }, extra: [extra] });
@@ -115,7 +103,8 @@ export function OpenInButton(props: RegionProps) {
 
 export function ConsoleButton(props: RegionProps) {
   const { api } = props;
+  const keysOf = api.useKeys();
   const folder = useRepoFolder(props);
   useFolderCommand('console', folder, (current) => api.openTerminalTab(current, { newTab: true }));
-  return <ToolbarButton label="Console" icon="console" {...(folder === null ? { off: noRepo } : {})} onClick={() => folder !== null && api.openTerminalTab(folder, { newTab: true })} />;
+  return <ToolbarButton label="Console" icon="console" keys={keysOf(`${api.name}.console`)} {...(folder === null ? { off: noRepo } : {})} onClick={() => folder !== null && api.openTerminalTab(folder, { newTab: true })} />;
 }

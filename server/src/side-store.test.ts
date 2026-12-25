@@ -29,6 +29,10 @@ function open(migrations: Migration[], log?: Log): SideStore {
 const marks: Migration = { number: 1, sql: 'CREATE TABLE marks (session TEXT PRIMARY KEY)' };
 const pinned: Migration = { number: 2, sql: 'ALTER TABLE marks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0' };
 
+test('a write does not wait for the disk, because each write stops the engine server', () => {
+  expect(open([marks]).db.prepare('PRAGMA synchronous').get()).toEqual({ synchronous: 1 });
+});
+
 test('runs the numbered migrations in order on side-store.db in WAL mode with a WAL file of at most 4 MiB after a checkpoint, and records the number of the last one', () => {
   const store = open([marks, pinned]);
   store.db.prepare('INSERT INTO marks (session, pinned) VALUES (?, ?)').run('s1', 1);
@@ -90,6 +94,40 @@ test('a start that migrates succeeds while another program holds an old copy ope
     expect(logged).toEqual([['side-store-copy-delete-failed', expect.objectContaining({ file: oldest })]]);
   } finally {
     viewer.close();
+  }
+});
+
+test('a damaged side store goes into side-store-copies, and the newest good copy, or a new side store, takes its place', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-side-damaged-'));
+  const file = path.join(dir, 'side-store.db');
+  const damage = (): void => fs.writeFileSync(file, 'This is not a database. '.repeat(400));
+  const first = [{ number: 1, sql: 'CREATE TABLE marks (name TEXT)' }];
+  const second = [...first, { number: 2, sql: 'CREATE TABLE more (name TEXT)' }];
+  try {
+    const old = openSideStore(dir, first);
+    old.db.exec("INSERT INTO marks VALUES ('kept')");
+    old.close();
+    openSideStore(dir, second).close();
+
+    damage();
+    const restored = openSideStore(dir, second);
+    expect(restored.restored).toMatch(/^side-store-.+-v1\.db$/);
+    expect(restored.version).toBe(2);
+    expect(restored.db.prepare('SELECT name FROM marks').all()).toEqual([{ name: 'kept' }]);
+    restored.close();
+    expect(fs.readdirSync(path.join(dir, 'side-store-copies')).filter((name) => name.startsWith('damaged-'))).toHaveLength(1);
+
+    for (const name of fs.readdirSync(path.join(dir, 'side-store-copies'))) fs.rmSync(path.join(dir, 'side-store-copies', name));
+    damage();
+    const empty = openSideStore(dir, second);
+    expect(empty.restored).toBe('');
+    expect(empty.db.prepare('SELECT name FROM marks').all()).toEqual([]);
+    empty.close();
+    const again = openSideStore(dir, second);
+    expect(again.restored).toBeNull();
+    again.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

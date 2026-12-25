@@ -41,6 +41,21 @@ test('an API error that ends the turn gives an Error with its error, a stop with
   ]);
 });
 
+test('the copied lines of a Fork give no event, and the first Turn of the Fork itself does', () => {
+  const forkedFrom = { sessionId: 's0', messageUuid: 'm0' };
+  expect(
+    run([
+      line('prompt', { content: 'Fix the parser.', forkedFrom }),
+      reply('The parser works.', 'end_turn', { forkedFrom }),
+      line('prompt', { uuid: 'p7', content: 'Now the lexer.' }),
+      reply('The lexer works.', 'end_turn', { uuid: 'r7' }),
+    ]),
+  ).toEqual([
+    { type: 'prompt', text: 'Now the lexer.', key: 'p7' },
+    { type: 'finished', text: 'The lexer works.', tasks: 0, start: 'prompt', key: 'r7', target: 'p7' },
+  ]);
+});
+
 test.each([
   ['command', '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep the tests</command-args>', 'command', '/compact keep the tests'],
   ['task-notification', '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n</task-notification>', 'task', null],
@@ -63,7 +78,7 @@ test('a reply with no turn start line is a turn that starts Not known, an end fr
   expect(events.end(100)).toBeNull();
 
   events.step(line('prompt', { content: 'Go.' }));
-  expect(events.cut(120)).toEqual({ type: 'error', sessionId: 's1', at: 120, text: 'The process ended during the turn.' });
+  expect(events.cut(120)).toEqual({ type: 'error', sessionId: 's1', at: 120, text: 'Claude Code stopped during the Turn.' });
   expect(events.cut(121)).toBeNull();
 });
 
@@ -74,7 +89,7 @@ test('the text of an AskUserQuestion call and of an ExitPlanMode call give the r
     reply('', 'tool_use', {
       content: [
         { type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which file?\nPick one.' }] } },
-        { type: 'tool_use', id: 'x1', name: 'ExitPlanMode', input: { plan: '\nFix the parser.\nThen the lexer.' } },
+        { type: 'tool_use', id: 'x1', name: 'ExitPlanMode', input: { plan: '\n## Fix the parser.\nThen the lexer.' } },
         { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'npm test' } },
       ],
     }),

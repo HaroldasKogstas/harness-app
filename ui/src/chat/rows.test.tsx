@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { ChatNotice, ChatToolCall } from '@harness/protocol/chat';
+import type { MenuEntry } from '@harness/extension-api';
+import type { ChatNotice, ChatToolCall, ToolDetail } from '@harness/protocol/chat';
 import { resetTime } from '@harness/protocol/usage';
-import { ChatContext } from './context.ts';
+import { ChatContext, type ChatActions } from './context.ts';
 import { Child, Command, Compaction, Interrupt, Message, Notice, Report, Shell, Tasks, ToolCalls } from './rows.tsx';
 
 beforeEach(() => {
@@ -33,7 +34,7 @@ const tool = (id: string, extra: Partial<ChatToolCall> = {}): ChatToolCall => ({
   ...extra,
 });
 
-function withActions(node: ReactNode, actions: Partial<{ output(id: string): Promise<string | null>; openSession(id: string): void }> = {}) {
+function withActions(node: ReactNode, actions: Partial<ChatActions> = {}) {
   return render(<ChatContext value={{ output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal', page: () => {}, ...actions }}>{node}</ChatContext>);
 }
 
@@ -49,24 +50,57 @@ test('a tool call is one line with its icon, name, argument, and result, and a c
   expect(output).toHaveBeenCalledWith('t1');
 });
 
-test('an error turns its line red and keeps its text open, a faint call is faint, and an Agent call opens the lines of its Subagent', () => {
+test('a right-click on a file call opens the menu of that file with its whole path, and one on a command offers to copy the whole command and its output', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const openMenu = vi.fn();
+  const menu = vi.fn();
+  const inputs: Record<string, Record<string, unknown>> = { t1: { file_path: 'C:\\work\\demo\\src\\app.ts' }, t2: { command: 'npm test &&\n  npm run lint' } };
+  const actions = { openMenu, files: { previewHeight: 100, resize: () => {}, open: () => {}, show: () => {}, menu }, detail: async (id: string) => ({ input: inputs[id] ?? {}, result: null }) as unknown as ToolDetail, output: async () => 'all good' };
+  withActions(<ToolCalls calls={[tool('t1'), tool('t2', { name: 'Bash', label: 'Bash', argument: 'npm test &&…', result: 'exit 0' })]} />, actions);
+
+  fireEvent.contextMenu(screen.getByRole('button', { name: /Read/ }), { clientX: 10, clientY: 20 });
+  await waitFor(() => expect(menu).toHaveBeenCalledWith('C:\\work\\demo\\src\\app.ts', { x: 10, y: 20 }, { image: false, preview: false }));
+
+  fireEvent.contextMenu(screen.getByRole('button', { name: /Bash/ }));
+  const entries: MenuEntry[] = openMenu.mock.lastCall?.[2].flat() ?? [];
+  expect(entries.map((item) => item.label)).toEqual(['Copy the command', 'Copy the output']);
+  await entries[0]?.run?.();
+  expect(writeText).toHaveBeenLastCalledWith('npm test &&\n  npm run lint');
+  await entries[1]?.run?.();
+  expect(writeText).toHaveBeenLastCalledWith('all good');
+  vi.unstubAllGlobals();
+});
+
+test('an error turns its line red and keeps its text open, a faint call is faint, and an Agent call asks for the lines of its Subagent when it opens and at each change of its facts', async () => {
   const sub = tool('s1', { name: 'Grep', label: 'Grep', argument: 'setTimeout', result: '3 matches' });
-  withActions(
+  const later = tool('s2', { name: 'Read', label: 'Read', argument: 'src/late.ts', result: null });
+  const tools = [sub];
+  const detail = vi.fn(async () => ({ input: {}, result: null, error: false, meta: null, files: [], tools: [...tools] }));
+  const actions = { output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal' as const, page: () => {}, detail };
+  const shown = (uses: number) => (
+    <ChatContext value={actions}>
     <ToolCalls
       calls={[
         tool('t1', { name: 'Bash', label: 'Bash', argument: 'npm test', result: 'exit 1', error: true, errorText: 'The made-up test failed.' }),
         tool('t2', { name: 'ToolSearch', label: 'ToolSearch', argument: 'select:Read', result: null, quiet: true }),
-        tool('t3', { name: 'Agent', label: 'Agent', argument: 'Check the suites', result: null, subagent: { agentId: 'a1', type: 'Explore', name: 'Check the suites', uses: 1, tokens: null, context: null, ms: null, running: false, now: null, tools: [sub] } }),
+        tool('t3', { name: 'Agent', label: 'Agent', argument: 'Check the suites', result: null, subagent: { agentId: 'a1', type: 'Explore', name: 'Check the suites', uses, tokens: null, context: null, ms: null, running: true, now: null } }),
       ]}
-    />,
+    />
+    </ChatContext>
   );
+  const { rerender } = render(shown(1));
 
-  expect(screen.getByRole('button', { name: /Bash/ }).className).toContain('text-red');
+  expect(screen.getByText('Bash').className).toContain('text-red');
   expect(screen.getByText('The made-up test failed.')).toBeDefined();
   expect(screen.getAllByTestId('tool-call')[1]?.className).toContain('opacity-55');
   expect(screen.queryByText('setTimeout')).toBeNull();
+  expect(detail).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: /Agent/ }));
-  expect(screen.getByRole('button', { name: /Grep/ }).textContent).toBe('GrepsetTimeout3 matches');
+  expect((await screen.findByRole('button', { name: /Grep/ })).textContent).toBe('GrepsetTimeout3 matches');
+  tools.push(later);
+  rerender(shown(2));
+  expect(await screen.findByRole('button', { name: /late/ })).toBeDefined();
 });
 
 test('a task update is one line', () => {
@@ -154,7 +188,7 @@ test('a slash command is a mono bubble with the first line of its output under i
   expect(name.parentElement?.textContent).toBe('/review opus');
   expect(name.parentElement?.parentElement?.className).toContain('font-mono');
   expect(screen.queryByText('Saved as the default.')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Set model to Opus.' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Set model to Opus\.\s?· 1 more line$/ }));
   expect(screen.getByText('Saved as the default.')).toBeDefined();
 });
 
@@ -184,6 +218,21 @@ test('the output of a ! command scrolls in the max height of tool output, and th
   for (const button of screen.getAllByRole('button', { name: 'Copy' })) fireEvent.click(button);
   expect(writeText.mock.calls).toEqual([['one\ntwo'], ['Set model to Opus.\nSaved.'], ['4c1d2ab Made-up commit']]);
   vi.unstubAllGlobals();
+});
+
+test('the output of a web search has no raw list of links, because its card shows them as links', async () => {
+  withActions(<ToolCalls calls={[tool('t1', { name: 'WebSearch', label: 'WebSearch', argument: 'clock format' })]} />, { output: async () => 'Web search results for query: "clock format"\n\nLinks: [{"title":"A page","url":"https://example.com/a"}]\n\nThe format has 24 hours.' });
+  fireEvent.click(screen.getByRole('button', { name: /Web search/ }));
+  await waitFor(() => expect(screen.getByTestId('tool-output').textContent).toBe('Web search results for query: "clock format"\n\nThe format has 24 hours.'));
+});
+
+test('a call that gave only a picture shows no empty output box under it, and a call that gave nothing says so with no Copy button', async () => {
+  withActions(<ToolCalls calls={[tool('t1', { images: 1, result: 'picture' }), tool('t2', { name: 'mcp__docs__save', label: 'docs: save' })]} />, { output: async () => '' });
+  fireEvent.click(screen.getByRole('button', { name: /Read/ }));
+  await waitFor(() => expect(screen.queryByTestId('tool-output')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: /docs: save/ }));
+  await waitFor(() => expect(screen.getByTestId('tool-output').textContent).toBe('No output.'));
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
 });
 
 test('an open tool call shows a wait while its output loads', async () => {
@@ -238,6 +287,33 @@ test('a notice that needs a sign-in has Sign in; after the sign-in works it says
   const { signIn: _, ...plain } = item;
   show('ready', plain);
   expect(screen.queryAllByRole('button')).toHaveLength(0);
+});
+
+test('the newest error has Try again and Mark as read, an error that you saw keeps Try again, an error that needs a sign-in has no Try again, and an older error has no button', () => {
+  const again = vi.fn(async () => {});
+  const run = vi.fn();
+  const item: ChatNotice = { kind: 'notice', id: 'n1', tone: 'error', text: 'API Error: 529 Overloaded', resetsAt: null };
+  const show = (notice: string, own = item, read = false) =>
+    render(
+      <ChatContext value={{ output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal', page: () => {}, signIn: { state: () => 'ready', start: vi.fn(), resend: vi.fn() }, markRead: { notice, run: read ? undefined : run, again } }}>
+        <Notice item={own} />
+      </ChatContext>,
+    );
+  const names = (): Array<string | null> => screen.queryAllByRole('button').map((button) => button.textContent);
+
+  show('n1');
+  expect(names()).toEqual(['Try again', 'Mark as read']);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(again).toHaveBeenCalledTimes(1);
+  cleanup();
+  show('n1', item, true);
+  expect(names()).toEqual(['Try again']);
+  cleanup();
+  show('n1', { ...item, signIn: true });
+  expect(names()).toEqual(['Sign in', 'Mark as read']);
+  cleanup();
+  show('n2');
+  expect(names()).toEqual([]);
 });
 
 test('a sign-in that runs shows its wait next to Sign in until the sign-in ends', () => {

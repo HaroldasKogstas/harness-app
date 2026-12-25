@@ -35,7 +35,7 @@ test('the thread holds over a new open, sends the answered pairs as history, and
   const again = openSideChat({ db: store.db });
   expect(again.view('s1').entries.map((entry) => [entry.question, entry.answer, entry.error])).toEqual([
     ['first?', 'one', null],
-    ['second?', null, 'The Engine could not answer: API Error: overloaded'],
+    ['second?', null, 'Claude could not answer: API Error: overloaded'],
     ['third?', 'three', null],
   ]);
   expect(again.view('s2').entries).toEqual([]);

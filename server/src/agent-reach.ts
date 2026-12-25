@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import { agentAnswer, agentNotice, agentReplyLimit, modeClass, senderName, sessionIdOf } from '@harness/protocol/agent-message';
 import { agentsWindow, type PeerSession } from '@harness/protocol/devices';
+import { homeOf, seenFrom, type Networks } from '@harness/protocol/network-paths';
 import { folderKey, projectsOf } from '@harness/protocol/project-join';
 import { showsRunning, type ListedSession, type SessionState } from '@harness/protocol/sessions';
 import { bars, barText, gateText, promptGate, sentence, TurnFact, type AgentAnswer, type AgentDesk, type Caller, type SwitchInput } from './agent-desk.ts';
@@ -47,6 +48,7 @@ export type ReachOptions = {
   start(input: NewSessionInput, caller: string): Promise<Started | { refused: string }>;
   transcriptOf(folder: string, sessionId: string): string;
   folderOf(value: string): { folder: string } | { error: string };
+  networks(): Networks;
   openTab(device: string, sessionId: string, near: string): void;
   tell(sessionId: string, text: string): 'sent' | 'later' | 'drop';
   now?(): number;
@@ -327,14 +329,28 @@ export function createAgentReach(options: ReachOptions): AgentReach {
     return (projects.find((item) => project.repo !== undefined && item.repo === project.repo) ?? projects.find((item) => item.name.toLowerCase() === project.name.toLowerCase()))?.path ?? null;
   }
 
+  function folderFor(folder: string, place: PeerPc | 'own'): string {
+    const networks = options.networks();
+    const home = homeOf(folder, networks);
+    if (home.device === null && home.path === folder) return folder;
+    return seenFrom(place === 'own' ? null : place.deviceId, home, networks) ?? folder;
+  }
+
   async function start(input: StartInput, callerId: string): Promise<AgentAnswer> {
     const { device, notify, openTab, ...given } = input;
-    const folder = given.folder?.trim() === '' ? undefined : given.folder;
+    const folder = given.folder?.trim() === '' ? undefined : given.folder?.trim();
     const named = device === undefined || device.trim() === '' ? null : pcNamed(device);
     if (typeof named === 'string' && named !== 'own') return no(named);
     const notes: string[] = [];
     let place: PeerPc | 'own' = named ?? 'own';
-    if (named === null && folder !== undefined && 'error' in options.folderOf(folder)) {
+    const owner = named !== null || folder === undefined ? undefined : options.peers().find((pc) => pc.deviceId === homeOf(folder, options.networks()).device);
+    if (owner !== undefined && folder !== undefined) {
+      const same = `${folder} is the folder ${folderFor(folder, owner)} of ${owner.name}`;
+      const refused = reachRefusal(owner, options.on());
+      if (refused !== null) return no(`${same}, so the Session starts there. ${refused} With device "this", it starts on ${options.own().name}.`);
+      place = owner;
+      notes.push(`${same}, so the Session started there.`);
+    } else if (named === null && folder !== undefined && 'error' in options.folderOf(folder)) {
       const [only, more] = homesOf(folder);
       if (only !== undefined && more === undefined) {
         place = only;
@@ -342,12 +358,12 @@ export function createAgentReach(options: ReachOptions): AgentReach {
       }
     }
     if (place === 'own') {
-      const started = await options.start({ ...given, ...(openTab === undefined ? {} : { openTab }) }, callerId);
+      const started = await options.start({ ...given, ...(folder === undefined ? {} : { folder: folderFor(folder, place) }), ...(openTab === undefined ? {} : { openTab }) }, callerId);
       if ('refused' in started) return no(started.refused);
       if (notify === true) watch(callerId, started.sessionId, 'own', started.name, '');
       return ok([startedText(started, options.transcriptOf(started.folder, started.sessionId)), ...(notify === true ? [backText] : [])].join('\n'));
     }
-    const home = folder ?? folderOn(place, callerId);
+    const home = folder === undefined ? folderOn(place, callerId) : folderFor(folder, place);
     if (home === null) return no(`Give folder: a Project of ${place.name}, by its name or its path. This Session has no Project that ${place.name} also has. list_devices shows its Projects.`);
     const answer = await there(place, 'new_session', { ...given, folder: home }, callerOf(callerId));
     const sessionId = [...answer.text.matchAll(/^Link: harness:\/\/session\/([A-Za-z0-9_-]{1,100})$/gm)].at(-1)?.[1];

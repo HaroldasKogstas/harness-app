@@ -67,6 +67,7 @@ const free: Record<string, string> = {
   'commit.description': message,
   'stashSave.message': message,
   'stashRename.message': message,
+  'restoreDeleted.deleted.stashes[].message': message,
   'answerPrompt.text': message,
   'tagCreate.message': message,
   'worktreeLock.reason': message,

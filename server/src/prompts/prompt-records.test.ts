@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { ListedSession } from '@harness/protocol/sessions';
 import { migrations } from '../migrations.ts';
 import type { PromptText } from '../search/prompt-rows.ts';
+import type { IndexChange } from '../search/search-index.ts';
 import { openSideStore, type SideStore } from '../side-store.ts';
 import { createPromptRecords } from './prompt-records.ts';
 
@@ -31,7 +32,7 @@ function setup() {
   db.prepare("INSERT INTO drafts (owner, text, data) VALUES ('s1', '', ?)").run(JSON.stringify({ parts: [], cursor: 0 }));
   fs.writeFileSync(path.join(claudeFolder, 'history.jsonl'), `${JSON.stringify({ display: 'Plan the release', pastedContents: {}, project: 'C:\\work\\old', sessionId: 'gone', timestamp: 500 })}\n`);
   let rows: PromptText[] = [{ session: 's1', uuid: 'u1', text: 'Fix the build' }];
-  let notify: (change: { sessions: readonly string[] }) => void = () => {};
+  let notify: (change: IndexChange) => void = () => {};
   const asked: Array<readonly string[] | null> = [];
   const records = createPromptRecords({
     db,
@@ -50,7 +51,7 @@ function setup() {
     tabs: () => new Map([['t1', { open: true, folder: 'C:\\work\\demo', closedAt: null }]]),
     waitMs: 10,
   });
-  return { records, asked, change: (next: PromptText[], sessions: string[]) => ((rows = next), notify({ sessions })) };
+  return { records, asked, change: (next: PromptText[], sessions: string[], prompts = true) => ((rows = next), notify({ sessions, prompts })) };
 }
 
 test('the list holds the Prompts of the index with their times, the sent Prompts of the Harness, the CLI Prompts, the kept Drafts, and the live Drafts that are not empty', async () => {
@@ -63,6 +64,15 @@ test('the list holds the Prompts of the index with their times, the sent Prompts
     ['draft:tab:t1', 'tab', 'Half a plan', 2500, false],
     ['kept:k1', 'kept', 'An idea for later', 2000, false],
   ]);
+  records.close();
+});
+
+test('a change of the index with no new Prompt asks the index nothing', async () => {
+  const { records, asked, change } = setup();
+  await records.list();
+  change([{ session: 's1', uuid: 'u1', text: 'Fix the build' }], ['s1'], false);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(asked).toEqual([null]);
   records.close();
 });
 

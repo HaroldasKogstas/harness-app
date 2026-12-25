@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { commitDate } from '../CommitList.tsx';
 import type { GitUi } from '../Page.tsx';
 import { ageOf, useFileViews } from './views.ts';
@@ -19,12 +19,20 @@ export function selectedLines(host: Element | null, fallback: number): [number, 
   return [Math.min(...numbers, fallback), Math.max(...numbers, fallback)];
 }
 
-export const ageOpacity =(age: number): number => 0.12 + 0.88 * age;
+export const focusView = (box: Element | null): void => (box?.querySelector<HTMLElement>('[data-view-shown] :is([role="list"], [data-view-main])') ?? (box as HTMLElement | null))?.focus();
+
+export function useViewFocus(ready: boolean): void {
+  useEffect(() => {
+    if (ready && document.activeElement?.matches('[data-large-view]') === true) focusView(document.activeElement);
+  }, [ready]);
+}
+
+export const ageOpacity = (age: number): number => 0.12 + 0.88 * age;
 
 export function TimeLine({ range }: { range: { oldest: number; newest: number } }) {
   if (range.oldest === 0) return null;
   return (
-    <span data-testid="time-line" title="The age of the commits: older to newer" className="flex flex-none items-center gap-1.5 text-[11px] text-faint">
+    <span data-testid="time-line" title="The age of the commits: older to newer" className="flex flex-none items-center gap-1.5 text-xs text-faint">
       <span>{commitDate(range.oldest).split(' ').slice(0, 3).join(' ')}</span>
       <span aria-hidden="true" className="flex h-2.5 overflow-hidden rounded-[2px] border border-line">
         {steps.map((step) => (
@@ -43,8 +51,8 @@ export function AgeMark({ time, range, className = '' }: { time: number; range: 
 export function ViewHeader({ title, path, children, onClose }: { title: string; path: string; children?: ReactNode; onClose(): void }) {
   return (
     <div className="flex h-9 flex-none items-center gap-3 border-b border-line px-3">
-      <span className="flex-none text-[12.5px] font-semibold text-text">{title}</span>
-      <span className="min-w-0 truncate font-mono text-[12px] text-muted" title={path}>
+      <span className="flex-none text-base font-semibold text-text">{title}</span>
+      <span className="min-w-0 truncate font-mono text-sm text-muted" title={path}>
         {path}
       </span>
       <span className="flex-1" />
@@ -60,7 +68,7 @@ export function ReadState({ api, file, done, error, count, onCancel, onAgain }: 
   if (!done) {
     return (
       <span className="flex flex-none items-center gap-2">
-        <api.Wait text={`Reading the history of ${file}...${count === undefined ? '' : ` ${count}`}`} className="text-[12px]" />
+        <api.Wait text={`Reading the history of ${file}…${count === undefined ? '' : ` ${count}`}`} className="text-sm" />
         <button type="button" onClick={onCancel} className="btn btn-secondary h-7">
           Cancel
         </button>
@@ -70,7 +78,7 @@ export function ReadState({ api, file, done, error, count, onCancel, onAgain }: 
   if (error === null) return null;
   return (
     <span className="flex min-w-0 flex-none items-center gap-2">
-      <span role="alert" className="max-w-[360px] truncate text-[12px] text-red" title={error}>
+      <span role="alert" className="max-w-[360px] truncate text-sm text-red" title={error}>
         {error}
       </span>
       <button type="button" onClick={onAgain} className="btn btn-secondary h-7">

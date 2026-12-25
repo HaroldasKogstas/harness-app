@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { flatLines, floatTop, linesOfRows, rowsOfLines, sideBySide, wordMarks } from './model.ts';
+import { flatLines, floatTop, linesOfRows, piecesOf, rowKeys, rowsOfLines, sideBySide, wordMarks } from './model.ts';
 
 const file = (...hunks: string[][]) => ({ path: 'a.ts', binary: false, hunks: hunks.map((lines) => ({ oldStart: 1, oldLines: 0, newStart: 1, newLines: 0, lines })) });
 
@@ -27,6 +27,22 @@ test('word marks cover the changed words of a pair, join words that only white s
   expect(wordMarks('alpha beta gamma', 'delta(epsilon)')).toBeNull();
 });
 
+test('a very long line has the marks of its few changes, and it shows only the text around them', () => {
+  const words = (edits: Record<number, string>): string => Array.from({ length: 60_000 }, (_, at) => edits[at] ?? `name${at}`).join(',');
+  const before = words({});
+  const after = words({ 20_000: 'other', 50_000: 'name50000,more' });
+  const marks = wordMarks(before, after);
+  expect(marks?.before.map(([start, end]) => before.slice(start, end))).toEqual(['name20000']);
+  expect(marks?.after.map(([start, end]) => after.slice(start, end))).toEqual(['other', ',more']);
+  const pieces = piecesOf(after.length, marks?.after ?? []);
+  expect(pieces.map(([start, end]) => end - start)).toEqual([335, 335]);
+  expect(pieces.every(([start, end], at) => after.slice(start, end).includes(['other', 'more'][at] ?? ''))).toBe(true);
+  expect(wordMarks(before, 'x '.repeat(30_000))).toBeNull();
+  expect(piecesOf(before.length, [])).toEqual([[0, 4000]]);
+  const middle = (word: string): string => Array.from({ length: 900 }, (_, at) => (at === 450 ? word : `w${at}`)).join(' ');
+  expect(wordMarks(middle('one'), middle('two'))).toEqual({ before: [[2140, 2143]], after: [[2140, 2143]] });
+});
+
 test('the buttons of a change sit at its top, follow the top of the view down a long change, stop at its end, and hide when it is out of view', () => {
   const view = { top: 100, bottom: 500 };
   expect(floatTop({ top: 200, bottom: 400 }, view, 22)).toBe(200);
@@ -44,4 +60,24 @@ test('the selected lines give the rows from the first to the last of them, and a
   expect(rowsOfLines(rows, new Set([2, 4]))).toEqual({ start: 2, end: 5 });
   expect(rowsOfLines(rows, new Set())).toBeNull();
   expect(linesOfRows(rows, lines, { start: 0, end: 5 })).toEqual([1, 2, 4]);
+});
+
+test('a line keeps its key when lines come in above it, and two hunks with the same numbers have no key in common', () => {
+  const keyed = (hunks: Array<{ oldStart: number; newStart: number; lines: string[] }>): string[] => {
+    const lines = flatLines({ path: 'a.ts', binary: false, hunks: hunks.map((hunk) => ({ oldLines: 0, newLines: 0, ...hunk })) });
+    return rowKeys([null, ...lines.map((_, index) => ({ left: index, right: index }))], lines);
+  };
+  const before = keyed([{ oldStart: 4, newStart: 4, lines: [' d', '-e', '+E', ' f'] }]);
+  const after = keyed([{ oldStart: 1, newStart: 1, lines: ['+x', '+y', ' a', ' b', ' c', ' d', '-e', '+E', ' f'] }]);
+  expect(after.slice(-4)).toEqual(before.slice(-4));
+  const twice = keyed([
+    { oldStart: 1, newStart: 1, lines: ['-a', '+A'] },
+    { oldStart: 1, newStart: 1, lines: ['-a', '+B'] },
+  ]);
+  expect(new Set(twice).size).toBe(twice.length);
+  const written = ['+one', '+}', '+', '+two', '+}', '+', '+three', '+}'];
+  const first = keyed([{ oldStart: 0, newStart: 1, lines: written }]);
+  const later = keyed([{ oldStart: 0, newStart: 1, lines: ['+one', '+}', '+', '+new', '+}', '+', ...written.slice(3)] }]);
+  expect(later.slice(-5)).toEqual(first.slice(-5));
+  expect(new Set(later).size).toBe(later.length);
 });

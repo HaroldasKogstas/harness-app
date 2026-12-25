@@ -182,7 +182,7 @@ describe('engine driver on the fake Engine', () => {
       current.send([{ kind: 'text', text: 'Hello' }]);
       await until(current, 'stopped');
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(seen.find((event) => event.type === 'stopped')).toMatchObject({ reason: expect.stringContaining('The Engine stopped:') });
+      expect(seen.find((event) => event.type === 'stopped')).toMatchObject({ reason: expect.stringContaining('Claude Code stopped:') });
       expect(seen.some((event) => event.type === 'ready')).toBe(false);
       expect(current.live()).toBeNull();
       expect(unhandled).toEqual([]);
@@ -292,12 +292,12 @@ describe('engine driver on the fake Engine', () => {
   test('a resume at a rewind point gives the Engine resumeSessionAt, and Restore code sends rewindFiles for the Prompt', async () => {
     writeRun();
     const current = start(undefined, undefined, { sessionId: '5e55a0f1-0000-4000-8000-0000000000bb', allowedTools: [] }, { resumeAt: 'kept-line' });
-    expect(await current.rewindFiles('prompt-2')).toBeNull();
+    expect(await current.rewindFiles('prompt-2')).toEqual({ canRewind: true, filesChanged: ['C:\\work\\demo\\a.ts'] });
     const args = spawned[0]?.args ?? [];
     expect(args.some((arg) => arg === 'kept-line' || arg.endsWith('=kept-line'))).toBe(true);
     expect(args.join(' ')).toMatch(/--resume-session-at/);
     const rewinds = fs.readFileSync(path.join(claudeDir, 'fake-rewinds.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(rewinds).toEqual([expect.objectContaining({ subtype: 'rewind_files', user_message_id: 'prompt-2' })]);
+    expect(rewinds).toEqual([{ subtype: 'rewind_files', user_message_id: 'prompt-2', dry_run: true }, { subtype: 'rewind_files', user_message_id: 'prompt-2' }]);
   });
 
   test('gives each rate_limit_event of the Engine to onRateLimit', async () => {
@@ -513,6 +513,17 @@ describe('engine driver on the fake Engine', () => {
     const detail = await current.contextDetail();
     expect(detail?.categories.map((category) => category.kind)).toEqual(['used', 'free']);
     expect(detail).toMatchObject({ memoryFiles: [], mcpTools: [], skills: [], agents: [] });
+  });
+
+  test('an Engine that ends while the Harness reads its MCP servers and its context gives no data, not an error', async () => {
+    writeRun();
+    const current = start();
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await until(current, 'idle');
+
+    const reads = Promise.all([current.mcp(), current.contextDetail()]);
+    (children[0] as ChildProcess).kill();
+    expect(await reads).toEqual([null, null]);
   });
 
   test('the MCP servers come from mcpServerStatus with each state; Reconnect and Turn off reach the Engine; a server turned off goes off again in a new Engine', async () => {
@@ -835,7 +846,7 @@ describe('engine driver on the fake Engine', () => {
     current.send([{ kind: 'text', text: 'Hello' }]);
     await until(current, 'stopped');
 
-    expect(current.view().stopReason).toMatch(/plan login/);
+    expect(current.view().stopReason).toMatch(/not your Claude plan/);
     expect(fs.existsSync(transcriptOf(sessionIdOf(spawned[0])))).toBe(false);
   });
 
@@ -853,7 +864,7 @@ describe('engine driver on the fake Engine', () => {
     expect(current.live()).not.toBeNull();
     await until(current, 'stopped');
 
-    expect(current.view().stopReason).toMatch(/not on the plan login/);
+    expect(current.view().stopReason).toMatch(/not signed in/);
     expect(current.live()).toBeNull();
     expect(lives.at(-1)).toBeNull();
     expect(current.busy()).toBe(false);
@@ -974,8 +985,9 @@ describe('Live events of a Harness Session on the fake Engine', () => {
 
   test('the text of an Error is the first line that says something, never a diagnostic line of the Engine', () => {
     expect(resultText({ result: '\nOverloaded\nTry again.' })).toBe('Overloaded');
+    expect(resultText({ result: "API Error: Claude's response exceeded the 32000 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable." })).toBe('The answer is cut, because it reached its maximum length. Ask Claude to go on.');
     expect(resultText({ errors: ['[ede_diagnostic] result_type=user', 'The model is gone.'] })).toBe('The model is gone.');
-    expect(resultText({ errors: ['[ede_diagnostic] result_type=user'] })).toBe('The Engine stopped the turn and gave no reason.');
+    expect(resultText({ errors: ['[ede_diagnostic] result_type=user'] })).toBe('Claude Code stopped the Turn and gave no reason.');
     expect(resultText({ errors: [] })).toBe('');
   });
 
@@ -1010,7 +1022,7 @@ describe('Session states of a Harness Session on the fake Engine', () => {
   test.each([
     ['Bash', { command: 'npm test' }, 'permission', 'Bash: npm test'],
     ['AskUserQuestion', { questions: [{ question: 'Which file?', header: 'File', options: [] }] }, 'question', 'Which file?'],
-    ['ExitPlanMode', { plan: 'Fix the parser.\nThen the lexer.' }, 'plan', 'Fix the parser.'],
+    ['ExitPlanMode', { plan: '# Fix the **parser**.\nThen the lexer.' }, 'plan', 'Fix the parser.'],
   ])('a canUseTool request for %s is Needs you, %s, with the tool and its target, and it is not Busy', async (tool, input, kind, detail) => {
     writeVariant((records) => beforeReply(records, permissionRequest(tool, input)));
     const states = statesFor();
@@ -1040,13 +1052,21 @@ describe('Session states of a Harness Session on the fake Engine', () => {
     expect(events.filter((type) => type === 'turn-finished')).toHaveLength(1);
   });
 
-  test('an error result is Needs you, error, and a Limit stop is not an error', async () => {
+  test('an error result is Needs you, error, also when the API takes no more requests for a moment, and a Limit stop is not an error', async () => {
     const errorResult = (records: Record_[]): Record_[] => records.map((record) => (record.line.type === 'result' ? { ...record, line: { ...record.line, subtype: 'error_during_execution', is_error: true, errors: ['The turn failed.'] } } : record));
     writeVariant(errorResult);
     let states = statesFor();
     let current = start(states);
     current.send([{ kind: 'text', text: 'Hello' }]);
     await stateUntil(states, current, (state) => state.state === 'needs-you');
+    expect(states.state(current.id).needs).toEqual({ kind: 'error', detail: null });
+    await current.close();
+
+    writeVariant((records) => errorResult(records).map((record) => (record.line.type === 'rate_limit_event' ? { ...record, line: { ...record.line, rate_limit_info: { status: 'rejected', isUsingOverage: false } } } : record)));
+    states = statesFor();
+    current = start(states);
+    current.send([{ kind: 'text', text: 'Hello' }]);
+    await stateUntil(states, current, (state) => state.turnEnd !== null || state.needs !== null);
     expect(states.state(current.id).needs).toEqual({ kind: 'error', detail: null });
     await current.close();
 
@@ -1396,7 +1416,9 @@ describe('the Queue on its way to the Engine', () => {
 
     expect(current.queue('q-1', [{ kind: 'text', text: 'one' }], 'next')).toBe(true);
     await expect.poll(() => written.join(''), { timeout: 10000 }).toContain('"q-1"');
+    expect(current.sending().map((prompt) => prompt.id)).toContain('q-1');
     current.cancel('q-1');
+    expect(current.sending().map((prompt) => prompt.id)).not.toContain('q-1');
     expect(current.queue('q-2', [{ kind: 'text', text: 'two' }], 'now')).toBe(true);
     await until(current, 'idle');
 
@@ -2007,7 +2029,7 @@ describe('Sessions whose Engine is gone', () => {
     (children[0] as ChildProcess).kill();
     await until(current, 'stopped');
 
-    expect(current.view().stopReason).toBe('The Engine ended while a background task ran, so the task stopped too. Your next Prompt starts it again.');
+    expect(current.view().stopReason).toBe('Claude Code stopped while a background task ran, so the task stopped too. Your next Prompt starts it again.');
     expect(states.state(current.id)).toMatchObject({ state: 'needs-you', needs: { kind: 'error' }, tasks: false, busy: false });
   });
 
@@ -2081,4 +2103,14 @@ describe('Remote Control from the phone on the fake Engine', () => {
     expect(current.view().stopReason).toBeNull();
     expect(states.state(current.id)).toMatchObject({ state: 'idle', needs: null });
   });
+});
+
+test('an Engine that ends after it lost lines of the transcript on a full drive says so, also after its last reply', async () => {
+  writeVariant((records) => [...records, out({ type: 'system', subtype: 'session_writes_lost', error_code: 'ENOSPC', lost: ['transcript'], uuid: 'w-1', session_id: '' }), { dir: 'exit', line: {} }]);
+  const lost: Array<[string, boolean]> = [];
+  const current = start(undefined, undefined, undefined, { onWritesLost: (sessionId, transcript) => lost.push([sessionId, transcript]) });
+
+  current.send([{ kind: 'text', text: 'Hello' }]);
+
+  await expect.poll(() => lost).toEqual([[current.id, true]]);
 });

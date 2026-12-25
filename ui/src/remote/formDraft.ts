@@ -1,5 +1,5 @@
 import { draftText, emptyDraft, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
-import { frameFileLimit, frameFilesLimit, type FormOptions, type FrameDraft, type FrameFile, type FrameMessage, type HostMessage, type LeftFile } from '@harness/protocol/remote-frame';
+import { frameFileLimit, type FrameDraft, type FrameFile, type FrameMessage, type HostMessage, type LeftFile } from '@harness/protocol/remote-frame';
 
 type Attached = { part: FilePart | null; error: string | null };
 
@@ -9,7 +9,7 @@ export type FormToHost = DraftMessage<'harness-remote-draft' | 'harness-remote-f
 
 export type FormToFrame = DraftMessage<'harness-host-draft' | 'harness-host-file' | 'harness-host-kept' | 'harness-host-typed', HostMessage>;
 
-export const blankDraft = (draft: Draft | null): boolean => draft === null || (draftText(draft.parts).trim() === '' && !draft.parts.some((part) => part.kind === 'file'));
+const blankDraft = (draft: Draft | null): boolean => draft === null || (draftText(draft.parts).trim() === '' && !draft.parts.some((part) => part.kind === 'file'));
 
 const isFile = (part: DraftPart): part is FilePart => part.kind === 'file';
 
@@ -28,12 +28,17 @@ export function typedInto(draft: Draft, typed: string): Draft {
   return { parts: [...draft.parts, text(typed)], cursor: at + typed.length };
 }
 
+const burstMs = 1000;
+
 type TypedText = Pick<DraftMessage<'harness-host-typed', HostMessage>, 'text' | 'rest'>;
 
-export function typedTaker(): (draft: Draft, message: TypedText) => Draft {
+export function typedTaker(now = () => performance.now()): (draft: Draft, message: TypedText) => Draft {
   let end: number | null = null;
+  let last = 0;
   return (draft, { text, rest }) => {
-    const at = rest === true && end !== null ? Math.min(end, draft.cursor) : draft.cursor;
+    const follows = now() - last < burstMs;
+    last = now();
+    const at = rest === true && end !== null && follows ? Math.min(end, draft.cursor) : draft.cursor;
     const put = typedInto({ ...draft, cursor: at }, text);
     end = put.cursor;
     return { ...put, cursor: put.cursor + draft.cursor - at };
@@ -59,116 +64,7 @@ const queueOf = () => {
   };
 };
 
-export const tooLarge = 'it is larger than 20 MB';
-
-export type FormHost = { open(takes: boolean): Promise<'sent' | 'blank' | 'cannot'>; take(message: FormToHost): void; settled(): Promise<void>; followed(): Promise<void>; left(): Array<LeftFile & { here: boolean }> };
-
-export function createFormHost(options: { load(): Promise<Draft>; now(): Draft | null; form?(): FormOptions | undefined; save(draft: Draft): void; attach(file: { name: string; mime: string; data: ArrayBuffer }): Promise<Attached>; read(file: FilePart): Promise<ArrayBuffer | null>; send(message: FormToFrame): void; changed(): void }): FormHost {
-  const inTurn = queueOf();
-  const files = new Map<string, FilePart>();
-  const withKept = (parts: readonly DraftPart[]): DraftPart[] => {
-    const order = [...files.values()];
-    const all = [...parts];
-    for (const { part } of kept.values()) {
-      const at = all.findIndex((other) => isFile(other) && order.indexOf(other) > order.indexOf(part));
-      all.splice(at < 0 ? all.length : at, 0, part);
-    }
-    return all;
-  };
-  const coming = new Map<string, Promise<FilePart | null>>();
-  const kept = new Map<string, { part: FilePart; why: string }>();
-  let gone: LeftFile[] = [];
-  let room = frameFilesLimit;
-  const keepLate = (): void => {
-    const known = new Set([...files.values()].map((part) => part.path));
-    for (const part of options.now()?.parts ?? []) {
-      if (part.kind !== 'file' || known.has(part.path)) continue;
-      const key = newKey();
-      files.set(key, part);
-      keep(key, 'it came too late');
-    }
-  };
-  const keep = (key: string, why: string): void => {
-    const part = files.get(key);
-    if (part === undefined || kept.has(key)) return;
-    kept.set(key, { part, why });
-    options.changed();
-  };
-
-  async function sendFiles(list: ReadonlyArray<[string, FilePart]>): Promise<void> {
-    let left = frameFilesLimit;
-    for (const [key, part] of list) {
-      const data = part.size > frameFileLimit || part.size > left ? null : await options.read(part).catch(() => null);
-      left -= data?.byteLength ?? 0;
-      if (data === null || data.byteLength > frameFileLimit) {
-        keep(key, part.size > frameFileLimit ? tooLarge : part.size > left ? 'the files are larger than 100 MB together' : 'it cannot be sent');
-        options.send({ type: 'harness-host-file', key, data: null });
-      } else options.send({ type: 'harness-host-file', key, data });
-    }
-  }
-
-  return {
-    open: (takes) => inTurn(async () => {
-      const draft = await options.load();
-      if (!takes) return blankDraft(draft) ? 'blank' : 'cannot';
-      files.clear();
-      kept.clear();
-      gone = [];
-      room = frameFilesLimit;
-      const list = draft.parts.filter(isFile).map((part): [string, FilePart] => [newKey(), part]);
-      for (const [key, part] of list) files.set(key, part);
-      options.send({ type: 'harness-host-draft', draft: { parts: [...draft.parts.filter((part) => part.kind !== 'file'), ...list.map(([key, { name, mime, size }]): FrameFile => ({ kind: 'file', key, name: name.slice(0, 300) || 'file', mime: mime.slice(0, 200), size }))], cursor: draft.cursor }, ...(options.form?.() === undefined ? {} : { options: options.form() }) });
-      void sendFiles(list);
-      return blankDraft(draft) ? 'blank' : 'sent';
-    }),
-    take(message) {
-      if (message.type === 'harness-remote-file') {
-        const { key, name, mime, data } = message;
-        room -= data.byteLength;
-        if (room < 0) return;
-        coming.set(
-          key,
-          options.attach({ name, mime, data }).then(
-            ({ part }) => part,
-            () => null,
-          ),
-        );
-        return;
-      }
-      void inTurn(async () => {
-        keepLate();
-        for (const file of message.left) keep(file.key, file.why);
-        const lost = message.left.filter((file) => !files.has(file.key));
-        const parts: DraftPart[] = [];
-        for (const part of message.draft.parts) {
-          if (part.kind !== 'file') {
-            parts.push(part);
-            continue;
-          }
-          const found = files.get(part.key) ?? (await coming.get(part.key)) ?? null;
-          coming.delete(part.key);
-          if (found === null) lost.push({ key: part.key, name: part.name, why: 'it could not be copied' });
-          else {
-            files.set(part.key, found);
-            if (!kept.has(part.key)) parts.push(found);
-          }
-        }
-        if (JSON.stringify(lost) !== JSON.stringify(gone)) {
-          gone = lost;
-          options.changed();
-        }
-        options.save({ parts: withKept(parts), cursor: message.draft.cursor });
-        options.send({ type: 'harness-host-kept', at: message.at });
-      });
-    },
-    settled: () => inTurn(() => {}),
-    followed: () => inTurn(() => {
-      keepLate();
-      options.save(kept.size === 0 ? emptyDraft : { parts: [...kept.values()].map(({ part }) => part), cursor: 0 });
-    }),
-    left: () => [...[...kept].map(([key, { part, why }]) => ({ key, name: part.name, why, here: true })), ...gone.map((file) => ({ ...file, here: false }))],
-  };
-}
+const tooLarge = 'it is larger than 20 MB';
 
 type Kept = { base: string | null; pending: string[] };
 

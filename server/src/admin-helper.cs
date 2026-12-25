@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -13,10 +15,19 @@ using System.Web.Script.Serialization;
 using System.Windows.Automation;
 using Microsoft.Win32.SafeHandles;
 
+[assembly: AssemblyTitle("Harness Admin helper")]
+[assembly: AssemblyDescription("Runs the commands that you approve with administrator rights.")]
+[assembly: AssemblyProduct("Harness")]
+[assembly: AssemblyCompany("Harness")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
 static class AdminHelper
 {
     const int NotAllowed = 3;
+    const int Version = 2;
     const int LostMs = 60000;
+    const int HandoverMs = 600000;
+    const int KeptResults = 20;
     const int StreamLimit = 100 * 1024;
     const int DrainMs = 1500;
     const string CommandVariable = "HARNESS_ADMIN_COMMAND";
@@ -214,6 +225,21 @@ static class AdminHelper
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")]
     static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry entry);
 
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
+    static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "GetFinalPathNameByHandleW")]
+    static extern uint GetFinalPathNameByHandle(IntPtr file, StringBuilder path, uint size, uint flags);
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr info, uint size, out uint needed);
+
+    [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CommandLineToArgvW(string line, out int count);
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr memory);
+
     [DllImport("kernel32.dll")]
     static extern uint GetOEMCP();
 
@@ -271,25 +297,39 @@ static class AdminHelper
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
     static readonly object WriteLock = new object();
     static readonly object SpawnLock = new object();
+    static readonly object HostLock = new object();
     static readonly Dictionary<string, Running> Commands = new Dictionary<string, Running>();
+    static readonly List<Dictionary<string, object>> Results = new List<Dictionary<string, object>>();
     static readonly Dictionary<string, string> Listed = new Dictionary<string, string>();
     static Stream pipe;
+    static byte[] key;
+    static Host host;
+    static long leavesAt;
+
+    sealed class Host
+    {
+        public IntPtr Process;
+        public uint Id;
+        public long Start;
+    }
 
     sealed class Running
     {
         public IntPtr Job;
+        public Dictionary<string, object> Call;
         public volatile bool Stop;
     }
 
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length != 4 || (args[0] != "ask" && args[0] != "ask-out" && args[0] != "serve"))
+        if (args.Length != 4 || !new[] { "ask", "ask-out", "serve", "serve-out" }.Contains(args[0]))
         {
             Console.Error.WriteLine("Use: admin-helper ask|serve <pipe> <process ID of the Session host> <key file>");
             return 2;
         }
-        return args[0] == "serve" ? Serve(args[1], uint.Parse(args[2]), args[3]) : Ask(args);
+        if (args[0] == "serve") return Serve(args[1], uint.Parse(args[2]), args[3]);
+        return args[0] == "serve-out" ? Outside("serve", args, false) : Ask(args);
     }
 
     static string Quoted(string text)
@@ -309,7 +349,7 @@ static class AdminHelper
             Console.Error.WriteLine("A test instance never asks Windows for administrator rights.");
             return NotAllowed;
         }
-        if (args[0] == "ask") return AskOutside(args);
+        if (args[0] == "ask") return Outside("ask-out", args, true);
         var info = new ShellInfo();
         info.Size = Marshal.SizeOf(typeof(ShellInfo));
         info.Mask = 0x100 | 0x400;
@@ -322,9 +362,9 @@ static class AdminHelper
         return ShellExecuteEx(ref info) ? 0 : Marshal.GetLastWin32Error();
     }
 
-    static int AskOutside(string[] args)
+    static int Outside(string mode, string[] args, bool wait)
     {
-        string line = Quoted(Self()) + " ask-out " + Quoted(args[1]) + " " + args[2] + " " + Quoted(args[3]);
+        string line = Quoted(Self()) + " " + mode + " " + Quoted(args[1]) + " " + args[2] + " " + Quoted(args[3]);
         const uint breakaway = 0x01000000;
         foreach (uint flags in new[] { breakaway, 0u })
         {
@@ -332,9 +372,12 @@ static class AdminHelper
             startup.Size = Marshal.SizeOf(typeof(StartupInfo));
             ProcessInfo process;
             if (!CreateProcess(null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, null, ref startup, out process)) continue;
-            WaitForSingleObject(process.Process, 0xFFFFFFFF);
-            uint code;
-            GetExitCodeProcess(process.Process, out code);
+            uint code = 0;
+            if (wait)
+            {
+                WaitForSingleObject(process.Process, 0xFFFFFFFF);
+                GetExitCodeProcess(process.Process, out code);
+            }
             CloseHandle(process.Thread);
             CloseHandle(process.Process);
             return (int)code;
@@ -344,32 +387,32 @@ static class AdminHelper
 
     static int Serve(string pipeName, uint hostId, string keyFile)
     {
-        IntPtr host = OpenProcess(0x00100000 | 0x1000, false, hostId);
-        if (host == IntPtr.Zero) return 4;
-        long hostStart = StartOf(host);
-        byte[] key = ReadKey(keyFile);
+        IntPtr process = OpenProcess(0x00100000 | 0x1000, false, hostId);
+        if (process == IntPtr.Zero) return 4;
+        key = ReadKey(keyFile);
         if (key == null) return 5;
-        var watch = new Thread(delegate()
-        {
-            WaitForSingleObject(host, 0xFFFFFFFF);
-            End(0);
-        });
-        watch.IsBackground = true;
-        watch.Start();
+        Follow(new Host { Process = process, Id = hostId, Start = StartOf(process) });
         DateTime lost = DateTime.UtcNow;
-        while ((DateTime.UtcNow - lost).TotalMilliseconds < LostLimit())
+        while ((DateTime.UtcNow - lost).TotalMilliseconds < LostLimit() && File.Exists(keyFile))
         {
             using (NamedPipeClientStream client = Connect(pipeName))
             {
-                if (client == null || !Trusted(client, hostId, hostStart))
+                Host next = client == null ? null : HostOf(client);
+                if (next == null)
                 {
                     Thread.Sleep(400);
                     continue;
                 }
                 var reader = new StreamReader(client, new UTF8Encoding(false));
-                if (Proved(client, reader, key))
+                int version;
+                if (Proved(client, reader, out version))
                 {
-                    lock (WriteLock) pipe = client;
+                    Follow(next);
+                    lock (WriteLock)
+                    {
+                        pipe = client;
+                        if (version >= 2) foreach (Dictionary<string, object> record in Runs().Concat(Results).Concat(new[] { new Dictionary<string, object> { { "back", true } } }).ToArray()) Answer(record);
+                    }
                     try
                     {
                         for (string line = reader.ReadLine(); line != null; line = reader.ReadLine()) Handle(line);
@@ -379,17 +422,48 @@ static class AdminHelper
                     lock (WriteLock) pipe = null;
                     lost = DateTime.UtcNow;
                 }
-                else Thread.Sleep(400);
+                else
+                {
+                    if (next != host) CloseHandle(next.Process);
+                    Thread.Sleep(400);
+                }
             }
         }
         End(6);
         return 6;
     }
 
+    static void Follow(Host next)
+    {
+        lock (HostLock)
+        {
+            leavesAt = 0;
+            if (next == host) return;
+            host = next;
+        }
+        var watch = new Thread(delegate()
+        {
+            WaitForSingleObject(next.Process, 0xFFFFFFFF);
+            lock (HostLock) if (host != next || leavesAt != 0) return;
+            End(0);
+        });
+        watch.IsBackground = true;
+        watch.Start();
+    }
+
+    static bool Leaves(out long at)
+    {
+        lock (HostLock) at = leavesAt;
+        return at != 0;
+    }
+
     static int LostLimit()
     {
-        int ms;
-        return Environment.GetEnvironmentVariable("HARNESS_DATA_DIR") != null && int.TryParse(Environment.GetEnvironmentVariable("HARNESS_TEST_ADMIN_LOST_MS"), out ms) ? ms : LostMs;
+        long at;
+        bool leaves = Leaves(out at);
+        int ms, limit = leaves ? HandoverMs : LostMs;
+        string named = Environment.GetEnvironmentVariable(leaves ? "HARNESS_TEST_ADMIN_HANDOVER_MS" : "HARNESS_TEST_ADMIN_LOST_MS");
+        return Environment.GetEnvironmentVariable("HARNESS_DATA_DIR") != null && int.TryParse(named, out ms) ? Math.Min(ms, limit) : limit;
     }
 
     static void End(int code)
@@ -449,19 +523,90 @@ static class AdminHelper
         return GetProcessTimes(process, out creation, out exit, out kernel, out user) ? creation : 0;
     }
 
-    static bool Trusted(NamedPipeClientStream client, uint hostId, long hostStart)
+    static Host HostOf(NamedPipeClientStream client)
     {
         uint server;
-        if (!GetNamedPipeServerProcessId(client.SafePipeHandle, out server) || ParentOf(server) != hostId) return false;
+        if (!GetNamedPipeServerProcessId(client.SafePipeHandle, out server)) return null;
         IntPtr process = OpenProcess(0x1000, false, server);
-        if (process == IntPtr.Zero) return false;
+        if (process == IntPtr.Zero) return null;
         try
         {
-            return StartOf(process) >= hostStart;
+            uint parent = ParentOf(server);
+            if (parent == host.Id) return StartOf(process) >= host.Start ? host : null;
+            long leaves;
+            return Leaves(out leaves) && parent != 0 ? NextHost(process, parent, leaves) : null;
         }
         finally
         {
             CloseHandle(process);
+        }
+    }
+
+    static Host NextHost(IntPtr process, uint parent, long leaves)
+    {
+        IntPtr candidate = OpenProcess(0x00100000 | 0x1000, false, parent);
+        if (candidate == IntPtr.Zero) return null;
+        long start = StartOf(candidate);
+        if (start >= leaves && StartOf(process) >= start && RunsPart(candidate, "host") && RunsPart(process, "server")) return new Host { Process = candidate, Id = parent, Start = start };
+        CloseHandle(candidate);
+        return null;
+    }
+
+    static bool RunsPart(IntPtr process, string part)
+    {
+        Match own = Regex.Match(FinalPath(Self()) ?? "", "^(.+)\\\\builds\\\\[0-9]+\\\\server\\\\[^\\\\]+$", RegexOptions.IgnoreCase);
+        string[] line = ArgumentsOf(process);
+        if (!own.Success || line.Length != 2) return false;
+        string folder = "^" + Regex.Escape(own.Groups[1].Value);
+        return Regex.IsMatch(FinalPath(ProgramFileOf(process)) ?? "", folder + "\\\\runtime\\\\node-[^\\\\]+\\\\node\\.exe$", RegexOptions.IgnoreCase)
+            && Regex.IsMatch(FinalPath(line[1]) ?? "", folder + "\\\\builds\\\\[0-9]+\\\\" + part + "\\\\main\\.js$", RegexOptions.IgnoreCase);
+    }
+
+    static string ProgramFileOf(IntPtr process)
+    {
+        var name = new StringBuilder(1024);
+        uint size = (uint)name.Capacity;
+        return QueryFullProcessImageName(process, 0, name, ref size) ? name.ToString() : "";
+    }
+
+    static string FinalPath(string file)
+    {
+        if (!Regex.IsMatch(file, "^[a-z]:\\\\", RegexOptions.IgnoreCase)) return null;
+        var attributes = new SecurityAttributes { Size = Marshal.SizeOf(typeof(SecurityAttributes)) };
+        IntPtr handle = CreateFile(file, 0, 7, ref attributes, 3, 0, IntPtr.Zero);
+        if (handle == new IntPtr(-1)) return null;
+        try
+        {
+            var path = new StringBuilder(1024);
+            uint length = GetFinalPathNameByHandle(handle, path, (uint)path.Capacity, 0);
+            return length == 0 || length >= path.Capacity ? null : path.ToString().Replace("\\\\?\\", "");
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    static string[] ArgumentsOf(IntPtr process)
+    {
+        const uint size = 70000;
+        IntPtr info = Marshal.AllocHGlobal((int)size);
+        try
+        {
+            uint needed;
+            if (NtQueryInformationProcess(process, 60, info, size, out needed) != 0) return new string[0];
+            string line = Marshal.PtrToStringUni(Marshal.ReadIntPtr(info, IntPtr.Size), (ushort)Marshal.ReadInt16(info) / 2);
+            int count;
+            IntPtr list = CommandLineToArgvW(line, out count);
+            if (list == IntPtr.Zero) return new string[0];
+            var parts = new string[count];
+            for (int i = 0; i < count; i++) parts[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, i * IntPtr.Size));
+            LocalFree(list);
+            return parts;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(info);
         }
     }
 
@@ -498,8 +643,9 @@ static class AdminHelper
         return differs == 0;
     }
 
-    static bool Proved(Stream client, StreamReader reader, byte[] key)
+    static bool Proved(Stream client, StreamReader reader, out int version)
     {
+        version = 1;
         try
         {
             var random = new byte[32];
@@ -511,13 +657,28 @@ static class AdminHelper
             var answer = Json.Deserialize<Dictionary<string, object>>(line);
             string other = Text(answer, "nonce");
             if (other.Length != 64 || !SameText(Text(answer, "proof"), Proof(key, "server", own, other))) return false;
-            WriteLine(client, new Dictionary<string, object> { { "op", "proof" }, { "proof", Proof(key, "helper", other, own) }, { "pid", System.Diagnostics.Process.GetCurrentProcess().Id }, { "admin", IsAdmin() } });
+            if (answer.ContainsKey("version")) version = int.Parse(Text(answer, "version"));
+            WriteLine(client, new Dictionary<string, object> { { "op", "proof" }, { "proof", Proof(key, "helper", other, own) }, { "pid", System.Diagnostics.Process.GetCurrentProcess().Id }, { "admin", IsAdmin() }, { "version", Version } });
             return true;
         }
         catch (Exception)
         {
             return false;
         }
+    }
+
+    static Dictionary<string, object>[] Runs()
+    {
+        lock (Commands) return Commands.Values.Where(running => running.Call.ContainsKey("tag")).Select(running => new Dictionary<string, object> { { "runs", true }, { "id", running.Call["id"] }, { "session", running.Call["session"] }, { "tag", running.Call["tag"] } }).ToArray();
+    }
+
+    static void Keep(Dictionary<string, object> call, Dictionary<string, object> result)
+    {
+        if (!call.ContainsKey("tag")) return;
+        result["session"] = call["session"];
+        result["tag"] = call["tag"];
+        Results.Add(result);
+        if (Results.Count > KeptResults) Results.RemoveAt(0);
     }
 
     static bool IsAdmin()
@@ -557,6 +718,24 @@ static class AdminHelper
         Dictionary<string, object> request = Json.Deserialize<Dictionary<string, object>>(line);
         string op = Text(request, "op");
         if (op == "end") End(0);
+        if (op == "got")
+        {
+            string got = Text(request, "id");
+            lock (WriteLock) Results.RemoveAll(delegate(Dictionary<string, object> result) { return Text(result, "id") == got; });
+            return;
+        }
+        if (op == "handover")
+        {
+            string next = Text(request, "key");
+            bool good = Regex.IsMatch(next, "^[0-9a-f]{64}$");
+            if (good)
+            {
+                key = Bytes(next);
+                lock (HostLock) leavesAt = DateTime.UtcNow.ToFileTimeUtc();
+            }
+            Answer(new Dictionary<string, object> { { "id", request["id"] }, { "ok", good } });
+            return;
+        }
         if (op == "stop")
         {
             lock (Commands)
@@ -571,7 +750,7 @@ static class AdminHelper
             Dictionary<string, object> result;
             try
             {
-                if (op == "run") result = Run(Text(request, "session"), Text(request, "shell"), Text(request, "command"), Text(request, "cwd"), int.Parse(Text(request, "seconds")));
+                if (op == "run") result = Run(request, Text(request, "session"), Text(request, "shell"), Text(request, "command"), Text(request, "cwd"), int.Parse(Text(request, "seconds")));
                 else if (op == "prompts") result = Limited(delegate { return Prompts(); });
                 else if (op == "press") result = Limited(delegate { return Press(Text(request, "prompt"), Text(request, "button")); });
                 else result = Failed("The helper does not know " + op + ".");
@@ -581,7 +760,11 @@ static class AdminHelper
                 result = Failed(error.Message);
             }
             result["id"] = request["id"];
-            Answer(result);
+            lock (WriteLock)
+            {
+                if (op == "run") Keep(request, result);
+                Answer(result);
+            }
         });
         worker.IsBackground = true;
         worker.SetApartmentState(ApartmentState.MTA);
@@ -640,10 +823,10 @@ static class AdminHelper
         return QueryInformationJobObject(job, 1, out counts, (uint)Marshal.SizeOf(typeof(JobCounts)), IntPtr.Zero) ? counts.ActiveProcesses : 0;
     }
 
-    static Dictionary<string, object> Run(string session, string shell, string command, string folder, int seconds)
+    static Dictionary<string, object> Run(Dictionary<string, object> call, string session, string shell, string command, string folder, int seconds)
     {
         if (!Directory.Exists(folder)) return Failed("The folder " + folder + " does not exist for the administrator. A network drive or a subst drive of the user is not there.");
-        var running = new Running { Job = CreateJobObject(IntPtr.Zero, null) };
+        var running = new Running { Job = CreateJobObject(IntPtr.Zero, null), Call = call };
         if (running.Job == IntPtr.Zero || !LimitJob(running.Job, 0x2000)) return Failed("Windows made no Job object: " + new Win32Exception().Message);
         lock (Commands)
         {

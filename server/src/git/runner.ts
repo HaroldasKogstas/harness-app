@@ -1,9 +1,10 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { GitReadKind, GitReadResult } from '@harness/extension-api';
-import { systemTool } from '@harness/protocol/config';
+import { killChild } from '@harness/protocol/kill-tree';
+import { holdTree, type ProcessTree } from '../process-tree.ts';
 
 export type RunResult = { ok: true; stdout: string; cut: boolean; stderr: string; bytes?: Buffer } | Extract<GitReadResult, { ok: false }>;
 
@@ -52,13 +53,6 @@ export function readArgs(kind: GitReadKind, args: string[]): string[] {
   return [...readConfig, ...own];
 }
 
-export function killTree(pid: number | undefined): void {
-  if (pid === undefined) return;
-  try {
-    execFile(systemTool('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-  } catch {}
-}
-
 const folderKey = (folder: string): string => path.resolve(folder).toLowerCase();
 
 function failure(reason: Extract<GitReadResult, { ok: false }>['reason'], stderr: string, code: number | null = null): RunResult {
@@ -97,6 +91,7 @@ export function createLane(limits: LaneLimits = { all: 6, perFolder: 3, queue: 6
     let settled = false;
     let started = false;
     let child: ChildProcess | undefined;
+    let tree: ProcessTree | undefined;
     let stopped: 'timeout' | 'canceled' | 'cut' | 'large' | null = null;
     let resolve: (result: RunResult) => void = () => {};
     const done = new Promise<RunResult>((done) => (resolve = done));
@@ -105,7 +100,7 @@ export function createLane(limits: LaneLimits = { all: 6, perFolder: 3, queue: 6
       if (stopped !== null) return;
       stopped = why;
       child?.stdout?.destroy();
-      killTree(child?.pid);
+      tree?.end();
     };
 
     const job: Job = {
@@ -126,11 +121,13 @@ export function createLane(limits: LaneLimits = { all: 6, perFolder: 3, queue: 6
         let timer: NodeJS.Timeout | undefined;
         const end = (result: RunResult): void => {
           clearTimeout(timer);
+          tree?.release();
           job.settle(result);
         };
         if (!fs.existsSync(request.folder)) return end(failure('not-a-repo', `The folder ${request.folder} is not there.`));
         try {
           child = spawn(program, request.args, { cwd: request.folder, env: request.env ?? laneEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+          tree = holdTree(child);
         } catch (error) {
           return end(failure('failed', (error as Error).message));
         }
@@ -322,7 +319,7 @@ export function startOperation(run: { id: string; folder: string; label: string;
     exit(1);
   });
   child.on('close', (code) => exit(code));
-  return { kill: () => killTree(child.pid) };
+  return { kill: () => killChild(child) };
 }
 
 export function attachOperation(id: string, host: OperationHost, handlers: OperationHandlers): OperationProcess {

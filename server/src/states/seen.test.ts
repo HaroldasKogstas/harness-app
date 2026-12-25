@@ -28,6 +28,7 @@ let listed: string[];
 let seen: Seen;
 let events: SessionStateEvent[];
 const win = {};
+const phoneWindow = 'remote:pocket-phone:main';
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-seen-'));
@@ -71,6 +72,7 @@ async function open(): Promise<void> {
   seen = openSeen({
     db: store.db,
     states: rawStates(),
+    phoneWindow: (window) => window === phoneWindow,
     now: () => clock,
     sessions: { ready: Promise.resolve(), list: () => listed.map((sessionId) => ({ sessionId })) },
     transcripts: {
@@ -204,6 +206,33 @@ test('with Tab groups, the active Tab of each group counts as shown, so a Sessio
   expect(seen.state('b')).toMatchObject({ viewing: true });
 });
 
+test('a look needs an input on a PC, but on a phone the Session on its screen is enough', async () => {
+  await open();
+  const start = clock;
+  show('s1');
+  seen.view(win, { focused: true, away: false, input: start });
+  expect(seen.viewers('s1')).toEqual(['main']);
+  clock += minute;
+  finish('s1');
+  expect(unread('s1')).toBe(false);
+  expect(seen.lookedAt('s1')).toBe(start);
+  seen.view(win, { focused: true, away: true, input: start });
+  expect(seen.viewers('s1')).toEqual([]);
+  expect(seen.lookedAt('s1')).toBe(start);
+  clock += minute;
+  const phone = {};
+  seen.view(phone, { focused: true, away: false, window: phoneWindow, input: 0 });
+  expect(seen.viewers('s1')).toEqual([phoneWindow]);
+  expect(seen.lookedAt('s1')).toBe(clock);
+  const looked = clock;
+  clock += minute;
+  seen.view(phone, { focused: false, away: false, window: phoneWindow, input: 0 });
+  expect(seen.viewers('s1')).toEqual([]);
+  expect(seen.lookedAt('s1')).toBe(looked);
+  await open();
+  expect(seen.lookedAt('s1')).toBe(clock);
+});
+
 test('a turn that ends while you are away leaves the Session Unread, also when its Tab shows, until you come back', async () => {
   await open();
   show('a');
@@ -257,6 +286,41 @@ test('Mark as unread holds until you see the Session again, and Mark as read cle
   seen.mark('c', 'unread');
   prompt('c', clock + 1000);
   expect(unread('c')).toBe(false);
+});
+
+test('the undo of a mark gives the Session its state of before: the time of the last look, an error that needs you, and the mark as unread; a look after the mark wins', async () => {
+  await open();
+  const look = clock;
+  seen.mark('a', 'read');
+  clock += 5 * minute;
+  setRaw('a', { state: 'needs-you', needs: { kind: 'error', detail: null }, turnEnd: clock });
+  const before = seen.state('a');
+  expect(before).toMatchObject({ state: 'needs-you', unread: true, seenAt: look });
+
+  clock += minute;
+  const undo = seen.mark('a', 'read');
+  expect(seen.state('a')).toMatchObject({ state: 'idle', completed: true, unread: false, seenAt: clock });
+  seen.reload();
+  undo();
+  expect(seen.state('a')).toEqual(before);
+
+  seen.mark('b', 'unread');
+  seen.mark('b', 'read')();
+  expect(unread('b')).toBe(true);
+
+  const late = seen.mark('a', 'read');
+  clock += minute;
+  show('a');
+  seen.view(win, { focused: true, away: false });
+  const after = seen.state('a');
+  late();
+  expect(seen.state('a')).toEqual(after);
+
+  const turn = seen.mark('c', 'completed');
+  setRaw('c', { state: 'running', needs: null });
+  setRaw('c', { state: 'needs-you', needs: { kind: 'question', detail: null } });
+  turn();
+  expect(seen.state('c')).toMatchObject({ state: 'needs-you', completed: false });
 });
 
 test('Mark as completed clears Needs you until the Session needs you again, and the side store keeps it', async () => {

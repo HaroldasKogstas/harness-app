@@ -8,6 +8,8 @@ test('a size parses from k, m, a plain number, or auto, and a size outside 100k 
   expect(parseCompactWindow('0.5m')).toBe(500_000);
   expect(parseCompactWindow('450000')).toBe(450_000);
   expect(parseCompactWindow('450,000')).toBe(450_000);
+  expect(parseCompactWindow('300')).toBe(300_000);
+  expect(parseCompactWindow('99')).toBeNull();
   expect(parseCompactWindow('AUTO')).toBe('auto');
   expect(parseCompactWindow('100k')).toBe(100_000);
   expect(parseCompactWindow('99999')).toBeNull();

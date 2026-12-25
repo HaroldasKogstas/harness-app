@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
-import { KeyMap } from './keys.tsx';
+import { KeyMap, useKeyPart } from './keys.tsx';
 import { DateFilter, ProjectFilter } from './filters.tsx';
 
 afterEach(cleanup);
@@ -26,17 +27,19 @@ test('the Project filter shows All Projects or N of M Projects, lists each Proje
   fireEvent.click(screen.getByRole('button', { name: 'All Projects' }));
   const list = screen.getByRole('dialog', { name: 'Projects' });
   expect(within(list).getAllByRole('checkbox').map((box) => [box.closest('label')?.textContent, (box as HTMLInputElement).checked])).toEqual([
-    ['Alpha5', true],
-    ['motor2', true],
+    ['Alphaonly5', true],
+    ['motoronly2', true],
   ]);
   fireEvent.click(within(list).getAllByRole('checkbox')[1] as HTMLElement);
   expect(onChange).toHaveBeenLastCalledWith(['P:/motor'], false);
+  fireEvent.click(within(list).getAllByRole('button', { name: 'only' })[1] as HTMLElement);
+  expect(onChange).toHaveBeenLastCalledWith(['P:/alpha'], false);
   fireEvent.click(within(list).getByRole('button', { name: 'Select none' }));
   expect(onChange).toHaveBeenLastCalledWith([], true);
   cleanup();
 
   onChange = show(['P:/motor'], false);
-  expect(screen.getByRole('button', { name: '1 of 2 Projects' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy();
   cleanup();
   onChange = show([], true);
   fireEvent.click(screen.getByRole('button', { name: '0 of 2 Projects' }));
@@ -46,16 +49,45 @@ test('the Project filter shows All Projects or N of M Projects, lists each Proje
   expect(onChange).toHaveBeenLastCalledWith([], false);
 });
 
-test('the Project list takes the focus, Esc closes it, and its chip closes it too', () => {
+test('the field of the Project list takes the focus, also in a short list, Esc closes the list, and its chip closes it too', () => {
   show([], false);
   const chip = screen.getByRole('button', { name: 'All Projects' });
   fireEvent.click(chip);
-  expect(document.activeElement?.textContent).toBe('Select all');
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Find a Project' }));
   fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape' });
   expect(screen.queryByRole('dialog', { name: 'Projects' })).toBeNull();
   fireEvent.click(chip);
   fireEvent.mouseDown(chip);
   fireEvent.click(chip);
+  expect(screen.queryByRole('dialog', { name: 'Projects' })).toBeNull();
+});
+
+test('Enter in the field of a long Project list shows only the Projects that it finds, and the arrow keys move between the field and the rows', () => {
+  const many = [...Array.from({ length: 11 }, (_, at) => ({ path: `P:/tool-${at + 10}`, name: `tool-${at + 10}`, sessions: 1 })), ...projects];
+  const onChange = vi.fn();
+  const openRow = vi.fn();
+  const Page = ({ children }: { children: ReactNode }) => <div ref={useKeyPart('Sidebar', { 'sidebar.open': openRow })}>{children}</div>;
+  render(
+    <KeyMap rows={keyMap} runCommand={() => {}}>
+      <Page>
+        <ProjectFilter projects={many} off={[]} none={false} onChange={onChange} />
+      </Page>
+    </KeyMap>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'All Projects' }));
+  const field = screen.getByRole('searchbox', { name: 'Find a Project' });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(screen.getAllByRole('checkbox')[0]);
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Enter', code: 'Enter' });
+  fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(field);
+  fireEvent.keyDown(field, { key: 'Enter', code: 'Enter' });
+  expect(openRow).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: 'mot' } });
+  expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+  expect(onChange).toHaveBeenLastCalledWith(['P:/alpha', ...many.slice(0, 11).map((project) => project.path)], false);
   expect(screen.queryByRole('dialog', { name: 'Projects' })).toBeNull();
 });
 

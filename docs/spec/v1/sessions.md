@@ -64,7 +64,7 @@ Sources: [#4](https://github.com/HaroldasKogstas/Harness/issues/4), [#16](https:
 - **Tolerant:** it skips unknown line types and unknown fields, and it treats every field as optional.
 - **Watcher:** one recursive file watcher on the projects folder feeds the reader. New lines reach the search index and the usage record in about 1 s ([Search index](search-and-stats.md#search-index), [Usage record](search-and-stats.md#usage-record)). A stat pass finds the events that the watcher missed. The watcher costs about 0.12% of one CPU core. On 2026-11-01, the build used 0.115% of one core while Sessions wrote 1 MiB in 5 minutes, and 0.087% with no writes. With no writes, all of the cost is the stat pass.
 - **Tail:** the reader reads only the new bytes of a file, and only whole lines. A line with no newline yet waits for the next read.
-- **Session models:** the chat view, the context, the Diff pane, the rewind targets, and the Extensions get the model of a Session from one shared cache in the engine server. All callers of one Session share one model. Each read checks the size and the time of each file of the Session: the transcript, the older transcripts of an app rewind, the Subagent files, and their `.meta.json` files. When no file changed, the read gives the same model again. Reads of one Session at the same time share one read. When a file only grew, the cache reads only its new bytes and makes the model again from the kept lines. When a file got shorter or its first bytes changed, the cache reads it again in full. A model that a caller got never changes. The cache reads a file in chunks of 4 MiB of whole lines, gives the event loop a turn after each chunk, and reads at most 2 files at the same time. It keeps at most 256 MiB of transcript bytes, because a model in memory can take several times the size of its files, and it always keeps the Session that was read last. A Session that nobody read for 2 minutes leaves the cache. On 2026-11-11, a first read of a 62 MiB transcript took 126 ms with the longest hold of the event loop at 6 ms, and a read after an append took 18 ms.
+- **Session models:** the chat view, the context, the Diff pane, the rewind targets, and the Extensions get the model of a Session from one shared cache in the engine server. All callers of one Session share one model. When the Subagent files of a Session hold more than 32 MiB, the first read gives its main transcript first, so the chat view shows its rows at once. The Subagent lines and the counts of their work follow when the Subagent files are read. A find and a jump wait for the whole Session. Each read checks the size and the time of each file of the Session: the transcript, the older transcripts of an app rewind, the Subagent files, and their `.meta.json` files. When no file changed, the read gives the same model again. Reads of one Session at the same time share one read. When a file only grew, the cache reads only its new bytes and makes the model again from the kept lines. When a file got shorter or its first bytes changed, the cache reads it again in full. A model that a caller got never changes. The cache reads a file in chunks of 4 MiB of whole lines, gives the event loop a turn after each chunk, and reads at most 2 files at the same time. It keeps at most 256 MiB of transcript bytes, because a model in memory can take several times the size of its files, and it always keeps the Session that was read last. A Session that nobody read for 2 minutes leaves the cache. On 2026-11-11, a first read of a 62 MiB transcript took 126 ms with the longest hold of the event loop at 6 ms, and a read after an append took 18 ms.
 - **Catch-up:** at each start, the reader reads the new lines of each transcript that changed while the Harness was off. When a transcript gets shorter, the reader reads it again in full.
 - **First start:** the first start on a projects folder reads no old lines. The reader sets the read point of each file at the end of its last whole line. The Session list, the search index, and the usage record read the store one time for their own first fill.
 - **Read points:** the side store keeps the size and the read point of each transcript and Subagent file, and the names of its tool calls that have no result yet. So a tool result that comes after a restart still gets the name of its tool. The side store keeps no text of a transcript. It writes the read points at most once a second, so after a crash the reader can give a line again. Each subscriber keeps a line one time, by its `uuid` or its `message.id`.
@@ -115,6 +115,7 @@ Sources: [ADR 0001](../../adr/0001-agent-sdk-engine.md), [#9](https://github.com
 | Session state | [Session states](#session-states). |
 | Marks | [Marks](#marks). |
 | Link | The Fork source or the parent ([Forks and rewinds](#forks-and-rewinds)). |
+| Starter | The Session whose agent started this Session ([Sessions that an agent started](#sessions-that-an-agent-started)). |
 | Imported | The import record in the side store ([Export and import](#export-and-import)). |
 
 ### The Project rule
@@ -131,6 +132,20 @@ Sources: [ADR 0001](../../adr/0001-agent-sdk-engine.md), [#9](https://github.com
 - **Store:** the side store keeps the Marks of each Project, the drag order of the Projects, the Project groups with their order and the group of each Project, and the "Show more" state of each Project. It also keeps the folder trust answer and the Project settings (the Start command and the New Session defaults) of each Project, so all worktrees of a repo share them ([Engine](architecture.md#engine), [Start command](window.md#start-command)).
 
 Sources: [#16](https://github.com/HaroldasKogstas/Harness/issues/16) and its comment from [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#22](https://github.com/HaroldasKogstas/Harness/issues/22), [#27](https://github.com/HaroldasKogstas/Harness/issues/27), [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [ADR 0004](../../adr/0004-forks-and-rewinds.md), [GLOSSARY.md](../../../GLOSSARY.md), [live-state.md](https://github.com/HaroldasKogstas/Harness/blob/research/live-state/docs/research/live-state.md).
+
+## Sessions that an agent started
+
+An agent can start a Session, also on another PC. Such a Session has a Starter: the Session of that agent. The Harness marks it in each place, so that you do not confuse it with your own Sessions.
+
+- **Which Sessions:** a Session that the tool `new_session` started ([Tools](agents-on-devices.md#tools)), and a child Session of the Claude app ([Forks and rewinds](#forks-and-rewinds)).
+- **It stays:** a Session keeps its Starter when you go on with it. A Fork has its own Session ID, so a Fork that you make has no Starter.
+- **The robot mark:** one small filled robot head in a quiet color, before the Session name. It is in the Sidebar row, the Tab and the ▾ Tab list, the chat header, the Inbox row, the search result, the Agents page, and the Fork tree. On the phone, it is in the Session list, the Tabs sheet, and the phone bar. The Subagents have another robot, with an outline.
+- **The text:** the hover says "Started by the agent of “Fix the build” on travel-laptop". The PC shows only when the Starter is not on the PC of the Session. With no known name, the text says "Started by an agent".
+- **The link:** the second line of the chat header has the same text ([Chat header](session-view.md#layout)), and Info has it as "Started by" ([Info](window.md#info)). A click opens the Session of that agent. In a remote Tab, it opens in the window around the frame.
+- **Store:** the table `tool_sessions` of the side store has the Session ID, the ID of the Starter, its PC when that is another PC, and its name at the start. The name in the list of that PC comes first, because a name can change. A row of an older build has no PC and no name, so the UI looks for the ID in the lists of all PCs.
+- **Other PCs:** the device link sends the Starter with the Session (`startedBy`). An older build ignores it.
+
+Source: user feedback, 2026-12-24.
 
 ## Origin and Device
 
@@ -232,7 +247,7 @@ Each Session has one Session state. The Sidebar, the Tabs, the Inbox, and the tr
 
 | Session state | When |
 |---|---|
-| Needs you | Claude waits for you: a permission prompt, a question, or a plan to approve. Or an error or a cut-off stopped the turn. The hover tells which. |
+| Needs you | Claude waits for you: a permission prompt, a question, or a plan to approve. Or an error or a cut-off stopped the Turn. The hover tells which. |
 | Running | Claude works on a turn. |
 | Unread | A turn ended after your last look. |
 | Idle | None of the above. The row has no dot. |
@@ -244,7 +259,7 @@ Each Session has one Session state. The Sidebar, the Tabs, the Inbox, and the tr
 | Permission prompt | A `canUseTool` request waits. | The registry shows `waiting` with `permission prompt`, `sandbox request`, or `worker request`. The detail is only the kind of the wait ([The transcript tail](#the-transcript-tail)). |
 | Question | `AskUserQuestion` (it always reaches `canUseTool`) or an MCP form (elicitation) waits. | The registry shows `waiting` with `dialog open`, or a `permission prompt` or `input needed` wait whose last tool call is `AskUserQuestion`. |
 | Plan | A plan (`ExitPlanMode`) or a goal proposal (`/goal`) waits. | The registry shows `waiting` with `goal proposal`, or a `permission prompt` or `input needed` wait whose last tool call is `ExitPlanMode`. |
-| Error | The `result` of the turn is an error, the login guard stopped the Session, or the Engine ended during a turn. | An API error line ended the turn. |
+| Error | The `result` of the turn is an error, the login guard stopped the Session, or the Engine ended during a turn. | An API error line ended the turn. An error shows only for 7 days, by the rule of a Cut-off: when the last line of the transcript is older than 7 days and no process has the Session open, the Session is Idle. |
 | Cut-off | A cut-off turn did not continue by itself, so it shows the Continue banner ([Cut-off turns](architecture.md#cut-off-turns)). | The process ended during a turn: the registry file went away or its PID died, with no turn end and no Esc marker after the last turn start. The Harness reads the rest of the transcript before it decides. At start, it reads the tail of each transcript, so an open last turn with no live process is a Cut-off too. The catch-up lines of the start never take the place of that tail read: 493 of 634 transcripts end in lines that are not messages, such as `last-prompt`, `custom-title`, or `mode`, so the lines that came while the Harness was off often hold no message. A line event for a Session with no tail that does not start at the top of the file also reads the tail first. A Cut-off shows only for 7 days: when the last line of the transcript is older than 7 days and no process has the Session open, the Session is Idle (the user's decision, [#202](https://github.com/HaroldasKogstas/Harness/issues/202)). |
 
 - **No tool call:** when the transcript shows no tool call for a wait, a `permission prompt` wait is a permission prompt, and an `input needed` wait is a question ([Inbox events](inbox.md#inbox-events)).
@@ -266,7 +281,7 @@ A Session **shows as running** while it is Running, or while it is Idle and Busy
 
 ### The seen rule
 
-- **Seen:** a Session is seen while it shows in the active Tab of a focused Harness window, and you are not away. The Tab must show the Session itself, not another page in its place. With more than one Tab group, the active Tab of each group counts, also of a group that does not have the focus ([Tab groups](window.md#tab-groups)). With more than one window, each window that has the focus applies the rule to its own groups ([Windows](window.md#windows)).
+- **Seen:** a Session is seen while it shows in the active Tab of a focused Harness window, and you are not away. The Tab must show the Session itself, not another page in its place. With more than one Tab group, the active Tab of each group counts, also of a group that does not have the focus ([Tab groups](window.md#tab-groups)). With more than one window, each window that has the focus applies the rule to its own groups ([Windows](window.md#windows)). On a phone, you see a Session only while the app is on the screen and the Session is in front: not while the Session list shows in its place, and not while the app is in the background.
 - **Away:** you are away when Windows is locked, or when the mouse and keys have not moved for 5 minutes. The away time is fixed in v1. The core keeps the away state, and [Alerts](inbox.md#alerts) tells how the Harness finds it.
 - **Away at the turn end:** a turn that ends while you are away leaves the Session Unread, also when its Tab shows in the focused window. The Session becomes seen when you come back and it shows.
 - **Other ways to clear Unread:**
@@ -285,10 +300,10 @@ These items are in the Session menu ([Session menu](window.md#session-menu)).
 | Mark as read | The Session becomes seen. On a Session that an error or a cut-off stopped, it also clears the Needs-you dot, as Mark as completed does. On a Session that waits for you, it clears only Unread, because the Engine still waits. |
 | Mark as unread | The Session becomes Unread until you see it again. |
 | Mark as completed | It clears a Needs-you dot until the Session needs you again, as in the Claude app. Its Inbox events become read, and an open wait stays open in the Inbox. An open Error event closes. |
-| Stop the turn | It stops the turn of a Harness Session that waits for you. The wait ends with no answer. |
+| Stop the Turn | It stops the turn of a Harness Session that waits for you. The wait ends with no answer. |
 
 - **A seen error clears:** an error or a cut-off needs you until you see it. When you leave a Session that an error or a cut-off stopped, after you saw it by the seen rule, it counts as completed: the dot, the Inbox count, the tray, and the taskbar no longer show it. Going away does not count as a look, so a Session that you leave by going away still needs you. A new error, or any other new state, brings it back. Reason: an old error kept a Session in Needs you for ever, also after you read it and did not want to continue it (user feedback, 2026-11-13).
-- **Where:** "Mark as read" is in the Session menu, on the error notice in the chat (the newest error notice after the last Prompt, while the Session needs you for it), and on the Inbox rows and the Inbox preview. Alt+Shift+R marks the selected Sidebar row, or the Session of the active Tab ([Key map](settings-and-keys.md#key-map)).
+- **Where:** "Mark as read" is in the Session menu, on the error notice in the chat next to "Try again" (the newest error notice after the last Prompt, while the Session needs you for it; "Try again" stays there also after you saw the error, so it is there when you come back to the phone or reload the window), and on the Inbox rows and the Inbox preview. Alt+Shift+R marks the selected Sidebar row, or the Session of the active Tab ([Key map](settings-and-keys.md#key-map)).
 
 - **Store:** the side store keeps, for each Session, the time when you last saw it in the Harness, the read and unread marks, and the completed mark.
 - **Terminal fallback:** a Session in the Terminal fallback gets its Session state from the registry, as a CLI Session does.
@@ -311,7 +326,7 @@ Nothing locks a Claude Code transcript. When two processes have one Session open
 ### Read-only
 
 - **The Tab:** it shows the Session live and read-only, with a lock and a banner ([Tabs](window.md#tabs)).
-- **Off:** Send (the Prompt box keeps the Draft, [Prompt box](session-view.md#prompt-box)), rename, the rewind (also "Rewind to before this turn" in the Diff pane), Move to terminal, and Delete.
+- **Off:** Send (the Prompt box keeps the Draft, [Prompt box](session-view.md#prompt-box)), rename, the rewind (also "Rewind to before this Turn" in the Diff pane), Move to terminal, and Delete.
 - **On:** Fork, export, the Diff pane (Diff comments wait), search, and the Marks.
 - **Unlock:** when the other process stops, the Tab unlocks by itself, and Send comes back.
 
@@ -335,16 +350,18 @@ Sources: [#12](https://github.com/HaroldasKogstas/Harness/issues/12) and its com
 
 ## Marks
 
-A Mark is a choice that you set on a Session or a Project to place it in the Sidebar. You set it in the Session menu or the Project menu ([Session menu](window.md#session-menu)). The Sidebar display of each Mark is in [Sidebar](window.md#sidebar).
+A Mark is a choice that you set on a Session or a Project to place it in the Sidebar. Muted is a Mark too, but it changes only the Alerts. You set it in the Session menu or the Project menu ([Session menu](window.md#session-menu)). The Sidebar display of each Mark is in [Sidebar](window.md#sidebar).
 
 | Mark | On | Rules |
 |---|---|---|
 | Pinned | A Session or a Project | A pinned Session leaves its Project for the Pinned Module, in drag order. A pinned Project stays above the other Projects. Pinning makes a Session important. |
 | Unimportant | A Session or a Project | The row stays, dimmed, at the bottom. An Unimportant Session or Project never alerts, but its events still show in the Inbox ([Alerts](inbox.md#alerts)). |
 | Archived | A Session only | The Session leaves the Sidebar. "Show archived" in the view menu lists it, and search finds it and shows its Mark. A new Prompt unarchives the Session. A Tab keeps an archived Session. |
+| Muted | A Session only | The Session makes no Alert in any place, and a crossed bell shows in its Sidebar row and in its Tab. Its events still show in the Inbox ([Muted Session](inbox.md#muted-session)). |
 
 - **Default:** new Sessions and Projects are important.
 - **No auto-archive** in v1. It is Later ([Later seams](#later-seams)).
+- **Muted from the start:** while the setting "Notifications of Sessions that an agent started" is off, a Session with a Starter is muted from its start. So the side store holds "on", "off", or nothing for the notifications of a Session (`notify` in `session_marks`). With nothing, the setting decides.
 - **Store:** the side store keeps the Marks, the drag orders, the seen state, and the "Show more" state of each Project. The view menu choices are in `settings.json` ([Settings](settings-and-keys.md#settings)).
 - **Claude app:** the Harness does not copy the app's archive flag, pins, or unread list ([Claude app data](#claude-app-data)).
 - **Import:** an imported Session starts with no Marks, because a bundle leaves out the side store data of the PC that made it.
@@ -370,6 +387,7 @@ A Fork is a new Session that copies another Session, its source, up to a fork po
 | Fork (open-elsewhere banner) | The latest message. The Draft moves to the Fork. | The same Tab. |
 
 - **Locked Tab:** while the active Tab is locked, a Fork that opens in "the same Tab" or "the active Tab" opens in a new Tab ([Locked Tab](window.md#locked-tab)).
+- **Its name at once:** the Tab opens the Fork when the Session list has the Fork with its name (`listedSoon` in `server/src/imports/imports.ts`), and after 1 second at the latest. So no Tab shows an ID, the first Prompt, or "This Session is not here any more" for a moment.
 - **Never a cut turn:** a Fork never cuts a turn. A Fork of a running Session copies only the finished turns, and the source keeps running.
 - **Back:** Back from a Fork returns to the source ([Tabs](window.md#tabs)).
 - **First Prompt:** a Fork from the first Prompt has nothing to copy. It opens the New Session page in the same folder, with that Prompt in the box.
@@ -381,6 +399,7 @@ A Fork is a new Session that copies another Session, its source, up to a fork po
 
 - **Write:** `forkSession()` of the SDK writes the Fork at once, with no Engine and no tokens. `upToMessageId` names the last copied message, and `title` sets the name.
 - **Copy:** it writes one new transcript into the project folder of the source. The copied lines get new `uuid`s and the new `sessionId`. It copies no Subagent files, no tool output files, and no checkpoints.
+- **Your Prompts stay yours:** the Engine writes no mark on a Prompt that the Harness sent. So the engine server records the new `uuid` of each copied Prompt for the Fork (table `sent_prompts`, with no text). The Fork shows them as your Prompts, not as messages of the Harness, also the ones that you sent while a Turn ran, in a Fork of a Fork, and after a Delete of the source. A Fork of an older build has no such records, so it uses the records of its source.
 - **Name:** "<source name> (fork)", the SDK default. `/branch <name>` sets a name. You can rename a Fork at any time.
 - **Options:** the Fork gets the source's model, effort, permission mode, extra folders, and "Allow for this Session" grants, as Claude Code's `/fork` does. For a source from the CLI or the app, the Fork takes what the transcript shows, and the New Session defaults for the rest.
 - **No checkpoints:** a Fork has no checkpoints from before its fork point. So it can rewind only to its own Prompts.
@@ -420,11 +439,11 @@ The Harness reads the links of other programs and never writes them.
   - from the Rewind item on each Prompt in the chat;
   - with `/rewind`;
   - with Esc Esc on an empty Prompt box, only if Claude was idle at the first Esc;
-  - from "Rewind to before this turn" on a Turn diff, at the Prompt of that turn ([Diff pane](session-view.md#diff-pane)).
+  - from "Rewind to before this Turn" on a Turn diff, at the Prompt of that turn ([Diff pane](session-view.md#diff-pane)).
 - **The list:** with no Prompt given, the menu lists the Prompts, newest first, each with its time. Up and Down move through it. "Pick another Prompt" goes back from the options to the list.
 - **Options:** Restore code and conversation, Restore conversation, Restore code, and Never mind. As in the CLI, the code options show only when there are file changes to restore. They list the files and the line counts that the restore changes, with "Show diff", which opens the rewind preview in the Diff pane.
 - **Restore conversation:** it puts the Prompt, with its files, back in the Prompt box ([Prompt box](session-view.md#prompt-box)). The engine server starts a new Engine with `resume` and `resumeSessionAt`. So MCP server state is lost, as after an idle stop. The side store keeps the rewind point until the next Prompt writes it, so a restart does not undo the rewind.
-- **Restore code:** it calls `rewindFiles()`. So every Engine starts with `enableFileCheckpointing`. The checkpoints skip Bash and Subagent edits.
+- **Restore code:** it calls `rewindFiles()`. So every Engine starts with `enableFileCheckpointing`. The checkpoints skip Bash and Subagent edits. A local notice says what the restore did ("Restored notes.txt.", "Restored 3 files."), and how many files stay as they are, because Claude Code has no safe copy of them.
 - **Up to edit:** right after you stop a turn with Esc, Up on an empty box rewinds the conversation to before that Prompt, with no question ([Prompt box](session-view.md#prompt-box)).
 - **Off:** while the Session is open elsewhere or runs in the Terminal fallback.
 - **Limits:** a Fork can rewind only to its own Prompts. An imported Session can rewind its conversation, but not the code of the turns before the import.
@@ -439,11 +458,12 @@ Sources: [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#12](http
 The Fork tree is a page that shows the Forks and the child Sessions of all Sessions. It is an Extension ([Code layout](architecture.md#code-layout)).
 
 - **Place:** a page in a Tab, like the Search page. Its Tab shows "Fork tree" ([Tabs](window.md#tabs)). The tree button next to the search box at the top of the Sidebar opens it ([Sidebar](window.md#sidebar)). "Show in Fork tree" in the Session menu opens it at the family of that Session ([Session menu](window.md#session-menu)).
-- **Links:** Forks and child Sessions, with two line styles. A Fork starts at a fork point and copies the conversation. A child Session starts with a fresh conversation, such as a side session of the Claude app.
-- **Layout:** an indented tree with lines, grouped by Project, with the newest family first. Each Fork row shows its fork point: the Prompt where it split. The look is H12 "Graphite" ([Style](window.md#style)).
-- **Scope:** by default, only the Sessions that have a link. An "All Sessions" switch adds every Session of all time. The Project and date filters are the ones of the Search page, and the date range applies to the last activity. The side store keeps the last filters.
-- **Rows:** a click acts as in the Sidebar, Ctrl+click opens a new Tab, and a right-click opens the Session menu. On the page, Esc goes Back, and Ctrl+F puts the focus in the Project filter ([Key map](settings-and-keys.md#key-map)).
-- **Missing ends:** a Fork or a child Session whose source or parent was deleted shows "from a deleted Session". An imported link whose Session is not on this PC shows "from a Session that is not here".
+- **Links:** Forks and child Sessions, with two line styles: a Fork hangs on a full line, a child Session on a dashed line. A Fork starts at a fork point and copies the conversation. A child Session starts with a fresh conversation, such as a side session of the Claude app.
+- **Layout:** an indented tree with lines, grouped by Project, with the newest family first. A family with a Fork or a child Session stands in a box. A row shows the name, the link, and the time of the last activity as in the Sidebar. The link of a Fork is its fork point: "Fork at", then the Prompt where it split. In a page under 640 px, the link stands on a second line. The look is H12 "Graphite" ([Style](window.md#style)).
+- **Scope:** the switch "Forks" and "All Sessions". "Forks" (the default) shows only the Sessions that have a link, and "All Sessions" shows every Session of all time. The Project and date filters are the ones of the Search page, and the date range applies to the last activity. The side store keeps the last filters.
+- **Empty:** with no Fork, the page says "No Forks yet" and has a button that shows all Sessions. When a filter hides all families, it says "No Session matches the filters" and has a button that turns the filters off.
+- **Rows:** a click acts as in the Sidebar, Ctrl+click opens a new Tab, and a right-click opens the Session menu. Up, Down, Home, and End move over the rows, and Enter opens the row. Back brings the focus to the row that you opened. On the page, Esc goes Back, and Ctrl+F puts the focus in the Project filter ([Key map](settings-and-keys.md#key-map)).
+- **Missing ends:** a Fork whose source was deleted shows "Fork of a deleted Session". An imported link whose Session is not on this PC shows "Fork of a Session that is not on this PC". A child Session shows "Child Session of" with the same words.
 - **Link sources:** the side store (Harness Forks and imported links), the app records, and the copied lines of CLI copies ([Forks and rewinds](#forks-and-rewinds)).
 - **Not in the tree:** side paths and the older transcripts of app rewinds.
 - **Another PC:** with another PC paired, a filter next to the title picks This PC (the default) or one other PC ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)). "Show in Fork tree" always shows this PC.
@@ -490,10 +510,11 @@ Sources: [#18](https://github.com/HaroldasKogstas/Harness/issues/18), [#23](http
 
 - **Session menu:** its Export entry opens "Export as Markdown" and "Export as bundle" ([Session menu](window.md#session-menu)). The native save dialog of the window shell opens in the last folder used, with the Session name as the file name ([Parts](architecture.md#parts)). The side store keeps the last export folder.
 - **`/export [file]`:** it follows the rules of the CLI, but it writes Markdown, not plain text. With no file name, it asks: copy to the clipboard, or save to a file. The save choice offers the CLI name with `.md`: `YYYY-MM-DD-HHMMSS-<slug>.md`, where the slug is the first Prompt cut to 50 characters, in lowercase, with only `a-z`, `0-9`, and `-`. A relative file name goes to the folder of the Session, and it cannot leave that folder. A name with no extension gets `.md`. After that, the name must end in `.md` or `.txt`. Absolute paths and `~` work, and missing parent folders are made. A typed file name never replaces a file: if the file is there, `/export` says so and writes nothing. A file that you pick in the save dialog gets the export, because the dialog asked you to replace it.
+- **`/export` on a phone and in a remote window:** it copies the Markdown to the clipboard at once, and it says so. Only a window on the PC can write a file of the PC.
 
 ### Import
 
-- **Import Session:** an action on the New Session page ([New Session page](window.md#new-session-page)). A click opens the native open dialog of the window shell, and a bundle that you drop on that page imports. The window shell gives the path of the dropped file ([Parts](architecture.md#parts)). There is no drop on the Sidebar. There is no `/import` command, because Claude Code uses that name to import the config of other coding agents.
+- **Import Session:** an action on the New Session page ([New Session page](window.md#new-session-page)). A click opens the native open dialog of the window shell, and a bundle that you drop on that page imports. The window shell gives the path of the dropped file ([Parts](architecture.md#parts)). The page "Import Session" shows the file with "Choose another file…", the Session with its Origin and Device, the target folder, and Import. With no file, it has "Choose a file…", and you can drop a file on it. A remote window has no Import Session and no Export in the Session menu, because both need the files of the PC. There is no drop on the Sidebar. There is no `/import` command, because Claude Code uses that name to import the config of other coding agents.
 - **Input:** a Session bundle or a bare `.jsonl` transcript. A bare transcript has no manifest. Its Session name and Origin come from the transcript, so a Rider Session shows as CLI. It has no Device, no Subagent files, no tool output files, and no link.
 - **Safety:** the import checks each path in the zip, refuses a bundle with a newer format version, and runs nothing from it. The chat view shows Session text as untrusted ([Request security](architecture.md#request-security)).
 - **Broken files:** a zip that cannot be read, and a file with no Prompt and no reply, give a reason in words, and nothing is written.
@@ -520,7 +541,7 @@ Sources: [#23](https://github.com/HaroldasKogstas/Harness/issues/23), [#32](http
 
 ## Move to Project
 
-A Session that you started in the wrong Project can move to another Project. "Move to Project…" in the Session menu opens the Move dialog. Pick the target Project in the Project list (the Projects of the Session list, newest first, as on the New Session page), or Browse for another folder. Then click Move.
+A Session that you started in the wrong Project can move to another Project. "Move to Project…" in the Session menu opens the Move dialog. Pick the target Project in the Project list (the Projects of the Session list, newest first, with a search field, as on the New Session page), or Browse for another folder. Then click Move.
 
 - **Other ways to start it:**
   - `/move` with no value opens the Move dialog for the Session of the Tab. `/move <Project or folder>` moves the Session at once ([Prompt box](session-view.md#prompt-box)). The value is a folder path, or the name of a Project of the Sidebar: the whole name, or a part of the name that fits only one Project, in any case. A whole name comes before a part. A notice says where the Session is now. When no Project fits, when more than one Project fits (the notice names them), or when the move is refused, a notice gives the reason, and nothing moves.
@@ -564,11 +585,11 @@ Sources: user feedback, 2026-11-15.
 - **Fresh check:** the list can be out of date. So at the moment of the Delete, the core checks each Session against the rules again. It checks again before it stops the Engine and before each move, so it never stops a busy Engine. The rules apply to the older app-rewind transcripts of the Session too, because their files move with it.
 - **Only your click:** a Delete needs your click on its confirm in the Harness window. A Session can open the Storage page (`/storage`), but it cannot confirm a Delete.
 - **Restore:** a Session that you restore from the bin comes back through the file watcher, in the Sidebar and in search. The Harness keeps its side store rows, its Terminal output, and the copies in `attachments\<Session ID>\` for 30 days, so it comes back with its Marks and its Inbox events.
-- **Other effects:** the search index drops the transcript and compacts in the background ([Search index](search-and-stats.md#search-index)). The Inbox hides the events of the Session at once. Their rows stay 30 days, as the other side store rows of a deleted Session ([Inbox page](inbox.md#inbox-page)). A Tab that holds the Session goes Back ([Tabs](window.md#tabs)).
+- **Other effects:** the search index drops the transcript, and it compacts in the background after a large Delete ([Search index](search-and-stats.md#search-index)). The Inbox hides the events of the Session at once. Their rows stay 30 days, as the other side store rows of a deleted Session ([Inbox page](inbox.md#inbox-page)). A Tab that holds the Session goes Back ([Tabs](window.md#tabs)).
 
 ### The confirm
 
-- **One confirm with the plan:** the count, the size, the list, and the warnings. The Delete of the Session menu shows the same confirm for one Session.
+- **One confirm with the plan:** the Delete of the Session menu and the Storage page show the same confirm. For one Session, the title names it ("Delete “Fix the build”?", with the other PC when it is there), and one line gives the number and the size of its files. For more Sessions, the title gives the count, one line gives the size of all, a warning of more than one Session stands under it with its count, and then the list gives the name and the size of each one. The Sessions that the rules leave out are first in the list. The title and the height are there before the sizes, so the buttons do not move. The Delete button is red, and the focus starts on Cancel.
 - **Warnings:** the Claude app Sessions that the app still lists, the Sessions with Forks (their files are copied first), and the Sessions that the rules leave out, with the reason.
 - **No export step:** the bin is the undo, and Export stays in the Session menu.
 
@@ -576,12 +597,19 @@ Sources: user feedback, 2026-11-15.
 
 The Storage page shows the disk use of each Project and of the Harness, and it deletes old Sessions by hand. It is a page in a Tab and an Extension, and its deletes go through the core Delete. `/storage` and the Storage button of the Sidebar open it. The Stats page links to it.
 
-With another PC paired, a filter next to the title picks This PC (the default) or one other PC, for all three sections ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)). A Delete there moves the files to the Recycle Bin of that PC, and the dialog and the result line name it.
+One header row holds the title, the PC filter, and the three sections: Sessions, Disk use, and Harness data. With another PC paired, the PC filter picks This PC (the default) or one other PC, for all three sections ([Pages of all PCs](devices-ui.md#pages-of-all-pcs)). A Delete there moves the files to the Recycle Bin of that PC, and the dialog and the result line name it.
+
+The page opens at once with the last list and the last sizes that it had, and the new numbers replace them in place.
 
 #### The Session list
 
-- **List:** the Sessions, largest first, with checkboxes and "Select all shown". Each row shows the Session name, the Project, the Origin, the last activity, the date that the Session was created, the size, and the Marks. The size is the size of the Session files. A click on a name opens the Session, and a right-click on a row opens the Session menu. Shift+click on a checkbox takes the rows between.
-- **Not in the list:** one line over the list tells how many Sessions are not in it, and why: activity in the last 30 days, the other filters, or a Tab, a pin, or a use now.
+- **List:** the Sessions, largest first, with checkboxes. Each row shows the Session name, the Project, the Origin, the last activity, the date that the Session was created, the size, and the Marks. The size is the size of the Session files. A click on a name opens the Session, and a right-click on a row opens the Session menu. Shift+click on a checkbox takes the rows between. Up and Down move the focus from row to row.
+- **Selection:** the row above the list has a checkbox that selects all shown Sessions, the count and the size of the list or of the selection, and the Delete button at its right end. The button tells what it does: "Delete 3 Sessions".
+- **Delete run:** a Delete of more than 5 Sessions runs in parts of 5. The button counts ("Moving 15 of 90…"), each part leaves the list at once, and Stop ends the Delete after the part that runs. The run goes on while another page shows. At the end, one line tells how much moved. More lines tell what was kept and why, one line for each reason. What did not move stays selected.
+- **Filter row:** the Activity filter and the Project filter are lists, and the Project filter has a search field. The button "Filters" holds the others: the Origins, only Archived Sessions, only Unimportant Sessions, and only Sessions with no Project folder. A number on it tells how many of them are on, and "Reset the filters" puts them back.
+- **Not shown:** one line next to the filters tells how many Sessions are not in the list, and why: used in the last 30 days, the other filters, or a Tab, a pin, or a use now.
+- **Nothing to show:** when no Session matches, the page says so and has the button "Show all Sessions". With no Session at all, it says "No Sessions yet.".
+- **Narrow page and phone:** each Session is a row of two lines: the name with the size at the right, and under it the Project, the Origin, the date, and the Marks. The date is the last activity, or the created date while the list sorts by it. The column heads go, and on a PC one Sort pick in the filter row takes their place. On a phone, the sections, the PC filter, and the Activity filter are chips, the Project filter is in the sheet of the Filters button, and the sort is in the ⋯ menu. The left part of a row selects its Session. The selection row stays at the top while the list scrolls, and its Delete button shows only while a Session is selected. While a Session is selected, a tap on another row selects it too. Disk use has its Refresh in the phone bar, with the time of the last walk under the title, and its sort is also in the ⋯ menu. A Project of Disk use also has two lines. Nothing scrolls sideways.
 - **List sort:** each column sorts ([Lists](window.md#lists)). With no sort, the list is largest first.
 - **Left out:** a Session that is Busy, open elsewhere, in the Terminal fallback, in a Tab, or Pinned.
 - **No automatic cleanup:** no cleanup of Sessions runs by itself, in v1 or Later. Each Delete starts with your click. Reason: `cleanupPeriodDays` is 36500 on purpose.
@@ -589,7 +617,7 @@ With another PC paired, a filter next to the title picks This PC (the default) o
 
 | Filter | Values |
 |---|---|
-| Activity | No activity for 30, 60, or 90 days, as in the Claude app. The default filter is "no activity for 30 days". |
+| Activity | Unused for 30, 60, or 90 days, as in the Claude app, or any activity. The default is "Unused for 30 days". |
 | Mark | Archived or Unimportant. |
 | Project | One Project. |
 | Folder gone | The folder of the Project does not exist anymore. |
@@ -598,18 +626,18 @@ With another PC paired, a filter next to the title picks This PC (the default) o
 #### Disk use
 
 - **Two sizes per Project,** each with a total for all Projects:
-  - **The full Project folder:** code, `.git`, worktrees, and build output. A full walk measures it on Refresh, and once a day in the background when the last walk is more than 24 hours old. The folder size helper does each walk. It reads the file sizes from the folder listings, so the engine server reads no file for a walk ([Folder size helper](architecture.md#folder-size-helper)). A Refresh walks at normal priority. A background walk runs at background CPU and disk priority. The first background walk starts 10 minutes after the engine server starts, not before. The background walks go one Project at a time, with a pause of 1 minute between two Projects. While a Session runs, a folder watcher on its Project notes the changed folders. At each turn end, the Harness measures only those folders again. If Windows drops watcher events, the Project gets a background walk. One walk of a Project runs at a time, and at most one more waits. A walk that fails or stops keeps the sizes of the last walk. The page shows the time of the last walk: the oldest time of the measured Projects. A Project with no walk shows "Not measured".
-  - **Watcher limits:** the watcher skips the same folders as the Git Module ([Data and updates](window.md#data-and-updates)): `.git`, `.claude\worktrees`, and in a Unity Project `Library`, `Temp`, `Logs`, and `obj`. The next walk measures them. When more than 10,000 paths change in one turn, the Project gets one background walk instead. The Harness keeps one size for each skipped folder and for each worktree in it, not a size for each folder in it.
+  - **The full Project folder:** code, `.git`, worktrees, and build output. A full walk measures it on Refresh, and once a day in the background when the last walk is more than 24 hours old. The folder size helper does each walk. It reads the file sizes from the folder listings, so the engine server reads no file for a walk ([Folder size helper](architecture.md#folder-size-helper)). A Refresh walks at normal priority. A background walk runs at background CPU and disk priority. The first background walk starts 10 minutes after the engine server starts, not before. The background walks go one Project at a time, with a pause of 1 minute between two Projects. While a Session runs, the folder size helper watches its Project and notes the changed folders. At each turn end, the Harness measures only those folders again. If Windows drops watcher events, the Project gets a background walk at the turn end. One walk of a Project runs at a time, and at most one more waits. A walk that fails or stops keeps the sizes of the last walk. The page shows the time of the last walk, as "Measured 14 Nov 09:00": the oldest time of the measured Projects. A Project with no walk shows "Not measured".
+  - **Watcher limits:** the watcher skips the same folders as the Git Module ([Data and updates](window.md#data-and-updates)): `.git`, `.claude\worktrees`, and in a Unity Project `Library`, `Temp`, `Logs`, and `obj`. The next walk measures them. When more than 10,000 folders change in one turn, the Project gets one background walk instead. The Harness keeps one size for each skipped folder and for each worktree in it, not a size for each folder in it.
   - **Its Session files:** the size of the Session files of the Project. It updates live, in about 5 ms.
 - **Nested Projects:** a Project inside another Project counts one time in a total.
 - **Store:** the side store keeps the sizes of the last walk of each Project, and its time.
-- **Folders:** a Project row opens into its folders: the main folder and each worktree, with the size, the branch, and who made it (Harness, App, or you).
+- **Folders:** a Project row opens into its folders: "Main folder" and each worktree by its folder name, with the size, the branch, and who made it (Harness, App, or you). The hover shows the full path.
 - **List sort:** Project, Project folder, and Session files sort. With no sort, the largest Project comes first. The folders of an open Project follow a sort by Project (their path) or by Project folder (their size). The Total row stays last ([Lists](window.md#lists)).
 - **Worktree record:** the side store records each worktree that the Harness makes: its path, its branch, its Session, and the time. It gets a row for each worktree of the New Session page and of "Fork into a new worktree" ([New Session page](window.md#new-session-page)). The Later worktree cleanup uses this record.
 
 #### Harness data
 
-- **Display:** the size of each part: the side store, the search index, the builds, the Engine and Node copies, the Terminal output, the attachments, and the logs. The page has no delete buttons for them. "Rebuild index" stays in Settings.
+- **Display:** the size of each part: the side store, the search index, the builds, the Engine and Node copies, the Terminal output, the attachments, and the logs. One line under each name tells what the part holds. The page has no delete buttons for them. "Rebuild index" stays in Settings.
 - **List sort:** Part and Size sort ([Lists](window.md#lists)).
 - **Automatic rules:** Harness data has rules that run by themselves, and only Sessions need your click. The rules are in [Stores and files](architecture.md#stores-and-files).
 
@@ -628,6 +656,113 @@ The Storage page and the Delete never delete:
 The Harness cleans no caches. Claude Code's caches are under 10 MB on this PC, and the Claude app manages its own caches. Worktree cleanup and the Project purge are Later ([Later seams](#later-seams)).
 
 Sources: [#30](https://github.com/HaroldasKogstas/Harness/issues/30), [#16](https://github.com/HaroldasKogstas/Harness/issues/16), [#22](https://github.com/HaroldasKogstas/Harness/issues/22), [#21](https://github.com/HaroldasKogstas/Harness/issues/21), [#32](https://github.com/HaroldasKogstas/Harness/issues/32), [ADR 0003](../../adr/0003-harness-stack.md), [ADR 0004](../../adr/0004-forks-and-rewinds.md), [ADR 0006](../../adr/0006-core-extensions-and-builds.md), [ADR 0010](../../adr/0010-deletes-by-hand-to-the-recycle-bin.md), [v1 cut](../../v1-cut.md).
+
+## Incognito Session
+
+The user asked for it on 2026-12-25: "claude application has this "incognito" mode on android. If this functionality is possible on the pc, then I want you to implement it in the harness as well."
+
+An **incognito Session** is a Session of which nothing stays on this PC. While it runs, it works as each other Session: tools, permissions, questions, plans, Subagents, pictures, the Queue, Stop, the Side chat, Find, and the pickers of the Prompt row. When it ends, it is gone.
+
+### The promise
+
+1. **In the app:** the New Session form says it in two lines: "Nothing of this Session stays on this PC when it ends. Files that Claude changes stay, and the messages go to Anthropic as always." The hover on the toggle, on the chip in the chat header, and on the icon also says what holds while it runs, what a crash leaves, and that hooks and MCP servers can write what they see.
+2. **The app never says more than the code does.** When a part cannot keep the promise, the words of the app name it.
+3. **What stays, by its nature:**
+   - The files that Claude changes or makes, also in the scratch folder of a Session with no folder of its own.
+   - What your hooks, plugins, and MCP servers write. They run as in each Session, and a plugin can write into its own data folder.
+   - An export that you save.
+   - The use of the plan. The messages go to Anthropic, and the Limits count them.
+   - What the Harness learns about a model: its name and its window size.
+4. **Outside the reach of the Harness:** Windows remembers the last folder of its folder window (Browse), and so does the Harness. Windows can write memory into its page file, the keyboard app of a phone can learn the words that you type, and a deleted file can stay on the disk until Windows uses its place again.
+
+### What Claude Code writes
+
+Measured with Claude Code 2.1.355 on made-up Prompts. The switch `persistSession: false` of the SDK alone does not keep the promise.
+
+| Place | Normal Session | With `persistSession: false` alone |
+|---|---|---|
+| Transcript, transcripts of the Subagents, file history of Rewind, `session-env\` | Written | Not written |
+| `plans\<words of the Prompt>.md` | Written | Written |
+| `projects\...\subagents\agent-*.meta.json` | Written | Written |
+| `projects\...\tool-results\*.txt` (long output) | Written | Written while it runs |
+| `%TEMP%\claude\...\tasks\*.output` | Written | Written while it runs |
+| `sessions\<pid>.json`, `shell-snapshots\`, `.claude.json` with its backups | Written | Written |
+| `plugins\store\*.json` (holds the Session ID) | Written | Written |
+
+So the Engine of an incognito Session also gets **a folder of its own**: `incognito\<ID of its first Tab>\` in the data folder.
+
+- **`claude\`** is its Claude folder (`CLAUDE_CONFIG_DIR`). The Harness copies the settings files, the `*.md` files, and the plugin store into it. The skills, agents, commands, output styles, rules, workflows, and installed plugins are links to the real ones. The login stays in the real Claude folder (`CLAUDE_SECURESTORAGE_CONFIG_DIR`), so a new login token is never lost. Auto memory is off.
+- **`temp\`** is its temp folder (`CLAUDE_CODE_TMPDIR`).
+- **`files\`** holds the pictures and files that you paste or attach.
+- **It goes away** when the Session ends. A file that another program holds gets more tries for 45 s. When a part still stays, a notice names the folder. The Session host removes all these folders at a Quit, at a Full restart, and at its next start after a crash. A removal takes out each link first, and never what the link shows.
+
+### What the Harness keeps
+
+All of it is in memory only.
+
+| Part | Where |
+|---|---|
+| Transcript | The engine server makes the lines of a transcript from the stream of the Engine (`server/src/incognito/transcript.ts`). The transcript reader reads them as a file. Above 64 MB, long texts and pictures of the oldest messages are cut, and the chat says so. |
+| Rows of the side store (Tabs, Drafts, the stash, the Queue, sent Prompts, the state, the context, the Side chat, and each other table with a Session ID) | An SQLite store in memory with the same tables (`server/src/incognito/rows.ts`). A statement that names an incognito Session or its Tab goes there. A write that comes after the end is dropped. |
+| Tokens, words, Cost, and work time | A usage record in memory. The status line shows them. The Stats page never counts them. |
+| The trust that you give to a folder, and the command list of a folder that no other Session uses | The memory of the engine server, until it ends. So a normal Session in the same folder can ask for the trust again. |
+| The model, the effort, and the mode that you pick | Nowhere after the end. The next New Session form does not start with them. |
+| The log of the lines, the rows, and the facts | A copy in the memory of the Session host. So a restart of the engine server finds them again. |
+
+- **Default is no:** a part that reads all Sessions reads only the file, so a new feature does not get an incognito Session by chance. The Session list on disk, the search index, the Search and Prompts pages, the Stats page, the Storage page, the other PCs, and the tools of agents (`find_sessions`, `read_session`, `send_prompt`) never get it.
+- **Text from before the toggle:** a Draft that you typed before you turned the toggle on goes out of the side store file at once. The side store overwrites what it deletes (`secure_delete`), and its log file is emptied. A copy of the side store that an update made between the two can still hold that Draft.
+- **Logs:** no log line holds its ID, its texts, its folder, or its name. Its Engine has no error log.
+- **Pictures:** while an incognito Session is open, the pages keep no picture in the cache of the browser.
+- **Storage of the browser:** a page never writes its ID there, also not with the place of the Session list that a reload keeps.
+
+### Start
+
+- **Toggle:** "Incognito" with a ghost icon, next to "+ Name" and "+ Extra folder" in the New Session form. It is off in each new form. When it cannot be on, a click shows the reason below it.
+- **Other ways:** "New incognito Session" in the menu of the + button of the Tabs and of the New Session button (right-click), Ctrl+Shift+N, and `/incognito`. In a New Session form, `/incognito` switches the toggle. In a Session, it opens a new incognito form in the same Project.
+- **Worktree:** a new worktree stays on the PC, so the toggle changes it to the main folder, and "New worktree and branch" is off.
+- **On another PC:** with another PC under "Runs on", the toggle is off and says why: that PC would keep the Prompts that wait for it.
+- **Older Session host:** after the update that brings this feature, the toggle asks for one Full restart, because the running Session host cannot keep the facts yet.
+
+### Look
+
+The ghost icon shows it at each place: in the Tab, in the row of the Sidebar, in the Session list and the bar of the phone, and in the chat header as the chip "Incognito". The Prompt box has a black ground and a dashed edge, also in the form. The Session has one name, "Incognito Session", also when you gave it a name in the form: that name shows only in its Tab and its row.
+
+### End
+
+- **Its Tab is its life.** It ends when no Tab of the window where it started holds it. A close asks one time: "End the incognito Session? Nothing of it is kept." A phone or a window that shows it too does not hold it.
+- **An extra window** that closes gives the Tab to the main window.
+- **"End the incognito Session…"** in its Session menu ends it from each window and from the phone.
+- **After the end** it is not in "Reopen closed Tab", not in the Archive, and not in Search.
+- **When its Engine stops** (a crash of the Engine, or a login that ended), the Session is over: "This incognito Session is over, because nothing was kept to start it again. You can read it until you close its Tab." The Harness never starts it again. An idle Engine of an incognito Session does not stop by itself.
+
+### What it lives through
+
+| Event | The Session |
+|---|---|
+| Reload of the page, a second window, a phone that comes and goes | Lives |
+| Restart, crash, or update of the engine server | Lives. A Prompt that waits in the Queue is kept too. |
+| Quit, Full restart, an update that changes the Session host | It ends. The bar names it and waits for it as for a busy Session: "incognito: it ends, and nothing of it is kept". The Full restart that an update starts by itself waits until it ended. |
+| Crash of the Session host or of the PC | It is gone. The next start removes its folder. No Tab of it comes back. |
+
+### What is off
+
+An action that needs a transcript, or that keeps something, does not show, or it says why it is off. The engine server refuses it too.
+
+| Off | Reason |
+|---|---|
+| Fork, Rewind, Edit of an earlier Prompt, Move to Project, Delete, Open in the Claude app, Terminal fallback, Session bundle | There is no transcript file. The Markdown export works: you save it yourself. |
+| Pin, Archive, Unimportant, Rename, a link to the Session or to a message | Nothing keeps them. |
+| Terminal pane, dialog runs, Open in Rider with the old text | They write a file. |
+| Keep going, Keep warm, a Budget, Admin mode, Remote Control | It must not run on by itself, the Admin helper writes a log, and Remote Control shows the Session on claude.ai. |
+| Harness tools, the Harness plugin, directive lines, made names, "Always allow" | They write something of the Session, or they reach other Sessions. |
+
+### Alerts
+
+Its Alerts say only "An incognito Session needs you", "An incognito Session finished", or "An incognito Session stopped with an error", with no Project and no text. The Inbox keeps no row of it after the end. Another PC and the phone app get no Alert of it.
+
+### Proof
+
+`test/smoke/incognito.spec.ts` runs a Session with tools, a Subagent, a picture, a question, and an error on the fake Engine, which writes the same files as the real one. The Session works in a folder that the Harness never saw, and the name of that folder holds the secret word too. Then the test looks for the word and for the Session ID in each file below the test folder: the data folder, the Claude folder, the home folder, and the temp folder. There is no hit outside the folder of the Session while it runs, and no hit at all after the end, after a kill of the engine server, and after a crash with a new start. The test also compares each table of the side store with its rows from before the Session, because a mode or a time holds no secret word.
 
 ## Later seams
 

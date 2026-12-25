@@ -1,29 +1,33 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { use, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { fullTime, type GitOperationView } from '@harness/extension-api';
 import type { GitUi, RegionProps } from '../Page.tsx';
 import { openDialog } from '../dialog/host.tsx';
-import { GitDialog } from '../dialog/GitDialog.tsx';
-import { BranchPicker, ChangesChoicePicker, OperationFailure, RefCombo, useSettingChoice, type ChangesChoice } from '../dialog/parts.tsx';
+import { GitDialog, Running } from '../dialog/GitDialog.tsx';
+import { BranchPicker, ChangesChoicePicker, endAtConflict, OperationFailure, RefCombo, stashHelp, useSettingChoice, type ChangesChoice } from '../dialog/parts.tsx';
+import { confirmCheckoutDiscard } from '../dialog/losses.ts';
+import { offerUndo } from '../dialog/undo.ts';
 import { plans3 } from '../dialog/plans.ts';
 import { nameWarning, refNameProblem, type NameAnswer } from '../../ref-names.ts';
 import { confirm, type ConfirmPlan } from '../confirm.tsx';
 import { setQuickLaunch } from '../QuickLaunch.tsx';
 import { branchSettings, changeCount, folderCompletion, knownOf, remoteOf, remoteSha, spaced, useKnownInfo, useKnownRefs, type RefsData } from './state.ts';
+import { viewOf } from '../phone/stack.ts';
+import { removeWorktree } from '../worktree/actions.tsx';
 
 export type CheckoutKind = 'local' | 'remote' | 'tag' | 'commit';
 
 type Sync = 'none' | 'fast-forward' | 'merge' | 'rebase' | 'reset';
 
-const syncArgs = { 'fast-forward': ['merge', '--ff-only'], merge: ['merge', '--no-edit'], rebase: ['rebase'], reset: ['reset', '--hard'] } as const;
+const syncArgs = { 'fast-forward': ['merge', '--ff-only'], merge: ['merge', '--no-edit'], rebase: ['rebase'], reset: ['reset', '--keep'] } as const;
 
 export const refName = (ref: string): string => ref.replace(/^refs\/(heads|remotes|tags)\//, '');
 const shortSha = (sha: string): string => sha.slice(0, 7);
 const isSha = (value: string): boolean => /^[0-9a-f]{40,64}$/.test(value);
+const shortRef = (ref: string): string => (isSha(ref) ? shortSha(ref) : ref);
 const quote = (arg: string): string => (/^[\w./@{}:=^~-]+$/.test(arg) ? arg : `"${arg.replaceAll('"', '\\"')}"`);
 const line = (...args: string[]): string => `git ${args.map(quote).join(' ')}`;
 const baseName = (folder: string): string => folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? folder;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
 async function start(api: GitUi, work: () => Promise<unknown>): Promise<void> {
   try {
@@ -40,7 +44,7 @@ function show(render: (close: () => void) => ReactNode): void {
 export async function openWorktreeTab(region: RegionProps, folder: string): Promise<void> {
   const result = await region.api.call('openRepo', { path: folder, activate: true });
   if ('error' in result) region.api.notice(result.error);
-  else region.setPage({ repo: result.repo, name: baseName(folder), view: 'commits', commit: null, commits: [] });
+  else region.setPage({ repo: result.repo, name: baseName(folder), view: viewOf(region, result), commit: null, commits: [] });
 }
 
 export function useNameCheck(api: GitUi, repo: string, name: string, kind: 'branch' | 'tag', skip = false): string | null {
@@ -66,6 +70,7 @@ export function useNameCheck(api: GitUi, repo: string, name: string, kind: 'bran
 function NameField({ api, repo, label, value, onChange, kind, error, completion = false, whole = false }: { api: GitUi; repo: string; label: string; value: string; onChange(value: string): void; kind: 'branch' | 'tag'; error: string | null; completion?: boolean; whole?: boolean }) {
   const refs = api.useData('refs', repo);
   const space = api.useSetting('branchSpaceCharacter');
+  const running = use(Running);
   const names = useMemo(() => (kind === 'branch' ? (refs?.branches ?? []).map((branch) => branch.name) : []), [refs, kind]);
   const onKey = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (!completion || event.key !== 'Tab' || event.shiftKey) return;
@@ -78,8 +83,8 @@ function NameField({ api, repo, label, value, onChange, kind, error, completion 
     <label className="flex flex-col gap-1">
       <span className="text-muted">{label}</span>
       <input autoFocus aria-label={label} spellCheck={false} className="field h-7 font-mono" value={value} onFocus={(event) => whole && event.target.select()} onKeyDown={onKey} onChange={(event) => onChange(spaced(event.target.value, space))} />
-      {error !== null && value !== '' && (
-        <span role="alert" className="text-[12px] text-red">
+      {error !== null && value !== '' && !running && (
+        <span role="alert" className="text-sm text-red">
           {error}
         </span>
       )}
@@ -116,12 +121,10 @@ function StartPoint({ api, repo, value, onChange, label = 'Start point' }: { api
   const atHead = target !== null && head?.sha != null && target.sha === head.sha;
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-3">
-        <span className="flex-none text-muted">{label}</span>
-        <RefCombo api={api} label={label} value={value} options={[...commit, ...names.map((name) => ({ value: name, label: name === head?.branch ? `${name} (HEAD)` : name }))]} onChange={onChange} className="min-w-0 flex-1" />
-      </div>
+      <span className="text-muted">{label}</span>
+      <RefCombo api={api} label={label} value={value} options={[...commit, ...names.map((name) => ({ value: name, label: name === head?.branch ? `${name} (HEAD)` : name }))]} onChange={onChange} />
       {target !== null && (
-        <p data-testid="git-start-commit" className={`truncate text-[12px] ${atHead ? 'text-muted' : 'text-acc'}`}>
+        <p data-testid="git-start-commit" className={`truncate text-sm ${atHead ? 'text-muted' : 'text-acc'}`}>
           {atHead ? 'HEAD' : 'Not HEAD'}: <span className="font-mono">{shortSha(target.sha)}</span> {target.subject}
         </p>
       )}
@@ -140,7 +143,7 @@ function NewBranchDialog({ region, repo, from: first, onClose }: { region: Regio
   const [changes, setChanges] = useState<ChangesChoice>(() => (branchSettings().checkoutStash ? 'stash' : 'keep'));
   const error = useNameCheck(api, repo, name, 'branch');
   const dirty = changeCount(info ?? null) > 0;
-  const command = checkout ? `${dirty && changes === 'stash' ? 'git stash push && ' : ''}${line('checkout', ...(dirty && changes === 'discard' ? ['--force'] : []), '-b', name || '<name>', from)}${dirty && changes === 'stash' ? ' && git stash pop' : ''}` : line('branch', name || '<name>', from);
+  const command = checkout ? `${dirty && changes === 'stash' ? 'git stash push && ' : ''}${line('checkout', ...(dirty && changes === 'discard' ? ['--force'] : []), '-b', name || '<name>', shortRef(from))}${dirty && changes === 'stash' ? ' && git stash pop' : ''}` : line('branch', name || '<name>', shortRef(from));
   const off = name === '' || name.endsWith('/') ? 'Type a name' : error;
   return (
     <GitDialog
@@ -154,13 +157,14 @@ function NewBranchDialog({ region, repo, from: first, onClose }: { region: Regio
       sessions={checkout}
       onClose={onClose}
       onRun={async () => {
-        if (checkout && dirty && changes === 'discard' && !(await confirm(plans3.checkoutDiscard(changeCount(info ?? null))))) return false;
+        if (checkout && dirty && changes === 'discard' && !(await confirmCheckoutDiscard(api, repo, from))) return false;
         const prefix = name.includes('/') ? name.slice(0, name.lastIndexOf('/') + 1) : null;
         if (prefix !== (memory?.branchPrefix ?? null)) void api.call('setDialogMemory', { branchPrefix: prefix });
-        return api.call('branchCreate', { repo, name, from, checkout, changes: dirty ? changes : 'keep' });
+        return endAtConflict(api.call('branchCreate', { repo, name, from, checkout, changes: dirty ? changes : 'keep' }));
       }}
+      help={stashHelp('Stash and reapply', changes === 'stash', () => setChanges('stash'))}
     >
-      <NameField api={api} repo={repo} label="Branch name" value={name} onChange={setTyped} kind="branch" error={error} completion />
+      <NameField api={api} repo={repo} label="Branch name" value={name} onChange={setTyped} kind="branch" error={typed === null ? null : error} completion />
       <StartPoint api={api} repo={repo} value={from} onChange={setFrom} />
       <api.Checkbox checked={checkout} onChange={setCheckout}>
         Check out after create
@@ -205,6 +209,7 @@ function CheckoutDialog({ region, repo, target, onClose }: { region: RegionProps
   const refs = useKnownRefs(api, repo);
   const info = useKnownInfo(api, repo);
   const submodules = api.useSetting('updateSubmodulesOnCheckout');
+  const phone = api.usePhone();
   const detach = target.kind === 'tag' || target.kind === 'commit';
   const local = target.kind === 'remote' ? (remoteOf(refs, target.name)?.branch ?? target.name) : target.name;
   const existing = target.kind === 'remote' ? refs?.branches.find((branch) => branch.name === local) : undefined;
@@ -237,13 +242,14 @@ function CheckoutDialog({ region, repo, target, onClose }: { region: RegionProps
       sessions
       onClose={onClose}
       onRun={async () => {
-        if (dirty && changes === 'discard' && !(await confirm(plans3.checkoutDiscard(changeCount(info))))) return false;
+        if (dirty && changes === 'discard' && !(await confirmCheckoutDiscard(api, repo, existing === undefined ? ref : local))) return false;
         if (sync === 'reset' && ahead > 0) {
-          const plan: ConfirmPlan = { title: `Reset ${local} to ${target.name}?`, items: [{ text: local, detail: `${plural(ahead, 'commit')} only here` }], note: `${plural(ahead, 'commit')} leave the branch ${local}.`, confirm: 'Reset' };
-          if (!(await confirm(plan))) return false;
+          const { commits, more } = await api.call('resetPlan', { repo, to: target.name, from: local });
+          if (!(await confirm(plans3.resetTo(local, target.name, commits, more, phone)))) return false;
         }
-        return callCheckout(api, { repo, ref, changes: dirty ? changes : 'keep', track: target.kind === 'remote' ? local : null, detach, sync, submodules });
+        return endAtConflict(callCheckout(api, { repo, ref, changes: dirty ? changes : 'keep', track: target.kind === 'remote' ? local : null, detach, sync, submodules }));
       }}
+      help={stashHelp('Stash and reapply', changes === 'stash', () => setChanges('stash'))}
     >
       {detach && <p className="text-muted">HEAD then is detached. A commit there is on no branch.</p>}
       {target.kind === 'remote' && existing === undefined && (
@@ -252,7 +258,7 @@ function CheckoutDialog({ region, repo, target, onClose }: { region: RegionProps
         </p>
       )}
       {existing !== undefined && (
-        <fieldset className="flex flex-col gap-1">
+        <fieldset className="flex flex-col gap-1.5">
           <legend className="pb-1 text-muted">
             The local branch {local} exists{linked ? ` (${ahead} ahead, ${behind} behind)` : ''}.
           </legend>
@@ -387,9 +393,9 @@ function ChoiceConfirm({ api, plan, choice, wait = null, onRun, onClose }: { api
             {failed === null ? 'Cancel' : 'Close'}
           </button>
           <api.BusyButton
-            className="btn btn-primary"
+            className="btn btn-danger"
             disabled={wait !== null}
-            busyText={`${plan.confirm}...`}
+            busyText={`${plan.confirm}…`}
             onClick={async () => {
               setFailed(null);
               try {
@@ -411,7 +417,7 @@ function ChoiceConfirm({ api, plan, choice, wait = null, onRun, onClose }: { api
         {plan.items.map((item, index) => (
           <li key={index} data-testid="confirm-item" className="flex justify-between gap-3">
             <span className="truncate font-mono">{item.text}</span>
-            {item.detail !== undefined && <span className={`flex-none font-mono text-[11px] ${item.detail === 'merged' ? 'text-muted' : 'text-acc2'}`}>{item.detail}</span>}
+            {item.detail !== undefined && <span className={`flex-none font-mono text-xs ${item.detail === 'merged' ? 'text-muted' : 'text-acc2'}`}>{item.detail}</span>}
           </li>
         ))}
       </ul>
@@ -428,10 +434,15 @@ type PlanRow = { name: string; merged: boolean; only: number; upstream: string |
 function DeleteBranchesDialog({ region, repo, names, onClose }: { region: RegionProps; repo: string; names: readonly string[]; onClose(): void }) {
   const { api } = region;
   const [read, setRead] = useState<readonly PlanRow[] | null>(null);
+  const [seen, setSeen] = useState<Record<string, string>>({});
   useEffect(() => {
     let live = true;
     api.call('branchDeletePlan', { repo, names: [...names] }).then(
-      (answer) => live && setRead(answer.rows),
+      (answer) => {
+        if (!live) return;
+        setRead(answer.rows);
+        setSeen(answer.seen);
+      },
       (error: unknown) => {
         if (!live) return;
         api.notice(messageOf(error));
@@ -467,7 +478,12 @@ function DeleteBranchesDialog({ region, repo, names, onClose }: { region: Region
         {upstreams.length === 1 ? `Delete the remote branch ${upstreams[0]?.upstream ?? ''} too` : `Delete the remote branches too (${upstreams.length})`}
       </api.Checkbox>
     );
-  return <ChoiceConfirm api={api} plan={plan} choice={choice} wait={read === null ? 'Looking for commits that only these branches have…' : null} onClose={onClose} onRun={() => api.call('branchDelete', { repo, names: rows.map((row) => row.name), remotes, force: rows.some((row) => !row.merged) })} />;
+  const run = async (): Promise<{ operation: GitOperationView }> => {
+    const answer = await api.call('branchDelete', { repo, names: rows.map((row) => row.name), remotes, force: rows.some((row) => !row.merged), seen });
+    offerUndo(api, repo, rows.length === 1 ? `Deleted the branch ${rows[0]?.name ?? ''}.` : `Deleted ${rows.length} branches.`, answer);
+    return answer;
+  };
+  return <ChoiceConfirm api={api} plan={plan} choice={choice} wait={read === null ? 'Looking for commits that only these branches have…' : null} onClose={onClose} onRun={run} />;
 }
 
 export async function deleteBranches(region: RegionProps, names: readonly string[]): Promise<void> {
@@ -477,8 +493,22 @@ export async function deleteBranches(region: RegionProps, names: readonly string
   const head = knownOf(repo).info?.head.branch ?? null;
   const shown = [...new Set(names.map(refName))].filter((name) => name !== head);
   if (shown.length < names.length && head !== null && names.map(refName).includes(head)) api.notice(`${head} is the current branch. It stays.`);
-  if (shown.length === 0) return;
-  show((close) => <DeleteBranchesDialog region={region} repo={repo} names={shown} onClose={close} />);
+  const refs = knownOf(repo).refs;
+  const folderOf = (name: string): string | null => refs?.branches.find((branch) => branch.name === name)?.worktree ?? null;
+  const held = shown.filter((name) => folderOf(name) !== null);
+  const worktree = shown.length === 1 && held.length === 1 ? refs?.worktrees.find((item) => item.branch === held[0] && !item.main) : undefined;
+  if (worktree !== undefined) {
+    const name = held[0] ?? '';
+    if (!(await confirm(plans3.worktreeFirst(name, worktree.path)))) return;
+    const removed = await removeWorktree(region, worktree.path, name, null, worktree.missing).catch((error: unknown) => {
+      api.notice(messageOf(error));
+      return false;
+    });
+    if (!removed) return;
+  } else if (held.length > 0) api.notice(held.length === 1 ? `${held[0]} stays, because a worktree has it checked out.` : `${held.length} branches stay, because worktrees have them checked out: ${held.join(', ')}.`);
+  const free = worktree === undefined ? shown.filter((name) => !held.includes(name)) : shown;
+  if (free.length === 0) return;
+  show((close) => <DeleteBranchesDialog region={region} repo={repo} names={free} onClose={close} />);
 }
 
 function TrackDialog({ region, repo, name, onClose }: { region: RegionProps; repo: string; name: string; onClose(): void }) {
@@ -559,7 +589,7 @@ function NewTagDialog({ region, repo, at: first, onClose }: { region: RegionProp
   const remote = picked ?? refs?.remotes.find((item) => item.name === 'origin')?.name ?? refs?.remotes[0]?.name ?? null;
   const error = useNameCheck(api, repo, name, 'tag');
   const pushing = push && remote !== null;
-  const command = `${message.trim() === '' ? line('tag', name || '<name>', at) : line('tag', '-a', name || '<name>', '-m', '<message>', at)}${pushing ? ` && ${line('push', remote, `refs/tags/${name || '<name>'}`)}` : ''}`;
+  const command = `${message.trim() === '' ? line('tag', name || '<name>', shortRef(at)) : line('tag', '-a', name || '<name>', '-m', '<message>', shortRef(at))}${pushing ? ` && ${line('push', remote, `refs/tags/${name || '<name>'}`)}` : ''}`;
   return (
     <GitDialog api={api} repo={repo} title="New tag" command={command} confirm="Create tag" busyText="New tag…" off={name === '' ? 'Type a name' : error} onClose={onClose} onRun={() => api.call('tagCreate', { repo, name, at, message: message.trim() === '' ? null : message, push: pushing, remote: pushing ? remote : null })}>
       <NameField api={api} repo={repo} label="Tag name" value={name} onChange={setName} kind="tag" error={error} />
@@ -602,7 +632,12 @@ function DeleteTagsDialog({ region, repo, names, onClose }: { region: RegionProp
         {onRemote && <RemoteSelect api={api} refs={refs} value={remote} onChange={setPicked} />}
       </div>
     );
-  return <ChoiceConfirm api={api} plan={plan} choice={choice} onClose={onClose} onRun={() => api.call('tagDelete', { repo, names: [...names], remote: target })} />;
+  const run = async (): Promise<{ operation: GitOperationView }> => {
+    const answer = await api.call('tagDelete', { repo, names: [...names], remote: target });
+    offerUndo(api, repo, names.length === 1 ? `Deleted the tag ${names[0] ?? ''}.` : `Deleted ${names.length} tags.`, answer);
+    return answer;
+  };
+  return <ChoiceConfirm api={api} plan={plan} choice={choice} onClose={onClose} onRun={run} />;
 }
 
 export async function deleteTags(region: RegionProps, names: readonly string[]): Promise<void> {

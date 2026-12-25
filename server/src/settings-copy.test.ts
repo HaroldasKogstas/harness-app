@@ -121,7 +121,7 @@ describe('copy the settings of another Device', () => {
     expect(await ask(laptopCopy, { type: 'device-settings-read', id: 1, deviceId: deskId })).toMatchObject({ preview: null, error: 'desk-pc does not share its settings.' });
     expect(deskSettings.watcher.change({ devices: { ...defaultSettings.devices, shares: { sessions: false } } })).toBe(true);
     expect((await laptop.signer().signedFetch(target, 'GET', settingsPath)).status).toBe(403);
-    desk.trust.update(laptop.identity().deviceId, { shares: { settings: true, sessions: true } });
+    desk.trust.setShares(laptop.identity().deviceId, { settings: true, sessions: true });
     expect((await laptop.signer().signedFetch(target, 'GET', settingsPath)).status).toBe(200);
     expect((await fetch(new URL(settingsPath, desk.origin() ?? ''))).status).toBe(401);
   });

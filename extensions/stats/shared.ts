@@ -3,6 +3,7 @@ import { defineShared, z } from '@harness/extension-api';
 export const ranges = ['today', '7d', '30d', 'month', 'year', 'all', 'custom'] as const;
 export const pers = ['day', 'week', 'month', 'year'] as const;
 export const stacks = ['model', 'model-effort', 'project', 'origin', 'token-type', 'subagent'] as const;
+export const stackChoices = ['model', 'device', 'model-effort', 'project', 'origin', 'token-type', 'subagent'] as const;
 
 export const wordCounts = ['words', 'chars', 'messages'] as const;
 export const wordSources = ['you', 'claude', 'all'] as const;
@@ -25,10 +26,9 @@ export const Choices = z.object({
   from: z.number().nullable(),
   to: z.number().nullable(),
   per: z.enum(pers),
-  stackBy: z.enum(stacks),
+  stackBy: z.enum(stackChoices),
   measure: z.enum(['tokens', 'cost']),
   words: WordChoices.optional(),
-  device: z.string().max(100).optional(),
 });
 
 export type Choices = z.infer<typeof Choices>;
@@ -129,6 +129,7 @@ export const shared = defineShared({
       .array(z.string().regex(/^#[0-9a-f]{6}$/i).nullable())
       .max(modelColorCount)
       .optional(),
+    pcs: z.array(z.string().max(100)).max(50).optional(),
   },
   data: {
     limits: { scope: 'all', schema: z.array(Limit) },
@@ -138,10 +139,10 @@ export const shared = defineShared({
     summary: { scope: 'all', schema: Summary },
   },
   actions: {
-    sums: { input: z.object({ from: z.number(), to: z.number(), per: z.enum(pers), stackBy: z.enum(stacks) }), output: Sums },
-    wordSums: { input: z.object({ from: z.number(), to: z.number(), per: z.enum(pers) }), output: WordSums },
+    sums: { input: z.object({ from: z.number(), to: z.number(), per: z.enum(pers), stackBy: z.enum(stacks) }), output: Sums, read: true },
+    wordSums: { input: z.object({ from: z.number(), to: z.number(), per: z.enum(pers) }), output: WordSums, read: true },
     remember: { input: Choices, output: z.object({}) },
-    stats: { input: z.object({ from: z.number(), to: z.number() }), output: Stats },
-    session: { input: z.object({ sessionId: z.string() }), output: SessionTotals.extend({ limits: z.array(Limit) }) },
+    stats: { input: z.object({ from: z.number(), to: z.number() }), output: Stats, read: true },
+    session: { input: z.object({ sessionId: z.string() }), output: SessionTotals.extend({ limits: z.array(Limit) }), read: true },
   },
 });

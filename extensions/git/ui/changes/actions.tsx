@@ -4,6 +4,7 @@ import { confirm, plans } from '../confirm.tsx';
 import { openDialog } from '../dialog/host.tsx';
 import { errorText, type Changed } from '../FileList.tsx';
 import { ignorePattern } from './ignore.ts';
+import { moving } from './moves.ts';
 
 export type Side = 'unstaged' | 'staged' | 'conflicted';
 
@@ -30,15 +31,15 @@ function refusedNotice(api: GitUi, refused: ReadonlyArray<{ path: string; reason
 export function movePaths({ api, page }: RegionProps, side: Side, paths: readonly string[]): Promise<void> {
   const repo = page.repo;
   if (repo === null || paths.length === 0 || side === 'conflicted') return Promise.resolve();
-  return guarded(api, () => api.call(side === 'unstaged' ? 'stage' : 'unstage', { repo, paths: [...paths] }));
+  return moving(repo, side, paths, () => guarded(api, () => api.call(side === 'unstaged' ? 'stage' : 'unstage', { repo, paths: [...paths] })));
 }
 
 export const moveFiles = (region: RegionProps, side: Side, files: readonly Changed[]): Promise<void> => movePaths(region, side, pathsOf(files));
 
-export function moveAll({ api, page }: RegionProps, side: 'unstaged' | 'staged'): Promise<void> {
+export function moveAll({ api, page }: RegionProps, side: 'unstaged' | 'staged', shown: readonly Changed[] = []): Promise<void> {
   const repo = page.repo;
   if (repo === null) return Promise.resolve();
-  return guarded(api, () => api.call(side === 'unstaged' ? 'stage' : 'unstage', { repo, all: true }));
+  return moving(repo, side, pathsOf(shown), () => guarded(api, () => api.call(side === 'unstaged' ? 'stage' : 'unstage', { repo, all: true })));
 }
 
 const sessionsOf = (api: GitUi, repo: string): Promise<string[]> => api.call('sessionsHere', { repo }).then(
@@ -53,10 +54,11 @@ export function discardFiles({ api, page }: RegionProps, side: Side, files: read
   const staged = side === 'staged';
   return guarded(api, async () => {
     const [plan, sessions] = await Promise.all([api.call('discardPlan', { repo, paths, staged }), sessionsOf(api, repo)]);
-    if (plan.files.length === 0) return api.notice('These files have no changes to discard.');
+    const left = plan.refused ?? [];
+    if (plan.files.length === 0) return left.length > 0 ? refusedNotice(api, left) : api.notice('These files have no changes to discard.');
     if (!(await confirm(plans.discard(plan.files, 'files', sessions)))) return;
     const answer = await api.call('discard', { repo, paths: plan.files.map((file) => file.path), staged });
-    refusedNotice(api, answer.refused);
+    refusedNotice(api, [...left, ...answer.refused]);
   });
 }
 
@@ -65,12 +67,13 @@ export function discardAll({ api, page }: RegionProps): Promise<void> {
   if (repo === null) return Promise.resolve();
   return guarded(api, async () => {
     const [plan, sessions] = await Promise.all([api.call('discardPlan', { repo, all: true, staged: false }), sessionsOf(api, repo)]);
-    if (plan.files.length === 0) return api.notice('The working tree has no changes to discard.');
+    const left = plan.refused ?? [];
+    if (plan.files.length === 0) return left.length > 0 ? refusedNotice(api, left) : api.notice('The working tree has no changes to discard.');
     const untracked = plan.files.filter((file) => file.untracked).length;
     const counts = plans.discardAll(plan.files.length - untracked, untracked, sessions);
     if (!(await confirm({ ...counts, items: [...counts.items, ...plans.discard(plan.files).items] }))) return;
     const answer = await api.call('discard', { repo, paths: plan.files.map((file) => file.path), staged: false });
-    refusedNotice(api, answer.refused);
+    refusedNotice(api, [...left, ...answer.refused]);
   });
 }
 

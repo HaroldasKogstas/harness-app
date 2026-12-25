@@ -14,6 +14,11 @@ export function fitScale(picture: Size, stage: Size, margin: number): number {
   return Math.min(1, Math.max(1, stage.width - 2 * margin) / picture.width, Math.max(1, stage.height - 2 * margin) / picture.height);
 }
 
+export function swipeStep(moved: number, width: number, speed: number): -1 | 0 | 1 {
+  if (Math.abs(moved) < width * 0.3 && !(Math.abs(speed) > 0.4 && moved * speed > 0 && Math.abs(moved) > 24)) return 0;
+  return moved < 0 ? 1 : -1;
+}
+
 const inside = (at: number, picture: number, stage: number): number => (picture <= stage ? (stage - picture) / 2 : Math.min(0, Math.max(stage - picture, at)));
 
 export const keepInView = (view: PictureView, picture: Size, stage: Size): PictureView => ({

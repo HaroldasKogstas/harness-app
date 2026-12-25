@@ -1,11 +1,11 @@
-import { defineServer, type LinesEvent } from '@harness/extension-api';
-import { applyEvent, boardOf, buildBoard, settleAll, type BoardState } from './board.ts';
+import { defineServer, linesAfter, turnRuns, type LinesEvent } from '@harness/extension-api';
+import { applyEvent, boardOf, readBoard, settleAll, type BoardState } from './board.ts';
 import { shared } from './shared.ts';
 
 const keptBoards = 8;
 const pause = 250;
 
-type Kept = { ready: Promise<BoardState>; state: BoardState | null; waiting: LinesEvent[]; timer: ReturnType<typeof setTimeout> | null };
+type Kept = { ready: Promise<BoardState>; state: BoardState | null; waiting: LinesEvent[]; after(event: LinesEvent): LinesEvent; timer: ReturnType<typeof setTimeout> | null };
 
 export default defineServer(shared, (api) => {
   const { core } = api;
@@ -28,12 +28,12 @@ export default defineServer(shared, (api) => {
       boards.set(sessionId, known);
       return known;
     }
-    const kept = { state: null, waiting: [], timer: null } as Omit<Kept, 'ready'> as Kept;
+    const kept = { state: null, waiting: [], timer: null } as unknown as Kept;
     kept.ready = core.transcripts.readSession(file).then(
-      (model) => {
-        const state = buildBoard(model);
-        const seen = new Set([...model.lines, ...model.subagents.flatMap((sub) => sub.lines)].map((line) => line.uuid));
-        for (const event of kept.waiting) applyEvent(state, { ...event, lines: event.lines.filter((line) => !seen.has(line.uuid)) });
+      async (model) => {
+        const state = await readBoard(model);
+        kept.after = linesAfter(model);
+        for (const event of kept.waiting) applyEvent(state, kept.after(event));
         kept.waiting = [];
         kept.state = state;
         return state;
@@ -57,7 +57,7 @@ export default defineServer(shared, (api) => {
     const kept = boards.get(event.file.sessionId);
     if (kept === undefined) return;
     if (kept.state === null) kept.waiting.push(event);
-    else applyEvent(kept.state, event);
+    else applyEvent(kept.state, kept.after(event));
     soon(event.file.sessionId);
   });
   core.sessions.subscribe((event) => {
@@ -65,7 +65,7 @@ export default defineServer(shared, (api) => {
   });
   core.context.subscribe(soon);
   core.states.subscribe((event) => {
-    if (event.type === 'session-state' && event.state.state === 'idle') soon(event.sessionId);
+    if (event.type === 'session-state' && !turnRuns(event.state)) soon(event.sessionId);
   });
 
   return {
@@ -78,7 +78,8 @@ export default defineServer(shared, (api) => {
           return null;
         }
         const state = await load(sessionId, listed.file).ready;
-        if (core.states.state(sessionId).state === 'idle') settleAll(state);
+        const now = core.states.state(sessionId);
+        if (!turnRuns(now)) settleAll(state, now.tasks);
         const context = await core.context.get(sessionId);
         return { ...boardOf(state, context?.percent ?? null, context?.modelName ?? null), ...(context?.modelName == null ? {} : { modelName: context.modelName }), ...(context?.effort == null ? {} : { effort: context.effort }) };
       },

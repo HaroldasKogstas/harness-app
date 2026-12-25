@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { colorsVersion, defineUi, drawSoon, elapsed, onColors, onFrame, took as tookText, type ModuleProps } from '@harness/extension-api';
-import { c, drawOver, drawUnder, moving, stillKey, top, type Colors } from './draw.ts';
-import { describeNow, foldRows, MapGround, MapSigns, nameOf } from './map.tsx';
-import { shared, type Board, type Entry } from './shared.ts';
+import { c, drawOver, drawUnder, moving, stillKey, top, width, type Colors } from './draw.ts';
+import { describeNow, foldRows, MapGround, MapLabels, MapSigns, nameOf, useOnly } from './map.tsx';
+import { shared, type Board, type Entry, type StationId } from './shared.ts';
 
 const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
@@ -22,11 +22,10 @@ function useInView(element: RefObject<HTMLElement | null>): boolean {
   return inView;
 }
 
-function useMap(board: Board, reduced: boolean): { box: RefObject<HTMLDivElement | null>; under: RefObject<HTMLCanvasElement | null>; over: RefObject<HTMLCanvasElement | null>; signs: RefObject<SVGSVGElement | null>; now: number } {
+function useMap(board: Board, reduced: boolean): { box: RefObject<HTMLDivElement | null>; under: RefObject<HTMLCanvasElement | null>; over: RefObject<HTMLCanvasElement | null>; now: number } {
   const box = useRef<HTMLDivElement>(null);
   const under = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
-  const signs = useRef<SVGSVGElement>(null);
   const scale = useRef(1);
   const colors = useRef<(Colors & { scheme: number }) | null>(null);
   const paint = useRef<(time: number) => void>(() => undefined);
@@ -76,62 +75,84 @@ function useMap(board: Board, reduced: boolean): { box: RefObject<HTMLDivElement
         sheet.width = size.inlineSize;
         sheet.height = size.blockSize;
       }
-      scale.current = (signs.current?.getScreenCTM()?.a ?? 1) * devicePixelRatio;
+      scale.current = size.inlineSize / width;
       paint.current(Date.now());
     });
     observer.observe(sheets[0], { box: 'device-pixel-content-box' });
     return () => observer.disconnect();
   }, []);
-  return { box, under, over, signs, now };
+  return { box, under, over, now };
 }
 
 const markOf = (entry: Entry): string => (entry.mark === 'switch' ? '◆' : entry.status === 'run' ? '●' : entry.status === 'ok' ? '·' : '✕');
 const toneOf = (entry: Entry): string => (entry.mark === 'switch' ? 'text-acc2' : entry.status === 'run' ? 'text-acc' : entry.status === 'ok' ? 'text-faint' : 'text-red');
 
-const Feed = memo(function Feed({ board, second }: { board: Board; second: number }) {
-  const rows = foldRows(board.entries);
-  if (rows.length === 0) return <p className="text-faint">Nothing yet</p>;
+const fewRows = 8;
+const feedHeight = fewRows * 18 + 22;
+const callOf = (entry: Entry): string | null => (entry.agentId === undefined && !/:(you|model|switch|done|compact|hook)$/.test(entry.id) ? entry.id : null);
+
+const Feed = memo(function Feed({ board, second, only, phone, onCall }: { board: Board; second: number; only: StationId | null; phone: boolean; onCall(call: string): void }) {
+  const [all, setAll] = useState(false);
+  const rows = foldRows(only === null ? board.entries : board.entries.filter((entry) => entry.station === only));
+  const shown = all ? rows : rows.slice(0, fewRows);
   return (
-    <ol aria-label="Feed" className="flex flex-col">
-      {rows.map(({ entry, times, tookMs }) => {
-        const took = entry.endedAt === undefined ? elapsed(second * 1000 - entry.startedAt) : tookMs > 0 ? tookText(tookMs) : '';
-        return (
-          <li key={entry.id} className={`grid grid-cols-[1ch_7ch_minmax(0,1fr)_auto] gap-x-2 ${toneOf(entry)}`}>
-            <span>{markOf(entry)}</span>
-            <span>{nameOf(entry.station)}</span>
-            <span className="truncate" title={entry.label}>
-              {`${entry.label}${times > 1 ? `  +${times - 1}` : ''}`}
-            </span>
-            <span>{took}</span>
-          </li>
-        );
-      })}
-    </ol>
+    <div className="flex flex-col items-start" style={phone ? undefined : { minHeight: feedHeight }}>
+      {rows.length === 0 && only !== null && <p className="text-faint">{`${nameOf(only)} did nothing in the last steps`}</p>}
+      <ol aria-label="Feed" className="flex w-full flex-col">
+        {shown.map(({ entry, times, tookMs }) => {
+          const took = entry.endedAt === undefined ? elapsed(second * 1000 - entry.startedAt) : tookMs > 0 ? tookText(tookMs) : '';
+          const call = callOf(entry);
+          const label = `${entry.label}${times > 1 ? `  +${times - 1}` : ''}`;
+          const plain = entry.status === 'ok' && entry.mark !== 'switch';
+          return (
+            <li key={entry.id} className={`grid grid-cols-[1ch_7ch_minmax(0,1fr)_auto] gap-x-2 ${phone ? 'relative min-h-11 items-center' : ''} ${toneOf(entry)}`}>
+              <span>{markOf(entry)}</span>
+              <span>{nameOf(entry.station)}</span>
+              {call === null ? (
+                <span className={`truncate ${plain ? 'text-muted' : ''}`} data-hover={entry.label}>
+                  {label}
+                </span>
+              ) : (
+                <button type="button" onClick={() => onCall(call)} className={`truncate text-left hover:text-text ${phone ? 'h-11 after:absolute after:inset-0' : ''} ${plain ? 'text-muted' : ''}`} data-hover={entry.label}>
+                  {label}
+                </button>
+              )}
+              <span className="tabular-nums">{took}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {rows.length > fewRows && (
+        <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="phone-hit mt-1 text-left text-muted hover:text-text">
+          {all ? 'Show fewer' : `Show ${rows.length - fewRows} more`}
+        </button>
+      )}
+    </div>
   );
 });
 
-const Empty = ({ children }: { children: string }) => <p className="text-[12.5px] text-faint">{children}</p>;
+let lastHeight = 460;
 
-let lastHeight = 560;
-
-function LiveMap({ board }: { board: Board }) {
-  const { box, under, over, signs, now } = useMap(board, reducedMotion());
+function LiveMap({ board, phone, onCall }: { board: Board; phone: boolean; onCall(call: string): void }) {
+  const { box, under, over, now } = useMap(board, reducedMotion());
+  const [only, toggleOnly] = useOnly(board);
   useLayoutEffect(() => {
     const height = box.current?.offsetHeight ?? 0;
     if (height > 0) lastHeight = height;
   }, [board]);
   return (
-    <div ref={box} className="flex flex-col gap-3 font-mono text-[11px] leading-[18px]">
-      <div className="relative mx-auto w-full max-w-[520px]">
+    <div ref={box} className="flex flex-col gap-3 font-mono text-xs leading-[18px]">
+      <div role="group" aria-label={`Work map. ${describeNow(board)}`} className="@container relative mx-auto w-full max-w-[520px]">
         <MapGround board={board} />
         <canvas ref={under} aria-hidden="true" className="absolute inset-0 h-full w-full" />
-        <MapSigns ref={signs} board={board} now={now} />
+        <MapSigns board={board} now={now} only={only} />
+        <MapLabels board={board} now={now} only={only} onOnly={toggleOnly} />
         <canvas ref={over} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
       </div>
-      <p className="truncate text-text" title={describeNow(board)}>
+      <p className="truncate text-text" data-hover={describeNow(board)}>
         {describeNow(board)}
       </p>
-      <Feed board={board} second={Math.ceil(now / 1000)} />
+      <Feed board={board} second={Math.ceil(now / 1000)} only={only} phone={phone} onCall={onCall} />
     </div>
   );
 }
@@ -139,7 +160,8 @@ function LiveMap({ board }: { board: Board }) {
 export default defineUi(shared, (api) => {
   function LotMap({ sessionId }: ModuleProps) {
     const board = api.useData('board', sessionId);
-    if (sessionId === null) return <Empty>No Session is open</Empty>;
+    const phone = api.usePhone();
+    if (sessionId === null) return <p data-none>no Session</p>;
     if (board === undefined) {
       return (
         <div style={{ minHeight: lastHeight }}>
@@ -147,8 +169,8 @@ export default defineUi(shared, (api) => {
         </div>
       );
     }
-    if (board === null) return <Empty>Nothing yet</Empty>;
-    return <LiveMap board={board} />;
+    if (board === null) return <p data-none>none yet</p>;
+    return <LiveMap key={sessionId} board={board} phone={phone} onCall={(toolUseId) => api.openSession(sessionId, { at: { kind: 'tool', toolUseId } })} />;
   }
 
   return { railParts: [{ id: 'map', title: 'Map', component: LotMap }] };

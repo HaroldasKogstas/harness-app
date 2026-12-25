@@ -3,7 +3,8 @@ import type { TranscriptLine } from '@harness/extension-api';
 import type { ChatFile, ChatLinkTarget } from '@harness/protocol/chat';
 import { isRemotePath } from '@harness/protocol/executables';
 import { sentFiles } from '@harness/protocol/tools';
-import { heldTargets, localPathOf, namedTarget, refsOf, repoOf, statOf, targetsOf, type FileRef, type RefTarget } from './file-refs.ts';
+import type { NetworkFiles } from '../devices/network-files.ts';
+import { heldTargets, localPathOf, namedTarget, networkRefOf, refsOf, repoOf, statOf, targetsOf, type FileRef, type RefTarget } from './file-refs.ts';
 import { imageSizeOf, type ImageSize } from './image-size.ts';
 
 const imageTypes = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.avif']);
@@ -14,6 +15,8 @@ const sizes = new Map<string, ImageSize | null>();
 export { isRemotePath, localPathOf };
 
 export const isImagePath = (target: string): boolean => imageTypes.has(path.win32.extname(target).toLowerCase());
+
+export type NetworkPlaces = Pick<NetworkFiles, 'home' | 'peer' | 'names'>;
 
 const blocksOf = (line: TranscriptLine): ReadonlyArray<Record<string, unknown>> => (Array.isArray(line.content) ? (line.content as ReadonlyArray<Record<string, unknown>>) : []);
 
@@ -65,7 +68,7 @@ function onlyFound(targets: readonly RefTarget[]): RefTarget | undefined {
   return found.length === 1 ? found[0] : undefined;
 }
 
-export function turnFilesOf(lines: readonly TranscriptLine[], replyLines: ReadonlySet<string>, folder: string | null, extra: readonly string[] = [], touched: (name: string) => readonly string[] = () => [], work: readonly string[] = []): { files: ChatFile[]; links: Record<string, ChatLinkTarget> } {
+export function turnFilesOf(lines: readonly TranscriptLine[], replyLines: ReadonlySet<string>, folder: string | null, extra: readonly string[] = [], touched: (name: string) => readonly string[] = () => [], work: readonly string[] = [], network?: NetworkPlaces): { files: ChatFile[]; links: Record<string, ChatLinkTarget> } {
   const files: ChatFile[] = [];
   const links: Record<string, ChatLinkTarget> = {};
   const folders = [folder, ...extra];
@@ -109,6 +112,14 @@ export function turnFilesOf(lines: readonly TranscriptLine[], replyLines: Readon
           continue;
         }
         if (ref.via !== 'link' && checks >= checksMax) continue;
+        const shared = networkRefOf(ref.key);
+        if (shared !== null) {
+          const own = network?.home(shared.path) ?? null;
+          if (own !== null) checks++;
+          if (own !== null) show(ref, { path: own, line: shared.line });
+          else if (network?.peer(shared.path) != null) links[ref.key] = { path: path.win32.normalize(shared.path), exists: true, ...(shared.line === null ? {} : { line: shared.line }) };
+          continue;
+        }
         const targets = ref.via === 'name' ? [] : targetsOf(ref.key, folders);
         if (ref.via !== 'link') checks += targets.length;
         const hit = targets.find((target) => statOf(target.path) !== null);
@@ -136,7 +147,7 @@ export function turnFilesOf(lines: readonly TranscriptLine[], replyLines: Readon
   return { files, links };
 }
 
-export function sessionFilesOf(lines: readonly TranscriptLine[], folder: string | null, extra: readonly string[] = []): Set<string> {
+export function sessionFilesOf(lines: readonly TranscriptLine[], folder: string | null, extra: readonly string[] = [], network?: NetworkPlaces): Set<string> {
   const files = new Set<string>();
   const all = touchedFilesOf(lines, folder);
   const touched = (name: string): string[] => (all.get(name) ?? []).map((item) => item.path);
@@ -154,6 +165,8 @@ export function sessionFilesOf(lines: readonly TranscriptLine[], folder: string 
       const refs = refsOf(block.text);
       const held: string[] = [];
       for (const ref of refs) {
+        const own = network?.home(networkRefOf(ref.key)?.path ?? '') ?? null;
+        if (own !== null) files.add(own.toLowerCase());
         for (const target of ref.via === 'name' ? [] : targetsOf(ref.key, bases)) {
           files.add(target.path.toLowerCase());
           held.push(target.path);

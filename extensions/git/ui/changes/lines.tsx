@@ -4,7 +4,7 @@ import type { FileDiff } from '../../shared.ts';
 import type { GitUi, RegionProps } from '../Page.tsx';
 import { registerCommand } from '../commands.ts';
 import { confirm, plans } from '../confirm.tsx';
-import { markFailureShown } from '../dialog/parts.tsx';
+import { markFailureShown } from '../failures.ts';
 import { errorText, lineText } from '../FileList.tsx';
 
 export type LineTarget = { path: string; oldPath?: string | null; side: 'unstaged' | 'staged'; untracked: boolean; diff: z.infer<typeof FileDiff>; file: DiffFile; reload?(): void };
@@ -80,14 +80,16 @@ export async function copyLinesPatch(api: GitUi, repo: string, target: LineTarge
   else api.copy(result.text);
 }
 
-export function useLineActions(region: RegionProps, target: LineTarget | null): Pick<DiffViewProps, 'selection' | 'hunkActions'> & { patchMenu?(): MenuEntry[][] } {
+export function useLineActions(region: RegionProps, target: LineTarget | null): Pick<DiffViewProps, 'selection' | 'hunkActions'> & { patchMenu?(pressed?: Shown): MenuEntry[][] } {
   const { api, page } = region;
   const repo = page.repo ?? '';
   const ignoreWhitespace = api.useSetting('diffIgnoreWhitespace');
   const [token] = useState(() => ({}));
   const id = target === null ? null : `${target.side}:${target.path}`;
   const [chosen, setChosen] = useState<{ id: string | null; keys: ReadonlySet<string> }>({ id: null, keys: new Set() });
-  const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [sent, setSent] = useState<LineTarget['diff'] | null>(null);
+  const busy = running || (sent !== null && sent === target?.diff);
   const lines = useMemo(() => shownLines(target?.diff.hunks ?? []), [target?.diff]);
   const selected = useMemo(() => {
     const found = new Set<number>();
@@ -100,12 +102,16 @@ export function useLineActions(region: RegionProps, target: LineTarget | null): 
 
   const run = async (op: Op, picked: readonly Shown[], part: 'hunk' | 'lines'): Promise<void> => {
     if (target === null || busy) return;
-    setBusy(true);
+    setRunning(true);
     try {
       const done = await runLines(api, repo, target, op, picked, part, ignoreWhitespace);
+      if (done) {
+        setSent(target.diff);
+        setTimeout(() => setSent((now) => (now === target.diff ? null : now)), 1000);
+      }
       if (done || part === 'lines') setChosen({ id, keys: new Set() });
     } finally {
-      setBusy(false);
+      setRunning(false);
     }
   };
   const live = useRef({ run, selected, lines, target });
@@ -144,8 +150,9 @@ export function useLineActions(region: RegionProps, target: LineTarget | null): 
       },
     },
     hunkActions: target.side === 'staged' ? [action('unstage', 'Unstage')] : [action('stage', 'Stage'), action('discard', 'Discard…')],
-    patchMenu: () => {
-      const picked = [...selected].sort((a, b) => a - b).flatMap((index) => lines[index] ?? []);
+    patchMenu: (pressed) => {
+      const chosen = [...selected].sort((a, b) => a - b).flatMap((index) => lines[index] ?? []);
+      const picked = pressed === undefined || chosen.some((line) => keyOf(line) === keyOf(pressed)) ? chosen : [pressed];
       if (!picked.some((line) => line.kind !== ' ')) return [];
       const lineAction = (op: Op, label: string): MenuEntry => ({ id: `${op}-lines`, label, hint: `${api.name}.${op === 'discard' ? 'discard' : 'stage'}`, ...off, run: () => void run(op, picked, 'lines') });
       const count = picked.length === 1 ? 'the Line' : `${picked.length} Lines`;

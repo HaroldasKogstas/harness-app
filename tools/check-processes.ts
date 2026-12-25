@@ -10,7 +10,7 @@ export const allowedStarts: ReadonlyArray<{ file: string; call: string; reason: 
   { file: 'tools/apply.ts', call: "spawnSync('npm', ['run', 'check'],", reason: 'a command-line tool passes its own console to the child: a hidden start gives the child a new console, so Ctrl+C does not reach it' },
   { file: 'tools/check.ts', call: 'spawnSync(process.execPath, args,', reason: 'a command-line tool passes its own console to the child: a hidden start gives the child a new console, so Ctrl+C does not reach it' },
   { file: 'tools/smoke.ts', call: 'spawn(process.execPath, [cli,', reason: 'a command-line tool passes its own console to the child: a hidden start gives the child a new console, so Ctrl+C does not reach it' },
-  { file: 'window/src/explorer.ts', call: 'spawn(options.explorer,', reason: 'explorer.exe is a GUI program: a hidden start opens an invisible Explorer window' },
+  { file: 'window/src/explorer.ts', call: 'spawn(explorer,', reason: 'explorer.exe is a GUI program: a hidden start opens an invisible Explorer window' },
 ];
 
 function sourceFiles(dir: string): string[] {

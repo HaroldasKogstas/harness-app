@@ -2,9 +2,9 @@ import { z } from 'zod';
 import type { PhoneSharing } from './phone-files.ts';
 import type { ClientMessage, ServerMessage } from './index.ts';
 import type { KeepWarmView } from './keep-warm.ts';
-import type { WorktreeRow } from './launch.ts';
 import { RepoKey } from './project-join.ts';
-import type { KeepGoingView, ProjectMarks, SessionLink, SessionState } from './sessions.ts';
+import type { AdminView, KeepGoingView, ProjectMarks, SessionLink, SessionState } from './sessions.ts';
+import { NewTabId, TabPlace } from './tab-groups.ts';
 
 export const deviceProtocol = 1;
 
@@ -54,6 +54,10 @@ export const DeviceName = z
 export const DeviceIcon = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 
 export const DeviceColor = z.string().regex(/^#[0-9a-f]{6}$/);
+
+export const DeviceLook = z.object({ name: DeviceName, icon: DeviceIcon, color: DeviceColor.nullable() });
+
+export type DeviceLook = z.infer<typeof DeviceLook>;
 
 export const deviceColors = ['#5b8def', '#3fb68b', '#e0a43a', '#d9655b', '#a67de0', '#46b3c9', '#d97aa6', '#8fa35a'] as const;
 
@@ -160,16 +164,18 @@ const remoteForm = { folder: RemoteFolder.optional(), place: RemoteFolder.option
 
 export const terminalWindow = (terminal: string): string => `p-terminal-${terminal}`;
 
+export const frameWindow = (frame: string): string => `f-${frame}`;
+
+export const isFrameWindow = (window: string): boolean => /^remote:[^:]*:f-[A-Za-z0-9]+$/.test(window);
+
 export function askersTerminalWindow(asker: string | undefined, terminal: string): string | null {
   const device = asker !== undefined && isRemoteWindow(asker) ? asker.split(':')[1] : undefined;
   return device === undefined ? null : remoteWindowId(device, terminalWindow(terminal));
 }
 
-export type DevicePlaces = { state: 'ok' | 'refused' | 'silent' | 'off'; git: boolean; places: WorktreeRow[] };
-
 export const PeerSessionId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 
-export const PeerMarks = z.object({ pinned: z.boolean().optional().catch(undefined), unimportant: z.boolean().optional().catch(undefined), archived: z.boolean().optional().catch(undefined) });
+export const PeerMarks = z.object({ pinned: z.boolean().optional().catch(undefined), unimportant: z.boolean().optional().catch(undefined), archived: z.boolean().optional().catch(undefined), muted: z.boolean().optional().catch(undefined) });
 
 export type PeerMarks = z.infer<typeof PeerMarks>;
 
@@ -181,10 +187,14 @@ export const PeerKeepGoing = z.object({ next: Time, limit: Reason, blocked: Reas
 
 export const PeerKeepWarm = z.object({ until: z.number(), minutes: z.number(), next: Time, cacheAt: Time, blocked: Reason }) satisfies z.ZodType<KeepWarmView>;
 
+export const PeerAdmin = z.object({ state: z.enum(['asking', 'on', 'ended']), since: z.number(), by: z.string().max(64).optional().catch(undefined), last: z.object({ command: z.string().max(300), at: z.number(), ended: Time }).optional().catch(undefined) }) satisfies z.ZodType<AdminView>;
+
 export const PeerLinkOf = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('fork'), source: PeerSessionId, forkPoint: z.string().max(200).nullable().catch(null) }),
   z.object({ kind: z.literal('child'), parent: PeerSessionId }),
 ]) satisfies z.ZodType<SessionLink>;
+
+export const PeerStartedBy = z.object({ sessionId: PeerSessionId, device: DeviceId.optional().catch(undefined), name: z.string().max(500).optional().catch(undefined) });
 
 export const PeerSession = z.object({
   sessionId: PeerSessionId,
@@ -198,9 +208,11 @@ export const PeerSession = z.object({
   marks: PeerMarks.optional().catch(undefined),
   keepGoing: PeerKeepGoing.optional().catch(undefined),
   keepWarm: PeerKeepWarm.optional().catch(undefined),
+  admin: PeerAdmin.optional().catch(undefined),
   worktree: z.string().max(1000).optional().catch(undefined),
   file: z.string().max(1000).optional().catch(undefined),
   link: PeerLinkOf.optional().catch(undefined),
+  startedBy: PeerStartedBy.optional().catch(undefined),
 });
 
 export type PeerSession = z.infer<typeof PeerSession>;
@@ -229,13 +241,33 @@ export type DeviceView = DeviceSummary & {
   custom: Shares;
   sessions: number;
   trustsThis: boolean;
+  clock?: number | null;
   controls?: boolean;
   terminals?: boolean;
+  admin?: boolean;
   agents?: boolean;
   files?: PhoneSharing;
 };
 
+export const noSessionsText = (name: string, here: string): string => `${name} does not share its Sessions with ${here}. Turn on Sessions for ${here} on the Devices page of ${name}.`;
+
 export const distrustText = (name: string): string => `${name} does not trust this PC now. Pair the two again.`;
+
+const clockSlackMs = 5_000;
+
+export function clockGap(theirs: number, own: number, trip: number, before: number): number {
+  const least = theirs - own;
+  const fits = (gap: number): boolean => gap >= least - clockSlackMs && gap <= least + trip + clockSlackMs;
+  if (fits(0)) return 0;
+  return fits(before) ? before : Math.round(least + trip / 2);
+}
+
+export function clockText(name: string, ahead: number | null): string {
+  const minutes = Math.round(Math.abs(ahead ?? 0) / 60_000);
+  const span = [minutes >= 60 ? `${Math.floor(minutes / 60)} h` : '', minutes % 60 === 0 ? '' : `${minutes % 60} min`].filter((part) => part !== '').join(' ');
+  const off = ahead === null ? 'is more than two minutes off the clock of this PC' : `is ${span} ${ahead > 0 ? 'ahead of' : 'behind'} the clock of this PC`;
+  return `The clock of ${name} ${off}. Turn on "Set time automatically" in the Windows settings of both.`;
+}
 
 export type LinkView = { enabled: boolean; state: 'off' | 'starting' | 'on' | 'error'; error: string | null; origin: string | null; note?: string };
 
@@ -249,18 +281,17 @@ export type TailnetView = { installed: boolean; running: boolean; https: boolean
 
 export type DevicesView = { self: SelfDevice; devices: DeviceView[]; link: LinkView; offer: OfferView; tailnet: TailnetView; small?: true };
 
-export type RemoteWindowView = { device: DeviceSummary; viewer: string; via: string | null; phone?: true; shares: ShareSet };
+export type RemoteWindowView = { device: DeviceSummary; viewer: string; via: string | null; phone?: true; shares: ShareSet; now?: number };
 
 export type DeviceServerMessage =
   | ({ type: 'devices' } & DevicesView)
   | { type: 'peer-sessions'; device: string; online: boolean; sessions: PeerSession[]; states: Record<string, SessionState>; projectMarks?: PeerProjectMarks }
-  | { type: 'peer-states'; device: string; online: boolean; states: Record<string, SessionState>; activity: Record<string, number> }
+  | { type: 'peer-states'; device: string; online: boolean; states: Record<string, SessionState>; activity: Record<string, number>; rows?: PeerSession[] }
   | { type: 'peer-message'; device: string; message: ServerMessage }
-  | { type: 'peer-channel'; device: string; state: 'on' | 'failed'; error: string | null }
+  | { type: 'peer-channel'; device: string; state: 'on' | 'failed'; error: string | null; lost?: true }
   | { type: 'agent-call-result'; id: number; text: string; error: boolean }
   | { type: 'device-result'; id: number; error: string | null }
   | { type: 'device-ticket-result'; id: number; url: string | null; error: string | null }
-  | ({ type: 'device-places-result'; id: number } & DevicePlaces)
   | { type: 'remote-refused'; kind: string; share: ShareClass | 'never'; text: string; id?: number };
 
 const requestId = z.number().int();
@@ -275,10 +306,9 @@ export const deviceClientMessages = [
   z.object({ type: z.literal('device-remove'), id: requestId, deviceId: DeviceId }),
   z.object({ type: z.literal('device-update'), id: requestId, deviceId: z.union([DeviceId, z.literal('self')]), name: DeviceName.optional(), icon: DeviceIcon.optional(), color: DeviceColor.nullable().optional(), shares: Shares.nullable().optional() }),
   z.object({ type: z.literal('devices-shares'), shares: Shares }),
-  z.object({ type: z.literal('device-ticket'), id: requestId, device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), at: RemoteAt.optional(), page: RemotePage.optional(), ...remoteForm }),
-  z.object({ type: z.literal('open-remote'), device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), at: RemoteAt.optional(), newTab: z.boolean().optional(), page: RemotePage.optional(), ...remoteForm, here: z.string().min(1).max(100).optional() }),
+  z.object({ type: z.literal('device-ticket'), id: requestId, device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), at: RemoteAt.optional(), page: RemotePage.optional(), ...remoteForm, frame: RemoteForm.optional() }),
+  z.object({ type: z.literal('open-remote'), device: DeviceId, view: RemoteView, session: PeerSessionId.optional(), at: RemoteAt.optional(), newTab: z.boolean().optional(), newId: NewTabId.optional(), target: TabPlace.optional(), page: RemotePage.optional(), ...remoteForm, here: z.string().min(1).max(100).optional() }),
   z.object({ type: z.literal('terminal-end'), id: requestId, terminal: RemoteForm, force: z.boolean() }),
-  z.object({ type: z.literal('device-places'), id: requestId, device: DeviceId, folder: RemoteFolder }),
   z.object({ type: z.literal('peer-send'), device: DeviceId, message: z.unknown() }),
   z.object({ type: z.literal('agent-call'), id: requestId, tool: z.string().regex(/^[a-z][a-z0-9_]{0,59}$/), input: z.unknown(), caller: AgentCaller }),
 ] as const;

@@ -94,23 +94,30 @@ test('the action of a transcript is the newest running call with +N, else the ta
   expect(screen.getByTestId('activity-text').className).toContain('text-faint');
 });
 
-test('an open card shows Waiting for you with the wait and no phrase or ring, background tasks after the Turn show their count, compaction says so, and an idle Session shows no line', () => {
-  vi.useFakeTimers({ now: new Date('2026-10-02T12:41:12.000Z') });
-  const { rerender, container } = render(<ActivityLine state={activityState(turn, { ...live, waiting: { kind: 'permission', text: 'git push' } }, [], [])} phrases={['Baking']} />);
-  let line = screen.getByTestId('activity-line');
-  expect(line.dataset.state).toBe('waiting');
-  expect(line.textContent).toBe('Waiting for youallow git push?1m 12s');
-  expect(screen.getByText('git push').tagName).toBe('CODE');
-  expect(line.querySelector('.live')).toBeNull();
-  expect(screen.queryByTestId('activity-phrase')).toBeNull();
+test('a hook that takes longer than 2 seconds is the action, with its own time', () => {
+  vi.useFakeTimers({ now: new Date('2026-10-02T12:41:01.000Z') });
+  const started = Date.parse('2026-10-02T12:41:00.000Z');
+  const state = activityState(turn, { ...live, activity: { text: 'Run the tests', since: started }, hook: { text: 'Waiting for the hook PreToolUse:Bash', since: started } }, [], []);
+  render(<ActivityLine state={state} phrases={[]} />);
+  expect(screen.getByTestId('activity-text').textContent).toBe('Run the tests');
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByTestId('activity-text').textContent).toBe('Waiting for the hook PreToolUse:Bash');
+  expect(screen.getByTestId('activity-time').textContent).toBe('3s');
+});
 
-  rerender(<ActivityLine state={activityState(turn, { ...live, waiting: { kind: 'question', text: 'Which file?' } }, [], [])} phrases={['Baking']} />);
-  expect(screen.getByTestId('activity-text').textContent).toBe('Which file?');
+test('no line while a card waits for you, background tasks after the Turn or during a wait show their count, compaction says so, and an idle Session shows no line', () => {
+  vi.useFakeTimers({ now: new Date('2026-10-02T12:41:12.000Z') });
+  const waits = { ...live, waiting: { kind: 'permission', text: 'git push' } } as const;
+  const { rerender, container } = render(<ActivityLine state={activityState(turn, waits, [], [])} phrases={['Baking']} />);
+  expect(container.innerHTML).toBe('');
 
   const task = (id: string, title: string): ChatBackgroundTask => ({ id, kind: 'shell', title, startedAt: null, line: null, toolUseId: id, stoppable: false });
   const two = [task('b1', 'Run the merge gate'), task('b2', 'Design the Git page')];
+  rerender(<ActivityLine state={activityState(turn, waits, [], two)} phrases={['Baking']} background={two} />);
+  expect(screen.getByTestId('activity-text').textContent).toBe('2 background tasks:');
+
   rerender(<ActivityLine state={activityState(null, null, [], two)} phrases={['Baking']} background={two} />);
-  line = screen.getByTestId('activity-line');
+  let line = screen.getByTestId('activity-line');
   expect(line.dataset.state).toBe('background');
   expect(screen.getByTestId('activity-text').textContent).toBe('2 background tasks:');
   expect(screen.getByTestId('activity-names').textContent).toBe('Run the merge gate · Design the Git page');

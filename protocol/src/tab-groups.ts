@@ -14,6 +14,14 @@ export type DropZone = DropSide | 'center';
 
 export type GroupTarget = { group: string; index?: number } | { group: string; side: DropSide };
 
+export const TabPlace = z.object({ group: z.string().min(1), index: z.number().int().min(0).optional(), side: z.enum(['left', 'right', 'top', 'bottom']).optional() });
+
+export type TabPlace = z.infer<typeof TabPlace>;
+
+export const NewTabId = z.string().min(1).max(80);
+
+export const targetOf = ({ group, index, side }: TabPlace): GroupTarget => (side !== undefined ? { group, side } : { group, ...(index === undefined ? {} : { index }) });
+
 export type Rect = { x: number; y: number; w: number; h: number };
 
 export const SplitNode: z.ZodType<SplitNode> = z.lazy(() =>
@@ -76,6 +84,13 @@ export function normalize(node: SplitNode | null | undefined, tabIds: readonly s
 }
 
 export const withActive = (node: SplitNode, active: string): SplitNode => withGroups(node, (group) => (group.tabs.includes(active) && group.active !== active ? { ...group, active } : group));
+
+export function arrange<T extends { id: string }>(tabs: readonly T[], active: string, layout: SplitNode | null | undefined, home: string | undefined, newId: () => string): { tabs: T[]; active: string; layout: SplitNode } {
+  const next = tabs.some((tab) => tab.id === active) ? active : (tabs[0]?.id ?? '');
+  const tree = normalize(layout, tabs.map((tab) => tab.id), next, home, newId);
+  const order = new Map(tabOrder(tree).map((id, index) => [id, index]));
+  return { tabs: [...tabs].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)), active: next, layout: tree };
+}
 
 export const mainGroup = 'main';
 
@@ -239,10 +254,10 @@ export function rects(node: SplitNode, rect: Rect = { x: 0, y: 0, w: 1, h: 1 }):
   return { groups: [...first.groups, ...second.groups], splits: [{ split: node, rect }, ...first.splits, ...second.splits] };
 }
 
-export function minSize(node: SplitNode, dir: SplitDir): number {
-  if (node.kind === 'group') return groupMin[dir];
-  const first = minSize(node.first, dir);
-  const second = minSize(node.second, dir);
+export function minSize(node: SplitNode, dir: SplitDir, least = groupMin[dir]): number {
+  if (node.kind === 'group') return least;
+  const first = minSize(node.first, dir, least);
+  const second = minSize(node.second, dir, least);
   return node.dir === dir ? first + second + groupGap : Math.max(first, second);
 }
 

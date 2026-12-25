@@ -60,8 +60,8 @@ test('a permission prompt docks as a card, 2 allows it for this Session and the 
     await expect(card).toContainText('git push');
     await expect(card).toContainText('This command changes the remote.');
     await expect(page.getByTestId('chat-scroll').getByText('Waiting for you', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('activity-line')).toContainText('Waiting for you');
-    await expect(page.getByTestId('activity-text')).toHaveText('allow git push?');
+    await expect(page.getByTestId('activity-line')).toHaveCount(0);
+    await expect(page.getByTestId('activity-text')).toHaveCount(0);
     await page.screenshot({ path: path.join(repo, 'test-results', 'permission-card.png') });
     await box.press('2');
 

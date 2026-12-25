@@ -2,23 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { replaceFile } from './files.ts';
+import { compareVersions, versionParts } from './versions.ts';
 
 export type ChangeGroup = { name: string | null; lines: string[] };
 
 export type ChangeSection = { version: string; date: string | null; groups: ChangeGroup[] };
 
 export type WhatsNew = { version: string; sections: ChangeSection[] };
-
-const versionParts = (version: string): number[] | null => {
-  const found = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-  return found === null ? null : found.slice(1).map(Number);
-};
-
-export function compareVersions(a: string, b: string): number {
-  const [pa, pb] = [versionParts(a) ?? [0, 0, 0], versionParts(b) ?? [0, 0, 0]];
-  for (let index = 0; index < 3; index++) if (pa[index] !== pb[index]) return (pa[index] ?? 0) - (pb[index] ?? 0);
-  return 0;
-}
 
 const plainLine = (text: string): string => text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
 

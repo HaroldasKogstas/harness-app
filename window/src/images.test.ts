@@ -54,6 +54,14 @@ test('Copy image writes the image to the clipboard, or to the dev clipboard file
   expect(dev.jobs.copyImage('\\\\server\\share\\shot.png')).toBe(false);
 });
 
+test('Copy image takes only the picture data of the window for a network path, and reads no file there', () => {
+  const { deps, jobs: made } = jobs();
+  expect(made.copyImage('\\\\desk-pc\\work\\shot.png', 'data:image/png;base64,CCCC')).toBe(true);
+  expect(made.copyImage('\\\\desk-pc\\work\\shot.png', 'https://example.com/shot.png')).toBe(false);
+  expect(deps.fromPath).not.toHaveBeenCalled();
+  expect(deps.writeImage).toHaveBeenCalledTimes(1);
+});
+
 test('Copy image takes the PNG of the window for a file type that Windows cannot read, such as webp, and refuses another kind of data', () => {
   const shot = path.join(tmp, 'shot.webp');
   fs.writeFileSync(shot, 'made-up');

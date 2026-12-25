@@ -112,6 +112,16 @@ export function sortProjects<G extends { path: string; name: string; newest: num
   return [...groups].sort((a, b) => (positions[a.path] ?? Infinity) - (positions[b.path] ?? Infinity) || byName(a, b));
 }
 
+export type FoldChange = { collapsed: boolean } | { opened: boolean };
+
+export function foldAll(paths: readonly string[], views: Readonly<Record<string, ProjectView>>, marks: Readonly<Record<string, ProjectMarks>>): { open: boolean; changes: Array<[path: string, change: FoldChange]> } {
+  const quiet = (path: string): boolean => marks[path]?.unimportant === true;
+  const isOpen = (path: string): boolean => (quiet(path) ? views[path]?.opened === true : views[path]?.collapsed !== true);
+  const open = paths.some(isOpen);
+  const changed = paths.filter((path) => (open ? isOpen(path) : !quiet(path)));
+  return { open, changes: changed.map((path) => [path, quiet(path) ? { opened: false } : { collapsed: open }]) };
+}
+
 export type ProjectSections<G> = { pinned: G[]; groups: Array<{ group: ProjectGroup; projects: G[] }>; rest: G[] };
 
 export function projectSections<G extends { path: string; name: string; newest: number }>(

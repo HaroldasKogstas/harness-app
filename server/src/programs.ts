@@ -1,7 +1,7 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type { GitReadResult, Programs } from '@harness/extension-api';
-import { systemTool } from '@harness/protocol/config';
+import { holdTree } from './process-tree.ts';
 import { programOf, type Command, type StartProgram } from './session-actions.ts';
 
 export type ProgramsOptions = { start: StartProgram; rider(): Command | null; env(): Record<string, string>; readLimitMs?: number };
@@ -10,13 +10,6 @@ const readPrograms = new Set(['gh']);
 const readBytes = 4 * 1024 * 1024;
 const readsAtOnce = 2;
 const noRider = 'No rider64.exe found. Set the Rider path in the General section of the Settings page.';
-
-function stopTree(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  try {
-    execFile(systemTool('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
-  } catch {}
-}
 
 function ghCommand(program: string): [string, string[]] {
   const fixture = program === 'gh' ? process.env.HARNESS_DEV_GH : undefined;
@@ -59,9 +52,10 @@ export function createPrograms(options: ProgramsOptions): Programs {
           let late = false;
           const [command, prefix] = ghCommand(program);
           const child = spawn(command, [...prefix, ...args], { cwd: folder ?? undefined, env: { ...options.env(), GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+          const tree = holdTree(child);
           const timer = setTimeout(() => {
             late = true;
-            stopTree(child);
+            tree.end();
           }, limitMs);
           child.stdout.setEncoding('utf8').on('data', (text: string) => {
             if (cut) return;
@@ -69,17 +63,19 @@ export function createPrograms(options: ProgramsOptions): Programs {
             if (stdout.length <= readBytes) return;
             stdout = stdout.slice(0, readBytes);
             cut = true;
-            stopTree(child);
+            tree.end();
           });
           child.stderr.setEncoding('utf8').on('data', (text: string) => {
             stderr = `${stderr}${text}`.slice(-64 * 1024);
           });
           child.on('error', (error) => {
             clearTimeout(timer);
+            tree.release();
             resolve({ ok: false, reason: 'failed', code: null, stderr: error.message });
           });
           child.on('close', (code) => {
             clearTimeout(timer);
+            tree.release();
             if (late) resolve({ ok: false, reason: 'timeout', code: null, stderr });
             else if (code === 0 || cut) resolve({ ok: true, stdout, cut });
             else resolve({ ok: false, reason: 'failed', code, stderr });

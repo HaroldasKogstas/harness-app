@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { createContext, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { windowSize } from './compact/mode.ts';
 
 export const narrowestChat = 640;
 
+export const narrowestGroup = 480;
+
 export const narrowestMain = 360;
 
-const lowestChat = 200;
+export const narrowestPane = 420;
+
+const lowestChat = 260;
 
 export type Limits = { min: number; max: number; initial: number };
 
@@ -14,6 +19,8 @@ export const paneLimits: Limits = { min: 280, max: 1200, initial: 480 };
 export const terminalLimits: Limits = { min: 120, max: 2000, initial: 260 };
 
 export const railColumnMin = 160;
+
+export const railColumnFit = 240;
 
 const overlayChat = 200;
 
@@ -30,7 +37,7 @@ export const railColumnGap = 10;
 
 export function railLimitsOf(columns: number): Limits {
   const count = Math.max(1, columns);
-  return { min: Math.max(railLimits.min, count * railColumnMin + (count - 1) * railColumnGap), max: railLimits.max, initial: count * railLimits.initial + (count - 1) * railColumnGap };
+  return { ...railLimits, initial: count * railLimits.initial + (count - 1) * railColumnGap };
 }
 
 export const sizeIn = (limits: Limits, size: number | null): number => Math.min(limits.max, Math.max(limits.min, size ?? limits.initial));
@@ -39,20 +46,49 @@ export const upTo = (limits: Limits, max: number | null): Limits => (max === nul
 
 const windowPadding = 16;
 
-const columnGap = 10;
+export const columnGap = 10;
 
 export const sidebarRoom = (windowWidth: number, mainLeast: number): number => windowWidth - windowPadding - columnGap - mainLeast;
 
 export const sidebarFits = (windowWidth: number, mainLeast: number): boolean => sidebarRoom(windowWidth, mainLeast) >= sidebarLimits.min;
 
-export function railFit(columns: number, kept: number | null, space: number | null): { width: number; limits: Limits } {
-  const limits = upTo(railLimitsOf(columns), space);
-  const calm = kept === null && space !== null ? Math.max(limits.min, space - (narrowestChat - narrowestMain)) : Infinity;
-  return { limits, width: Math.max(railLimits.min, Math.min(sizeIn(limits, kept), space ?? Infinity, calm)) };
+export type SizeSet = { size: number; space: number };
+
+const nearby = 100;
+
+const staysHere = (kept: number | null, space: number | null, set: SizeSet | undefined): set is SizeSet => set !== undefined && set.size === kept && space !== null && space >= set.space - nearby;
+
+export function restOf(wish: number, kept: number | null, space: number | null, set: SizeSet | undefined): number {
+  return staysHere(kept, space, set) ? Math.min(wish, Math.max(0, set.space - set.size)) : wish;
 }
 
+export const heldOf = (held: number, kept: number | null, space: number | null, set: SizeSet | undefined): number => (staysHere(kept, space, set) ? 0 : held);
+
+export function railFit(columns: number, kept: number | null, space: number | null, rest = narrowestChat - narrowestMain, most = Infinity, held = 0): { width: number; limits: Limits; room: boolean } {
+  const limits = upTo(railLimitsOf(columns), space === null ? null : Math.min(space, most));
+  const wanted = Math.min(most, sizeIn(limits, kept));
+  const free = space === null ? Infinity : space - rest;
+  const beside = free - held;
+  const yielded = beside >= limits.initial ? beside : Math.min(railLimits.initial, beside >= railLimits.min ? beside : free);
+  return { limits, width: Math.max(railLimits.min, wanted <= beside ? wanted : Math.min(wanted, yielded)), room: free >= railLimits.min };
+}
+
+export function sidebarFit(kept: number | null, space: number, rest = narrowestChat - narrowestMain): { width: number; limits: Limits } {
+  const limits = upTo(sidebarLimits, space);
+  const wanted = sizeIn(limits, kept);
+  return { limits, width: Math.min(wanted, Math.max(sidebarLimits.initial, space - rest)) };
+}
+
+export const PaneLimitsContext = createContext<Limits>(paneLimits);
+
+export const paneLimitsIn = (whole: number | null): Limits => upTo(paneLimits, whole === null ? null : Math.min(paneLimits.max, Math.max(narrowestPane, whole - columnGap - narrowestChat)));
+
+export const paneAlone = (whole: number | null): boolean => whole !== null && whole > 0 && whole < narrowestMain + columnGap + narrowestPane;
+
+export const PaneAloneContext = createContext(false);
+
 export function useInnerWidth(): number {
-  const [width, setWidth] = useState(window.innerWidth);
+  const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     const resized = (): void => setWidth(window.innerWidth);
     window.addEventListener('resize', resized);
@@ -60,6 +96,15 @@ export function useInnerWidth(): number {
   }, []);
   return width;
 }
+
+const lowWindow = 1000;
+
+const onResize = (changed: () => void): (() => void) => {
+  window.addEventListener('resize', changed);
+  return () => window.removeEventListener('resize', changed);
+};
+
+export const useLowWindow = (): boolean => useSyncExternalStore(onResize, () => windowSize().height < lowWindow);
 
 function shown(...testIds: string[]): HTMLElement | null {
   for (const testId of testIds) {
@@ -80,10 +125,37 @@ export function chatHeightRoom(): number {
   return chat === null || terminal === null ? Infinity : Math.max(0, chat.offsetHeight - terminal.offsetHeight - lowestChat);
 }
 
+export function followPointer(event: ReactPointerEvent<HTMLElement>, onMove: (moved: PointerEvent) => void, onEnd: (up: PointerEvent | null) => void): void {
+  event.preventDefault();
+  const edge = event.currentTarget;
+  const pointer = event.pointerId;
+  edge.setPointerCapture?.(pointer);
+  edge.dataset.dragging = '';
+  const move = (moved: PointerEvent): void => {
+    if (moved.pointerId === pointer) onMove(moved);
+  };
+  const end = (ended: PointerEvent | FocusEvent): void => {
+    const up = ended.type === 'blur' ? null : (ended as PointerEvent);
+    if (up !== null && up.pointerId !== pointer) return;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    window.removeEventListener('blur', end);
+    if (edge.hasPointerCapture?.(pointer)) edge.releasePointerCapture(pointer);
+    delete edge.dataset.dragging;
+    onEnd(up?.type === 'pointerup' ? up : null);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+  window.addEventListener('blur', end);
+}
+
 export function ResizeEdge({
   label,
   side,
   size,
+  shown = () => size,
   limits,
   room = () => Infinity,
   onDrag,
@@ -94,6 +166,7 @@ export function ResizeEdge({
   label: string;
   side: 'left' | 'right' | 'top' | 'bottom';
   size: number;
+  shown?(): number;
   limits: Limits;
   room?(): number;
   onDrag(size: number | null): void;
@@ -107,52 +180,36 @@ export function ResizeEdge({
   }, [size]);
   const down = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
-    event.preventDefault();
     keyed.current = null;
-    const edge = event.currentTarget;
-    const pointer = event.pointerId;
-    edge.setPointerCapture?.(pointer);
-    edge.dataset.dragging = '';
     const vertical = side === 'top' || side === 'bottom';
     const start = vertical ? event.clientY : event.clientX;
-    const top = Math.max(limits.min, Math.min(limits.max, size + room()));
-    let last = size;
+    const from = shown();
+    const top = Math.max(limits.min, Math.min(limits.max, from + room()));
+    let last = from;
     const at = (moved: PointerEvent): number => {
       const delta = side === 'right' ? moved.clientX - start : side === 'left' ? start - moved.clientX : side === 'bottom' ? moved.clientY - start : start - moved.clientY;
-      return Math.round(Math.min(top, Math.max(limits.min, size + delta)));
+      return Math.round(Math.min(top, Math.max(limits.min, from + delta)));
     };
-    const move = (moved: PointerEvent): void => {
-      last = at(moved);
-      onDrag(last);
-    };
-    const end = (): void => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', end);
-      window.removeEventListener('blur', end);
-      if (edge.hasPointerCapture?.(pointer)) edge.releasePointerCapture(pointer);
-      delete edge.dataset.dragging;
-      onDrag(null);
-    };
-    const up = (moved: PointerEvent): void => {
-      end();
-      onSize(at(moved));
-    };
-    const cancel = (): void => {
-      end();
-      if (last !== size) onSize(last);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', cancel);
-    window.addEventListener('blur', cancel);
+    followPointer(
+      event,
+      (moved) => {
+        last = at(moved);
+        onDrag(last);
+      },
+      (up) => {
+        if (up !== null) last = at(up);
+        onDrag(null);
+        if (last !== from) onSize(last);
+      },
+    );
   };
   const step = side === 'right' ? 1 : -1;
   const key = (event: KeyboardEvent<HTMLDivElement>): void => {
     const by = side === 'top' ? { ArrowUp: 10, ArrowDown: -10 }[event.key] : side === 'bottom' ? { ArrowUp: -10, ArrowDown: 10 }[event.key] : { ArrowRight: 10 * step, ArrowLeft: -10 * step }[event.key];
     if (by === undefined) return;
     event.preventDefault();
-    const next = Math.min(Math.max(limits.min, Math.min(limits.max, size + room())), Math.max(limits.min, (keyed.current ?? size) + by));
+    const from = shown();
+    const next = Math.min(Math.max(limits.min, Math.min(limits.max, from + room())), Math.max(limits.min, (keyed.current ?? from) + by));
     keyed.current = next;
     onSize(next);
   };

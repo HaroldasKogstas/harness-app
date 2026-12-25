@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitFacts } from '@harness/extension-api';
-import { skippedFileEvent } from '@harness/protocol/file-events';
 import type { WorktreeRow } from '@harness/protocol/launch';
 import { git, listWorktrees, quietDiff } from '../worktrees.ts';
 import { oneRunAtATime } from './one-run.ts';
-import { written } from './repo-watch.ts';
+import { watchRepo } from './repo-watch.ts';
 
 export type { GitFacts } from '@harness/extension-api';
 
@@ -58,23 +57,15 @@ async function readFacts(folder: string): Promise<GitFacts | null> {
 }
 
 export function watchGit(folder: string, listener: () => void): () => void {
-  const unity = fs.existsSync(path.join(folder, 'ProjectSettings', 'ProjectVersion.txt'));
   let timer: NodeJS.Timeout | undefined;
-  let watcher: fs.FSWatcher | undefined;
-  try {
-    watcher = fs.watch(folder, { recursive: true }, (event, name) => {
-      if (timer !== undefined || (name !== null && (skippedFileEvent(name, unity) || (event === 'change' && !written(path.join(folder, name)))))) return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        listener();
-      }, 300);
-    });
-    watcher.on('error', () => watcher?.close());
-  } catch {
-    return () => {};
-  }
+  const stop = watchRepo(folder, () => {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      listener();
+    }, 300);
+  });
   return () => {
     clearTimeout(timer);
-    watcher?.close();
+    stop();
   };
 }

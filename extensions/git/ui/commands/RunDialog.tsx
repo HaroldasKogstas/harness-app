@@ -31,7 +31,7 @@ export function RunDialog({ region, command, onRun, onClose }: { region: RegionP
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <api.BusyButton className="btn btn-primary" busyText={`${command.name}...`} onClick={run}>
+          <api.BusyButton className="btn btn-primary" busyText={`${command.name}…`} onClick={run}>
             Run
           </api.BusyButton>
         </>
@@ -55,7 +55,7 @@ export function RunDialog({ region, command, onRun, onClose }: { region: RegionP
             </label>
             <div className="flex gap-2">
               <input id={id} className="field h-7 min-w-0 flex-1" value={values[control.name] ?? ''} onChange={(event) => set(control.name, event.target.value)} />
-              {control.kind === 'file' && (
+              {control.kind === 'file' && api.opensPaths() && (
                 <button type="button" className="btn btn-secondary h-7" onClick={() => void api.openDialog(anyFile).then((file) => file !== null && set(control.name, file))}>
                   Browse…
                 </button>
@@ -85,8 +85,8 @@ export function OutputDialog({ api, view, onClose }: { api: GitUi; view: GitOper
         </button>
       }
     >
-      <code className="block truncate rounded-[3px] bg-well px-2 py-1 font-mono text-[11px] text-muted">$ {view.command}</code>
-      <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-[3px] bg-well p-2 font-mono text-[11px]">{view.output.trimEnd() || 'No output.'}</pre>
+      <code className="block truncate rounded-[3px] bg-well px-2 py-1 font-mono text-xs text-muted">$ {view.command}</code>
+      <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-[3px] bg-well p-2 font-mono text-xs">{view.output.trimEnd() || 'No output.'}</pre>
       <p className={view.state === 'done' ? 'text-muted' : 'text-red'}>{view.state === 'done' ? `It ended with code ${view.code ?? 0}.` : view.state === 'canceled' ? 'It was canceled.' : `It failed with code ${view.code ?? 'unknown'}.`}</p>
     </api.Dialog>
   );

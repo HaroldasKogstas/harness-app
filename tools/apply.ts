@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import type { WindowFacts } from '@harness/protocol';
 import { readCurrent, writeCurrent } from '@harness/protocol/builds';
 import { loadConfig, type HarnessConfig } from '@harness/protocol/config';
-import { awaitApplied, connectHost, type Applied } from '@harness/protocol/pipe-client';
+import { awaitApplied, connectHost, readToken, type Applied } from '@harness/protocol/pipe-client';
 import { keepPhoneApp } from './android.ts';
 import { stopInsidePackage } from './app-package.ts';
 import { failedBuild, makeBuild, realSource } from './build.ts';
@@ -16,16 +17,31 @@ export async function applyBuild(config: HarnessConfig, build: number): Promise<
   return result;
 }
 
-export function report(result: Applied): string {
+export async function restartWaits(config: HarnessConfig): Promise<string[] | null> {
+  try {
+    const answer = await fetch(`http://127.0.0.1:${config.port}/window-facts`, { headers: { 'x-harness-token': await readToken(config.tokenFile) }, signal: AbortSignal.timeout(5000) });
+    return ((await answer.json()) as WindowFacts).waits ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function hostText(waits: string[] | null): string {
+  const start = ' The Session host change runs as a Full restart when no Session is busy.';
+  if (waits === null || waits.length === 0) return start;
+  return `${start} It waits for ${waits.length === 1 ? '1 Session' : `${waits.length} Sessions`} now: ${waits.map((name) => `"${name}"`).join(', ')}.`;
+}
+
+export function report(result: Applied, waits: string[] | null = null): string {
   if (!result.ok) return [`Build ${result.build} failed: ${result.error ?? ''}`, result.log, `Build ${result.running} runs again.`].filter((line) => line !== '').join('\n');
   const parts = result.parts.length === 0 ? 'No part changed.' : `Changed: ${result.parts.join(', ')}.`;
-  const host = result.parts.includes('host') ? ' The Session host change runs as a Full restart when no Session is busy and Admin mode is off.' : '';
+  const host = result.parts.includes('host') ? hostText(waits) : '';
   return `Build ${result.build} runs. ${parts}${host}`;
 }
 
 export async function applyOrMakeCurrent(config: HarnessConfig, build: number): Promise<{ ok: boolean; text: string }> {
   const result = await applyBuild(config, build);
-  if (result !== null) return { ok: result.ok, text: report(result) };
+  if (result !== null) return { ok: result.ok, text: report(result, result.ok && result.parts.includes('host') ? await restartWaits(config) : null) };
   writeCurrent(config.dataDir, { current: build, lastGood: readCurrent(config.dataDir)?.current ?? build });
   return { ok: true, text: `No Session host runs, so build ${build} is the current build. Start Harness.exe to run it.` };
 }

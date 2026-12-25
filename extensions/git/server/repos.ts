@@ -139,7 +139,7 @@ export function createRepos(git: GitServer): Repos {
     return view.view === 'changes' && row.common !== null && path.resolve(row.common).toLowerCase() === row.repo ? { ...view, view: 'commits' } : view;
   }
 
-  async function open(input: { path: string; activate: boolean }): Promise<{ repo: string } | { error: string }> {
+  async function open(input: { path: string; activate: boolean }): Promise<{ repo: string; dirty?: boolean } | { error: string }> {
     await ready();
     const folder = path.resolve(input.path);
     let stat: fs.Stats;
@@ -163,7 +163,8 @@ export function createRepos(git: GitServer): Repos {
     if (input.activate || active === null) await setActive(repo);
     await git.scan.opened(repo);
     changedTabs();
-    return { repo };
+    const known = git.state.summary(repo);
+    return { repo, ...(known === null ? {} : { dirty: known.dirty }) };
   }
 
   async function close(repos: readonly string[]): Promise<void> {
@@ -194,7 +195,7 @@ export function createRepos(git: GitServer): Repos {
         await ready();
         const tabs = openRows().map((row) => {
           const summary = git.state.summary(row.repo);
-          return { id: row.repo, path: row.path, name: row.name ?? names.get(row.repo) ?? plainName(row), branch: summary?.branch ?? null, commit: summary?.commit ?? null, dirty: summary?.dirty ?? false, state: summary?.state ?? null, color: row.color, missing: !fs.existsSync(row.path), signIn: git.autoFetch.signIn(row.repo) };
+          return { id: row.repo, path: row.path, name: row.name ?? names.get(row.repo) ?? plainName(row), branch: summary?.branch ?? null, commit: summary?.commit ?? null, dirty: summary?.dirty ?? false, changes: summary?.changes ?? 0, state: summary?.state ?? null, color: row.color, missing: !fs.existsSync(row.path), signIn: git.autoFetch.signIn(row.repo) };
         });
         const closed = [...rows.values()]
           .filter((row) => !row.open && row.closedAt !== null)

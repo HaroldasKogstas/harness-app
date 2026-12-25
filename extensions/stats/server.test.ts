@@ -47,7 +47,7 @@ function fakeCore() {
     sessionFiles: { list: async () => ({ files: [], size: 0 }), copiedPart: async () => [] },
     deletes: { plan: async () => ({ sessions: [], count: 0, size: 0 }), run: async () => ({ moved: [], kept: [], size: 0 }) },
     search: { list: async () => ({ results: [], total: 0, resultProjects: 0, part: 0, projects: [] }), progress: () => ({ building: false, done: 0, total: 0 }), subscribe: () => () => {}, onChange: () => () => {} },
-    marks: { all: () => ({ sessions: {}, projects: {} }), guard: () => ({ on: true }), set: () => {}, seen: () => {}, subscribe: () => () => {} },
+    marks: { all: () => ({ sessions: {}, projects: {} }), guard: () => ({ on: true }), set: () => {}, seen: () => () => {}, subscribe: () => () => {} },
     pageStates: { get: async (page: string) => stored.get(page) ?? null, set: async (page: string, state: unknown) => void stored.set(page, state) },
   } as unknown as CoreServices;
   return { core, usageListeners, limitListeners, stored };

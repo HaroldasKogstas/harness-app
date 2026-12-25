@@ -49,6 +49,17 @@ export function pushSteps(branches: readonly Target[], options: PushOptions, lea
   ]);
 }
 
+const folderFaults: Record<string, string> = { EPERM: 'Windows refused the access', EACCES: 'Windows refused the access', EEXIST: 'a file has this name', ENOTDIR: 'a file has the name of a folder in this path', ENOENT: 'its drive is not there, or Windows does not allow this name', ENOSPC: 'the disk is full' };
+
+function makeFolder(folder: string): void {
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+  } catch (error) {
+    const reason = folderFaults[(error as NodeJS.ErrnoException).code ?? ''];
+    throw reason === undefined ? error : new Error(`The folder ${folder} could not be made: ${reason}.`);
+  }
+}
+
 export const safeDirectory = (folder: string): string => path.resolve(folder).replaceAll('\\', '/');
 
 const lastLine = (text: string): string =>
@@ -79,7 +90,7 @@ export function createRemote(git: GitServer): RemotePart {
 
   async function leasesOf(folder: string, branches: readonly Target[]): Promise<Map<string, string | null>> {
     const leases = new Map<string, string | null>();
-    for (const branch of branches) leases.set(`${branch.remote}/${branch.name}`, await shaOf(folder, `refs/remotes/${branch.remote}/${branch.name}`));
+    for (const branch of branches) leases.set(`${branch.remote}/${branch.name}`, branch.seen === undefined ? await shaOf(folder, `refs/remotes/${branch.remote}/${branch.name}`) : branch.seen);
     return leases;
   }
 
@@ -113,7 +124,14 @@ export function createRemote(git: GitServer): RemotePart {
       fetch: ({ repo, remote, all, prune, tags, automatic }) =>
         run(repo, { kind: 'fetch', title: s3Titles.fetch, network: true, automatic, steps: [{ args: fetchArgs({ remote, all, prune, tags, verbose: verbose() }) }] }),
 
-      pull: ({ repo, remote, branch, rebase, stash, into }) => run(repo, { kind: 'pull', title: s3Titles.pull, network: true, steps: [{ args: pullArgs({ remote, branch, rebase, stash, into, verbose: verbose() }) }] }),
+      pull: async ({ repo, remote, branch, rebase, stash, into }) => {
+        const args = pullArgs({ remote, branch, rebase, stash, into, verbose: verbose() });
+        if (into === null) {
+          const fetched = await run(repo, { kind: 'fetch', title: s3Titles.fetch, network: true, steps: [{ args: [...fetchArgs({ remote, all: false, prune: false, tags: false, verbose: verbose() }), branch] }] });
+          if (fetched.operation.state !== 'done') return fetched;
+        }
+        return run(repo, { kind: 'pull', title: s3Titles.pull, network: true, steps: [{ args }] });
+      },
 
       push: async ({ repo, branches, tags, force, track, refspec, upTo }) => {
         const leases = force ? await leasesOf(folderOf(repo), branches) : new Map<string, string | null>();
@@ -127,16 +145,16 @@ export function createRemote(git: GitServer): RemotePart {
         for (const branch of branches) {
           const tracking = `refs/remotes/${branch.remote}/${branch.name}`;
           const local = `refs/heads/${branch.local}`;
-          const exists = (await shaOf(folder, tracking)) !== null;
+          const seen = await shaOf(folder, tracking);
           let ahead = 0;
           let behind = 0;
           let removes: Array<{ sha: string; subject: string }> = [];
-          if (exists) {
-            const counts = (await read(folder, ['rev-list', '--left-right', '--count', `${local}...${tracking}`], 'log'))?.trim().split(/\s+/) ?? [];
+          if (seen !== null) {
+            const counts = (await read(folder, ['rev-list', '--left-right', '--count', `${local}...${seen}`], 'log'))?.trim().split(/\s+/) ?? [];
             ahead = Number(counts[0] ?? 0) || 0;
             behind = Number(counts[1] ?? 0) || 0;
             if (behind > 0) {
-              const log = (await read(folder, ['log', `--format=%H${unitSeparator}%s`, '-n', String(shownRemoved), `${local}..${tracking}`, '--'], 'log')) ?? '';
+              const log = (await read(folder, ['log', `--format=%H${unitSeparator}%s`, '-n', String(shownRemoved), `${local}..${seen}`, '--'], 'log')) ?? '';
               removes = log
                 .split(/\r?\n/)
                 .filter((line) => line !== '')
@@ -148,7 +166,7 @@ export function createRemote(git: GitServer): RemotePart {
           } else {
             ahead = Number((await read(folder, ['rev-list', '--count', local, '--not', '--remotes'], 'log'))?.trim() ?? 0) || 0;
           }
-          rows.push({ ...branch, exists, ahead, behind, removes });
+          rows.push({ ...branch, seen, ahead, behind, removes });
         }
         return { rows, submodules: await unpushedSubmodules(folder) };
       },
@@ -161,11 +179,11 @@ export function createRemote(git: GitServer): RemotePart {
         const refused = saveTargetProblem(target);
         if (refused !== null) throw new Error(refused);
         const parent = path.dirname(target);
-        if (parent === target) throw new Error('Pick a folder for the new repository.');
+        if (parent === target) throw new Error('Pick a folder for the new repository, not a whole drive.');
         const key = target.toLowerCase();
         if (cloning.has(key)) throw new Error(`A clone into ${target} runs already.`);
         const existed = fs.existsSync(target);
-        fs.mkdirSync(parent, { recursive: true });
+        makeFolder(parent);
         cloning.add(key);
         let operation: GitOperationView;
         try {
@@ -190,7 +208,8 @@ export function createRemote(git: GitServer): RemotePart {
         const target = path.resolve(folder);
         const refused = saveTargetProblem(target);
         if (refused !== null) throw new Error(refused);
-        fs.mkdirSync(target, { recursive: true });
+        if (path.dirname(target) === target) throw new Error('Pick a folder for the new repository, not a whole drive.');
+        makeFolder(target);
         const operation = await git.api.core.repos.run({ folder: target, kind: 'init', title: s3Titles.init, network: false, steps: [{ args: ['init'] }] });
         return { operation, repo: operation.state === 'done' ? await openFolder(target) : null };
       },

@@ -1,5 +1,6 @@
 import type { ContentBlock, LiveEvent, TranscriptLine, TurnStart } from '@harness/extension-api';
-import { createTurnStepper, isPingLine } from '../transcript/rules.ts';
+import { plainMarkdown } from '@harness/protocol/plain';
+import { apiErrorText, createTurnStepper, isPingLine } from '../transcript/rules.ts';
 import { waitText } from '../wait-text.ts';
 
 type Line = Omit<TranscriptLine, 'sidePath'>;
@@ -38,7 +39,7 @@ function startOf(line: Line): TurnStart {
 function callTextOf(block: ContentBlock): string | null {
   const input = (block.input ?? {}) as { questions?: Array<{ question?: unknown }>; plan?: unknown };
   if (block.name === 'AskUserQuestion' && typeof input.questions?.[0]?.question === 'string') return firstLine(input.questions[0].question);
-  if (block.name === 'ExitPlanMode' && typeof input.plan === 'string') return firstLine(input.plan) || null;
+  if (block.name === 'ExitPlanMode' && typeof input.plan === 'string') return plainMarkdown(firstLine(input.plan)) || null;
   return typeof block.name === 'string' ? waitText(block.name, input as Record<string, unknown>) : null;
 }
 
@@ -84,9 +85,9 @@ export function createLineEvents(sessionId: string): LineEvents {
       for (const move of moves) {
         if (move.move !== 'end') continue;
         if (move.endedBy === 'reply' && !quiet) events.push(finished(at, line.uuid));
-        if (move.endedBy === 'api-error' && !quiet) events.push({ type: 'error', sessionId, at, text: firstLine(textOf(line.content)) || `API error: ${String(line.error ?? line.apiErrorStatus ?? 'unknown')}`, key: line.uuid });
+        if (move.endedBy === 'api-error' && !quiet) events.push({ type: 'error', sessionId, at, text: firstLine(apiErrorText(textOf(line.content))) || `API error: ${String(line.error ?? line.apiErrorStatus ?? 'unknown')}`, key: line.uuid });
       }
-      return events;
+      return line.forkedFrom === undefined ? events : [];
     },
     end(at) {
       if (!stepper.isOpen()) return null;
@@ -96,7 +97,7 @@ export function createLineEvents(sessionId: string): LineEvents {
     cut(at) {
       if (!stepper.isOpen()) return null;
       stepper.close();
-      return { type: 'error', sessionId, at, text: 'The process ended during the turn.' };
+      return { type: 'error', sessionId, at, text: 'Claude Code stopped during the Turn.' };
     },
     start: () => start,
     turn: () => turn,

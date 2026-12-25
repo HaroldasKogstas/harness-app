@@ -30,7 +30,8 @@ const fork = [
 test('the menu of a commit with no ref has the entries, the order, and the groups of the Fork app, then the parts of the Harness', () => {
   const groups = shape(commitMenu(region, ['c1'], row({})));
   expect(groups.slice(0, 6)).toEqual(fork);
-  expect(groups.slice(6)).toEqual([['Copy as Patch', 'Open on the Web'], ['Claude >', 'Bisect >'], ['Custom commands >']]);
+  expect(groups.slice(6)).toEqual([['Claude >', 'More >']]);
+  expect(sub(commitMenu(region, ['c1'], row({}), [[{ id: 'highlight', label: 'Highlight This Author' }]]), 'more')).toEqual([['Copy as Patch', 'Open on the Web'], ['Bisect >'], ['Highlight This Author'], ['Configure Custom Commands…']]);
 });
 
 test('a branch on the commit adds one row with its submenu at the top: the title, the icon row, and the menu of a local branch in the Fork app', () => {
@@ -43,7 +44,6 @@ test('a branch on the commit adds one row with its submenu at the top: the title
     ['Rename…', 'Delete…'],
     ['Claude >'],
     ['Copy Branch Name'],
-    ['Custom commands >'],
   ]);
 });
 
@@ -63,7 +63,7 @@ test('a remote branch and a tag each have their row, in the order of the labels'
 });
 
 test('more than one commit gives the menu of a range: Cherry-pick, the quick actions, the patch, Claude, and the copies', () => {
-  expect(shape(commitMenu(region, ['c1', 'c2'], row({})))).toEqual([['Cherry-pick…'], ['Squash into Parent…', 'Drop…'], ['Save Commit Range as Patch…'], ['Claude >'], ['Copy Commit SHAs', 'Copy Commit Info'], ['Copy as Patch']]);
+  expect(shape(commitMenu(region, ['c1', 'c2'], row({})))).toEqual([['Cherry-pick…'], ['Squash into Parent…', 'Drop…'], ['Save Commit Range as Patch…'], ['Claude >'], ['Copy Commit SHAs', 'Copy Commit Info'], ['More >']]);
 });
 
 test('with a detached HEAD, the menu of the HEAD commit has no entry that acts on the current branch, as in the Fork app', () => {
@@ -71,6 +71,6 @@ test('with a detached HEAD, the menu of the HEAD commit has no entry that acts o
   const detached = { ...region, page: { ...region.page, repo: 'd' } } as RegionProps;
   const groups = shape(commitMenu(detached, ['head'], row({ sha: 'head', onHead: true })));
   expect(groups.slice(0, 4)).toEqual([['New Branch…', 'New Tag…'], ['Checkout Commit…', 'Cherry-pick Commit… (off)', 'Revert Commit…', 'Save as Patch…'], ['Compare to Local Changes'], ['Copy Commit SHA', 'Copy Commit Info']]);
-  expect(groups[4]).toEqual(['Copy as Patch', 'Open on the Web']);
+  expect(groups[4]).toEqual(['Claude >', 'More >']);
   expect(shape(commitMenu(detached, ['c1'], row({})))[1]).toEqual(['Checkout Commit…', 'Cherry-pick Commit…', 'Revert Commit…', 'Save as Patch…']);
 });

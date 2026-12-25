@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import { endTarget, type ChatBackgroundTask, type ChatFocus, type ChatHeader, type ChatLive, type ChatRow, type ChatTask, type ChatUpdate, type FindHit, type OpenQuestion, type ToolDetail } from '@harness/protocol/chat';
 import type { ProseWidth, TranscriptView } from '@harness/protocol/settings';
+import { remote } from '../bridge.ts';
 
 export type ChatWatch = { stop(): void; load(part: number): void; find(query: string): Promise<FindHit[]>; jump(target: string): void };
 
 export type ChatPlace = { row: string; offset: number };
 
 export type ChatLink = {
-  watch(sessionId: string, listener: (update: ChatUpdate) => void, onJump?: (target: string) => void): ChatWatch;
+  watch(sessionId: string, listener: (update: ChatUpdate) => void, onJump?: (target: string) => void, onAgain?: () => void): ChatWatch;
   output(sessionId: string, toolUseId: string): Promise<string | null>;
   detail(sessionId: string, toolUseId: string): Promise<ToolDetail | null>;
   knownOutput(sessionId: string, toolUseId: string): string | undefined;
@@ -37,6 +38,7 @@ export type ChatState = {
   view: TranscriptView;
   width: ProseWidth;
   asked?: OpenQuestion;
+  atRest?: true;
 };
 
 export const keptChats = 12;
@@ -67,6 +69,8 @@ function boundedStore<T>(sizeOf: (value: T) => number): { get(key: string): T | 
 
 let focusIds = 0;
 
+const steps = remote === null ? {} : { newSteps: true as const };
+
 export function createChatLink(post: (message: ClientMessage) => void): ChatLink {
   let next = 0;
   const kept = new Map<string, ChatState>();
@@ -75,7 +79,7 @@ export function createChatLink(post: (message: ClientMessage) => void): ChatLink
   const knownOutputs = boundedStore<string>((text) => text.length);
   const knownDetails = boundedStore<ToolDetail>((detail) => JSON.stringify(detail).length);
   const callKey = (sessionId: string, toolUseId: string): string => `${sessionId}\n${toolUseId}`;
-  const chats = new Map<number, { sessionId: string; listener: (update: ChatUpdate) => void; onJump?: ((target: string) => void) | undefined }>();
+  const chats = new Map<number, { sessionId: string; listener: (update: ChatUpdate) => void; onJump?: ((target: string) => void) | undefined; onAgain?: (() => void) | undefined; again?: boolean }>();
   const outputs = new Map<number, { sessionId: string; toolUseId: string; done(text: string | null): void }>();
   const finds = new Map<number, { chat: number; query: string; done(hits: FindHit[]): void }>();
   const details = new Map<number, { sessionId: string; toolUseId: string; done(detail: ToolDetail | null): void }>();
@@ -90,10 +94,10 @@ export function createChatLink(post: (message: ClientMessage) => void): ChatLink
     }
   };
   return {
-    watch(sessionId, listener, onJump) {
+    watch(sessionId, listener, onJump, onAgain) {
       const chat = ++next;
-      chats.set(chat, { sessionId, listener, onJump });
-      post({ type: 'chat-open', chat, sessionId });
+      chats.set(chat, { sessionId, listener, onJump, onAgain });
+      post({ type: 'chat-open', chat, sessionId, ...steps });
       return {
         stop() {
           chats.delete(chat);
@@ -162,7 +166,7 @@ export function createChatLink(post: (message: ClientMessage) => void): ChatLink
           keepIn(ahead, aheadChats, sessionId, applyUpdate(undefined, update));
         },
       });
-      post({ type: 'chat-open', chat, sessionId, ahead: true });
+      post({ type: 'chat-open', chat, sessionId, ahead: true, ...steps });
     },
     scroll(sessionId, row, offset) {
       places.set(sessionId, row === null ? null : { row, offset });
@@ -175,7 +179,10 @@ export function createChatLink(post: (message: ClientMessage) => void): ChatLink
       post({ type: 'chat-ask-close', sessionId, target });
     },
     resync() {
-      for (const [chat, { sessionId }] of chats) post({ type: 'chat-open', chat, sessionId });
+      for (const [chat, open] of chats) {
+        open.again = true;
+        post({ type: 'chat-open', chat, sessionId: open.sessionId, ...steps });
+      }
       for (const [id, { sessionId, toolUseId }] of outputs) post({ type: 'tool-output', id, sessionId, toolUseId });
       for (const [id, { sessionId, toolUseId }] of details) post({ type: 'tool-detail', id, sessionId, toolUseId });
       for (const [id, { chat, query }] of finds) post({ type: 'find-hits', id, chat, query });
@@ -199,38 +206,48 @@ export function createChatLink(post: (message: ClientMessage) => void): ChatLink
       }
       if (message.type !== 'chat') return;
       const { type: _type, chat, ...update } = message;
-      chats.get(chat)?.listener(update);
+      const open = chats.get(chat);
+      open?.listener(update);
+      if (open?.again !== true) return;
+      open.again = false;
+      open.onAgain?.();
     },
   };
 }
 
 function applyUpdate(state: ChatState | undefined, update: ChatUpdate): ChatState {
   const known = new Map(state?.rows);
-  for (const row of update.rows) {
-    const old = known.get(row.id);
+  for (const given of update.rows) {
+    const old = known.get(given.id);
+    const stays = update.stays?.[given.id] ?? 0;
+    const row = stays > 0 && given.kind === 'turn' && old?.kind === 'turn' ? { ...given, work: [...old.work.slice(0, stays), ...given.work] } : given;
     if (old === undefined || JSON.stringify(old) !== JSON.stringify(row)) known.set(row.id, row);
   }
   const rows = new Map(update.order.flatMap((id): Array<[string, ChatRow]> => {
     const row = known.get(id);
     return row === undefined ? [] : [[id, row]];
   }));
-  return { header: update.header, tasks: update.tasks ?? [], background: update.background ?? [], rows, order: update.order, live: update.live, focus: update.focus === null ? (state?.focus ?? null) : { ...update.focus, id: ++focusIds }, view: update.view, width: update.width, ...(update.asked === undefined ? {} : { asked: update.asked }) };
+  return { header: update.header, tasks: update.tasks ?? [], background: update.background ?? [], rows, order: update.order, live: update.live, focus: update.focus === null ? (state?.focus ?? null) : { ...update.focus, id: ++focusIds }, view: update.view, width: update.width, ...(update.asked === undefined ? {} : { asked: update.asked }), ...(update.atRest === undefined ? {} : { atRest: update.atRest }) };
 }
 
 export const jumpLimitMs = 10_000;
 
 type Shown = { sessionId: string; chat: ChatState; kept: boolean };
 
-export function useChat(link: Pick<ChatLink, 'watch'> & Partial<Pick<ChatLink, 'last' | 'keep'>>, sessionId: string): { chat: ChatState | undefined; jumping: boolean; jumpLate: boolean; load(part: number): void; find(query: string): Promise<FindHit[]>; jump(target: string): void } {
+export function useChat(link: Pick<ChatLink, 'watch'> & Partial<Pick<ChatLink, 'last' | 'keep'>>, sessionId: string): { chat: ChatState | undefined; jumping: boolean; jumpLate: boolean; endJumps: number; load(part: number): void; find(query: string): Promise<FindHit[]>; jump(target: string): void } {
   const [state, setState] = useState<Shown | null>(() => {
     const chat = link.last?.(sessionId);
     return chat === undefined ? null : { sessionId, chat, kept: true };
   });
   const [jumping, setJumping] = useState(false);
   const [jumpLate, setJumpLate] = useState(false);
+  const [round, setRound] = useState(0);
+  const target = useRef<string | null>(null);
+  const [endJumps, setEndJumps] = useState(0);
   useEffect(() => {
     if (!jumping) return;
     const timer = setTimeout(() => {
+      target.current = null;
       setJumping(false);
       setJumpLate(true);
     }, jumpLimitMs);
@@ -242,10 +259,15 @@ export function useChat(link: Pick<ChatLink, 'watch'> & Partial<Pick<ChatLink, '
     const current = link.watch(
       sessionId,
       (update) => {
-        if (update.focus !== null || toEnd.current) {
-          toEnd.current = false;
+        const ends = toEnd.current && update.focus === null;
+        if (update.focus !== null || ends) {
+          target.current = null;
           setJumping(false);
           setJumpLate(false);
+        }
+        if (ends) {
+          toEnd.current = false;
+          setEndJumps((count) => count + 1);
         }
         setState((before) => {
           const old = before?.sessionId === sessionId ? before : undefined;
@@ -253,10 +275,15 @@ export function useChat(link: Pick<ChatLink, 'watch'> & Partial<Pick<ChatLink, '
           return { sessionId, kept: false, chat: applyUpdate(old?.chat, restored ? { ...update, focus: null } : update) };
         });
       },
-      (target) => {
-        toEnd.current = target === endTarget;
+      (to) => {
+        toEnd.current = to === endTarget;
+        target.current = to;
         setJumping(true);
         setJumpLate(false);
+      },
+      () => {
+        setRound((count) => count + 1);
+        if (target.current !== null) current.jump(target.current);
       },
     );
     watch.current = current;
@@ -267,8 +294,8 @@ export function useChat(link: Pick<ChatLink, 'watch'> & Partial<Pick<ChatLink, '
   useEffect(() => {
     if (chat !== undefined && fresh) link.keep?.(sessionId, chat);
   }, [link, sessionId, chat, fresh]);
-  const load = useCallback((part: number) => watch.current?.load(part), []);
+  const load = useCallback((part: number) => watch.current?.load(part), [round]);
   const find = useCallback((query: string) => watch.current?.find(query) ?? Promise.resolve([]), []);
-  const jump = useCallback((target: string) => watch.current?.jump(target), []);
-  return { chat, jumping, jumpLate, load, find, jump };
+  const jump = useCallback((to: string) => watch.current?.jump(to), []);
+  return { chat, jumping, jumpLate, endJumps, load, find, jump };
 }

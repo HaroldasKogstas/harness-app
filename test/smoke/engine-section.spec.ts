@@ -19,10 +19,10 @@ test('the Engine section shows the sign-in and the Claude Code defaults, and its
     await box.fill('/status');
     await box.press('Enter');
     const settings = page.getByTestId('page');
-    const engine = settings.getByRole('table', { name: 'Engine' });
+    const engine = settings.getByRole('table', { name: 'Claude Code' });
     await expect(engine.getByRole('row', { name: 'Account' })).toContainText('Signed in · someone@example.test · Made-up Org · max');
     await expect(engine.getByRole('row', { name: 'Default model' })).toContainText('opus');
-    await expect(engine.getByRole('row', { name: 'Engine version' })).not.toContainText('Not known');
+    await expect(engine.getByRole('row', { name: 'Claude Code version' })).not.toContainText('Not known');
 
     const pane = page.getByTestId('terminal-pane');
     await settings.getByRole('button', { name: 'Sign in' }).click();

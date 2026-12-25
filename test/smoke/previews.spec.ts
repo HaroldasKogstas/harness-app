@@ -35,9 +35,10 @@ test('the images of a CLI Prompt show as thumbnails that load, and a click opens
     await expect(view).toContainText('Image 1');
     const backdrop = await view.evaluate((element) => {
       const context = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D;
-      context.fillStyle = getComputedStyle(element).backgroundColor;
+      const shade = getComputedStyle(element, '::before');
+      context.fillStyle = shade.backgroundColor;
       context.fillRect(0, 0, 1, 1);
-      return (context.getImageData(0, 0, 1, 1).data[3] ?? 0) / 255;
+      return ((context.getImageData(0, 0, 1, 1).data[3] ?? 0) / 255) * Number(shade.opacity);
     });
     expect(backdrop, 'the backdrop hides the window behind it').toBeGreaterThanOrEqual(0.9);
     expect(await view.evaluate((element) => element.classList.contains('no-drag')), 'the view is not a drag region of the window').toBe(true);

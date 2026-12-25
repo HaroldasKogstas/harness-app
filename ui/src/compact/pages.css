@@ -1,0 +1,774 @@
+[data-phone] .settings-head {
+  max-width: none;
+  padding: 0 var(--phone-pad) 8px;
+}
+
+.settings-list {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 24px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.settings-list :is(.sheet-row, .sheet-heading) {
+  padding-inline: var(--phone-pad);
+}
+
+[data-phone] .settings-main {
+  padding-left: 0;
+}
+
+[data-phone] .settings-body {
+  gap: 20px;
+  padding: 0 0 32px;
+  scrollbar-width: none;
+}
+
+[data-phone] .settings-section {
+  gap: 20px;
+  max-width: none;
+}
+
+[data-phone] .settings-title {
+  padding-inline: var(--phone-pad);
+}
+
+[data-phone] .settings-title[data-alone] {
+  display: none;
+}
+
+[data-phone] .settings-title button {
+  min-height: var(--phone-hit);
+}
+
+[data-phone] :is(.setting-part, .settings-body [data-part] > h3) {
+  padding: 4px var(--phone-pad);
+}
+
+[data-phone] .setting-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) minmax(0, auto);
+  gap: 0 12px;
+  align-content: center;
+  min-height: 52px;
+  padding: 4px var(--phone-pad);
+  font-size: var(--t-md);
+}
+
+[data-phone] :is(.setting-row + .setting-row, .setting-table tr + tr) {
+  background: linear-gradient(var(--line) 0 0) var(--phone-pad) 0 / calc(100% - var(--phone-pad)) 1px no-repeat;
+}
+
+[data-phone] .setting-text {
+  display: contents;
+}
+
+[data-phone] .setting-text > :first-child {
+  grid-area: 1 / 1;
+  padding-block: 4px;
+  line-height: 1.35;
+}
+
+[data-phone] .setting-note {
+  grid-area: 3 / 1 / auto / -1;
+  max-width: none;
+  padding-bottom: 6px;
+}
+
+[data-phone] .setting-control {
+  grid-area: 1 / 2;
+  flex-wrap: nowrap;
+  gap: 4px;
+  max-width: 13rem;
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .setting-row:has(.setting-note) {
+  align-content: start;
+  padding-top: 8px;
+}
+
+[data-phone] .setting-below {
+  position: relative;
+  z-index: 2;
+  grid-area: 4 / 1 / auto / -1;
+  padding-block: 4px 10px;
+}
+
+[data-phone] .setting-control:has(> .range, > .field ~ .btn, > input ~ .select-box) {
+  grid-area: 2 / 1 / auto / -1;
+  gap: 8px;
+  justify-content: flex-start;
+  max-width: none;
+  margin-left: 0;
+}
+
+[data-phone] .setting-control > .field:has(~ .btn) {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+[data-phone] .setting-control:has(> input ~ .select-box) {
+  flex-wrap: wrap;
+}
+
+[data-phone] .setting-control > input:has(~ .select-box) {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+[data-phone] .setting-control > [role='alert'] {
+  flex-basis: 100%;
+  order: 1;
+}
+
+[data-phone] .setting-control:has(> [role='status']) {
+  display: contents;
+}
+
+[data-phone] .setting-control > [role='status'] {
+  grid-area: 4 / 1 / auto / -1;
+  padding-bottom: 10px;
+}
+
+[data-phone] .setting-control:has(> [role='status']) > .btn {
+  grid-area: 1 / 2;
+  justify-self: end;
+}
+
+[data-phone] .setting-control > .range {
+  flex: 1;
+  width: auto;
+  height: var(--phone-hit);
+}
+
+[data-phone] .setting-control:has(> .range) {
+  position: relative;
+}
+
+[data-phone] .setting-control:has(> .range) > :is(.setting-reset, .btn) {
+  position: absolute;
+  right: calc(-1 * var(--phone-pad));
+  bottom: 100%;
+}
+
+[data-phone] .setting-row:has(.setting-control > .range) .setting-text > span:first-child {
+  padding-right: 48px;
+}
+
+[data-phone] .setting-reset {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: var(--phone-hit);
+  height: var(--phone-hit);
+}
+
+[data-phone] :is(.setting-reset, .setting-control > .btn[aria-label^='Undo the reset of ']) {
+  margin-block: -8px;
+}
+
+[data-phone] :is(.setting-note :is(a, button), .setting-control > .btn) {
+  position: relative;
+  z-index: 2;
+}
+
+[data-phone] .setting-control > .toggle-label .toggle {
+  position: static;
+}
+
+[data-phone] .setting-control :is(.select-box:not(input ~ .select-box)) {
+  position: static;
+  width: auto;
+  min-width: 0;
+}
+
+[data-phone] .setting-control :is(.select-box:not(input ~ .select-box)) > .select {
+  translate: none;
+  justify-content: flex-end;
+  min-height: var(--phone-hit);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+[data-phone] .setting-row:has(.setting-note) .setting-control,
+[data-phone] .setting-row:has(.setting-note) .setting-control :is(.select-box:not(input ~ .select-box)) > .select {
+  min-height: 32px;
+}
+
+[data-phone] .setting-row .setting-control:has(> :is(.setting-reset, .btn):only-child) {
+  min-height: 0;
+}
+
+[data-phone] .setting-row:has(.setting-note) fieldset.setting-control {
+  align-self: center;
+  min-height: 0;
+}
+
+[data-phone] .setting-control :is(.select-box:not(input ~ .select-box)) > .select::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  content: '';
+}
+
+[data-phone] .setting-control:has(> .select-box ~ .select-box) {
+  flex-wrap: wrap;
+  gap: 0 14px;
+  justify-content: flex-end;
+  max-width: 15rem;
+}
+
+[data-phone] .setting-row .setting-control > .select-box:has(~ .select-box),
+[data-phone] .setting-row .setting-control > .select-box ~ .select-box {
+  position: relative;
+}
+
+[data-phone] .setting-control > input[type='number'] {
+  text-align: right;
+}
+
+[data-phone] .setting-row:has(> .setting-control :is(.toggle, .select):active) {
+  background-color: var(--hover);
+}
+
+[data-phone] .setting-control > input:not(.range) {
+  height: var(--phone-hit);
+}
+
+[data-phone] :is(.setting-line, .stats-scroll [role='group'] > .text-faint) > button {
+  position: relative;
+}
+
+[data-phone] :is(.setting-line, .stats-scroll [role='group'] > .text-faint) > button::after {
+  position: absolute;
+  inset: -12px 0;
+  content: '';
+}
+
+[data-phone] .settings-body input[type='color'] {
+  width: 56px;
+  height: var(--phone-hit);
+}
+
+[data-phone] .setting-more > summary {
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .settings-body .pl-3\.5 {
+  padding-inline: var(--phone-pad);
+}
+
+[data-phone] .setting-table,
+[data-phone] .setting-table tbody {
+  display: block;
+}
+
+[data-phone] .setting-table tr {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 4px var(--phone-pad);
+  font-size: var(--t-md);
+}
+
+[data-phone] .setting-table :is(th, td) {
+  padding: 4px 0;
+}
+
+[data-phone] .setting-table td {
+  color: var(--muted);
+}
+
+[data-phone] .setting-table td:has(.btn) {
+  flex: 1 1 100%;
+  text-align: left;
+}
+
+[data-phone] .setting-table tr + tr {
+  border: 0;
+  background: linear-gradient(var(--line) 0 0) var(--phone-pad) 0 / calc(100% - var(--phone-pad)) 1px no-repeat;
+}
+
+[data-phone] .setting-table .cell-tools {
+  justify-content: flex-start;
+}
+
+[data-phone] .setting-table .cell-tools > .btn-plain:first-child {
+  padding-left: 0;
+}
+
+[data-phone] .version-card {
+  margin: 0;
+  border-width: 1px 0;
+  border-radius: 0;
+  padding: 12px var(--phone-pad);
+}
+
+[data-phone] .build-table,
+[data-phone] .build-table tbody {
+  display: block;
+}
+
+[data-phone] .build-table thead {
+  display: none;
+}
+
+[data-phone] .build-table tr {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  align-items: center;
+  height: auto;
+  padding-block: 6px;
+}
+
+[data-phone] .build-table td {
+  padding: 0;
+}
+
+[data-phone] .build-table td:nth-child(2) {
+  flex: 1;
+  min-width: calc(100% - 9rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-phone] .build-table td:nth-child(n + 3):not(:last-child) {
+  order: 1;
+  color: var(--muted);
+  font-size: var(--t-sm);
+}
+
+[data-phone] .sound-table {
+  width: 100%;
+  margin-left: 0;
+}
+
+[data-phone] .sound-table,
+[data-phone] .sound-table tbody {
+  display: block;
+}
+
+[data-phone] .sound-table thead {
+  display: none;
+}
+
+[data-phone] .sound-table tr {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 6px var(--phone-pad) 10px;
+  font-size: var(--t-md);
+}
+
+[data-phone] .sound-table td {
+  padding: 0;
+}
+
+[data-phone] .sound-table td[data-label] {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .sound-table td[data-label]::before {
+  color: var(--muted);
+  font-size: var(--t-sm);
+  content: attr(data-label);
+}
+
+[data-phone] .sound-table td[data-label] .toggle {
+  position: static;
+}
+
+[data-phone] .sound-table td:nth-child(3) {
+  grid-area: 2 / 1 / auto / 2;
+}
+
+[data-phone] .sound-table .select,
+[data-phone] .setting-control > .range ~ .btn,
+[data-phone] .settings-body [aria-label='Template name'] {
+  height: var(--phone-hit);
+}
+
+[data-phone] .sound-table td:nth-child(4) {
+  grid-area: 2 / 2 / auto / 4;
+}
+
+[data-phone] .sound-table td:nth-child(5) {
+  grid-area: 1 / 3;
+}
+
+[data-phone] .stats-scroll {
+  gap: 28px;
+  padding: 4px var(--phone-pad) 32px;
+  scrollbar-width: none;
+}
+
+[data-phone] .stats-head {
+  flex-flow: column nowrap;
+  align-items: stretch;
+}
+
+[data-phone] .stats-scroll .page-tools {
+  margin-inline: calc(-1 * var(--phone-pad));
+}
+
+[data-phone] .stats-scroll > .page-tools {
+  margin-bottom: -20px;
+}
+
+[data-phone] .stats-table thead button {
+  min-width: var(--phone-hit);
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .stats-table:not(.stats-two) th + th button {
+  justify-content: flex-end;
+}
+
+[data-phone] .stats-two > thead[hidden] {
+  display: none;
+}
+
+.list-sort {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--t-md);
+}
+
+.list-sort > h3 {
+  font-weight: 600;
+}
+
+.list-sort .select {
+  min-height: var(--phone-hit);
+  padding: 0 4px;
+  border: 0;
+  background: none;
+}
+
+.list-sort .btn {
+  width: var(--phone-hit);
+  height: var(--phone-hit);
+  margin-right: calc(-1 * var(--phone-pad));
+  font-size: var(--t-md);
+}
+
+[data-phone] .stats-two tbody tr {
+  position: relative;
+}
+
+[data-phone] .stats-two tbody button::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+[data-phone] .stats-two tbody tr:has(button:active) {
+  background: var(--hover);
+}
+
+[data-phone] :is(.storage-page, .stats-scroll) {
+  --hit: var(--phone-hit);
+}
+
+[data-phone] .storage-page {
+  gap: 0;
+  padding: 0 0 32px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+[data-phone] .storage-page:has(tfoot.sticky) {
+  padding-bottom: 0;
+}
+
+[data-phone] .storage-part {
+  display: contents;
+}
+
+[data-phone] .storage-part .filter-icon .select {
+  width: calc(40px * var(--unzoom, 1));
+  height: calc(36px * var(--unzoom, 1));
+}
+
+[data-phone] :is(.storage-page, .stats-scroll) .btn {
+  min-height: var(--phone-hit);
+}
+
+[data-phone] :is(.storage-hidden, .storage-line) {
+  flex: none;
+  padding: 8px var(--phone-pad);
+}
+
+[data-phone] .storage-hidden {
+  font-size: var(--t-sm);
+}
+
+[data-phone] .storage-picks {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  gap: 0;
+  min-height: 52px;
+  padding: 0 var(--phone-pad) 0 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+[data-phone] .storage-list {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+[data-phone] :is(.storage-picks, .storage-sessions [data-column='pick']) > .toggle-label {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--phone-hit);
+  height: 100%;
+  min-height: 52px;
+}
+
+[data-phone] :is(.storage-picks, .storage-sessions [data-column='pick']) .toggle {
+  position: static;
+}
+
+[data-phone] .storage-table :is(th, td):first-child:not([data-column='pick']) {
+  padding-left: var(--phone-pad);
+}
+
+[data-phone] .storage-table :is(th, td):last-child {
+  padding-right: var(--phone-pad);
+}
+
+[data-phone] .storage-sessions [data-column='pick'] {
+  position: relative;
+  z-index: 1;
+  padding: 0;
+}
+
+[data-phone] .storage-sessions thead {
+  position: static;
+}
+
+[data-phone] .storage-table .storage-folder > td:first-child {
+  padding-left: 32px;
+}
+
+[data-phone] .storage-table thead button {
+  min-width: var(--phone-hit);
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .storage-table .storage-end button {
+  justify-content: flex-end;
+}
+
+[data-phone] :is(.storage-sessions, .storage-disk) tbody tr {
+  position: relative;
+  height: var(--phone-hit);
+}
+
+[data-phone] :is(.storage-sessions, .storage-disk) [data-column='name'] button::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+@container storage (max-width: 44rem) {
+  [data-phone] .storage-table thead {
+    display: none;
+  }
+
+  [data-phone] .storage-sessions tbody tr {
+    grid-template-rows: 32px 28px;
+    grid-template-columns: var(--phone-hit) minmax(0, auto) auto auto minmax(0, 1fr) auto;
+    gap: 0;
+    align-items: start;
+    height: auto;
+    padding: 0 var(--phone-pad) 0 0;
+  }
+
+  [data-phone] .storage-sessions tbody td {
+    padding: 0;
+  }
+
+  [data-phone] .storage-sessions [data-column='pick'] {
+    align-self: stretch;
+  }
+
+  [data-phone] .storage-sessions tbody [data-column='size'] {
+    padding: 0 0 0 12px;
+  }
+
+  [data-phone] .storage-sessions :is([data-column='name'], [data-column='size']) {
+    align-self: end;
+  }
+
+  [data-phone] .storage-disk,
+  [data-phone] .storage-disk :is(tbody, tfoot) {
+    display: block;
+  }
+
+  [data-phone] .storage-disk :is(tbody, tfoot) tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 12px;
+    align-content: center;
+    height: auto;
+    min-height: 56px;
+    padding: 6px var(--phone-pad);
+  }
+
+  [data-phone] .storage-disk td {
+    padding: 0 !important;
+  }
+
+  [data-phone] .storage-disk [data-column='name'] {
+    grid-row: 1 / 3;
+    align-self: center;
+    width: auto;
+    max-width: none;
+  }
+
+  [data-phone] .storage-disk [data-column='sessions'] {
+    grid-area: 2 / 2;
+    color: var(--muted);
+    font-size: var(--t-sm);
+  }
+
+  [data-phone] .storage-disk [data-column='sessions']::before {
+    content: 'Session files ';
+  }
+
+  [data-phone] .storage-disk [data-column='name'] span {
+    display: block;
+    margin-left: 16px;
+    overflow: hidden;
+    font-size: var(--t-sm);
+    text-overflow: ellipsis;
+  }
+
+  [data-phone] .storage-disk .storage-folder {
+    padding-left: 32px;
+  }
+
+  [data-phone] .storage-disk .storage-folder [data-column='name'] span {
+    margin-left: 0;
+  }
+
+  [data-phone] .storage-disk .storage-folder td[colspan] {
+    grid-column: 1 / 3;
+  }
+}
+
+@media (max-height: 480px) {
+  [data-phone] .storage-page {
+    flex-flow: row wrap;
+    align-content: flex-start;
+  }
+
+  [data-phone] .storage-page > .page-tools:first-child {
+    padding-right: 0;
+  }
+
+  [data-phone] .storage-page :is(.page-tools + .page-tools, .storage-part .page-tools) {
+    flex: 1 1 0;
+  }
+
+  [data-phone] .storage-page :is(.storage-picks, .storage-list, .storage-hidden, .storage-line) {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+}
+
+[data-phone] .setting-line {
+  max-width: none;
+  padding-inline: var(--phone-pad);
+}
+
+.sheet-content .settings-part {
+  margin-inline: -16px;
+}
+
+.sheet-content .setting-row {
+  padding-inline: 16px;
+}
+
+[data-phone] .devices-body {
+  padding: 4px var(--phone-pad) 32px;
+  scrollbar-width: none;
+}
+
+[data-phone] .device-grid {
+  grid-auto-rows: auto;
+  gap: 0;
+  margin-inline: calc(-1 * var(--phone-pad));
+}
+
+[data-phone] .device-card {
+  padding: 14px var(--phone-pad);
+  border-width: 0 0 1px;
+  border-color: var(--line);
+  border-radius: 0;
+  background: none;
+}
+
+[data-phone] .device-name {
+  height: var(--phone-hit);
+  margin-block: -6px;
+}
+
+[data-phone] .device-actions {
+  gap: 8px;
+}
+
+[data-phone] .device-actions > button {
+  min-width: var(--phone-hit);
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .devices-part :is(.btn, .chip, summary) {
+  min-height: var(--phone-hit);
+}
+
+[data-phone] .devices-part .device-join {
+  flex: 1 1 100%;
+}
+
+[data-phone] .devices-part .device-join > .chip {
+  flex: 1 1 9rem;
+}
+
+[data-phone] .import-page {
+  padding: 4px var(--phone-pad) 32px;
+}
+
+[data-phone] .copy-changes > li {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+[data-phone] .copy-group :is(.toggle-label, .btn) {
+  min-height: var(--phone-hit);
+}

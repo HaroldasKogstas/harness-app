@@ -1,6 +1,6 @@
-import type { Limit, Stats, Summary, Sums, WordSums } from './shared.ts';
+import type { Choices, Limit, Stats, Summary, Sums, WordSums } from './shared.ts';
 
-export type Part<T> = { device: string | null; value: T };
+export type Part<T> = { device: string | null; value: T; since?: number | null };
 
 export type HomeOf = (device: string | null, path: string) => string;
 
@@ -19,7 +19,12 @@ const dayOf = (time: number, more = 0): number => {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + more).getTime();
 };
 
-const slotOf = (device: string | null, start: number): number => (device === null ? start : dayOf(start + halfDay));
+const slotOf = (start: number): number => dayOf(start + halfDay);
+
+export function gapOf({ heatmap }: Summary): number {
+  const day = heatmap.at(-1)?.day;
+  return day === undefined ? 0 : day - slotOf(day);
+}
 
 function gather<T, K, V>(items: Iterable<T>, keyOf: (item: T) => K, valueOf: (item: T) => V, add: (a: V, b: V) => V): Map<K, V> {
   const found = new Map<K, V>();
@@ -42,8 +47,9 @@ const counts = <T>(rows: readonly T[], nameOf: (row: T) => string, valueOf: (row
 
 const addAmount = (a: { tokens: number; cost: number }, b: { tokens: number; cost: number }) => ({ tokens: a.tokens + b.tokens, cost: a.cost + b.cost });
 
-export function mergeSums(parts: ReadonlyArray<Part<Sums>>, byProject: boolean, homeOf: HomeOf): JoinedSums {
-  const buckets = parts.flatMap(({ device, value }) => value.buckets.map((bucket) => ({ ...bucket, start: slotOf(device, bucket.start), stack: byProject && bucket.stack !== 'unknown' ? homeOf(device, bucket.stack) : bucket.stack })));
+export function mergeSums(parts: ReadonlyArray<Part<Sums>>, stackBy: Choices['stackBy'], homeOf: HomeOf, home = ''): JoinedSums {
+  const stackOf = (device: string | null, stack: string): string => (stackBy === 'device' ? (device ?? home) : stackBy === 'project' && stack !== 'unknown' ? homeOf(device, stack) : stack);
+  const buckets = parts.flatMap(({ device, value }) => value.buckets.map((bucket) => ({ ...bucket, start: slotOf(bucket.start), stack: stackOf(device, bucket.stack) })));
   const starts = gather(buckets, (bucket) => JSON.stringify([bucket.start, bucket.stack]), (bucket) => bucket, (a, b) => ({ ...a, ...addAmount(a, b) }));
   const projects = parts.flatMap(({ device, value }) => value.projects.map((row) => ({ ...row, project: row.project === null ? null : homeOf(device, row.project) })));
   return {
@@ -57,17 +63,28 @@ export function mergeSums(parts: ReadonlyArray<Part<Sums>>, byProject: boolean, 
 export function mergeWords(parts: ReadonlyArray<Part<WordSums>>): WordSums {
   type Tally = WordSums['buckets'][number]['you'];
   const add = (a: Tally, b: Tally): Tally => ({ words: a.words + b.words, chars: a.chars + b.chars, messages: a.messages + b.messages });
-  const buckets = parts.flatMap(({ device, value }) => value.buckets.map((bucket) => ({ ...bucket, start: slotOf(device, bucket.start) })));
+  const buckets = parts.flatMap(({ value }) => value.buckets.map((bucket) => ({ ...bucket, start: slotOf(bucket.start) })));
   return { buckets: [...gather(buckets, (bucket) => bucket.start, (bucket) => bucket, (a, b) => ({ start: a.start, you: add(a.you, b.you), claude: add(a.claude, b.claude) })).values()].sort((a, b) => a.start - b.start) };
 }
 
+export const sinceSlot = <T extends { buckets: ReadonlyArray<{ start: number }> }>(parts: ReadonlyArray<Part<T>>, first: number): Array<Part<T>> =>
+  parts.map((part) => (part.since == null ? part : { ...part, value: { ...part.value, buckets: part.value.buckets.filter(({ start }) => slotOf(start) >= first) } }));
+
 function mergeHeatmap(parts: ReadonlyArray<Part<{ heatmap: Stats['heatmap'] }>>): Stats['heatmap'] {
-  const days = parts.flatMap(({ device, value }) => value.heatmap.map((item) => ({ ...item, day: slotOf(device, item.day) })));
+  const days = parts.flatMap(({ value }) => value.heatmap.map((item) => ({ ...item, day: slotOf(item.day) })));
   return [...gather(days, (item) => item.day, (item) => item, (a, b) => ({ day: a.day, ...addAmount(a, b) })).values()].sort((a, b) => a.day - b.day);
 }
 
-export function mergeSummary(parts: ReadonlyArray<Part<Summary>>): Summary {
-  const sum = (name: 'today' | 'week' | 'month' | 'year' | 'total') => parts.map(({ value }) => value[name]).reduce(addAmount, { tokens: 0, cost: 0 });
+function summaryOf({ value, since }: Part<Summary>, now: number): Summary {
+  if (since == null || dayOf(since) === dayOf(now)) return value;
+  const date = new Date(now);
+  const from = (first: number) => value.heatmap.filter(({ day }) => slotOf(day) >= first).reduce(addAmount, { tokens: 0, cost: 0 });
+  return { ...value, today: from(dayOf(now)), week: from(dayOf(now, -((date.getDay() + 6) % 7))), month: from(new Date(date.getFullYear(), date.getMonth(), 1).getTime()), year: from(new Date(date.getFullYear(), 0, 1).getTime()) };
+}
+
+export function mergeSummary(parts: ReadonlyArray<Part<Summary>>, now: number): Summary {
+  const values = parts.map((part) => summaryOf(part, now));
+  const sum = (name: 'today' | 'week' | 'month' | 'year' | 'total') => values.map((value) => value[name]).reduce(addAmount, { tokens: 0, cost: 0 });
   return { today: sum('today'), week: sum('week'), month: sum('month'), year: sum('year'), total: sum('total'), heatmap: mergeHeatmap(parts) };
 }
 
@@ -81,7 +98,8 @@ export function streaksOf(days: readonly number[], now: number): Stats['streaks'
     longest = Math.max(longest, run);
     last = day;
   }
-  let at = active.has(dayOf(now)) ? dayOf(now) : dayOf(now, -1);
+  const today = Math.max(dayOf(now), last ?? 0);
+  let at = active.has(today) ? today : dayOf(today, -1);
   let current = 0;
   while (active.has(at)) {
     current++;
@@ -116,9 +134,10 @@ export function mergeStats(parts: ReadonlyArray<Part<Stats>>, homeOf: HomeOf, no
   if (first === undefined) return null;
   const all = parts.map(({ value }) => value);
   const records = { longestSession: most(parts, (item) => item.longestSession, (item) => item.workMs), costliestSession: most(parts, (item) => item.costliestSession, (item) => item.cost) };
+  const bigDays = all.flatMap(({ records: { biggestDay } }) => (biggestDay === null ? [] : [{ ...biggestDay, day: slotOf(biggestDay.day) }]));
   if (parts.length === 1) {
     const { weights: _weights, ...own } = first.value;
-    return { ...own, onePc: false, records: { ...own.records, ...records }, linesByProject: own.linesByProject.map((row) => ({ ...row, project: row.project === null ? null : homeOf(first.device, row.project) })) };
+    return { ...own, onePc: false, records: { biggestDay: bigDays[0] ?? null, ...records }, linesByProject: own.linesByProject.map((row) => ({ ...row, project: row.project === null ? null : homeOf(first.device, row.project) })) };
   }
   const sum = (valueOf: (stats: Stats) => number): number => all.map(valueOf).reduce(plus, 0);
   const tokensOf = (stats: Stats): number => stats.models.reduce((total, row) => total + row.tokens, 0);
@@ -134,7 +153,7 @@ export function mergeStats(parts: ReadonlyArray<Part<Stats>>, homeOf: HomeOf, no
   const replies = weights.reduce((total, item) => total + item.replies, 0);
   const hours = Array.from({ length: 24 }, (_, hour) => weights.reduce((total, item) => total + (item.hours[hour] ?? 0), 0));
   const busiest = Math.max(...hours);
-  const biggest = [...heatmap.map(({ day, tokens: used }) => ({ day, tokens: used })), ...all.flatMap((stats) => stats.records.biggestDay ?? [])].reduce<Records['biggestDay']>((best, item) => (best === null || item.tokens > best.tokens ? item : best), null);
+  const biggest = [...heatmap.map(({ day, tokens: used }) => ({ day, tokens: used })), ...bigDays].reduce<Records['biggestDay']>((best, item) => (best === null || item.tokens > best.tokens ? item : best), null);
   return {
     onePc,
     heatmap,

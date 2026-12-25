@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { compareVersions } from '@harness/protocol/changelog';
+import { compareVersions } from '@harness/protocol/versions';
 import { replaceFile } from '@harness/protocol/files';
 import { plainModel, type ModelList, type ModelRow } from '@harness/protocol/launch';
 import { compareText } from '@harness/protocol/list-sort';

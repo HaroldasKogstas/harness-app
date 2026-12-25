@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -21,6 +21,7 @@ export const oldLook = {
   runningDotAnimation: 'breath',
   taskbarAnimation: 'breath',
   statusLine: ['status-line.session', 'status-line.git', 'status-line.model', 'status-line.memory', 'status-line.cost', 'status-line.session-clock', 'status-line.5-hour', 'status-line.weekly', '|', 'status-line.context', 'status-line.tokens'],
+  statusLineLow: false,
   railLayout: [['lot-map.map', 'flame-chart.flame'], ['session-rail.context', 'session-rail.environment', 'session-rail.mcp', 'session-rail.tasks', 'session-rail.outputs']],
   defaultModel: 'claude-code',
   defaultEffort: 'claude-code',
@@ -45,17 +46,17 @@ export type TestInstance = {
 
 const reservedPorts = [47800, 8765, 47810, 47811];
 
+const portFree = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  });
+
 async function freePort(): Promise<number> {
   for (;;) {
-    const port = await new Promise<number>((resolve, reject) => {
-      const server = net.createServer();
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        server.close(() => resolve(typeof address === 'object' && address !== null ? address.port : 0));
-      });
-    });
-    if (!reservedPorts.includes(port)) return port;
+    const port = randomInt(20_000, 45_000);
+    if (!reservedPorts.includes(port) && (await portFree(port))) return port;
   }
 }
 

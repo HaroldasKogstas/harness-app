@@ -1,19 +1,22 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { defineUi, okAnswers, type ModuleProps, type PageProps } from '@harness/extension-api';
 import { FlowView } from './flow.tsx';
 import { joinBlips, joinSessions } from './join.ts';
+import { AgentList } from './list.tsx';
 import { RadarView } from './radar.tsx';
-import { PageState, shared } from './shared.ts';
+import { PageState, shared, type FlowSession } from './shared.ts';
 
 const views = [
-  { id: 'flow', title: 'Flow' },
-  { id: 'radar', title: 'Radar' },
+  { value: 'flow', label: 'Flow' },
+  { value: 'radar', label: 'Radar' },
 ] as const;
 
 const scopes = [
-  { id: 'session', title: 'This Session' },
-  { id: 'all', title: 'All live' },
+  { value: 'session', label: 'This Session' },
+  { value: 'all', label: 'All live' },
 ] as const;
+
+const noDevices: ReadonlyMap<string, string> = new Map();
 
 export default defineUi(shared, (api) => {
   function useFlow() {
@@ -31,22 +34,30 @@ export default defineUi(shared, (api) => {
     return { joined, answers };
   }
 
-  function Flow() {
+  function Flow({ bar, onRadar }: { bar: HTMLElement | null; onRadar(): void }) {
+    const phone = api.usePhone();
     const { joined, answers } = useFlow();
     return (
       <>
-        <api.DeviceLines answers={answers} missing="Sessions" />
-        {joined === undefined ? <api.Wait text="Reading the live Sessions…" /> : <FlowView api={api} sessions={joined.rows} devices={joined.devices} />}
+        <api.DeviceLines answers={answers} missing="Sessions" className={phone ? 'px-3 py-1' : ''} />
+        {joined === undefined ? (
+          <api.Wait text="Reading the live Sessions…" className={phone ? 'px-3 py-2' : ''} />
+        ) : phone ? (
+          <AgentList api={api} sessions={joined.rows} devices={joined.devices} onRadar={onRadar} />
+        ) : (
+          <FlowView api={api} sessions={joined.rows} devices={joined.devices} bar={bar} onRadar={onRadar} />
+        )}
       </>
     );
   }
 
   function Radar({ lines = false }: { lines?: boolean }) {
+    const phone = api.usePhone();
     const { joined, answers } = useRadar();
     return (
       <>
-        {lines && <api.DeviceLines answers={answers} missing="Sessions" />}
-        {joined === undefined ? <api.Wait text="Reading the Session states…" /> : <RadarView api={api} blips={joined.rows} devices={joined.devices} />}
+        {lines && <api.DeviceLines answers={answers} missing="Sessions" className={phone ? 'px-3 py-1' : ''} />}
+        {joined === undefined ? <api.Wait text="Reading the Session states…" className={phone ? 'px-3 py-2' : ''} /> : <RadarView api={api} blips={joined.rows} devices={joined.devices} />}
       </>
     );
   }
@@ -58,13 +69,13 @@ export default defineUi(shared, (api) => {
     const refused = joined?.rows.flatMap((session) => (session.refused === undefined ? [] : [{ ...session.refused, sessionId: session.sessionId, name: session.name, device: joined.devices.get(session.sessionId) ?? null }])) ?? [];
     if (refused.length === 0) return null;
     return (
-      <div role="status" data-testid="refused-agents" className="flex flex-none items-center gap-3 rounded-[3px] border border-acc bg-tint px-4 py-2 text-acc2">
-        <span className="flex min-w-0 flex-1 flex-col">
+      <div role="status" data-testid="refused-agents" className="agent-refused">
+        <span className="flex min-w-0 flex-[1_1_240px] flex-col">
           {refused.map((item) => (
             <span key={item.sessionId}>
               {item.device !== null && <api.DeviceIcon device={item.device} className="mr-1.5 align-[-1px]" />}
               <span className="text-text">{item.name}</span>
-              {` · ${item.calls === 1 ? '1 Agent call' : `${item.calls} Agent calls`} did not start: ${item.limit === null ? 'the Engine was at its subagent limit.' : `the Engine runs at most ${item.limit} subagents at once.`}`}
+              {` · ${item.calls === 1 ? '1 subagent' : `${item.calls} subagents`} did not start: ${item.limit === null ? 'the Session was at its limit.' : `a Session runs at most ${item.limit} at once.`}`}
             </span>
           ))}
         </span>
@@ -78,28 +89,39 @@ export default defineUi(shared, (api) => {
   }
 
   function AgentsPage({ state, setState }: PageProps) {
+    const phone = api.usePhone();
+    const [bar, setBar] = useState<HTMLElement | null>(null);
     const view = PageState.safeParse(state ?? {}).data?.view ?? 'flow';
+    const show = (next: 'flow' | 'radar'): void => setState({ view: next });
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl">Agents</h1>
-          <div role="group" aria-label="View" className="flex gap-1.5">
-            {views.map((item) => (
-              <button key={item.id} type="button" aria-pressed={view === item.id} onClick={() => setState({ view: item.id })} className={`chip ${view === item.id ? 'text-text' : 'text-faint'}`}>
-                {item.title}
-              </button>
-            ))}
-          </div>
-        </div>
+      <div className="page-frame">
+        {phone ? (
+          <>
+            <api.PhoneTitle title="Agents" />
+            <div role="group" aria-label="View" className="page-tools">
+              {views.map((item) => (
+                <button key={item.value} type="button" aria-pressed={view === item.value} onClick={() => show(item.value)} className="chip">
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <header className="page-head">
+            <h1 className="text-xl">Agents</h1>
+            <api.Segments label="View" value={view} options={views} onChange={show} />
+            <span ref={setBar} className="ml-auto flex" />
+          </header>
+        )}
         <Refused />
-        {view === 'flow' ? <Flow /> : <Radar lines />}
+        {view === 'flow' ? <Flow bar={bar} onRadar={() => show('radar')} /> : <Radar lines />}
       </div>
     );
   }
 
   function Framed({ tools, children }: { tools: ReactNode; children: ReactNode }) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flow-tools flex min-h-0 flex-1 flex-col gap-2">
         <div className="flex flex-none items-center gap-2">{tools}</div>
         {children}
       </div>
@@ -107,38 +129,50 @@ export default defineUi(shared, (api) => {
   }
 
   function Scope({ all }: { all: boolean }) {
+    const pc = api.useThisPc();
+    const phone = api.usePhone();
+    const value = all ? 'all' : 'session';
+    const show = (next: 'all' | 'session'): void => api.setSetting('flowPart', next);
+    const options = scopes.map((item) => (item.value === 'session' || pc === 'this PC' ? { ...item, title: undefined } : { ...item, label: `${item.label} on ${pc}`, title: 'The Agents page shows the live Sessions of all PCs' }));
+    if (!phone) return <api.Segments label="Show" value={value} options={options} onChange={show} />;
     return (
       <div role="group" aria-label="Show" className="flex flex-wrap gap-1">
-        {scopes.map((item) => {
-          const on = (item.id === 'all') === all;
-          return (
-            <button key={item.id} type="button" aria-pressed={on} onClick={() => api.setSetting('flowPart', item.id === 'all' ? 'all' : 'session')} className={`chip h-7 px-2 text-[11.5px] whitespace-nowrap ${on ? 'text-text' : 'text-faint'}`}>
-              {item.title}
-            </button>
-          );
-        })}
+        {options.map((item) => (
+          <button key={item.value} type="button" title={item.title} aria-pressed={item.value === value} onClick={() => show(item.value)} className={`chip h-7 px-2 text-sm whitespace-nowrap ${item.value === value ? 'text-text' : 'text-faint'}`}>
+            {item.label}
+          </button>
+        ))}
       </div>
     );
+  }
+
+  function PartFlow({ sessions, devices, tools }: { sessions: readonly FlowSession[]; devices: ReadonlyMap<string, string>; tools: ReactNode }) {
+    if (!api.usePhone()) return <FlowView api={api} sessions={sessions} devices={devices} list tools={tools} />;
+    return <Framed tools={tools}>{sessions.length === 0 ? <p data-none>none live</p> : <AgentList api={api} sessions={sessions} devices={devices} />}</Framed>;
   }
 
   function SessionFlow({ sessionId, tools }: { sessionId: string; tools: ReactNode }) {
     const session = api.useData('session', sessionId);
     if (session === undefined) return <Framed tools={tools}><api.Wait text="Reading the Session…" /></Framed>;
-    if (session === null) return <Framed tools={tools}><p className="text-[12.5px] text-faint">Nothing yet</p></Framed>;
-    return <FlowView api={api} sessions={[session]} list tools={tools} />;
+    if (session === null) return <Framed tools={tools}><p data-none>none yet</p></Framed>;
+    return <PartFlow sessions={[session]} devices={noDevices} tools={tools} />;
   }
 
-  function AllFlow({ tools }: { tools: ReactNode }) {
+  function AllFlow({ sessionId, tools }: { sessionId: string | null; tools: ReactNode }) {
     const { joined } = useFlow();
+    const phone = api.usePhone();
+    const filledIn = useRef<string | null | undefined>(undefined);
     if (joined === undefined) return <Framed tools={tools}><api.Wait text="Reading the live Sessions…" /></Framed>;
-    return <FlowView api={api} sessions={joined.rows} devices={joined.devices} list tools={tools} />;
+    if (joined.rows.length > 0) filledIn.current = sessionId;
+    else if (!phone && filledIn.current === sessionId) return <Framed tools={tools}><p className="text-muted">No Session is live now.</p></Framed>;
+    return <PartFlow sessions={joined.rows} devices={joined.devices} tools={tools} />;
   }
 
   function FlowPart({ sessionId }: ModuleProps) {
     const all = api.useSetting('flowPart') !== 'session';
     const tools = <Scope all={all} />;
-    if (all) return <AllFlow tools={tools} />;
-    if (sessionId === null) return <Framed tools={tools}><p className="text-[12.5px] text-faint">No Session is open</p></Framed>;
+    if (all) return <AllFlow sessionId={sessionId} tools={tools} />;
+    if (sessionId === null) return <Framed tools={tools}><p data-none>no Session</p></Framed>;
     return <SessionFlow key={sessionId} sessionId={sessionId} tools={tools} />;
   }
 

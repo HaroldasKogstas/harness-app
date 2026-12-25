@@ -54,35 +54,44 @@ test('filter the Search page by Project and Origin, sort by Last activity and Si
     harness = await launchWindow(instance);
     const { page } = harness;
     await page.waitForURL(`http://127.0.0.1:${instance.port}/`);
-    await page.getByRole('searchbox', { name: 'Search Sessions' }).press('z');
+    await page.getByTestId('page-buttons').getByRole('button', { name: 'Search', exact: true }).click();
     const main = page.getByRole('searchbox', { name: 'Main box' });
     await expect(main).toBeFocused();
-    await page.keyboard.type('ebra');
+    await page.keyboard.type('zebra');
     await expect.poll(() => rows(page), { timeout: 15000 }).toHaveLength(2);
-    await page.getByRole('button', { name: /^Last activity/ }).click();
-    await expect(page.getByRole('button', { name: /^Last activity ↓/ })).toBeVisible();
+    const sort = page.getByRole('combobox', { name: 'Sort' });
+    const sortBy = async (name: string): Promise<void> => {
+      await sort.click();
+      await page.getByRole('listbox', { name: 'Sort' }).getByRole('option', { name, exact: true }).click();
+      await expect(sort).toHaveText(`Sort: ${name}`);
+    };
+    await sortBy('Last activity');
+    await expect(page.getByRole('button', { name: 'Descending, click to invert' })).toBeVisible();
     await expect.poll(() => rows(page)).toEqual([ids.source, ids.app]);
 
     await page.getByRole('button', { name: '+1 Fork' }).click();
     await expect.poll(() => rows(page)).toEqual([ids.source, ids.fork, ids.app]);
 
     const top = async (): Promise<string[]> => (await rows(page)).filter((id) => id !== ids.fork);
-    await page.getByRole('button', { name: /^Size/ }).click();
-    await expect(page.getByRole('button', { name: /^Size ↓/ })).toBeVisible();
+    await sortBy('Size');
     const largestFirst = await top();
-    await page.getByRole('button', { name: /^Size/ }).click();
-    await expect(page.getByRole('button', { name: /^Size ↑/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Descending, click to invert' }).click();
+    await expect(page.getByRole('button', { name: 'Ascending, click to invert' })).toBeVisible();
     await expect.poll(top).toEqual([...largestFirst].reverse());
 
-    const filters = page.getByRole('group', { name: 'Filters' });
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    const filters = page.getByRole('dialog', { name: 'Filters' });
     await filters.getByRole('checkbox', { name: 'App' }).click();
     await expect.poll(top).toEqual([ids.source]);
-    await filters.getByRole('checkbox', { name: 'App' }).click();
+    await expect(page.getByRole('button', { name: 'Filters, 1 on' })).toBeVisible();
+    await filters.getByRole('button', { name: 'Reset the filters' }).click();
     await expect.poll(top).toHaveLength(2);
+    await page.keyboard.press('Escape');
+    await expect(filters).toBeHidden();
     await page.getByRole('button', { name: 'All Projects' }).click();
     const list = page.getByRole('dialog', { name: 'Projects' });
     await list.getByRole('checkbox').first().uncheck();
-    await expect(page.getByRole('button', { name: '1 of 2 Projects' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'zoo-project', exact: true })).toBeVisible();
     await expect.poll(top).toEqual([ids.source]);
     await list.getByRole('button', { name: 'Select all' }).click();
     await expect.poll(top).toHaveLength(2);

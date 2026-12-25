@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawChart, drawPulse, markRows, nearPx, padSamples, rateAt, sampleTimes, stretchesOf } from './draw.ts';
+import { drawChart, drawPulse, frontOf, lagMs, markRows, nearPx, onClock, orderOf, padSamples, peerLateMs, rateAt, sampleTimes, stretchesOf, timeOf, valueAt } from './draw.ts';
 import { nextPulse, seriesOf, startPulse, type PulseEvent } from './pulse.ts';
 import type { PulseView } from './shared.ts';
+import { createClocks } from '@harness/extension-api';
 
 const steady = (until: number) => {
   const events: PulseEvent[] = [{ kind: 'message', at: 0 }];
@@ -9,7 +10,7 @@ const steady = (until: number) => {
   return seriesOf(events.reduce(nextPulse, startPulse(0)), until);
 };
 
-describe('the rule for the overlap of the two lines of the Pulse rail part', () => {
+describe('the rule for the overlap of the lines of the Pulse rail part', () => {
   const apart = (count: number) => Array.from({ length: count }, () => 0);
   const lineOf = (heights: Record<number, number>, count: number) => Array.from({ length: count }, (_, index) => heights[index] ?? 100);
   const session = apart(20);
@@ -17,9 +18,7 @@ describe('the rule for the overlap of the two lines of the Pulse rail part', () 
 
   it('shows each whole line with its glow where the lines do not meet', () => {
     const far = lineOf({}, 20);
-    for (const overlap of ['both', 'session', 'all'] as const) {
-      expect(stretchesOf(session, far, overlap)).toEqual({ session: [{ from: 0, to: 19, glow: true }], all: [{ from: 0, to: 19, glow: true }] });
-    }
+    for (const front of [null, 0, 1]) expect(stretchesOf([session, far], front)).toEqual([[{ from: 0, to: 19, glow: true }], [{ from: 0, to: 19, glow: true }]]);
   });
 
   it('gives the whole first line with its glow, and the other line with no glow where they meet, with a margin on each side', () => {
@@ -30,8 +29,8 @@ describe('the rule for the overlap of the two lines of the Pulse rail part', () 
       { from, to: to + 1, glow: false },
       { from: to + 1, to: 19, glow: true },
     ];
-    expect(stretchesOf(session, all, 'session')).toEqual({ session: [{ from: 0, to: 19, glow: true }], all: under });
-    expect(stretchesOf(session, all, 'all')).toEqual({ session: under, all: [{ from: 0, to: 19, glow: true }] });
+    expect(stretchesOf([session, all], 0)).toEqual([[{ from: 0, to: 19, glow: true }], under]);
+    expect(stretchesOf([session, all], 1)).toEqual([under, [{ from: 0, to: 19, glow: true }]]);
   });
 
   it('with both shown, draws both lines where they meet, with no glow there, and leaves no gap', () => {
@@ -42,13 +41,13 @@ describe('the rule for the overlap of the two lines of the Pulse rail part', () 
       { from, to: to + 1, glow: false },
       { from: to + 1, to: 19, glow: true },
     ];
-    expect(stretchesOf(session, all, 'both')).toEqual({ session: stretches, all: stretches });
+    expect(stretchesOf([session, all], null)).toEqual([stretches, stretches]);
   });
 
   it('leaves no hole in a line that drops to the other line, stays there, and rises again', () => {
     const drop = lineOf({ 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0, 12: 0, 13: 0 }, 20);
-    for (const overlap of ['both', 'session', 'all'] as const) {
-      for (const stretches of Object.values(stretchesOf(session, drop, overlap))) {
+    for (const front of [null, 0, 1]) {
+      for (const stretches of stretchesOf([session, drop], front)) {
         expect(stretches[0]?.from).toBe(0);
         expect(stretches.at(-1)?.to).toBe(19);
         stretches.slice(1).forEach((stretch, index) => expect(stretch.from).toBeLessThanOrEqual(stretches[index]?.to ?? -1));
@@ -59,12 +58,48 @@ describe('the rule for the overlap of the two lines of the Pulse rail part', () 
   it('counts a distance of more than the near limit as apart', () => {
     const near = lineOf({ 5: nearPx }, 12);
     const beyond = lineOf({ 5: nearPx + 0.5 }, 12);
-    expect(stretchesOf(apart(12), near, 'session').all).toHaveLength(3);
-    expect(stretchesOf(apart(12), beyond, 'session').all).toEqual([{ from: 0, to: 11, glow: true }]);
+    expect(stretchesOf([apart(12), near], 0)[1]).toHaveLength(3);
+    expect(stretchesOf([apart(12), beyond], 0)[1]).toEqual([{ from: 0, to: 11, glow: true }]);
   });
 
   it('draws the second line with no glow when the lines lie on top of each other, as when both are idle', () => {
-    expect(stretchesOf(apart(10), apart(10), 'session')).toEqual({ session: [{ from: 0, to: 9, glow: true }], all: [{ from: 0, to: 9, glow: false }] });
+    expect(stretchesOf([apart(10), apart(10)], 0)).toEqual([[{ from: 0, to: 9, glow: true }], [{ from: 0, to: 9, glow: false }]]);
+  });
+
+  it('with a line for each PC, compares each line with each other line, and draws the Session or the PCs on top, this PC above the other PCs', () => {
+    const whole = [{ from: 0, to: 19, glow: true }];
+    const tower = Array.from({ length: 20 }, (_, index) => (index < 8 ? 100 : 60));
+    const parting = [
+      { from: 0, to: 8 + padSamples, glow: false },
+      { from: 8 + padSamples, to: 19, glow: true },
+    ];
+    expect(stretchesOf([session, lineOf({}, 20), tower], 0)).toEqual([whole, parting, parting]);
+    expect(stretchesOf([session], null)).toEqual([whole]);
+    expect(orderOf(4, frontOf('session', true))).toEqual([3, 2, 1, 0]);
+    expect(orderOf(4, frontOf('all', true))).toEqual([0, 3, 2, 1]);
+    expect(orderOf(4, frontOf('both', true))).toEqual([3, 2, 1, 0]);
+    expect(orderOf(3, frontOf('all', false))).toEqual([2, 1, 0]);
+  });
+});
+
+describe('the Pulse of another PC, whose clock differs and whose updates come one time a second', () => {
+  it('is drawn on the time of this window, and never runs out of samples between two updates', () => {
+    const theirs = -3_600_000;
+    const events: PulseEvent[] = [{ kind: 'message', at: theirs }];
+    for (let at = 0; at < 20_000; at += 50) events.push({ kind: 'chars', at: theirs + at, chars: at < 10_000 ? 8 : 40 });
+    const state = events.reduce(nextPulse, startPulse(theirs));
+    const clocks = createClocks();
+    for (let sent = 11_100; sent < 18_000; sent += 1010) {
+      const series = seriesOf(state, theirs + sent);
+      const { gap, late } = clocks('laptop', series.end, sent + 30);
+      const line = { ...onClock(series, { gap, late: late + peerLateMs }), color: '--acc' };
+      if (sent < 13_000) continue;
+      const next = timeOf([line], sent + 1040);
+      expect(next).toBe(sent + 1040 - lagMs - peerLateMs - late);
+      expect(next).toBeLessThan(line.series?.end ?? 0);
+      expect(valueAt(line.series, 9500).rate).toBe(40);
+      expect(valueAt(line.series, 11_500).rate).toBe(200);
+    }
   });
 });
 
@@ -114,7 +149,7 @@ describe('the Pulse line of a Session that runs a tool call and writes nothing',
     const { canvas, calls } = fakeCanvas(300, 30);
     const events: PulseEvent[] = [{ kind: 'tool', at: 1000, name: 'Bash' }];
     const series = seriesOf(events.reduce(nextPulse, startPulse(0)), 20_000);
-    const moving = drawn(() => drawPulse(canvas, series, '--acc', 19_500));
+    const moving = drawn(() => drawPulse(canvas, [{ series, color: '--acc', late: 0 }], 19_500));
     expect(series.spans).toEqual([{ from: 1000, to: null, label: 'Bash' }]);
     expect(moving).toBe(false);
     expect(new Set(calls.filter((call) => call.name === 'lineTo' || call.name === 'moveTo').map((call) => call.args[1]))).toEqual(new Set([28]));
@@ -134,7 +169,8 @@ describe('the dot at the right end of the Pulse line', () => {
       for (const time of [19_100, 19_350, 19_600, 19_850]) {
         for (const chart of [false, true]) {
           const { canvas, calls } = fakeCanvas(300, chart ? 200 : 30);
-          drawn(() => (chart ? drawChart(canvas, [{ series, color: '--acc' }], 'both', time) : drawPulse(canvas, series, '--acc', time)));
+          const lines = [{ series, color: '--acc', late: 0 }];
+          drawn(() => (chart ? drawChart(canvas, lines, null, time) : drawPulse(canvas, lines, time)));
           const dot = calls.findIndex((call) => call.name === 'arc');
           const end = calls.slice(0, dot).findLast((call) => call.name === 'lineTo');
           expect(end?.args[0]).toBeCloseTo(calls[dot]?.args[0] ?? Number.NaN, 6);
@@ -151,7 +187,7 @@ describe('the scale of a Pulse Module', () => {
     for (let at = 0; at < 20_000; at += 50) events.push({ kind: 'chars', at, chars: 74 });
     const series = seriesOf(events.reduce(nextPulse, startPulse(0)), 20_000);
     const { canvas, calls } = fakeCanvas(300, 30);
-    drawn(() => drawPulse(canvas, series, '--acc', 19_500));
+    drawn(() => drawPulse(canvas, [{ series, color: '--acc', late: 0 }], 19_500));
     expect(calls.filter((call) => call.name === 'fillText').map((call) => call.args[0])).toEqual(['400 tok/s']);
   });
 });

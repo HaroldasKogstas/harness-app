@@ -1,4 +1,4 @@
-export type MenuItem = { id: string; label: string; off?: string; checked?: boolean; items?: MenuItem[]; clickRuns?: boolean; run(event: { ctrlKey: boolean }): Promise<string | null> | null };
+export type MenuItem = { id: string; label: string; value?: string; hint?: string; off?: string; checked?: boolean; toggle?: boolean; danger?: boolean; items?: MenuItem[]; groups?: MenuItem[][]; clickRuns?: boolean; run(event: { ctrlKey: boolean }): Promise<string | null> | null };
 
 type Sub = { id: string; label: string; of: ReadonlyArray<readonly [string, string]> };
 
@@ -33,11 +33,21 @@ const copyMenu: Sub = {
   ],
 };
 
+const modesMenu: Sub = {
+  id: 'modes',
+  label: 'Modes',
+  of: [
+    ['keep-going', 'Keep going'],
+    ['keep-warm', 'Keep warm'],
+    ['admin-mode', 'Admin mode'],
+  ],
+};
+
 const slots: ReadonlyArray<ReadonlyArray<string | Sub>> = [
   ['open-new-tab', 'rename', 'pin'],
-  ['mark-read', 'mark-completed', 'stop-turn', 'keep-going', 'admin-mode', 'keep-warm'],
+  ['mark-read', 'mark-completed', 'stop-turn', modesMenu],
   [forkMenu, openMenu, copyMenu, 'export', 'run-start', 'info'],
-  ['unimportant', 'archive', 'move-to-project'],
+  ['mute', 'unimportant', 'archive', 'move-to-project'],
   ['delete'],
 ];
 
@@ -60,4 +70,13 @@ export function menuGroups(core: readonly MenuItem[], extension: readonly MenuIt
   const placed = slots.map((group) => group.flatMap(place));
   const rest = extension.filter((item) => !slotIds.has(slotOf(item)));
   return [...placed.slice(0, -1), rest, ...placed.slice(-1)].filter((group) => group.length > 0);
+}
+
+const tabFirst: ReadonlyArray<ReadonlySet<string>> = [new Set(['rename', 'pin', 'mark-read', 'mark-completed', 'stop-turn', 'mute']), new Set(['fork-menu', 'open-in', 'copy-menu'])];
+
+export function tabMenuGroups(groups: readonly MenuItem[][]): MenuItem[][] {
+  const first = tabFirst.map((ids) => groups.flat().filter((item) => ids.has(item.id)));
+  const more = groups.map((group) => group.filter((item) => item.id !== 'open-new-tab' && !tabFirst.some((ids) => ids.has(item.id)))).filter((group) => group.length > 0);
+  const menu = more.length === 0 ? [] : [{ id: 'session-more', label: 'More', groups: more, run: () => null }];
+  return [...first.slice(0, -1), [...(first.at(-1) ?? []), ...menu]].filter((group) => group.length > 0);
 }
