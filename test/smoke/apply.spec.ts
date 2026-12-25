@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { chromium, expect, test, type Browser } from '@playwright/test';
 import { buildFolder, readCurrent, writeCurrent } from '@harness/protocol/builds';
 import { loadConfig } from '@harness/protocol/config';
 import { applyBuild } from '../../tools/apply.ts';
 import { restart } from '../../tools/restart.ts';
-import { createTestInstance, repo, type TestInstance } from '../helpers/instance.ts';
+import { createTestInstance, freePort, repo, type TestInstance } from '../helpers/instance.ts';
 import { launchWindow } from '../helpers/window.ts';
 
 type RunRecord = { dir: string; line: Record<string, unknown>; ms?: number };
@@ -76,6 +76,65 @@ test('apply: a UI build reloads the window and keeps the Draft, an engine server
     await expect(page.getByTestId('reply')).toHaveText('mpor');
   } finally {
     await harness.close();
+    instance.dispose();
+  }
+});
+
+test('apply: a window shell build waits until you do not type, and the new window has the half answer of a card, the filter text, and the caret of the old one', async () => {
+  const instance = await createTestInstance();
+  const records = fs
+    .readFileSync(path.join(repo, 'test', 'fixtures', 'runs', 'hello.jsonl'), 'utf8')
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => JSON.parse(line) as RunRecord);
+  const at = records.findIndex((record) => record.dir === 'out' && record.line.type === 'stream_event');
+  const questions = ['Which file?', 'Which check?'].map((question) => ({ question, header: 'Pick', options: ['One', 'Two'].map((label) => ({ label, description: 'A made-up choice' })), multiSelect: false }));
+  const ask: RunRecord[] = [
+    { dir: 'out', line: { type: 'control_request', request_id: 'q-1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions }, tool_use_id: 'toolu_q' } } },
+    { dir: 'in', line: { type: 'control_response' } },
+  ];
+  fs.writeFileSync(path.join(instance.claudeDir, 'fake-engine-run.jsonl'), [...records.slice(0, at), ...ask, ...records.slice(at)].map((record) => JSON.stringify(record)).join('\n') + '\n');
+  instance.build();
+  const config = loadConfig({ ...process.env, ...instance.env });
+  const { page } = await launchWindow(instance, { HARNESS_ENGINE: env.HARNESS_ENGINE });
+  let next: Browser | undefined;
+  try {
+    const origin = `http://127.0.0.1:${instance.port}/`;
+    await page.waitForURL(origin);
+    const box = page.getByRole('textbox', { name: 'Prompt' });
+    await box.fill('Ask me.');
+    await box.press('Enter');
+    await expect(page.getByTestId('step-count')).toHaveText('1 of 2');
+    await box.press('2');
+    await expect(page.getByTestId('step-count')).toHaveText('2 of 2');
+
+    const windowStarts = (): number => fs.readdirSync(config.logsDir).filter((name) => name.startsWith('window-')).flatMap((name) => fs.readFileSync(path.join(config.logsDir, name), 'utf8').split('\n')).filter((line) => line.includes('"event":"started"')).length;
+    const port = await freePort();
+    const build = copyBuild(instance, (dir) => {
+      const file = path.join(dir, 'window', 'main.js');
+      fs.writeFileSync(file, `import { app as madeUp } from 'electron';\nmadeUp.commandLine.appendSwitch('remote-debugging-port', '${port}');\n${fs.readFileSync(file, 'utf8')}`);
+    });
+    const applied = applyBuild(config, build);
+    const filter = page.getByRole('textbox', { name: 'Filter Sessions' });
+    await filter.click();
+    for (const letter of 'ask me for a moment') {
+      await page.keyboard.type(letter);
+      await page.waitForTimeout(300);
+    }
+    expect(windowStarts()).toBe(1);
+    expect(await applied).toMatchObject({ ok: true, build, parts: ['window'] });
+    expect(windowStarts()).toBe(2);
+
+    next = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+    const shown = next.contexts().flatMap((context) => context.pages()).find((item) => item.url() === origin);
+    if (shown === undefined) throw new Error('The new window shows no page of the Harness.');
+    await expect(shown.getByTestId('step-count')).toHaveText('2 of 2');
+    const again = shown.getByRole('textbox', { name: 'Filter Sessions' });
+    await expect(again).toHaveValue('ask me for a moment');
+    await expect(again).toBeFocused();
+  } finally {
+    await next?.close();
+    await instance.quit();
     instance.dispose();
   }
 });

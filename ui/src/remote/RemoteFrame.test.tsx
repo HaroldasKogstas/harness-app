@@ -6,6 +6,7 @@ import { frameBar } from '../compact/frameBar.ts';
 import { createPhoneScreen, PhoneScreenPart } from '../compact/screen.tsx';
 import { Covered } from '../shown.tsx';
 import { FramePlace, frameRailEvent, KeptFrame, useFrameNote } from './framePlace.tsx';
+import { frameHeld, frameInput } from './newPage.ts';
 import { RemoteFrame } from './RemoteFrame.tsx';
 import type { HostView } from './useHostView.ts';
 
@@ -39,6 +40,24 @@ test('a frame that finishes loading leaves the keyboard in a field that you type
   rerender(page(false));
   rerender(page(true));
   expect(document.activeElement).toBe(frame);
+});
+
+test('what you do in a frame reaches the window as its own input while the frame shows, and an open menu there as a hold', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe = nothing; disconnect = nothing; });
+  const { rerender } = render(<>{page(true)}<FramePlace frame="f1" /></>);
+  await act(async () => {});
+  const frame = screen.getByTestId('remote-frame') as HTMLIFrameElement;
+  const heard: string[] = [];
+  const hear = (event: Event): void => void heard.push(event.type);
+  for (const kind of [frameInput, frameHeld]) window.addEventListener(kind, hear);
+  onTestFinished(() => [frameInput, frameHeld].forEach((kind) => window.removeEventListener(kind, hear)));
+  const say = (held: boolean): void => act(() => void window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, origin, data: { type: 'harness-remote-active', held } })));
+  say(false);
+  say(true);
+  expect(heard).toEqual([frameInput, frameHeld]);
+  rerender(<>{page(false)}</>);
+  say(true);
+  expect(heard).toHaveLength(2);
 });
 
 test('on the phone, the Prompt that you sent to a new Session of the other PC shows until the chat of that PC is there', async () => {

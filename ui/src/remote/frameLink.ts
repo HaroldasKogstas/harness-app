@@ -7,6 +7,7 @@ import { copied, remote, tellNetwork } from '../bridge.ts';
 import { hostBar, hostTakesBack, outerBar, type BarPart } from '../compact/frameBar.ts';
 import { touchFirst } from '../compact/mode.ts';
 import { holdKeys, takeHeld } from '../typeAhead.ts';
+import { inputKinds, loadHeld } from './newPage.ts';
 
 type TypedMessage = Extract<HostMessage, { type: 'harness-host-typed' }>;
 
@@ -54,6 +55,8 @@ const pressMs = 500;
 
 const answerMs = 250;
 
+const activeMs = 1000;
+
 export const focusHeld = (): boolean => held || (framed && !asked && !document.hasFocus());
 
 function keepOutOfHost(send: (letters: string) => void): void {
@@ -73,6 +76,23 @@ function keepOutOfHost(send: (letters: string) => void): void {
     const letters = takeHeld();
     if (letters !== '') send(letters);
   });
+}
+
+function tellActive(send: (held: boolean) => void): void {
+  let told = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const look = (): void => {
+    if (loadHeld()) return send(true);
+    clearInterval(timer);
+    timer = undefined;
+  };
+  const note = (): void => {
+    timer ??= setInterval(look, activeMs);
+    if (Date.now() - told < activeMs) return;
+    told = Date.now();
+    send(false);
+  };
+  for (const kind of inputKinds) window.addEventListener(kind, note, { capture: true, passive: true });
 }
 
 function startFrameLink(target: RemoteTarget): FrameLink | null {
@@ -125,6 +145,7 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
   };
   const goBack = (): void => void form?.flush().then(() => send({ type: 'harness-remote-back' }));
   keepOutOfHost((text) => send({ type: 'harness-remote-letters', text }));
+  tellActive((held) => send({ type: 'harness-remote-active', held }));
   window.addEventListener('message', (event: MessageEvent<unknown>) => {
     if (event.source !== window.parent || (origin !== null && event.origin !== origin)) return;
     const parsed = HostMessage.safeParse(event.data);

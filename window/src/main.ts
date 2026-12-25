@@ -25,6 +25,7 @@ import { createSoundPlayer } from './sound-player.ts';
 import { connectOrStart, processRuns, startOutsideTree } from './host-start.ts';
 import { canGrab, lookOf, readWindowFile, readWindowState, recenterWindow, relaunchArgs, restoreWindow, saveLater, startsHidden, updateWindowFile, type WindowLook } from './placement.ts';
 import { crashLimit, crashLoop } from '@harness/protocol/crash-loop';
+import { createLeaving } from './leaving.ts';
 import { rescuePage, type RescuePart } from './rescue.ts';
 import { bubblePixels, pulseTimer, trayIconPixels, whenChanged, type Dot, type IconLook } from './tray-icon.ts';
 import { frameCount } from '@harness/protocol/taskbar-icon';
@@ -115,6 +116,7 @@ const uiShellMs = 20_000;
 const uiLoadMs = 30_000;
 const uiRetryMs = 1000;
 const newPageLimitMs = 20_000;
+const keepPageMs = 500;
 const abortedLoad = -3;
 const endSessionMessage = 0x0016;
 let hostSocket: net.Socket | null = null;
@@ -124,7 +126,8 @@ let onHostMessage = (_message: PipeMessage): void => {};
 let lastUpdate: UpdateState = noUpdate;
 let onHostGone = (): void => {};
 const sessionEnd = createSessionEnd();
-let beforeLeave = (): void => {};
+let leaves = false;
+let beforeLeave = (_hurry: Promise<unknown> | null): Promise<void> => Promise.resolve();
 
 const toHost = (message: PipeMessage): void => void hostSocket?.write(hostLine(message));
 
@@ -192,17 +195,20 @@ async function serverPort(config: HarnessConfig, log: Log): Promise<number> {
       }
       if (message.__host === 'restart-window' || message.__host === 'replace-window') {
         log(message.__host);
-        quitting = true;
-        beforeLeave();
-        if (message.__host === 'restart-window') app.relaunch({ args: relaunchArgs(process.argv) });
-        app.exit(0);
+        const again = message.__host === 'restart-window';
+        leaves = true;
+        void beforeLeave(again ? null : new Promise((resolve) => socket.once('close', resolve))).finally(() => {
+          quitting = true;
+          if (again) app.relaunch({ args: relaunchArgs(process.argv) });
+          app.exit(0);
+        });
         return;
       }
       onHostMessage(message);
     }),
   );
   socket.on('close', () => {
-    if (!quitting && hostSocket === socket) onHostGone();
+    if (!quitting && !leaves && hostSocket === socket) onHostGone();
   });
   hostSocket = socket;
   return serverReady(socket);
@@ -412,7 +418,8 @@ async function main(): Promise<void> {
   const looks = startFile.restart ?? {};
   const startLook = looks[mainWindow] ?? (startsHidden(process.argv, startFile) || startPreset !== null ? 'hidden' : 'front');
   const hidden = startLook === 'hidden';
-  if (startFile.restartHidden !== undefined || startFile.restart !== undefined) updateWindowFile(stateFile, { restartHidden: undefined, restart: undefined });
+  const pages = new Map(Object.entries(startFile.pages ?? {}));
+  if (startFile.restartHidden !== undefined || startFile.restart !== undefined || startFile.pages !== undefined) updateWindowFile(stateFile, { restartHidden: undefined, restart: undefined, pages: undefined });
   const saved = readWindowState(stateFile);
   const restored = restoreWindow(screen.getAllDisplays().map((display) => display.workArea), saved) ?? (saved === null ? null : recenterWindow(screen.getPrimaryDisplay().workArea, saved));
   const place = devWindows ? devPlace(screen.getAllDisplays(), screen.getPrimaryDisplay().id, restored) : restored;
@@ -434,6 +441,13 @@ async function main(): Promise<void> {
   const extras = new Map<string, { window: BrowserWindow; info: WindowInfo; shown: boolean; save(): void }>();
   const allWindows = (): BrowserWindow[] => [window, ...[...extras.values()].map((extra) => extra.window)].filter((item) => !item.isDestroyed());
   const ownerOf = (contents: Electron.WebContents): BrowserWindow => BrowserWindow.fromWebContents(contents) ?? window;
+  const leaving = createLeaving({ quietMs: newPageLimitMs, keepMs: keepPageMs });
+  ipcMain.on('page-kept', (event, values: unknown) => leaving.kept(event.sender.id, values));
+  ipcMain.on('page-values', (event) => {
+    const id = [...extras].find(([, extra]) => extra.window.webContents === event.sender)?.[0] ?? mainWindow;
+    event.returnValue = pages.get(id) ?? {};
+    pages.delete(id);
+  });
   const focusedWindow = (): BrowserWindow => BrowserWindow.getFocusedWindow() ?? window;
   ipcMain.on('zoom-factor', (event) => {
     event.returnValue = zoom;
@@ -657,11 +671,13 @@ async function main(): Promise<void> {
   window.on('resize', bounds.soon);
   window.on('maximize', bounds.soon);
   window.on('unmaximize', bounds.soon);
-  beforeLeave = () => {
+  beforeLeave = async (hurry) => {
+    const open = (): Array<[string, BrowserWindow]> => [[mainWindow, window] as [string, BrowserWindow], ...[...extras].map(([id, extra]): [string, BrowserWindow] => [id, extra.window])].filter(([, win]) => !win.isDestroyed());
+    const kept = uiReady ? await Promise.all(open().map(async ([id, win]) => [id, await leaving.ask({ id: win.webContents.id, send: (...args) => void (win.isDestroyed() || win.webContents.send(...args)) }, hurry)] as const)) : [];
     bounds.now();
     for (const extra of extras.values()) extra.save();
-    const restart = Object.fromEntries([[mainWindow, window] as const, ...[...extras].map(([id, extra]) => [id, extra.window] as const)].flatMap(([id, win]) => (win.isDestroyed() ? [] : [[id, lookOf(win)]])));
-    updateWindowFile(stateFile, { restart, ...(restart[mainWindow] === 'hidden' ? { restartHidden: true } : {}) });
+    const restart = Object.fromEntries(open().map(([id, win]) => [id, lookOf(win)]));
+    updateWindowFile(stateFile, { restart, pages: Object.fromEntries(kept), ...(restart[mainWindow] === 'hidden' ? { restartHidden: true } : {}) });
   };
   if (hidden) log('hidden-start');
   else if (startLook === 'minimized') showMinimized(window);

@@ -4,6 +4,17 @@ import type { AutostartState, Bridge } from '@harness/protocol';
 
 webFrame.setZoomFactor(ipcRenderer.sendSync('zoom-factor') as number);
 
+if (location.protocol === 'http:') for (const [key, value] of Object.entries(ipcRenderer.sendSync('page-values') as Record<string, string>)) sessionStorage.setItem(key, value);
+
+let leaves = false;
+
+const keepPage = (): void => {
+  window.dispatchEvent(new Event('pagehide'));
+  ipcRenderer.send('page-kept', Object.fromEntries(Object.entries(sessionStorage)));
+};
+
+ipcRenderer.on('keep-page', keepPage);
+
 const bridge: Bridge = {
   setZoom(factor) {
     webFrame.setZoomFactor(factor);
@@ -79,9 +90,16 @@ const bridge: Bridge = {
     return () => void ipcRenderer.off('close-window', handler);
   },
   onNewPage(listener) {
-    const handler = (): void => listener();
+    const handler = (_event: unknown, leave?: boolean): void => {
+      leaves = leave === true;
+      listener();
+    };
     ipcRenderer.on('new-page', handler);
     return () => void ipcRenderer.off('new-page', handler);
+  },
+  leaves() {
+    if (leaves) keepPage();
+    return leaves;
   },
   onOpenPreset(listener) {
     const handler = (_event: unknown, preset: string): void => listener(preset);

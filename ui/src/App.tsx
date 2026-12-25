@@ -34,7 +34,7 @@ import { useInSight } from './shown.tsx';
 import { ownView } from './remote/ownView.ts';
 import { useHostView } from './remote/useHostView.ts';
 import { pickLocalFiles, type PickFrom } from './remote/pick.ts';
-import { hasNewPage, loadWhenQuiet } from './remote/newPage.ts';
+import { hasNewPage, inputKinds, loadWhenQuiet } from './remote/newPage.ts';
 import { asksClock, hearsClock } from './remote/pageClock.ts';
 import { createLine, lookAtPc, type LineView } from './remote/line.ts';
 import { createOutbox, draftSession, goesAgain, KeptPrompt } from './remote/outbox.ts';
@@ -224,8 +224,6 @@ const mayKeep = (owner: string): boolean => !hiddenOwners.now.has(owner);
 const keeps = remote?.view === 'window';
 
 const outbox = remote === null ? null : createOutbox(promptId(), Date.now, keeps ? shelfOf(`harness-kept-prompts:${windowId}`, KeptPrompt, ({ message, sessionId }) => mayKeep(sessionId ?? `tab:${message.tab}`)) : undefined);
-
-const inputKinds = ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const;
 
 const dragOutWaitMs = 350;
 const commandAnswerMs = 5000;
@@ -1114,7 +1112,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           setTimeout(() => {
             phoneApp()?.still?.();
             keepCaret();
-            location.reload();
+            if (bridge()?.leaves?.() !== true) location.reload();
           }, newPageMs);
         },
       );
@@ -3098,7 +3096,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   useKeptFocus(homeNow);
   useEffect(() => giveCaretBack(), []);
   useEffect(() => {
-    const keeps = [keepCards, keepSideChats, () => storageOf('sessionStorage')?.setItem(filterKey, filterNow.current)];
+    const keeps = [keepCards, keepSideChats, () => storageOf('sessionStorage')?.setItem(filterKey, filterNow.current), ...(bridge()?.leaves === undefined ? [] : [keepCaret])];
     for (const keep of keeps) window.addEventListener('pagehide', keep);
     return () => {
       for (const keep of keeps) window.removeEventListener('pagehide', keep);

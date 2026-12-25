@@ -56,7 +56,11 @@ const WindowLook = z.enum(['front', 'behind', 'minimized', 'hidden']);
 
 export type WindowLook = z.infer<typeof WindowLook>;
 
-const WindowFile = WindowState.partial().extend({ autostartSet: z.boolean().optional(), closeNoticeShown: z.boolean().optional(), restartHidden: z.boolean().optional(), restart: z.record(z.string(), WindowLook).optional() });
+export const PageValues = z.record(z.string(), z.string());
+
+export type PageValues = z.infer<typeof PageValues>;
+
+const WindowFile = WindowState.partial().extend({ autostartSet: z.boolean().optional(), closeNoticeShown: z.boolean().optional(), restartHidden: z.boolean().optional(), restart: z.record(z.string(), WindowLook).optional(), pages: z.record(z.string(), PageValues).optional().catch(undefined) });
 
 export type WindowFile = z.infer<typeof WindowFile>;
 

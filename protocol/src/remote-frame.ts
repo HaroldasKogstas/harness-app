@@ -64,6 +64,7 @@ export const FrameMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-remote-typed'), session: PeerSessionId }),
   z.object({ type: z.literal('harness-remote-letters'), text: z.string().min(1).max(1000) }),
   z.object({ type: z.literal('harness-remote-pressed') }),
+  z.object({ type: z.literal('harness-remote-active'), held: z.boolean() }),
   z.object({ type: z.literal('harness-remote-draft'), at: z.number().int(), draft: FrameDraft, left: z.array(LeftFile).max(1000) }),
   z.object({ type: z.literal('harness-remote-file'), key: FileKey, name: z.string().min(1).max(300), mime: z.string().max(200), data: FileData }),
   z.object({ type: z.literal('harness-remote-back') }),

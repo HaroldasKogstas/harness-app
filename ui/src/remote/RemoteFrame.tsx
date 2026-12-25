@@ -7,6 +7,7 @@ import { closeAllPopups } from '../popups.ts';
 import { editable, giveKeys } from '../typeAhead.ts';
 import { Wait, waitDelayMs } from '../Wait.tsx';
 import { frameAheadEvent, frameRailEvent, frameRailPartEvent, setFrameClear, setFrameNote, usePlaced } from './framePlace.tsx';
+import { frameHeld, frameInput } from './newPage.ts';
 import type { SlotKind } from './slots.ts';
 import { frameBar, frameDepth, hostBar, onPopFrame, pressBar, type FrameBar } from '../compact/frameBar.ts';
 import { usePhone } from '../compact/mode.ts';
@@ -304,6 +305,8 @@ export function RemoteFrame({
       else if (message.type === 'harness-remote-pressed') {
         closeAllPopups();
         handlers.current.onPressed();
+      } else if (message.type === 'harness-remote-active') {
+        if (handlers.current.visible) window.dispatchEvent(new Event(message.held ? frameHeld : frameInput));
       } else if (message.type === 'harness-remote-paths') {
         const { current } = mover;
         const asked = current.out || !current.active || document.activeElement !== frame.current ? undefined : current.move?.(message.text);

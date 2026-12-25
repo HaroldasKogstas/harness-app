@@ -11,6 +11,7 @@ import type { TabsState } from '@harness/protocol/tabs';
 import { draftText, type Draft } from '@harness/protocol/draft';
 import { App } from './App.tsx';
 import { hostBar } from './compact/frameBar.ts';
+import { frameHeld, frameInput } from './remote/newPage.ts';
 import { listOnPhone } from './compact/nav.ts';
 import type { UiExtensionEntry } from './extensions.tsx';
 
@@ -2360,6 +2361,17 @@ test('a new UI reports no input until the user gives one, so a reload does not c
   expect(views().at(-1)).toMatchObject({ input: 0 });
   fireEvent.keyDown(document.body, { key: 'Shift', code: 'ShiftLeft' });
   expect(views().at(-1)?.input).toBeGreaterThan(0);
+});
+
+test('typing in a Tab of another PC counts as input of this window, so a Full restart of this PC waits for it too', () => {
+  const engine = startApp([]);
+  act(() => (engine as unknown as { onopen?: () => void }).onopen?.());
+  const input = () => engine.sent.findLast((message) => message.type === 'window-view')?.input;
+  expect(input()).toBe(0);
+  fireEvent(window, new Event(frameHeld));
+  expect(input()).toBe(0);
+  fireEvent(window, new Event(frameInput));
+  expect(input()).toBeGreaterThan(0);
 });
 
 test('a page in the background, or behind the Session list of the phone, looks at no Session, so a Turn that ends there leaves its Session Unread', () => {

@@ -22,7 +22,15 @@ const lookMs = 500;
 
 const longestMs = 600_000;
 
-const touches = ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const;
+export const frameInput = 'harness-frame-input';
+
+export const frameHeld = 'harness-frame-held';
+
+export const inputKinds = ['keydown', 'pointerdown', 'pointermove', 'wheel', frameInput] as const;
+
+const touches = [...inputKinds, frameHeld] as const;
+
+export const loadHeld = (): boolean => popupCount() > 0 || document.querySelector('[data-holds-load]') !== null || document.documentElement.hasAttribute('data-keyboard') || document.getSelection()?.isCollapsed === false;
 
 let waits = false;
 
@@ -38,7 +46,7 @@ export function loadWhenQuiet(busy: () => boolean, load: () => void): void {
   const timer = setInterval(() => look(), lookMs);
   function look(): void {
     const now = Date.now();
-    if (popupCount() > 0 || document.querySelector('[data-holds-load]') !== null || document.documentElement.hasAttribute('data-keyboard') || document.getSelection()?.isCollapsed === false) touch();
+    if (loadHeld()) touch();
     const quiet = document.visibilityState === 'hidden' || now - touched >= quietMs;
     if (now - began < longestMs && (busy() || !quiet)) return;
     clearInterval(timer);

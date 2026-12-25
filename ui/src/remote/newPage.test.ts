@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { loadWhenQuiet } from './newPage.ts';
+import { frameHeld, frameInput, loadWhenQuiet } from './newPage.ts';
 
 let visible = true;
 
@@ -42,6 +42,18 @@ test('a page that shows loads the new build only after 3 s with no touch and wit
   vi.advanceTimersByTime(700);
   expect(load).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(60_000);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('a page waits while you type in a Tab of another PC, and while a menu is open there', () => {
+  const load = start();
+  for (let second = 0; second < 10; second++) {
+    vi.advanceTimersByTime(1_000);
+    window.dispatchEvent(new Event(second < 5 ? frameInput : frameHeld));
+  }
+  vi.advanceTimersByTime(2_900);
+  expect(load).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(700);
   expect(load).toHaveBeenCalledTimes(1);
 });
 

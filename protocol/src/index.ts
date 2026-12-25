@@ -404,6 +404,7 @@ export type Bridge = {
   frontWindow?(window: string): void;
   onCloseWindow?(listener: (window: string | null) => void): () => void;
   onNewPage?(listener: () => void): () => void;
+  leaves?(): boolean;
   onOpenPreset?(listener: (preset: string) => void): () => void;
   onNewWindow?(listener: () => void): () => void;
   pointer?(): Promise<{ x: number; y: number; inside: boolean }>;
