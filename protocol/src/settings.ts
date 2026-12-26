@@ -213,6 +213,7 @@ export const Settings = z.object({
   filterMode: FilterMode.default('both'),
   filterActive: z.boolean().default(false),
   filterUnread: z.boolean().default(false),
+  filterTabs: z.boolean().default(false),
   sessionDevices: z.enum(['all', 'this']).default('all'),
   newSessionDevicesOff: z.array(z.string().min(1).max(100)).max(100).default([]),
   listSorts: z.record(z.string(), ListSort).default({}),

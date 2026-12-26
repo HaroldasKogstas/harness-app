@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { colorEntry, colorsVersion, cssColor, defineUi, drawSoon, onColors, onFrame, seriesOf, shownNetworks, type ClockGap, type MenuEntry, type ModuleProps, type Pc, type PcChoice, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample, type SystemState } from '@harness/extension-api';
+import { colorEntry, colorsVersion, cssColor, defineUi, drawSoon, onColors, onFrame, seriesOf, shownNetworks, type ClockGap, type MenuEntry, type ModuleProps, type Pc, type PcBase, type PcChoice, type PcPick, type SystemDisk, type SystemGpu, type SystemHistory, type SystemNetwork, type SystemSample, type SystemState } from '@harness/extension-api';
 import { coreBar, coreCell, evenColumns, drawCores, drawGraph, drawGrid, drawScale, lagOf, type Graph, type GraphLine, type Scale, type Track } from './draw.ts';
 import { formatBytes, formatCount, formatDuration, formatGiB, formatPercent, formatRate, formatRates, formatSpeed, niceTop, shortRate, shortRates, spaceTone } from './format.ts';
 import { createIntake } from './intake.ts';
@@ -9,6 +9,8 @@ import { defaultRange, parts, ranges, shared, type Part, type View } from './sha
 type Place = 'bottom' | 'rail';
 
 const defaultColors: Record<Part, string> = { cpu: '--chart-1', memory: '--model-5', gpu: '--green', network: '--model-4', disk: '--lime' };
+const bases: Record<Place, PcBase> = { bottom: 'session', rail: 'all' };
+const partWords: Partial<Record<Part, string>> = { gpu: 'GPU', network: 'Adapter', disk: 'Disk' };
 const colorSettings = { cpu: 'cpuColor', memory: 'memoryColor', gpu: 'gpuColor', network: 'networkColor', disk: 'diskColor' } as const satisfies Record<Part, string>;
 const sentColor = '--model-7';
 const modifiedColor = '--acc2';
@@ -143,7 +145,7 @@ function Plot({ graph, scale, label, className, steps, labels = true }: { graph:
   return (
     <span className={`relative block ${className}`}>
       <StillCanvas scale={scale} draw={drawGrid} id="system-grid" />
-      <GraphCanvas graph={graph} label={label} steps={steps} className="absolute inset-0 h-full w-full" />
+      <GraphCanvas key={graph.lines.length === 0 ? 'empty' : 'lines'} graph={graph} label={label} steps={steps} className="absolute inset-0 h-full w-full" />
       {labels && <StillCanvas scale={scale} draw={drawScale} id="system-scale" />}
     </span>
   );
@@ -265,8 +267,9 @@ export default defineUi(shared, (api) => {
     return feedOf(homeId, api.useData('state', visible && on ? 'live' : null), Date.now());
   }
 
-  function useFeeds(part: Part): PcFeed[] {
-    const pick = api.usePcPick(useView('rail', part).pcs);
+  const usePicked = (place: Place, part: Part): PcPick => api.usePcPick(useView(place, part).pcs, bases[place]);
+
+  function useFeeds(pick: PcPick): PcFeed[] {
     const home = useHome(pick.here);
     const answers = api.usePeerData('state', pick.peers, 'live');
     return pick.pcs.map((pc): PcFeed => {
@@ -354,6 +357,8 @@ export default defineUi(shared, (api) => {
 
   const setColor = (part: Part, value: string): void => api.setSetting(colorSettings[part], value);
 
+  const tiles = new Map<Part, { here: boolean; several: boolean }>();
+
   function viewEntries(place: Place, part: Part): MenuEntry[] {
     const view = viewOf(place, part);
     const on = graphOn(view);
@@ -376,20 +381,21 @@ export default defineUi(shared, (api) => {
       ] as const;
       entries.push({ id: 'cores', label: `Cores: ${choices.find((choice) => choice.id === cores)?.title.replace(' (default)', '') ?? ''}`, items: choices.map((choice) => ({ id: `cores-${choice.id}`, label: choice.title, checked: choice.id === cores, run: () => setView(place, part, { cores: choice.id === 'bars' ? undefined : choice.id }) })) });
     }
-    const devices = place === 'bottom' ? devicesOf(part) : [];
+    const tile = place === 'bottom' ? tiles.get(part) : undefined;
+    const devices = place === 'bottom' && tile?.here !== false ? devicesOf(part) : [];
     if (devices.length > 1) {
       const device = view.device;
       entries.push({
         id: 'device',
-        label: `Device: ${devices.find((each) => each.id === device)?.name.replace(' (default)', '') ?? devices[0]?.name.replace(' (default)', '') ?? ''}`,
+        label: `${partWords[part] ?? ''}${tile?.several === true ? ' of this PC' : ''}: ${devices.find((each) => each.id === device)?.name.replace(' (default)', '') ?? devices[0]?.name.replace(' (default)', '') ?? ''}`,
         items: devices.map((each) => ({ id: `device-${each.id ?? 'default'}`, label: each.name, checked: each.id === device || (each.id === undefined && !devices.some((other) => other.id === device)), run: () => setView(place, part, { device: each.id }) })),
       });
     }
-    entries.push(colorEntry({ id: 'color', label: 'Color', value: api.getSetting(colorSettings[part]) ?? defaultColors[part], fallback: defaultColors[part], onPick: (value) => setColor(part, value), onOther: () => api.openSettings(api.name) }));
+    entries.push({ ...colorEntry({ id: 'color', label: 'Color', value: api.getSetting(colorSettings[part]) ?? defaultColors[part], fallback: defaultColors[part], onPick: (value) => setColor(part, value), onOther: () => api.openSettings(api.name) }), ...(tile?.several === true ? { off: 'Each line has the color of its Device' } : {}) });
     return entries;
   }
 
-  type Bottom = { label: string; wide: string; value: string; short: string[]; hover: string; lines: Array<{ key: string; color: string }>; top: number | null; unit: Unit; full?: boolean };
+  type Bottom = { label: string; wide: string; value: string; short: string[]; hover: string; brief: string; lines: Array<{ key: string; color: string }>; top: number | null; unit: Unit; full?: boolean };
 
   function bottomOf(part: Part, sample: SystemSample, view: View, colors: Record<Part, string>): Bottom {
     if (part === 'cpu') {
@@ -400,6 +406,7 @@ export default defineUi(shared, (api) => {
         value: formatPercent(cpu?.use),
         short: [],
         hover: [cpu?.name ?? 'CPU', `Use ${formatPercent(cpu?.use, 0)}`, cpu?.ghz === undefined ? null : `Speed ${cpu.ghz.toFixed(2)} GHz${cpu.baseGhz === undefined ? '' : ` (base ${cpu.baseGhz.toFixed(2)} GHz)`}`, `Processes ${formatCount(cpu?.processes)} · Threads ${formatCount(cpu?.threads)} · Handles ${formatCount(cpu?.handles)}`, `Up time ${formatDuration(cpu?.uptime)}`, cpu?.temp === undefined ? null : `Temperature ${celsius(cpu.temp)}`].filter((line) => line !== null).join('\n'),
+        brief: [formatPercent(cpu?.use, 0), cpu?.ghz === undefined ? null : `${cpu.ghz.toFixed(2)} GHz`, celsius(cpu?.temp)].filter((item) => item !== null).join(' · '),
         lines: [{ key: 'cpu', color: colors.cpu }],
         top: 100,
         unit: 'percent',
@@ -414,6 +421,7 @@ export default defineUi(shared, (api) => {
         value: `${formatGiB(memory?.used).padStart(total.length, ' ')} / ${total} GB`,
         short: [`${formatGiB(memory?.used).padStart(total.length, ' ')}/${total}G`, memory === undefined ? formatPercent(undefined) : formatPercent((memory.used / memory.total) * 100)],
         hover: memory === undefined ? 'RAM' : ['RAM', `In use ${formatBytes(memory.used)} of ${formatBytes(memory.total)} (${formatPercent((memory.used / memory.total) * 100, 0)})`, `Available ${formatBytes(memory.available)}`, memory.committed === undefined ? null : `Committed ${formatBytes(memory.committed)} of ${formatBytes(memory.commitLimit)}`, memory.cached === undefined ? null : `Cached ${formatBytes(memory.cached)}`].filter((line) => line !== null).join('\n'),
+        brief: memory === undefined ? dash : `${formatGiB(memory.used)} of ${total} GB (${formatPercent((memory.used / memory.total) * 100, 0)})`,
         lines: [{ key: 'memory', color: colors.memory }],
         top: memory?.total ?? null,
         unit: 'bytes',
@@ -430,6 +438,7 @@ export default defineUi(shared, (api) => {
           gpu === undefined
             ? 'No GPU'
             : [gpu.name, `Use ${formatPercent(gpu.use, 0)}`, `Dedicated memory ${formatBytes(gpu.dedicated)} of ${formatBytes(gpu.dedicatedTotal)}`, `Shared memory ${formatBytes(gpu.shared)} of ${formatBytes(gpu.sharedTotal)}`, gpu.temp === undefined ? null : `Temperature ${celsius(gpu.temp)}`, gpu.power === undefined ? null : `Power ${gpu.power.toFixed(0)} W${gpu.powerLimit === undefined ? '' : ` of ${gpu.powerLimit.toFixed(0)} W`}`].filter((line) => line !== null).join('\n'),
+        brief: gpu === undefined ? 'no GPU' : [formatPercent(gpu.use, 0), `${formatGiB(gpu.dedicated)} of ${formatGiB(gpu.dedicatedTotal)} GB`, celsius(gpu.temp), gpu.name].filter((item) => item !== null).join(' · '),
         lines: gpu === undefined ? [] : [{ key: `gpu.${gpu.id}`, color: colors.gpu }],
         top: 100,
         unit: 'percent',
@@ -447,6 +456,7 @@ export default defineUi(shared, (api) => {
         value: formatRates('↓', received, '↑', sent),
         short: [shortRates('↓', received, '↑', sent), (sent ?? 0) > (received ?? 0) ? `↑${shortRate(sent)}` : `↓${shortRate(received)}`],
         hover: [`Network · ${summed.map((network) => network.name).join(', ')}`, `Received ${formatRate(received)} · Sent ${formatRate(sent)}`, `Since the start: ${formatBytes(summed.reduce((sum, network) => sum + (network.receivedTotal ?? 0), 0))} received, ${formatBytes(summed.reduce((sum, network) => sum + (network.sentTotal ?? 0), 0))} sent`].join('\n'),
+        brief: `↓ ${formatRate(received)} · ↑ ${formatRate(sent)}`,
         lines: [
           { key: `${prefix}.received`, color: colors.network },
           { key: `${prefix}.sent`, color: sentColor },
@@ -467,6 +477,7 @@ export default defineUi(shared, (api) => {
       value: `${formatPercent(active)}  ${formatRates('R', read, 'W', write)}`,
       short: [`${formatPercent(active)} ${shortRates('R', read, 'W', write)}`, formatPercent(active)],
       hover: [one === undefined ? 'All disks: the busiest disk, and the sum of the rates' : `${diskName(one)}${one.name === undefined ? '' : ` · ${one.name}`}`, `Active time ${formatPercent(active, 0)}`, `Read ${formatRate(read)} · Write ${formatRate(write)}`, ...(one === undefined ? (sample.disks ?? []).map((disk) => `${diskName(disk)}: ${formatPercent(disk.active, 0)}`) : []), ...full.map((volume) => `${volume.letter} is nearly full: ${formatBytes(volume.free)} free of ${formatBytes(volume.total)}`)].join('\n'),
+      brief: [formatPercent(active, 0), `R ${formatRate(read)}`, `W ${formatRate(write)}`, ...full.map((volume) => `${volume.letter} is nearly full`)].join(' · '),
       full: full.length > 0,
       lines: [{ key: one === undefined ? 'disk' : `disk.${one.id}`, color: colors.disk }],
       top: 100,
@@ -475,27 +486,41 @@ export default defineUi(shared, (api) => {
   }
 
   function BottomModule({ part, size }: { part: Part; size: ModuleProps['size'] }) {
-    const feed = useHome();
-    const { sample } = feed;
+    const pick = usePicked('bottom', part);
+    const feeds = useFeeds(pick);
     const view = useView('bottom', part);
     const low = size?.low === true;
     const on = graphOn(view) && !low;
     const range = rangeOf(view);
     const colors = useColors();
-    const shown = sample === null ? null : bottomOf(part, sample, view, colors);
-    const keys = (shown?.lines ?? []).map((line) => line.key);
-    const track = useTracks([feed], () => keys, range, on)(feed);
-    const top = shown?.top ?? niceTop(track.series === null ? 0 : highest(track.series, keys), 1000);
-    const graph = useGraph((shown?.lines ?? []).map((line) => ({ ...line, track })), range, top);
-    const unit = shown?.unit ?? 'percent';
+    const live = feeds.filter((feed) => feed.text === null);
+    const rows = live.map((feed) => ({ ...feed, shown: feed.sample === null ? null : bottomOf(part, feed.sample, feed.pc.here ? view : { ...view, device: undefined }, colors) }));
+    const several = rows.length > 1;
+    tiles.set(part, { here: pick.here, several });
+    const one = several ? undefined : rows[0];
+    const shown = one?.shown ?? null;
+    const trackOf = useTracks(live, (_sample, { id }) => rows.find((row) => row.id === id)?.shown?.lines.map((line) => line.key) ?? [], range, on);
+    const lines = rows.flatMap((row) => (row.shown?.lines ?? []).map((line): GraphLine => ({ ...line, track: trackOf(row), ...(several ? { color: row.pc.color, ...(row.shown?.top == null ? {} : { top: row.shown.top }) } : {}) })));
+    const peak = Math.max(0, ...lines.map(({ key, track }) => (track.series === null ? 0 : highest(track.series, [key]))));
+    const top = several && part !== 'network' ? 100 : (shown?.top ?? niceTop(peak, 1000));
+    const graph = useGraph(lines, range, top);
+    const unit = part === 'network' ? 'rate' : several ? 'percent' : (shown?.unit ?? 'percent');
     const scale = useMemo<Scale>(() => ({ top: scaleText(unit, top), short: scaleText(unit, top), bottom: '0', span: range * 1000, font: 8 }), [unit, top, range]);
     const tall = size?.height === 2;
     const wide = size?.width === 2;
     const label = shown === null ? titles[part] : wide || tall ? shown.wide : shown.label;
-    const title = feed.text !== null ? `${titles[part]}\n${feed.text}` : (shown?.hover ?? titles[part]);
-    const value = shown?.value ?? (feed.text === null ? <api.Wait text="Reading…" className="min-h-0 text-inherit" /> : dash);
+    const off = feeds.flatMap(({ text }) => (text === null ? [] : [text]));
+    const title = [...(several ? [titles[part], ...rows.map((row) => `${row.pc.name}: ${row.shown?.brief ?? '…'}`)] : [...(pick.marks && one !== undefined ? [one.pc.name] : []), shown?.hover ?? titles[part]]), ...off].join('\n');
+    const value = shown?.value ?? (off.length === 0 ? <api.Wait text="Reading…" className="min-h-0 text-inherit" /> : dash);
     const valueClass = `type-status-value flex-none whitespace-pre ${tall ? 'text-lg leading-[20px]' : ''}`;
-    const tone = shown?.full === true ? { color: css('--red') } : undefined;
+    const tone = shown?.full === true && !pick.marks ? { color: css('--red') } : undefined;
+    const shortOf = (item: Bottom): string => (part === 'network' ? item.short[0] : item.short.at(-1)) ?? item.value;
+    const items = (rows.length > 0 ? rows : feeds.map((feed) => ({ ...feed, shown: null }))).map((row) => ({
+      pc: row.pc,
+      forms: row.shown === null ? [row.text === null ? '…' : dash] : low ? [shortOf(row.shown)] : [row.shown.value, ...row.shown.short],
+      color: row.shown?.full === true ? css('--red') : undefined,
+    }));
+    const least = Math.ceil(titles[part].length * 6.7);
     const openPanel = (): void => api.showRail(`${api.name}.${part}-panel`);
     if (low) {
       return (
@@ -503,7 +528,7 @@ export default defineUi(shared, (api) => {
           <span className="status-name" style={tone}>
             {titles[part]}
           </span>
-          <span className={`type-status-value text-left ${part === 'network' ? 'min-w-[11ch]' : 'min-w-[4ch]'}`}>{shown === null ? '…' : ((part === 'network' ? shown.short[0] : shown.short.at(-1)) ?? shown.value).trim()}</span>
+          {pick.marks ? <api.FitPcs items={items} valueClassName="type-status-value" /> : <span className={`type-status-value text-left ${part === 'network' ? 'min-w-[11ch]' : 'min-w-[4ch]'}`}>{shown === null ? '…' : shortOf(shown).trim()}</span>}
         </button>
       );
     }
@@ -512,13 +537,15 @@ export default defineUi(shared, (api) => {
         <Icon part={part} />
         {on ? (
           <span className="flex min-w-0 flex-1 flex-col self-stretch py-1" data-hover={title} data-testid={`system-${part}`}>
-            {shown === null ? (
+            {pick.marks ? (
+              <api.FitPcs label={label} items={items} valueClassName={valueFont} labelLeast={least} />
+            ) : shown === null ? (
               <span className="flex min-w-0 items-baseline gap-2">
                 <span className="type-status-label min-w-0 flex-1 truncate">{label}</span>
                 <span className={valueLine}>{value}</span>
               </span>
             ) : (
-              <api.FitRow label={tone === undefined ? label : <span style={tone}>{label}</span>} forms={[shown.value, ...shown.short]} valueClassName={valueFont} labelLeast={Math.ceil(titles[part].length * 6.7)} />
+              <api.FitRow label={tone === undefined ? label : <span style={tone}>{label}</span>} forms={[shown.value, ...shown.short]} valueClassName={valueFont} labelLeast={least} />
             )}
             <Plot graph={graph} scale={scale} label={`${titles[part]} history`} steps={bottomSteps} labels={view.scale === true} className="mt-[3px] min-h-0 flex-1" />
           </span>
@@ -527,7 +554,7 @@ export default defineUi(shared, (api) => {
             <span className={`type-status-label ${tall ? 'line-clamp-2 break-words' : 'truncate'}`} style={tone}>
               {label}
             </span>
-            {shown === null ? <span className={`${valueClass} truncate`}>{value}</span> : <api.FitText forms={[shown.value, ...shown.short]} className={valueClass} />}
+            {pick.marks ? <api.FitPcs items={items} valueClassName={`type-status-value ${tall ? 'text-lg leading-[20px]' : ''}`} /> : shown === null ? <span className={`${valueClass} truncate`}>{value}</span> : <api.FitText forms={[shown.value, ...shown.short]} className={valueClass} />}
           </span>
         )}
       </button>
@@ -907,7 +934,7 @@ export default defineUi(shared, (api) => {
 
   function Panel({ part }: { part: Part }) {
     const view = useView('rail', part);
-    const feeds = useFeeds(part);
+    const feeds = useFeeds(usePicked('rail', part));
     const { folded, toggle } = useFolds();
     const live = feeds.filter((feed) => feed.text === null);
     const several = live.length > 1;
@@ -941,7 +968,7 @@ export default defineUi(shared, (api) => {
   }
 
   function HeaderValue({ part }: { part: Part }) {
-    const feeds = useFeeds(part).filter((feed) => feed.text === null);
+    const feeds = useFeeds(usePicked('rail', part)).filter((feed) => feed.text === null);
     const values = feeds.flatMap(({ pc, sample }) => (sample === null ? [] : [{ pc, text: sumOf(part, sample).big }]));
     if (feeds.length < 2) return values.map(({ pc, text }) => <span key={pc.deviceId} className="flex-none font-mono text-xs text-muted">{text}</span>);
     return (
@@ -971,7 +998,7 @@ export default defineUi(shared, (api) => {
       return <Panel part={part} />;
     };
 
-  const pcsOf = (part: Part): PcChoice => ({ useValue: () => useView('rail', part).pcs, onChange: (pcs) => setView('rail', part, { pcs }) });
+  const pcsOf = (place: Place, part: Part): PcChoice => ({ base: bases[place], value: () => viewOf(place, part).pcs, useValue: () => useView(place, part).pcs, onChange: (pcs) => setView(place, part, { pcs }) });
 
   const colorTitle = (part: Part): string => `${titles[part]} color`;
 
@@ -988,8 +1015,8 @@ export default defineUi(shared, (api) => {
 
   return {
     modules: [
-      ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: part, place: 'status-line' as const, everywhere: true as const, title: titles[part], component: bottom(part), menu: () => viewEntries('bottom', part) })),
-      ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: `${part}-panel`, place: 'rail' as const, title: titles[part], component: panel(part), header: header(part), pcs: pcsOf(part), menu: () => viewEntries('rail', part), ofPc: true as const })),
+      ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: part, place: 'status-line' as const, everywhere: true as const, title: titles[part], component: bottom(part), pcs: pcsOf('bottom', part), menu: () => viewEntries('bottom', part) })),
+      ...(['cpu', 'memory', 'gpu', 'network', 'disk'] as const).map((part) => ({ id: `${part}-panel`, place: 'rail' as const, title: titles[part], component: panel(part), header: header(part), pcs: pcsOf('rail', part), menu: () => viewEntries('rail', part), ofPc: true as const })),
     ],
     settings: { title: 'System monitor', group: 'panels', names: parts.map(colorTitle), component: SystemSettings },
   };

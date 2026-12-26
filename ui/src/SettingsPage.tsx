@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, use, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { BuildsView } from '@harness/protocol/builds';
 import type { UpdateChannel, UpdateState, UpdateStep } from '@harness/protocol/update';
 import { compareTextLoose, sortRows, type SortValue } from '@harness/protocol/list-sort';
@@ -15,7 +15,7 @@ import { KeepGoingMark } from './KeepGoingMark.tsx';
 import { TabFace, tabFrame, type TabForm, type TabLabel, type TabMarks } from './TabStrip.tsx';
 import { TaskbarPreview } from './TaskbarPreview.tsx';
 import { DefaultChoice } from './DefaultChoice.tsx';
-import { ExtensionSection, type Extensions } from './extensions.tsx';
+import { ExtensionSection, type Extensions, type PcPanel } from './extensions.tsx';
 import { useSearchBox } from './keys.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
 import { SortHeader, useListSort } from './sortable.tsx';
@@ -25,12 +25,15 @@ import { useHandheld, usePhone } from './compact/mode.ts';
 import { PhoneTitle } from './compact/screen.tsx';
 import { SheetRow } from './compact/Sheet.tsx';
 import { colorRows } from './ColorScheme.tsx';
+import { LineList, useTypedText } from './LineList.tsx';
 import { matchesFilter, ResetUndo, SettingRow, SettingsFilter, SettingWords, SyncSwitches, wordsLeft, type OtherWords, type Undoable, useFocusBack } from './SettingRow.tsx';
 import { arrived, templateError } from './promptTemplates.ts';
 import { useTaps } from './compact/ScreenFacts.tsx';
 import type { SlashCommand } from '@harness/protocol/slash';
 import { day, fullTime, stamp } from '@harness/protocol/when';
-import type { ExtensionAbout } from '@harness/extension-api';
+import type { ExtensionAbout, PcChoice } from '@harness/extension-api';
+import { PanelPcs } from './devices/DeviceMark.tsx';
+import { PcFilter, sameChoice } from './devices/PcPicker.tsx';
 import { deviceSettingNames, deviceSettingWords } from './devices/shares.ts';
 import { remote } from './bridge.ts';
 import { homeName, mayRun, maySet } from './remote/access.ts';
@@ -44,7 +47,7 @@ export type Row = { name: string; words?: string; part?: string; changed: boolea
 
 const PickedSettings = createContext<readonly string[] | null>(null);
 
-export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider?: (() => void) | undefined; onRebuildIndex?(): void; models?: ModelList; commands?: readonly SlashCommand[]; adminSessions?: ReactNode; adminLog?: ReactNode; restartWaits?: ReactNode };
+export type GeneralFacts = { autostart: AutostartState | null | undefined; onAutostart(on: boolean): void; riderFound: string | null; onPickRider?: (() => void) | undefined; onRebuildIndex?(): void; models?: ModelList; commands?: readonly SlashCommand[]; adminSessions?: ReactNode; adminLog?: ReactNode; restartWaits?: ReactNode; panelPcs?: ((place: PcPanel) => PcChoice[]) | undefined; onUndo?(back: () => void): void };
 
 const noGeneral: GeneralFacts = { autostart: null, onAutostart: () => {}, riderFound: null, onPickRider: () => {} };
 
@@ -165,85 +168,6 @@ function More({ label, children }: { label: string; children: ReactNode }) {
 
 function Switch({ name, on, onChange }: { name: string; on: boolean; onChange(on: boolean): void }) {
   return <Toggle label={name} checked={on} onChange={onChange} />;
-}
-
-const phrasesOf = (text: string): string[] => text.split('\n').map((line) => line.trim()).filter((line) => line !== '');
-
-function numberedLines(text: string): { count: number; rows: { line: string; number: number | null }[] } {
-  let count = 0;
-  const rows = text.split('\n').map((line) => ({ line, number: line.trim() === '' ? null : ++count }));
-  return { count, rows };
-}
-
-function useTypedText(stored: string, matches: (text: string) => boolean) {
-  const [text, setText] = useState(stored);
-  const [typing, setTyping] = useState(false);
-  const value = typing || matches(text) ? text : stored;
-  return {
-    value,
-    onFocus: () => {
-      setText(value);
-      setTyping(true);
-    },
-    onBlur: () => setTyping(false),
-    setText,
-  };
-}
-
-function PhraseList({ value, onChange }: { value: readonly string[]; onChange(value: string[]): void }) {
-  const { setText, ...typed } = useTypedText(value.join('\n'), (text) => JSON.stringify(phrasesOf(text)) === JSON.stringify(value));
-  const area = useRef<HTMLTextAreaElement>(null);
-  const sent = useRef(new Set<string>());
-  const stored = JSON.stringify(value);
-  useEffect(() => {
-    if (sent.current.has(stored)) return;
-    sent.current.clear();
-    setText(value.join('\n'));
-  }, [stored]);
-  const [box, setBox] = useState({ top: 0, width: 0, height: 0 });
-  const measure = (): void => {
-    const element = area.current;
-    if (element === null) return;
-    const next = { top: element.scrollTop, width: element.clientWidth, height: element.clientHeight };
-    setBox((current) => (current.top === next.top && current.width === next.width && current.height === next.height ? current : next));
-  };
-  useLayoutEffect(measure);
-  useEffect(() => {
-    if (area.current === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(area.current);
-    return () => observer.disconnect();
-  }, []);
-  const lines = numberedLines(typed.value);
-  const gutter = `${String(Math.max(lines.count, 1)).length}ch`;
-  return (
-    <span className="flex max-w-[28rem]">
-      <span className="relative flex min-w-0 flex-1" style={{ '--gutter': gutter } as CSSProperties}>
-        <textarea
-          ref={area}
-          aria-label="Activity phrases"
-          spellCheck={false}
-          className="numbered-area h-48 w-full resize-y rounded-[3px] border border-line2 bg-well py-1.5 pr-2.5 font-mono text-sm leading-[18px] text-text outline-none focus:border-acc-line"
-          {...typed}
-          onScroll={measure}
-          onChange={(event) => {
-            setText(event.target.value);
-            sent.current.add(JSON.stringify(phrasesOf(event.target.value)));
-            onChange(phrasesOf(event.target.value));
-          }}
-        />
-        <div aria-hidden="true" className="numbered-lines font-mono text-sm leading-[18px]" style={{ width: box.width, height: box.height }}>
-          <div style={{ transform: `translateY(${-box.top}px)` }}>
-            {lines.rows.map(({ line, number }, index) => (
-              <div key={index} data-number={number ?? undefined}>
-                {line === '' ? ' ' : line}
-              </div>
-            ))}
-          </div>
-        </div>
-      </span>
-    </span>
-  );
 }
 
 function KeepGoingPrompt({ value, onChange }: { value: string; onChange(value: string | undefined): void }) {
@@ -561,6 +485,7 @@ const otherWords: Partial<Record<PageKey, string>> = {
   riderPath: 'editor ide open files in vs code',
   tabDesign: 'theme style',
   mergeTopBar: 'title bar header',
+  filterTabs: 'filter hide funnel active running',
   spinnerAnimation: 'motion loading performance',
   runningDotAnimation: 'motion performance',
   taskbarAnimation: 'motion icon performance',
@@ -598,6 +523,33 @@ function simple<K extends PageKey>(settings: PageSettings, change: Change, key: 
 }
 
 const withOwnReset = ({ reset: _reset, ...row }: Row): Row => row;
+
+function pcRows(name: string, words: string, place: PcPanel, { panelPcs, onUndo }: GeneralFacts): Row[] {
+  const choices = panelPcs?.(place) ?? [];
+  const [first] = choices;
+  if (first === undefined) return [];
+  const set = (pcs: string[] | undefined): void => choices.forEach((choice) => choice.onChange(pcs));
+  return [
+    {
+      name,
+      words: `devices computers session numbers monitor cpu ram ${words}`,
+      changed: choices.some((choice) => choice.value() !== undefined),
+      reset: () => {
+        for (const choice of choices) {
+          const before = choice.value();
+          onUndo?.(() => choice.onChange(before === undefined ? undefined : [...before]));
+        }
+        set(undefined);
+      },
+      note: 'The System monitor and the Pulse show the numbers of these PCs. Right-click a Module to set only that Module.',
+      control: (
+        <PanelPcs>
+          <PcFilter label={name} value={first.value()} base={first.base} mixed={!sameChoice(choices)} onChange={set} />
+        </PanelPcs>
+      ),
+    },
+  ];
+}
 
 export const flairPart = 'flairs';
 
@@ -761,6 +713,7 @@ const sections: Section[] = [
         rows: (settings, change) => [
           { ...simple(settings, change, 'tabDesign', 'Tab design', () => null), below: <TabDesignGallery value={settings.tabDesign} onChange={(design) => change('tabDesign', design)} />, desk: true },
           { ...simple(settings, change, 'mergeTopBar', 'Merge the top bar into the Tab row', (value, set) => <Switch name="Merge the top bar into the Tab row" on={value} onChange={set} />, 'Saves a row while the window is split.'), desk: true },
+          { ...simple(settings, change, 'filterTabs', 'Only Tabs that work or are unread', (value, set) => <Switch name="Only Tabs that work or are unread" on={value} onChange={set} />, 'The open Tab and each Tab that needs you show too. The funnel button in the top row is the same switch.'), desk: true },
           {
             name: 'Scroll bars',
             desk: true,
@@ -909,7 +862,7 @@ const sections: Section[] = [
         id: 'activity',
         name: 'Activity line',
         rows: (settings, change) => [
-          { ...simple(settings, change, 'activityPhrases', 'Activity phrases', () => null, 'One phrase per line. The chat shows one while Claude works.'), below: <PhraseList value={settings.activityPhrases} onChange={(value) => change('activityPhrases', value)} /> },
+          { ...simple(settings, change, 'activityPhrases', 'Activity phrases', () => null, 'One phrase per line. The chat shows one while Claude works.'), below: <LineList label="Activity phrases" value={settings.activityPhrases} onChange={(value) => change('activityPhrases', value)} /> },
         ],
       },
     ],
@@ -1032,7 +985,9 @@ const sections: Section[] = [
       {
         id: 'status-rail',
         name: 'Layout',
-        rows: (settings, change) => [
+        rows: (settings, change, general) => [
+          ...pcRows('PCs in the status line', 'bottom panel', 'status-line', general),
+          ...pcRows('PCs in the rail', 'right panel', 'rail', general),
           simple(settings, change, 'statusLine', 'Status line layout', () => null, 'Drag a Module in the status line to move it. Right-click one to add or remove it.'),
           simple(settings, change, 'statusLineRows', 'Rows of the status line', (value, set) => (
             <Select name="Rows of the status line" value={value} choices={Array.from({ length: statusRowLimit }, (_, index): [number, string] => [index + 1, index === 0 ? '1 row' : `${index + 1} rows`])} onChange={set} />
@@ -1562,7 +1517,7 @@ const localSections: ReadonlySet<string> = new Set(['windows', 'updates', 'build
 
 const deskSections: ReadonlySet<string> = new Set(['status-rail', 'keys']);
 
-const extensionIcons: Readonly<Record<string, IconName>> = { git: 'branch', stats: 'chart', inbox: 'speaker' };
+const extensionIcons: Readonly<Record<string, IconName>> = { git: 'branch', stats: 'chart', inbox: 'speaker', whip: 'whip' };
 
 const railPart = 'status-rail';
 
@@ -1585,7 +1540,9 @@ type ShownPart = { part: Part; rows: Row[]; filter: string };
 const otherWordsOf = (part: Part): OtherWords => part.extension?.words ?? part.words ?? {};
 
 export function SettingsPage({ settings, rows: keyRows, builds, extensionSections, section, onSection, find = '', onFind = () => {}, onChange, onApply, onRollBack, onUpdate = () => {}, onUpdateCheck = () => {}, engine = null, account = null, accountRound = 0, onAccountRead = () => {}, onDialog = () => {}, general: generalFacts = noGeneral, builtIn = [], onRestart = () => {}, onRebuildIndex = () => {}, windows = null, devices = null, picked, pairedPc = false }: PageProps) {
-  const general = { ...generalFacts, onRebuildIndex };
+  const resets = useRef<Array<() => void> | null>(null);
+  const onUndo = (back: () => void): void => void resets.current?.push(back);
+  const general = { ...generalFacts, onRebuildIndex, onUndo };
   const [filter, setFilter] = useState(find);
   const searchBox = useSearchBox();
   const phone = usePhone();
@@ -1594,17 +1551,17 @@ export function SettingsPage({ settings, rows: keyRows, builds, extensionSection
   const sectionOf = (id: string | null): Section | undefined => (id === null ? undefined : all.find((item) => item.id === id || item.parts.some((part) => part.id === id)));
   const open = sectionOf(section) ?? (phone ? undefined : (sectionOf(lastSection) ?? all[0]));
   const query = filter.trim();
-  const resets = useRef<Array<[PageKey, unknown]> | null>(null);
   const change: Change = (key, value) => {
-    resets.current?.push([key, settings[key]]);
+    const before = settings[key];
+    onUndo(() => onChange(key, before));
     onChange(key, value);
   };
   const undoable: Undoable = (run) => {
-    const before: Array<[PageKey, unknown]> = [];
-    resets.current = before;
+    const backs: Array<() => void> = [];
+    resets.current = backs;
     run();
     resets.current = null;
-    return before.length === 0 ? null : () => before.forEach(([key, value]) => onChange(key, value));
+    return backs.length === 0 ? null : () => backs.forEach((back) => back());
   };
   const rowsOf = (part: Part): Row[] => (part.rows?.(settings, change, general) ?? []).filter((row) => !touch || row.desk !== true);
   const whole = (item: Section): ShownPart[] => item.parts.map((part) => ({ part, rows: rowsOf(part), filter: '' })).filter(({ part, rows }) => part.rows === undefined || rows.length > 0);

@@ -211,6 +211,7 @@ export const extensionAccess: Record<string, ExtensionAccess> = {
   storage: { watch: 'files', call: 'files', actions: { run: 'control' } },
   'system-monitor': { watch: 'stats', call: 'stats' },
   'tool-cards': { watch: 'sessions', call: 'control' },
+  whip: { watch: 'control', call: 'control' },
 };
 
 export const settingAccess: Partial<Record<PageKey, Access>> = {
@@ -292,10 +293,11 @@ export const extensionSettingAccess: Record<string, Record<string, Access>> = {
     avatarsFromWeb: 'control',
   },
   inbox: { soundFolder: 'never', volume: view, sounds: view, notifications: view, soundPicks: view, agentSessions: view },
-  'pulse-line': { lines: view, overlap: view, legend: view, sessionColor: view, allColor: view, sessionScale: view, allScale: view, pcs: view },
+  'pulse-line': { lines: view, overlap: view, legend: view, sessionColor: view, allColor: view, sessionScale: view, allScale: view, pcs: view, allPcs: view },
   stats: { monthlyPlanFee: view, modelColors: view, pcs: view },
-  'status-line': { usageOff: view },
+  'status-line': { usageOff: view, memoryPcs: view },
   'system-monitor': { bottom: view, rail: view, folded: view, cpuColor: view, memoryColor: view, gpuColor: view, networkColor: view, diskColor: view },
+  whip: { messages: 'control' },
 };
 
 export const extensionSettingPicks: Record<string, readonly string[]> = { inbox: ['soundPicks'] };

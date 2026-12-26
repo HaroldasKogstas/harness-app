@@ -40,9 +40,9 @@ export function tabsAhead(from: TabsState, steps: readonly ClientMessage[], stay
 
   const inPlace = (tab: Tab | undefined, newTab: boolean | undefined, page?: TabPage): tab is Tab => tab !== undefined && newTab !== true && !stays(tab) && (tab.locked !== true || (page !== undefined && tab.page?.id === page.id));
 
-  function close(state: TabsState, tab: Tab | undefined): TabsState {
+  function close(state: TabsState, tab: Tab | undefined, next?: string): TabsState {
     if (tab === undefined || state.tabs.length < 2 || stays(tab)) return state;
-    const removed = removeTab(layoutOf(state), tab.id);
+    const removed = removeTab(layoutOf(state), tab.id, next);
     const rest = state.tabs.filter((item) => item.id !== tab.id);
     const back = rest.find((item) => item.id === cameFrom.get(tab.id))?.id;
     cameFrom.delete(tab.id);
@@ -87,7 +87,7 @@ export function tabsAhead(from: TabsState, steps: readonly ClientMessage[], stay
     if (tab === undefined) return state;
     if (message.type === 'tab-activate') return activate(state, tab.id);
     if (message.type === 'tab-lock') return change(state, tab.id, { locked: message.locked });
-    if (message.type === 'tab-close') return close(state, tab);
+    if (message.type === 'tab-close') return close(state, tab, message.next);
     if (message.type !== 'tab-page-state' || (tab.page === null && tab.sessionId !== null) || (message.page ?? tab.page?.id ?? 'new-session') !== (tab.page?.id ?? 'new-session')) return state;
     return change(state, tab.id, { page: { id: tab.page?.id ?? 'new-session', state: message.state } });
   }, from);

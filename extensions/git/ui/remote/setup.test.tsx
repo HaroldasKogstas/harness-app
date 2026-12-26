@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { GitUi } from '../Page.tsx';
 import { CloneDialog, InitDialog } from './setup.tsx';
@@ -58,6 +58,6 @@ test('the Initialize dialog stays while you type a folder that the PC does not s
   fireEvent.click(screen.getByRole('button', { name: 'Initialize' }));
 
   await screen.findByText(refusal);
-  expect(shown).toEqual([refusal]);
+  await waitFor(() => expect(shown).toEqual([refusal]));
   expect(unmount).not.toThrow();
 });

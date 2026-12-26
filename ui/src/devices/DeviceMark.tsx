@@ -1,12 +1,12 @@
 import { createContext, use, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { pickedPcs, type Pc, type PcPick, type PeerDevice, type PeerProjects, type SessionState } from '@harness/extension-api';
-import { deviceColors, type DevicesView, type RemoteWindowView } from '@harness/protocol/devices';
+import { pickedPcs, type Pc, type PcBase, type PcPick, type PeerDevice, type PeerProjects, type SessionState } from '@harness/extension-api';
+import { deviceColors, type DevicesView, type DeviceSummary, type RemoteWindowView } from '@harness/protocol/devices';
 import { compareTextLoose } from '@harness/protocol/list-sort';
 import { peerProjectKey } from '@harness/protocol/project-join';
 import { colorOf, DeviceIcon } from './icons.tsx';
 import { dropLast } from './lastAnswers.ts';
 import type { ProjectHomes } from './sidebar.ts';
-import { seenPcs, type DevicesState } from './state.ts';
+import { panelPeers, seenPcs, type DevicesState } from './state.ts';
 
 const Devices = createContext<DevicesView | null>(null);
 
@@ -18,13 +18,23 @@ const noDevice: Pc = { deviceId: '', name: 'This PC', online: true, here: true, 
 
 const AllPcs = createContext<readonly Pc[]>([noDevice]);
 
-export function pcsOf(view: DevicesView | null, peers: readonly PeerDevice[]): readonly Pc[] {
+type PanelList = { pcs: readonly Pc[]; own: string };
+
+const Panels = createContext<PanelList>({ pcs: [noDevice], own: noDevice.deviceId });
+
+type PanelView = PanelList & { session: string | null; next?: string | null };
+
+const Panel = createContext<PanelView | null>(null);
+
+const HostPc = createContext<DeviceSummary | null>(null);
+
+export function pcsOf(view: DevicesView | null, peers: readonly PeerDevice[], host: DeviceSummary | null = null): readonly Pc[] {
   if (view === null) return [noDevice];
   const { self, devices } = view;
-  const all: Pc[] = [
-    { deviceId: self.deviceId, name: self.name, online: true, here: true, color: colorOf(self.color, self.deviceId) },
-    ...peers.map((peer) => ({ ...peer, here: false, color: colorOf(devices.find((item) => item.deviceId === peer.deviceId)?.color, peer.deviceId) })).sort((a, b) => compareTextLoose(a.name, b.name)),
-  ];
+  const own: Pc = { deviceId: self.deviceId, name: self.name, online: true, here: true, color: colorOf(self.color, self.deviceId) };
+  const others = peers.map((peer): Pc => ({ ...peer, here: false, color: colorOf(devices.find((item) => item.deviceId === peer.deviceId)?.color, peer.deviceId) }));
+  const byName = (a: Pc, b: Pc): number => compareTextLoose(a.name, b.name);
+  const all: Pc[] = host === null ? [own, ...others.sort(byName)] : [{ deviceId: host.deviceId, name: host.name, online: true, here: false, color: colorOf(host.color, host.deviceId) }, ...[own, ...others].sort(byName)];
   const used = new Set(all.map((pc) => pc.color));
   const given = new Set<string>();
   return all.map((pc) => {
@@ -41,14 +51,17 @@ const noLists: Lists = { peers: {}, homes: new Map() };
 
 const PeerLists = createContext<Lists>(noLists);
 
-export function DevicesProvider({ view, remote = null, peers = noLists.peers, homes = noLists.homes, children }: { view: DevicesView | null; remote?: RemoteWindowView | null; peers?: DevicesState['peers']; homes?: ProjectHomes; children: ReactNode }) {
+const useSame = <T,>(value: T): T => {
+  const kept = useRef(value);
+  if (JSON.stringify(value) !== JSON.stringify(kept.current)) kept.current = value;
+  return kept.current;
+};
+
+export function DevicesProvider({ view, remote = null, peers = noLists.peers, homes = noLists.homes, host = null, children }: { view: DevicesView | null; remote?: RemoteWindowView | null; peers?: DevicesState['peers']; homes?: ProjectHomes; host?: DeviceSummary | null; children: ReactNode }) {
   const lists = useMemo(() => ({ peers, homes }), [peers, homes]);
-  const seen = useRef<readonly PeerDevice[]>([]);
-  const pcs = seenPcs({ view, peers, remote });
-  if (JSON.stringify(pcs) !== JSON.stringify(seen.current)) seen.current = pcs;
-  const every = useRef<readonly Pc[]>([noDevice]);
-  const all = pcsOf(view, seen.current);
-  if (JSON.stringify(all) !== JSON.stringify(every.current)) every.current = all;
+  const seen = useSame(seenPcs({ view, peers, remote }));
+  const every = useSame(pcsOf(view, seen));
+  const panels = useSame<PanelList>(host === null ? { pcs: every, own: every[0]?.deviceId ?? '' } : { pcs: pcsOf(view, panelPeers({ view, peers, remote }), host), own: host.deviceId });
   const paired = view === null ? null : JSON.stringify(view.devices.flatMap((device) => (device.state === 'trusted' ? [device.deviceId] : [])));
   useEffect(() => {
     if (paired !== null) dropLast(JSON.parse(paired) as string[]);
@@ -56,9 +69,13 @@ export function DevicesProvider({ view, remote = null, peers = noLists.peers, ho
   return (
     <HomePc value={remote?.device ?? null}>
       <Devices value={view}>
-        <SeenPcs value={seen.current}>
-          <AllPcs value={every.current}>
-            <PeerLists value={lists}>{children}</PeerLists>
+        <SeenPcs value={seen}>
+          <AllPcs value={every}>
+            <Panels value={panels}>
+              <HostPc value={host}>
+                <PeerLists value={lists}>{children}</PeerLists>
+              </HostPc>
+            </Panels>
           </AllPcs>
         </SeenPcs>
       </Devices>
@@ -84,10 +101,40 @@ export const usePeerPcs = (): readonly PeerDevice[] => use(SeenPcs);
 
 export const usePcs = (): readonly Pc[] => use(AllPcs);
 
-export function usePcPick(value: readonly string[] | undefined): PcPick {
-  const pcs = usePcs();
+export function PanelPcs({ session, children }: { session?: string | null; children: ReactNode }) {
+  const { pcs, own } = use(Panels);
+  const at = session === undefined ? null : (session ?? pcs.find((pc) => pc.here)?.deviceId ?? own);
+  const panel = useMemo(() => ({ pcs, own, session: at }), [pcs, own, at]);
+  return <Panel value={panel}>{children}</Panel>;
+}
+
+export const usePanelPcs = (): PanelView | null => use(Panel);
+
+export function HeldPanel({ on, children }: { on: boolean; children: ReactNode }) {
+  const panel = usePanelPcs();
+  const last = useRef(panel?.session ?? null);
+  if (!on) last.current = panel?.session ?? null;
+  const session = last.current;
+  const held = useMemo(() => (panel === null || panel.session === session ? panel : { ...panel, session, next: panel.session }), [panel, session]);
+  return <Panel value={held}>{children}</Panel>;
+}
+
+export function useListedPcs(): readonly Pc[] {
+  const every = usePcs();
+  return usePanelPcs()?.pcs ?? every;
+}
+
+export function usePcPick(value: readonly string[] | undefined, base?: PcBase): PcPick {
+  const panel = usePanelPcs();
+  const pcs = useListedPcs();
   const sign = JSON.stringify(value ?? null);
-  return useMemo(() => pickedPcs(pcs, value), [pcs, sign]);
+  return useMemo(() => {
+    const at = (session: string | null): PcPick => pickedPcs(pcs, value, { ...(base === undefined ? {} : { base }), ...(panel === null ? {} : { own: panel.own, session }) });
+    const pick = at(panel?.session ?? null);
+    if (panel?.next === undefined) return pick;
+    const next = at(panel.next);
+    return { ...pick, here: pick.here || next.here, peers: [...new Set([...pick.peers, ...next.peers])] };
+  }, [pcs, sign, base, panel]);
 }
 
 export const useHomePc = (): RemoteWindowView['device'] | null => use(HomePc);
@@ -165,7 +212,8 @@ export function usePeerCount(counts: (state: SessionState) => boolean): number {
 
 export function DeviceBadge({ device, className = '', color, off = false }: { device: string; className?: string; color?: string; off?: boolean }) {
   const view = use(Devices);
-  const found = view?.self.deviceId === device ? view.self : view?.devices.find((item) => item.deviceId === device);
+  const host = use(HostPc);
+  const found = view?.self.deviceId === device ? view.self : host?.deviceId === device ? host : view?.devices.find((item) => item.deviceId === device);
   const name = found?.name ?? (device === noDevice.deviceId ? 'this PC' : 'another Device');
   return (
     <span data-testid="device-badge" title={`On ${name}`} className={`inline-flex flex-none ${className}`}>

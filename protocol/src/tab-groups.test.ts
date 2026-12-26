@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { clampRatio, dropTarget, dropZone, groupsOf, nextGroup, normalize, place, rects, removeTab, resize, splitFits, tabOrder, type DropGroup, type SplitNode, type TabGroup, type TabSplit, fitRatios } from './tab-groups.ts';
+import { amongAll, clampRatio, dropTarget, dropZone, groupsOf, homeOf, nextGroup, normalize, place, rects, removeTab, resize, shownFirst, splitFits, tabOrder, type DropGroup, type SplitNode, type TabGroup, type TabSplit, fitRatios } from './tab-groups.ts';
 
 const ids = (): (() => string) => {
   let count = 0;
@@ -43,6 +43,28 @@ test('removeTab picks the neighbor in the group, and an empty group gives its sp
   const right = removeTab(split('s', 'row', group('g1', ['a']), split('s2', 'column', group('g2', ['b']), group('g3', ['c']))), 'a');
   expect(right.next).toBe('b');
   expect(removeTab(group('g1', ['a']), 'a').node).toBeNull();
+});
+
+test('while the Tab filter hides Tabs, the Tab that shows next follows a closed or a moved Tab, and a wanted Tab of another group does not count', () => {
+  const two = split('s', 'row', group('g1', ['a', 'hidden', 'b'], 'a'), group('g2', ['c']));
+  expect(removeTab(two, 'a', 'b').next).toBe('b');
+  expect(removeTab(two, 'a').next).toBe('hidden');
+  expect(removeTab(two, 'a', 'c').next).toBe('hidden');
+  expect(shape(place(two, 'a', { group: 'g2' }, ids(), 'b'))).toEqual({ row: ['g1[hidden,b]b', 'g2[c,a]a'] });
+});
+
+test('while the Tab filter hides Tabs, a drop counts the Tabs that show, and the Tab goes to that place among all Tabs of the group', () => {
+  const all = group('g1', ['h1', 'a', 'h2', 'b', 'h3']);
+  const shown = new Set(['a', 'b', 'c']);
+  const to = (tab: string, index: number): unknown => shape(place(split('s', 'row', all, group('g2', ['c', 'd'])), tab, amongAll(all, shown, tab, { group: 'g1', index }), ids()));
+  expect(homeOf(shownFirst(all, shown), 'a')).toEqual({ group: 'g1', index: 0 });
+  expect(homeOf(shownFirst(all, shown), 'b')).toEqual({ group: 'g1', index: 1 });
+  expect(to('b', 0)).toEqual({ row: ['g1[h1,b,a,h2,h3]b', 'g2[c,d]c'] });
+  expect(to('a', 1)).toEqual({ row: ['g1[h1,h2,b,a,h3]a', 'g2[c,d]c'] });
+  expect(to('c', 1)).toEqual({ row: ['g1[h1,a,h2,c,b,h3]c', 'g2[d]d'] });
+  expect(to('c', 2)).toEqual({ row: ['g1[h1,a,h2,b,c,h3]c', 'g2[d]d'] });
+  expect(amongAll(all, new Set(['h1', 'a', 'h2', 'b', 'h3']), 'a', { group: 'g1', index: 3 })).toEqual({ group: 'g1', index: 3 });
+  expect(amongAll(all, shown, 'a', { group: 'g1', side: 'left' })).toEqual({ group: 'g1', side: 'left' });
 });
 
 test('place splits a group at each side, moves a Tab into another group, and reorders inside a group', () => {

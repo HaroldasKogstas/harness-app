@@ -43,6 +43,8 @@ function ProjectLine({ label, className }: { label: TabLabel; className: string 
 
 export type TabMarks = { dot?: ReactNode; from?: ReactNode; icons?: ReactNode; warm?: ReactNode; lit?: ReactNode; words?: readonly string[] };
 
+export const showsLive = (marks: TabMarks): boolean => marks.dot != null;
+
 export type TabForm = 'expanded' | 'squished';
 
 const pressed = (event: { stopPropagation(): void; preventDefault(): void }): void => {
@@ -158,6 +160,7 @@ type Props = {
   group?: string;
   focused?: boolean;
   design?: TabDesign;
+  onlyLive?: boolean;
 };
 
 export const tabDragType = 'application/x-harness-tab';
@@ -342,13 +345,32 @@ function TabList(props: Pick<Props, 'state' | 'labelOf' | 'onActivate' | 'onReop
   );
 }
 
+export function TabFilterButton({ on, hidden, onChange }: { on: boolean; hidden: number; onChange(on: boolean): void }) {
+  return (
+    <button
+      type="button"
+      data-testid="tab-filter"
+      aria-label="Only Tabs that work or are unread"
+      title={on ? `Show all Tabs${hidden === 0 ? '' : ` (${hidden} hidden)`}` : 'Show only the Tabs that work, need you, or are unread'}
+      aria-pressed={on}
+      onMouseDown={keepFocus}
+      onClick={() => onChange(!on)}
+      className="btn btn-plain no-drag w-[var(--panel-button)] flex-none px-0"
+    >
+      <Icon name="funnel" className={`size-3.5 ${on ? 'text-acc' : ''}`} />
+    </button>
+  );
+}
+
 const stillMs = 10_000;
+
+const keptMs = 700;
 
 const widthsOf = (row: HTMLElement): Record<string, number> => Object.fromEntries([...row.querySelectorAll<HTMLElement>('[data-tab]')].map((tab) => [tab.dataset.tab ?? '', tab.getBoundingClientRect().width]));
 
 const closeInset = (tab: HTMLElement): number => tab.getBoundingClientRect().right - (tab.querySelector('.tab-close') ?? tab).getBoundingClientRect().right;
 
-export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onClose, onNew, onNewMenu, onReopen, onMenu = () => {}, editing = null, onEdit = () => {}, onRename = () => {}, onLock = () => {}, onDragOut = () => {}, onSaveWindow, group, focused = true, design = 'classic' }: Props) {
+export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onClose, onNew, onNewMenu, onReopen, onMenu = () => {}, editing = null, onEdit = () => {}, onRename = () => {}, onLock = () => {}, onDragOut = () => {}, onSaveWindow, group, focused = true, design = 'classic', onlyLive = false }: Props) {
   const row = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const [form, setForm] = useState<TabForm>('expanded');
@@ -369,7 +391,20 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
     setFrozen(null);
   };
   useEffect(() => () => clearTimeout(rest.current), []);
-  const grew = frozen !== null && state.tabs.some((tab) => frozen[tab.id] === undefined);
+  const [kept, setKept] = useState<ReadonlySet<string> | null>(null);
+  const settle = useRef<number>(undefined);
+  const shown = onlyLive ? state.tabs.filter((tab) => tab.id === state.active || tab.id === editing || (kept === null ? showsLive(stateOf(tab)) : kept.has(tab.id))) : state.tabs;
+  const settleSoon = (): void => {
+    clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => (tabDrag.id === null ? setKept(null) : settleSoon()), keptMs);
+  };
+  const keep = (): void => {
+    if (!onlyLive) return;
+    settleSoon();
+    if (kept === null || shown.some((tab) => !kept.has(tab.id))) setKept(new Set(shown.map((tab) => tab.id)));
+  };
+  useEffect(() => () => clearTimeout(settle.current), []);
+  const grew = frozen !== null && shown.some((tab) => frozen[tab.id] === undefined);
   if (grew) setFrozen(null);
   const drop = useTabDrop();
   const readMore = useCallback(() => {
@@ -431,7 +466,7 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
   useEffect(() => {
     browsed.current = false;
   }, [state.active]);
-  const ids = state.tabs.map((tab) => tab.id).join(' ');
+  const ids = shown.map((tab) => tab.id).join(' ');
   useEffect(() => {
     if (row.current === null || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(showActive);
@@ -459,14 +494,21 @@ export function TabStrip({ state, labelOf, stateOf = () => ({}), onActivate, onC
           if (row.current !== null && event.deltaX === 0) row.current.scrollLeft += event.deltaY;
         }}
         onScroll={readMore}
-        onPointerMove={hold}
-        onMouseLeave={release}
+        onPointerDown={keep}
+        onPointerMove={() => {
+          hold();
+          keep();
+        }}
+        onMouseLeave={(event) => {
+          release();
+          if (event.buttons === 0) setKept(null);
+        }}
         data-tab-strip={group ?? ''}
         data-tab-design={design}
         data-tab-form={form}
         className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto"
       >
-        {state.tabs.map((tab) => {
+        {shown.map((tab) => {
           const active = tab.id === state.active;
           const locked = tab.locked === true;
           const label = labelOf(tab);

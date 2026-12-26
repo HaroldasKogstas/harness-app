@@ -255,14 +255,38 @@ export default defineUi(shared, (api) => {
   }
 
   function MemoryModule() {
-    const memory = api.useData('memory');
-    const used = memory === undefined ? '' : (memory.used / gib).toFixed(1);
-    const total = memory === undefined ? '' : (memory.total / gib).toFixed(1);
-    const forms = memory === undefined ? [dash] : [`${used}G / ${total}G`, `${used}/${total}G`, formatPercent((memory.used / memory.total) * 100)];
+    const { pcs, peers, marks } = api.usePcPick(api.useSetting('memoryPcs'), 'session');
+    const own = api.useData('memory');
+    const answers = api.usePeerData('memory', peers);
+    const rows = pcs.map((pc) => {
+      const answer = answers.find((item) => item.device === pc.deviceId);
+      const text = answer?.state === 'missing' ? answer.text : null;
+      const memory = pc.here ? own : answer?.state === 'ok' ? answer.value : undefined;
+      const used = memory === undefined ? '' : (memory.used / gib).toFixed(1);
+      const total = memory === undefined ? '' : (memory.total / gib).toFixed(1);
+      return { pc, text, known: memory !== undefined, forms: memory === undefined ? [text === null ? '…' : dash] : [`${used}G / ${total}G`, `${used}/${total}G`, formatPercent((memory.used / memory.total) * 100)] };
+    });
+    const live = rows.filter(({ text }) => text === null);
+    const items = live.length > 0 ? live : rows;
+    const forms = rows[0]?.forms ?? [dash];
     return (
       <>
         <Icon path={memoryPath} />
-        <Text label="Memory" value={memory === undefined ? waiting : forms} title={`Memory ${forms[0]}`} />
+        {marks ? (
+          <Text
+            label="Memory"
+            value={<api.FitPcs items={items} />}
+            title={['Memory', ...rows.map(({ pc, text, forms }) => text ?? `${pc.name}: ${forms[0]}`)].join('\n')}
+            brief={
+              <>
+                <Name>Memory</Name>
+                <api.FitPcs items={items.map(({ pc, forms }) => ({ pc, forms: forms.slice(-1) }))} valueClassName="type-status-value" />
+              </>
+            }
+          />
+        ) : (
+          <Text label="Memory" value={rows[0]?.known === true ? forms : waiting} title={`Memory ${forms[0]}`} />
+        )}
       </>
     );
   }
@@ -506,7 +530,7 @@ export default defineUi(shared, (api) => {
     modules: [
       { id: 'session', place: 'status-line', title: 'Session', component: sized(SessionModule) },
       { id: 'git', place: 'status-line', title: 'Git', component: sized(GitModule) },
-      { id: 'memory', place: 'status-line', everywhere: true, title: 'Memory', component: sized(MemoryModule) },
+      { id: 'memory', place: 'status-line', everywhere: true, title: 'Memory', component: sized(MemoryModule), pcs: { base: 'session', value: () => api.getSetting('memoryPcs'), useValue: () => api.useSetting('memoryPcs'), onChange: (pcs) => api.setSetting('memoryPcs', pcs) } },
       { id: 'cost', place: 'status-line', title: 'Cost', component: sized(CostModule) },
       { id: 'session-clock', place: 'status-line', title: 'Session clock', component: sized(ClockModule) },
       { id: '5-hour', place: 'status-line', everywhere: true, title: '5-hour', component: sized(() => <LimitModule limit="five_hour" short="5-hour" />) },

@@ -3,8 +3,10 @@ import { useState } from 'react';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { ClientMessage } from '@harness/protocol';
 import { defineUi, z, type PaneProps, type Shared, type UiApi } from '@harness/extension-api';
+import type { DevicesView } from '@harness/protocol/devices';
 import { keyMap } from '@harness/protocol/keys';
 import { statusRowFace } from './compact/PhonePanel.tsx';
+import { DevicesProvider, PanelPcs } from './devices/DeviceMark.tsx';
 import { KeyMap } from './keys.tsx';
 import { createExtensionLink, ExtensionMenu, loadExtensions, ModulePlace, PageButtons, PaneFrame, noSettings, StatusLine, type ExtensionLink, type UiExtensionEntry } from './extensions.tsx';
 import { NewSessionPage } from './NewSessionPage.tsx';
@@ -329,6 +331,56 @@ test('a change of the Session keeps the values of the old Session until the new 
 
   view.rerender(<StatusLine extensions={extensions} layout={['counter.count']} sessionId="c" />);
   expect(screen.getByText('c: 9')).toBeTruthy();
+});
+
+test('a Module of the PC keeps its state over a change of the Session, asks the PC of the new Session at once, and shows it in one step with the values of that Session', async () => {
+  const sent: ClientMessage[] = [];
+  const live = createExtensionLink((message) => void sent.push(message));
+  const deliver = (sessionId: string, value: number) => act(() => live.receive({ type: 'ext-data', watch: (sent.findLast((message) => message.type === 'ext-watch' && message.sessionId === sessionId) as { watch: number }).watch, value }));
+  const monitor: UiExtensionEntry = {
+    name: 'monitor',
+    load: async () => ({
+      default: defineUi({ data: { count: { scope: 'session', schema: z.number() }, load: { scope: 'key', schema: z.number() } } }, (api) => ({
+        modules: [
+          { id: 'count', place: 'status-line', title: 'Count', component: ({ sessionId }) => <p>{`count ${api.useData('count', sessionId) ?? 'wait'}`}</p> },
+          {
+            id: 'load',
+            place: 'status-line',
+            title: 'Load',
+            component: () => {
+              const [clicks, setClicks] = useState(0);
+              const { pcs, peers } = api.usePcPick(undefined, 'session');
+              return (
+                <button type="button" onClick={() => setClicks(clicks + 1)}>
+                  {`${pcs.map((pc) => pc.name).join()} ${api.useData('load', 'live') ?? 'wait'}, asks ${peers.map((pc) => pc.name).join() || 'none'}, ${clicks} clicks`}
+                </button>
+              );
+            },
+          },
+        ],
+      })),
+    }),
+  };
+  const extensions = await loadExtensions([monitor], { off: [], link: live, openPage: () => {}, openSession: () => {}, openSessionMenu: () => {}, openNewSessionPage: () => {}, fork: () => {}, notice: () => {}, settings: noSettings, openSettings: () => {}, runDialog: () => {}, showRail: () => {}, openPath: () => {}, showInExplorer: () => {}, renameSession: async () => null, attachMention: () => {}, openPathMenu: () => {}, report: () => {} });
+  const devices = { self: { deviceId: 'desk', name: 'desk-pc', icon: 'tower', color: '#5b8def', kind: 'pc', origin: null }, link: { state: 'on' }, devices: [{ deviceId: 'laptop', name: 'travel-laptop', icon: 'laptop', color: '#3fb68b', kind: 'pc', state: 'trusted', online: true }] } as unknown as DevicesView;
+  const line = (sessionId: string, pc: string | null) => (
+    <DevicesProvider view={devices}>
+      <PanelPcs session={pc}>
+        <StatusLine extensions={extensions} layout={['monitor.count', 'monitor.load']} sessionId={sessionId} />
+      </PanelPcs>
+    </DevicesProvider>
+  );
+  const view = render(line('a', null));
+  deliver('a', 3);
+  deliver('live', 7);
+  fireEvent.click(screen.getByRole('button', { name: 'desk-pc 7, asks none, 0 clicks' }));
+
+  view.rerender(line('b', 'laptop'));
+  expect(screen.getByText('count 3')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'desk-pc 7, asks travel-laptop, 1 clicks' })).toBeTruthy();
+  deliver('b', 5);
+  expect(screen.getByText('count 5')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'travel-laptop 7, asks travel-laptop, 1 clicks' })).toBeTruthy();
 });
 
 test('on the phone, a live value in the status row asks for no new data 5 seconds after another screen covers it, keeps its last value, and asks again when it shows', async () => {

@@ -2,6 +2,25 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.13.0 - 2026-12-27
+
+Your mouse can become a whip, a button hides the Tabs with nothing to see, and you pick whose numbers each panel shows. Update each PC to this version.
+
+### New
+
+- The whip: a button at the top of a chat turns your mouse into a whip. Flick the mouse or click, and the crack sends Claude a message such as WORK FASTER. Esc puts the whip away. Settings > Whip holds your own list of messages. On the phone, "Whip" is in the menu of the chat.
+- The Tab filter: the funnel button at the top right shows only the Tabs that work, need you, or are unread, and the Tab that is open. The ▾ list keeps all Tabs.
+- Pick whose numbers the status line and the right panel show: all your PCs, the PC of the Session in the active Tab, or the PCs that you choose. Right-click a Module > Devices sets one Module, and Settings > Status line and rail sets them all.
+- The right panel of a Tab of another PC also shows the numbers of the PC where you sit.
+
+### Changed
+
+- The status line shows the numbers of the PC of the Session in the active Tab, with its icon when it is another PC. The right panel shows all your PCs.
+
+### Fixed
+
+- The System monitor keeps its graphs when you change the Tab.
+
 ## 0.12.1 - 2026-12-26
 
 The phone has the look of the window on the PC, and files of another PC open on the PC where you sit. Update each PC to this version. The phone app has a new version too, and it offers it at its next start.

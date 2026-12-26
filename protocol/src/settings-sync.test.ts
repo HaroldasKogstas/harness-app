@@ -29,6 +29,7 @@ test('each settings key has a decision: only settings of the work travel, and no
       'extensionSettings.inbox.volume',
       'extensionSettings.stats.modelColors',
       'extensionSettings.stats.monthlyPlanFee',
+      'extensionSettings.whip.messages',
       'extensions',
       'keepGoingMinutes',
       'keepWarmHours',
@@ -47,13 +48,15 @@ test('each settings key has a decision: only settings of the work travel, and no
   expect(withSyncGroup({ alerts: true }, 'alerts', false)).toEqual({});
 });
 
-test('a change needs the share Settings, a Prompt template also Control, an Extension switch also Plugins, and a key of no group is refused', () => {
+test('a change needs the share Settings, a Prompt template and the Whip messages also Control, an Extension switch also Plugins, and a key of no group is refused', () => {
   const shares = (off: Record<string, boolean>) => sharesFor('pc', off, null);
   expect(syncAllowed('defaultModel', shares({ control: false }))).toBe(true);
   expect(syncAllowed('defaultModel', shares({ settings: false }))).toBe(false);
   expect(syncAllowed('defaultModel', shares({ sessions: false }))).toBe(false);
   expect(syncAllowed('promptTemplates/review', shares({}))).toBe(true);
   expect(syncAllowed('promptTemplates/review', shares({ control: false }))).toBe(false);
+  expect(syncAllowed('extensionSettings.whip.messages', shares({}))).toBe(true);
+  expect(syncAllowed('extensionSettings.whip.messages', shares({ control: false }))).toBe(false);
   expect(syncAllowed('extensions/git', shares({ plugins: false }))).toBe(false);
   expect(syncAllowed('deviceLooks/00000000-0000-4000-8000-000000000001', shares({ devices: false }))).toBe(false);
   for (const id of ['defaultPermissionMode', 'riderPath', 'keepGoingPrompt', 'devices', 'port', 'tabDesign', 'extensionSettings', 'extensionSettings.inbox.soundFolder', 'extensionSettings.git.externalDiffTools', 'promptTemplates', 'defaultModel/x', '__proto__']) expect([id, syncAllowed(id, shares({}))]).toEqual([id, false]);

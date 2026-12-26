@@ -9,9 +9,10 @@ import { Wait, waitDelayMs } from '../Wait.tsx';
 import { frameAheadEvent, frameRailEvent, frameRailPartEvent, setFrameClear, setFrameNote, usePlaced } from './framePlace.tsx';
 import { frameHeld, frameInput } from './newPage.ts';
 import type { SlotKind } from './slots.ts';
-import { frameBar, frameDepth, hostBar, onPopFrame, pressBar, type FrameBar } from '../compact/frameBar.ts';
+import { frameBar, frameDepth, hostBar, onPopFrame, ownSound, pressBar, type FrameBar } from '../compact/frameBar.ts';
 import { usePhone } from '../compact/mode.ts';
 import { useUncovered } from '../shown.tsx';
+import { createRelay, type HostNumbers, type Relay } from './hostNumbers.ts';
 import type { HostView } from './useHostView.ts';
 import { useTypeOver } from './useTypeOver.tsx';
 
@@ -77,6 +78,7 @@ export function RemoteFrame({
   keys,
   paths,
   hostView,
+  numbers,
   ask,
   onTitle,
   onStatus,
@@ -106,6 +108,7 @@ export function RemoteFrame({
   keys: HostKeys;
   paths?: { here: string; move(text: string): Promise<PathMoves> };
   hostView: HostView;
+  numbers?: HostNumbers | undefined;
   ask(): Promise<FrameUrl>;
   onTitle(title: string, state: FrameState | null, project: string | undefined, session: string | undefined): void;
   onStatus(inHost: boolean): void;
@@ -167,6 +170,7 @@ export function RemoteFrame({
   const send = (message: HostMessage): void => {
     if (origin !== null) frame.current?.contentWindow?.postMessage(message, origin);
   };
+  const relay = useRef<Relay | null>(null);
   const typeOver = useTypeOver({ on: typesAhead, active, ready: ready && origin !== null, session: place.session ?? '', device, frame, send });
   const handlers = useRef({ ask, onTitle, onStatus, onOpen, onPath, onFollow, onBack, onForward, onMenu, onShown, onClosed, onPressed, onPlaces, onClear, onEnded, keys, hostView, device, typeOver, place, find, placeKey, visible });
   handlers.current = { ask, onTitle, onStatus, onOpen, onPath, onFollow, onBack, onForward, onMenu, onShown, onClosed, onPressed, onPlaces, onClear, onEnded, keys, hostView, device, typeOver, place, find, placeKey, visible };
@@ -296,6 +300,7 @@ export function RemoteFrame({
         handlers.current.onShown();
       }
       else if (message.type === 'harness-remote-view') handlers.current.hostView.take(message.values);
+      else if (message.type === 'harness-remote-numbers') relay.current?.take(message.ask);
       else if (message.type === 'harness-remote-back') handlers.current.onBack();
       else if (message.type === 'harness-remote-forward') handlers.current.onForward();
       else if (message.type === 'harness-remote-menu') {
@@ -434,10 +439,27 @@ export function RemoteFrame({
     window.addEventListener(frameRailPartEvent, show);
     return () => window.removeEventListener(frameRailPartEvent, show);
   }, [active, ready, takesTyped, origin]);
+  const sound = ownSound.use();
+  useEffect(() => {
+    if (ready) send({ type: 'harness-host-sound', ...sound });
+  }, [sound, ready, loads, origin]);
   const shownView = JSON.stringify(hostView.view);
   useEffect(() => {
     if (ready && origin !== null) frame.current?.contentWindow?.postMessage({ type: 'harness-host-view', ...handlers.current.hostView.view } satisfies HostMessage, origin);
   }, [shownView, ready, origin]);
+  const numbersLink = numbers?.link;
+  const givenPc = JSON.stringify(numbers?.pc ?? null);
+  useEffect(() => {
+    if (!ready || origin === null || numbersLink === undefined) return;
+    const pc = JSON.parse(givenPc) as HostNumbers['pc'];
+    const own = pc === null ? null : createRelay(numbersLink, (answer) => send({ type: 'harness-host-numbers', answer }));
+    relay.current = own;
+    send({ type: 'harness-host-pc', pc });
+    return () => {
+      own?.stop();
+      relay.current = null;
+    };
+  }, [givenPc, numbersLink, ready, loads, origin]);
   const withTyping = (body: ReactNode): ReactNode => (
     <>
       {typeOver.field}

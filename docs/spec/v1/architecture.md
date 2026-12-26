@@ -679,6 +679,7 @@ The core is what you need to start and continue a Session, and to roll back, wit
 | `lot-map` | The Map rail part: a live map of the work of the Session, ported from lot-map (MIT, `LICENSE-lot-map.txt`) | Rail part | [Map](window.md#map) |
 | `admin-rights` | The Module "Admin rights" of the rail: the Sessions that have administrator rights now | Module | [Admin mode](session-view.md#admin-mode) |
 | `flame-chart` | The Timeline rail part: the Turn timeline, with the wait for the model, the model time, the tool calls, and the Subagents of one Turn on a time axis | Rail part | [Timeline](window.md#timeline) |
+| `whip` | The Whip button, the whip, and its messages | Chat header item, settings section | [Whip](session-view.md#whip) |
 
 - **Off switch:** each Extension has an on/off key in `settings.json`. All are on by default. The Extensions section of the Settings page lists them with a switch ([Settings page](settings-and-keys.md#settings-page)). An Extension that is off hides its Modules, pages, items, and settings section. A switch change reloads the window, and it also restarts the engine server when the Extension has a server half, by the restart rule of [Settings page](settings-and-keys.md#settings-page).
 - **Core controls:** a core control that runs a command of an Extension, such as the files chip of the Work line, which opens a Turn diff, hides while that Extension is off.
@@ -694,10 +695,10 @@ The UI half of an Extension adds:
 | Chat renderer | A rich view of one kind of message or tool call. If it fails or is off, the plain view of the core shows. | `tool-cards` |
 | Command | A slash name, a Session menu item, or keys: a row of the key map, with its context ([Key map](settings-and-keys.md#key-map)). The core and other Extensions run a command by its name. | Most Extensions |
 | New Session page action | An action on the New Session page | `export-import` (Import Session) |
-| Settings section | A section of the Settings page | `git`, `inbox`, `pulse-line`, `stats`, `status-line`, `system-monitor` |
+| Settings section | A section of the Settings page | `git`, `inbox`, `pulse-line`, `stats`, `status-line`, `system-monitor`, `whip` |
 | Pane | A pane beside the chat | `diff-review` (the Diff pane) |
 | Rail part | A part of the Session rail with its own toggle, next to Info | `lot-map` (the Map), `flame-chart` (the Timeline), `agents` (Flow and Radar) |
-| Chat header item | An item in the chat header | `diff-review` (the diff chip) |
+| Chat header item | An item in the chat header | `diff-review` (the diff chip), `whip` (the Whip button) |
 | Turn-end item | An item at the end of a Turn | `diff-review` (the `3 files +40 −2` link) |
 | Tray item | An item of the tray menu and a mark on the tray icon, which the window shell shows | `inbox` (Mute sounds and the mute mark) |
 

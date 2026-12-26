@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { stamp, type ModuleProps, type UiApi } from '@harness/extension-api';
+import { pickedPcs, stamp, type FitPcsProps, type ModuleProps, type Pc, type PcBase, type UiApi } from '@harness/extension-api';
 import type { shared } from './shared.ts';
 import definition from './ui.tsx';
 
@@ -8,7 +8,9 @@ afterEach(cleanup);
 
 const gib = 1024 ** 3;
 
-function setup(data: Record<string, unknown>, commandFound: boolean | ((name: string) => boolean) = true, guard: { on: true } | { on: false; reason: string } = { on: true }) {
+const pc = (deviceId: string, here = false): Pc => ({ deviceId, name: deviceId, online: true, here, color: '#5b8def' });
+
+function setup(data: Record<string, unknown>, commandFound: boolean | ((name: string) => boolean) = true, guard: { on: true } | { on: false; reason: string } = { on: true }, pcs: readonly Pc[] = [pc('desk', true)], settings: Record<string, unknown> = {}) {
   const runCommand = vi.fn(async (name: string, _input?: unknown) => (typeof commandFound === 'function' ? commandFound(name) : commandFound));
   const openSession = vi.fn();
   const openPathMenu = vi.fn();
@@ -32,7 +34,10 @@ function setup(data: Record<string, unknown>, commandFound: boolean | ((name: st
     openPathMenu,
     renameSession,
     useGuard: () => () => guard,
-    useSetting: () => undefined,
+    useSetting: (name: string) => settings[name],
+    usePcPick: (value: readonly string[] | undefined, base?: PcBase) => pickedPcs(pcs, value, base === undefined ? {} : { base }),
+    usePeerData: (name: string, peers: readonly Pc[]) => peers.map((peer) => ({ device: peer.deviceId, name: peer.name, ...(data[`${peer.deviceId} ${name}`] === undefined ? { state: 'missing', off: true, text: `${peer.name} is offline` } : { state: 'ok', value: data[`${peer.deviceId} ${name}`], late: false }) })),
+    FitPcs: ({ items }: FitPcsProps) => <span>{items.map((item) => `${item.pc.name} ${item.forms[0]?.trim()}`).join(', ')}</span>,
     useSearchBox: () => () => {},
   } as unknown as UiApi<typeof shared>;
   const half = definition.setup(api);
@@ -281,6 +286,14 @@ test('the Memory Module shows used of total memory in G with one decimal, also i
 
   expect(screen.getByText('27.3G / 31.9G')).toBeTruthy();
   expect(screen.getByText('Memory')).toBeTruthy();
+});
+
+test('the Memory Module shows each PC that you pick, and leaves out a PC that does not answer', () => {
+  const memory = { used: 8 * gib, total: 16 * gib };
+  const pcs = [pc('desk', true), pc('laptop'), pc('tower')];
+  setup({ memory, 'laptop memory': { ...memory, used: 4 * gib } }, true, { on: true }, pcs, { memoryPcs: ['all'] }).show('memory');
+  const text = screen.getByText('desk 8.0G / 16.0G, laptop 4.0G / 16.0G');
+  expect(text.closest('[data-hover]')?.getAttribute('data-hover')).toBe('Memory\ndesk: 8.0G / 16.0G\nlaptop: 4.0G / 16.0G\ntower is offline');
 });
 
 test('the rename pen edits the name in place: Enter renames through the core rename action, an error stays in the field, and Esc cancels', async () => {

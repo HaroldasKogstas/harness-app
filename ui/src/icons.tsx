@@ -51,6 +51,12 @@ const paths = {
     </>
   ),
   zap: <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />,
+  whip: (
+    <>
+      <path d="M3.5 20.5 8 14" strokeWidth="4" />
+      <path d="M8 14C11 8 14 3 18 4.5c4.5 1.8 1 6.5-2 8-3 1.6-3 5 .5 5.5 2 .3 3.5-.5 5-2" />
+    </>
+  ),
   funnel: <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" />,
   down: <path d="m6 9 6 6 6-6" />,
   x: <path d="M18 6 6 18M6 6l12 12" />,

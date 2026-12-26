@@ -2206,7 +2206,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (closing !== undefined && asksToEnd(closing.id)) return;
         if (closing !== undefined && tabOwnsDraft(closing)) options.terminals?.endOwner(`tab:${closing.id}`);
         if (closing !== undefined) keepClosedDraft(closing);
-        tabs.close(message.tab);
+        tabs.close(message.tab, message.next);
         endLoose();
       } else if (message.type === 'incognito-end') {
         void incognito?.end(message.sessionId);
@@ -2216,7 +2216,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'tab-move') {
         tabs.move(message.tab, message.index);
       } else if (message.type === 'tab-place') {
-        tabs.place(message.tab, targetOf(message));
+        tabs.place(message.tab, targetOf(message), message.next);
       } else if (message.type === 'tab-resize') {
         tabs.resize(message.split, message.ratio);
       } else if (message.type === 'tab-reopen') {
@@ -2247,7 +2247,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       } else if (message.type === 'window-view') {
         options.seen?.view(ws, { focused: message.focused, away: message.away, window: win, ...(message.input === undefined ? {} : { input: message.input }) });
       } else if (message.type === 'tab-window') {
-        store.toNewWindow(message.tab, message.place);
+        store.toNewWindow(message.tab, message.place, message.next);
       } else if (message.type === 'window-new') {
         store.newWindow(newSessionPage(tabs));
       } else if (message.type === 'window-close') {

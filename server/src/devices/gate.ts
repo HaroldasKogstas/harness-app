@@ -30,7 +30,7 @@ export const smallView = (view: DevicesView, sees: (device: string) => boolean):
   self: { ...view.self, origin: null },
   devices: view.devices
     .filter((device) => device.kind === 'pc' && device.state === 'trusted' && sees(device.deviceId))
-    .map(({ deviceId, name, icon, color, kind, online }) => ({ deviceId, name, icon, color, kind, online, origin: null, state: 'trusted', lastSeen: null, version: null, addedAt: 0, addedBy: null, shares: noShares, custom: {}, sessions: 0, trustsThis: true })),
+    .map(({ deviceId, name, icon, color, kind, online, shares: { stats } }) => ({ deviceId, name, icon, color, kind, online, origin: null, state: 'trusted', lastSeen: null, version: null, addedAt: 0, addedBy: null, shares: { ...noShares, stats }, custom: {}, sessions: 0, trustsThis: true })),
   link: { enabled: true, state: 'on', error: null, origin: null },
   offer: null,
   tailnet: { installed: false, running: false, https: false, self: null, peers: [], problem: null },

@@ -61,6 +61,8 @@ const extensionView: ReadonlyArray<{ extension: string; setting: string; group: 
   { extension: 'system-monitor', setting: 'bottom', group: 'panels' },
   { extension: 'system-monitor', setting: 'rail', group: 'panels' },
   { extension: 'pulse-line', setting: 'pcs', group: 'panels' },
+  { extension: 'pulse-line', setting: 'allPcs', group: 'panels' },
+  { extension: 'status-line', setting: 'memoryPcs', group: 'panels' },
   { extension: 'stats', setting: 'modelColors', group: 'look' },
   { extension: 'stats', setting: 'pcs', group: 'sidebar' },
   ...gitView.map((setting) => ({ extension: 'git', setting, group: 'git' as const })),

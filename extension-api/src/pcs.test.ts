@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { PeerAnswer } from './index.ts';
-import { createClocks, knownAnswers, pickedPcs, togglePc, type Pc } from './pcs.ts';
+import { createClocks, everyPc, knownAnswers, pcsValue, pickedPcs, sessionPc, sessionValue, togglePc, type Pc, type PcPlace } from './pcs.ts';
 
 const pc = (deviceId: string, here = false): Pc => ({ deviceId, name: deviceId, online: true, here, color: '#5b8def' });
 
@@ -29,6 +29,51 @@ test('a new PC is in while all are picked and out while some are picked, and a c
   expect(ids(['desk', 'gone'])).toEqual(['desk']);
   expect(ids(['gone'])).toEqual(['desk', 'laptop', 'tower']);
   expect(togglePc(three, ['desk', 'gone'], 'laptop')).toEqual(['desk', 'laptop']);
+});
+
+const inTab = (session: string): PcPlace => ({ own: 'desk', session });
+
+const shown = (value: readonly string[] | undefined, place: PcPlace): string => {
+  const { pcs, marks } = pickedPcs(three, value, place);
+  return `${pcs.map((item) => item.deviceId).join(' ')}${marks ? ' *' : ''}`;
+};
+
+const inStatus = (session: string): PcPlace => ({ ...inTab(session), base: 'session' });
+
+test('the PC of the Session follows the Tab, all Devices stay in each Tab, and each place has its own first choice', () => {
+  expect(shown([sessionPc], inTab('desk'))).toBe('desk');
+  expect(shown([sessionPc], inTab('laptop'))).toBe('laptop *');
+  expect(shown([sessionPc], inTab('gone'))).toBe('desk *');
+  expect(shown(undefined, inTab('laptop'))).toBe('desk laptop tower *');
+  expect(shown(undefined, inStatus('desk'))).toBe('desk');
+  expect(shown(undefined, inStatus('laptop'))).toBe('laptop *');
+  expect(shown(['gone'], inStatus('laptop'))).toBe('laptop *');
+  expect(shown([everyPc], inStatus('desk'))).toBe('desk laptop tower *');
+  expect(shown(['desk'], inStatus('laptop'))).toBe('desk *');
+  expect(shown(['laptop', 'tower'], inStatus('laptop'))).toBe('laptop tower *');
+});
+
+test('in a remote Tab this PC is the one of the window, and not the PC that gives the page', () => {
+  const inFrame = [pc('desk'), pc('laptop', true)];
+  const place: PcPlace = { own: 'desk', session: 'laptop' };
+  expect(pickedPcs(inFrame, ['desk'], place)).toMatchObject({ pcs: [{ deviceId: 'desk' }], here: false, peers: [{ deviceId: 'desk' }], marks: true });
+  expect(pickedPcs(inFrame, [sessionPc], place)).toMatchObject({ pcs: [{ deviceId: 'laptop' }], here: true, peers: [], marks: true });
+});
+
+test('one PC has no marks', () => {
+  expect(pickedPcs([pc('desk', true)], undefined).marks).toBe(false);
+  expect(pickedPcs([pc('desk', true)], [sessionPc], inTab('desk')).marks).toBe(false);
+});
+
+test('a click on a PC ends the choice of the PC of the Session, and the first choice of a place is stored as no choice', () => {
+  expect(togglePc(three, [sessionPc], 'tower')).toEqual(['tower']);
+  expect(togglePc(three, undefined, 'desk', 'session')).toEqual(['desk']);
+  expect(togglePc(three, ['desk'], 'desk', 'session')).toEqual(['desk']);
+  expect(togglePc(three, ['desk'], 'laptop', 'session')).toEqual(['desk', 'laptop']);
+  expect(togglePc(three, ['desk', 'laptop'], 'tower', 'session')).toEqual([everyPc]);
+  expect(togglePc(three, [everyPc], 'tower', 'session')).toEqual(['desk', 'laptop']);
+  expect([sessionValue(), sessionValue('session')]).toEqual([[sessionPc], undefined]);
+  expect([pcsValue(three, three), pcsValue(three, three, 'session')]).toEqual([undefined, [everyPc]]);
 });
 
 test('the known answers of three PCs: a new one, the last one of a PC that is off, and none of a PC that never answered', () => {

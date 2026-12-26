@@ -61,10 +61,10 @@ The own view has six groups. `protocol/src/own-view.ts` holds the table of the i
 
 | Group | What it holds |
 |---|---|
-| `panels` | The settings of the status line and the rail, the look of their Modules, the widths and the folds of the rail and the Sidebar, if the rail and the status line show, the height of the bottom panel, the side pane and the open bottom panel of each Session, the folds of the Projects and the Project groups, and the picked Devices of the system Modules and of the Pulse ([Devices choice](devices-ui.md#devices-choice)) |
+| `panels` | The settings of the status line and the rail, the look of their Modules, the widths and the folds of the rail and the Sidebar, if the rail and the status line show, the height of the bottom panel, the side pane and the open bottom panel of each Session, the folds of the Projects and the Project groups, and the picked Devices of the system Modules, of the Pulse, and of Memory ([Devices choice](devices-ui.md#devices-choice)) |
 | `look` | The Tab design, the colors, the scroll bars (the choice of a rail column is in `panels`, with the rail), the videos, the animations, the model colors, and the screen facts |
 | `zoom` | The zoom and the panel zooms |
-| `sidebar` | The grouping, the sorts, and the filters of the Sidebar and the lists, the last filters of the Search, Stats, Storage, Inbox, and Fork tree pages, and the picked Devices of the Stats page and the Stats summary |
+| `sidebar` | The grouping, the sorts, and the filters of the Sidebar and the lists, the [Tab filter](window.md#tab-filter), the last filters of the Search, Stats, Storage, Inbox, and Fork tree pages, and the picked Devices of the Stats page and the Stats summary |
 | `chat` | The Transcript view of each Session, the prose width, the picture previews, the picture zoom speed, the wrap and the line numbers, and the spell check |
 | `git` | The panel sizes, the list modes, the sorts, and the diff view of the Git page, and the last view, commit, details tab, and sidebar folds of each Repo |
 
@@ -155,6 +155,9 @@ The frame and its host talk with `postMessage`. Each side checks the source wind
 | `harness-remote-open {view, session?, at?, page?, folder?, text?, terminal?, newTab?}` | Frame | In the `session` and `page` views, a Session or a page that the frame opens goes to the host. It opens in the same Tab, or in a new Tab with `newTab`. `text` is the text for a new form, such as "Review with Claude", and `terminal: true` asks for a Terminal in `folder`. |
 | `harness-host-view {groups, values}` | Host | The own view of the PC. The host sends it after `harness-remote-ready` and after each change ([Own view](#own-view-of-each-device)). |
 | `harness-remote-view {values}` | Frame | A change of the own view. The host checks it and writes it to its own Harness. |
+| `harness-host-pc {pc}` | Host | The PC of the host: its ID, name, icon, color, and kind, or null when it gives no numbers. The host sends it after `harness-remote-ready` and after each change ([Numbers of this PC](#numbers-of-this-pc)). |
+| `harness-remote-numbers {ask}` | Frame | The frame starts or ends a watch of the numbers of the host PC, or asks for their history. |
+| `harness-host-numbers {answer}` | Host | A value of such a watch, or the answer to such an ask. |
 | `harness-remote-phone {do}` | Frame | On the phone, the frame of a Session draws its own phone bar. `ready` says that it can, and `shown` that its bar shows, so the host hides its own bar. `lead` is a tap on Back or on the list button, and `tabs` a tap on the Tabs button: the host does them. |
 | `harness-host-phone {tabs, lead}` | Host | What the phone bar of the frame shows: the number of Tabs of the host, and Back, the list button, or none at its start. |
 | `harness-host-rail` | Host | A click on the rail button of the host in a narrow window, such as on the phone. The frame opens or closes its rail over the chat. |
@@ -174,6 +177,15 @@ The frame and its host talk with `postMessage`. Each side checks the source wind
 
 - The frame learns the origin of the host from `location.ancestorOrigins`, or from the first message of its parent window.
 - The host keys are the core Tab, window, Sidebar, status line, zoom, Mute, palette, Devices, and Settings keys. The frame of a Session also gives F2 (rename) and Alt+Enter (the Session menu) to the host. In a Terminal, only the keys that the Terminal routing keeps go to the host. The keys of an Extension stay in the frame.
+
+### Numbers of this PC
+
+The rail of a remote Tab is a part of the frame, and the home PC of the frame does not know the numbers of the PC where you sit. So the host gives them (`ui/src/remote/hostNumbers.ts`), and the [Devices choice](devices-ui.md#devices-choice) is the same in each Tab.
+
+- The host gives them only while this PC shares its Stats with the home PC of the frame. When the share goes off, the watches end at once.
+- One table (`hostNumbers` in `protocol/src/remote-frame.ts`) names what a frame can ask for: the live state and the history of the System monitor, the Pulse of all Sessions, and Memory. The host refuses each other ask, also one that names a Session or another PC.
+- The numbers of a third PC come through the home PC of the frame. Both of these PCs check their shares for the PC where you sit.
+- With an older Harness on one of the two sides, the frame gets no `harness-host-pc`. Then its Modules show only the home PC, and they have no choice.
 
 ## The Draft of a form
 

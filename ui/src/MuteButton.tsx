@@ -114,7 +114,7 @@ export function MuteButton({ until }: { until: number | null }) {
         aria-pressed={until !== null}
         onClick={() => requestMute(until === null ? { minutes: null } : 'off')}
         onContextMenu={openMenu}
-        className={`btn btn-plain no-drag flex-none gap-1 ${left === null ? 'w-[34px] px-0' : 'px-2'} ${until === null ? '' : 'text-acc2'}`}
+        className={`btn btn-plain no-drag flex-none gap-1 ${left === null ? 'w-[var(--panel-button)] px-0' : 'px-2'} ${until === null ? '' : 'text-acc2'}`}
       >
         <Icon name={until === null ? 'speaker' : 'speakerOff'} />
         {left !== null && <span className="font-mono text-xs">{left}</span>}

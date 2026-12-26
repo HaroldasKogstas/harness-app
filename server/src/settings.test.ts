@@ -29,6 +29,7 @@ const inEffect = (port: number, zoom = 110): Record<string, unknown> => ({
   filterMode: 'both',
   filterActive: false,
   filterUnread: false,
+  filterTabs: false,
   sessionDevices: 'all',
   newSessionDevicesOff: [],
   deviceLooks: {},

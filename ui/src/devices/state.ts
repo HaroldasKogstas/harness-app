@@ -12,10 +12,12 @@ export type PeerSessions = Extract<DeviceServerMessage, { type: 'peer-sessions' 
 
 export type DevicesState = { view: DevicesView | null; peers: Readonly<Record<string, PeerSessions>>; remote: RemoteWindowView | null };
 
-export function seenPcs({ view, peers, remote }: DevicesState): readonly PeerDevice[] {
-  if (view === null || view.link.state !== 'on' || (remote !== null && (remote.via !== null || remote.phone !== true))) return [];
-  return view.devices.flatMap(({ deviceId, name, online, state, kind }) => (state === 'trusted' && kind === 'pc' && (remote === null || peers[deviceId] !== undefined) ? [{ deviceId, name, online }] : []));
+export function panelPeers({ view, peers, remote }: DevicesState): readonly PeerDevice[] {
+  if (view === null || view.link.state !== 'on' || (remote !== null && remote.via !== null)) return [];
+  return view.devices.flatMap(({ deviceId, name, online, state, kind }) => (state === 'trusted' && kind === 'pc' && (remote === null || (deviceId !== remote.viewer && peers[deviceId] !== undefined)) ? [{ deviceId, name, online }] : []));
 }
+
+export const seenPcs = (state: DevicesState): readonly PeerDevice[] => (state.remote !== null && state.remote.phone !== true ? [] : panelPeers(state));
 
 export const awayFrom = (state: DevicesState): string | null => state.remote?.device.name ?? null;
 

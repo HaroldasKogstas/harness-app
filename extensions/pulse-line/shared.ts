@@ -27,6 +27,7 @@ export const shared = defineShared({
     sessionScale: z.boolean().optional(),
     allScale: z.boolean().optional(),
     pcs: z.array(z.string()).optional(),
+    allPcs: z.array(z.string()).optional(),
   },
 });
 

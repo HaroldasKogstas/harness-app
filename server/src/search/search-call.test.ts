@@ -294,7 +294,7 @@ describe('the one-Session form of the search call', () => {
     fs.rmSync(path.join(at.projectDir, 'gone.jsonl'));
 
     expect(await index.searchSession('gone', { main: 'clock', name: '', scope: everything })).toEqual([]);
-    expect(logged).toEqual([]);
+    expect(logged.filter((entry) => (entry as [string])[0] !== 'search-index-skipped')).toEqual([]);
   });
 });
 

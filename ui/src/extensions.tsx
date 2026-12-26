@@ -17,7 +17,7 @@ import { PageIcon, pageOrder, sessionPage } from './pageIcons.tsx';
 import { pageToTop } from './pageScroll.ts';
 import { Spinner } from './Spinner.tsx';
 import { BusyButton, Wait } from './Wait.tsx';
-import { FitRow, FitText } from './FitValue.tsx';
+import { FitPcs, FitRow, FitText } from './FitValue.tsx';
 import { GlyphWater } from './GlyphWater.tsx';
 import { entryItem, SessionMenu, type ShownItem } from './SessionMenu.tsx';
 import { Dialog } from './Dialog.tsx';
@@ -51,13 +51,15 @@ import { moduleSizes, railColumnLimit, statusRowBreak, statusRowLimit, type Modu
 import { useDrag, useFlip } from './drag.ts';
 import { focusBack, focusBefore, useInside, zoomOf } from './float.ts';
 import { devicesPage } from './devices/state.ts';
-import { DeviceBadge, HomeBadge, usePcPick, usePcs, usePeerCount, usePeerPcs, usePeerProjects, useThisPc } from './devices/DeviceMark.tsx';
+import { DeviceBadge, HeldPanel, HomeBadge, useListedPcs, usePcPick, usePcs, usePeerCount, usePeerPcs, usePeerProjects, useThisPc } from './devices/DeviceMark.tsx';
 import { PcChoiceIcons, PcChoiceRows, PcFilter } from './devices/PcPicker.tsx';
 import { checkedUpdate, DeviceFilter, DeviceLines, usePeerCall, usePeerData, usePeerHold } from './devices/peerHooks.tsx';
 import { ConnectionLost } from './devices/channel.ts';
 import type { PeerData } from './devices/peerData.ts';
 import { parsePeerKey } from './devices/sidebar.ts';
 import { isRefusal, showsAction, showsExtension, showsKind, useOpensHere } from './remote/access.ts';
+import { ownSound, soundVolume } from './compact/frameBar.ts';
+import { LineList } from './LineList.tsx';
 import { ownView } from './remote/ownView.ts';
 import { appendLeaf, barAt, barColumns, columnOf as columnPathOf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setBar, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
 
@@ -268,7 +270,9 @@ export function createExtensionLink(post: (message: ClientMessage) => void): Ext
   };
 }
 
-export const DataUse = createContext<((extension: string, data: string, session: boolean) => void) | null>(null);
+type DataUser = (extension: string, data: string, session: boolean, key: string | null | undefined) => void;
+
+export const DataUse = createContext<DataUser | null>(null);
 
 const never = (): boolean => false;
 
@@ -279,7 +283,7 @@ function plainFailure(error: unknown): never {
 }
 
 function useExtensionData(link: ExtensionLink, extension: string, data: string, sessionId: string | null | undefined, session: boolean, live: boolean): unknown {
-  use(DataUse)?.(extension, data, session);
+  use(DataUse)?.(extension, data, session, sessionId);
   const key = JSON.stringify([extension, data, sessionId ?? null]);
   const [state, setState] = useState<{ key: string; update: DataUpdate } | null>(null);
   const rests = useRests() && live && state?.key === key;
@@ -355,7 +359,7 @@ export async function loadExtensions(
             usePeerData: (data, peers, key, last) => usePeerData(options.peerData, entry.name, data, definition.shared.data?.[data]?.schema ?? z.unknown(), peers, typeof key === 'function' ? key : () => key, last) as never,
             usePeerCall: (action, peers, input, round = () => 0, last) => usePeerCall(options.peerData, entry.name, action, schemaOf(action), peers, input, round, last) as never,
             usePeerHold,
-            useData: (data, ...session) => usePeerChecked(definition.shared.data?.[data]?.schema ?? anyValue, session[0], useExtensionData(options.link, entry.name, data, session[0], session.length > 0, definition.shared.data?.[data]?.live === true)) as never,
+            useData: (data, ...session) => usePeerChecked(definition.shared.data?.[data]?.schema ?? anyValue, session[0], useExtensionData(options.link, entry.name, data, session[0], definition.shared.data?.[data]?.scope === 'session', definition.shared.data?.[data]?.live === true)) as never,
             runCommand,
             hasCommand: (name) => runs.has(name),
             playSound: (file, volume) => bridge()?.playSound?.(file, volume) ?? Promise.resolve(false),
@@ -366,7 +370,12 @@ export async function loadExtensions(
                 fronting.until = Date.now() + 2000;
                 listener(id);
               }) ?? (() => {}),
-            setMuted: (until) => options.setMuted?.(until),
+            setMuted: (until) => {
+              ownSound.set({ ...ownSound.get(), muted: until });
+              options.setMuted?.(until);
+            },
+            setVolume: (volume) => ownSound.set({ ...ownSound.get(), volume }),
+            soundVolume,
             onMuteToggle: (listener) => {
               const stop = bridge()?.onMuteToggle?.(() => listener('toggle'));
               muteListeners.add(listener);
@@ -434,6 +443,7 @@ export async function loadExtensions(
             Wait,
             FitRow,
             FitText,
+            FitPcs,
             BusyButton,
             CopyButton: CopyTextButton,
             GlyphWater,
@@ -447,6 +457,7 @@ export async function loadExtensions(
             Icon,
             ColorPicker,
             SettingRow,
+            LineList,
             Radio,
             Switch,
             Range,
@@ -562,7 +573,7 @@ const beginLimitMs = 600;
 
 function useShownSession(link: ExtensionLink | undefined, sessionId: string | null) {
   const bound = useRef(new Map<string, Set<string>>());
-  const users = useRef(new Map<string, (extension: string, data: string, session: boolean) => void>());
+  const users = useRef(new Map<string, DataUser>());
   const keys = useRef(new Map<string, { shown: string | null; key: string }>());
   const [shown, setShown] = useState(sessionId);
   const [late, setLate] = useState(false);
@@ -625,11 +636,13 @@ function useShownSession(link: ExtensionLink | undefined, sessionId: string | nu
       for (const stop of stops) stop();
     };
   });
-  const user = (id: string): ((extension: string, data: string, session: boolean) => void) => {
+  const at = useRef(shown);
+  at.current = shown;
+  const user = (id: string): DataUser => {
     const known = users.current.get(id);
     if (known !== undefined) return known;
-    const made = (extension: string, data: string, session: boolean): void => {
-      if (!session) return;
+    const made: DataUser = (extension, data, session, key) => {
+      if (!session && (key == null || key !== at.current)) return;
       const pairs = bound.current.get(id) ?? new Set<string>();
       pairs.add(JSON.stringify([extension, data]));
       bound.current.set(id, pairs);
@@ -895,7 +908,7 @@ export function PageButtons({ extensions, open, onOpen, onSession }: { extension
 
 export function TopSettingsButton({ open, onOpen }: { open: boolean; onOpen(id: string, newTab: boolean): void }) {
   return (
-    <button type="button" data-testid="top-settings" aria-label="Settings" title="Settings" className="btn btn-plain no-drag w-[34px] flex-none px-0" {...pageClick(onOpen, settingsPage, open)}>
+    <button type="button" data-testid="top-settings" aria-label="Settings" title="Settings" className="btn btn-plain no-drag w-[var(--panel-button)] flex-none px-0" {...pageClick(onOpen, settingsPage, open)}>
       <Icon name="gear" />
     </button>
   );
@@ -936,6 +949,18 @@ const sameIds = (one: readonly string[], two: readonly string[]): boolean => one
 type At = { x: number; y: number };
 
 const offOf = (off: string | undefined): { off?: string } => (off === undefined ? {} : { off });
+
+export type PcPanel = 'rail' | 'status-line';
+
+export const panelChoices = (extensions: Extensions, place: PcPanel): PcChoice[] =>
+  [...(place === 'rail' ? extensions.railParts : []), ...extensions.modules.filter((module) => module.place === place)].flatMap(({ pcs }) => (pcs === undefined ? [] : [pcs]));
+
+function usePcItems(extensions: Extensions, place: PcPanel): (choice: PcChoice | undefined) => MenuItem[] {
+  const phone = usePhone();
+  const many = useListedPcs().length > 1;
+  const name = place === 'status-line' ? 'status line' : phone ? 'Session panel' : 'rail';
+  return (choice) => (choice === undefined || !many ? [] : [{ id: 'pcs', label: 'Devices', ...offOf(choice.off?.()), panel: <PcChoiceRows choice={choice} whole={{ name, choices: panelChoices(extensions, place) }} />, run: noChange }]);
+}
 
 type MenuItem = { id: string; label: string; off?: string; checked?: boolean; toggle?: boolean; items?: MenuItem[]; panel?: ReactNode; run(): void };
 
@@ -1290,6 +1315,7 @@ export function StatusLine({
   const { placed, free } = placeStatusLine(layout, extensions.modules, sizes, rows);
   const view = drag?.place == null ? { placed, free } : placeStatusLine(drag.place, extensions.modules, sizes, rows);
   useFlip(grid, view.placed.map((item) => `${item.module.id}@${item.at}:${item.span}x${item.height}`).join(' '));
+  const pcItems = usePcItems(extensions, 'status-line');
   const editable = onLayout !== undefined;
   const removed = extensions.modules.filter((module) => module.place === 'status-line' && !placed.some((item) => item.module === module));
   const anchor = (element: HTMLElement | null): void => {
@@ -1359,13 +1385,15 @@ export function StatusLine({
     return moduleSizes.map((size) => ({ id: `size-${size}`, label: size === defaultSizeOf(module) ? `${sizeLabels[size]} (default)` : sizeLabels[size], checked: size === shown, run: () => resize(module, size) }));
   };
   const bodyOf = (module: StatusModule, size: ModuleSize): ReactNode => (
-    <Shift session={shown} still={still(module.id)} moves={false}>
-      <DataUse value={user(module.id)}>
-        <Boundary key={keyOf(module.id)} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} oneLine onRetry={retry} />}>
-          <module.component sessionId={shown} options={optionsOf(module, options[module.id])} size={size} />
-        </Boundary>
-      </DataUse>
-    </Shift>
+    <HeldPanel on={shown !== sessionId}>
+      <Shift session={shown} still={still(module.id)} moves={false}>
+        <DataUse value={user(module.id)}>
+          <Boundary key={keyOf(module.id)} fallback={(error, retry) => <ExtensionError extension={module.extension} error={error} oneLine onRetry={retry} />}>
+            <module.component sessionId={shown} options={optionsOf(module, options[module.id])} size={size} />
+          </Boundary>
+        </DataUse>
+      </Shift>
+    </HeldPanel>
   );
   const arrangeItems = (id: string): MenuItem[] => (go === null ? [] : [{ id: 'arrange', label: 'Arrange…', run: () => go.arrange(id) }]);
   if (face !== undefined) {
@@ -1373,7 +1401,7 @@ export function StatusLine({
       const module = extensions.modules.find((item) => item.place === 'status-line' && item.id === id);
       if (module === undefined) return [];
       const size = sizeOf(sizes[id] ?? defaultSizeOf(module));
-      const open = (point: At): void => menu.open(point, [...arrangeItems(id), { id: 'hide', label: 'Hide', run: () => setLayout(layout.filter((item) => item !== id)) }], 'Module menu', [optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry)], module.title);
+      const open = (point: At): void => menu.open(point, [...arrangeItems(id), { id: 'hide', label: 'Hide', run: () => setLayout(layout.filter((item) => item !== id)) }], 'Module menu', [pcItems(module.pcs), optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry)], module.title);
       return [{ id, title: module.title, size, body: bodyOf(module, face.low ? { width: 1, height: 1, low: true } : size), onMenu: onMenu(open) }];
     });
     return (
@@ -1393,7 +1421,7 @@ export function StatusLine({
       placed
         .filter(({ module }) => (module.everywhere === true) === everywhere)
         .map(({ module }) => (
-          <section key={module.id} aria-label={module.title} data-module={module.id} data-hover={module.title} className="slot" onContextMenu={editable ? onMenu((point) => menu.open(point, lineItems(module.id), 'Module menu', [[...optionItems(module), ...toggleItems(module)]])) : undefined}>
+          <section key={module.id} aria-label={module.title} data-module={module.id} data-hover={module.title} className="slot" onContextMenu={editable ? onMenu((point) => menu.open(point, lineItems(module.id), 'Module menu', [pcItems(module.pcs), [...optionItems(module), ...toggleItems(module)]])) : undefined}>
             {bodyOf(module, { width: 1, height: 1, low: true })}
           </section>
         ));
@@ -1424,7 +1452,7 @@ export function StatusLine({
           className="slot relative"
           style={gridOf(view.placed.find((item) => item.module === module)?.at ?? at, span, height)}
           {...(editable ? grip(module.id) : {})}
-          onContextMenu={editable ? onMenu((point) => menu.open(point, [{ id: 'remove', label: 'Remove', run: () => setLayout(layout.filter((item) => item !== module.id)) }], 'Module menu', [optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry), sizeItems(module), rowItems(Math.floor(at / statusColumns)), arrangeItems(module.id)])) : undefined}
+          onContextMenu={editable ? onMenu((point) => menu.open(point, [{ id: 'remove', label: 'Remove', run: () => setLayout(layout.filter((item) => item !== module.id)) }], 'Module menu', [pcItems(module.pcs), optionItems(module), toggleItems(module), (module.menu?.({ sessionId: shown }) ?? []).map(fromEntry), sizeItems(module), rowItems(Math.floor(at / statusColumns)), arrangeItems(module.id)])) : undefined}
         >
           {bodyOf(module, { width: span, height })}
         </section>
@@ -1521,7 +1549,8 @@ export function RailPlace({
   const rows = useRef(new Map<string, HTMLElement>());
   const hold = useRailHold(sections, railSession, late, (id) => !still(id));
   const menu = useModuleMenu();
-  const pcs = usePcs();
+  const pcs = useListedPcs();
+  const pcItems = usePcItems(extensions, 'rail');
   const factor = usePanelFactor();
   const phone = usePhone();
   const go = use(PanelGoContext);
@@ -1663,7 +1692,6 @@ export function RailPlace({
     else rows.current.set(key, element);
   };
   const dimmed = (id: string) => (drag?.id === id ? { opacity: 0.4 } : undefined);
-  const pcItems = (choice: PcChoice | undefined): MenuItem[] => (choice === undefined || pcs.length < 2 ? [] : [{ id: 'pcs', label: 'Devices', ...offOf(choice.off?.()), panel: <PcChoiceRows choice={choice} />, run: noChange }]);
   const badgeOf = (choice: PcChoice | undefined, ofPc: boolean): ReactNode => (choice !== undefined && pcs.length > 1 ? <PcChoiceIcons choice={choice} /> : ofPc && <HomeBadge />);
   const element = (item: RailElement) => {
     if (item.part !== undefined) {
@@ -1946,7 +1974,7 @@ export function ChatStrip({ extensions, sessionId, tasks }: { extensions: Extens
 export function ChatHeaderItems({ extensions, sessionId }: { extensions: Extensions; sessionId: string }) {
   return (
     <>
-      {extensions.chatHeaderItems.map((item) => (
+      {extensions.chatHeaderItems.filter((item) => showsExtension(item.extension)).map((item) => (
         <ExtensionSlot key={item.id} extension={item.extension}>
           <item.component sessionId={sessionId} />
         </ExtensionSlot>

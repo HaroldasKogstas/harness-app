@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { pickedPcs, type FitTextProps, type ModuleProps, type Pc, type PeerAnswer, type RailPartSpec, type UiApi } from '@harness/extension-api';
+import { pickedPcs, type FitPcsProps, type FitRowProps, type FitTextProps, type ModuleProps, type ModuleSpec, type Pc, type PcBase, type PeerAnswer, type RailPartSpec, type UiApi } from '@harness/extension-api';
 import type { PulseView, shared } from './shared.ts';
 import definition from './ui.tsx';
 
@@ -20,7 +20,7 @@ function part(pcs: readonly Pc[]) {
   const api = {
     name: 'pulse-line',
     useData: (data: string, key?: string | null) => (key === null ? undefined : now.data[data]),
-    usePcPick: (value: readonly string[] | undefined) => pickedPcs(pcs, value),
+    usePcPick: (value: readonly string[] | undefined, base?: PcBase) => pickedPcs(pcs, value, base === undefined ? {} : { base }),
     usePeerData(_data: string, peers: readonly Pc[]) {
       asked(peers.map((peer) => peer.deviceId));
       return now.answers.filter((answer) => peers.some((peer) => peer.deviceId === answer.device));
@@ -31,8 +31,12 @@ function part(pcs: readonly Pc[]) {
     openSettings: () => undefined,
     DeviceIcon: ({ device }: { device: string }) => <i data-icon={device} />,
     FitText: ({ forms }: FitTextProps) => <span>{forms[0]}</span>,
+    FitRow: ({ label, forms }: FitRowProps) => <span>{[label, ` ${forms[0]?.trim()}`]}</span>,
+    FitPcs: ({ label, items }: FitPcsProps) => <span>{[label, ` ${items.map((item) => `${item.pc.name} ${item.forms[0]?.trim()}`).join(', ')}`]}</span>,
   } as unknown as UiApi<typeof shared>;
-  const spec = definition.setup(api).railParts?.[0] as RailPartSpec;
+  const half = definition.setup(api);
+  const spec = half.railParts?.[0] as RailPartSpec;
+  const line = half.modules?.find((module) => module.id === 'pulse-all') as ModuleSpec;
   const Part = spec.component as (props: ModuleProps) => React.JSX.Element;
   const { container, rerender } = render(<Part sessionId="s1" />);
   const shows = () => {
@@ -41,7 +45,7 @@ function part(pcs: readonly Pc[]) {
     return { rows: [...legend.children].map((row) => `${row.querySelector('[data-icon]') === null ? '' : '* '}${row.textContent}`), asked: asked.mock.calls.at(-1)?.[0] as string[] };
   };
   const item = (id: string) => spec.menu?.({ sessionId: 's1' }).find((entry) => entry.id === id);
-  return { now, pcs: spec.pcs, shows, item };
+  return { now, pcs: spec.pcs, shows, item, line };
 }
 
 test('the Pulse rail part with three PCs: all, two, one, one that is off, one that comes back, and one with an older Harness', () => {
@@ -86,4 +90,25 @@ test('the Pulse rail part asks another PC for nothing while All Sessions is off,
   expect(shows()).toEqual({ rows: ['* desk · 2 busy30 tok/s', '* laptop · 1 busy34 tok/s'], asked: ['laptop'] });
   expect(within(document.body).queryByText('This Session')).toBeNull();
   expect(screen.getByTestId('pulse-chart')).toBeTruthy();
+});
+
+test('the Pulse line of all Sessions shows the PC of the Session first, and one line for each PC that you pick', () => {
+  const { now, line } = part([pc('desk', true), pc('laptop')]);
+  cleanup();
+  const Line = line.component as (props: ModuleProps) => React.JSX.Element;
+  const { container, rerender } = render(<Line sessionId="s1" />);
+  const text = (): string | null | undefined => {
+    rerender(<Line sessionId="s1" />);
+    return container.querySelector('[data-hover]')?.firstElementChild?.textContent;
+  };
+  now.answers = [ok('laptop', 34, 1)];
+  expect(text()).toBe('Pulse · all · 2 busy 30 tok/s');
+  line.pcs?.onChange(['all']);
+  expect(text()).toBe('Pulse · all · 3 busy desk 30 tok/s, laptop 34 tok/s');
+  line.pcs?.onChange(['laptop']);
+  expect(text()).toBe('Pulse · all · 1 busy laptop 34 tok/s');
+  now.answers = [missing('laptop', 'laptop is offline')];
+  expect(text()).toBe('Pulse · all laptop —');
+  expect(container.querySelector('[data-hover]')?.getAttribute('data-hover')).toContain('laptop is offline');
+  expect(now.settings['pcs']).toBeUndefined();
 });

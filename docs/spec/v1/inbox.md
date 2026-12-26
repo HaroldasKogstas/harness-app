@@ -281,7 +281,7 @@ An [incognito Session](sessions.md#incognito-session) alerts with a neutral text
 - "Mute for [ ] hours" has a small field "Hours" and a Mute button. Enter or Mute mutes for that number of hours. It takes a number above 0 up to 999, also a part of an hour with a point or a comma ("1.5", "0,5"). A bad value gets a red border and mutes nothing. The menu stays open while you type, and Up, Down, and Esc still work in it.
 - The key row "Mute sounds" (`sounds.mute`) has no default key. Its key mutes the sounds until you turn them on, or turns them on.
 - The Mute button, the tray item, the mute mark, and the Inbox page show the same state, in each window. When the time ends, all of them change by themselves.
-- While sounds are muted, the tray icon has a mute mark. Mute stops each sound of the Harness. Windows notifications still show, with no sound of their own.
+- While sounds are muted, the tray icon has a mute mark. Mute stops each sound of the Harness, also the crack of the [Whip](session-view.md#whip). Windows notifications still show, with no sound of their own.
 - Mute is state, not a setting. The side store keeps it, so it survives a restart.
 
 ### Bursts
@@ -317,7 +317,7 @@ A Sound set is the audio files that the Harness picks from for one kind of Alert
 - **Sound of a kind:** each Alert kind plays Random (the default), one built-in sound, or one audio file that you chose. Random plays a file of the Sound set of the kind. A named sound plays that file each time. When the file is gone, the kind plays Random, and its row in Settings says that the file is missing.
 - **Pick:** Random takes a random file of the set, never the same file twice in a row. A file that does not play is skipped.
 - **Formats:** wav, mp3, ogg, flac, and m4a. Other files in the folder are not part of a set.
-- **Volume:** one volume setting for all sounds. The default is 100%.
+- **Volume:** one volume setting for all sounds, also for the crack of the [Whip](session-view.md#whip). The default is 100%.
 - **Settings:** the "Audio" section of the Settings page has the sound folder, the volume, Mute sounds, and "Notifications of Sessions that an agent started" ([Muted Session](#muted-session)). For each Alert kind, it has the sound switch, the sound of the kind, Play, Open folder, and the Windows notification switch ([Settings](settings-and-keys.md#settings)). The list of the sound of a kind has Random with its file count, each built-in sound, each file of the folder of the kind and of the top of the sound folder, and "Choose a file…". "Choose a file…" opens a file dialog for wav, mp3, ogg, flac, and m4a files. Play plays the sound of the row: a random file of the set for Random.
 - **Open folder:** when the subfolder of the kind is missing, Open folder makes it, then opens it.
 - **No Project sounds in v1.** The trained voice (Later) can say the Project and what it needs.

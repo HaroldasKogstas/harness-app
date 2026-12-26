@@ -14,7 +14,7 @@ export const groupNames: Record<SettingGroup, string> = {
   sidebar: 'Sidebar and lists',
   chat: 'Chat view',
   rail: 'Status line and rail',
-  prompts: 'Prompt templates and Activity phrases',
+  prompts: 'Prompt templates, Activity phrases, and Whip messages',
   'new-session': 'New Session defaults',
   helpers: 'Keep going, Keep warm, and helper models',
   alerts: 'Alerts and sounds',
@@ -44,6 +44,7 @@ export const settingClasses: Record<keyof Settings, SettingClass> = {
   filterMode: 'sidebar',
   filterActive: 'sidebar',
   filterUnread: 'sidebar',
+  filterTabs: 'sidebar',
   sessionDevices: 'sidebar',
   newSessionDevicesOff: 'never',
   listSorts: 'sidebar',
@@ -117,6 +118,7 @@ const settingNames: Partial<Record<keyof Settings, string>> = {
   filterMode: 'Filter mode',
   filterActive: 'Only active Sessions',
   filterUnread: 'Only unread Sessions',
+  filterTabs: 'Only Tabs that work or are unread',
   sessionDevices: 'Sessions of',
   listSorts: 'List sorts',
   defaultTranscriptView: 'Default Transcript view',
@@ -218,6 +220,9 @@ export const extensionParts: Record<string, Record<string, ExtensionPart>> = {
     gpuColor: { group: 'rail', name: 'GPU color' },
     networkColor: { group: 'rail', name: 'Network color' },
     diskColor: { group: 'rail', name: 'Disk color' },
+  },
+  whip: {
+    messages: { group: 'prompts', name: 'Whip messages' },
   },
 };
 

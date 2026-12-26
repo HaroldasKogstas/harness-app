@@ -72,6 +72,7 @@ export const shared = defineShared({
   },
   settings: {
     usageOff: z.array(UsageView).optional(),
+    memoryPcs: z.array(z.string()).optional(),
   },
 });
 

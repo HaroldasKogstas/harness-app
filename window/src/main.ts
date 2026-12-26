@@ -574,6 +574,7 @@ async function main(): Promise<void> {
   };
   const prepare = (win: BrowserWindow, name: string): void => {
     watch(win, name);
+    if (devSoundFile !== null) win.webContents.setAudioMuted(true);
     win.webContents.on('console-message', rendererErrors(log));
     const sendShown = (): void => {
       if (win.isDestroyed()) return;

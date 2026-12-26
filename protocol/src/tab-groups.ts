@@ -111,13 +111,13 @@ function neighborOf(node: SplitNode, groupId: string): TabGroup | undefined {
   return neighborOf(node.first, groupId) ?? neighborOf(node.second, groupId);
 }
 
-export function removeTab(node: SplitNode, tabId: string): { node: SplitNode | null; next: string | null } {
+export function removeTab(node: SplitNode, tabId: string, wanted?: string): { node: SplitNode | null; next: string | null } {
   const group = groupOf(node, tabId);
   if (group === undefined) return { node, next: null };
   const index = group.tabs.indexOf(tabId);
   const rest = group.tabs.filter((id) => id !== tabId);
   if (rest.length > 0) {
-    const active = group.active === tabId ? (rest[Math.min(index, rest.length - 1)] ?? '') : group.active;
+    const active = group.active === tabId ? (rest.find((id) => id === wanted) ?? rest[Math.min(index, rest.length - 1)] ?? '') : group.active;
     return { node: withGroups(node, (item) => (item.id === group.id ? { ...item, tabs: rest, active } : item)), next: active };
   }
   return { node: mapGroups(node, (item) => (item.id === group.id ? null : item)), next: neighborOf(node, group.id)?.active ?? null };
@@ -144,11 +144,11 @@ export function insert(node: SplitNode, tabId: string, target: GroupTarget, newI
   return withGroups(node, (group) => (group.id === target.group ? { kind: 'split', id: newId(), dir, ratio: 0.5, first: before ? fresh : group, second: before ? group : fresh } : group));
 }
 
-export function place(node: SplitNode, tabId: string, target: GroupTarget, newId: () => string): SplitNode {
+export function place(node: SplitNode, tabId: string, target: GroupTarget, newId: () => string, wanted?: string): SplitNode {
   const from = groupOf(node, tabId);
   if (from === undefined || !canPlace(node, tabId, target)) return node;
   if (!('side' in target) && from.id === target.group) return withGroups(node, (group) => (group.id === from.id ? { ...group, tabs: at(group.tabs, tabId, target.index), active: tabId } : group));
-  return insert(removeTab(node, tabId).node ?? node, tabId, target, newId);
+  return insert(removeTab(node, tabId, wanted).node ?? node, tabId, target, newId);
 }
 
 export function renamed(node: SplitNode, tabIds: ReadonlyMap<string, string>, newId: () => string): SplitNode {
@@ -190,6 +190,16 @@ export const homeOf = (node: SplitNode, tabId: string): { group: string; index: 
 };
 
 export const isSlot = (target: GroupTarget): target is { group: string; index: number } => 'index' in target && target.index !== undefined;
+
+export const shownFirst = (node: SplitNode, shown: ReadonlySet<string>): SplitNode => withGroups(node, (group) => ({ ...group, tabs: [...group.tabs.filter((id) => shown.has(id)), ...group.tabs.filter((id) => !shown.has(id))] }));
+
+export function amongAll(node: SplitNode, shown: ReadonlySet<string>, tabId: string, target: GroupTarget): GroupTarget {
+  if (!isSlot(target)) return target;
+  const others = (groupsOf(node).find((group) => group.id === target.group)?.tabs ?? []).filter((id) => id !== tabId);
+  const seen = others.filter((id) => shown.has(id));
+  const next = seen[target.index];
+  return { group: target.group, index: next === undefined ? others.indexOf(seen.at(-1) ?? '') + 1 : others.indexOf(next) };
+}
 
 export const sameTarget = (a: GroupTarget | null, b: GroupTarget | null): boolean =>
   a === b || (a !== null && b !== null && a.group === b.group && ('side' in a ? a.side : null) === ('side' in b ? b.side : null) && ('index' in a ? a.index : null) === ('index' in b ? b.index : null));

@@ -1479,6 +1479,31 @@ test('Open in the Claude app runs on the engine server, and its error shows in t
   expect(screen.getByRole('alert').textContent).toBe('claude --desktop ended with code 1: made up');
 });
 
+test('with the Tab filter, the Tab keys, a close, and Close other Tabs count only the Tabs that show', () => {
+  const engine = startApp([], [], { ...threeTabs, tabs: [...threeTabs.tabs, { id: 't4', sessionId: 's4', page: null }, { id: 't5', sessionId: 's5', page: null }], active: 't1' });
+  for (const sessionId of ['s4', 's5']) engine.deliver({ type: 'session-state', sessionId, state: { state: 'running', needs: null, tasks: false, busy: true, turnEnd: null } });
+  const shown = (): Array<string | null> => screen.getAllByRole('tab').map((tab) => tab.getAttribute('data-tab'));
+  expect(shown()).toEqual(['t1', 't2', 't3', 't4', 't5']);
+  fireEvent.click(screen.getByRole('button', { name: 'Only Tabs that work or are unread' }));
+  expect(engine.sent).toContainEqual({ type: 'settings-change', key: 'filterTabs', value: true });
+  engine.deliver({ type: 'settings', settings: { ...pageSettings(defaultSettings), filterTabs: true } });
+  expect(shown()).toEqual(['t1', 't4', 't5']);
+  expect(screen.getByRole('button', { name: 'Only Tabs that work or are unread' }).title).toBe('Show all Tabs (2 hidden)');
+
+  press(document.body, 'KeyW', { ctrlKey: true });
+  expect(engine.sent.at(-1)).toEqual({ type: 'tab-close', tab: 't1', next: 't4' });
+  press(document.body, 'Tab', { ctrlKey: true });
+  expect(shown()).toEqual(['t4', 't5']);
+  expect(engine.sent.filter((message) => message.type === 'tab-activate').at(-1)).toEqual({ type: 'tab-activate', tab: 't4' });
+  press(document.body, 'Digit2', { ctrlKey: true });
+  expect(engine.sent.filter((message) => message.type === 'tab-activate').at(-1)).toEqual({ type: 'tab-activate', tab: 't5' });
+
+  fireEvent.contextMenu(screen.getAllByRole('tab')[1] as HTMLElement, { clientX: 10, clientY: 10 });
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Close other Tabs' }));
+  expect(engine.sent.at(-1)).toEqual({ type: 'tab-close', tab: 't4', next: 't5' });
+  expect(engine.sent.some((message) => message.type === 'tab-close-others')).toBe(false);
+});
+
 test('the Tab menu starts with the items of the Tab, and then come the items of its Session; a Tab with no Session shows only the first ones; Alt+Enter opens the menu of the active Session', () => {
   const engine = startApp([], [], { ...threeTabs, closed: [{ id: 'c1', sessionId: 's9', page: null, closedAt: 1 }] });
   fireEvent.contextMenu(screen.getAllByRole('tab')[2] as HTMLElement, { clientX: 10, clientY: 10 });

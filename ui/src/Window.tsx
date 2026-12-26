@@ -68,7 +68,7 @@ export function TitleLead({ sidebarHidden = false, onSidebarToggle, drag = false
 
 function RailButton({ railHidden, onRailToggle }: { railHidden: boolean; onRailToggle(): void }) {
   return (
-    <button type="button" aria-label={railHidden ? 'Show the Session rail' : 'Hide the Session rail'} title={railHidden ? 'Show the Session rail (Ctrl+Shift+])' : 'Hide the Session rail (Ctrl+Shift+])'} aria-pressed={!railHidden} onMouseDown={keepFocus} onClick={onRailToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
+    <button type="button" aria-label={railHidden ? 'Show the Session rail' : 'Hide the Session rail'} title={railHidden ? 'Show the Session rail (Ctrl+Shift+])' : 'Hide the Session rail (Ctrl+Shift+])'} aria-pressed={!railHidden} onMouseDown={keepFocus} onClick={onRailToggle} className="btn btn-plain no-drag w-[var(--panel-button)] flex-none px-0">
       <Icon name="sidebar" className="size-3.5 -scale-x-100" />
     </button>
   );
@@ -76,18 +76,19 @@ function RailButton({ railHidden, onRailToggle }: { railHidden: boolean; onRailT
 
 function StatusButton({ statusHidden, onStatusToggle }: { statusHidden: boolean; onStatusToggle(): void }) {
   return (
-    <button type="button" aria-label={statusHidden ? 'Show the status line' : 'Hide the status line'} title={statusHidden ? 'Show the status line (Ctrl+Shift+\\)' : 'Hide the status line (Ctrl+Shift+\\)'} aria-pressed={!statusHidden} onMouseDown={keepFocus} onClick={onStatusToggle} className="btn btn-plain no-drag w-[34px] flex-none px-0">
+    <button type="button" aria-label={statusHidden ? 'Show the status line' : 'Hide the status line'} title={statusHidden ? 'Show the status line (Ctrl+Shift+\\)' : 'Hide the status line (Ctrl+Shift+\\)'} aria-pressed={!statusHidden} onMouseDown={keepFocus} onClick={onStatusToggle} className="btn btn-plain no-drag w-[var(--panel-button)] flex-none px-0">
       <Icon name="panelBottom" />
     </button>
   );
 }
 
-function PanelButtons({ statusHidden, onStatusToggle, railHidden, onRailToggle, mute, settings }: { statusHidden: boolean; onStatusToggle?(): void; railHidden: boolean; onRailToggle?(): void; mute?: ReactNode; settings?: ReactNode }) {
+function PanelButtons({ statusHidden, onStatusToggle, railHidden, onRailToggle, mute, tabFilter, settings }: { statusHidden: boolean; onStatusToggle?(): void; railHidden: boolean; onRailToggle?(): void; mute?: ReactNode; tabFilter?: ReactNode; settings?: ReactNode }) {
   return (
     <>
       {mute}
       {onStatusToggle !== undefined && <StatusButton statusHidden={statusHidden} onStatusToggle={onStatusToggle} />}
       {onRailToggle !== undefined && <RailButton railHidden={railHidden} onRailToggle={onRailToggle} />}
+      {tabFilter}
       {settings}
       <div data-testid="window-buttons" className={`window-buttons ${onRailToggle === undefined && onStatusToggle === undefined && settings === undefined ? '' : 'ml-0'}`} />
     </>
@@ -140,6 +141,7 @@ export function Window({
   onStatusClose,
   onStatusToggle,
   mute,
+  tabFilter,
   settings,
   sidebarOverlay = false,
   onSidebarOverlayClose,
@@ -175,6 +177,7 @@ export function Window({
   onStatusClose?(): void;
   onStatusToggle?(): void;
   mute?: ReactNode;
+  tabFilter?: ReactNode;
   settings?: ReactNode;
   sidebarOverlay?: boolean;
   onSidebarOverlayClose?(): void;
@@ -279,7 +282,7 @@ export function Window({
       </Region>
     </Zoomed>
   );
-  const panelButtons = <PanelButtons statusHidden={statusHidden} onStatusToggle={onStatusToggle} railHidden={railHidden} onRailToggle={onRailToggle} mute={mute} settings={settings} />;
+  const panelButtons = <PanelButtons statusHidden={statusHidden} onStatusToggle={onStatusToggle} railHidden={railHidden} onRailToggle={onRailToggle} mute={mute} tabFilter={tabFilter} settings={settings} />;
   const barRow = (
     <div data-testid="bars" className="flex flex-none flex-col gap-2 empty:hidden">
       {bars}

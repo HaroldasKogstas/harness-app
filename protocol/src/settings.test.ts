@@ -21,6 +21,7 @@ test('gives the default of each key that settings.json does not give', () => {
     filterMode: 'both',
     filterActive: false,
     filterUnread: false,
+    filterTabs: false,
     sessionDevices: 'all',
     newSessionDevicesOff: [],
     deviceLooks: {},

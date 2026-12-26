@@ -13,11 +13,11 @@ export type Tabs = {
   state(): TabsState;
   held(): ReadonlySet<string>;
   newTab(page?: TabPage): void;
-  close(tabId: string): void;
+  close(tabId: string, next?: string): void;
   closeOthers(tabId: string): void;
   activate(tabId: string): void;
   move(tabId: string, index: number): void;
-  place(tabId: string, target: GroupTarget): void;
+  place(tabId: string, target: GroupTarget, next?: string): void;
   resize(splitId: string, ratio: number): void;
   reopen(closedId: string): void;
   reopenLast(): void;
@@ -52,7 +52,7 @@ export type TabStore = Tabs & {
   windows(): WindowInfo[];
   panels(window: string): Panels;
   setPanels(window: string, change: Partial<Panels>): void;
-  toNewWindow(tabId: string, place?: WindowPlace): string | null;
+  toNewWindow(tabId: string, place?: WindowPlace, next?: string): string | null;
   newWindow(page?: TabPage): string;
   closeWindow(window: string): void;
   touch(window: string): () => void;
@@ -321,8 +321,8 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
     for (const tab of allTabs().filter((item) => item.sessionId === sessionId)) travel(tab, 'back', { sessionId: null, page: null });
   }
 
-  function leave(part: Part, tabId: string): readonly [string, Part | null] {
-    const removed = removeTab(part.layout, tabId);
+  function leave(part: Part, tabId: string, next?: string): readonly [string, Part | null] {
+    const removed = removeTab(part.layout, tabId, next);
     const rest = part.tabs.filter((item) => item.id !== tabId);
     const back = rest.find((item) => item.id === cameFrom.get(tabId))?.id;
     cameFrom.delete(tabId);
@@ -331,9 +331,9 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
 
   const global = {
     held: () => new Set(allTabs().flatMap((tab) => (tab.sessionId === null ? [] : [tab.sessionId]))),
-    close(tabId: string) {
+    close(tabId: string, wanted?: string) {
       withTab(tabId, (part, tab) => {
-        const [, next] = leave(part, tabId);
+        const [, next] = leave(part, tabId, wanted);
         const group = groupOf(part.layout, tabId);
         commit([[part.id, next]], withClosed(closed, [{ ...tab, closedAt: now(), window: part.id, ...(group === undefined ? {} : { group: group.id, index: group.tabs.indexOf(tabId) }) }]));
       });
@@ -457,13 +457,13 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
         const part = own();
         if (part !== undefined) append(part, { ...newTabOf(), page: page ?? null });
       },
-      place(tabId, target) {
+      place(tabId, target, wanted) {
         const part = own();
         const from = holderPart(tabId);
         const tab = from?.tabs.find((item) => item.id === tabId);
         if (part === undefined || from === undefined || tab === undefined || !sameRealm(from.id, window)) return;
         if (from.id === part.id) {
-          const next = place(part.layout, tabId, target, randomUUID);
+          const next = place(part.layout, tabId, target, randomUUID, wanted);
           if (next !== part.layout) change(part, part.tabs, tabId, next);
           return;
         }
@@ -607,14 +607,14 @@ export function openTabs(db: DatabaseSync, now: () => number = Date.now, exists:
       const panels = { ...part.panels, ...next };
       if (panels.sidebarHidden !== part.panels.sidebarHidden || panels.railHidden !== part.panels.railHidden || panels.statusHidden !== part.panels.statusHidden || panels.pageRailHidden !== part.panels.pageRailHidden) commit([[part.id, { ...part, panels }]]);
     },
-    toNewWindow(tabId, at) {
+    toNewWindow(tabId, at, next) {
       const from = holderPart(tabId);
       const tab = from?.tabs.find((item) => item.id === tabId);
       if (from === undefined || tab === undefined || from.tabs.length < 2 || isRemoteWindow(from.id)) return null;
       const id = randomUUID();
       if (at !== undefined) places.set(id, at);
       const part: Part = { id, tabs: [tab], active: tab.id, layout: { kind: 'group', id: randomUUID(), tabs: [tab.id], active: tab.id }, preset: null, panels: { sidebarHidden: true, railHidden: true, statusHidden: false, pageRailHidden: true } };
-      commit([leave(from, tabId), [id, part]]);
+      commit([leave(from, tabId, next), [id, part]]);
       return id;
     },
     newWindow(page) {

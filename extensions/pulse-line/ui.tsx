@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { colorEntry as paletteEntry, createClocks, cssColor, defineUi, drawSoon, onFrame, type ClockGap, type FitRowProps, type FitTextProps, type MenuEntry, type ModuleProps, type Pc } from '@harness/extension-api';
+import { colorEntry as paletteEntry, createClocks, cssColor, defineUi, drawSoon, onFrame, type ClockGap, type FitPcsProps, type FitRowProps, type FitTextProps, type MenuEntry, type ModuleProps, type Pc, type PcPick } from '@harness/extension-api';
 import { drawChart, drawPulse, endOf, frontOf, onClock, peerLateMs, timeOf, valueAt, type PulseLine } from './draw.ts';
 import { drawGrid } from './grid.ts';
 import { shared, type Legend, type Overlap, type PulseView } from './shared.ts';
@@ -138,39 +138,47 @@ const rateForms = (rate: number): string[] => {
   return [`${number} tok/s`, `${number} t/s`, number];
 };
 
-function Cell({ base, label, value, forms, title, lines, scale, FitRow, FitText, low, onOpen }: { base: string; label: string; value: ReactNode; forms: readonly string[] | null; title: string; lines: readonly PulseLine[]; scale: boolean; FitRow: ComponentType<FitRowProps>; FitText: ComponentType<FitTextProps>; low: string | null; onOpen(): void }) {
+function Cell({ base, label, value, forms, title, lines, scale, FitRow, FitText, FitPcs, items, low, onOpen }: { base: string; label: string; value: ReactNode; forms: readonly string[] | null; title: string; lines: readonly PulseLine[]; scale: boolean; FitRow: ComponentType<FitRowProps>; FitText: ComponentType<FitTextProps>; FitPcs?: ComponentType<FitPcsProps>; items?: FitPcsProps['items']; low: string | null; onOpen(): void }) {
   const canvas = useCanvas(lines, false, null, scale && low === null);
   if (low !== null) {
     return (
       <button type="button" className="status-brief" data-hover={title} data-none={value === '—' || (forms === null && low === 'Pulse') ? '' : undefined} onClick={onOpen}>
         <span className="status-name">{low}</span>
         <canvas ref={canvas} aria-hidden="true" data-testid="pulse-line" className="h-4 w-11" />
-        <span className="type-status-value text-left" style={{ '--least': '10ch', '--least-tight': '8ch' } as CSSProperties}>
-          {forms === null ? (
-            '…'
-          ) : (
-            <>
-              <span className="status-wide">{forms[0]?.trim()}</span>
-              <span className="status-tight">{forms[1]?.trim()}</span>
-            </>
-          )}
-        </span>
+        {FitPcs !== undefined && items !== undefined ? (
+          <FitPcs items={items.map((item) => ({ ...item, forms: [item.forms[1] ?? item.forms[0] ?? ''] }))} valueClassName="type-status-value" />
+        ) : (
+          <span className="type-status-value text-left" style={{ '--least': '10ch', '--least-tight': '8ch' } as CSSProperties}>
+            {forms === null ? (
+              '…'
+            ) : (
+              <>
+                <span className="status-wide">{forms[0]?.trim()}</span>
+                <span className="status-tight">{forms[1]?.trim()}</span>
+              </>
+            )}
+          </span>
+        )}
       </button>
     );
   }
+  const name = <FitText forms={[label, base]} />;
+  const labelLeast = Math.ceil(base.length * 6.8);
   return (
     <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 self-stretch text-left" onClick={onOpen}>
       <span className="slot-icon" aria-hidden="true">
         <Icon />
       </span>
       <span className="flex min-w-0 flex-1 flex-col self-stretch py-1" data-hover={title}>
-        {forms === null ? (
+        {FitPcs !== undefined && items !== undefined ? (
+          <FitPcs label={name} items={items} valueClassName={valueFont} labelLeast={labelLeast} />
+        ) : forms === null ? (
           <span className="flex min-w-0 items-baseline gap-2">
             <span className="type-status-label min-w-0 flex-1 truncate">{label}</span>
             <span className={valueLine}>{value}</span>
           </span>
         ) : (
-          <FitRow label={<FitText forms={[label, base]} />} forms={forms} valueClassName={valueFont} labelLeast={Math.ceil(base.length * 6.8)} />
+          <FitRow label={name} forms={forms} valueClassName={valueFont} labelLeast={labelLeast} />
         )}
         <span className="relative mt-[3px] min-h-0 flex-1">
           <GridCanvas />
@@ -184,10 +192,12 @@ function Cell({ base, label, value, forms, title, lines, scale, FitRow, FitText,
 const markHint = 'A mark such as +2.3k is output that came late, for example the reply of a subagent.';
 const sessionHint = `Pulse: the output tokens per second of this Session and its subagents.\n${markHint}\nThe word says what the Session does: waiting, thinking, compacting, or the tool that runs.`;
 const allHint = `Pulse · all: the output tokens per second of all Sessions together.\n${markHint}`;
+const pcHint = (name: string): string => `Pulse · all: the output tokens per second of all Sessions of ${name} together.\n${markHint}`;
 const bothHint = `${sessionHint}\nThe second line is all Sessions together.`;
 const pcsText = 'the output tokens per second of all Sessions of that Device together.';
 const pcsHint = `Pulse · all: each line is ${pcsText}\n${markHint}`;
 const bothPcsHint = `${sessionHint}\nEach line of a Device is ${pcsText}`;
+const pcColorText = 'Each line has the color of its Device';
 const busyText = (count: number): string => `${count} busy`;
 
 const overlapChoices: ReadonlyArray<{ value: Overlap; label: string }> = [
@@ -209,6 +219,7 @@ const valueWidth = 'inline-block min-w-[10ch] text-right tabular-nums';
 export default defineUi(shared, (api) => {
   const clocks = createClocks();
   let ofPcs = false;
+  let lineOfPcs = false;
 
   const clockOf = (pc: string, series: PulseView | null | undefined, at = Date.now()): ClockGap => (series == null ? noGap : clocks(pc, series.end, at));
 
@@ -237,15 +248,42 @@ export default defineUi(shared, (api) => {
     return <Cell base="Pulse" label={label} value={value} forms={value === null ? rateForms(now?.rate ?? 0) : null} title={sessionHint} lines={lines} scale={scale} FitRow={api.FitRow} FitText={api.FitText} low={size?.low === true ? 'Pulse' : null} onOpen={openPart} />;
   }
 
-  function PulseAllModule({ size }: ModuleProps) {
+  type Sum = PulseLine & { pc: Pc; busy: number | null };
+
+  function useSums({ pcs, peers }: PcPick, on: boolean, color: string): { sums: readonly Sum[]; off: ReadonlyArray<{ pc: Pc; text: string }> } {
     const all = api.useData('all');
+    const answers = api.usePeerData('all', on ? peers : noPcs);
+    return useMemo(() => {
+      const off: Array<{ pc: Pc; text: string }> = [];
+      const found = (on ? pcs : noPcs).flatMap((pc): Array<Omit<Sum, 'color'>> => {
+        if (pc.here) return [{ pc, busy: all?.busy ?? null, ...onClock(all, clockOf(home, all)) }];
+        const answer = answers.find((item) => item.device === pc.deviceId);
+        if (answer?.state === 'missing') {
+          off.push({ pc, text: answer.text });
+          return [];
+        }
+        const value = answer?.state === 'ok' && !answer.late ? answer.value : null;
+        const { gap, late } = clockOf(pc.deviceId, value, answer?.state === 'ok' ? answer.at : undefined);
+        return [{ pc, busy: value?.busy ?? null, ...onClock(value, { gap, late: late + peerLateMs }) }];
+      });
+      return { sums: found.map((sum) => ({ ...sum, color: found.length > 1 ? sum.pc.color : color })), off };
+    }, [on, pcs, all, answers, color]);
+  }
+
+  function PulseAllModule({ size }: ModuleProps) {
+    const pick = api.usePcPick(api.useSetting('allPcs'), 'session');
     const color = api.useSetting('allColor') ?? allDefault;
     const scale = api.useSetting('allScale') ?? true;
-    const lines = useLine(all, color);
-    const [now] = useNow(lines);
-    const label = all === undefined || all.busy === 0 ? 'Pulse · all' : `Pulse · all · ${busyText(all.busy)}`;
-    const value = all === undefined ? <api.Wait text="Reading…" className="min-h-0 text-inherit" /> : null;
-    return <Cell base="Pulse · all" label={label} value={value} forms={value === null ? rateForms(now?.rate ?? 0) : null} title={allHint} lines={lines} scale={scale} FitRow={api.FitRow} FitText={api.FitText} low={size?.low === true ? 'All' : null} onOpen={openPart} />;
+    const { sums, off } = useSums(pick, true, color);
+    const nows = useNow(sums);
+    lineOfPcs = sums.length > 1;
+    const [first] = sums;
+    const busy = sums.reduce((sum, item) => sum + (item.busy ?? 0), 0);
+    const label = busy === 0 ? 'Pulse · all' : `Pulse · all · ${busyText(busy)}`;
+    const value = first === undefined ? '—' : first.busy === null ? <api.Wait text="Reading…" className="min-h-0 text-inherit" /> : null;
+    const items = [...sums.map((sum, index) => ({ pc: sum.pc, forms: sum.busy === null ? ['…'] : rateForms(nows[index]?.rate ?? 0) })), ...(first === undefined ? off.map(({ pc }) => ({ pc, forms: ['—'] })) : [])];
+    const hint = lineOfPcs ? [pcsHint, ...sums.map((sum) => `${sum.pc.name}: ${sum.busy === null ? '…' : busyText(sum.busy)}`)].join('\n') : first === undefined ? 'Pulse · all' : pick.marks ? pcHint(first.pc.name) : allHint;
+    return <Cell base={items.length > 1 ? 'All' : 'Pulse · all'} label={label} value={value} forms={value === null ? rateForms(nows[0]?.rate ?? 0) : null} title={[hint, ...off.map(({ text }) => text)].join('\n')} lines={sums} scale={scale} FitRow={api.FitRow} FitText={api.FitText} {...(pick.marks ? { FitPcs: api.FitPcs, items } : {})} low={size?.low === true ? 'All' : null} onOpen={openPart} />;
   }
 
   function Rate({ color, pc, name, tool, rate, own }: { color: string; pc?: Pc | undefined; name: string; tool?: string | null; rate: string; own: boolean }) {
@@ -291,7 +329,7 @@ export default defineUi(shared, (api) => {
         items: legendChoices.map((choice) => ({ id: `legend-${choice.value}`, label: choiceLabel(choice), checked: choice.value === legend, run: () => setLegend(choice.value) })),
       },
       colorEntry('sessionColor', 'Color of This Session', api.getSetting('sessionColor') ?? sessionDefault),
-      { ...colorEntry('allColor', 'Color of All Sessions', api.getSetting('allColor') ?? allDefault), ...(ofPcs ? { off: 'Each line has the color of its Device' } : {}) },
+      { ...colorEntry('allColor', 'Color of All Sessions', api.getSetting('allColor') ?? allDefault), ...(ofPcs ? { off: pcColorText } : {}) },
     ];
   }
 
@@ -303,24 +341,10 @@ export default defineUi(shared, (api) => {
     const allColor = api.useSetting('allColor') ?? allDefault;
     const showSession = shown !== 'all';
     const showAll = shown !== 'session';
-    const { pcs, peers } = api.usePcPick(api.useSetting('pcs'));
     const pulse = api.useData('pulse', showSession ? sessionId : null);
     const all = api.useData('all');
-    const answers = api.usePeerData('all', showAll ? peers : noPcs);
-    const { sums, off, lines } = useMemo(() => {
-      const clock = clockOf(home, all ?? pulse);
-      const found = (showAll ? pcs : noPcs).map((pc): { pc: Pc; text: string | null; busy: number | null } & Omit<PulseLine, 'color'> => {
-        if (pc.here) return { pc, text: null, busy: all?.busy ?? null, ...onClock(all, clock) };
-        const answer = answers.find((item) => item.device === pc.deviceId);
-        if (answer?.state === 'missing') return { pc, text: answer.text, busy: null, series: null, late: 0 };
-        const value = answer?.state === 'ok' && !answer.late ? answer.value : null;
-        const { gap, late } = clockOf(pc.deviceId, value, answer?.state === 'ok' ? answer.at : undefined);
-        return { pc, text: null, busy: value?.busy ?? null, ...onClock(value, { gap, late: late + peerLateMs }) };
-      });
-      const live = found.filter(({ text }) => text === null);
-      const sums = live.map(({ pc, busy, series, late }) => ({ pc: live.length > 1 ? pc : undefined, id: pc.deviceId, busy, series, late, color: live.length > 1 ? pc.color : allColor }));
-      return { sums, off: found.filter(({ text }) => text !== null), lines: [...(showSession ? [{ ...onClock(pulse, clock), color: sessionColor }] : []), ...sums] };
-    }, [showSession, showAll, pcs, pulse, all, answers, sessionColor, allColor]);
+    const { sums, off } = useSums(api.usePcPick(api.useSetting('pcs')), showAll, allColor);
+    const lines = useMemo(() => [...(showSession ? [{ ...onClock(pulse, clockOf(home, all ?? pulse)), color: sessionColor }] : []), ...sums], [showSession, pulse, all, sums, sessionColor]);
     ofPcs = sums.length > 1;
     const canvas = useCanvas(lines, true, frontOf(overlap, showSession));
     const nows = useNow(lines);
@@ -331,8 +355,8 @@ export default defineUi(shared, (api) => {
       <div className="flex min-h-[70px] flex-1 flex-col gap-2 font-mono text-xs leading-[16px]" data-hover={hint}>
         <div className={`flex gap-x-4 gap-y-1 ${legendLayouts[legend === 'line' && sums.length + off.length > 1 ? 'wrap' : legend]}`}>
           {showSession && <Rate color={sessionColor} name="This Session" tool={nows[0]?.state} rate={session} own={own} />}
-          {sums.map(({ pc, id, busy, color }, index) => (
-            <Rate key={id} color={color} pc={pc} name={pc?.name ?? 'All Sessions'} tool={busy === null || busy === 0 ? null : busyText(busy)} rate={busy === null ? '…' : `${nows[index + (showSession ? 1 : 0)]?.rate ?? 0} tok/s`} own={own} />
+          {sums.map(({ pc, busy, color }, index) => (
+            <Rate key={pc.deviceId} color={color} pc={ofPcs ? pc : undefined} name={ofPcs ? pc.name : 'All Sessions'} tool={busy === null || busy === 0 ? null : busyText(busy)} rate={busy === null ? '…' : `${nows[index + (showSession ? 1 : 0)]?.rate ?? 0} tok/s`} own={own} />
           ))}
           {off.map(({ pc, text }) => (
             <span key={pc.deviceId} className="min-w-0 text-muted">
@@ -381,9 +405,9 @@ export default defineUi(shared, (api) => {
   return {
     modules: [
       { id: 'pulse', place: 'status-line', title: 'Pulse line', component: PulseModule, menu: () => [colorEntry('sessionColor', 'Color', api.getSetting('sessionColor') ?? sessionDefault), scaleEntry('sessionScale')] },
-      { id: 'pulse-all', place: 'status-line', everywhere: true, title: 'Pulse line · all', component: PulseAllModule, menu: () => [colorEntry('allColor', 'Color', api.getSetting('allColor') ?? allDefault), scaleEntry('allScale')] },
+      { id: 'pulse-all', place: 'status-line', everywhere: true, title: 'Pulse line · all', component: PulseAllModule, pcs: { base: 'session', value: () => api.getSetting('allPcs'), useValue: () => api.useSetting('allPcs'), onChange: (pcs) => api.setSetting('allPcs', pcs) }, menu: () => [{ ...colorEntry('allColor', 'Color', api.getSetting('allColor') ?? allDefault), ...(lineOfPcs ? { off: pcColorText } : {}) }, scaleEntry('allScale')] },
     ],
-    railParts: [{ id: 'chart', title: 'Pulse', component: PulsePart, menu: partMenu, pcs: { useValue: () => api.useSetting('pcs'), onChange: (pcs) => api.setSetting('pcs', pcs), off: () => (api.getSetting('lines') === 'session' ? 'Show All Sessions first' : undefined) }, height: { min: 180, max: 1200, initial: 260 } }],
+    railParts: [{ id: 'chart', title: 'Pulse', component: PulsePart, menu: partMenu, pcs: { value: () => api.getSetting('pcs'), useValue: () => api.useSetting('pcs'), onChange: (pcs) => api.setSetting('pcs', pcs), off: () => (api.getSetting('lines') === 'session' ? 'Show All Sessions first' : undefined) }, height: { min: 180, max: 1200, initial: 260 } }],
     settings: { title: 'Pulse', group: 'panels', names: ['Pulse lines', 'Where the Pulse lines overlap', 'Pulse legend', 'Pulse color of This Session', 'Pulse color of All Sessions'], component: PulseSettings },
   };
 });

@@ -25,7 +25,7 @@ export type SyncGroup = { [Group in SettingClass]: (typeof syncDefaults)[Group] 
 export const syncGroups = (Object.keys(syncDefaults) as SettingClass[]).filter((group): group is SyncGroup => syncDefaults[group] !== null);
 
 export const syncTexts: Record<SyncGroup, { name: string; line: string }> = {
-  prompts: { name: groupNames.prompts, line: 'A new, changed, or deleted template or phrase.' },
+  prompts: { name: groupNames.prompts, line: 'A new, changed, or deleted template, phrase, or message.' },
   'new-session': { name: groupNames['new-session'], line: 'The default model and effort, the Auto-compact window, and the Subagent limit.' },
   helpers: { name: groupNames.helpers, line: 'The times of Keep going and Keep warm, the notifications of Sessions that an agent started, and the models for Session names and the agent search.' },
   stats: { name: groupNames.stats, line: 'The monthly plan fee and the color of each model.' },

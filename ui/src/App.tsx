@@ -1,7 +1,8 @@
-import { createContext, memo, startTransition, useCallback, useDeferredValue, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, memo, startTransition, useCallback, useDeferredValue, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AutostartState, ClientMessage, EngineState, FallbackState, PaneState, ProjectGroupAction, RailState, QueueRow, ServerMessage, ShellRow, ShutdownState } from '@harness/protocol';
 import type { BuildsView } from '@harness/protocol/builds';
+import type { DeviceSummary } from '@harness/protocol/devices';
 import { draftOwner, draftText, fileNames, type Draft, type DraftPart, type FilePart } from '@harness/protocol/draft';
 import { keyMap } from '@harness/protocol/keys';
 import { awayForm, effortFor, effortLevels, folderLabel, heldDefaults, modeName, needsSignIn, newSessionStateOf, noModels, type NewSessionState, type AccountStatus, type Ask, type EngineDefaults, type EngineFacts, type LaunchChange, type ModelList, type ProjectSettings, type SessionFacts, type WorktreeRow } from '@harness/protocol/launch';
@@ -15,7 +16,7 @@ import { QuietRestart, ShutdownBar } from './ShutdownBar.tsx';
 import { agentsVideoOn, defaultSettings, defaultStatusLine, defaultWindowZoom, defaultZoom, pageSettings, stepPanelZoom, stepPreviewHeight, stepZoom, zoomFactor, type PageSettings, type PanelZooms, type Zoom, type ZoomStep } from '@harness/protocol/settings';
 import { railOfPages, remoteTabOf, showsSession, tabKind, tabOwnsDraft, terminalPageOf, type RemoteTabState, type Tab, type TabsState, type WindowInfo, type WindowPreset } from '@harness/protocol/tabs';
 import { windowIcon } from '@harness/protocol/app-icons';
-import { groupOf, groupsOf, layoutOf, minSize, nextGroup, splitFits, withActive } from '@harness/protocol/tab-groups';
+import { groupOf, groupsOf, layoutOf, minSize, nextGroup, splitFits, withActive, type TabGroup } from '@harness/protocol/tab-groups';
 import { lateStep, showsAhead, tabsAhead } from '@harness/protocol/tabs-ahead';
 import { GroupRail, groupRailWidth, groupsWish, SplitArea } from './TabGroups.tsx';
 import { DialogKind, emptyTerminals, settingsOwner, type TerminalsState } from '@harness/protocol/terminals';
@@ -28,6 +29,7 @@ import { bridge, copyText, fronting, mainUi, onNetwork, phoneApp, phoneCalls, re
 import { pageIdOf, pageNameOf, socketUrl, type PathAsk, type PathDone, type RemoteTarget } from '@harness/protocol/remote-frame';
 import { holdMs, noAnswer, sameHold } from '@harness/protocol/held';
 import { focusHeld, frameLink, type PlaceMessage } from './remote/frameLink.ts';
+import { givenPc, withHostPc } from './remote/hostNumbers.ts';
 import { typedTaker } from './remote/formDraft.ts';
 import { frameFocusEvent, frameRailEvent, frameRailPartEvent } from './remote/framePlace.tsx';
 import { useInSight } from './shown.tsx';
@@ -80,7 +82,7 @@ import type { HistoryEntry, SearchEntry } from '@harness/protocol/history';
 import type { MentionItem } from '@harness/protocol/mentions';
 import { ContinueBanner, DockedArea, holdsPrompt, keepCards, LimitNotice, WaitCards, type CardHandlers } from './chat/Docked.tsx';
 import { createChatLink } from './chat/link.ts';
-import { Backgrounds, ChatHeaderItems, ChatStrip, createExtensionLink, ExtensionMenu, ExtensionPage, PaneFrame, PanePlace, type SettingsLink, loadExtensions, ModulePlace, noExtensions, PageButtons, placeStatusLine, railColumnCount, RailPlace, requestMute, settingsPage, SpellCheck, StatusLine, TopSettingsButton, type UiExtensionEntry } from './extensions.tsx';
+import { Backgrounds, ChatHeaderItems, ChatStrip, createExtensionLink, ExtensionMenu, ExtensionPage, PaneFrame, PanePlace, type SettingsLink, loadExtensions, ModulePlace, noExtensions, PageButtons, panelChoices, placeStatusLine, railColumnCount, RailPlace, requestMute, settingsPage, SpellCheck, StatusLine, TopSettingsButton, type UiExtensionEntry } from './extensions.tsx';
 import { MuteButton } from './MuteButton.tsx';
 import { createDraftLink, KeptDraft, useDraft, useStash, type DraftLink } from './drafts.ts';
 import { Icon } from './icons.tsx';
@@ -121,7 +123,7 @@ import { PromptBox, saveDrafts, type PromptBoxProps } from './PromptBox.tsx';
 import { editable, historyMs, holdKeys, releaseSoon, takesNoText, typing } from './typeAhead.ts';
 import { DevicesPage } from './devices/DevicesPage.tsx';
 import { DeviceSettings } from './devices/DeviceSettings.tsx';
-import { DevicesProvider } from './devices/DeviceMark.tsx';
+import { DevicesProvider, PanelPcs } from './devices/DeviceMark.tsx';
 import { homesOf, offOf as deviceOff, offWhy, olderDevices, olderText, parsePeerKey, peerKey, peerPart, peerProjects, withPeers, type PeerPart, type ProjectHomes, type RowDevice } from './devices/sidebar.ts';
 import { mergeBack, peerProjectItems } from './devices/projectMenu.ts';
 import { createPeerData } from './devices/peerData.ts';
@@ -135,7 +137,7 @@ import { keepWarmPlan, pendingView } from './warmFace.ts';
 import { pageCommandOf } from '@harness/protocol/remote-frame';
 import { MergeDialog } from './devices/MergeDialog.tsx';
 import { projectsOf, type ProjectJoin } from '@harness/protocol/project-join';
-import { awayFrom, devicesPage, linkStateOf, useDevices } from './devices/state.ts';
+import { awayFrom, devicesPage, linkStateOf, panelPeers, useDevices } from './devices/state.ts';
 import { useSettingsCopy } from './devices/CopySettings.tsx';
 import { PhoneFilesPlace } from './devices/files/PhoneFilesPage.tsx';
 import { usePhoneFiles } from './devices/files/state.ts';
@@ -158,7 +160,7 @@ import { RemoteControlChip } from './RemoteControlChip.tsx';
 import type { SideChatView } from '@harness/protocol/side-chat';
 import { keepSideChats, showSideChat, sideChatUpdate, SideChatButton, SideChatPanel } from './chat/SideChat.tsx';
 import { useSyncedState } from './synced.ts';
-import { sessionOfDrag, tabDrop, type TabLabel, type TabMarks, TabStrip } from './TabStrip.tsx';
+import { sessionOfDrag, showsLive, tabDrop, TabFilterButton, type TabLabel, type TabMarks, TabStrip } from './TabStrip.tsx';
 import { Page, SessionLayout, sidebarIn, TerminalPlace, TitleLead, Window } from './Window.tsx';
 import { PhoneTabs } from './compact/PhoneTabs.tsx';
 import { PhoneFilter } from './compact/PhoneFrame.tsx';
@@ -962,7 +964,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   }, [allIn, peersIn]);
   const [problems, setProblems] = useState<string[]>([]);
   const socket = useRef<WebSocket | null>(null);
-  const peerData = useMemo(() => createPeerData((message) => post(message), (device) => deviceName.current(device)), []);
+  const [hostPc, setHostPc] = useState<DeviceSummary | null>(null);
+  const peerData = useMemo(() => withHostPc(createPeerData((message) => post(message), (device) => deviceName.current(device)), frameLink, (pc) => queueMicrotask(() => setHostPc(pc))), []);
   const link = useMemo(() => withPeerData(createExtensionLink((message) => post(message)), peerData, (device) => deviceAhead.current(device)), []);
   const inSight = useInSight();
   const reached = JSON.stringify(inSight ? (peers.devices?.others ?? []).flatMap((device) => (device.online ? [device.id] : [])) : []);
@@ -1730,7 +1733,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     setRewindError(error);
   }
 
-  function post(message: ClientMessage): void {
+  function post(given: ClientMessage): void {
+    const message = given.type === 'tab-close' || given.type === 'tab-place' || given.type === 'tab-window' ? { ...given, ...nextShown(given.tab) } : given;
     if (toPeer(message)) return;
     if (message.type === 'settings-change') keepAsked(askedWith(askedNow.current, message.key, message.value));
     if (ownView === null) postToHost(message);
@@ -2423,6 +2427,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     shown: (id) => setSends((current) => (current.some((send) => send.tab === id) ? current.filter((send) => send.tab !== id) : current)),
     menu: (device, session, at) => setMenu({ sessionId: known.sessions.has(peerKey(device, session)) ? peerKey(device, session) : resolveSession(session), tabId: null, at }),
     openPath: showsKind('path-action') ? (device, ask) => askPath(ask, device) : undefined,
+    numbers: (device) => ({ pc: givenPc(devices.state, device), link }),
   });
 
   const continueRows = (form: NewSessionState): ListedSession[] => {
@@ -2588,16 +2593,29 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     setTimeout(focusPromptBack, 0);
   };
 
-  const groupTabs = focusGroup?.tabs ?? [];
+  const onlyLiveTabs = settings.filterTabs && !onPhone;
+  const shownIn = (group: TabGroup | undefined): string[] => {
+    if (group === undefined || !onlyLiveTabs) return group?.tabs ?? [];
+    const live = new Set(tabs?.tabs.filter((tab) => showsLive(tabState(tab))).map((tab) => tab.id));
+    return group.tabs.filter((id) => id === group.active || live.has(id));
+  };
+  function nextShown(tabId: string): { next?: string } {
+    if (!onlyLiveTabs || layout === null) return {};
+    const shown = shownIn(groupOf(layout, tabId));
+    const at = shown.indexOf(tabId);
+    const next = shown[at + 1] ?? shown[at - 1];
+    return next === undefined ? {} : { next };
+  }
+
   const goTo = (index: number): void => {
-    const tab = groupTabs.at(index);
+    const tab = shownIn(focusGroup).at(index);
     if (tab !== undefined) activate(tab);
   };
 
   const step = (by: number): void => {
     if (tabs === null) return;
-    const index = groupTabs.indexOf(tabs.active);
-    goTo((index + by + groupTabs.length) % groupTabs.length);
+    const shown = shownIn(focusGroup);
+    goTo((shown.indexOf(tabs.active) + by + shown.length) % shown.length);
   };
 
   const engine = sessionId === null ? undefined : engines[sessionId];
@@ -2979,6 +2997,12 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     const locked = picked?.locked === true;
     const home = layout === null ? undefined : groupOf(layout, tabId);
     const alone = (home?.tabs.length ?? 0) < 2;
+    const others = shownIn(home).filter((id) => id !== tabId);
+    const closeOthers = (): void => {
+      if (!onlyLiveTabs) return post({ type: 'tab-close-others', tab: tabId });
+      if (tabId !== tabs?.active) activate(tabId);
+      for (const tab of others) post({ type: 'tab-close', tab });
+    };
     const next = layout === null || home === undefined ? undefined : nextGroup(layout, home.id);
     const splitTo = (side: 'right' | 'bottom') => () => (home !== undefined && post({ type: 'tab-place', tab: tabId, group: home.id, side }), null);
     const box = home === undefined ? undefined : document.querySelector(`[data-group="${home.id}"]`)?.getBoundingClientRect();
@@ -2993,7 +3017,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     return [
       [
         { id: 'tab-close', label: 'Close', ...(terminalPageOf(picked?.page) === null ? { hint: 'tab.close' } : {}), run: () => (closeTab(tabId), null) },
-        { id: 'tab-close-others', label: 'Close other Tabs', ...(alone ? { off: split ? 'This is the only Tab of its group' : 'This is the only Tab' } : {}), run: () => (closeAsking((home?.tabs ?? []).filter((id) => id !== tabId), () => post({ type: 'tab-close-others', tab: tabId })), null) },
+        { id: 'tab-close-others', label: 'Close other Tabs', ...(alone ? { off: split ? 'This is the only Tab of its group' : 'This is the only Tab' } : others.length === 0 ? { off: 'No other Tab shows' } : {}), run: () => (closeAsking(others, closeOthers), null) },
         reopen === undefined
           ? { id: 'tab-reopen', label: 'Reopen closed Tab', off: 'No Tab was closed', run: () => null }
           : { id: 'tab-reopen', label: 'Reopen closed Tab', hint: 'tab.reopen', run: () => (post({ type: 'tab-reopen-last' }), null) },
@@ -3143,6 +3167,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   heldBefore.current = heldSessions;
   useEffect(() => link.hold?.(JSON.parse(heldSessions) as string[], onPhone), [link, heldSessions, onPhone]);
   const railPlace = (
+              <PanelPcs session={railTab === undefined ? null : awayDevice(railTab)}>
               <RailPlace
                 extensions={extensions}
                 tree={railTree}
@@ -3154,6 +3179,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                 heights={rail.heights}
                 onHeights={(heights) => post({ type: 'rail', heights })}
               />
+              </PanelPcs>
   );
   const viewOf = (tab: Tab | undefined, focused: boolean) => {
     if (focused) return { sessionId, page, terminalTab, draftTab, engine, wait, lockedBy, cannotResume, cacheAt, inFallback, paneOpen, paneFill, sidePane, sessionPane, terminalPane, sessionTerminals, box, pasteSlot, cardHandlers, replies };
@@ -3334,6 +3360,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             })),
     [tabFacts, settings.keepWarmHours, settings.keepWarmMinutes, remoteTabs.key, devices.state, peers, starters],
   );
+  const hiddenTabs = !onlyLiveTabs || layout === null ? 0 : groupsOf(layout).reduce((sum, group) => sum + group.tabs.length - shownIn(group).length, 0);
   const tabHandlers = useHandlers({
     onActivate: activate,
     onClose: (tab: string) => closeTab(tab),
@@ -3531,7 +3558,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   };
   const rowLayout = useMemo(() => (phoneOwns ? statusLayout : statusLayout.filter((id) => id !== sessionNameModule)), [phoneOwns, statusLayout]);
   const onRowLayout = useHandlers({ run: (next: string[]) => onStatusLayout(phoneOwns ? next : statusLayout.filter((id) => id === sessionNameModule || next.includes(id))) }).run;
-  const railPanel = <PhonePanel sub={activeLabel?.name} status={<StableStatusLine {...statusProps} face={statusTilesFace} />} rail={railPlace} place={panelBack.place} statusOn={!rail.statusHidden} onStatusOn={toggleStatus} onBack={() => setRailOverlay(false)} />;
+  const statusPc = activeTab === undefined ? null : awayDevice(activeTab);
+  const statusLineOf = (more: Partial<ComponentProps<typeof StatusLine>> = {}): ReactNode => (
+    <PanelPcs session={statusPc}>
+      <StableStatusLine {...statusProps} {...more} />
+    </PanelPcs>
+  );
+  const railPanel = <PhonePanel sub={activeLabel?.name} status={statusLineOf({ face: statusTilesFace })} rail={railPlace} place={panelBack.place} statusOn={!rail.statusHidden} onStatusOn={toggleStatus} onBack={() => setRailOverlay(false)} />;
 
   return (
     <LiveLooks value={liveLooks}>
@@ -3603,7 +3636,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         'sounds.mute': () => requestMute('toggle'),
       }}
     >
-      <DevicesProvider view={devices.state.view} remote={devices.state.remote} peers={devices.state.peers} homes={homes.current}>
+      <DevicesProvider view={devices.state.view} remote={devices.state.remote} peers={devices.state.peers} homes={homes.current} host={hostPc}>
       <StartedContext value={started}>
       <LogoUpdateProvider view={builds} onUpdate={() => post({ type: 'build-update' })} onOpenUpdates={() => post({ type: 'tab-page', page: { id: settingsPage, state: { section: 'updates' } } })} onWhatsNewSeen={() => post({ type: 'whats-new-seen' })}>
       <Window
@@ -3634,9 +3667,10 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         mute={
           <>
             <AdminShield />
-            {mutedUntil !== undefined ? <MuteButton until={mutedUntil} /> : (extensions === noExtensions || extensions.pages.some((item) => item.id === inboxPage)) && <span aria-hidden="true" className="w-[34px] flex-none" />}
+            {mutedUntil !== undefined ? <MuteButton until={mutedUntil} /> : (extensions === noExtensions || extensions.pages.some((item) => item.id === inboxPage)) && <span aria-hidden="true" className="w-[var(--panel-button)] flex-none" />}
           </>
         }
+        tabFilter={<TabFilterButton on={settings.filterTabs} hidden={hiddenTabs} onChange={(on) => post({ type: 'settings-change', key: 'filterTabs', value: on })} />}
         settings={<TopSettingsButton open={openButton === settingsPage} onOpen={openPage} />}
         merged={merged}
         phone={{
@@ -3693,7 +3727,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         }}
         tabStrip={
           tabs !== null && !split && (
-            <StableTabStrip state={tabs} labelOf={tabLabel} stateOf={tabState} {...tabHandlers} editing={renaming?.tabId ?? null} design={settings.tabDesign} />
+            <StableTabStrip state={tabs} labelOf={tabLabel} stateOf={tabState} {...tabHandlers} editing={renaming?.tabId ?? null} design={settings.tabDesign} onlyLive={onlyLiveTabs} />
           )
         }
         bars={
@@ -3773,8 +3807,8 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             {unreadCount !== undefined && <UnreadCount useCount={unreadCount} onCount={setUnread} />}
           </>
         }
-        statusLine={<StableStatusLine {...statusProps} />}
-        statusLow={statusLow ? <StableStatusLine {...statusProps} low={lowLine} /> : undefined}
+        statusLine={statusLineOf()}
+        statusLow={statusLow ? statusLineOf({ low: lowLine }) : undefined}
       >
         {tabs === null || layout === null || tabs.tabs.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -3788,7 +3822,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
               split && (
                 <div data-testid="group-strip" className="flex h-[46px] flex-none items-center pb-2 select-none" style={merged && corner.right ? { paddingRight: 'max(0px, var(--merge-right) - var(--rail-room))' } : undefined}>
                   {merged && corner.left && !sidebarInPlace && <TitleLead sidebarHidden={!sidebarOverlay} onSidebarToggle={toggleSidebar} drag logoDot={logoDot} logoIcon={activeIcon} />}
-                  <StableTabStrip state={groupStates.get(group.id) ?? tabs} labelOf={tabLabel} stateOf={tabState} {...tabHandlers} editing={renaming?.tabId ?? null} group={group.id} focused={focused} design={settings.tabDesign} />
+                  <StableTabStrip state={groupStates.get(group.id) ?? tabs} labelOf={tabLabel} stateOf={tabState} {...tabHandlers} editing={renaming?.tabId ?? null} group={group.id} focused={focused} design={settings.tabDesign} onlyLive={onlyLiveTabs} />
                 </div>
               )
             }
@@ -3909,6 +3943,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                 commands: engineCommands,
                 adminSessions: <AdminList place="page" empty={<span className="text-sm text-muted">No Session has Admin mode on.</span>} />,
                 adminLog: <AdminLog onOpen={adminHandlers.onLog} />,
+                panelPcs: hostPc === null && panelPeers(devices.state).length === 0 ? undefined : (place) => panelChoices(extensions, place),
                 restartWaits: quietRestart === null ? null : <QuietRestart state={quietRestart} sessions={sessions} onOpen={openSession} />,
                 onPickRider: bridge() === undefined ? undefined : () => void bridge()?.pickFiles(riderFound).then((files) => files[0] !== undefined && post({ type: 'settings-change', key: 'riderPath', value: files[0] })),
               }}
@@ -4046,7 +4081,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
                       ]}
                       notes={engine?.stopReason != null && cuts[sessionId] === undefined ? [{ key: 'stop', text: engine.stopReason, ...(needsSignIn(engine.stopReason) ? { action: { label: 'Sign in', run: () => runDialog({ type: 'dialog-run', kind: 'login', sessionId }) } } : {}) }] : []}
                     >
-                      {onPhone && !rail.statusHidden && <StableStatusLine {...statusProps} layout={rowLayout} onLayout={onRowLayout} face={statusRowFace} />}
+                      {onPhone && !rail.statusHidden && statusLineOf({ layout: rowLayout, onLayout: onRowLayout, face: statusRowFace })}
                       <OwnedPromptBox
                         {...box}
                         owner={sessionId}

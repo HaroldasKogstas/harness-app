@@ -329,10 +329,10 @@ test('the merged top bar has no row of its own: the content starts at the top, t
   );
 
   expect(box('main-area').y).toBe(6);
-  expect(box('tab-strip')).toEqual({ x: 1218, y: 0, width: 54, height: 50 });
+  expect(box('tab-strip')).toEqual({ x: 1225, y: 0, width: 47, height: 50 });
   expect(box('window-buttons')).toEqual({ x: 1272, y: 0, width: 0, height: 50 });
   expect(getComputedStyle(screen.getByTestId('tab-strip')).getPropertyValue('app-region')).toBe('drag');
-  await vi.waitFor(() => expect(screen.getByTestId('window').style.getPropertyValue('--merge-right')).toBe('54px'));
+  await vi.waitFor(() => expect(screen.getByTestId('window').style.getPropertyValue('--merge-right')).toBe('47px'));
   expect(screen.getByTestId('window').style.getPropertyValue('--rail-room')).toBe('314px');
 });
 

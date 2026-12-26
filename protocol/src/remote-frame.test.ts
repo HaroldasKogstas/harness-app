@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { keyMap } from './keys.ts';
-import { checkEnds, firstOpenOf, followOf, frameOpenOf, hostKeyOf, hostKeys, pageCommandOf, pageIdOf, pageNameOf, remoteParams, remotePath, remoteSocketClose, remoteTabStateOf, remoteWindowName, socketUrl } from './remote-frame.ts';
+import { accessOf } from './remote-access.ts';
+import { checkEnds, firstOpenOf, followOf, FrameMessage, frameOpenOf, hostGives, hostKeyOf, hostKeys, pageCommandOf, pageIdOf, pageNameOf, remoteParams, remotePath, remoteSocketClose, remoteTabStateOf, remoteWindowName, socketUrl } from './remote-frame.ts';
 
 test('the remote parameters of a page give the view, and a bad view or ID falls back to the whole window', () => {
   expect(remoteParams('')).toBeNull();
@@ -119,6 +120,30 @@ test('the New Session page of a remote window takes a folder of at most 1000 cha
   expect(followOf(target, draft(folder), false)).toEqual({ armed: true, session: null });
   expect(followOf(target, { sessionId: 's2', page: null }, true)).toEqual({ armed: false, session: 's2' });
   expect(followOf({ view: 'page', page: 'git' }, { sessionId: 's2', page: null }, true)).toEqual({ armed: true, session: null });
+});
+
+test('a frame gets only the numbers of the PC and the Pulse from the window, each of them of the share class Stats', () => {
+  const asks = [
+    { type: 'ext-watch', watch: 1, extension: 'system-monitor', data: 'state', sessionId: 'live' },
+    { type: 'ext-call', call: 2, extension: 'system-monitor', action: 'history', input: { keys: ['cpu'], range: 60_000, points: 300 } },
+    { type: 'ext-watch', watch: 3, extension: 'pulse-line', data: 'all' },
+  ] as const;
+  for (const ask of asks) {
+    expect(hostGives(ask), JSON.stringify(ask)).toBe(true);
+    expect(accessOf(ask)).toBe('stats');
+    expect(FrameMessage.safeParse({ type: 'harness-remote-numbers', ask }).success).toBe(true);
+  }
+  for (const ask of [
+    { type: 'ext-watch', watch: 1, extension: 'system-monitor', data: 'state', sessionId: 'peer:0b000000-0000-4000-8000-0000000000aa:live' },
+    { type: 'ext-watch', watch: 1, extension: 'pulse-line', data: 'pulse', sessionId: 's1' },
+    { type: 'ext-watch', watch: 1, extension: 'stats', data: 'state' },
+    { type: 'ext-watch', watch: 1, extension: 'constructor', data: 'name' },
+    { type: 'ext-watch', watch: 1, extension: 'system-monitor', data: 'constructor' },
+    { type: 'ext-call', call: 1, extension: 'git', action: 'commit', input: {} },
+    { type: 'ext-call', call: 1, extension: 'pulse-line', action: 'history', input: {} },
+  ] as const)
+    expect(hostGives(ask), JSON.stringify(ask)).toBe(false);
+  expect(FrameMessage.safeParse({ type: 'harness-remote-numbers', ask: { type: 'open-session', sessionId: 's1' } }).success).toBe(false);
 });
 
 test('a click on the Git Module of a Session of another PC opens the Local Changes view there, and another place opens the commits', () => {

@@ -702,11 +702,13 @@ export default defineUi(shared, (api) => {
   function MuteLink() {
     api.useData('last');
     const muted = api.useData('muted');
+    const volume = api.useSetting('volume') ?? 100;
     const current = useRef<number | null>(null);
     current.current = muted ?? null;
     useEffect(() => {
       if (muted !== undefined) api.setMuted(muted);
     }, [muted]);
+    useEffect(() => api.setVolume(volume / 100), [volume]);
     useEffect(
       () =>
         api.onMuteToggle((request) => {

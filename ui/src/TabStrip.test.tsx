@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { keyMap } from '@harness/protocol/keys';
@@ -175,6 +175,37 @@ test('the worktree part of a Tab leaves out a start that repeats the Project nam
   expect(worktreeTail('demo', 'demographics')).toBe('demographics');
   expect(worktreeTail('demo-game', 'demo-game')).toBe('demo-game');
   expect(worktreeTail('demo-game', 'fix-the-build')).toBe('fix-the-build');
+});
+
+test('with the Tab filter, a strip shows the open Tab and each Tab with a state dot; a Tab stays under the pointer and goes when the pointer leaves the row; the ▾ list keeps all Tabs', () => {
+  vi.useFakeTimers();
+  try {
+    const strip = (active: string, live: string[]) => <TabStrip state={{ ...state, active }} labelOf={labelOf} stateOf={(tab) => (live.includes(tab.id) ? { dot: <span className="dot" /> } : tab.sessionId === null ? {} : { dot: null })} onlyLive onActivate={() => {}} onClose={() => {}} onNew={() => {}} onReopen={() => {}} />;
+    const shown = (): Array<string | null> => screen.getAllByRole('tab').map((tab) => tab.getAttribute('data-tab'));
+    const { rerender } = render(strip('t1', ['t3']));
+    expect(shown()).toEqual(['t1', 't3']);
+
+    fireEvent.pointerDown(screen.getAllByRole('tab')[1] as HTMLElement);
+    rerender(strip('t3', ['t3']));
+    expect(shown()).toEqual(['t1', 't3']);
+    fireEvent.mouseLeave(screen.getByRole('tablist'));
+    expect(shown()).toEqual(['t3']);
+
+    fireEvent.pointerMove(screen.getByRole('tablist'));
+    rerender(strip('t3', []));
+    rerender(strip('t2', []));
+    expect(shown()).toEqual(['t2', 't3']);
+    fireEvent.pointerMove(screen.getByRole('tablist'));
+    rerender(strip('t3', []));
+    expect(shown()).toEqual(['t2', 't3']);
+    act(() => void vi.advanceTimersByTime(700));
+    expect(shown()).toEqual(['t3']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tab list' }));
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem')).toHaveLength(5);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('a Tab that closes in the middle of its drag ends the drag at the next move of the mouse', () => {

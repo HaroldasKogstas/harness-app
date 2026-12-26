@@ -46,6 +46,17 @@ export const hostTakesBack = kept<boolean | null>(null);
 
 export const hostOpensFiles = kept(false);
 
+export type SoundState = { muted: number | null; volume: number };
+
+export const ownSound = kept<SoundState>({ muted: null, volume: 1 });
+
+export const hostSound = kept<SoundState | null>(null);
+
+export function soundVolume(): number {
+  const { muted, volume } = hostSound.get() ?? ownSound.get();
+  return muted !== null && muted > Date.now() ? 0 : volume;
+}
+
 export const frameDepth = kept(0);
 
 const popEvent = 'harness-frame-pop';

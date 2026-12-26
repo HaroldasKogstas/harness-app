@@ -1,12 +1,14 @@
 import type { ClientMessage } from '@harness/protocol';
+import type { DeviceSummary } from '@harness/protocol/devices';
 import type { FormToFrame, FormToHost } from './formDraft.ts';
-import { frameOpenOf, HostMessage, hostKeyOf, type FrameMessage, type FrameState, type HostKeys, type PathAsk, type PathDone, type RemoteTarget } from '@harness/protocol/remote-frame';
+import { frameOpenOf, HostMessage, hostKeyOf, type FrameMessage, type FrameState, type HostAnswer, type HostKeys, type PathAsk, type PathDone, type RemoteTarget } from '@harness/protocol/remote-frame';
 import { noMoves, type PathMove, type PathMoves } from '@harness/protocol/network-paths';
 import type { OwnValues } from '@harness/protocol/own-view';
 import { copied, remote, tellNetwork } from '../bridge.ts';
-import { hostBar, hostOpensFiles, hostTakesBack, outerBar, type BarPart } from '../compact/frameBar.ts';
+import { hostBar, hostOpensFiles, hostSound, hostTakesBack, outerBar, type BarPart } from '../compact/frameBar.ts';
 import { touchFirst } from '../compact/mode.ts';
 import { holdKeys, takeHeld } from '../typeAhead.ts';
+import type { HostSide } from './hostNumbers.ts';
 import { inputKinds, loadHeld } from './newPage.ts';
 
 type TypedMessage = Extract<HostMessage, { type: 'harness-host-typed' }>;
@@ -42,7 +44,7 @@ export type FrameLink = {
   phone(part: 'shown' | BarPart): void;
   depth(depth: number): void;
   onPop(listener: () => void): () => void;
-};
+} & HostSide;
 
 export type FormListener = { take(message: FormToFrame): void; flush(): Promise<void>; active(): boolean };
 
@@ -124,6 +126,9 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
   let shownFor: number | null = null;
   let chat: string | null = null;
   let viewListener: ((groups: readonly string[], values: unknown) => void) | null = null;
+  let hostPc: DeviceSummary | null = null;
+  let pcListener: ((pc: DeviceSummary | null) => void) | null = null;
+  let numbersListener: ((answer: HostAnswer) => void) | null = null;
   let hostMoves = false;
   let moveCount = 0;
   const moveWaits = new Map<number, (moves: PathMove[]) => void>();
@@ -169,12 +174,17 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
     } else if (parsed.data.type === 'harness-host-ahead') aheadListener?.(parsed.data.session);
     else if (parsed.data.type === 'harness-host-phone') (target.view === 'window' ? outerBar : hostBar).set({ tabs: parsed.data.tabs, lead: parsed.data.lead, list: parsed.data.list });
     else if (parsed.data.type === 'harness-host-network') tellNetwork(parsed.data.there);
+    else if (parsed.data.type === 'harness-host-sound') hostSound.set({ muted: parsed.data.muted, volume: parsed.data.volume });
     else if (parsed.data.type === 'harness-host-rail') railListener?.();
     else if (parsed.data.type === 'harness-host-rail-part') railPartListener?.(parsed.data.part);
     else if (parsed.data.type === 'harness-host-moves') {
       hostMoves = true;
       moveWaits.get(parsed.data.id)?.(parsed.data.moves);
     } else if (parsed.data.type === 'harness-host-path') pathWaits.get(parsed.data.id)?.({ error: parsed.data.error, note: parsed.data.note });
+    else if (parsed.data.type === 'harness-host-pc') {
+      hostPc = parsed.data.pc;
+      pcListener?.(hostPc);
+    } else if (parsed.data.type === 'harness-host-numbers') numbersListener?.(parsed.data.answer);
     else if (parsed.data.type === 'harness-host-status') {
       statusInHost = true;
       statusListener?.();
@@ -348,6 +358,16 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
     },
     depth(depth) {
       send({ type: 'harness-remote-depth', depth });
+    },
+    onPc(listener) {
+      pcListener = listener;
+      if (hostPc !== null) listener(hostPc);
+    },
+    onNumbers(listener) {
+      numbersListener = listener;
+    },
+    askNumbers(ask) {
+      send({ type: 'harness-remote-numbers', ask });
     },
     onPop(listener) {
       popListeners.add(listener);

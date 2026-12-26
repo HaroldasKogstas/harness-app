@@ -11,9 +11,10 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | | |
 |---|---|
 | **Sidebar** | All Sessions by Project, with live states, sorts, a filter, pins, and Marks. |
-| **Tabs** | Many Sessions at one time, in Tabs, split views, and more than one window. |
+| **Tabs** | Many Sessions at one time, in Tabs, split views, and more than one window. A button shows only the Tabs that work or are unread. |
 | **Chat view** | Streamed replies, tool calls, diffs, permission prompts, questions, images, and Subagents. A file path of a picture shows a preview. Each question that Claude asks stays in the chat with your answer. |
 | **Side chat** | A question to the agent while it works, answered from the Session, with no stop of the Turn. |
+| **Whip** | A button turns your mouse into a whip. Each crack tells Claude to work faster, with your own list of messages. |
 | **Keep warm** | A ping keeps the prompt cache of a Session warm, with a flame toggle in the Prompt box and on each Tab. |
 | **Keep going** | A switch that sends a Prompt to an idle Session, so long work goes on with nobody at the PC, with a toggle in the Prompt box. |
 | **Admin mode** | A shield button gives the agent of one Session administrator rights after one question of Windows, so it does not stand still at an administrator step. A shield in the top row lists the Sessions that have these rights, and a restart of the Harness keeps them. A log shows each command. |
@@ -31,7 +32,7 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Devices** | Your PCs work as one: the Sessions of all your PCs are in one Sidebar with the same menu, and the pages show them together. A repo that is on more than one PC is one Project, and a new Session starts on the PC that you pick. A file of another PC opens on the PC where you sit. The settings of your work are the same on each PC, and each Device keeps its own layout. A share switch for each kind of data. |
 | **Agents on each PC** | Claude finds, reads, starts, and instructs your other Sessions, also on another PC, and the answer comes back by itself. |
 | **Phone** | An Android app that shows the Harness of your PC, with a layout of its own for a narrow screen and for the inner screen of a fold phone. With no connection, your Prompts and your taps wait and go out one time when the PC is back. Your PCs open the files of the phone: copy, send, rename, and delete. |
-| **Your look** | A custom color scheme, a scroll bar choice for each section, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |
+| **Your look** | A custom color scheme, a scroll bar choice for each section, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. Each Module shows the numbers of one PC, of some, or of all your PCs. |
 
 ## A closer look
 
@@ -210,6 +211,7 @@ The Harness takes ideas from these projects, and code from two of them.
 | Split views of Tabs | The editor splits of JetBrains Rider. |
 | The chat view, the Sidebar, the Session rail, and the Prompt box | The Claude Code desktop app and the Claude Code CLI of Anthropic. |
 | The Side chat | The `/btw` side question of the Claude Code CLI. |
+| The Whip | The idea of [OpenWhip](https://github.com/GitFrog1111/OpenWhip) by GitFrog1111. It uses no code of it. |
 | The Thinking video | A short clip of the film Whiplash (2014). |
 | The Agents running video | A clip of the animation [The Shoebody Bop](https://www.youtube.com/watch?v=mRNtw_Tc1Jc) by Drue Langlois. |
 | The built-in Alert sounds | Three sounds from the game Stronghold Crusader (2002) by Firefly Studios. |

@@ -190,6 +190,10 @@ _Avoid_: tab style, tab theme
 A Tab that keeps what it shows. An action that would show another Session or page in it opens a new Tab instead, and Back and Forward do nothing in it.
 _Avoid_: pinned Tab, frozen Tab
 
+**Tab filter**:
+The switch that leaves in the Tab strips only the active Tab of each Tab group and each Tab with a state dot: Running, Needs you, or Unread. The hidden Tabs stay open.
+_Avoid_: closed Tabs, Tab search
+
 **Sidebar**:
 The list of all Sessions on the left side, shown in every Tab.
 _Avoid_: left tab, session list
@@ -339,15 +343,15 @@ The words and characters of a Session or a range, in three counts: Mine (the tex
 _Avoid_: text stats, word total
 
 **Pulse line**:
-The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), as a short spike with a mark of its count at the time when it comes. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together, and the Pulse rail part draws both lines in a larger chart, with one line for each picked PC in place of all Sessions, with a soft band over each time of waiting, thinking, or a tool call.
+The status line Module that draws the output tokens per second of the Session as a moving line, with the rate as a number: the output that streams, the live estimate of hidden thinking, and the output that the Harness learns late (a subagent, a Session outside the Harness), as a short spike with a mark of its count at the time when it comes. Its label says what the Session does: waiting (until the model shows work), thinking, or the tool that runs. "Pulse line · all" is the same for all Sessions together. The Pulse rail part draws both lines in a larger chart, with one line for each picked PC in place of all Sessions, with a soft band over each time of waiting, thinking, or a tool call.
 _Avoid_: tokens graph, speed meter, ECG
 
 **System monitor**:
-The CPU, RAM, GPU, Network, and Disk Modules of the `system-monitor` Extension: values in the status line, and one detailed panel for each part in the Session rail, which can show more than one PC. The system sampler, a C# helper of the engine server, reads the numbers of the PC once a second while one of these Modules shows.
+The CPU, RAM, GPU, Network, and Disk Modules of the `system-monitor` Extension: values in the status line, and one detailed panel for each part in the Session rail. Each of them can show more than one PC. The system sampler, a C# helper of the engine server, reads the numbers of the PC once a second while one of these Modules shows.
 _Avoid_: performance monitor, task manager, hardware stats
 
 **Devices choice**:
-The PCs whose numbers a place with statistics shows: All Devices (the default), or the ones that you pick in its Devices menu. The Stats page and the Stats summary share one, and each system Module of the Session rail and the Pulse rail part has its own.
+The PCs whose numbers a place with statistics shows: All Devices, the PC of the Session in the active Tab, or the ones that you pick in its Devices menu. The Stats page and the Stats summary share one. In the status line and in the Session rail, each system Module, the Pulse of all Sessions, and the Memory Module have their own.
 _Avoid_: PC filter (a list that shows one PC at a time), device toggle, machine picker
 
 ### Parts
@@ -551,6 +555,10 @@ _Avoid_: question card (that is the docked card that takes the answer), question
 **Activity line**:
 The pinned line directly above the Prompt box that shows while a Session does something, in each Transcript view and at each scroll position. It has the turning ring, a random phrase such as "Bamboozling…", the time of the Turn, what Claude does now (the running tool call, "Thinking", "Writing", or the task in progress) with its own time, and the output tokens. It also says "Waiting for you", "2 background tasks run", or "Compacting the conversation…".
 _Avoid_: spinner, status line, now chip
+
+**Whip**:
+The whip that takes the place of the mouse pointer after a click on the Whip button of the chat header. Each crack sends Claude one of the Whip messages.
+_Avoid_: lash, nudge
 
 **Live look**:
 The one look of a thing that runs, in the live colors (a red-orange core and halo near the red end of the gradient). By default it is a core in a halo that breathes, as the core of the Map does. The Running dot, the spinner, the live parts of the Map, and the running dot of the tray icon and of the taskbar use it. The Settings page picks the animation of the spinner and of the Running dot from a library, and the Taskbar animation setting picks the animation of the tray icon, the taskbar icon, and the dot of the logo.

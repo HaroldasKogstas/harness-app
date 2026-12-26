@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { pickedPcs, type FitRowProps, type ModuleProps, type ModuleSpec, type Pc, type PeerAnswer, type SystemState, type UiApi } from '@harness/extension-api';
+import { pickedPcs, type FitPcsProps, type FitRowProps, type ModuleProps, type ModuleSpec, type Pc, type PcBase, type PeerAnswer, type SystemState, type UiApi } from '@harness/extension-api';
 import type { shared } from './shared.ts';
 import definition from './ui.tsx';
 
@@ -15,13 +15,13 @@ const pc = (deviceId: string, here = false): Pc => ({ deviceId, name: deviceId, 
 
 const cpu = (t: number, use: number): SystemState => ({ error: null, sample: { t, interval: 1000, cpu: { use, logical: 2 } } });
 
-function monitor(part: string, pcs: readonly Pc[] = [pc('desk', true)]) {
-  const now: { home: unknown; answers: Array<PeerAnswer<SystemState>>; settings: Record<string, unknown> } = { home: undefined, answers: [], settings: {} };
+function monitor(part: string, pcs: readonly Pc[] = [pc('desk', true)], place: 'rail' | 'bottom' = 'rail') {
+  const now: { home: unknown; answers: Array<PeerAnswer<SystemState>>; settings: Record<string, unknown>; session: string | null } = { home: undefined, answers: [], settings: {}, session: null };
   const call = vi.fn(() => new Promise(() => {}));
   const api = {
     name: 'system-monitor',
     useData: (_data: string, key: string | null) => (key === null ? undefined : now.home),
-    usePcPick: (value: readonly string[] | undefined) => pickedPcs(pcs, value),
+    usePcPick: (value: readonly string[] | undefined, base?: PcBase) => pickedPcs(pcs, value, { ...(base === undefined ? {} : { base }), session: now.session }),
     usePeerData: (_data: string, peers: readonly Pc[]) => now.answers.filter((answer) => peers.some((peer) => peer.deviceId === answer.device)),
     useSetting: (name: string) => now.settings[name],
     getSetting: (name: string) => now.settings[name],
@@ -29,11 +29,13 @@ function monitor(part: string, pcs: readonly Pc[] = [pc('desk', true)]) {
     call,
     Wait: ({ text }: { text: string }) => <p role="status">{text}</p>,
     DeviceIcon: ({ device }: { device: string }) => <i data-icon={device} />,
-    FitRow: ({ label }: FitRowProps) => <span>{label}</span>,
+    FitRow: ({ label, forms }: FitRowProps) => <span>{place === 'rail' ? label : `${label} ${forms[0]?.trim()}`}</span>,
+    FitPcs: ({ label, items }: FitPcsProps) => <span>{`${label} ${items.map((item) => `${item.pc.name} ${item.forms[0]?.trim()}`).join(', ')}`}</span>,
+    openSettings: () => undefined,
   } as unknown as UiApi<typeof shared>;
-  const module = definition.setup(api).modules?.find((item) => item.id === `${part}-panel`) as ModuleSpec;
+  const module = definition.setup(api).modules?.find((item) => item.id === (place === 'rail' ? `${part}-panel` : part)) as ModuleSpec;
   const Panel = module.component as (props: ModuleProps) => React.JSX.Element;
-  const Header = module.header as (props: ModuleProps) => React.JSX.Element;
+  const Header = (module.header ?? (() => null)) as (props: ModuleProps) => React.JSX.Element;
   const both = () => (
     <>
       <header>
@@ -126,4 +128,34 @@ test('a Module asks each PC one time for its history, and again only after a hol
   for (let second = 1; second <= 8; second++) expect(await step(1000, 1_000_000 + second * 1000)).toBe(2);
   expect(await step(20_000, 1_028_000)).toBe(4);
   expect(await step(1000, 1_029_000)).toBe(4);
+});
+
+test('a status line Module shows the PC of the Session, one PC, or all PCs, and says which PC gives a number', () => {
+  const { now, module, again } = monitor('cpu', [pc('desk', true), pc('laptop')], 'bottom');
+  now.home = cpu(1000, 12);
+  now.answers = [{ device: 'laptop', name: 'laptop', state: 'ok', late: false, value: cpu(1000, 34), at: Date.now() }];
+  const tile = () => {
+    again();
+    const box = screen.getByTestId('system-cpu');
+    return [box.firstElementChild?.textContent, box.dataset['hover']?.split('\n')];
+  };
+  const entry = (id: string) => module.menu?.({ sessionId: null }).find((item) => item.id === id);
+  expect(tile()).toEqual(['CPU 12%', ['CPU', 'Use 12%', 'Processes — · Threads — · Handles —', 'Up time —']]);
+
+  now.session = 'laptop';
+  expect(tile()[0]).toBe('CPU laptop 34%');
+  module.pcs?.onChange(['desk']);
+  expect(tile()[0]).toBe('CPU desk 12%');
+  now.session = 'desk';
+  expect(tile()[0]).toBe('CPU 12%');
+
+  module.pcs?.onChange(['all']);
+  expect(tile()).toEqual(['CPU desk 12%, laptop 34%', ['CPU', 'desk: 12%', 'laptop: 34%']]);
+  expect(entry('color')).toMatchObject({ off: 'Each line has the color of its Device' });
+
+  now.answers = [{ device: 'laptop', name: 'laptop', state: 'missing', off: true, text: 'laptop is offline' }];
+  expect(tile()).toMatchObject(['CPU desk 12%', { 0: 'desk', 5: 'laptop is offline' }]);
+  module.pcs?.onChange(['laptop']);
+  expect(tile()).toEqual(['CPU laptop —', ['CPU', 'laptop is offline']]);
+  expect(entry('color')).not.toHaveProperty('off');
 });

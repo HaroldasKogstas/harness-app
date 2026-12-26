@@ -32,7 +32,7 @@ function run(tabs: TabStore, message: ClientMessage): void {
   if (message.type === 'open-remote') tabs.openRemote(remoteTabStateOf(message) ?? { device: '', view: 'window' }, message.here, message.newTab, message.newId);
   if (message.type === 'tab-activate') tabs.activate(message.tab);
   if (message.type === 'tab-lock') tabs.lock(message.tab, message.locked);
-  if (message.type === 'tab-close') tabs.close(message.tab);
+  if (message.type === 'tab-close') tabs.close(message.tab, message.next);
   if (message.type === 'tab-page-state') tabs.setPageState(message.tab, message.state);
 }
 
@@ -63,6 +63,7 @@ test.each<[string, (ids: string[]) => ClientMessage[]]>([
   ['a page opens in the active Tab, and a page that is open shows its Tab with the new place', (ids) => [{ type: 'tab-page', page: { id: 'settings' }, newId: 'n1' }, { type: 'tab-activate', tab: ids[0] ?? '' }, { type: 'tab-page', page: { id: 'git.main', state: { repo: 'other' } }, newId: 'n2' }]],
   ['the same page again changes nothing', (ids) => [{ type: 'tab-activate', tab: ids[2] ?? '' }, { type: 'tab-page', page: { id: 'git.main' }, newId: 'n1' }]],
   ['a Session of another PC opens in the active Tab, and a second click shows it again', (ids) => [{ ...away, newId: 'n1' } as ClientMessage, { type: 'tab-activate', tab: ids[0] ?? '' }, { ...away, newId: 'n2' } as ClientMessage]],
+  ['a close of the active Tab that names the Tab that shows next', (ids) => [{ type: 'tab-activate', tab: ids[0] ?? '' }, { type: 'tab-close', tab: ids[0] ?? '', next: ids[2] }]],
   ['a close of the only Tab of a group, of a locked Tab, and of a Tab that is gone', (ids) => [{ type: 'tab-close', tab: ids[3] ?? '' }, { type: 'tab-lock', tab: ids[1] ?? '', locked: true }, { type: 'tab-close', tab: ids[1] ?? '' }, { type: 'tab-close', tab: ids[1] ?? '' }]],
 ])('while the engine server is away, the window shows the same Tabs as the engine server after it: %s', (_name, stepsOf) => {
   const { tabs, ids } = morning();

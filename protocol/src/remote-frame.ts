@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ClientMessage } from './index.ts';
 import { keyOf, type Key, type KeyRow } from './keys.ts';
-import { isRemoteWindow, PeerSessionId, RemoteAt, RemoteFolder, RemoteForm, RemotePage, terminalWindow, type RemoteView } from './devices.ts';
+import { DeviceColor, DeviceIcon, DeviceId, DeviceKind, DeviceName, isRemoteWindow, PeerSessionId, RemoteAt, RemoteFolder, RemoteForm, RemotePage, terminalWindow, type RemoteView } from './devices.ts';
 import { newSessionStateOf, StartChoices } from './launch.ts';
 import { PathAction } from './network-paths.ts';
 import { mainWindow, tabKind, terminalPageOf, type RemoteTabState, type Tab } from './tabs.ts';
@@ -66,6 +66,37 @@ const LeftFile = z.object({ key: FileKey, name: z.string().max(300), why: z.stri
 
 export type LeftFile = z.infer<typeof LeftFile>;
 
+const hostNumbers: Readonly<Record<string, { data: Readonly<Record<string, string | null>>; actions: readonly string[] }>> = {
+  'system-monitor': { data: { state: 'live' }, actions: ['history'] },
+  'pulse-line': { data: { all: null }, actions: [] },
+  'status-line': { data: { memory: null }, actions: [] },
+};
+
+const Count = z.number().int().min(1);
+
+const PartName = z.string().min(1).max(100);
+
+export const HostAsk = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ext-watch'), watch: Count, extension: PartName, data: PartName, sessionId: PartName.optional() }),
+  z.object({ type: z.literal('ext-unwatch'), watch: Count }),
+  z.object({ type: z.literal('ext-call'), call: Count, extension: PartName, action: PartName, input: z.unknown() }),
+]);
+
+export type HostAsk = z.infer<typeof HostAsk>;
+
+export function hostGives(ask: Exclude<HostAsk, { type: 'ext-unwatch' }>): boolean {
+  const numbers = Object.hasOwn(hostNumbers, ask.extension) ? hostNumbers[ask.extension] : undefined;
+  if (numbers === undefined) return false;
+  return ask.type === 'ext-call' ? numbers.actions.includes(ask.action) : Object.hasOwn(numbers.data, ask.data) && numbers.data[ask.data] === (ask.sessionId ?? null);
+}
+
+const HostAnswer = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ext-data'), watch: Count, value: z.unknown(), error: z.string().max(5000).optional() }),
+  z.object({ type: z.literal('ext-result'), call: Count, output: z.unknown(), error: z.string().max(5000).optional() }),
+]);
+
+export type HostAnswer = z.infer<typeof HostAnswer>;
+
 export const FrameMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-remote-ready'), draft: z.boolean().optional().catch(undefined), rail: z.boolean().optional().catch(undefined), status: z.boolean().optional().catch(undefined), typed: z.boolean().optional().catch(undefined), line: z.boolean().optional().catch(undefined), places: z.boolean().optional().catch(undefined) }),
   z.object({ type: z.literal('harness-remote-shown'), n: z.number().int() }),
@@ -90,6 +121,7 @@ export const FrameMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-remote-paths'), id: z.number().int().min(1), text: z.string().min(1).max(200_000) }),
   z.object({ type: z.literal('harness-remote-path'), id: z.number().int().min(1), ...PathAsk.shape }),
   z.object({ type: z.literal('harness-remote-depth'), depth: z.number().int().min(0).max(1000) }),
+  z.object({ type: z.literal('harness-remote-numbers'), ask: HostAsk }),
 ]);
 
 export type FrameMessage = z.infer<typeof FrameMessage>;
@@ -112,9 +144,12 @@ export const HostMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-host-status') }),
   z.object({ type: z.literal('harness-host-view'), groups: z.array(z.string().max(40)).max(100), values: ViewValues }),
   z.object({ type: z.literal('harness-host-network'), there: z.boolean() }),
+  z.object({ type: z.literal('harness-host-sound'), muted: z.number().nullable(), volume: z.number().min(0).max(1) }),
   z.object({ type: z.literal('harness-host-phone'), tabs: z.number().int().min(0), lead: z.enum(['back', 'list', 'none']), list: z.boolean().optional().catch(undefined) }),
   z.object({ type: z.literal('harness-host-path'), id: z.number().int().min(1), ...PathDone.shape }),
   z.object({ type: z.literal('harness-host-moves'), id: z.number().int().min(0), moves: z.array(z.object({ index: z.number().int().min(0), path: FramePath, to: FramePath })).max(100) }),
+  z.object({ type: z.literal('harness-host-pc'), pc: z.object({ deviceId: DeviceId, name: DeviceName, icon: DeviceIcon, color: DeviceColor, kind: DeviceKind }).nullable() }),
+  z.object({ type: z.literal('harness-host-numbers'), answer: HostAnswer }),
 ]);
 
 export type HostMessage = z.infer<typeof HostMessage>;

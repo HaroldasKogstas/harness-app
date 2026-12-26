@@ -17,6 +17,7 @@ import { seated, type Slot, type Want } from './slots.ts';
 import { remoteTabState, type LinkState } from './tabFace.ts';
 import { touchFirst } from '../compact/mode.ts';
 import { historyMs, holdKeys } from '../typeAhead.ts';
+import type { HostNumbers } from './hostNumbers.ts';
 import type { HostView } from './useHostView.ts';
 
 type Peer = DeviceSummary & { online: boolean };
@@ -62,6 +63,7 @@ export type RemoteHost = {
   move(state: RemoteTabState, text: string): Promise<PathMoves>;
   openPath: ((device: string, ask: PathAsk) => Promise<PathDone>) | undefined;
   found(device: string, session: string): FoundText | undefined;
+  numbers(device: string): HostNumbers;
   sent(tab: string): ReactNode;
   shown(tab: string): void;
 };
@@ -187,6 +189,7 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
         keys={state.view === 'session' ? sessionKeys : keys}
         paths={{ here: host.here, move: (text) => host.move(state, text) }}
         hostView={hostView}
+        numbers={host.numbers(state.device)}
         ask={() => ask(state, slot)}
         onPlaces={(places) => mark(placing, slot, places)}
         onEnded={(failed) => mark(ended, slot, failed)}

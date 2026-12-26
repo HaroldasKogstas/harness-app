@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { dropTarget, groupsOf, homeOf, sameTarget, tabOrder, type Box, type DropGroup, type GroupTarget, type SplitNode } from '@harness/protocol/tab-groups';
+import { amongAll, dropTarget, groupsOf, homeOf, sameTarget, shownFirst, tabOrder, type Box, type DropGroup, type GroupTarget, type SplitNode } from '@harness/protocol/tab-groups';
 import { bridge } from './bridge.ts';
 import { draggedTab, dragLost, dragRegions, tabDrag, tabDragType, tabDrop } from './TabStrip.tsx';
 
@@ -15,6 +15,8 @@ const boxOf = (element: Element): Box => {
   const { left, top, right, bottom } = element.getBoundingClientRect();
   return { left, top, right, bottom };
 };
+
+const shownTabs = (): ReadonlySet<string> => new Set([...document.querySelectorAll<HTMLElement>('[data-tab-strip] [data-tab]')].map((tab) => tab.dataset.tab ?? ''));
 
 export function dropGroups(area: HTMLElement, layout: SplitNode, tabId: string): DropGroup[] {
   const alone = layout.kind === 'group';
@@ -66,7 +68,7 @@ export function useTabDrops(area: RefObject<HTMLElement | null>, layout: SplitNo
     };
     const targetAt = (event: DragEvent, tab: string): GroupTarget | null => {
       const element = area.current;
-      last = element === null ? null : dropTarget(now.current.layout, dropGroups(element, now.current.layout, tab), tab, event.clientX, event.clientY, last);
+      last = element === null ? null : dropTarget(shownFirst(now.current.layout, shownTabs()), dropGroups(element, now.current.layout, tab), tab, event.clientX, event.clientY, last);
       return last;
     };
     const over = (event: DragEvent): void => {
@@ -104,11 +106,12 @@ export function useTabDrops(area: RefObject<HTMLElement | null>, layout: SplitNo
       const target = targetAt(event, id);
       const tab = draggedTab(event);
       last = null;
-      const home = tab === null ? null : homeOf(now.current.layout, tab);
+      const shown = shownTabs();
+      const home = tab === null || !shown.has(tab) ? null : homeOf(shownFirst(now.current.layout, shown), tab);
       const moves = tab !== null && target !== null && !sameTarget(target, home);
       if (moves) {
         tabDrop.set({ tab, width: tabDrag.width ?? foreignWidth, target, landing: true });
-        now.current.onPlace(tab, target);
+        now.current.onPlace(tab, amongAll(now.current.layout, shown, tab, target));
       } else tabDrop.set(null);
       endForeign();
     };

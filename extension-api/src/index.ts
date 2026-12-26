@@ -61,13 +61,13 @@ export type { DiffCounts, DiffHunk, FileChange, SessionChanges, TurnChange };
 export { seriesOf, shownNetworks, SystemHistory as SystemHistorySchema, SystemSample as SystemSampleSchema, SystemState as SystemStateSchema } from '@harness/protocol/system';
 import type { SystemHistory, SystemState } from '@harness/protocol/system';
 export type { SystemDisk, SystemGpu, SystemHistory, SystemNetwork, SystemSample, SystemState } from '@harness/protocol/system';
-import type { LastAnswer, Pc, PcChoice, PcPick, PcPickProps } from './pcs.ts';
+import type { LastAnswer, Pc, PcBase, PcChoice, PcPick, PcPickProps } from './pcs.ts';
 import type { TranscriptReader } from './transcript.ts';
 
 export type * from './transcript.ts';
 export { linesAfter } from './lines-after.ts';
 export { turnRuns } from '@harness/protocol/sessions';
-export { createClocks, knownAnswers, pickedPcs, togglePc, type ClockGap, type KnownAnswer, type LastAnswer, type Pc, type PcChoice, type PcPick, type PcPickProps } from './pcs.ts';
+export { createClocks, everyPc, knownAnswers, pcsValue, pickedPcs, sessionPc, sessionValue, togglePc, type ClockGap, type KnownAnswer, type LastAnswer, type Pc, type PcBase, type PcChoice, type PcPick, type PcPickProps, type PcPlace } from './pcs.ts';
 export { colorEntry, colorName, colorPalette, ColorSchema, cssColor, hexOf, type ColorEntryOptions } from './colors.ts';
 export type { Key, KeyContext };
 export type { ImportPlan };
@@ -476,7 +476,7 @@ export type MenuSpec = { groups: MenuEntry[][]; at: { x: number; y: number }; la
 export type PathMenuOptions = { line?: number; sessionId?: string | null; at?: { x: number; y: number }; extra?: MenuEntry[][] };
 export type OpenSessionOptions = OnDevice & { newTab?: boolean; at?: string | OpenAt };
 export type ForkOptions = { start?: { kind: 'end' } | { kind: 'prompt' | 'turn' | 'message'; uuid: string }; tab?: 'here' | 'new' | 'none'; title?: string; prompt?: string };
-export type SettingsSectionSpec = { title: string; line?: string; phoneLine?: string; group?: 'panels' | 'pages' | 'app'; names: readonly string[]; words?: Readonly<Record<string, string>>; deskNames?: readonly string[]; component: ComponentType };
+export type SettingsSectionSpec = { title: string; line?: string; phoneLine?: string; group?: 'work' | 'panels' | 'pages' | 'app'; names: readonly string[]; words?: Readonly<Record<string, string>>; deskNames?: readonly string[]; component: ComponentType };
 export type ChatToolView = { id: string; name: string; label: string; argument: string; result: string | null; error: boolean; images: number; subagent: SubagentLane | null };
 export type ChatRendererProps = { sessionId: string; call: ChatToolView; detail: ToolDetail; open: boolean; onToggle(): void };
 export type ChatRendererSpec = { id: string; tools: readonly string[]; when?: (call: ChatToolView) => boolean; line?: boolean; detail?: false; component: ComponentType<ChatRendererProps> };
@@ -516,6 +516,8 @@ export type FitRowProps = { label: ReactNode; forms: readonly string[]; labelCla
 
 export type FitTextProps = { forms: readonly string[]; className?: string };
 
+export type FitPcsProps = { label?: ReactNode; items: ReadonlyArray<{ pc: Pc; forms: readonly string[]; color?: string | undefined }>; labelClassName?: string; valueClassName?: string; labelLeast?: number };
+
 export type GlyphWaterProps = { still?: boolean; ring?: boolean; className?: string };
 
 export type BusyButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { busy?: boolean; busyText?: string; onClick?(event: MouseEvent<HTMLButtonElement>): unknown };
@@ -533,7 +535,8 @@ export type SelectProps<V extends SelectValue = string> = { label: string; value
 export type SegmentsProps<V extends SelectValue = string> = { label: string; value: V; options: ReadonlyArray<{ value: V; label: string; title?: string }>; onChange(value: V): void; className?: string };
 export type CheckProps = { checked: boolean; onChange(checked: boolean): void; label?: string; disabled?: boolean; name?: string; title?: string; className?: string; children?: ReactNode };
 export type SettingRowProps = { name: string; label?: string; setting?: string; desk?: boolean; changed?: boolean; onReset?(): void; note?: ReactNode; below?: ReactNode; children?: ReactNode };
-export type IconName = 'alert' | 'ask' | 'bot' | 'check' | 'checkAll' | 'copy' | 'diff' | 'dots' | 'down' | 'edit' | 'external' | 'file' | 'folder' | 'funnel' | 'gear' | 'hour' | 'info' | 'mail' | 'mailOpen' | 'message' | 'minus' | 'nest' | 'plus' | 'reply' | 'right' | 'search' | 'shield' | 'skill' | 'sliders' | 'sort' | 'speaker' | 'speakerOff' | 'stop' | 'sync' | 'tasks' | 'term' | 'x' | 'zap';
+export type IconName = 'alert' | 'ask' | 'bot' | 'check' | 'checkAll' | 'copy' | 'diff' | 'dots' | 'down' | 'edit' | 'external' | 'file' | 'folder' | 'funnel' | 'gear' | 'hour' | 'info' | 'mail' | 'mailOpen' | 'message' | 'minus' | 'nest' | 'plus' | 'reply' | 'right' | 'search' | 'shield' | 'skill' | 'sliders' | 'sort' | 'speaker' | 'speakerOff' | 'stop' | 'sync' | 'tasks' | 'term' | 'whip' | 'x' | 'zap';
+export type LineListProps = { label: string; value: readonly string[]; onChange(value: string[]): void };
 export type ColorPickerProps = { title: string; value: string; fallback: string; onChange(value: string): void };
 export type RangeProps = { label: string; value: number; min: number; max: number; step?: number; onChange(value: number): void; slow?: boolean; disabled?: boolean; className?: string };
 export type DateFieldProps = { label: string; value: string; onChange(value: string): void; disabled?: boolean; className?: string };
@@ -594,6 +597,8 @@ export type UiApi<S = Shared> = {
   closeNotification(id: string): void;
   onNotificationClick(listener: (id: string) => void): () => void;
   setMuted(until: number | null): void;
+  setVolume(volume: number): void;
+  soundVolume(): number;
   onMuteToggle(listener: (request: MuteRequest) => void): () => void;
   openPage(id: string, options?: OpenPageOptions): void;
   openTerminalTab(folder: string, options?: { newTab?: boolean }): void;
@@ -605,7 +610,7 @@ export type UiApi<S = Shared> = {
   openRemotePage(device: string, page: string, folder: string, options?: { newTab?: boolean }): void;
   usePeerDevices(): readonly PeerDevice[];
   usePcs(): readonly Pc[];
-  usePcPick(value: readonly string[] | undefined): PcPick;
+  usePcPick(value: readonly string[] | undefined, base?: PcBase): PcPick;
   useThisPc(): string;
   usePeerProjects(): PeerProjects;
   DeviceIcon: ComponentType<{ device: string; className?: string; color?: string; off?: boolean }>;
@@ -633,6 +638,7 @@ export type UiApi<S = Shared> = {
   Wait: ComponentType<WaitProps>;
   FitRow: ComponentType<FitRowProps>;
   FitText: ComponentType<FitTextProps>;
+  FitPcs: ComponentType<FitPcsProps>;
   BusyButton: ComponentType<BusyButtonProps>;
   CopyButton: ComponentType<CopyButtonProps>;
   GlyphWater: ComponentType<GlyphWaterProps>;
@@ -646,6 +652,7 @@ export type UiApi<S = Shared> = {
   Icon: ComponentType<{ name: IconName; className?: string }>;
   ColorPicker: ComponentType<ColorPickerProps>;
   SettingRow: ComponentType<SettingRowProps>;
+  LineList: ComponentType<LineListProps>;
   Radio: ComponentType<CheckProps>;
   Switch: ComponentType<CheckProps>;
   Range: ComponentType<RangeProps>;
